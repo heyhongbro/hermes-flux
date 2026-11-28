@@ -15,10 +15,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const mobileRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(mobileRoot, '../..');
-const androidDir = path.join(mobileRoot, 'android');
-
 const argv = process.argv.slice(2);
 const { isDryRun } = parseAndroidBuildArgs(argv);
+const dryRunAndroidDirArg = isDryRun
+  ? argv.find((arg) => arg.startsWith('--android-dir='))?.slice('--android-dir='.length).trim()
+  : '';
+const androidDir = dryRunAndroidDirArg ? path.resolve(dryRunAndroidDirArg) : path.join(mobileRoot, 'android');
 const env = { ...process.env };
 if (!env.ANDROID_HOME && process.env.LOCALAPPDATA) {
   env.ANDROID_HOME = path.join(process.env.LOCALAPPDATA, 'Android/Sdk');
