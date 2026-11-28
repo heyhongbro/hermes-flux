@@ -49,6 +49,7 @@ export interface LeftRailControllerDeps {
   getGatewayClient: () => HermesGatewayClient | null;
   getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   groupRoomStore: GroupRoomStore;
+  getGroupRoomStoreForGateway?: (gatewayId?: string) => GroupRoomStore | undefined;
   cancelColdStartFocus: () => void;
   selectSession: (id: string, opts?: { botName?: string; gatewayId?: string }) => void | Promise<void>;
   openBotChat: (profile: string, gatewayId?: string) => void | Promise<void>;
@@ -309,7 +310,8 @@ export class LeftRailController {
     state.groupRooms = state.groupRooms.map((r) => (matchesRoom(r) ? { ...r, name: newName } : r));
     deps.render();
     try {
-      await deps.groupRoomStore.renameRoom(roomId, newName, client);
+      const store = deps.getGroupRoomStoreForGateway?.(targetGw) ?? deps.groupRoomStore;
+      await store.renameRoom(roomId, newName, client);
       deps.showToast(deps.t('toast.groupRenamed'));
       await deps.fetchGroupRooms();
     } catch (err) {

@@ -196,7 +196,7 @@ test('M1.3 multiGatewayCoordinator extracted renderer helpers, fallbacks, and bo
     assert.deepEqual(picked.pop(), { kind: 'bot', bot: 'helper', gw: 'gw-b' });
 
     const coldSessionPlain = createColdStartFocusRunner({
-      getState: () => ({ ...state, profiles: [], profileName: 'default', sessions: [{ id: 's-plain', title: 'P', timestamp: 1, time: '1', preview: '' }] }),
+      getState: () => ({ ...state, gatewayCount: 1, gatewayUrl: 'http://127.0.0.1:8651', profiles: [], profileName: 'default', sessions: [{ id: 's-plain', title: 'P', timestamp: 1, time: '1', preview: '' }] }),
       resolveActiveClient: () => clientReady,
       getEffectiveUrl: (u) => u,
       selectSession: async (id, opts) => { picked.push({ kind: 'session', id, opts }); },
@@ -205,6 +205,17 @@ test('M1.3 multiGatewayCoordinator extracted renderer helpers, fallbacks, and bo
     });
     await coldSessionPlain.applyColdStartFocus();
     assert.deepEqual(picked.pop(), { kind: 'session', id: 's-plain', opts: undefined });
+
+    const coldSessionMultiFallback = createColdStartFocusRunner({
+      getState: () => ({ ...state, profiles: [], profileName: 'default', sessions: [{ id: 's-plain', title: 'P', timestamp: 1, time: '1', preview: '' }] }),
+      resolveActiveClient: () => clientReady,
+      getEffectiveUrl: (u) => u,
+      selectSession: async (id, opts) => { picked.push({ kind: 'session', id, opts }); },
+      openBotChat: async (bot, gw) => { picked.push({ kind: 'bot', bot, gw }); },
+      getStorageItem: () => null,
+    });
+    await coldSessionMultiFallback.applyColdStartFocus();
+    assert.deepEqual(picked.pop(), { kind: 'session', id: 's-plain', opts: { gatewayId: 'gw-a' } });
     coldSessionPlain.cancelColdStartFocus();
     await coldSessionPlain.applyColdStartFocus();
 

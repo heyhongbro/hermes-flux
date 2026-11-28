@@ -30,7 +30,9 @@ import { createSessionStatusService, type SessionStatusService } from './session
 export interface StatusIntegrationDeps {
   readonly getState: () => AppState;
   readonly getGatewayClient: () => HermesGatewayClient | null;
+  readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly getSessionHandleRegistry: () => SessionHandleRegistry;
+  readonly getSessionHandleRegistryForGateway?: (gatewayId?: string) => SessionHandleRegistry;
   readonly getSessionMessagesCache: () => Map<string, MessageViewModel[]>;
   readonly isStreamingActiveForCurrentSession: () => boolean;
   readonly getActiveStreamingStoredSessionId: () => string | null;
@@ -47,7 +49,11 @@ export interface StatusIntegrationDeps {
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly writeClipboardText?: (text: string) => Promise<void>;
   readonly onOpenConstellation?: (profileName: string) => void;
-  readonly onGroupPendingActions?: (roomId: string, actions: readonly NormalizedGroupPendingAction[]) => void;
+  readonly onGroupPendingActions?: (
+    roomId: string,
+    actions: readonly NormalizedGroupPendingAction[],
+    gatewayId?: string,
+  ) => void;
 }
 
 export interface StatusIntegration {
@@ -60,20 +66,25 @@ export interface StatusIntegration {
   onBackFromFiles(): void;
   onInspectorStateChange(): void;
   onOpenSubagent(subagentId: string): void;
-  onConnected(): Promise<void>;
-  onDisconnected(): void;
-  onSessionActivated(storedSessionId: string, profile?: string): void;
-  onSessionMessagesLoaded(storedSessionId: string): void;
+  onConnected(gatewayId?: string): Promise<void>;
+  onDisconnected(gatewayId?: string): void;
+  onSessionActivated(storedSessionId: string, profile?: string, gatewayId?: string): void;
+  onSessionMessagesLoaded(storedSessionId: string, gatewayId?: string): void;
   onLiveSessionReady(
     storedSessionId: string,
     liveSessionId: string,
     info?: Record<string, unknown> | null,
     profile?: string,
+    gatewayId?: string,
   ): void;
-  onGroupActivated(roomId: string): void;
-  refreshGroupStateNow(roomId: string): Promise<void>;
-  onSessionDeleted(storedSessionId: string): void;
-  onGatewayTurnAction(action: TurnAction, toStoredSessionId: (id?: string | null) => string | null): void;
+  onGroupActivated(roomId: string, gatewayId?: string): void;
+  refreshGroupStateNow(roomId: string, gatewayId?: string): Promise<void>;
+  onSessionDeleted(storedSessionId: string, gatewayId?: string): void;
+  onGatewayTurnAction(
+    action: TurnAction,
+    toStoredSessionId: (id?: string | null) => string | null,
+    gatewayId?: string,
+  ): void;
   dispose(): void;
 }
 
@@ -98,7 +109,9 @@ export function createStatusIntegration(deps: StatusIntegrationDeps): StatusInte
   const service = createSessionStatusService({
     getState: deps.getState,
     getGatewayClient: deps.getGatewayClient,
+    getClientForGateway: deps.getClientForGateway,
     getSessionHandleRegistry: deps.getSessionHandleRegistry,
+    getSessionHandleRegistryForGateway: deps.getSessionHandleRegistryForGateway,
     getSessionMessagesCache: deps.getSessionMessagesCache,
     isStreamingActiveForCurrentSession: deps.isStreamingActiveForCurrentSession,
     getActiveStreamingStoredSessionId: deps.getActiveStreamingStoredSessionId,
@@ -124,10 +137,12 @@ export function createStatusIntegration(deps: StatusIntegrationDeps): StatusInte
     getRightPodActions: () => service.getRightPodActions(),
     getRunningSubagentCount: () => service.getRunningSubagentCount(),
     getActiveSubagentWrittenPaths: () => {
-      const sid = deps.getState().activeSessionId;
+      const state = deps.getState();
+      const sid = state.activeSessionId;
       if (!sid) return [];
+      const gw = state.activeFocus?.gatewayId || state.activeGatewayId;
       const out = new Set<string>();
-      for (const task of service.subagentStore.getTasksBySession(sid)) {
+      for (const task of service.subagentStore.getTasksBySession(sid, gw)) {
         for (const p of task.filesWritten ?? []) {
           if (p) out.add(p);
         }
@@ -142,19 +157,26 @@ export function createStatusIntegration(deps: StatusIntegrationDeps): StatusInte
       deps.syncTitlebar();
     },
     onOpenSubagent: (subagentId: string) => service.openSubagent(subagentId),
-    onConnected: () => service.onConnected(),
-    onDisconnected: () => service.onDisconnected(),
-    onSessionActivated: (storedSessionId: string, profile?: string) =>
-      service.onSessionActivated(storedSessionId, profile),
-    onSessionMessagesLoaded: (storedSessionId: string) =>
-      service.onSessionMessagesLoaded(storedSessionId),
-    onLiveSessionReady: (storedSessionId, liveSessionId, info, profile) =>
-      service.onLiveSessionReady(storedSessionId, liveSessionId, (info ?? null) as SessionLiveInfo | null, profile),
-    onGroupActivated: (roomId: string) => service.onGroupActivated(roomId),
-    refreshGroupStateNow: (roomId: string) => service.refreshGroupStateNow(roomId),
-    onSessionDeleted: (storedSessionId: string) => service.onSessionDeleted(storedSessionId),
-    onGatewayTurnAction: (action, toStoredSessionId) =>
-      service.onGatewayTurnAction(action, toStoredSessionId),
+    onConnected: (gatewayId?: string) => service.onConnected(gatewayId),
+    onDisconnected: (gatewayId?: string) => service.onDisconnected(gatewayId),
+    onSessionActivated: (storedSessionId: string, profile?: string, gatewayId?: string) =>
+      service.onSessionActivated(storedSessionId, profile, gatewayId),
+    onSessionMessagesLoaded: (storedSessionId: string, gatewayId?: string) =>
+      service.onSessionMessagesLoaded(storedSessionId, gatewayId),
+    onLiveSessionReady: (storedSessionId, liveSessionId, info, profile, gatewayId) =>
+      service.onLiveSessionReady(
+        storedSessionId,
+        liveSessionId,
+        (info ?? null) as SessionLiveInfo | null,
+        profile,
+        gatewayId,
+      ),
+    onGroupActivated: (roomId: string, gatewayId?: string) => service.onGroupActivated(roomId, gatewayId),
+    refreshGroupStateNow: (roomId: string, gatewayId?: string) => service.refreshGroupStateNow(roomId, gatewayId),
+    onSessionDeleted: (storedSessionId: string, gatewayId?: string) =>
+      service.onSessionDeleted(storedSessionId, gatewayId),
+    onGatewayTurnAction: (action, toStoredSessionId, gatewayId) =>
+      service.onGatewayTurnAction(action, toStoredSessionId, gatewayId),
     dispose: () => service.dispose(),
   };
 }

@@ -19,6 +19,7 @@ import {
   createTurnExecutionService,
   describeRpcError,
 } from '../../dist/renderer/services/turnExecutionService.mjs';
+import { collectKnownSendProfiles } from '../../dist/renderer/services/turnSideAgentHelper.mjs';
 import {
   createActiveLiveSessionIdResolver,
   createModelCatalogFetcher,
@@ -453,4 +454,24 @@ test('desktopCacheBridge / group / messageLoading / sessionOperation / dispatche
   assert.equal(decorated[0].waitingReason, 'approval');
   assert.equal(decorated[1].waitingReason, 'clarify');
   assert.equal(decorated[2].waitingReason, undefined);
+
+  // collectKnownSendProfiles 多网关严格隔离 @ 候选与群聊成员
+  const scopedAt = collectKnownSendProfiles({
+    gatewayCount: 2,
+    activeGatewayId: 'gw-a',
+    activeFocus: { type: 'group', roomId: 'room-1', gatewayId: 'gw-a' },
+    profiles: [
+      { name: 'alpha', displayName: 'Alpha', gatewayId: 'gw-a' },
+      { name: 'beta', displayName: 'Beta', gatewayId: 'gw-b' },
+    ],
+    groupRooms: [
+      { roomId: 'room-1', name: 'A Room', members: ['room-only-a'], gatewayId: 'gw-a' },
+      { roomId: 'room-1', name: 'B Room', members: ['room-only-b'], gatewayId: 'gw-b' },
+    ],
+  });
+  assert.equal(scopedAt.includes('alpha'), true);
+  assert.equal(scopedAt.includes('room-only-a'), true);
+  assert.equal(scopedAt.includes('beta'), false);
+  assert.equal(scopedAt.includes('room-only-b'), false);
+  assert.equal(scopedAt.includes('all'), true);
 });

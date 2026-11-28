@@ -33,7 +33,7 @@ export type ConversationModeKind = 'scratchpad' | 'bot_forever_chat' | 'group_ro
 export type RightPodMode =
   | { kind: 'closed' }
   | { kind: 'status' }
-  | { kind: 'subagent'; subagentId: string; returnTo: 'status' | 'closed' }
+  | { kind: 'subagent'; subagentId: string; returnTo: 'status' | 'closed'; gatewayId?: string }
   | { kind: 'files'; returnTo?: 'status' | 'closed' };
 
 export type RightPodAction =
@@ -41,9 +41,9 @@ export type RightPodAction =
   | { type: 'toggle-files' }
   | { type: 'open-files'; fromStatusBar?: boolean }
   | { type: 'back-from-files' }
-  | { type: 'open-subagent'; subagentId: string }
+  | { type: 'open-subagent'; subagentId: string; gatewayId?: string }
   | { type: 'back-from-subagent' }
-  | { type: 'resolve-subagent-id'; oldId: string; newId: string }
+  | { type: 'resolve-subagent-id'; oldId: string; newId: string; gatewayId?: string }
   | { type: 'close' }
   | { type: 'session-switched'; conversationMode: ConversationModeKind };
 
@@ -83,6 +83,7 @@ export function reduceRightPodMode(current: RightPodMode, action: RightPodAction
         returnTo: current.kind === 'status' || (current.kind === 'subagent' && current.returnTo === 'status')
           ? 'status'
           : 'closed',
+        ...(action.gatewayId ? { gatewayId: action.gatewayId } : {}),
       };
 
     case 'back-from-subagent':
@@ -92,7 +93,12 @@ export function reduceRightPodMode(current: RightPodMode, action: RightPodAction
       return current;
 
     case 'resolve-subagent-id':
-      if (current.kind === 'subagent' && current.subagentId === action.oldId && action.newId) {
+      if (
+        current.kind === 'subagent' &&
+        current.subagentId === action.oldId &&
+        action.newId &&
+        (!action.gatewayId || !current.gatewayId || current.gatewayId === action.gatewayId)
+      ) {
         return { ...current, subagentId: action.newId };
       }
       return current;
@@ -419,12 +425,12 @@ function createEmptyScope(scopeKey: string): ScopedSessionStatus {
   };
 }
 
-export function buildSessionScopeKey(storedSessionId: string): string {
-  return `session:${storedSessionId}`;
+export function buildSessionScopeKey(storedSessionId: string, gatewayId?: string): string {
+  return gatewayId ? `gw:${gatewayId}:session:${storedSessionId}` : `session:${storedSessionId}`;
 }
 
-export function buildGroupScopeKey(roomId: string): string {
-  return `group:${roomId}`;
+export function buildGroupScopeKey(roomId: string, gatewayId?: string): string {
+  return gatewayId ? `gw:${gatewayId}:group:${roomId}` : `group:${roomId}`;
 }
 
 function resolveMemberName(member: RoomMember | undefined, memberId: string): { displayName: string; handle?: string; profile?: string } {
@@ -443,7 +449,7 @@ function resolveMemberName(member: RoomMember | undefined, memberId: string): { 
 export class SessionStatusStore {
   private readonly scopes = new Map<string, ScopedSessionStatus>();
   private readonly listeners = new Set<SessionStatusListener>();
-  private compressionThreshold: CompressionThresholdConfig | null = null;
+  private readonly compressionThresholds = new Map<string, CompressionThresholdConfig | null>();
 
   public subscribe(listener: SessionStatusListener): () => void {
     this.listeners.add(listener);
@@ -489,13 +495,13 @@ export class SessionStatusStore {
     };
   }
 
-  public setCompressionThreshold(cfg: CompressionThresholdConfig | null): void {
-    this.compressionThreshold = cfg;
+  public setCompressionThreshold(cfg: CompressionThresholdConfig | null, gatewayId?: string): void {
+    this.compressionThresholds.set(gatewayId || '__default__', cfg);
     this.notify();
   }
 
-  public getCompressionThreshold(): CompressionThresholdConfig | null {
-    return this.compressionThreshold;
+  public getCompressionThreshold(gatewayId?: string): CompressionThresholdConfig | null {
+    return this.compressionThresholds.get(gatewayId || '__default__') ?? null;
   }
 
   public deleteScope(scopeKey: string): void {
@@ -726,9 +732,9 @@ export class SessionStatusStore {
     this.notify();
   }
 
-  public applyGroupState(roomId: string, result: GroupsStateResult | null | undefined): void {
+  public applyGroupState(roomId: string, result: GroupsStateResult | null | undefined, gatewayId?: string): void {
     if (!roomId || !result || typeof result !== 'object') return;
-    const scopeKey = buildGroupScopeKey(roomId);
+    const scopeKey = buildGroupScopeKey(roomId, gatewayId);
     const scope = this.ensureScope(scopeKey);
 
     const roomMembers = Array.isArray(result.room?.members) ? result.room!.members : [];
@@ -782,9 +788,9 @@ export class SessionStatusStore {
     this.notify();
   }
 
-  public applyGroupStateError(roomId: string, errorMessage: string): void {
+  public applyGroupStateError(roomId: string, errorMessage: string, gatewayId?: string): void {
     if (!roomId) return;
-    const scope = this.ensureScope(buildGroupScopeKey(roomId));
+    const scope = this.ensureScope(buildGroupScopeKey(roomId, gatewayId));
     scope.groupError = errorMessage || 'groups.state unavailable';
     this.notify();
   }

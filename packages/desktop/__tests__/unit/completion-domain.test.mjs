@@ -290,3 +290,55 @@ test('completion · dispose 后防抖不得再回调宿主（防窗口销毁后�
   assert.equal(seen.renders, 0, 'dispose 后不得再触发宿主重绘');
   assert.deepEqual(seen.slashItems, [], 'dispose 后不得再回写结果');
 });
+
+test('completion · 多网关按 gatewayId 隔离斜杠目录快照与异步竞态丢弃', async () => {
+  let activeGw = 'gw1';
+  let releaseGw1Prefetch;
+  const gw1Gate = new Promise((r) => { releaseGw1Prefetch = r; });
+  let gw1SlashCall = 0;
+  let releaseGw1Slash;
+  const gw1SlashGate = new Promise((r) => { releaseGw1Slash = r; });
+
+  const { host, seen } = makeHost({
+    gatewayId: () => activeGw,
+  });
+  const service = makeService({
+    getCommandsCatalog: async () => {
+      if (activeGw === 'gw1') {
+        await gw1Gate;
+        return { pairs: [['gw1only', 'one']], commands: {}, skills: {}, canon: { gw1only: 'gw1only' } };
+      }
+      return { pairs: [['gw2only', 'two']], commands: {}, skills: {}, canon: { gw2only: 'gw2only' } };
+    },
+    getSlashCompletions: async () => {
+      gw1SlashCall += 1;
+      if (gw1SlashCall === 1) {
+        await gw1SlashGate;
+        return { items: [{ text: '/late-gw1', meta: '' }] };
+      }
+      throw new Error('offline');
+    },
+  });
+
+  const domain = createInputCompletion(host, service);
+  // 1. gw1 先发起预取，再发起第二次 prefetch 触发 seq 覆盖丢弃；然后切到 gw2 预取，互不串味
+  const p1 = domain.prefetchSlashCatalog();
+  releaseGw1Prefetch();
+  await p1;
+  assert.equal(domain.snapshotState().loaded, true);
+
+  activeGw = 'gw2';
+  assert.equal(domain.snapshotState().loaded, false, '切换到未加载目录的 gw2 后必须返回独立空状态');
+  await domain.prefetchSlashCatalog();
+  assert.deepEqual(Object.keys(domain.getSlashCanon() || {}), ['gw2only']);
+
+  // 2. 在 gw1 发起 slash 补全期间用户切到 gw2，迟到的 gw1 响应必须被丢弃
+  activeGw = 'gw1';
+  domain.requestSlashCompletion('late');
+  await tick();
+  activeGw = 'gw2';
+  releaseGw1Slash();
+  await tick();
+  assert.deepEqual(seen.slashItems, [], '跨网关迟到 slash 补全结果不得污染新网关视图');
+  domain.dispose();
+});

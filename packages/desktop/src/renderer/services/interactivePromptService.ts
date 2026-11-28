@@ -131,8 +131,10 @@ export interface InteractivePromptService {
     actions: readonly NormalizedGroupPendingAction[],
     profile?: string,
     protocolOverride?: 'classic' | 'canonical',
+    gatewayId?: string,
   ): void;
-  handleTurnAction(action: TurnAction): void;
+  handleTurnAction(action: TurnAction, gatewayId?: string): void;
+  resolveGatewayForSummary(summary: BackgroundWaitingSummary): string | undefined;
   clearSession(storedSessionId: string, liveSessionId?: string | null): void;
   submitReply(prompt: InteractivePrompt, payload: InteractiveReplyPayload): Promise<boolean>;
   lockClarifyAnswer(prompt: ClarifyPrompt, questionId: string, answer: string): Promise<void>;
@@ -141,7 +143,7 @@ export interface InteractivePromptService {
   requestRpcConfirm(options: RpcConfirmRequestOptions): Promise<'confirm' | 'confirm_always' | 'cancel'>;
   getActivePromptsForCurrentFocus(): InteractivePrompt[];
   getBackgroundWaitingSummaries(): BackgroundWaitingSummary[];
-  hasPendingPromptForSession(storedSessionId: string, liveSessionId?: string | null): boolean;
+  hasPendingPromptForSession(storedSessionId: string, liveSessionId?: string | null, gatewayId?: string): boolean;
   hasPendingPromptForGroup(roomId: string): boolean;
   getWaitingReasonForCurrentFocus(): WaitingPromptReason | null;
   getWaitingEntityMaps(): {
@@ -171,6 +173,7 @@ export function createInteractivePromptService(
   const clarifyLockInFlight = new Set<string>();
   const promptClients = new Map<string, { gatewayId?: string; client: HermesGatewayClient }>();
   const sessionGatewayIds = new Map<string, string>();
+  const groupGatewayIds = new Map<string, string>();
   const tr = deps.t ?? uiTranslate;
 
   const nowMs = (): number => deps.now?.() ?? Date.now();
@@ -229,7 +232,16 @@ export function createInteractivePromptService(
       prompt.scope.kind === 'session'
         ? prompt.scope.storedSessionId || prompt.scope.liveSessionId || ''
         : '';
-    const gatewayId = origin?.gatewayId || (scopeSessionId ? sessionGatewayIds.get(scopeSessionId) : undefined);
+    let gatewayId = origin?.gatewayId || (scopeSessionId ? sessionGatewayIds.get(scopeSessionId) : undefined);
+    if (!gatewayId && prompt.scope.kind === 'group') {
+      const roomId = prompt.scope.roomId;
+      const state = deps.getState();
+      const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+      gatewayId =
+        groupGatewayIds.get(roomId) ||
+        state.groupRooms.find((r) => r.roomId === roomId && (!focusedGw || !r.gatewayId || r.gatewayId === focusedGw))?.gatewayId ||
+        ((state.gatewayCount ?? 1) < 2 ? state.groupRooms.find((r) => r.roomId === roomId)?.gatewayId : undefined);
+    }
     if (gatewayId && deps.getClientForGateway) {
       return deps.getClientForGateway(gatewayId);
     }
@@ -321,6 +333,7 @@ export function createInteractivePromptService(
     }
     promptClients.clear();
     sessionGatewayIds.clear();
+    groupGatewayIds.clear();
     gatewayProtocol = 'classic';
     sessionProtocols.clear();
     notify();
@@ -466,7 +479,11 @@ export function createInteractivePromptService(
     actions: readonly NormalizedGroupPendingAction[],
     profile?: string,
     protocolOverride?: 'classic' | 'canonical',
+    gatewayId?: string,
   ): void => {
+    if (gatewayId) {
+      groupGatewayIds.set(roomId, gatewayId);
+    }
     const protocol = protocolOverride ?? gatewayProtocol;
     coordinator.reconcileGroupPendingActions(
       roomId,
@@ -478,7 +495,7 @@ export function createInteractivePromptService(
     notify();
   };
 
-  const handleTurnAction = (action: TurnAction): void => {
+  const handleTurnAction = (action: TurnAction, gatewayId?: string): void => {
     switch (action.type) {
       case 'gateway-ready': {
         gatewayProtocol = action.sessionAuthority === true ? 'canonical' : 'classic';
@@ -491,8 +508,12 @@ export function createInteractivePromptService(
           gatewayProtocol = 'canonical';
         }
         sessionProtocols.set(action.sessionId, proto);
-        const stored = deps.toStoredSessionId(action.sessionId);
+        const stored = deps.toStoredSessionId(action.sessionId, gatewayId);
         if (stored) sessionProtocols.set(stored, proto);
+        if (gatewayId) {
+          sessionGatewayIds.set(action.sessionId, gatewayId);
+          if (stored) sessionGatewayIds.set(stored, gatewayId);
+        }
         return;
       }
       case 'request-cancel': {
@@ -504,7 +525,7 @@ export function createInteractivePromptService(
         const cancelled = coordinator.cancelApprovalsForSession({
           session_id: action.sessionId,
           stored_session_id:
-            action.storedSessionId ?? deps.toStoredSessionId(action.sessionId) ?? undefined,
+            action.storedSessionId ?? deps.toStoredSessionId(action.sessionId, gatewayId) ?? undefined,
           request_ids: action.requestIds,
           cancelled_count: action.cancelledCount,
           reason: action.reason,
@@ -513,8 +534,8 @@ export function createInteractivePromptService(
         return;
       }
       case 'connection-request': {
-        const storedSessionId = action.sessionId ? deps.toStoredSessionId(action.sessionId) : null;
-        const profile = resolveProfileHint(storedSessionId);
+        const storedSessionId = action.sessionId ? deps.toStoredSessionId(action.sessionId, gatewayId) : null;
+        const profile = resolveProfileHint(storedSessionId, undefined, gatewayId);
         const prompt = coordinator.applyConnectionRequest(
           action.sessionId,
           action.payload,
@@ -522,14 +543,18 @@ export function createInteractivePromptService(
           profile,
           storedSessionId,
         );
+        if (prompt && gatewayId) {
+          const client = deps.getClientForGateway ? deps.getClientForGateway(gatewayId) : deps.getGatewayClient();
+          if (client) promptClients.set(prompt.canonicalKey, { gatewayId, client });
+        }
         if (prompt) notify();
         return;
       }
       case 'connection-update': {
         const liveId =
           action.payload.owner?.type === 'session' ? action.payload.owner.session_id : undefined;
-        const storedSessionId = liveId ? deps.toStoredSessionId(liveId) : null;
-        const profile = resolveProfileHint(storedSessionId);
+        const storedSessionId = liveId ? deps.toStoredSessionId(liveId, gatewayId) : null;
+        const profile = resolveProfileHint(storedSessionId, undefined, gatewayId);
         coordinator.applyConnectionUpdate(action.payload, nowMs(), profile, storedSessionId);
         notify();
         return;
@@ -815,10 +840,46 @@ export function createInteractivePromptService(
     );
   };
 
+  const resolveGatewayForSummary = (summary: BackgroundWaitingSummary): string | undefined => {
+    if (summary.entityType === 'group') {
+      const byGroup = groupGatewayIds.get(summary.entityId);
+      if (byGroup) return byGroup;
+    }
+    if (summary.scope.kind === 'session') {
+      const sid = summary.scope.storedSessionId || summary.entityId;
+      const bySid = sessionGatewayIds.get(sid) || (summary.scope.liveSessionId ? sessionGatewayIds.get(summary.scope.liveSessionId) : undefined);
+      if (bySid) return bySid;
+    }
+    for (const p of coordinator.listUnresolvedPrompts()) {
+      const originGw = promptClients.get(p.canonicalKey)?.gatewayId;
+      if (!originGw) continue;
+      if (summary.entityType === 'group' && p.scope.kind === 'group' && p.scope.roomId === summary.entityId) {
+        return originGw;
+      }
+      if (summary.entityType === 'bot' && p.scope.kind === 'session' && p.scope.profile === summary.entityId) {
+        return originGw;
+      }
+      if (
+        p.scope.kind === 'session' &&
+        (p.scope.storedSessionId === summary.entityId || p.scope.liveSessionId === summary.entityId)
+      ) {
+        return originGw;
+      }
+    }
+    return undefined;
+  };
+
   const hasPendingPromptForSession = (
     storedSessionId: string,
     liveSessionId?: string | null,
-  ): boolean => coordinator.hasPendingPromptForSession(storedSessionId, liveSessionId);
+    gatewayId?: string,
+  ): boolean => {
+    if (gatewayId) {
+      const mappedGw = sessionGatewayIds.get(storedSessionId) || (liveSessionId ? sessionGatewayIds.get(liveSessionId) : undefined);
+      if (mappedGw && mappedGw !== gatewayId) return false;
+    }
+    return coordinator.hasPendingPromptForSession(storedSessionId, liveSessionId);
+  };
 
   const hasPendingPromptForGroup = (roomId: string): boolean =>
     Boolean(roomId && coordinator.getWaitingEntityMaps().groupWaitingReasons.has(roomId));
@@ -880,6 +941,7 @@ export function createInteractivePromptService(
     probeClassicPendingApprovalsIfRunning,
     reconcileGroupState,
     handleTurnAction,
+    resolveGatewayForSummary,
     clearSession,
     submitReply,
     lockClarifyAnswer,

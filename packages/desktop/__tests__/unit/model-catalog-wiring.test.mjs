@@ -72,11 +72,11 @@ test('模型目录接线源码守卫', async (t) => {
 
   await t.test('2. 拉取成功后必须同时写入目录与目录指纹', () => {
     assert.ok(
-      /state\.modelCatalog = catalog\.entries;[\s\S]{0,400}?state\.modelCatalogHash =/.test(rendererSource),
+      /(?:state|latestState)\.modelCatalog = catalog\.entries;[\s\S]{0,400}?(?:state|latestState)\.modelCatalogHash =/.test(rendererSource),
       '目录赋值后必须紧随指纹赋值（否则显示名变化不会触发重绘）',
     );
     assert.ok(
-      /state\.modelCatalogHash = modelCatalogFingerprint\(catalog\.entries\);/.test(rendererSource),
+      /(?:state|latestState)\.modelCatalogHash = modelCatalogFingerprint\(catalog\.entries\);/.test(rendererSource),
       '指纹必须由 core 的 modelCatalogFingerprint 计算（覆盖 unavailable/quant/context 等全部渲染字段），禁止在此手写子集',
     );
   });
@@ -84,14 +84,14 @@ test('模型目录接线源码守卫', async (t) => {
   await t.test('3. 两个失败分支都必须同时清空目录与指纹（禁止陈旧目录静默存活）', () => {
     // 分支 A：未连接网关
     assert.ok(
-      /if \(!(?:gatewayClient|client)\)[\s\S]{0,400}?state\.modelCatalog = \[\];[\s\S]{0,200}?state\.modelCatalogHash = '';/.test(
+      /if \(!(?:gatewayClient|client)\)[\s\S]{0,400}?(?:state|latestState)\.modelCatalog = \[\];[\s\S]{0,200}?(?:state|latestState)\.modelCatalogHash = '';/.test(
         rendererSource,
       ),
       '!gatewayClient 分支必须清空 modelCatalog 与 modelCatalogHash',
     );
     // 分支 B：拉取失败
     assert.ok(
-      /if \(!catalog\.ok\)[\s\S]{0,700}?state\.modelCatalog = \[\];[\s\S]{0,300}?state\.modelCatalogHash = '';/.test(
+      /if \(!catalog\.ok\)[\s\S]{0,700}?(?:state|latestState)\.modelCatalog = \[\];[\s\S]{0,300}?(?:state|latestState)\.modelCatalogHash = '';/.test(
         rendererSource,
       ),
       '拉取失败分支必须清空 modelCatalog 与 modelCatalogHash',

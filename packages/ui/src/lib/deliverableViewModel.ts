@@ -23,6 +23,7 @@ export interface DeliverableListRowVM {
   type: string;
   size: string;
   previewUrl?: string;
+  gatewayId?: string;
 }
 
 /**
@@ -85,6 +86,7 @@ export function buildDeliverableListItems(items: readonly DeliverableItem[]): De
       type: extLabel,
       size: '',
       ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
+      ...(item.gatewayId ? { gatewayId: item.gatewayId } : {}),
     };
   });
 }

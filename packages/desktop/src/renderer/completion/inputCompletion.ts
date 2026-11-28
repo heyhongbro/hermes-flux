@@ -66,6 +66,8 @@ export interface InputCompletionHost {
   render(): void;
   /** 网关客户端是否已连接（未连接时全部走本地降级） */
   isGatewayReady(): boolean;
+  /** 当前所属网关 ID（多网关下严格隔离斜杠目录与缓存） */
+  gatewayId?(): string;
   /** RPC 调用器 */
   rpcCaller(): IRpcCaller;
 }
@@ -76,15 +78,35 @@ export interface InputCompletionHost {
  */
 const COMPLETION_DEBOUNCE_MS = 120;
 
+interface CachedSlashCatalog {
+  slashCatalogSnapshot: SlashCommandOption[];
+  slashDesktopMarks: Map<string, string | null | undefined>;
+  slashAliasSet: Set<string>;
+  slashCanon: Record<string, string> | undefined;
+  slashCatalogLoaded: boolean;
+}
+
+function createEmptySlashCatalog(): CachedSlashCatalog {
+  return {
+    slashCatalogSnapshot: [],
+    slashDesktopMarks: new Map<string, string | null | undefined>(),
+    slashAliasSet: new Set<string>(),
+    slashCanon: undefined,
+    slashCatalogLoaded: false,
+  };
+}
+
 export function createInputCompletion(host: InputCompletionHost, interactiveService: InteractiveService) {
-  let slashCatalogSnapshot: SlashCommandOption[] = [];
-  /** 网关 desktop 分级标记（键为归一命令名），决定桌面端是否展示 */
-  let slashDesktopMarks = new Map<string, string | null | undefined>();
-  /** 网关 canon 推导出的别名集合，别名不在补全列表重复出现 */
-  let slashAliasSet = new Set<string>();
-  /** 网关原生 canon 别名映射快照 */
-  let slashCanon: Record<string, string> | undefined = undefined;
-  let slashCatalogLoaded = false;
+  const catalogByGateway = new Map<string, CachedSlashCatalog>();
+  const prefetchSeqByGateway = new Map<string, number>();
+
+  function currentGatewayKey(): string {
+    return (host.gatewayId?.() || '').trim() || '__default__';
+  }
+
+  function readActiveCatalog(): CachedSlashCatalog {
+    return catalogByGateway.get(currentGatewayKey()) ?? createEmptySlashCatalog();
+  }
   let slashDebounce: ReturnType<typeof setTimeout> | undefined;
   let pathDebounce: ReturnType<typeof setTimeout> | undefined;
   /**
@@ -119,12 +141,16 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
 
   async function prefetchSlashCatalog(): Promise<void> {
     if (!host.isGatewayReady()) return;
+    const targetGw = currentGatewayKey();
+    const myPrefetchSeq = (prefetchSeqByGateway.get(targetGw) ?? 0) + 1;
+    prefetchSeqByGateway.set(targetGw, myPrefetchSeq);
     try {
       const cat = await interactiveService.getCommandsCatalog(
         host.rpcCaller(),
         host.activeSessionId() || undefined,
         host.profileName() || undefined,
       );
+      if (prefetchSeqByGateway.get(targetGw) !== myPrefetchSeq) return;
       const items: SlashCommandOption[] = [];
       /**
        * 【规则】desktop 是分级标记，不是描述。历史上 `meta?.desktop || ''` 把
@@ -163,19 +189,25 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
         }
       }
       // 别名折叠与桌面可见性都在快照上做一遍：降级通道与实时通道必须同源。
-      slashCanon = cat.canon;
-      slashAliasSet = buildAliasSet(cat.canon);
-      slashDesktopMarks = desktopMarks;
+      const aliasSet = buildAliasSet(cat.canon);
       const seen = new Set<string>();
-      slashCatalogSnapshot = filterDesktopCommands({
+      const snapshot = filterDesktopCommands({
         items: items.filter((it) => (seen.has(it.name) ? false : (seen.add(it.name), true))),
         desktopMarks,
-        aliases: slashAliasSet,
+        aliases: aliasSet,
       });
-      slashCatalogLoaded = true;
+      catalogByGateway.set(targetGw, {
+        slashCatalogSnapshot: snapshot,
+        slashDesktopMarks: desktopMarks,
+        slashAliasSet: aliasSet,
+        slashCanon: cat.canon,
+        slashCatalogLoaded: true,
+      });
     } catch {
       // gate-degrade: 目录预取失败属可选加速，回退到按键时实时补全，不阻断输入
-      slashCatalogLoaded = false;
+      if (prefetchSeqByGateway.get(targetGw) === myPrefetchSeq) {
+        catalogByGateway.set(targetGw, createEmptySlashCatalog());
+      }
     }
   }
 
@@ -188,6 +220,7 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
     if (slashDebounce) clearTimeout(slashDebounce);
     slashDebounce = setTimeout(async () => {
       const mySeq = ++slashSeq;
+      const expectedGw = currentGatewayKey();
       let resolved: SlashCommandOption[] | null = null;
       if (host.isGatewayReady()) {
         try {
@@ -198,7 +231,7 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
             host.activeSessionId() || undefined,
             host.profileName() || undefined,
           );
-          if (mySeq !== slashSeq) return;
+          if (mySeq !== slashSeq || expectedGw !== currentGatewayKey()) return;
           const replaceFrom = typeof res.replace_from === 'number' ? res.replace_from : undefined;
           resolved = toSlashOptions(res.items || [], replaceFrom, t);
         } catch {
@@ -206,26 +239,27 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
           resolved = null;
         }
       }
-      if (mySeq !== slashSeq) return;
+      if (mySeq !== slashSeq || expectedGw !== currentGatewayKey()) return;
       // 【规则】`resolved !== null` 就代表请求成功，哪怕过滤后为空。
+      const activeCatalog = readActiveCatalog();
       const currentSessionKind = host.sessionKind ? host.sessionKind() : undefined;
       const isGroup = currentSessionKind === 'group_room' || currentSessionKind === 'group';
 
       let base = resolved !== null
         ? filterDesktopCommands({
             items: resolved,
-            desktopMarks: slashDesktopMarks,
-            aliases: slashAliasSet,
+            desktopMarks: activeCatalog.slashDesktopMarks,
+            aliases: activeCatalog.slashAliasSet,
             sessionKind: currentSessionKind,
           })
-        : slashCatalogSnapshot.filter((c) => {
+        : activeCatalog.slashCatalogSnapshot.filter((c) => {
             if (isGroup && c.isSkill) return false;
             return c.name.toLowerCase().includes(query.toLowerCase());
           });
       // 补充匹配的技能项（若 gateway 返回的列表未包含该技能；群聊模式严禁补充技能）
-      if (!isGroup && resolved !== null && slashCatalogSnapshot.length > 0) {
+      if (!isGroup && resolved !== null && activeCatalog.slashCatalogSnapshot.length > 0) {
         const existingNames = new Set(base.map((it) => it.name.toLowerCase()));
-        const matchingSkills = slashCatalogSnapshot.filter(
+        const matchingSkills = activeCatalog.slashCatalogSnapshot.filter(
           (c) => c.isSkill && c.name.toLowerCase().includes(query.toLowerCase()) && !existingNames.has(c.name.toLowerCase()),
         );
         if (matchingSkills.length > 0) {
@@ -287,15 +321,18 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
     prefetchSlashCatalog,
     requestSlashCompletion,
     requestPathCompletion,
-    getSlashCanon: () => slashCanon,
+    getSlashCanon: () => readActiveCatalog().slashCanon,
     dispose,
     /** 供测试与诊断读取，不参与业务判定 */
-    snapshotState: () => ({
-      catalogSize: slashCatalogSnapshot.length,
-      loaded: slashCatalogLoaded,
-      aliases: slashAliasSet.size,
-      marks: slashDesktopMarks.size,
-    }),
+    snapshotState: () => {
+      const activeCatalog = readActiveCatalog();
+      return {
+        catalogSize: activeCatalog.slashCatalogSnapshot.length,
+        loaded: activeCatalog.slashCatalogLoaded,
+        aliases: activeCatalog.slashAliasSet.size,
+        marks: activeCatalog.slashDesktopMarks.size,
+      };
+    },
   };
 }
 

@@ -1262,4 +1262,23 @@ test('setGatewaySecret / getGatewaySecret / deleteGatewaySecret 移动端沙箱�
   const fallbackSaved = await bridgeDegraded.setGatewaySecret?.('gw:fallback', 'temp-secret');
   assert.equal(fallbackSaved, true);
   assert.equal(await bridgeDegraded.getGatewaySecret?.('gw:fallback'), 'temp-secret');
+
+  // 7. 补齐 readSecretStoreFile 空白/数组 JSON 守卫、非字符串 key、deleteGatewaySecret 不存在键与磁盘写入失败降级
+  let storePayload = '   ';
+  const edgeBridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    filesystem: {
+      readFile: async () => ({ data: storePayload }),
+      writeFile: async () => { throw new Error('disk full'); },
+    },
+  });
+  assert.equal(await edgeBridge.getGatewaySecret?.('missing-k'), null);
+  storePayload = '["not","an","object"]';
+  assert.equal(await edgeBridge.getGatewaySecret?.('missing-k'), null);
+
+  assert.equal(await edgeBridge.setGatewaySecret?.('', 'v'), false);
+  storePayload = '{"other":"1"}';
+  assert.equal(await edgeBridge.deleteGatewaySecret?.('not-in-store'), false);
+  storePayload = '{"del-fail":"secret"}';
+  assert.equal(await edgeBridge.deleteGatewaySecret?.('del-fail'), false);
 });

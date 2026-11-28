@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ActivityTransitionTracker,
+  DEFAULT_CACHE_GATEWAY_ID,
   LiveStreamRegistry,
   SessionHandleRegistry,
 } from '@hermes-flux/core';
@@ -14,8 +15,10 @@ import { GATEWAY_REGISTRY_STORAGE_KEY } from '../../dist/renderer/gateway/gatewa
 import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 import {
   createActiveLiveSessionIdResolver,
+  createColdStartFocusRunner,
   createDesktopMultiGatewayWiring,
   createModelCatalogFetcher,
+  createMultiGatewayCoordinator,
 } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
 import {
   createInitialState,
@@ -481,7 +484,7 @@ test('M1.3 ModalInteraction / GroupOperation / ProfileManagement / MessageLoadin
   await flushMicrotasks(15);
   await loadSvc.loadMessagesInner('fc-other', undefined, undefined, 'gw-unmatched');
   await flushMicrotasks(15);
-  assert.deepEqual(discoveredBots, ['coder', 'plainbot', 'other']);
+  assert.deepEqual(discoveredBots, ['coder', 'plainbot', null]);
 });
 
 test('M1.3 SessionOperationService remaining edges & cross-gateway REST delete guard', async () => {
@@ -853,4 +856,195 @@ test('createModelCatalogFetcher: 群聊焦点或跨网关不存在的 profileNam
   state.activeFocus = { type: 'group', roomId: 'room-2', gatewayId: 'gw-2' };
   await fetcher();
   assert.deepEqual(catalogCalls, ['default', 'default'], '群聊焦点不得携带单聊 Bot Profile');
+});
+
+test('createModelCatalogFetcher: 并发切网关时 fetchGen + 目标网关双重守卫丢弃过期目录响应', async () => {
+  let releaseGw1;
+  const gw1Gate = new Promise((r) => { releaseGw1 = r; });
+  const state = {
+    gatewayCount: 2,
+    activeGatewayId: 'gw-1',
+    activeFocus: { type: 'session', sessionId: 's-1', gatewayId: 'gw-1' },
+    profileName: 'default',
+    profiles: [],
+    availableModels: [],
+    modelDetails: [],
+    modelCatalog: [],
+    modelCatalogHash: '',
+    currentProvider: '',
+    selectedModel: '',
+    dockNotice: 'keep',
+  };
+
+  const fetcher = createModelCatalogFetcher({
+    getState: () => state,
+    resolveActiveClient: (gw) => ({
+      async getModelCatalog() {
+        if (gw === 'gw-1') {
+          await gw1Gate;
+          return {
+            ok: true,
+            models: ['stale-gw1-model'],
+            details: [],
+            entries: [],
+            currentProvider: 'stale',
+            currentModel: 'stale-gw1-model',
+          };
+        }
+        return {
+          ok: true,
+          models: ['fresh-gw2-model'],
+          details: [],
+          entries: [{ id: 'fresh-gw2-model', label: 'Fresh', provider: 'openai' }],
+          currentProvider: 'openai',
+          currentModel: '',
+        };
+      },
+    }),
+    render: () => {},
+    t: (k) => k,
+  });
+
+  const p1 = fetcher({ clearNotice: false });
+  state.activeGatewayId = 'gw-2';
+  state.activeFocus = { type: 'session', sessionId: 's-2', gatewayId: 'gw-2' };
+  await fetcher({ clearNotice: true });
+  assert.equal(state.selectedModel, 'fresh-gw2-model');
+
+  releaseGw1();
+  await p1;
+  assert.equal(state.selectedModel, 'fresh-gw2-model', '慢返回的 gw-1 目录绝对禁止覆盖已切换的 gw-2 模型选择');
+});
+
+test('multiGatewayCoordinator: 冷启动缓存切片回填默认桶、syncPoolToState 自愈无 gatewayId 焦点与 coldStartFocus 多网关兜底', async () => {
+  // 1. seedCachedSlicesFromState: 无 gatewayId 的恢复条目归入 __default__ 槽位
+  const runtime = createMultiGatewayRuntime({
+    createClient: (cfg) => ({
+      config: cfg,
+      connected: false,
+      connect: async () => {},
+      disconnect: () => {},
+      listProfiles: async () => [],
+      listSessions: async () => [],
+      call: async () => ({}),
+      request: async () => null,
+      onEvent: () => () => {},
+      onStatusChange: () => () => {},
+    }),
+  });
+  runtime.syncGateways([
+    { id: DEFAULT_CACHE_GATEWAY_ID, name: 'G1', url: 'http://127.0.0.1:9119' },
+    { id: 'gw-2', name: 'G2', url: 'http://127.0.0.1:9120' },
+  ]);
+  const cState = createInitialState({ platform: 'win32' });
+  const seededCoord = createMultiGatewayCoordinator({
+    runtime,
+    getState: () => cState,
+    render: () => {},
+  });
+  const seeded = seededCoord.seedCachedSlicesFromState({
+    profiles: [{ name: 'newmediaboy', displayName: 'NewMedia' }],
+    sessions: [{ id: 's-default', title: 'S', timestamp: 1, time: '1', preview: '' }],
+    groups: [],
+  });
+  assert.equal(seeded, true);
+  assert.equal(cState.profiles.some((p) => p.name === 'newmediaboy' && p.gatewayId === DEFAULT_CACHE_GATEWAY_ID), true);
+  assert.equal(cState.sessions.some((s) => s.id === 's-default' && s.gatewayId === DEFAULT_CACHE_GATEWAY_ID), true);
+
+  // 2. syncPoolToState: 对 bot / session / group（含重名歧义消解）自愈 activeFocus.gatewayId 与迁移 sessionCwds
+  let mockView = {
+    isMultiGateway: true,
+    effectiveGatewayCount: 2,
+    profiles: [{ name: 'NewMediaBoy', gatewayId: DEFAULT_CACHE_GATEWAY_ID }, { name: 'dupBot', gatewayId: 'gw-b' }, { name: 'dupBot', gatewayId: 'gw-a' }],
+    sessions: [{ id: 'sess-heal', title: 'SH', gatewayId: 'gw-b', timestamp: 1, time: '1', preview: '' }],
+    groups: [{ roomId: 'room-heal', name: 'RH', members: ['default'], createdAt: 1, updatedAt: 1, gatewayId: 'gw-b' }],
+  };
+  const hState = createInitialState({ platform: 'win32' });
+  hState.gatewayCount = 2;
+  hState.activeSessionId = '20261123_161812_d53e35';
+  hState.sessionCwds = { '20261123_161812_d53e35': '/opt/data/profiles/newmediaboy' };
+  hState.activeFocus = { type: 'bot', botName: 'newmediaboy' };
+  const healCoord = createMultiGatewayCoordinator({
+    runtime: {
+      getSlot: () => undefined,
+      getClient: () => null,
+      getHealthSummary: () => ({
+        totalCount: 2,
+        onlineCount: 2,
+        allConnected: true,
+        anyConnected: true,
+        slots: [{ gatewayId: 'gw-a', connected: true }, { gatewayId: 'gw-b', connected: true }],
+      }),
+      buildAggregatedView: () => mockView,
+    },
+    getState: () => hState,
+    render: () => {},
+  });
+  healCoord.syncPoolToState();
+  assert.equal(hState.activeFocus.gatewayId, DEFAULT_CACHE_GATEWAY_ID);
+  assert.equal(hState.activeGatewayId, DEFAULT_CACHE_GATEWAY_ID);
+  assert.equal(hState.sessionCwds[`${DEFAULT_CACHE_GATEWAY_ID}::20261123_161812_d53e35`], '/opt/data/profiles/newmediaboy');
+
+  // 重名 bot 按 activeGatewayId 或 slots[0] 消岐；session / group 自愈；无匹配保持不变
+  hState.activeGatewayId = 'gw-b';
+  hState.activeFocus = { type: 'bot', botName: 'dupBot' };
+  healCoord.syncPoolToState();
+  assert.equal(hState.activeFocus.gatewayId, 'gw-b');
+
+  hState.activeGatewayId = '';
+  hState.activeFocus = { type: 'bot', botName: 'dupBot' };
+  healCoord.syncPoolToState();
+  assert.equal(hState.activeFocus.gatewayId, 'gw-a');
+
+  hState.activeFocus = { type: 'session', sessionId: 'sess-heal' };
+  healCoord.syncPoolToState();
+  assert.equal(hState.activeFocus.gatewayId, 'gw-b');
+
+  hState.activeFocus = { type: 'group', roomId: 'room-heal' };
+  healCoord.syncPoolToState();
+  assert.equal(hState.activeFocus.gatewayId, 'gw-b');
+
+  hState.activeFocus = { type: 'bot', botName: 'nonexistent' };
+  healCoord.syncPoolToState();
+  assert.equal(hState.activeFocus.gatewayId, undefined);
+
+  // 3. createColdStartFocusRunner: 多网关下缓存实体无 gatewayId 时从 slots[0] 兜底
+  const calls = [];
+  const csState = {
+    activeFocus: { type: 'session', sessionId: '' },
+    profilesPhase: 'ready',
+    gatewayUrl: '',
+    gatewayCount: 2,
+    gatewayConnected: true,
+    activeGatewayId: '',
+    gatewayHealthSummary: { slots: [{ gatewayId: '__default__', connected: true }] },
+    profileName: 'newmediaboy',
+    profiles: [{ name: 'newmediaboy' }],
+    sessions: [],
+  };
+  const coldBotRunner = createColdStartFocusRunner({
+    getState: () => csState,
+    resolveActiveClient: () => ({ call: async () => ({}) }),
+    getEffectiveUrl: (u) => u,
+    selectSession: async (id, opts) => calls.push(['session', id, opts?.gatewayId]),
+    openBotChat: async (bot, gw) => calls.push(['bot', bot, gw]),
+    getStorageItem: () => null,
+  });
+  await coldBotRunner.applyColdStartFocus();
+  assert.deepEqual(calls, [['bot', 'newmediaboy', '__default__']]);
+
+  const coldSessRunner = createColdStartFocusRunner({
+    getState: () => ({
+      ...csState,
+      profiles: [],
+      sessions: [{ id: 's-raw', title: 'Raw' }],
+    }),
+    resolveActiveClient: () => ({ call: async () => ({}) }),
+    getEffectiveUrl: (u) => u,
+    selectSession: async (id, opts) => calls.push(['session', id, opts?.gatewayId]),
+    openBotChat: async (bot, gw) => calls.push(['bot', bot, gw]),
+    getStorageItem: () => null,
+  });
+  await coldSessRunner.applyColdStartFocus();
+  assert.deepEqual(calls[1], ['session', 's-raw', '__default__']);
 });

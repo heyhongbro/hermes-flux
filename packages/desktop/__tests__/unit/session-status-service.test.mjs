@@ -922,3 +922,213 @@ test('SessionStatusService: 历史回切从 [ASYNC DELEGATION BATCH COMPLETE] �
     h.service.dispose();
   }
 });
+
+test('SessionStatusService: 补齐多网关注册表回退、大小写匹配、断线收口及 steer/interrupt 错误反馈全分支', async () => {
+  let failSteer = false;
+  let steerReject = false;
+  let failInterrupt = false;
+  let interruptFound = true;
+  let clientPresent = true;
+
+  const gw1Reg = new SessionHandleRegistry();
+  gw1Reg.register({ storedId: 'stored-gw1', liveId: 'live-gw1' });
+  const fallbackReg = new SessionHandleRegistry();
+  fallbackReg.register({ storedId: 'stored-def', liveId: 'live-def' });
+
+  const state = {
+    lang: 'zh',
+    activeFocus: { type: 'session', sessionId: 'stored-gw1', gatewayId: 'gw1' },
+    activeGatewayId: 'gw1',
+    gatewayCount: 2,
+    activeSessionId: 'stored-gw1',
+    activeLiveSessionId: '',
+    profileName: 'CODER',
+    inspectorCollapsed: true,
+    inspectorFullscreen: false,
+    rightPodMode: { kind: 'closed' },
+    sessions: [{ id: 'stored-gw1', gatewayId: 'gw1', title: 'GW1' }],
+    profiles: [
+      { name: 'coder', displayName: 'Coder Lower', gatewayId: 'gw1' },
+      { name: 'other', displayName: 'Other GW2', gatewayId: 'gw2' },
+    ],
+    groupRooms: [],
+    messages: [],
+  };
+
+  const notices = [];
+  const client = {
+    async call(method, params) {
+      if (method === 'subagent.steer') {
+        if (failSteer) throw new Error('steer rpc boom');
+        if (steerReject) return { status: 'rejected', text: params?.text || '' };
+        return { accepted: true, status: 'queued', text: params?.text || '' };
+      }
+      if (method === 'subagent.interrupt') {
+        if (failInterrupt) throw new Error('int rpc boom');
+        return { found: interruptFound, subagent_id: params?.subagent_id };
+      }
+      if (method === 'session.usage') return { context_used: 10, context_max: 100 };
+      if (method === 'subagent.list') return { subagents: [] };
+      if (method === 'spawn_tree.list') return { entries: [] };
+      if (method === 'session.transcript') return { rows: [], available: true, running: false };
+      return {};
+    },
+    async fetchSessionMessages() {
+      return { status: 'success', messages: [] };
+    },
+    async readFileText() {
+      return null;
+    },
+    async fetchGatewayConfig() {
+      return {};
+    },
+    async getSessionUsage(sessionId, profile) {
+      return this.call('session.usage', { session_id: sessionId, ...(profile ? { profile } : {}) });
+    },
+    async getSessionContextBreakdown(sessionId, profile) {
+      return this.call('session.context_breakdown', { session_id: sessionId, ...(profile ? { profile } : {}) });
+    },
+    async listSpawnTrees(sessionId, profile, limit) {
+      return this.call('spawn_tree.list', { session_id: sessionId, ...(profile ? { profile } : {}), ...(limit ? { limit } : {}) });
+    },
+    async loadSpawnTree(treePath, profile) {
+      return this.call('spawn_tree.load', { path: treePath, ...(profile ? { profile } : {}) });
+    },
+  };
+
+  const service = createSessionStatusService({
+    getState: () => state,
+    getGatewayClient: () => (clientPresent ? client : null),
+    getClientForGateway: (gwId) => (clientPresent && gwId !== 'dead-gw' ? client : null),
+    getSessionHandleRegistry: () => fallbackReg,
+    getSessionHandleRegistryForGateway: (gwId) => (gwId === 'gw1' ? gw1Reg : undefined),
+    getSessionMessagesCache: () => new Map(),
+    isStreamingActiveForCurrentSession: () => false,
+    getActiveStreamingStoredSessionId: () => null,
+    getActiveStreamingMessageId: () => null,
+    formatTimestamp: (ts) => String(ts),
+    scheduleToolPatch: () => {},
+    syncReactMessageList: () => {},
+    syncRightPod: () => {},
+    syncTitlebar: () => {},
+    openFilePreview: () => {},
+    insertQuoteToComposer: () => {},
+    setTimedDockNotice: (msg) => notices.push(msg),
+    render: () => {},
+    t: (k) => k,
+  });
+
+  try {
+    // 1. getSessionHandleRegistryForGateway 返回 undefined 时回落 getSessionHandleRegistry
+    assert.equal(service.getLiveSessionId('stored-def', 'gw2'), 'live-def');
+    assert.equal(service.getLiveSessionId('stored-gw1', 'gw1'), 'live-gw1');
+
+    // 2. 大小写不敏感匹配 profile ('CODER' -> 'coder')
+    const snapCase = service.getRightPodSnapshot();
+    assert.equal(snapCase.subject?.name, 'Coder Lower');
+
+    // 3. onSessionActivated 不传 profile & onLiveSessionReady 显式传 gatewayId='gw1' 不传 profile
+    service.onSessionActivated('stored-gw1', undefined, 'gw1');
+    service.onLiveSessionReady('stored-gw1', 'live-gw1', null, undefined, 'gw1');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 4. 在另一网关聚焦时调用 openSubagent 回退到 getTask(canonical)
+    state.activeGatewayId = 'gw2';
+    state.activeFocus = { type: 'session', sessionId: 'stored-gw2', gatewayId: 'gw2' };
+    state.activeSessionId = 'stored-gw2';
+    service.onGatewayTurnAction(
+      {
+        type: 'subagent-spawn',
+        subagentId: 'sub-cross',
+        parentSessionId: 'stored-gw1',
+        profile: 'coder',
+        title: 'Cross GW',
+      },
+      (id) => id,
+      'gw1',
+    );
+    service.openSubagent('sub-cross');
+    assert.equal(state.rightPodMode.kind, 'subagent');
+    assert.equal(state.rightPodMode.gatewayId, 'gw1');
+
+    // 5. subagent-log 在 rightPodMode !== 'subagent' 时不崩溃，以及无 gatewayId 的 subagent-spawn
+    state.rightPodMode = { kind: 'status' };
+    service.onGatewayTurnAction(
+      { type: 'subagent-log', subagentId: 'sub-cross', entry: { seq: 1, timestamp: 1, kind: 'stdout', text: 'bg' } },
+      (id) => id,
+      'gw1',
+    );
+    state.activeGatewayId = undefined;
+    state.activeFocus = { type: 'session', sessionId: 'stored-def' };
+    state.activeSessionId = 'stored-def';
+    service.onGatewayTurnAction(
+      {
+        type: 'subagent-spawn',
+        subagentId: 'sub-no-gw',
+        parentSessionId: 'stored-def',
+        profile: 'default',
+        title: 'No GW',
+      },
+      (id) => id,
+    );
+    assert.equal(service.subagentStore.getTask('sub-no-gw', 'default')?.goal, 'No GW');
+
+    // 6. steer / interrupt 错误反馈分支：rejected、rpc throw、found:false、无 client
+    const actions = service.getRightPodActions();
+    steerReject = true;
+    assert.equal(await actions.onSteerSubagent('sub-no-gw', 'steer rej'), false);
+    assert.equal(service.getRightPodSnapshot().steerFeedback?.status, 'rejected');
+    steerReject = false;
+
+    failSteer = true;
+    assert.equal(await actions.onSteerSubagent('sub-no-gw', 'steer err'), false);
+    assert.equal(service.getRightPodSnapshot().steerFeedback?.message, 'steer rpc boom');
+    failSteer = false;
+
+    interruptFound = false;
+    actions.onInterruptSubagent('sub-no-gw');
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    assert.ok(notices.includes('statusPod.notFoundOrEnded'));
+
+    failInterrupt = true;
+    actions.onInterruptSubagent('sub-no-gw');
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    assert.ok(notices.includes('int rpc boom'));
+
+    // 无 client / 无 targetStoredId 拦截
+    clientPresent = false;
+    assert.equal(await actions.onSteerSubagent('sub-no-gw', 'no client'), false);
+    actions.onInterruptSubagent('sub-no-gw');
+    clientPresent = true;
+
+    // 7. activeSessionId 为空时 snapshot.listSyncError === undefined；group 聚焦下加载非已有 task 的 subagent 早退
+    state.activeSessionId = '';
+    assert.equal(service.getRightPodSnapshot().listSyncError, undefined);
+    state.activeFocus = { type: 'group', roomId: 'room-1' };
+    state.rightPodMode = { kind: 'subagent', subagentId: 'unknown-sub', returnTo: 'status' };
+    service.syncPollingForCurrentMode();
+    await Promise.resolve();
+
+    // 8. onDisconnected('gw1') 当 affectsFocused=false 但 affectsSubagentPod=true 时收起 subagent 详情页
+    state.activeFocus = { type: 'session', sessionId: 'stored-gw2', gatewayId: 'gw2' };
+    state.activeGatewayId = 'gw2';
+    state.activeSessionId = 'stored-gw2';
+    state.rightPodMode = { kind: 'subagent', subagentId: 'sub-cross', returnTo: 'status', gatewayId: 'gw1' };
+    service.onDisconnected('gw1');
+    assert.notEqual(state.rightPodMode.kind, 'subagent');
+
+    // onDisconnected('gw1') 当 affectsFocused=true（传 explicit gatewayId 与当前聚焦相同）
+    state.activeFocus = { type: 'session', sessionId: 'stored-gw1', gatewayId: 'gw1' };
+    state.activeGatewayId = 'gw1';
+    service.onDisconnected('gw1');
+    assert.equal(service.subagentStore.getRunningCount('gw1'), 0);
+    state.activeFocus = { type: 'session', sessionId: 'stored-def' };
+    state.activeGatewayId = undefined;
+    service.onDisconnected();
+    assert.equal(service.getRunningSubagentCount(), 0);
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  } finally {
+    service.dispose();
+  }
+});

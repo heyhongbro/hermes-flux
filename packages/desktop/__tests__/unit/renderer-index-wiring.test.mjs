@@ -77,7 +77,7 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
   assert.match(source, /resolveBotNameForSession/);
   assert.match(source, /onActiveTurnDiscovered: [\s\S]{0,80}?gatewayEventDispatcher\.attachLiveTurnFromResume/);
   assert.match(source, /onReenterSameSession: \(\) => \{ void messageLoadingService\.refreshActiveSession\(\{ checkLiveTurn: true \}\); \},\s*onSyncFocusedStream: \(sid\) => gatewayEventDispatcher\.syncFocusedStreamingProjection\(sid/);
-  assert.match(source, /onWatchdogTurnStillRunning: \(sid, r\) => gatewayEventDispatcher\.reconcileActiveTurnFromResume\(sid, r/);
+  assert.match(source, /onWatchdogTurnStillRunning: \(sid, r, gw\) => gatewayEventDispatcher\.reconcileActiveTurnFromResume\(sid, r/);
   assert.match(source, /onWatchdogTurnCompleted: \(sid, gw\) => \{ if \(isFocusedGatewaySession\(state, sid, gw\)\) void messageLoadingService\.refreshActiveSession\(\{ forceRefreshAfterReconnect: true, checkLiveTurn: true \}\); \}/);
   assert.match(source, /onQueuedSubmitRace: \(sid, gw\) => \{ if \(isFocusedGatewaySession\(state, sid, gw\)\) return messageLoadingService\.refreshActiveSession\(\{ forceRefreshAfterReconnect: true, checkLiveTurn: true \}\); \}/);
   assert.match(source, /getTurnStartedSessionId: \(\) => turnStartedSessionId/);

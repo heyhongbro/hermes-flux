@@ -144,13 +144,14 @@ export interface MessageLoadingDeps {
   };
 
   // 状态栏与子 Agent 监控协同回调
-  readonly onSessionActivated?: (storedSessionId: string, profile?: string) => void;
-  readonly onSessionMessagesLoaded?: (storedSessionId: string) => void;
+  readonly onSessionActivated?: (storedSessionId: string, profile?: string, gatewayId?: string) => void;
+  readonly onSessionMessagesLoaded?: (storedSessionId: string, gatewayId?: string) => void;
   readonly onLiveSessionReady?: (
     storedSessionId: string,
     liveSessionId: string,
     info?: Record<string, unknown> | null,
     profile?: string,
+    gatewayId?: string,
   ) => void;
   readonly onCaptureInteractiveFence?: () => number;
   readonly onInteractiveResumeReconciled?: (input: {
@@ -318,7 +319,10 @@ export class MessageLoadingService {
   }
 
   private resolveForeverBotName(sessionId: string, gatewayId?: string): string | null {
-    const gwPrefix = gatewayId ? `${gatewayId.trim()}:` : '';
+    const gwCount = this.deps.getState().gatewayCount ?? 1;
+    const targetGw = gatewayId?.trim() || '';
+    const allowCrossGateway = !targetGw || gwCount < 2;
+    const gwPrefix = targetGw ? `${targetGw}:` : '';
     if (gwPrefix) {
       for (const [bKey, foreverId] of this.deps.botForeverChatCache.entries()) {
         if (foreverId === sessionId && bKey.startsWith(gwPrefix)) {
@@ -329,9 +333,24 @@ export class MessageLoadingService {
     for (const [bKey, foreverId] of this.deps.botForeverChatCache.entries()) {
       if (foreverId !== sessionId) continue;
       const sepIdx = bKey.indexOf(':');
-      return sepIdx >= 0 ? bKey.slice(sepIdx + 1) : bKey;
+      if (sepIdx >= 0) {
+        const keyGw = bKey.slice(0, sepIdx);
+        if (!allowCrossGateway && keyGw !== targetGw) continue;
+        return bKey.slice(sepIdx + 1);
+      }
+      if (allowCrossGateway) return bKey;
     }
     return null;
+  }
+
+  private isLoadStillCurrent(sessionId: string, expectedGen: number, targetGw?: string): boolean {
+    const state = this.deps.getState();
+    if (expectedGen !== this.activeLoadMessagesGeneration || state.activeSessionId !== sessionId) {
+      return false;
+    }
+    if (!targetGw || (state.gatewayCount ?? 1) < 2) return true;
+    const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+    return !activeGw || activeGw === targetGw;
   }
 
   /** 获取当前代际计数 */
@@ -382,20 +401,25 @@ export class MessageLoadingService {
     if (!sessionId) return false;
     const state = this.deps.getState();
     const key = this.scopedKey(sessionId, gatewayId);
-    const parents = resolveLineageChain(sessionId, state.sessions).slice(1);
+    const scopedSessions =
+      gatewayId && (state.gatewayCount ?? 1) >= 2
+        ? state.sessions.filter((s) => !s.gatewayId || s.gatewayId === gatewayId)
+        : state.sessions;
+    const parents = resolveLineageChain(sessionId, scopedSessions).slice(1);
     return parents.some((id) => this.sessionServerOffset.get(`${key}:${id}:exhausted`) !== 1);
   }
 
   /** 解析网关原始消息行 */
-  parseRawMessages(list: unknown[]): MessageViewModel[] {
+  parseRawMessages(list: unknown[], gatewayId?: string): MessageViewModel[] {
     const state = this.deps.getState();
-    return parseTranscriptRows(list, {
+    const parsed = parseTranscriptRows(list, {
       scope: {
         isGroupRoom: state.activeFocus.type === 'group',
         isBotRoom: state.activeFocus.type === 'bot',
       },
       formatTimestamp: this.deps.formatTimestamp,
     });
+    return gatewayId ? parsed.map((m) => ({ ...m, gatewayId })) : parsed;
   }
 
   /** 会话历史加载入口 */
@@ -517,7 +541,7 @@ export class MessageLoadingService {
       || (state.activeFocus.type === 'bot' ? state.activeFocus.botName : state.profileName)
       || 'default';
 
-    this.deps.onSessionActivated?.(sessionId, resolvedBotName);
+    this.deps.onSessionActivated?.(sessionId, resolvedBotName, targetGw);
 
     const cached = silent ? undefined : this.deps.sessionMessagesCache.get(cacheKey);
     if (!silent) {
@@ -565,6 +589,7 @@ export class MessageLoadingService {
               ...state.messages,
               {
                 id: existingStream.messageId,
+                ...(targetGw ? { gatewayId: targetGw } : {}),
                 role: 'assistant',
                 content: existingStream.accumulatedText,
                 timestamp: this.deps.formatTimestamp(existingStream.startedAt),
@@ -586,7 +611,7 @@ export class MessageLoadingService {
           resolvedBotName,
           Boolean(silent && state.messages.length > 0),
         );
-        if (currentGen !== this.activeLoadMessagesGeneration || state.activeSessionId !== sessionId) return;
+        if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
         const rawCheckInfo = (
           checkRes && typeof checkRes === 'object' && checkRes.info && typeof checkRes.info === 'object'
             ? checkRes.info
@@ -596,7 +621,7 @@ export class MessageLoadingService {
         if (checkHandles) {
           handleRegistry.register(checkHandles);
           state.activeLiveSessionId = checkHandles.liveId;
-          this.deps.onLiveSessionReady?.(checkHandles.storedId, checkHandles.liveId, rawCheckInfo, resolvedBotName);
+          this.deps.onLiveSessionReady?.(checkHandles.storedId, checkHandles.liveId, rawCheckInfo, resolvedBotName, targetGw);
         } else {
           state.activeLiveSessionId = sessionId;
         }
@@ -640,10 +665,10 @@ export class MessageLoadingService {
       try {
         const opened = await this.deps.cacheService.openChannel(cacheRef, MESSAGE_CACHE_LIMIT);
         cacheFenceMax = opened.fenceMax;
-        const stillCurrent = currentGen === this.activeLoadMessagesGeneration && state.activeSessionId === sessionId;
+        const stillCurrent = this.isLoadStillCurrent(sessionId, currentGen, targetGw);
         if (opened.rows.length > 0 && stillCurrent && state.messages.length === 0) {
           this.syncUntrustedCacheOrderFlag(sessionId, opened.rows, targetGw);
-          state.messages = sortByDisplayAsc(opened.rows).map(toMessageViewModel);
+          state.messages = sortByDisplayAsc(opened.rows).map((row) => toMessageViewModel(row, targetGw));
           this.deps.sessionMessagesCache.set(cacheKey, state.messages);
           this.sessionServerOffset.set(cacheKey, Math.max(
             this.sessionServerOffset.get(cacheKey) || 0,
@@ -684,20 +709,20 @@ export class MessageLoadingService {
         includeCompacted: true,
       });
 
-      if (currentGen !== this.activeLoadMessagesGeneration || state.activeSessionId !== sessionId) {
+      if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) {
         this.deps.logSession?.debug('discarded stale REST history due to session switch', { sessionId, currentGen });
         return;
       }
 
       if (outcome.status === 'success' && outcome.messages.length > 0) {
-        const parsed = this.parseRawMessages(outcome.messages);
+        const parsed = this.parseRawMessages(outcome.messages, targetGw);
         const existing = this.deps.sessionMessagesCache.get(cacheKey);
         const sessionHistoryTrust = this.sessionHistoryTrust;
         const serverPriority = takeServerPriority(sessionHistoryTrust, cacheKey);
         const replaceUntrustedCache = this.untrustedOrderCacheSessions.delete(cacheKey);
         if (replaceUntrustedCache) {
           await cacheService.dropChannel(cacheRef);
-          if (currentGen !== this.activeLoadMessagesGeneration || state.activeSessionId !== sessionId) return;
+          if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
           cacheFenceMax = 0;
           this.sessionServerOffset.delete(cacheKey);
         }
@@ -742,7 +767,7 @@ export class MessageLoadingService {
         if (!silent || messagesChanged) {
           state.dockNotice = '';
         }
-        this.deps.onSessionMessagesLoaded?.(sessionId);
+        this.deps.onSessionMessagesLoaded?.(sessionId, targetGw);
         if (streamFinishedOnReconnect) {
           (this.reconnectHooks.onForceSyncMessageList ?? this.deps.onForceSyncMessageList)?.(true);
         }
@@ -784,7 +809,7 @@ export class MessageLoadingService {
         if (handles) {
           handleRegistry.register(handles);
           state.activeLiveSessionId = handles.liveId;
-          this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, resolvedBotName);
+          this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, resolvedBotName, targetGw);
         } else {
           state.activeLiveSessionId = sessionId;
         }
@@ -833,14 +858,14 @@ export class MessageLoadingService {
         if (!fastLoaded) {
           const list = Array.isArray(res?.messages) ? res.messages : Array.isArray(res?.history) ? res.history : [];
           if (list.length > 0) {
-            const parsed = this.parseRawMessages(list);
+            const parsed = this.parseRawMessages(list, targetGw);
             const existing = this.deps.sessionMessagesCache.get(cacheKey);
             const sessionHistoryTrust = this.sessionHistoryTrust;
             const wsServerPriority = takeServerPriority(sessionHistoryTrust, cacheKey);
             const replaceUntrustedCache = this.untrustedOrderCacheSessions.delete(cacheKey);
             if (replaceUntrustedCache) {
               await cacheService.dropChannel(cacheRef);
-              if (currentGen !== this.activeLoadMessagesGeneration || state.activeSessionId !== sessionId) return;
+              if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
               cacheFenceMax = 0;
               this.sessionServerOffset.delete(cacheKey);
             }
@@ -849,7 +874,7 @@ export class MessageLoadingService {
             this.deps.persistMessagesToCache(cacheRef, merged, cacheFenceMax);
             this.syncActiveSessionPreviewToRail(sessionId, merged, resolvedBotName, targetGw);
             state.messages = merged;
-            this.deps.onSessionMessagesLoaded?.(sessionId);
+            this.deps.onSessionMessagesLoaded?.(sessionId, targetGw);
             this.sessionAuthoritativeOffset.set(
               cacheKey,
               Math.max(this.sessionAuthoritativeOffset.get(cacheKey) || 0, parsed.length),
@@ -910,7 +935,7 @@ export class MessageLoadingService {
           ms: Math.round((performance.now() - rpcStartedAt) * 10) / 10,
         });
       } catch (e) {
-        if (!fastLoaded && currentGen === this.activeLoadMessagesGeneration && state.activeSessionId === sessionId) {
+        if (!fastLoaded && this.isLoadStillCurrent(sessionId, currentGen, targetGw)) {
           console.warn('[Hermes Gateway] Failed to load messages via RPC fallback:', e);
           const errText = describeRpcError(e);
           state.messages = [];
@@ -977,7 +1002,11 @@ export class MessageLoadingService {
       return null;
     };
 
-    const lineageChain = resolveLineageChain(sessionId, state.sessions);
+    const scopedSessions =
+      targetGw && (state.gatewayCount ?? 1) >= 2
+        ? state.sessions.filter((s) => !s.gatewayId || s.gatewayId === targetGw)
+        : state.sessions;
+    const lineageChain = resolveLineageChain(sessionId, scopedSessions);
 
     try {
       let batchAppended = false;
@@ -993,8 +1022,13 @@ export class MessageLoadingService {
             channelId: sessionId,
           };
           const localOlderRows = await this.deps.cacheService.readOlderRows(cacheRef, oldestRowId, 100);
+          if (!this.isLoadStillCurrent(sessionId, guard.generation, targetGw)) {
+            state.isLoadingOlder = false;
+            this.deps.syncPromptNavigatorMeta();
+            return;
+          }
           if (localOlderRows.length > 0) {
-            const cachedBatch = sortByDisplayAsc(localOlderRows).map(toMessageViewModel);
+            const cachedBatch = sortByDisplayAsc(localOlderRows).map((row) => toMessageViewModel(row, targetGw));
             const before = state.messages.length;
             state.messages = planOlderBatchPrependMerge(cachedBatch, state.messages, { timelineSessionId: sessionId, fallbackSessionId: sessionId });
             const added = state.messages.length - before;
@@ -1045,7 +1079,10 @@ export class MessageLoadingService {
 
           const guarded = await runGuarded<SessionMessagesOutcome>(
             guard,
-            () => ({ sessionId: state.activeSessionId, generation: this.activeLoadMessagesGeneration }),
+            () => ({
+              sessionId: this.isLoadStillCurrent(sessionId, guard.generation, targetGw) ? state.activeSessionId : '',
+              generation: this.activeLoadMessagesGeneration,
+            }),
             () => undefined,
             () => gatewayClient.fetchSessionMessages(targetId, {
               limit: OLDER_BATCH_PAGE_SIZE,
@@ -1091,7 +1128,7 @@ export class MessageLoadingService {
             const text = typeof m.content === 'string' ? m.content : '';
             return !text.startsWith('[CONTEXT COMPACTION');
           });
-          const batch = this.parseRawMessages(payload);
+          const batch = this.parseRawMessages(payload, targetGw);
 
           const before = state.messages.length;
           const mergeResult = planOlderBatchPrependMergeDetailed(batch, state.messages, {
@@ -1241,10 +1278,11 @@ export class MessageLoadingService {
     }
 
     // 2. 若为普通会话，更新该普通会话的预览与时间戳
+    const allowCrossGw = !targetGw || (state.gatewayCount ?? 1) < 2;
     const sess =
       state.sessions.find((s) => s.id === sessionId && (!botName || s.botName === botName) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
       || state.sessions.find((s) => s.id === sessionId && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
-      || state.sessions.find((s) => s.id === sessionId);
+      || (allowCrossGw ? state.sessions.find((s) => s.id === sessionId) : undefined);
     if (sess) {
       const lastMsg = visibleMessages[visibleMessages.length - 1];
       const lastText = (lastMsg.content || lastMsg.thought || '').slice(0, 100).replace(/\s+/g, ' ').trim();

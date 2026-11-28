@@ -48,6 +48,7 @@ export interface GroupOperationDeps {
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly onActiveFocusChanged?: () => void;
+  readonly onDropConversationScope?: (scopeKey: string) => void;
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly disarmRollbackOnLeave: () => void;
@@ -74,11 +75,12 @@ export interface GroupOperationDeps {
   readonly logSession?: Pick<FluxLogger, 'debug'> | GuardedRunLogger;
   readonly setPendingScrollToBottom?: (pending: boolean) => void;
   readonly groupRoomStore?: GroupRoomStore;
+  readonly getGroupRoomStoreForGateway?: (gatewayId?: string) => GroupRoomStore | undefined;
   readonly cancelColdStartFocus?: () => void;
   readonly sessionMessagesCache?: Map<string, MessageViewModel[]>;
   beginSessionEnter?: SessionEnterBeginHook;
   captureStreamAnchor?: GroupAnchorCapturer;
-  readonly onGroupActivated?: (roomId: string) => void;
+  readonly onGroupActivated?: (roomId: string, gatewayId?: string) => void;
   readonly activeRunningSessionIds?: Set<string>;
   readonly activeRunningBotNames?: Set<string>;
   readonly onGroupDisbanded?: (roomId: string) => void;
@@ -106,6 +108,8 @@ export interface GroupOperationService {
 export function createGroupOperationService(deps: GroupOperationDeps): GroupOperationService {
   const hostedRoomIds = new Set<string>();
   const groupRoomStore = deps.groupRoomStore ?? new GroupRoomStore();
+  const resolveGroupStore = (gatewayId?: string): GroupRoomStore =>
+    deps.getGroupRoomStoreForGateway?.(gatewayId) ?? groupRoomStore;
 
   function isHostedRoom(id: string): boolean {
     return hostedRoomIds.has(id) || deps.getState().groupRooms.some((g) => g.roomId === id);
@@ -183,10 +187,12 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
     }
     const roomId = state.activeFocus.roomId;
     const activeGw = state.activeFocus.gatewayId || state.activeGatewayId;
+    const allowCross = !activeGw || (state.gatewayCount ?? 1) < 2;
     const members =
       (state.groupRooms.find((g) => g.roomId === roomId && (!activeGw || !g.gatewayId || g.gatewayId === activeGw)) ??
-        state.groupRooms.find((g) => g.roomId === roomId))?.members ?? [];
-    state.activeGroupSpeaker = resolveGroupSpeaker(state.messages, members, state.profiles);
+        (allowCross ? state.groupRooms.find((g) => g.roomId === roomId) : undefined))?.members ?? [];
+    const scopedProfiles = allowCross ? state.profiles : state.profiles.filter((p) => !p.gatewayId || p.gatewayId === activeGw);
+    state.activeGroupSpeaker = resolveGroupSpeaker(state.messages, members, scopedProfiles);
   }
 
   /**
@@ -219,7 +225,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
 
     const targetRoom =
       state.groupRooms.find((r) => r.roomId === roomId && (!gatewayId || !r.gatewayId || r.gatewayId === gatewayId)) ??
-      state.groupRooms.find((r) => r.roomId === roomId);
+      (!gatewayId || (state.gatewayCount ?? 1) < 2 ? state.groupRooms.find((r) => r.roomId === roomId) : undefined);
     const targetGw = gatewayId || targetRoom?.gatewayId || state.activeGatewayId;
     const outgoingGw = state.activeFocus?.gatewayId || state.activeGatewayId;
 
@@ -244,20 +250,19 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
       state.profileName = 'default';
     }
     state.activeGatewayId = targetGw;
+    state.activeSessionId = '';
+    state.activeLiveSessionId = '';
     state.activeFocus = targetGw ? { type: 'group', roomId, gatewayId: targetGw } : { type: 'group', roomId };
     deps.onActiveFocusChanged?.();
     const scopedGroupKey = resolveScopedEntityRuntimeKey(roomId, targetGw, state.gatewayCount);
     applyEnteredRead(deps.unreadGroupRoomIds, scopedGroupKey);
     deps.activityTransitionTracker.clear('group', scopedGroupKey);
-
-    state.activeSessionId = '';
-    state.activeLiveSessionId = '';
     state.isStreaming = false;
     state.messages = [];
     state.isLoadingOlder = false;
     state.hasOlderMessages = false;
     state.activeGroupSpeaker = null;
-    deps.onGroupActivated?.(roomId);
+    deps.onGroupActivated?.(roomId, targetGw);
 
     // 切换房间时重置线程上下文，避免跨房间误用同一 thread_id
     deps.turnExecutionService.resetActiveGroupThread();
@@ -269,6 +274,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
     const guard = { sessionId: roomId, generation };
 
     const client = deps.getClientForGateway ? deps.getClientForGateway(targetGw) : deps.getGatewayClient();
+    const activeStore = resolveGroupStore(targetGw);
     let fetchedLogs: GroupMessageEntry[] = [];
 
     if (client) {
@@ -285,7 +291,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
             generation: deps.getCurrentLoadMessagesGeneration(),
           }),
           () => undefined,
-          () => groupRoomStore.fetchLogs(roomId, client),
+          () => activeStore.fetchLogs(roomId, client),
           deps.logSession,
         );
         if (guarded.status === 'discarded') return;
@@ -296,6 +302,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
             const senderName = entry.senderProfile || 'Agent';
             return {
               id: entry.messageId || `g_msg_${idx}`,
+              ...(targetGw ? { gatewayId: targetGw } : {}),
               role: entry.actorKind === 'user' || entry.senderProfile === 'user' ? 'user' : 'assistant',
               content: entry.text,
               sender: senderName,
@@ -309,6 +316,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
           state.messages = [
             {
               id: 'group_seed_notice',
+              ...(targetGw ? { gatewayId: targetGw } : {}),
               role: 'system',
               content: deps.t('group.welcomeInit', { name: roomName, members: membersText }),
               timestamp: deps.formatTimestamp(Date.now()),
@@ -322,6 +330,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
         state.messages = [
           {
             id: 'group_seed_notice',
+            ...(targetGw ? { gatewayId: targetGw } : {}),
             role: 'system',
             content: deps.t('group.welcomeReady', { name: roomName, members: membersText }),
             timestamp: deps.formatTimestamp(Date.now()),
@@ -330,12 +339,13 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
       }
     } else {
       // 离线或网关未连接兜底：使用内存已有日志或种子欢迎语呈现
-      const cachedLogs = groupRoomStore.getLogs(roomId);
+      const cachedLogs = activeStore.getLogs(roomId);
       if (cachedLogs.length > 0) {
         state.messages = cachedLogs.map((entry, idx): MessageViewModel => {
           const senderName = entry.senderProfile || 'Agent';
           return {
             id: entry.messageId || `g_msg_${idx}`,
+            ...(targetGw ? { gatewayId: targetGw } : {}),
             role: entry.actorKind === 'user' || entry.senderProfile === 'user' ? 'user' : 'assistant',
             content: entry.text,
             sender: senderName,
@@ -349,6 +359,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
         state.messages = [
           {
             id: 'group_seed_notice',
+            ...(targetGw ? { gatewayId: targetGw } : {}),
             role: 'system',
             content: deps.t('group.welcomeInit', { name: roomName, members: membersText }),
             timestamp: deps.formatTimestamp(Date.now()),
@@ -391,7 +402,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
       ? deps.getClientForGateway(targetGw)
       : deps.getGatewayClient();
     if (!client) return null;
-    return await groupRoomStore.createRoom(title, members, client);
+    return await resolveGroupStore(targetGw).createRoom(title, members, client);
   }
 
   async function disbandGroupRoom(roomId: string, gatewayId?: string): Promise<void> {
@@ -404,7 +415,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
       ? deps.getClientForGateway(targetGw)
       : deps.getGatewayClient();
     if (!client) return;
-    const ok = await groupRoomStore.disbandRoom(roomId, client);
+    const ok = await resolveGroupStore(targetGw).disbandRoom(roomId, client);
     if (!ok) throw new Error('Room disband rejected by gateway');
     const matchesRoom = (r: { roomId: string; gatewayId?: string }): boolean =>
       r.roomId === roomId && (!targetGw || !r.gatewayId || r.gatewayId === targetGw);
@@ -421,6 +432,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
     deps.unreadGroupRoomIds.delete(roomKey);
     deps.activityTransitionTracker.clear('group', roomKey);
     deps.onGroupDisbanded?.(roomId);
+    deps.onDropConversationScope?.(`${targetGw || ''}::group:${roomId}`);
     await fetchGroupRooms();
     if (state.activeFocus.type === 'group' && state.activeFocus.roomId === roomId) {
       state.activeGroupSpeaker = null;
@@ -438,6 +450,7 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
         state.isStreaming = false;
         state.messagesPhase = 'ready';
         state.messages = [];
+        deps.onActiveFocusChanged?.();
         deps.render();
       }
     }

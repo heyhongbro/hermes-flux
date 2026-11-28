@@ -408,6 +408,8 @@ test('M1.3 coverage closure Part 3: cache restore, avatar resolver, pool owner, 
     assert.equal(snapB.groupMembers?.length, 3);
     assert.equal(snapB.groupMembers?.[0].avatar, 'av-b');
     mState.activeFocus = { type: 'group', roomId: 'r-fb', gatewayId: 'gw-b' };
+    assert.equal(mobileNoOrg.buildSnapshot().groupMembers?.length, 0);
+    mState.activeFocus = { type: 'group', roomId: 'r-fb', gatewayId: 'gw-a' };
     assert.equal(mobileNoOrg.buildSnapshot().groupMembers?.length, 1);
     mState.activeGatewayId = '';
     mState.activeFocus = { type: 'group', roomId: 'r-unscoped' };

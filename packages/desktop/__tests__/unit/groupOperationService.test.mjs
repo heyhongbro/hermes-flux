@@ -304,3 +304,37 @@ test('groupOperationService: 跨网关或离开 Bot 进入群聊前必须将过�
   assert.deepEqual(seenOnFocus, ['default']);
 });
 
+test('groupOperationService: disbandGroupRoom 触发 onDropConversationScope 与 onActiveFocusChanged', async () => {
+  const dropped = [];
+  let focusChanged = 0;
+  const deps = createMockGroupDeps({
+    state: {
+      gatewayCount: 2,
+      activeGatewayId: 'gw-2',
+      activeFocus: { type: 'group', roomId: 'room-gw2', gatewayId: 'gw-2' },
+      activeSessionId: '',
+      sessions: [],
+      groupRooms: [{ roomId: 'room-gw2', name: 'GW2 Room', members: ['a'], gatewayId: 'gw-2' }],
+    },
+    gatewayClient: {
+      call: async (method) => {
+        if (method === 'groups.disband') return { tombstone: true };
+        return { rooms: [] };
+      },
+      request: async (method) => {
+        if (method === 'groups.disband') return { tombstone: true };
+        return { rooms: [] };
+      },
+      listProfiles: async () => [],
+    },
+    onActiveFocusChanged: () => {
+      focusChanged += 1;
+    },
+  });
+  deps.onDropConversationScope = (k) => dropped.push(k);
+  const service = createGroupOperationService(deps);
+  await service.disbandGroupRoom('room-gw2', 'gw-2');
+  assert.deepEqual(dropped, ['gw-2::group:room-gw2']);
+  assert.equal(focusChanged >= 1, true);
+});
+

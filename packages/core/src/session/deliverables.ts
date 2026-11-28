@@ -64,6 +64,7 @@ export interface DeliverableAttachmentInput {
 
 export interface DeliverableMessageInput {
   id: string;
+  gatewayId?: string;
   role: 'user' | 'assistant' | 'system';
   content?: string;
   toolCalls?: readonly DeliverableToolInput[];
@@ -84,6 +85,7 @@ export interface DeliverableItem {
   name: string;
   mime?: string;
   previewUrl?: string;
+  gatewayId?: string;
   messageId: string;
   source: DeliverableSource;
 }
@@ -462,8 +464,14 @@ function pushDeliverable(
   const existingIdx = seen.get(key);
   if (existingIdx !== undefined) {
     const existing = items[existingIdx];
-    if (!existing.previewUrl && entry.previewUrl) {
-      items[existingIdx] = { ...existing, previewUrl: entry.previewUrl };
+    const nextPreview = !existing.previewUrl && entry.previewUrl ? entry.previewUrl : undefined;
+    const nextGw = !existing.gatewayId && entry.gatewayId ? entry.gatewayId : undefined;
+    if (nextPreview || nextGw) {
+      items[existingIdx] = {
+        ...existing,
+        ...(nextPreview ? { previewUrl: nextPreview } : {}),
+        ...(nextGw ? { gatewayId: nextGw } : {}),
+      };
     }
     return;
   }
@@ -682,6 +690,7 @@ export function extractMessageDeliverables(
 
   const items: DeliverableItem[] = [];
   const seen = new Map<string, number>();
+  const msgGwProps = message.gatewayId ? { gatewayId: message.gatewayId } : {};
 
   // 1. 工具调用直接产物（tool.complete.image_path、inline_diff、写/生成工具路径、以及工具输出里的 MEDIA: 指令）
   for (const tc of message.toolCalls ?? []) {
@@ -695,6 +704,7 @@ export function extractMessageDeliverables(
           kind: classifyDeliverableKind(target),
           path: target,
           name: extractBasename(target) || target,
+          ...msgGwProps,
           messageId: message.id,
           source: 'tool_image',
         });
@@ -719,6 +729,7 @@ export function extractMessageDeliverables(
         kind: classifyDeliverableKind(p),
         path: p,
         name: extractBasename(p) || p,
+        ...msgGwProps,
         messageId: message.id,
         source: 'tool_write',
       });
@@ -731,6 +742,7 @@ export function extractMessageDeliverables(
           kind: classifyDeliverableKind(p),
           path: p,
           name: extractBasename(p) || p,
+          ...msgGwProps,
           messageId: message.id,
           source: 'media_tag',
         });
@@ -751,6 +763,7 @@ export function extractMessageDeliverables(
       name: att.name || extractBasename(target) || 'asset',
       ...(att.mime ? { mime: att.mime } : {}),
       ...(previewUrl ? { previewUrl } : {}),
+      ...msgGwProps,
       messageId: message.id,
       source: 'content_part',
     });
@@ -766,6 +779,7 @@ export function extractMessageDeliverables(
           kind: classifyDeliverableKind(p),
           path: p,
           name: extractBasename(p) || p,
+          ...msgGwProps,
           messageId: message.id,
           source: 'media_tag',
         });
@@ -789,6 +803,7 @@ export function extractMessageDeliverables(
           path: img.path,
           name: extractBasename(img.path) || img.alt || 'image',
           ...(isDirectUrl ? { previewUrl: img.path } : {}),
+          ...msgGwProps,
           messageId: message.id,
           source: 'markdown_image',
         });
@@ -798,6 +813,7 @@ export function extractMessageDeliverables(
           kind: classifyDeliverableKind(lnk.path),
           path: lnk.path,
           name: extractBasename(lnk.path) || lnk.label || lnk.path,
+          ...msgGwProps,
           messageId: message.id,
           source: 'markdown_link',
         });
@@ -819,6 +835,7 @@ export function extractMessageDeliverables(
           kind: classifyDeliverableKind(candidate),
           path: candidate,
           name: extractBasename(candidate) || candidate,
+          ...msgGwProps,
           messageId: message.id,
           source: 'verified_mention',
         });
@@ -848,6 +865,7 @@ export function extractTurnDeliverables(
         name: item.name,
         ...(item.mime ? { mime: item.mime } : {}),
         ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
+        ...(item.gatewayId ? { gatewayId: item.gatewayId } : {}),
         messageId: item.messageId,
         source: item.source,
       });
@@ -855,9 +873,10 @@ export function extractTurnDeliverables(
   }
 
   // Tier A 补充：子代理显式写入文件（subagent.*.files_written）
-  const assistantIds = messages.filter((m) => m.role === 'assistant').map((m) => m.id);
-  const anchorMsgId = assistantIds[assistantIds.length - 1] || messages[0]?.id || 'subagent';
-  if (assistantIds.length > 0 && options?.subagentWrittenPaths?.length) {
+  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
+  const anchorMsg = assistantMsgs[assistantMsgs.length - 1] ?? messages[0];
+  const anchorMsgId = anchorMsg?.id || 'subagent';
+  if (assistantMsgs.length > 0 && options?.subagentWrittenPaths?.length) {
     for (const rawWritten of options.subagentWrittenPaths) {
       const target = normalizeCandidateTarget(rawWritten);
       if (!target) continue;
@@ -865,6 +884,7 @@ export function extractTurnDeliverables(
         kind: classifyDeliverableKind(target),
         path: target,
         name: extractBasename(target) || target,
+        ...(anchorMsg?.gatewayId ? { gatewayId: anchorMsg.gatewayId } : {}),
         messageId: anchorMsgId,
         source: 'subagent_write',
       });
@@ -890,6 +910,7 @@ export function extractTurnDeliverables(
           kind: classifyDeliverableKind(candidate),
           path: candidate,
           name: extractBasename(candidate) || candidate,
+          ...(msg.gatewayId ? { gatewayId: msg.gatewayId } : {}),
           messageId: msg.id,
           source: 'turn_corroborated',
         });
@@ -901,6 +922,7 @@ export function extractTurnDeliverables(
           kind: classifyDeliverableKind(candidate),
           path: candidate,
           name: extractBasename(candidate) || candidate,
+          ...(msg.gatewayId ? { gatewayId: msg.gatewayId } : {}),
           messageId: msg.id,
           source: 'verified_mention',
         });
@@ -979,6 +1001,7 @@ export function extractSessionDeliverables(
         name: item.name,
         ...(item.mime ? { mime: item.mime } : {}),
         ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
+        ...(item.gatewayId ? { gatewayId: item.gatewayId } : {}),
         messageId: item.messageId,
         source: item.source,
       });
@@ -987,7 +1010,8 @@ export function extractSessionDeliverables(
 
   // 会话级子代理写入清单（兜底并去重合并）
   if (options?.subagentWrittenPaths?.length) {
-    const fallbackMsgId = messages.filter((m) => m.role === 'assistant').at(-1)?.id || 'subagent';
+    const fallbackAssistant = messages.filter((m) => m.role === 'assistant').at(-1);
+    const fallbackMsgId = fallbackAssistant?.id || 'subagent';
     for (let j = options.subagentWrittenPaths.length - 1; j >= 0; j--) {
       const rawWritten = options.subagentWrittenPaths[j];
       const target = normalizeCandidateTarget(rawWritten);
@@ -996,6 +1020,7 @@ export function extractSessionDeliverables(
         kind: classifyDeliverableKind(target),
         path: target,
         name: extractBasename(target) || target,
+        ...(fallbackAssistant?.gatewayId ? { gatewayId: fallbackAssistant.gatewayId } : {}),
         messageId: fallbackMsgId,
         source: 'subagent_write',
       });

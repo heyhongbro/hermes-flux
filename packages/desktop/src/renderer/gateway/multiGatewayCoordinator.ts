@@ -34,6 +34,7 @@ import {
   type GatewayConnectionPhase,
   type GatewayInstanceConfig,
   type GatewayPoolHealthSummary,
+  type GroupRoomStore,
   type GroupRoomSummary,
   type GuardedRunLogger,
   type HermesGatewayClient,
@@ -73,6 +74,8 @@ export type MultiGatewayCoordState = Pick<
   | 'groupRooms'
 > & {
   gatewayUrl?: string;
+  activeSessionId?: string;
+  sessionCwds?: AppState['sessionCwds'];
   profilesPhase?: AppState['profilesPhase'];
   sessionsPhase?: AppState['sessionsPhase'];
   connectionPhase?: GatewayConnectionPhase;
@@ -111,6 +114,7 @@ export interface MultiGatewayCoordinator {
   getHandleRegistry(gatewayId?: string): SessionHandleRegistry;
   getActiveHandleRegistry(): SessionHandleRegistry;
   getLiveStreamRegistry(gatewayId?: string): LiveStreamRegistry | undefined;
+  getGroupRoomStore(gatewayId?: string): GroupRoomStore | undefined;
   resolveMessageOwner(messageId: string): { sessionId: string; gatewayId?: string } | null;
   getConnectedClients(): Array<{ gatewayId: string; client: HermesGatewayClient }>;
   getGatewayUrl(gatewayId?: string): string;
@@ -195,8 +199,10 @@ export function createMultiGatewayCoordinator(
     for (const slotSummary of health.slots) {
       if (slotSummary.connected) continue;
       const gwId = slotSummary.gatewayId;
-      const profiles = srcProfiles.filter((p) => p.gatewayId === gwId);
-      const sessions = srcSessions.filter((s) => s.gatewayId === gwId);
+      const matchesGw = (itemGw?: string): boolean =>
+        itemGw === gwId || (gwId === DEFAULT_CACHE_GATEWAY_ID && !itemGw);
+      const profiles = srcProfiles.filter((p) => matchesGw(p.gatewayId));
+      const sessions = srcSessions.filter((s) => matchesGw(s.gatewayId));
       const groups: GroupRoomSummary[] = srcGroups
         .filter((g) => g.gatewayId === gwId)
         .map((g) => ({
@@ -291,6 +297,53 @@ export function createMultiGatewayCoordinator(
       state.sessions = view.sessions;
       state.groupRooms = view.groups;
       state.gatewayConnected = health.onlineCount > 0;
+      if (state.activeFocus && !state.activeFocus.gatewayId) {
+        const pickOwnerGw = (candidateIds: readonly (string | undefined)[]): string | undefined => {
+          const unique = Array.from(new Set(candidateIds.filter((id): id is string => Boolean(id))));
+          if (unique.length === 0) return undefined;
+          if (unique.length === 1) return unique[0];
+          if (state.activeGatewayId && unique.includes(state.activeGatewayId)) {
+            return state.activeGatewayId;
+          }
+          const bySlot = health.slots.find((slot) => unique.includes(slot.gatewayId));
+          return bySlot?.gatewayId ?? unique[0];
+        };
+        let healedGw: string | undefined;
+        if (state.activeFocus.type === 'bot') {
+          const botKey = (state.activeFocus.botName || '').trim().toLowerCase();
+          healedGw = pickOwnerGw(
+            view.profiles
+              .filter((p) => p.name.trim().toLowerCase() === botKey)
+              .map((p) => p.gatewayId),
+          );
+        } else if (state.activeFocus.type === 'session') {
+          const sid = state.activeFocus.sessionId;
+          healedGw = pickOwnerGw(
+            view.sessions.filter((s) => s.id === sid).map((s) => s.gatewayId),
+          );
+        } else if (state.activeFocus.type === 'group') {
+          const rid = state.activeFocus.roomId;
+          healedGw = pickOwnerGw(
+            view.groups.filter((g) => g.roomId === rid).map((g) => g.gatewayId),
+          );
+        }
+        if (healedGw) {
+          state.activeFocus = { ...state.activeFocus, gatewayId: healedGw };
+          if (!state.activeGatewayId) {
+            state.activeGatewayId = healedGw;
+          }
+          if (state.activeSessionId && state.sessionCwds) {
+            const scopedKey = resolveScopedEntityRuntimeKey(
+              state.activeSessionId,
+              healedGw,
+              state.gatewayCount,
+            );
+            if (!state.sessionCwds[scopedKey] && state.sessionCwds[state.activeSessionId]) {
+              state.sessionCwds[scopedKey] = state.sessionCwds[state.activeSessionId];
+            }
+          }
+        }
+      }
     } else if (hadMultiGatewayState) {
       hadMultiGatewayState = false;
       state.profiles = view.profiles;
@@ -337,6 +390,12 @@ export function createMultiGatewayCoordinator(
       return reg;
     }
     return deps.getFallbackLiveStreamRegistry?.();
+  }
+
+  function getGroupRoomStore(gatewayId?: string): GroupRoomStore | undefined {
+    const targetGw = gatewayId || resolveFocusedGatewayId(getState());
+    if (!targetGw) return undefined;
+    return runtime.getSlot(targetGw)?.groupRoomStore;
   }
 
   function resolveMessageOwner(messageId: string): { sessionId: string; gatewayId?: string } | null {
@@ -488,6 +547,7 @@ export function createMultiGatewayCoordinator(
     getHandleRegistry,
     getActiveHandleRegistry,
     getLiveStreamRegistry,
+    getGroupRoomStore,
     resolveMessageOwner,
     getConnectedClients,
     getGatewayUrl,
@@ -662,6 +722,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly isLegacyClientConnected?: () => boolean;
   readonly onPrimaryClientChange?: (client: HermesGatewayClient | null) => void;
   readonly onMultiGatewayConnected?: (gatewayId: string, isFirstOnline: boolean) => void;
+  readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
 }): {
   readonly runtime: MultiGatewayRuntime;
   readonly coordinator: MultiGatewayCoordinator;
@@ -734,12 +795,18 @@ export function createDesktopMultiGatewayWiring(deps: {
       if (!started) return;
       const wasAnyOnline = Array.from(prevConnected.values()).some(Boolean);
       const newlyConnectedIds: string[] = [];
+      const newlyDisconnectedIds: string[] = [];
       for (const slot of summary.slots) {
         const wasConnected = prevConnected.get(slot.gatewayId) ?? false;
         prevConnected.set(slot.gatewayId, slot.connected);
         if (!wasConnected && slot.connected) {
           newlyConnectedIds.push(slot.gatewayId);
+        } else if (wasConnected && !slot.connected) {
+          newlyDisconnectedIds.push(slot.gatewayId);
         }
+      }
+      for (const gwId of newlyDisconnectedIds) {
+        deps.onMultiGatewayDisconnected?.(gwId);
       }
       coordinatorRef?.syncPoolToState();
       if (isMultiGatewayConfigured()) {
@@ -940,10 +1007,12 @@ export function resolveGatewayScopedStoredSessionId(input: {
     .map((s) => s.id);
   const resolved = coordinator.getHandleRegistry(activeGw).toStoredId(id, known);
   if (resolved && resolved !== id) return resolved;
-  if (activeStreamingLiveId && id === activeStreamingLiveId && activeStreamingStoredSessionId) {
+  const focusedGw = resolveFocusedGatewayId(state);
+  const sameAsFocusedGw = !gatewayId || (state.gatewayCount ?? 1) < 2 || !focusedGw || gatewayId === focusedGw;
+  if (sameAsFocusedGw && activeStreamingLiveId && id === activeStreamingLiveId && activeStreamingStoredSessionId) {
     return activeStreamingStoredSessionId;
   }
-  if (state.activeLiveSessionId && id === state.activeLiveSessionId && state.activeSessionId) {
+  if (sameAsFocusedGw && state.activeLiveSessionId && id === state.activeLiveSessionId && state.activeSessionId) {
     return state.activeSessionId;
   }
   return id;
@@ -985,7 +1054,8 @@ export function createColdStartFocusRunner(deps: {
   readonly getState: () => Pick<
     AppState,
     'activeFocus' | 'profilesPhase' | 'gatewayUrl' | 'gatewayCount' | 'gatewayConnected' | 'profileName' | 'profiles' | 'sessions'
-  >;
+  > &
+    Partial<Pick<AppState, 'activeGatewayId' | 'gatewayHealthSummary'>>;
   readonly resolveActiveClient: () => HermesGatewayClient | null;
   readonly getEffectiveUrl: (url: string) => string;
   readonly selectSession: (id: string, opts?: { gatewayId?: string }) => Promise<void>;
@@ -1012,22 +1082,28 @@ export function createColdStartFocusRunner(deps: {
     });
     if (target.kind === 'none') return;
     coldStartFocusApplied = true;
+    const defaultMultiGw =
+      (state.gatewayCount ?? 1) >= 2
+        ? state.activeGatewayId || state.gatewayHealthSummary?.slots?.[0]?.gatewayId
+        : undefined;
     if (target.kind === 'session') {
       const matched = state.sessions.find((s) => s.id === target.sessionId);
-      await deps.selectSession(target.sessionId, matched?.gatewayId ? { gatewayId: matched.gatewayId } : undefined);
+      const targetGw = matched?.gatewayId || defaultMultiGw;
+      await deps.selectSession(target.sessionId, targetGw ? { gatewayId: targetGw } : undefined);
       return;
     }
     const matchedBot = state.profiles.find((p) => p.name === target.botName);
-    await deps.openBotChat(target.botName, matchedBot?.gatewayId);
+    await deps.openBotChat(target.botName, matchedBot?.gatewayId || defaultMultiGw);
   }
 
   return { applyColdStartFocus, cancelColdStartFocus };
 }
 
-/** 创建激活焦点切换处理器：同步离线门禁并在跨网关切换到在线节点时刷新模型与斜杠目录。 */
+/** 创建激活焦点切换处理器：同步离线门禁、文件查看器对话作用域并在跨网关切换到在线节点时刷新模型与斜杠目录。 */
 export function createActiveFocusChangeHandler(deps: {
   readonly getState: () => Pick<AppState, 'activeFocus' | 'activeGatewayId'>;
   readonly refreshActiveOfflineState: () => void;
+  readonly onScopeChanged?: () => void;
   readonly resolveActiveClient: () => HermesGatewayClient | null;
   readonly fetchModelOptions: (options?: { clearNotice?: boolean }) => Promise<void>;
   readonly prefetchSlashCatalog: () => Promise<void> | void;
@@ -1035,6 +1111,7 @@ export function createActiveFocusChangeHandler(deps: {
   let lastFocusedGatewayId = resolveFocusedGatewayId(deps.getState()) ?? '';
   return () => {
     deps.refreshActiveOfflineState();
+    deps.onScopeChanged?.();
     const nextGatewayId = resolveFocusedGatewayId(deps.getState()) ?? '';
     const switchedGateway = Boolean(nextGatewayId && nextGatewayId !== lastFocusedGatewayId);
     lastFocusedGatewayId = nextGatewayId;
@@ -1056,8 +1133,11 @@ export function createModelCatalogFetcher(deps: {
   readonly render: () => void;
   readonly t: (key: I18nKey) => string;
 }): (options?: { clearNotice?: boolean }) => Promise<void> {
+  let fetchGen = 0;
   return async function fetchModelOptions(options: { clearNotice?: boolean } = {}): Promise<void> {
+    const reqGen = ++fetchGen;
     const state = deps.getState();
+    const expectedGw = resolveFocusedGatewayId(state);
     const client = deps.resolveActiveClient();
     if (!client) {
       state.availableModels = [];
@@ -1089,23 +1169,28 @@ export function createModelCatalogFetcher(deps: {
       }
     }
     const catalog = await client.getModelCatalog(effectiveProfile);
+    const latestState = deps.getState();
+    const latestGw = resolveFocusedGatewayId(latestState);
+    if (reqGen !== fetchGen || (expectedGw && latestGw && expectedGw !== latestGw)) {
+      return;
+    }
     if (!catalog.ok) {
-      state.availableModels = [];
-      state.modelDetails = [];
-      state.modelCatalog = [];
-      state.modelCatalogHash = '';
-      state.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
+      latestState.availableModels = [];
+      latestState.modelDetails = [];
+      latestState.modelCatalog = [];
+      latestState.modelCatalogHash = '';
+      latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
       deps.render();
       return;
     }
-    state.availableModels = catalog.models;
-    state.modelDetails = catalog.details;
-    state.modelCatalog = catalog.entries;
-    state.modelCatalogHash = modelCatalogFingerprint(catalog.entries);
-    state.currentProvider = catalog.currentProvider;
-    if (catalog.currentModel) state.selectedModel = catalog.currentModel;
-    else if (!state.selectedModel && catalog.models.length > 0) state.selectedModel = catalog.models[0];
-    if (options.clearNotice !== false) state.dockNotice = '';
+    latestState.availableModels = catalog.models;
+    latestState.modelDetails = catalog.details;
+    latestState.modelCatalog = catalog.entries;
+    latestState.modelCatalogHash = modelCatalogFingerprint(catalog.entries);
+    latestState.currentProvider = catalog.currentProvider;
+    if (catalog.currentModel) latestState.selectedModel = catalog.currentModel;
+    else if (!latestState.selectedModel && catalog.models.length > 0) latestState.selectedModel = catalog.models[0];
+    if (options.clearNotice !== false) latestState.dockNotice = '';
     deps.render();
   };
 }

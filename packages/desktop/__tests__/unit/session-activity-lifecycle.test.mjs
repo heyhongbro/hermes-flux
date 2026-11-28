@@ -49,12 +49,12 @@ test('Session Activity Lifecycle & Handle Normalization Invariants', async (t) =
     );
     assert.match(
       rendererSource,
-      /const completedTargetId = [\s\S]{0,120}?(?:deps\.)?toStoredSessionId\(/,
+      /const completedTargetId =\s*[\s\S]{0,200}?(?:deps\.)?toStoredSessionId\(/,
       'turn-completed 必须调用 toStoredSessionId 归一化目标会话 ID'
     );
     assert.match(
       rendererSource,
-      /const failedTargetId = [\s\S]{0,120}?(?:deps\.)?toStoredSessionId\(/,
+      /const failedTargetId =\s*[\s\S]{0,200}?(?:deps\.)?toStoredSessionId\(/,
       'turn-failed 必须调用 toStoredSessionId 归一化目标会话 ID'
     );
     assert.match(

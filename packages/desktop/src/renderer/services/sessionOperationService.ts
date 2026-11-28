@@ -105,6 +105,7 @@ export interface SessionOperationDeps {
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly getGatewayUrlForGateway?: (gatewayId?: string) => string;
   readonly onActiveFocusChanged?: () => void;
+  readonly onDropConversationScope?: (scopeKey: string) => void;
   readonly getDesktopApi?: () => HermesDesktopBridge | undefined;
   readonly getCurrentTicket: () => string | null;
   readonly getEffectiveUrl: (url?: string) => string;
@@ -159,20 +160,21 @@ export interface SessionOperationDeps {
   readonly syncProfileLastMessages?: () => void;
   readonly logSessionWarn?: (msg: string, meta?: Record<string, unknown>) => void;
   readonly logSessionDebug?: (msg: string, meta?: Record<string, unknown>) => void;
-  readonly onSessionActivated?: (storedSessionId: string, profile?: string) => void;
+  readonly onSessionActivated?: (storedSessionId: string, profile?: string, gatewayId?: string) => void;
   readonly onLiveSessionReady?: (
     storedSessionId: string,
     liveSessionId: string,
     info?: Record<string, unknown> | null,
     profile?: string,
+    gatewayId?: string,
   ) => void;
   readonly onSessionCreatedInContainer?: (
     profile: string,
     storedSessionId: string,
     containerId: string,
   ) => Promise<void> | void;
-  readonly onSessionDeleted?: (storedSessionId: string, profile?: string) => void;
-  readonly onSessionInteractiveBound?: (storedSessionId: string, liveSessionId: string) => void;
+  readonly onSessionDeleted?: (storedSessionId: string, profile?: string, gatewayId?: string) => void;
+  readonly onSessionInteractiveBound?: (storedSessionId: string, liveSessionId: string, gatewayId?: string) => void;
   readonly requestRpcConfirm?: (
     options: RpcConfirmRequestOptions,
   ) => Promise<'confirm' | 'confirm_always' | 'cancel'>;
@@ -336,9 +338,9 @@ export class SessionOperationService {
           : res && typeof res === 'object'
           ? { ...res }
           : null;
-      this.deps.onSessionActivated?.(handles.storedId, targetProfile);
-      this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, targetProfile);
-      this.deps.onSessionInteractiveBound?.(handles.storedId, handles.liveId);
+      this.deps.onSessionActivated?.(handles.storedId, targetProfile, targetGw);
+      this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, targetProfile, targetGw);
+      this.deps.onSessionInteractiveBound?.(handles.storedId, handles.liveId, targetGw);
       if (targetContainerId) {
         void this.deps.onSessionCreatedInContainer?.(targetProfile, handles.storedId, targetContainerId);
       }
@@ -384,7 +386,7 @@ export class SessionOperationService {
     this.deps.activeRunningSessionIds.delete(scopedKey);
     this.deps.activityTransitionTracker.clear('session', scopedKey);
     (this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);
-    this.deps.onSessionDeleted?.(id, targetSession?.botName);
+    this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);
 
     if (options.dropPersistentCache) {
       const deleteCacheRef: CacheChannelRef = {
@@ -406,6 +408,7 @@ export class SessionOperationService {
       this.deps.resetActiveStreamingState();
     }
 
+    this.deps.onDropConversationScope?.(`${targetGw || ''}::session:${id}`);
     const isFocusedDeleted =
       state.activeSessionId === id &&
       (!targetGw || !state.activeGatewayId || state.activeGatewayId === targetGw);
@@ -839,6 +842,7 @@ export class SessionOperationService {
       state.activeLiveSessionId &&
       state.messages.length > 0
     ) {
+      this.deps.onActiveFocusChanged?.();
       this.deps.onReenterSameSession?.(id);
       return;
     }

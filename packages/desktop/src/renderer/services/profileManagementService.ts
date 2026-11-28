@@ -50,6 +50,7 @@ export interface ProfileManagementDeps {
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly getSessionHandleRegistryForGateway?: (gatewayId?: string) => SessionHandleRegistry;
   readonly onActiveFocusChanged?: () => void;
+  readonly onRekeyConversationScope?: (fromScopeKey: string, toScopeKey: string) => void;
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly describeRpcError: (error: unknown) => string;
@@ -336,7 +337,11 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       state.profiles.find(
         (p) => p.name === botProfile && (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId),
       ) ?? state.profiles.find((p) => p.name === botProfile);
-    const targetGw = gatewayId || matchedProfile?.gatewayId || state.activeGatewayId;
+    const targetGw =
+      gatewayId ||
+      matchedProfile?.gatewayId ||
+      state.activeGatewayId ||
+      ((state.gatewayCount ?? 1) >= 2 ? state.gatewayHealthSummary?.slots?.[0]?.gatewayId : undefined);
     const client = deps.getClientForGateway ? deps.getClientForGateway(targetGw) : deps.getGatewayClient();
     const outgoingFocus = state.activeFocus;
     const outgoingSessionId = state.activeSessionId;
@@ -350,9 +355,12 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       state.activeFocus.botName === botProfile &&
       (!targetGw || !state.activeFocus.gatewayId || state.activeFocus.gatewayId === targetGw);
 
+    const botCacheKey = resolveScopedBotRuntimeKey(botProfile, targetGw, state.gatewayCount);
+    const cachedSessionId = botForeverChatCache.get(botCacheKey);
     state.profileName = botProfile;
     state.activeGatewayId = targetGw;
     deps.disarmRollbackOnLeave();
+    state.activeSessionId = cachedSessionId || '';
     state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
     deps.onActiveFocusChanged?.();
     const generation = deps.nextLoadMessagesGeneration();
@@ -362,12 +370,10 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       localStorage.setItem('hermes_aura_profile', botProfile);
     }
 
-    const botCacheKey = resolveScopedBotRuntimeKey(botProfile, targetGw, state.gatewayCount);
     applyEnteredRead(deps.unreadBotNames, botCacheKey);
     deps.activityTransitionTracker.clear('bot', botCacheKey);
 
     // 1. 若内存缓存已持有该 Bot（按 gatewayId 隔离）的 Forever Chat ID，0ms 瞬间秒开切入！
-    const cachedSessionId = botForeverChatCache.get(botCacheKey);
     if (cachedSessionId) {
       const alreadyMounted = state.activeSessionId === cachedSessionId
         && Boolean(state.activeLiveSessionId)
@@ -434,6 +440,10 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       const foreverChat = guarded.value;
       botForeverChatCache.set(botCacheKey, foreverChat.sessionId);
 
+      deps.onRekeyConversationScope?.(
+        `${targetGw || ''}::bot:${botProfile}`,
+        `${targetGw || ''}::session:${foreverChat.sessionId}`,
+      );
       state.activeGatewayId = targetGw;
       state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
       deps.onActiveFocusChanged?.();
@@ -478,10 +488,16 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
           void deps.selectSession(outgoingForeverId, { preserveFocus: true, botName: outgoingFocus.botName, gatewayId: outgoingGw });
           deps.render();
         } else {
+          state.activeFocus = outgoingFocus;
+          state.activeSessionId = outgoingSessionId;
+          deps.onActiveFocusChanged?.();
           state.messagesPhase = 'ready';
           deps.render();
         }
       } else {
+        state.activeFocus = outgoingFocus;
+        state.activeSessionId = outgoingSessionId;
+        deps.onActiveFocusChanged?.();
         state.messagesPhase = 'ready';
         deps.render();
       }

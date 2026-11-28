@@ -157,17 +157,24 @@ export async function executeAskSideAgent(deps: {
 
 /** 收集当前上下文（个人 Profile 列表 + 群聊房间成员与 `'all'`）的可路由 `@` 标识。 */
 export function collectKnownSendProfiles(
-  state: Pick<AppState, 'profiles' | 'activeFocus' | 'groupRooms'>,
+  state: Pick<AppState, 'profiles' | 'activeFocus' | 'groupRooms'> &
+    Partial<Pick<AppState, 'activeGatewayId' | 'gatewayCount'>>,
 ): string[] {
-  const knownProfiles = state.profiles.map((p) => p.name);
-  for (const p of state.profiles) {
+  const focus = state.activeFocus;
+  const focusedGw = focus.gatewayId || state.activeGatewayId;
+  const allowCrossGw = !focusedGw || (state.gatewayCount ?? 1) < 2;
+  const scopedProfiles = allowCrossGw
+    ? state.profiles
+    : state.profiles.filter((p) => !p.gatewayId || p.gatewayId === focusedGw);
+  const knownProfiles = scopedProfiles.map((p) => p.name);
+  for (const p of scopedProfiles) {
     if (p.displayName) knownProfiles.push(p.displayName);
   }
-  const focus = state.activeFocus;
   if (focus.type === 'group' && focus.roomId) {
-    const room = state.groupRooms.find(
-      (r) => r.roomId === focus.roomId && (!focus.gatewayId || !r.gatewayId || r.gatewayId === focus.gatewayId),
-    );
+    const room =
+      state.groupRooms.find(
+        (r) => r.roomId === focus.roomId && (!focusedGw || !r.gatewayId || r.gatewayId === focusedGw),
+      ) ?? (allowCrossGw ? state.groupRooms.find((r) => r.roomId === focus.roomId) : undefined);
     if (room && Array.isArray(room.members)) {
       for (const m of room.members) {
         if (typeof m === 'string' && m && !knownProfiles.includes(m)) {

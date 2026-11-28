@@ -193,4 +193,31 @@ test('DesktopCacheBridge 客户端缓存双向桥接测试套件', async (t) => 
     const restored = toMessageViewModel(back);
     assert.equal(restored.attachments?.[0]?.previewUrl, 'data:image/png;base64,AA');
   });
+
+  await t.test('7. 多网关 ownerGatewayId 群聊缓存往返与 toMessageViewModel gatewayId 透传', () => {
+    const groupRow = {
+      id: 'room-gw2',
+      profile: '',
+      gatewayId: '__room__',
+      ownerGatewayId: 'gateway2',
+      kind: 'group',
+      title: 'GW2 群聊',
+      timestamp: 1_700_000_300_000,
+      members: ['bot-gw2'],
+      memberCount: 1,
+    };
+    const room = toLeftRailGroupRoom(groupRow);
+    assert.equal(room.gatewayId, 'gateway2');
+
+    const back = toCachedGroup(room);
+    assert.equal(back.gatewayId, '__room__', '群聊缓存 sentinel gatewayId 必须维持 __room__');
+    assert.equal(back.ownerGatewayId, 'gateway2');
+
+    const row = toCachedMessage(
+      { id: 'm-gw', rowId: 77, role: 'assistant', content: 'from gw2' },
+      { profile: 'bot-gw2', channel: 'session', channelId: 's-gw2' },
+    );
+    const vm = toMessageViewModel(row, 'gateway2');
+    assert.equal(vm.gatewayId, 'gateway2');
+  });
 });
