@@ -1195,3 +1195,20 @@ test('Audio error i18n、MobileInspectorScreen openFiles preview/Copy、MediaLig
   const shellText = fs.readFileSync(path.join(uiPkgRoot, 'src/components-react/mobile/MobileWorkspaceShell.tsx'), 'utf8');
   assert.ok(shellText.includes('input, textarea, select, video, audio'));
 });
+
+test('renderMarkdownCore: 无 documentBasePath 时不得用 workspaceRoot/__session__.md 拼接相对图片 (TC-127)', () => {
+  const html = renderMarkdownCore('![ring](img/a.png)', {
+    workspaceRoot: '/opt/data',
+  });
+  assert.equal(
+    html.includes('/opt/data/img/a.png'),
+    false,
+    'TC-127: 缺失 documentBasePath 时不得生成 /opt/data/__session__.md 并把 img/a.png 错拼成 /opt/data/img/a.png',
+  );
+  assert.equal(html.includes('__session__.md'), false, 'TC-127: 禁止出现 __session__.md');
+  assert.ok(
+    html.includes('data-preview-asset-path="img/a.png"'),
+    'TC-127: 应保留原始相对引用交由 mediaResolver 消解',
+  );
+  assert.ok(html.includes('md-inline-image--pending'));
+});

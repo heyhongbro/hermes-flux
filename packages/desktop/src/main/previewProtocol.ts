@@ -36,6 +36,8 @@ import {
   isLoopbackGatewayUrl,
   isPathWithinScope,
   isPreviewSystemSensitivePath,
+  isRootScopeDir,
+  isRootScopePreviewEntry,
   normalizeHttpBaseUrl,
   normalizeWorkspacePath,
   resolveDocumentDir,
@@ -234,6 +236,9 @@ export function createPreviewProtocolController(
     const inWorkspace = Boolean(
       normalizedWorkspaceRoot && isPathWithinScope(normalizedWorkspaceRoot, normalizedEntryPath),
     );
+    if (isRootScopePreviewEntry(normalizedEntryPath, inWorkspace ? normalizedWorkspaceRoot : undefined)) {
+      return null;
+    }
 
     let mode: 'A' | 'B' = 'B';
     let entryUrlPathname = '';
@@ -320,7 +325,7 @@ export function createPreviewProtocolController(
         ? normalizeWorkspacePath(rest)
         : normalizeWorkspacePath(`/${rest}`);
       const docDir = resolveDocumentDir(session.normalizedEntryPath);
-      if (!docDir || !isPathWithinScope(docDir, candidate)) {
+      if (!docDir || isRootScopeDir(docDir) || !isPathWithinScope(docDir, candidate)) {
         return { blocked: true };
       }
     } else if (decodedPath === '/__rel__' || decodedPath.startsWith('/__rel__/')) {
@@ -330,7 +335,7 @@ export function createPreviewProtocolController(
       const docDir = resolveDocumentDir(session.normalizedEntryPath);
       if (
         docDir
-          ? !isPathWithinScope(docDir, candidate)
+          ? isRootScopeDir(docDir) || !isPathWithinScope(docDir, candidate)
           : candidate === '..' ||
             candidate.startsWith('../') ||
             candidate.startsWith('/') ||

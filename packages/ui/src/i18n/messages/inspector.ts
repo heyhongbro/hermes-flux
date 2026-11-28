@@ -83,6 +83,8 @@ export const zhInspector = {
   'inspector.downloadFileBtn': '下载文件',
   'inspector.binaryBadge': '二进制',
   'inspector.largeFileBadge': '大文件',
+  'inspector.unresolvedPreviewTitle': '无法预览：缺少文件基准路径',
+  'inspector.unresolvedPreviewSub': '当前文件缺少有效的工作区或目录基准路径，无法安全解析相对资源；请从工作区文件树重新打开或通过下载查看。',
 };
 
 export const enInspector = {
@@ -160,4 +162,6 @@ export const enInspector = {
   'inspector.downloadFileBtn': 'Download File',
   'inspector.binaryBadge': 'BINARY',
   'inspector.largeFileBadge': 'LARGE FILE',
+  'inspector.unresolvedPreviewTitle': 'Preview unavailable: unresolved document base',
+  'inspector.unresolvedPreviewSub': 'This file lacks a valid workspace or directory base path to safely resolve relative assets. Re-open it from the explorer or download it to view locally.',
 };

@@ -398,6 +398,21 @@ export function isSpaFallbackHtml(content: string, targetPath: string): boolean 
  * 【约束与规则 (Rules)】
  * 纯算法实现，零 DOM/UI 依赖，保持 packages/core 平台无关性。
  */
+function hasPathSuffixMatch(fullPath: string, suffixPath: string): boolean {
+  if (fullPath === suffixPath) return true;
+  return suffixPath.startsWith('/') ? fullPath.endsWith(suffixPath) : fullPath.endsWith(`/${suffixPath}`);
+}
+
+function isToolPathMatch(normalizedTarget: string, normTcPath: string, targetBaseName: string): boolean {
+  const tcBaseName = normTcPath.split('/').pop() || '';
+  const targetHasDir = normalizedTarget.includes('/');
+  return (
+    hasPathSuffixMatch(normTcPath, normalizedTarget) ||
+    hasPathSuffixMatch(normalizedTarget, normTcPath) ||
+    (!targetHasDir && Boolean(targetBaseName && tcBaseName && targetBaseName === tcBaseName))
+  );
+}
+
 export function extractFileContentFromSessionTools(
   targetPath: string,
   messages: SessionMessageWithTools[] = []
@@ -435,11 +450,7 @@ export function extractFileContentFromSessionTools(
 
       if (!tcPath) continue;
       const normTcPath = tcPath.replace(/\\/g, '/');
-      const tcBaseName = normTcPath.split('/').pop() || '';
-      const isMatch = normTcPath === normalizedTarget ||
-        normTcPath.endsWith(normalizedTarget) ||
-        normalizedTarget.endsWith(normTcPath) ||
-        (targetBaseName && tcBaseName && targetBaseName === tcBaseName);
+      const isMatch = isToolPathMatch(normalizedTarget, normTcPath, targetBaseName);
 
       if (isMatch && tcArgsObj && typeof tcArgsObj.content === 'string' && tcArgsObj.content.length > 0) {
         return tcArgsObj.content;
@@ -482,11 +493,7 @@ export function extractFileContentFromSessionTools(
 
       if (!tcPath) continue;
       const normTcPath = tcPath.replace(/\\/g, '/');
-      const tcBaseName = normTcPath.split('/').pop() || '';
-      const isMatch = normTcPath === normalizedTarget ||
-        normTcPath.endsWith(normalizedTarget) ||
-        normalizedTarget.endsWith(normTcPath) ||
-        (targetBaseName && tcBaseName && targetBaseName === tcBaseName);
+      const isMatch = isToolPathMatch(normalizedTarget, normTcPath, targetBaseName);
 
       if (!isMatch) continue;
 

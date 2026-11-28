@@ -72,7 +72,7 @@ function extractGatewayPayloadPath(raw: unknown): string {
  * 当目标目录为空且指定了 Bot profile 时，向网关探询该 profile 的默认工作区目录（`/api/fs/default-cwd`）。
  * 【设计意图 (Why)】不同专职 Bot 可拥有独立默认目录，避免退回全局根目录或前一次项目路径。
  */
-async function resolveGatewayProfileDefaultCwd(
+export async function resolveGatewayProfileDefaultCwd(
   httpProxy: NonNullable<NonNullable<ResolveWorkspaceDirectoryOptions['platformBridge']>['httpProxy']>,
   gatewayUrl: string,
   profile: string,

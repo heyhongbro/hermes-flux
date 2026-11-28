@@ -1077,3 +1077,295 @@ test('resolveEffectiveScopeRoot & createFileViewerService: 工作区外文档独
   assert.equal(missingNoSize?.content, '');
   assert.equal(missingNoSize?.byteSize, undefined);
 });
+
+test('fileViewerService & previewAssetCoordinator: 补齐空入参、previewUrl 兜底、switch/close 边界与非 root-scope 降级分支', async () => {
+  const revoked = [];
+  const state = {
+    inspectorCollapsed: true,
+    inspectorFullscreen: false,
+    activeInspectorTab: 'files',
+    activeFocus: { type: 'session', sessionId: 's1', gatewayId: 'gw1' },
+    activeGatewayId: 'gw1',
+    gatewayUrl: '',
+    profileName: 'default',
+    activeSessionId: 's1',
+    sessionCwds: { s1: '/ws' },
+    openFiles: [
+      { id: 'f-old', path: '/ws/existing-dir', content: 'old', tabKey: 'gw1::/ws/existing-dir' },
+      { id: 'f-no-path', path: '', content: '' },
+      { id: 'f-no-tabkey', path: '/ws/no-tabkey.txt', content: 'legacy' },
+    ],
+    artifacts: [{ name: '' }, { name: '/ws/art.html' }],
+    fileTreeState: { status: 'ready', rootPath: '/ws', source: 'local_fs', nodes: [] },
+    messages: [],
+  };
+
+  let renderCount = 0;
+  const svc = createFileViewerService({
+    getState: () => state,
+    render: () => { renderCount += 1; },
+    getDesktopApi: () => ({
+      readFile: async (p) => {
+        if (p === '/ws/page-fallback.html') return '<html><img src="./x.png"></html>';
+        if (p === '/ws/x.png') return 'data:image/png;base64,AA==';
+        return null;
+      },
+      httpProxy: async ({ path: ep }) => {
+        if (ep.includes('existing-dir')) return { path: '/ws/existing-dir', entries: [] };
+        return null;
+      },
+      registerPreviewSession: async () => ({ ok: false, reason: 'other' }),
+      revokePreviewSession: async (t) => { revoked.push(t); },
+    }),
+    getGatewayClient: () => null,
+    getGatewayUrl: (gwId) => (gwId === 'gw1' ? 'https://gw1.example.com' : ''),
+    getGatewayUrlForGateway: (gwId) => (gwId === 'gw2' ? 'https://gw2.example.com' : ''),
+    safeCopyText: async () => true,
+    t: (k) => k,
+  });
+
+  // 1. 空 target 早退 & 仅传 previewUrl
+  await svc.handleOpenFilePreview('', '');
+  await svc.handleOpenFilePreview('', 'https://cdn.example.com/pic.png');
+  assert.equal(state.activeFilePath, 'https://cdn.example.com/pic.png');
+
+  // 2. switchFileTab 空参数早退 & 切到当前已激活 tab 不重绘
+  const beforeSwitchRender = renderCount;
+  svc.switchFileTab('');
+  svc.switchFileTab(state.activeFileTabKey);
+  assert.equal(renderCount, beforeSwitchRender);
+
+  // 3. closeFileTab 空参数、不存在路径、无 tabKey 的非活跃页签关闭
+  svc.closeFileTab('');
+  svc.closeFileTab('does-not-exist');
+  svc.closeFileTab('/ws/no-tabkey.txt');
+  assert.equal(state.openFiles.some((f) => f.path === '/ws/no-tabkey.txt'), false);
+
+  // 4. 已存在 openFiles 占位在异步探测返回 isDirectory 时不新增且保留既有占位（insertedLoadingPlaceholder=false）
+  await svc.handleOpenFilePreview('/ws/existing-dir');
+  assert.equal(state.openFiles.filter((f) => f.path === '/ws/existing-dir').length, 1);
+  assert.equal(state.inspectorCollapsed, false);
+
+  // 5. 未绑定 gatewayId 匹配的 unresolved 占位在多网关下不误覆盖不同网关的 unresolved 项
+  state.openFiles.push({
+    id: 'f-unres-gw2',
+    path: '/missing.html',
+    tabKey: 'gw2::/missing.html',
+    origin: { gatewayId: 'gw2', gatewayUrl: '', profile: '' },
+    content: '',
+    source: 'fallback',
+  });
+  state.sessionCwds = {};
+  state.fileTreeState = { status: 'idle' };
+  await svc.handleOpenFilePreview('/missing.html');
+  assert.equal(state.openFiles.filter((f) => f.path === '/missing.html').length, 2);
+
+  // 6. downloadMedia 命中含 tabKey 的 openFiles 项
+  state.openFiles.push({
+    id: 'f-dl',
+    path: '/ws/dl.txt',
+    tabKey: 'gw1::/ws/dl.txt',
+    content: 'dl body',
+    source: 'local_fs',
+    origin: { gatewayId: 'gw1', gatewayUrl: '', profile: 'default' },
+  });
+  await svc.downloadMedia({ src: '/ws/dl.txt', path: '/ws/dl.txt', name: 'dl.txt' });
+
+  // 7. previewAssetCoordinator: throwing messages getter 降级、non-root-scope reg 走 Tier 2、origin 无 gatewayId、revokeOpenFilePreview(path) 清理 tabKey
+  const throwingState = {
+    openFiles: [
+      {
+        id: 'f-throw',
+        path: '/ws/page-fallback.html',
+        tabKey: '::/ws/page-fallback.html',
+        origin: { gatewayId: '', gatewayUrl: '', profile: '' },
+        content: '<html><img src="./x.png"></html>',
+        source: 'local_fs',
+      },
+    ],
+    activeSessionId: 's1',
+    sessionCwds: { s1: '/ws' },
+    gatewayUrl: '',
+    profileName: 'default',
+  };
+  Object.defineProperty(throwingState, 'messages', {
+    get() { throw new Error('bad messages'); },
+    configurable: true,
+  });
+  const coord = createPreviewAssetCoordinator({
+    getState: () => throwingState,
+    render: () => {},
+    getDesktopApi: () => ({
+      readFile: async (p) => (p === '/ws/x.png' ? 'data:image/png;base64,AA==' : null),
+      registerPreviewSession: async () => ({ ok: false, reason: 'other' }),
+      revokePreviewSession: async (t) => { revoked.push(t); },
+    }),
+    getGatewayClient: () => null,
+    getGatewayUrl: () => '',
+  });
+  await coord.prepareOpenFilePreview('/ws/page-fallback.html');
+  assert.ok(throwingState.openFiles[0].preview?.inlinedHtml?.includes('data:image/png;base64,AA=='));
+  coord.revokeOpenFilePreview('/ws/page-fallback.html');
+});
+
+
+test('fileViewerService: 根相对单段 /index.html 多义时写入候选而不是静默失败 (TC-128)', async () => {
+  const state = {
+    inspectorCollapsed: true,
+    inspectorFullscreen: false,
+    activeInspectorTab: 'files',
+    activeFilePath: '',
+    fileViewMode: 'rendered',
+    fileShowLineNumbers: false,
+    fileSearchOpen: false,
+    fileSearchQuery: '',
+    openFiles: [],
+    artifacts: [],
+    gatewayUrl: '',
+    gatewayConnected: true,
+    profileName: 'default',
+    activeSessionId: 's1',
+    sessionCwds: { s1: '/opt/data' },
+    messages: [
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          {
+            id: 't1',
+            name: 'write_file',
+            status: 'completed',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-demo/index.html',
+              content: '<html><body>demo</body></html>',
+            }),
+            output: 'ok',
+          },
+        ],
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          {
+            id: 't2',
+            name: 'write_file',
+            status: 'completed',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-min/index.html',
+              content: '<html><body>min</body></html>',
+            }),
+            output: 'ok',
+          },
+        ],
+      },
+    ],
+    rightPodMode: { kind: 'closed' },
+    fileTreeState: { status: 'ready', rootPath: '/opt/data', source: 'remote_http', nodes: [] },
+  };
+
+  const service = createFileViewerService({
+    getState: () => state,
+    render: () => {},
+    getDesktopApi: () => ({ readFile: async () => null }),
+    getGatewayClient: () => null,
+    safeCopyText: async () => true,
+    t: (k) => k,
+  });
+
+  await service.handleOpenFilePreview('/index.html');
+
+  const unresolvedFile = state.openFiles.find((f) => f.path === '/index.html');
+  assert.ok(unresolvedFile, 'TC-128: 必须为无法定位的入口建立占位记录');
+  assert.equal(
+    unresolvedFile.preview?.unresolvedBaseWarning,
+    'ambiguous_known_path',
+    'TC-128: 多义必须标记为 ambiguous_known_path 而不是静默打开',
+  );
+  assert.deepEqual(
+    unresolvedFile.preview?.unresolvedCandidates,
+    [
+      '/opt/data/cache/scratch/html-demo/index.html',
+      '/opt/data/cache/scratch/html-min/index.html',
+    ],
+    'TC-128: 必须把两个真实绝对路径作为候选返回给 UI',
+  );
+  assert.equal(
+    unresolvedFile.preview?.frameUrl,
+    undefined,
+    'TC-128: 多义时不得注册任何预览会话',
+  );
+
+  // 点击候选后必须能正常打开真实绝对路径
+  await service.handleOpenFilePreview('/opt/data/cache/scratch/html-demo/index.html');
+  const resolvedFile = state.openFiles.find((f) => f.path === '/opt/data/cache/scratch/html-demo/index.html');
+  assert.ok(resolvedFile, 'TC-128b: 候选点击后必须建立真实文件的 openFile');
+  assert.equal(resolvedFile.preview?.unresolvedBaseWarning, undefined, 'TC-128b: 候选路径不得再命中未消解告警');
+});
+
+
+test('fileViewerService: 目标网关缺失文件时严禁跨网关回退试探其他网关 (TC-129)', async () => {
+  const state = {
+    inspectorCollapsed: true,
+    inspectorFullscreen: false,
+    activeInspectorTab: 'files',
+    activeFilePath: '',
+    fileViewMode: 'rendered',
+    fileShowLineNumbers: false,
+    fileSearchOpen: false,
+    fileSearchQuery: '',
+    openFiles: [],
+    artifacts: [],
+    gatewayUrl: 'http://gw2:9120',
+    gatewayConnected: true,
+    activeGatewayId: 'gw2',
+    activeFocus: { type: 'session', sessionId: 's-gw2', gatewayId: 'gw2' },
+    gatewayCount: 2,
+    profileName: 'default',
+    activeSessionId: 's-gw2',
+    sessionCwds: { 'gw2::s-gw2': '/opt/data' },
+    messages: [],
+    rightPodMode: { kind: 'closed' },
+    fileTreeState: { status: 'ready', rootPath: '/opt/data', source: 'remote_http', nodes: [] },
+  };
+
+  const requested = [];
+  const service = createFileViewerService({
+    getState: () => state,
+    render: () => {},
+    getDesktopApi: () => ({
+      readFile: async () => null,
+      httpProxy: async ({ baseUrl }) => {
+        requested.push(baseUrl);
+        return null;
+      },
+    }),
+    getGatewayClient: () => null,
+    getClientForGateway: () => null,
+    getGatewayUrlForGateway: (gwId) => (gwId === 'gw1' ? 'http://gw1:9119' : 'http://gw2:9120'),
+    safeCopyText: async () => true,
+    t: (k) => k,
+  });
+
+  await service.handleOpenFilePreview(
+    '/opt/data/projects/mp-langchao/drafts/2026-11-27-t3code-推送稿.html',
+  );
+
+  const opened = state.openFiles.find((f) => f.path.includes('推送稿'));
+  assert.ok(opened, 'TC-129: 必须建立明确归属 gw2 的 fallback 占位记录');
+  assert.equal(opened.source, 'fallback');
+  assert.equal(opened.origin?.gatewayId, 'gw2', 'TC-129: 严禁篡改 origin.gatewayId 为其他网关');
+  assert.equal(opened.origin?.gatewayUrl, 'http://gw2:9120');
+  assert.equal(
+    requested.some((u) => u.includes('9119')),
+    false,
+    'TC-129: 严禁向非归属网关 gw1(9119) 发起跨网关试探请求',
+  );
+  assert.equal(
+    requested.every((u) => u.includes('9120')),
+    true,
+    'TC-129: 所有文件请求只能发往当前聚焦网关 gw2(9120)',
+  );
+});

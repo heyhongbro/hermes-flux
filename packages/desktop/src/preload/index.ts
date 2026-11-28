@@ -48,10 +48,11 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     profile?: string;
     sessionId?: string;
     source?: 'session_tool' | 'local_fs' | 'remote_http' | 'gateway_api' | 'fallback';
-  }) => Promise<{
-    token: string;
-    entryUrl: string;
-  } | null>;
+  }) => Promise<
+    | { ok?: true; token: string; entryUrl: string }
+    | { ok: false; reason: 'root-scope' | 'unavailable' }
+    | null
+  >;
   revokePreviewSession?: (token: string) => Promise<void>;
   resolveMediaStreamUrl?: (options: {
     filePath: string;

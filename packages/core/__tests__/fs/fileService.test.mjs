@@ -728,4 +728,81 @@ test('Unified File Service (packages/core/src/fs/fileService.ts)', async (t) => 
       console.warn = savedWarn;
     }
   });
+
+  await t.test('extractFileContentFromSessionTools 收紧 basename 兜底，禁止含目录段跨目录假命中 (TC-113~TC-115)', () => {
+    const messages = [
+      {
+        toolCalls: [
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-demo/index.html',
+              content: '<html><body>html-demo</body></html>',
+            }),
+          },
+          {
+            name: 'read_file',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-demo/style.css',
+            }),
+            output: 'body { color: red; }',
+          },
+        ],
+      },
+    ];
+
+    // TC-113: 传入含目录段的其他路径时，禁止仅凭 basename 跨目录命中
+    assert.equal(
+      extractFileContentFromSessionTools('/opt/data/index.html', messages),
+      null,
+      'TC-113: write_file 禁止 /opt/data/index.html 跨目录命中 html-demo/index.html',
+    );
+    assert.equal(
+      extractFileContentFromSessionTools('/opt/data/style.css', messages),
+      null,
+      'TC-113b: read_file 禁止 /opt/data/style.css 跨目录命中 html-demo/style.css',
+    );
+
+    // TC-114: 传入纯文件名（无目录段）仍允许 basename 兜底
+    const bareHit = extractFileContentFromSessionTools('index.html', messages);
+    assert.equal(bareHit, '<html><body>html-demo</body></html>', 'TC-114: 纯文件名仍可 basename 兜底');
+
+    // TC-115: 精确路径匹配不受影响
+    const exactHit = extractFileContentFromSessionTools('/opt/data/cache/scratch/html-demo/index.html', messages);
+    assert.equal(exactHit, '<html><body>html-demo</body></html>', 'TC-115: 精确路径必须命中');
+
+    // TC-116: isToolPathMatch 路径段边界守卫（禁止局部文件名后缀误命中）
+    const boundaryMsgs = [
+      {
+        toolCalls: [
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/bar.html',
+              content: '<html>bar</html>',
+            }),
+          },
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/foo-bar.html',
+              content: '<html>foobar</html>',
+            }),
+          },
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/sub/leaf.html',
+              content: '<html>sub-leaf</html>',
+            }),
+          },
+        ],
+      },
+    ];
+    assert.equal(extractFileContentFromSessionTools('ar.html', boundaryMsgs), null);
+    assert.equal(extractFileContentFromSessionTools('sub/bar.html', boundaryMsgs), null);
+    assert.equal(extractFileContentFromSessionTools('/xsub/leaf.html', boundaryMsgs), null);
+    assert.equal(extractFileContentFromSessionTools('sub/leaf.html', boundaryMsgs), '<html>sub-leaf</html>');
+    assert.equal(extractFileContentFromSessionTools('/sub/leaf.html', boundaryMsgs), '<html>sub-leaf</html>');
+  });
 });
