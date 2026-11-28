@@ -22,6 +22,7 @@ import { renderBrandSwiftHtml } from '../../icons/BrandMark.js';
 export interface MessageViewModel {
   id: string;
   sessionId?: string;
+  gatewayId?: string;
   rowId?: number;
   role: 'user' | 'assistant' | 'system';
   content: string;

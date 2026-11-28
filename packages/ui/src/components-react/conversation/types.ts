@@ -43,6 +43,7 @@ export interface ConversationToolVM {
 
 export interface ConversationMessageVM {
   id: string;
+  gatewayId?: string;
   rowId?: number;
   role: 'user' | 'assistant' | 'system';
   content: string;

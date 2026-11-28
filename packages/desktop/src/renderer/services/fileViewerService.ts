@@ -20,7 +20,6 @@
 
 import {
   InteractiveService,
-  buildGatewayDownloadUrl,
   collectAncestorDirectoryPaths,
   detectPreviewAssetMime,
   isVideoExtension,
@@ -30,6 +29,7 @@ import {
   reduceRightPodMode,
   resolveFileContent,
   resolvePreviewAsset,
+  resolvePreviewDocumentPath,
   resolveWorkspaceDirectory,
   type DeliverableItem,
   type FileTreeNode,
@@ -37,8 +37,8 @@ import {
   type IRpcCaller,
   type RightPodMode,
 } from '@hermes-flux/core';
+import { createFileViewerTransferHelper } from './fileViewerTransfer.js';
 import {
-  collectTouchedFiles,
   resolveDeliverableDisplayName,
   type InspectorTab,
   type I18nKey,
@@ -52,14 +52,31 @@ import {
 import { resolveFocusedGatewayId } from '../gateway/multiGatewayCoordinator.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import { createPreviewAssetCoordinator, resolveEffectiveScopeRoot } from './previewAssetCoordinator.js';
+import {
+  buildOpenFileTabKey,
+  resolveScopedMediaProfile,
+  type MediaScopeContext,
+  type OpenFileOrigin,
+} from './mediaScope.js';
+import {
+  capturePreviewEntryOrigin,
+  collectScopedKnownAbsolutePaths,
+  collectScopedSessionFallbackPaths,
+  createFileViewerScopeStore,
+  findScopedActiveOpenFile,
+  findScopedOpenFileByKeyOrPath,
+  resolveConversationScopeKey,
+} from './fileViewerScope.js';
 
 export interface FileViewerServiceDeps {
   getState: () => AppState;
   render: () => void;
   getDesktopApi: () => HermesDesktopBridge | undefined;
   getGatewayClient: () => HermesGatewayClient | null;
+  getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   getGatewayUrl?: (gatewayId?: string) => string;
-  resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
+  getGatewayUrlForGateway?: (gatewayId?: string) => string;
+  resolveMediaUrl?: (pathOrUrl: string, scope?: MediaScopeContext) => Promise<string | null>;
   safeCopyText: (text: string) => Promise<boolean>;
   t: (key: I18nKey) => string;
   onBackFromFiles?: () => void;
@@ -73,8 +90,11 @@ export interface FileViewerService {
   handleOpenFilePreview(
     filePath: string,
     previewUrl?: string,
-    options?: { skipMobileRedirect?: boolean },
+    options?: { skipMobileRedirect?: boolean; origin?: Partial<OpenFileOrigin> },
   ): Promise<void>;
+  syncConversationScope(): void;
+  rekeyConversationScope(fromKey: string, toKey: string): void;
+  dropConversationScope(scopeKey: string): void;
   switchFileTab(targetPath: string): void;
   closeFileTab(targetPath: string): void;
   toggleViewMode(): void;
@@ -117,27 +137,79 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
   const { getState, render, getDesktopApi, getGatewayClient, safeCopyText, t } = deps;
   let treeLoadGeneration = 0;
   let loadedTreeScopeKey = '';
-  const fileOpenGenerations = new Map<string, number>();
+  let loadedTreeOrigin: OpenFileOrigin | null = null;
+  let previewCoordinatorRef: ReturnType<typeof createPreviewAssetCoordinator> | null = null;
+
+  const scopeStore = createFileViewerScopeStore({
+    revokeToken: (token) => {
+      previewCoordinatorRef?.revokeToken(token);
+    },
+    onRekeyPreviewScope: (fromKey, toKey) => {
+      previewCoordinatorRef?.rekeyScope(fromKey, toKey);
+    },
+  });
 
   const previewCoordinator = createPreviewAssetCoordinator({
     getState,
     render,
     getDesktopApi,
     getGatewayClient,
+    getClientForGateway: deps.getClientForGateway,
     getGatewayUrl: deps.getGatewayUrl,
+    getGatewayUrlForGateway: deps.getGatewayUrlForGateway,
     resolveMediaUrl: deps.resolveMediaUrl,
-    onOpenFilePreview: (nextPath) => handleOpenFilePreview(nextPath),
+    onOpenFilePreview: (nextPath, origin) => handleOpenFilePreview(nextPath, undefined, origin ? { origin } : undefined),
     onOpenMediaLightbox: deps.onOpenMediaLightbox,
+    findOpenFileInScope: (scopeKey, keyOrPath) => scopeStore.findOpenFileInScope(getState(), scopeKey, keyOrPath),
+    getActiveScopeKey: () => scopeStore.getCurrentScopeKey(),
+    resolveCanonicalScopeKey: (scopeKey) => scopeStore.resolveCanonicalScopeKey(scopeKey),
+    getProjectRootsForGateway: (gatewayId) => {
+      const s = getState();
+      const projects = Array.isArray(s.projects) ? s.projects : [];
+      const allowCross = !gatewayId || (s.gatewayCount ?? 1) < 2;
+      return projects
+        .filter((p) => !p.archived && p.path && (allowCross || !p.gatewayId || p.gatewayId === gatewayId))
+        .map((p) => p.path as string);
+    },
   });
+  previewCoordinatorRef = previewCoordinator;
 
-  const readEffectiveProfile = (s: AppState): string | undefined =>
-    s.activeFocus?.type === 'group' ? undefined : s.profileName || undefined;
+  const readEffectiveProfile = (s: AppState, gatewayId?: string): string | undefined =>
+    resolveScopedMediaProfile(s, gatewayId);
 
-  const resolveFocusedGatewayUrl = (s: AppState): string => {
-    const focusedGw = resolveFocusedGatewayId(s);
-    const resolved = deps.getGatewayUrl ? deps.getGatewayUrl(focusedGw) : '';
-    return resolved || s.gatewayUrl || '';
+  const resolveGatewayUrlById = (s: AppState, gatewayId?: string): string => {
+    if ((s.gatewayCount ?? 1) >= 2 && gatewayId !== undefined && !gatewayId) {
+      return '';
+    }
+    const resolved =
+      (gatewayId !== undefined ? deps.getGatewayUrlForGateway?.(gatewayId) : deps.getGatewayUrlForGateway?.()) ||
+      deps.getGatewayUrl?.(gatewayId) ||
+      '';
+    return resolved || ((s.gatewayCount ?? 1) >= 2 && gatewayId ? '' : s.gatewayUrl || '');
   };
+
+  const resolveOriginGatewayUrl = (origin: OpenFileOrigin): string => {
+    const resolved = origin.gatewayId
+      ? deps.getGatewayUrlForGateway?.(origin.gatewayId) || deps.getGatewayUrl?.(origin.gatewayId) || ''
+      : '';
+    return (resolved || origin.gatewayUrl || '').trim();
+  };
+
+  const resolveClientById = (s: AppState, gatewayId?: string): HermesGatewayClient | null => {
+    if ((s.gatewayCount ?? 1) >= 2 && !gatewayId) return null;
+    if (deps.getClientForGateway) {
+      return gatewayId ? deps.getClientForGateway(gatewayId) : (deps.getClientForGateway() ?? getGatewayClient());
+    }
+    return getGatewayClient();
+  };
+
+  const resolveFocusedGatewayUrl = (s: AppState): string =>
+    resolveGatewayUrlById(s, resolveFocusedGatewayId(s));
+
+  const findOpenFileByKeyOrPath = (s: AppState, targetKeyOrPath: string) =>
+    findScopedOpenFileByKeyOrPath(s, targetKeyOrPath);
+
+  const findActiveOpenFile = (s: AppState) => findScopedActiveOpenFile(s);
 
   /**
    * 组合文件树缓存作用域键：网关实例、CWD、profile 或激活会话不同均视为不同作用域。
@@ -165,17 +237,21 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     };
   }
 
-  function collectSessionFallbackPaths(state: AppState): string[] {
-    const toolSources = (state.messages ?? []).flatMap((m) =>
-      (m.toolCalls ?? []).map((tc) => ({
-        name: tc.name,
-        args: typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args ?? {}),
-        output: typeof tc.output === 'string' ? tc.output : undefined,
-      })),
-    );
-    const touched = collectTouchedFiles(toolSources);
-    const opened = (state.openFiles ?? []).map((f) => f.path);
-    return Array.from(new Set([...opened, ...touched]));
+  function syncConversationScope(): void {
+    const state = getState();
+    const res = scopeStore.syncConversationScope(state);
+    if (res.activeOpenFileToPrepare) {
+      const targetKey = res.activeOpenFileToPrepare.tabKey || res.activeOpenFileToPrepare.path;
+      void previewCoordinator.prepareOpenFilePreview(targetKey, res.nextScopeKey);
+    }
+  }
+
+  function rekeyConversationScope(fromKey: string, toKey: string): void {
+    scopeStore.rekeyScope(getState(), fromKey, toKey);
+  }
+
+  function dropConversationScope(scopeKey: string): void {
+    scopeStore.dropScope(getState(), scopeKey);
   }
 
   function expandAncestorsIfPresent(state: AppState, filePath: string, rootPath: string): void {
@@ -204,6 +280,15 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     const scopeChanged = Boolean(loadedTreeScopeKey && loadedTreeScopeKey !== targetScopeKey);
     const expectedGen = ++treeLoadGeneration;
     loadedTreeScopeKey = targetScopeKey;
+    const focusedGw = resolveFocusedGatewayId(state);
+    const effectiveProfile = readEffectiveProfile(state, focusedGw);
+    const resolvedTreeUrl = resolveGatewayUrlById(state, focusedGw);
+    loadedTreeOrigin = {
+      gatewayId: focusedGw || '',
+      gatewayUrl: resolvedTreeUrl,
+      profile: effectiveProfile || '',
+      ...((state.activeSessionId || '').trim() ? { sessionId: (state.activeSessionId || '').trim() } : {}),
+    };
     state.fileTreeLoadedCwd = targetCwd;
     if (scopeChanged) {
       state.fileTreeExpandedPaths = [];
@@ -212,12 +297,11 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     render();
 
     const desktopApi = getDesktopApi();
-    const rpc = createRpcAdapter(getGatewayClient());
-    const effectiveProfile = readEffectiveProfile(state);
+    const rpc = createRpcAdapter(resolveClientById(state, focusedGw));
 
     const res = await resolveWorkspaceDirectory(targetCwd, {
       platformBridge: desktopApi ?? null,
-      gatewayUrl: resolveFocusedGatewayUrl(state),
+      gatewayUrl: resolvedTreeUrl,
       profile: effectiveProfile,
       completePath: rpc
         ? async (dir) => {
@@ -231,7 +315,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
             return (completion?.items ?? []).map((it) => it.text).filter(Boolean);
           }
         : undefined,
-      fallbackPaths: collectSessionFallbackPaths(state),
+      fallbackPaths: collectScopedSessionFallbackPaths(state, focusedGw),
       rootPathForFallback: targetCwd,
     });
 
@@ -277,13 +361,19 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
     const expectedGen = treeLoadGeneration;
     const desktopApi = getDesktopApi();
-    const rpc = createRpcAdapter(getGatewayClient());
-
-    const effectiveProfile = readEffectiveProfile(state);
+    const treeGw = loadedTreeOrigin?.gatewayId || resolveFocusedGatewayId(state);
+    const rpc = createRpcAdapter(resolveClientById(state, treeGw));
+    const effectiveProfile = loadedTreeOrigin
+      ? resolveScopedMediaProfile(state, loadedTreeOrigin)
+      : readEffectiveProfile(state, treeGw);
+    const treeSessionId = loadedTreeOrigin ? loadedTreeOrigin.sessionId : state.activeSessionId || undefined;
+    const treeGatewayUrl = loadedTreeOrigin
+      ? resolveOriginGatewayUrl(loadedTreeOrigin) || resolveGatewayUrlById(state, treeGw)
+      : resolveGatewayUrlById(state, treeGw);
 
     const subRes = await resolveWorkspaceDirectory(normDir, {
       platformBridge: desktopApi ?? null,
-      gatewayUrl: state.gatewayUrl,
+      gatewayUrl: treeGatewayUrl,
       profile: effectiveProfile,
       completePath: rpc
         ? async (dir) => {
@@ -291,7 +381,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
               rpc,
               '',
               dir,
-              state.activeSessionId || undefined,
+              treeSessionId,
               effectiveProfile,
             );
             return (completion?.items ?? []).map((it) => it.text).filter(Boolean);
@@ -409,19 +499,144 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
   async function handleOpenFilePreview(
     filePath: string,
     previewUrl?: string,
-    options?: { skipMobileRedirect?: boolean },
+    options?: { skipMobileRedirect?: boolean; origin?: Partial<OpenFileOrigin> },
   ): Promise<void> {
-    const target = (filePath || previewUrl || '').trim();
-    if (!target) return;
+    const rawTarget = (filePath || previewUrl || '').trim();
+    if (!rawTarget) return;
+
+    const state = getState();
+    // 入口同步捕获对话作用域与来源上下文快照，切走后绝不污染新会话或回读他网关
+    const capturedScopeKey = resolveConversationScopeKey(state);
+    scopeStore.syncConversationScope(state, capturedScopeKey);
+    const { origin: capturedOrigin, missingGatewayInMultiMode } = capturePreviewEntryOrigin(
+      state,
+      resolveGatewayUrlById,
+      options?.origin,
+    );
+    const capturedClient = resolveClientById(state, capturedOrigin.gatewayId || undefined);
+
+    const cwd = resolveActiveWorkspaceCwd(state);
+    const treeRoot = state.fileTreeState?.status === 'ready' ? state.fileTreeState.rootPath || '' : '';
+    const workspaceRoot = cwd || treeRoot;
+
+    const collectKnownAbsolutePaths = (): string[] =>
+      collectScopedKnownAbsolutePaths(
+        state,
+        deps.getSessionDeliverables?.(),
+        capturedOrigin.gatewayId || undefined,
+      );
+
+    const prelimResolution = resolvePreviewDocumentPath(rawTarget, {
+      cwd: cwd || undefined,
+      workspaceRoot: workspaceRoot || undefined,
+    });
+    const resolution =
+      prelimResolution.kind === 'url' || prelimResolution.kind === 'absolute'
+        ? prelimResolution
+        : resolvePreviewDocumentPath(rawTarget, {
+            cwd: cwd || undefined,
+            workspaceRoot: workspaceRoot || undefined,
+            knownAbsolutePaths: collectKnownAbsolutePaths(),
+          });
+
+    const slashRaw = rawTarget.replace(/\\/g, '/');
+    const isSafeMultiSegRelative =
+      !slashRaw.startsWith('/') &&
+      !slashRaw.startsWith('~/') &&
+      slashRaw !== '~' &&
+      !slashRaw.startsWith('./') &&
+      !slashRaw.startsWith('../') &&
+      slashRaw !== '..' &&
+      !/^[A-Za-z]:\//.test(slashRaw) &&
+      slashRaw.includes('/') &&
+      !slashRaw.split('/').some((seg) => seg === '..') &&
+      !/^(?:https?:\/\/|data:|blob:|hermes-[a-z0-9-]+:\/\/)/i.test(rawTarget);
+
+    if (resolution.kind === 'unresolved' && !(isSafeMultiSegRelative && resolution.reason === 'missing_base')) {
+      if (!options?.skipMobileRedirect && deps.onMobileOpenFile) {
+        const handled = await deps.onMobileOpenFile(rawTarget, previewUrl);
+        if (handled) return;
+      }
+      const current = readPodMode(state);
+      const wasOpenInArtifacts =
+        !state.inspectorCollapsed && current.kind === 'files' && state.activeInspectorTab === 'artifacts';
+      if (current.kind !== 'files') {
+        state.rightPodMode = reduceRightPodMode(current, { type: 'open-files' });
+      }
+      state.inspectorCollapsed = false;
+      if (!wasOpenInArtifacts) {
+        state.activeInspectorTab = 'preview';
+      }
+      const unresolvedTabKey = buildOpenFileTabKey(capturedOrigin.gatewayId, rawTarget);
+      state.activeFilePath = rawTarget;
+      state.activeFileTabKey = unresolvedTabKey;
+      const extUnresolved = (rawTarget.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
+      if (extUnresolved === 'html' || extUnresolved === 'htm' || extUnresolved === 'md' || extUnresolved === 'markdown') {
+        state.fileViewMode = 'rendered';
+      }
+      let placeholder =
+        state.openFiles.find((f) => f.tabKey === unresolvedTabKey) ??
+        state.openFiles.find(
+          (f) => f.path === rawTarget && (!f.origin?.gatewayId || f.origin.gatewayId === capturedOrigin.gatewayId),
+        );
+      if (!placeholder) {
+        placeholder = {
+          id: `file-${Date.now()}`,
+          path: rawTarget,
+          tabKey: unresolvedTabKey,
+          origin: capturedOrigin,
+          content: '',
+          isVideo: isVideoExtension(rawTarget),
+          isBinary: false,
+          isTooLarge: false,
+          isLoading: false,
+          source: 'fallback',
+          preview: {
+            unresolvedBaseWarning: resolution.reason,
+            unresolvedCandidates: resolution.candidates,
+          },
+        };
+        state.openFiles.push(placeholder);
+      } else {
+        placeholder.tabKey = unresolvedTabKey;
+        placeholder.origin = capturedOrigin;
+        placeholder.isLoading = false;
+        placeholder.source = 'fallback';
+        placeholder.preview = {
+          ...placeholder.preview,
+          frameUrl: undefined,
+          previewToken: undefined,
+          inlinedHtml: undefined,
+          unresolvedBaseWarning: resolution.reason,
+          unresolvedCandidates: resolution.candidates,
+        };
+      }
+      console.warn('[preview] unresolved document base', {
+        raw: rawTarget,
+        cwd,
+        workspaceRoot,
+        reason: resolution.reason,
+      });
+      deps.onInspectorStateChange?.();
+      render();
+      return;
+    }
+
+    const target =
+      resolution.kind === 'url'
+        ? resolution.url
+        : resolution.kind === 'resolved' && resolution.via !== 'knownAbs' && isSafeMultiSegRelative
+          ? rawTarget
+          : resolution.kind === 'resolved' || resolution.kind === 'absolute'
+            ? resolution.path
+            : rawTarget;
 
     if (!options?.skipMobileRedirect && deps.onMobileOpenFile) {
       const handled = await deps.onMobileOpenFile(target, previewUrl);
       if (handled) return;
     }
 
-    const state = getState();
     const desktopApi = getDesktopApi();
-    const gatewayClient = getGatewayClient();
 
     const isHttp = target.startsWith('http://') || target.startsWith('https://');
     const ext = (target.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
@@ -441,6 +656,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
     // 1. 立即展开检查舱并写入加载占位，确保点击大视频/慢文件 0ms 给出现场反馈（无“点击没反应”错觉）
     const prevActiveFilePath = state.activeFilePath;
+    const prevActiveFileTabKey = state.activeFileTabKey;
     const current = readPodMode(state);
     const wasOpenInArtifacts =
       !state.inspectorCollapsed && current.kind === 'files' && state.activeInspectorTab === 'artifacts';
@@ -451,7 +667,9 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     if (!wasOpenInArtifacts) {
       state.activeInspectorTab = 'preview';
     }
+    const tabKey = buildOpenFileTabKey(capturedOrigin.gatewayId, target);
     state.activeFilePath = target;
+    state.activeFileTabKey = tabKey;
     if (typeof window !== 'undefined' && window.innerWidth <= 768) {
       state.fileTreeCollapsed = true;
     }
@@ -459,17 +677,27 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       state.fileViewMode = 'rendered';
     }
 
-    const nextOpenGen = (fileOpenGenerations.get(target) ?? 0) + 1;
-    fileOpenGenerations.set(target, nextOpenGen);
+    const nextOpenGen = scopeStore.bumpOpenGeneration(capturedScopeKey, tabKey);
+    const isCapturedScopeActive = (): boolean => {
+      const canonicalCaptured = scopeStore.resolveCanonicalScopeKey(capturedScopeKey);
+      const canonicalLive = scopeStore.resolveCanonicalScopeKey(resolveConversationScopeKey(getState()));
+      return scopeStore.getCurrentScopeKey() === canonicalCaptured && canonicalLive === canonicalCaptured;
+    };
 
     const treeSource =
       state.fileTreeState?.status === 'ready' ? state.fileTreeState.source : undefined;
-    let existingOpenFile = state.openFiles.find((f) => f.path === target);
+    let existingOpenFile =
+      state.openFiles.find((f) => f.tabKey === tabKey) ??
+      state.openFiles.find(
+        (f) => f.path === target && (!f.origin?.gatewayId || f.origin.gatewayId === capturedOrigin.gatewayId),
+      );
     let insertedLoadingPlaceholder = false;
     if (!existingOpenFile) {
       existingOpenFile = {
         id: `file-${Date.now()}`,
         path: target,
+        tabKey,
+        origin: capturedOrigin,
         content: '',
         isVideo: isTargetVideo,
         isBinary: false,
@@ -480,17 +708,21 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       };
       state.openFiles.push(existingOpenFile);
       insertedLoadingPlaceholder = true;
-    } else if (
-      !existingOpenFile.content ||
-      existingOpenFile.isLoading ||
-      existingOpenFile.source === 'fallback'
-    ) {
-      existingOpenFile.isLoading = true;
-      existingOpenFile.isBinary = false;
-      existingOpenFile.isTooLarge = false;
-      existingOpenFile.isVideo = existingOpenFile.isVideo ?? isTargetVideo;
-      if (typeof knownNode?.size === 'number') {
-        existingOpenFile.byteSize = knownNode.size;
+    } else {
+      existingOpenFile.tabKey = tabKey;
+      existingOpenFile.origin = capturedOrigin;
+      if (
+        !existingOpenFile.content ||
+        existingOpenFile.isLoading ||
+        existingOpenFile.source === 'fallback'
+      ) {
+        existingOpenFile.isLoading = true;
+        existingOpenFile.isBinary = false;
+        existingOpenFile.isTooLarge = false;
+        existingOpenFile.isVideo = existingOpenFile.isVideo ?? isTargetVideo;
+        if (typeof knownNode?.size === 'number') {
+          existingOpenFile.byteSize = knownNode.size;
+        }
       }
     }
 
@@ -502,7 +734,18 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     const isPlayableAudio = Boolean(targetAudioMime && targetAudioMime.startsWith('audio/'));
     let resolved: Awaited<ReturnType<typeof resolveFileContent>>;
     try {
-      if (isPlayableAudio) {
+      if (missingGatewayInMultiMode && !isHttp) {
+        resolved = {
+          content: `// ${target}\n\n${t('inspector.remoteNotice')}`,
+          isImage: false,
+          isVideo: isTargetVideo,
+          isHtml: false,
+          isBinary: false,
+          isTooLarge: false,
+          fromCache: false,
+          source: 'fallback',
+        };
+      } else if (isPlayableAudio) {
         if (/^https?:\/\//i.test(target.trim())) {
           resolved = {
             content: target.trim(),
@@ -515,16 +758,14 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
             source: 'remote_http',
           };
         } else {
-          const treeRoot = state.fileTreeState?.status === 'ready' ? state.fileTreeState.rootPath : '';
-          const scopeRoot = resolveEffectiveScopeRoot(target, resolveActiveWorkspaceCwd(state) || treeRoot || '');
-          const focusedGatewayUrl = resolveFocusedGatewayUrl(state);
+          const scopeRoot = resolveEffectiveScopeRoot(target, workspaceRoot || '');
           const audioAsset = await resolvePreviewAsset(target, {
             workspaceRoot: scopeRoot || undefined,
             enforceWorkspaceScope: true,
             platformBridge: desktopApi,
-            gatewayUrl: focusedGatewayUrl || undefined,
-            profile: readEffectiveProfile(state),
-            sessionId: state.activeSessionId || undefined,
+            gatewayUrl: capturedOrigin.gatewayUrl || undefined,
+            profile: capturedOrigin.profile || undefined,
+            sessionId: capturedOrigin.sessionId,
             sourceHint: existingOpenFile?.source,
             messages: state.messages,
           });
@@ -545,18 +786,24 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       } else {
         resolved = await resolveFileContent(target, {
           platformBridge: desktopApi,
-          gatewayClient,
-          gatewayUrl: resolveFocusedGatewayUrl(state),
-          profile: readEffectiveProfile(state),
-          sessionId: state.activeSessionId || undefined,
+          gatewayClient: capturedClient,
+          gatewayUrl: capturedOrigin.gatewayUrl,
+          profile: capturedOrigin.profile || undefined,
+          sessionId: capturedOrigin.sessionId,
           knownSize: knownNode?.size,
           messages: state.messages,
-          fallbackNotice: `// ${target}\n\n${t('inspector.remoteNotice')}`,
+          fallbackNotice: isTargetVideo ? '' : `// ${target}\n\n${t('inspector.remoteNotice')}`,
         });
       }
     } catch {
-      if (fileOpenGenerations.get(target) !== nextOpenGen) return;
-      const targetEntry = state.openFiles.find((f) => f.path === target);
+      if (scopeStore.getOpenGeneration(capturedScopeKey, tabKey) !== nextOpenGen) return;
+      if (!isCapturedScopeActive()) {
+        if (insertedLoadingPlaceholder) {
+          scopeStore.removeStrayFromActiveState(getState(), tabKey, target);
+        }
+        return;
+      }
+      const targetEntry = findOpenFileByKeyOrPath(state, tabKey);
       if (targetEntry) {
         targetEntry.isLoading = false;
         targetEntry.isVideo = isTargetVideo;
@@ -567,21 +814,27 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       return;
     }
 
-    if (fileOpenGenerations.get(target) !== nextOpenGen) {
+    if (scopeStore.getOpenGeneration(capturedScopeKey, tabKey) !== nextOpenGen) {
       return;
     }
 
+    const activeNow = isCapturedScopeActive();
     if (resolved.isDirectory) {
+      if (!activeNow) {
+        if (insertedLoadingPlaceholder) scopeStore.removeStrayFromActiveState(getState(), tabKey, target);
+        return;
+      }
       if (insertedLoadingPlaceholder) {
-        state.openFiles = state.openFiles.filter((f) => f.path !== target);
+        state.openFiles = state.openFiles.filter((f) => (f.tabKey || f.path) !== tabKey);
       }
       state.activeFilePath = prevActiveFilePath;
+      state.activeFileTabKey = prevActiveFileTabKey;
       revealDirectoryFromPreview(target);
       return;
     }
 
     // HTML / Markdown 单文件默认开启富渲染模式（仅非二进制/超大截断态）
-    if ((isHtml || isMarkdown) && !resolved.isBinary && !resolved.isTooLarge) {
+    if (activeNow && (isHtml || isMarkdown) && !resolved.isBinary && !resolved.isTooLarge) {
       state.fileViewMode = 'rendered';
     }
 
@@ -592,20 +845,59 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
         (Boolean(knownNode) || !state.gatewayConnected));
     const effectiveSource = isLocalTreeHit ? ('local_fs' as const) : resolved.source;
 
+    if (!activeNow) {
+      if (insertedLoadingPlaceholder) {
+        scopeStore.removeStrayFromActiveState(getState(), tabKey, target);
+      }
+      const stashedItem: AppState['openFiles'][number] = {
+        id: existingOpenFile?.id || `file-${Date.now()}`,
+        path: target,
+        tabKey,
+        origin: capturedOrigin,
+        content: resolved.content,
+        isVideo: resolved.isVideo,
+        isBinary: resolved.isBinary,
+        isTooLarge: resolved.isTooLarge,
+        isLoading: false,
+        byteSize: resolved.byteSize,
+        source: effectiveSource,
+      };
+      const stashedArtifact: AppState['artifacts'][number] = {
+        id: `art-${Date.now()}`,
+        name: target,
+        type: isHttp ? 'LINK' : 'FILE',
+        size: '',
+        preview: resolved.content,
+        ...(capturedOrigin.gatewayId ? { gatewayId: capturedOrigin.gatewayId } : {}),
+        ...(capturedOrigin.sessionId ? { sessionId: capturedOrigin.sessionId } : {}),
+      };
+      scopeStore.upsertResolvedInStashedScope(getState(), capturedScopeKey, stashedItem, stashedArtifact);
+      if (!resolved.isBinary && !resolved.isTooLarge && !resolved.isVideo && effectiveSource !== 'fallback') {
+        void previewCoordinator.prepareOpenFilePreview(tabKey, capturedScopeKey);
+      }
+      return;
+    }
+
     // 3. 挂载到 state.openFiles（就地回填加载占位，不追加重复 Tab）
-    existingOpenFile = state.openFiles.find((f) => f.path === target);
+    existingOpenFile =
+      state.openFiles.find((f) => f.tabKey === tabKey) ??
+      state.openFiles.find(
+        (f) => f.path === target && (!f.origin?.gatewayId || f.origin.gatewayId === capturedOrigin.gatewayId),
+      );
     const contentChanged =
       !existingOpenFile ||
       existingOpenFile.content !== resolved.content ||
       existingOpenFile.source !== effectiveSource;
     if (contentChanged && existingOpenFile?.preview) {
-      previewCoordinator.revokeOpenFilePreview(target);
+      previewCoordinator.revokeOpenFilePreview(tabKey, capturedScopeKey);
       existingOpenFile.preview = undefined;
     }
     if (!existingOpenFile) {
       existingOpenFile = {
         id: `file-${Date.now()}`,
         path: target,
+        tabKey,
+        origin: capturedOrigin,
         content: resolved.content,
         isVideo: resolved.isVideo,
         isBinary: resolved.isBinary,
@@ -616,6 +908,8 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       };
       state.openFiles.push(existingOpenFile);
     } else {
+      existingOpenFile.tabKey = tabKey;
+      existingOpenFile.origin = capturedOrigin;
       existingOpenFile.content = resolved.content;
       existingOpenFile.isVideo = resolved.isVideo;
       existingOpenFile.isBinary = resolved.isBinary;
@@ -625,8 +919,9 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       existingOpenFile.source = effectiveSource;
     }
 
-    // 4. 挂载到 state.artifacts
-    let existing = state.artifacts.find((a) => a.name === target);
+    // 4. 挂载到 state.artifacts（按 gatewayId + name 隔离去重）
+    const artGw = capturedOrigin.gatewayId || '';
+    let existing = state.artifacts.find((a) => a.name === target && (a.gatewayId ?? '') === artGw);
     if (!existing) {
       existing = {
         id: `art-${Date.now()}`,
@@ -634,11 +929,18 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
         type: isHttp ? 'LINK' : 'FILE',
         size: '',
         preview: resolved.content,
+        ...(artGw ? { gatewayId: artGw } : {}),
+        ...(capturedOrigin.sessionId ? { sessionId: capturedOrigin.sessionId } : {}),
       };
       state.artifacts.unshift(existing);
     } else {
       existing.preview = resolved.content;
-      state.artifacts = [existing, ...state.artifacts.filter((a) => a.name !== target)];
+      if (artGw) existing.gatewayId = artGw;
+      if (capturedOrigin.sessionId) existing.sessionId = capturedOrigin.sessionId;
+      state.artifacts = [
+        existing,
+        ...state.artifacts.filter((a) => !(a.name === target && (a.gatewayId ?? '') === artGw)),
+      ];
     }
 
     if (state.fileTreeState?.status === 'ready') {
@@ -648,14 +950,25 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     render();
 
     if (!resolved.isBinary && !resolved.isTooLarge && !resolved.isVideo && effectiveSource !== 'fallback') {
-      void previewCoordinator.prepareOpenFilePreview(target);
+      void previewCoordinator.prepareOpenFilePreview(tabKey, capturedScopeKey);
     }
   }
 
   function switchFileTab(targetPath: string): void {
     const state = getState();
-    if (targetPath && targetPath !== state.activeFilePath) {
+    if (!targetPath) return;
+    const matched = findOpenFileByKeyOrPath(state, targetPath);
+    if (matched) {
+      if (matched.path !== state.activeFilePath || matched.tabKey !== state.activeFileTabKey) {
+        state.activeFilePath = matched.path;
+        state.activeFileTabKey = matched.tabKey;
+        render();
+      }
+      return;
+    }
+    if (targetPath !== state.activeFilePath) {
       state.activeFilePath = targetPath;
+      state.activeFileTabKey = undefined;
       render();
     }
   }
@@ -663,16 +976,36 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
   function closeFileTab(targetPath: string): void {
     const state = getState();
     if (!targetPath) return;
-    fileOpenGenerations.set(targetPath, (fileOpenGenerations.get(targetPath) ?? 0) + 1);
-    previewCoordinator.revokeOpenFilePreview(targetPath);
+    let idx = state.openFiles.findIndex((f) => f.tabKey === targetPath);
+    if (idx === -1) {
+      const matched = findOpenFileByKeyOrPath(state, targetPath);
+      if (matched) idx = state.openFiles.indexOf(matched);
+    }
+    const targetItem = idx !== -1 ? state.openFiles[idx] : undefined;
+    const revokeKey = targetItem?.tabKey || targetPath;
+    const activeScope = scopeStore.getCurrentScopeKey() ?? resolveConversationScopeKey(state);
+    scopeStore.bumpOpenGeneration(activeScope, revokeKey);
+    if (revokeKey !== targetPath) {
+      scopeStore.bumpOpenGeneration(activeScope, targetPath);
+    }
+    previewCoordinator.revokeOpenFilePreview(revokeKey, activeScope);
 
-    const idx = state.openFiles.findIndex((f) => f.path === targetPath);
-    if (idx !== -1) {
+    if (idx !== -1 && targetItem) {
       state.openFiles.splice(idx, 1);
-      // 同时从 artifacts 中剔除同名项
-      state.artifacts = state.artifacts.filter((a) => a.name !== targetPath);
-      if (state.activeFilePath === targetPath) {
-        state.activeFilePath = state.openFiles[0]?.path || '';
+      const itemGw = targetItem.origin?.gatewayId ?? '';
+      // 仅当同网关无其余页签引用同路径时从 artifacts 剔除
+      if (!state.openFiles.some((f) => f.path === targetItem.path && (f.origin?.gatewayId ?? '') === itemGw)) {
+        state.artifacts = state.artifacts.filter(
+          (a) => !(a.name === targetItem.path && (a.gatewayId ?? '') === itemGw),
+        );
+      }
+      const closedWasActive = targetItem.tabKey
+        ? state.activeFileTabKey === targetItem.tabKey || (!state.activeFileTabKey && state.activeFilePath === targetItem.path)
+        : state.activeFilePath === targetItem.path;
+      if (closedWasActive) {
+        const nextActive = findActiveOpenFile(state);
+        state.activeFilePath = nextActive?.path || '';
+        state.activeFileTabKey = nextActive?.tabKey;
       }
       const keepTreeOpen =
         (state.fileTreeState?.status === 'ready' || state.activeInspectorTab === 'artifacts') &&
@@ -736,7 +1069,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
   function openFileExternal(): void {
     const state = getState();
     const desktopApi = getDesktopApi();
-    const activeFile = state.openFiles.find((f) => f.path === state.activeFilePath) || state.openFiles[0];
+    const activeFile = findActiveOpenFile(state);
     if (activeFile) {
       if (desktopApi?.openExternal) {
         void desktopApi.openExternal(activeFile.path, activeFile.content);
@@ -757,7 +1090,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
   async function copyFileContent(): Promise<void> {
     const state = getState();
-    const activeFile = state.openFiles.find((f) => f.path === state.activeFilePath) || state.openFiles[0];
+    const activeFile = findActiveOpenFile(state);
     if (activeFile && !activeFile.isBinary && !activeFile.isTooLarge) {
       await safeCopyText(activeFile.content);
       if (typeof document !== 'undefined') {
@@ -774,7 +1107,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
   async function copyFilePath(): Promise<void> {
     const state = getState();
-    const activeFile = state.openFiles.find((f) => f.path === state.activeFilePath) || state.openFiles[0];
+    const activeFile = findActiveOpenFile(state);
     if (activeFile) {
       await safeCopyText(activeFile.path);
       if (typeof document !== 'undefined') {
@@ -789,200 +1122,17 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     }
   }
 
-  async function executeSaveDownload(opts: {
-    fileName: string;
-    content: string;
-    isBase64: boolean;
-    sourcePath?: string;
-    remoteUrl?: string;
-  }): Promise<void> {
-    const desktopApi = getDesktopApi();
-    const isBlobContent = !opts.remoteUrl && opts.content.startsWith('blob:');
-    const isCapacitorRuntime =
-      typeof window !== 'undefined' &&
-      Boolean((window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
-    if (desktopApi?.saveFile && (!isBlobContent || isCapacitorRuntime)) {
-      try {
-        const res = await desktopApi.saveFile({
-          fileName: opts.fileName,
-          content: opts.remoteUrl || opts.content,
-          isBase64: opts.isBase64,
-          sourcePath: opts.sourcePath,
-          remoteUrl: opts.remoteUrl || undefined,
-        });
-        if (res.success && typeof document !== 'undefined') {
-          const btnDownload = document.getElementById('btn-file-download');
-          if (btnDownload) {
-            btnDownload.style.color = 'var(--accent)';
-            setTimeout(() => {
-              btnDownload.style.color = '';
-            }, 1200);
-          }
-        }
-        return;
-      } catch (e) {
-        console.warn('[Desktop Save] Native save dialog failed, fallback to blob:', e);
-      }
-    }
-
-    if (typeof document !== 'undefined') {
-      if (opts.isBase64 || opts.remoteUrl || opts.content.startsWith('blob:')) {
-        const a = document.createElement('a');
-        a.href = opts.remoteUrl || opts.content;
-        a.download = opts.fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      } else {
-        if (!opts.content) return;
-        const ext = (opts.fileName.split('.').pop() || '').toLowerCase();
-        let mime = 'text/plain;charset=utf-8';
-        if (ext === 'html' || ext === 'htm') mime = 'text/html;charset=utf-8';
-        else if (ext === 'json') mime = 'application/json;charset=utf-8';
-        else if (ext === 'md' || ext === 'markdown') mime = 'text/markdown;charset=utf-8';
-
-        const blob = new Blob([opts.content], { type: mime });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = opts.fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }
-
-      const btnDownload = document.getElementById('btn-file-download');
-      if (btnDownload) {
-        btnDownload.style.color = 'var(--accent)';
-        setTimeout(() => {
-          btnDownload.style.color = '';
-        }, 1200);
-      }
-    }
-  }
-
-  async function downloadFile(targetPath?: string): Promise<void> {
-    const state = getState();
-    const activeFile = targetPath
-      ? state.openFiles.find((f) => f.path === targetPath)
-      : (state.openFiles.find((f) => f.path === state.activeFilePath) || state.openFiles[0]);
-    if (!activeFile) return;
-
-    const rawFileName = activeFile.path.split(/[/\\]/).pop() || 'download.txt';
-    const isDataUrl = activeFile.content.startsWith('data:');
-    const isHttp = activeFile.path.startsWith('http://') || activeFile.path.startsWith('https://');
-    const isLocalFile = activeFile.source === 'local_fs';
-    const isBlobUrl = activeFile.content.startsWith('blob:');
-    const isStreamProtocolUrl = activeFile.content.startsWith('hermes-media://');
-    const isRemoteOrUnloaded =
-      !isLocalFile &&
-      !isBlobUrl &&
-      Boolean(
-        activeFile.isLoading ||
-          activeFile.isBinary ||
-          activeFile.isTooLarge ||
-          isStreamProtocolUrl ||
-          !activeFile.content.trim() ||
-          activeFile.content.includes(t('inspector.remoteNotice')),
-      );
-    const focusedGatewayUrl = resolveFocusedGatewayUrl(state);
-    const remoteUrl = isHttp
-      ? activeFile.path
-      : isRemoteOrUnloaded && focusedGatewayUrl
-        ? buildGatewayDownloadUrl(
-            focusedGatewayUrl,
-            activeFile.path,
-            readEffectiveProfile(state),
-            state.activeSessionId || undefined,
-          )
-        : '';
-
-    const localSourcePath = isLocalFile && !isHttp && !remoteUrl ? activeFile.path : undefined;
-
-    await executeSaveDownload({
-      fileName: rawFileName,
-      content: isBlobUrl
-        ? activeFile.content
-        : activeFile.isLoading || activeFile.isBinary || activeFile.isTooLarge || isStreamProtocolUrl
-          ? remoteUrl || ''
-          : activeFile.content,
-      isBase64: isDataUrl,
-      sourcePath: localSourcePath,
-      remoteUrl: remoteUrl || undefined,
-    });
-  }
-
-  async function downloadMedia(item: { src: string; path?: string; name?: string }): Promise<void> {
-    const state = getState();
-    const targetPath = (item.path || '').trim();
-    if (targetPath && state.openFiles.some((f) => f.path === targetPath)) {
-      await downloadFile(targetPath);
-      return;
-    }
-
-    const src = (item.src || '').trim();
-    if (!src && !targetPath) return;
-
-    const rawFileName =
-      (item.name || '').trim() ||
-      (targetPath || src).split('?')[0].split(/[/\\]/).pop() ||
-      'media';
-
-    if (src.startsWith('data:')) {
-      await executeSaveDownload({
-        fileName: rawFileName,
-        content: src,
-        isBase64: true,
-      });
-      return;
-    }
-
-    if (src.startsWith('http://') || src.startsWith('https://')) {
-      await executeSaveDownload({
-        fileName: rawFileName,
-        content: src,
-        isBase64: false,
-        remoteUrl: src,
-      });
-      return;
-    }
-
-    if (src.startsWith('blob:')) {
-      await executeSaveDownload({
-        fileName: rawFileName,
-        content: src,
-        isBase64: false,
-      });
-      return;
-    }
-
-    const focusedGatewayUrl = resolveFocusedGatewayUrl(state);
-    if (targetPath && focusedGatewayUrl) {
-      const remoteUrl = buildGatewayDownloadUrl(
-        focusedGatewayUrl,
-        targetPath,
-        readEffectiveProfile(state),
-        state.activeSessionId || undefined,
-      );
-      await executeSaveDownload({
-        fileName: rawFileName,
-        content: remoteUrl,
-        isBase64: false,
-        remoteUrl,
-      });
-      return;
-    }
-
-    if (targetPath) {
-      await executeSaveDownload({
-        fileName: rawFileName,
-        content: '',
-        isBase64: false,
-        sourcePath: targetPath,
-      });
-    }
-  }
+  const transferHelper = createFileViewerTransferHelper({
+    getState,
+    getDesktopApi,
+    resolveFocusedGatewayUrl,
+    resolveOriginGatewayUrl,
+    readEffectiveProfile,
+    t,
+  });
+  const downloadFile = (targetPath?: string) => transferHelper.downloadFile(targetPath);
+  const downloadMedia = (item: { src: string; path?: string; name?: string; gatewayId?: string }) =>
+    transferHelper.downloadMedia(item);
 
   function closeInspector(): void {
     const state = getState();
@@ -1061,11 +1211,29 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       artifactsFilterInput.oninput = () => setArtifactsFilter(artifactsFilterInput.value);
     }
 
+    document.querySelectorAll<HTMLElement>('[data-open-file-candidate]').forEach((btn) => {
+      btn.onclick = (event) => {
+        event.preventDefault();
+        const candidate = btn.dataset.openFileCandidate || '';
+        const activeOrigin = findActiveOpenFile(getState())?.origin;
+        if (candidate) void handleOpenFilePreview(candidate, undefined, activeOrigin ? { origin: activeOrigin } : undefined);
+      };
+    });
+
     document.querySelectorAll<HTMLElement>('[data-artifact-file]').forEach((artEl) => {
       artEl.onclick = () => {
         const filePath = artEl.dataset.artifactFile || '';
         const kind = artEl.dataset.artifactKind || '';
         if (!filePath) return;
+        const matchedDeliv = (deps.getSessionDeliverables?.() ?? []).find((d) => d.path === filePath);
+        const matchedArt = getState().artifacts.find((a) => a.name === filePath);
+        const explicitOrigin: Partial<OpenFileOrigin> | undefined =
+          matchedDeliv?.gatewayId || matchedArt?.gatewayId
+            ? {
+                gatewayId: matchedDeliv?.gatewayId || matchedArt?.gatewayId,
+                ...(matchedArt?.sessionId ? { sessionId: matchedArt.sessionId } : {}),
+              }
+            : undefined;
         if (kind === 'image' && deps.onOpenMediaLightbox) {
           const allImages = (deps.getSessionDeliverables?.() ?? [])
             .filter((d) => d.kind === 'image')
@@ -1086,7 +1254,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
           deps.onOpenMediaLightbox(list, Math.max(0, idx));
           return;
         }
-        void handleOpenFilePreview(filePath);
+        void handleOpenFilePreview(filePath, undefined, explicitOrigin ? { origin: explicitOrigin } : undefined);
       };
     });
 
@@ -1100,7 +1268,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     document.querySelectorAll<HTMLElement>('[data-tree-file]').forEach((fileEl) => {
       fileEl.onclick = () => {
         const filePath = fileEl.dataset.treeFile;
-        if (filePath) void handleOpenFilePreview(filePath);
+        if (filePath) void handleOpenFilePreview(filePath, undefined, loadedTreeOrigin ? { origin: loadedTreeOrigin } : undefined);
       };
     });
 
@@ -1178,9 +1346,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     document.querySelectorAll<HTMLVideoElement>('[data-video-player="true"]').forEach((videoEl) => {
       videoEl.onerror = () => {
         const currentState = getState();
-        const activeTarget =
-          currentState.openFiles.find((f) => f.path === currentState.activeFilePath) ||
-          currentState.openFiles[0];
+        const activeTarget = findActiveOpenFile(currentState);
         if (
           activeTarget &&
           !activeTarget.isLoading &&
@@ -1211,6 +1377,9 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
   return {
     handleOpenFilePreview,
+    syncConversationScope,
+    rekeyConversationScope,
+    dropConversationScope,
     switchFileTab,
     closeFileTab,
     toggleViewMode,

@@ -397,7 +397,11 @@ async function buildAll() {
     // Batch 7 服务与控制器
     nodeModuleTask('src/renderer/interactiveWiring.ts', 'dist/renderer/interactiveWiring.mjs'),
     nodeModuleTask('src/renderer/services/fileViewerService.ts', 'dist/renderer/services/fileViewerService.mjs'),
+    nodeModuleTask('src/renderer/services/fileViewerScope.ts', 'dist/renderer/services/fileViewerScope.mjs'),
+    nodeModuleTask('src/renderer/services/fileViewerTransfer.ts', 'dist/renderer/services/fileViewerTransfer.mjs'),
+    nodeModuleTask('src/renderer/services/turnSideAgentHelper.ts', 'dist/renderer/services/turnSideAgentHelper.mjs'),
     nodeModuleTask('src/renderer/services/previewAssetCoordinator.ts', 'dist/renderer/services/previewAssetCoordinator.mjs'),
+    nodeModuleTask('src/renderer/services/mediaScope.ts', 'dist/renderer/services/mediaScope.mjs'),
     nodeModuleTask('src/renderer/services/mediaResolver.ts', 'dist/renderer/services/mediaResolver.mjs'),
     nodeModuleTask('src/renderer/titlebarController.ts', 'dist/renderer/titlebarController.mjs'),
     nodeModuleTask('src/renderer/bootstrap/appBootstrap.ts', 'dist/renderer/bootstrap/appBootstrap.mjs'),
