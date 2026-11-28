@@ -406,15 +406,52 @@ test('SubagentStore - 子代理生命周期与穿透日志流状态机', async (
     assert.equal(resolvedCalls.length, 1);
     assert.deepEqual(resolvedCalls[0], { oldId: 'deleg:d1:0', newId: 'sub-real-99', parent: 'sess-alias' });
 
-    // 多任务同 delegation_id 且缺失 task_index 时严禁误合并
-    const existingTwo = [
-      { ...realSnap, subagentId: 'deleg:d2:0', delegationId: 'd2', taskIndex: 0, goal: '子任务 A' },
-      { ...realSnap, subagentId: 'deleg:d2:1', delegationId: 'd2', taskIndex: 1, goal: '子任务 B' },
+    // 同 delegation_id 且 goal 重复/歧义、缺失 task_index 时严禁盲并
+    const ambigTwo = [
+      { ...realSnap, subagentId: 'deleg:d2:0', delegationId: 'd2', taskIndex: 0, goal: '重复目标' },
+      { ...realSnap, subagentId: 'deleg:d2:1', delegationId: 'd2', taskIndex: 1, goal: '重复目标' },
     ];
-    const ambigIncoming = [{ ...realSnap, subagentId: 'sub-real-d2', delegationId: 'd2', taskIndex: undefined, goal: '子任务 A' }];
-    const { merged, resolvedAliases } = reconcileSubagentRecords(existingTwo, ambigIncoming);
-    assert.equal(resolvedAliases.length, 0, '同 delegation_id 并发多任务缺 task_index 时不得盲并');
+    const ambigIncoming = [{ ...realSnap, subagentId: 'sub-real-d2', delegationId: 'd2', taskIndex: undefined, goal: '重复目标' }];
+    const { merged, resolvedAliases } = reconcileSubagentRecords(ambigTwo, ambigIncoming);
+    assert.equal(resolvedAliases.length, 0, '同 delegation_id 同文案多任务缺 task_index 时不得盲并');
     assert.equal(merged.length, 3);
+
+    // 并发 2 子任务同 delegation_id、快照缺 task_index 但 goal 互异时，正反方向均须精确 1:1 吸收为 2 条（绝不残留 4 条）
+    const distinctSyn = [
+      { ...realSnap, subagentId: 'deleg:d3:0', delegationId: 'd3', taskIndex: 0, toolCallId: 'tc-d3', goal: '子任务 A', source: 'transcript_scan', lifecycleStatus: 'running', status: 'running' },
+      { ...realSnap, subagentId: 'deleg:d3:1', delegationId: 'd3', taskIndex: 1, toolCallId: 'tc-d3', goal: '子任务 B', source: 'transcript_scan', lifecycleStatus: 'running', status: 'running' },
+    ];
+    const distinctReal = [
+      { ...realSnap, subagentId: 'sub-d3-a', delegationId: 'd3', taskIndex: undefined, goal: '子任务 A', source: 'subagent_list', lifecycleStatus: 'completed', status: 'completed' },
+      { ...realSnap, subagentId: 'sub-d3-b', delegationId: 'd3', taskIndex: undefined, goal: '子任务 B', source: 'subagent_list', lifecycleStatus: 'completed', status: 'completed' },
+    ];
+    const fwdDistinct = reconcileSubagentRecords(distinctSyn, distinctReal);
+    assert.equal(fwdDistinct.merged.length, 2, '正向并发无 task_index 且 goal 互异时必须 1:1 并入为 2 条');
+    assert.equal(fwdDistinct.resolvedAliases.length, 2);
+    assert.equal(fwdDistinct.merged.every((r) => !r.subagentId.startsWith('deleg:') && r.lifecycleStatus === 'completed'), true);
+
+    const revDistinct = reconcileSubagentRecords(distinctReal, distinctSyn);
+    assert.equal(revDistinct.merged.length, 2, '反向冷加载无 task_index 且 goal 互异时同样不得产生 4 条');
+    assert.equal(revDistinct.resolvedAliases.length, 2);
+    assert.equal(revDistinct.merged.every((r) => !r.subagentId.startsWith('deleg:') && r.delegationId === 'd3'), true);
+
+    // 合成记录 toolCallId -> server delegationId 双向升格与幂等性，且真实 delegationId 不被陈旧 tc.id 覆盖
+    const synTc = [
+      { ...realSnap, subagentId: 'deleg:tc-9:0', delegationId: 'tc-9', toolCallId: 'tc-9', taskIndex: 0, goal: '并发1', source: 'transcript_scan', updatedAt: 9999 },
+      { ...realSnap, subagentId: 'deleg:tc-9:1', delegationId: 'tc-9', toolCallId: 'tc-9', taskIndex: 1, goal: '并发2', source: 'transcript_scan', updatedAt: 9999 },
+    ];
+    const synSrv = [
+      { ...realSnap, subagentId: 'deleg:srv-9:0', delegationId: 'srv-9', toolCallId: 'tc-9', taskIndex: 0, goal: '并发1', source: 'transcript_scan', updatedAt: 100 },
+      { ...realSnap, subagentId: 'deleg:srv-9:1', delegationId: 'srv-9', toolCallId: 'tc-9', taskIndex: 1, goal: '并发2', source: 'transcript_scan', updatedAt: 100 },
+    ];
+    const synUp = reconcileSubagentRecords(synTc, synSrv);
+    assert.equal(synUp.merged.length, 2);
+    assert.deepEqual(synUp.merged.map((x) => x.subagentId).sort(), ['deleg:srv-9:0', 'deleg:srv-9:1']);
+    assert.equal(synUp.merged.every((x) => x.delegationId === 'srv-9'), true);
+    const synRev = reconcileSubagentRecords(synSrv, synTc);
+    assert.equal(synRev.merged.length, 2);
+    assert.deepEqual(synRev.merged.map((x) => x.subagentId).sort(), ['deleg:srv-9:0', 'deleg:srv-9:1']);
+    assert.equal(synRev.merged.every((x) => x.delegationId === 'srv-9'), true, '陈旧 updatedAt 的 fallback tc.id 不得反向覆写服务端 delegationId');
   });
 
   await t.test('9. loadSubagentTranscript：20页游标排空、reset 清空、增量保真及 -32601 -> REST -> degraded_tail 与自愈升级', async () => {
@@ -1300,5 +1337,119 @@ test('SubagentStore - 子代理生命周期与穿透日志流状态机', async (
       fetchTranscriptLogText: async () => { throw new Error('disk read failed'); },
     });
     assert.equal(tsErrLog.status, 'degraded_tail');
+  });
+
+  await t.test('10. TC-401/402/403: 双网关同 subagentId/同 parentSessionId 隔离、伴生容器隔离与网关内合成记录吸收', async () => {
+    const store = new SubagentStore(100);
+
+    // TC-401 & TC-402: 两网关同 parentSessionId、同 subagentId 互不覆盖，且保留原始 subagentId
+    store.upsertTask({
+      gatewayId: 'gateway1',
+      subagentId: 'sa-1',
+      parentSessionId: 'sess-shared',
+      goal: 'GW1 Subagent',
+      status: 'running',
+      filesWritten: ['/gw1/a.ts'],
+    });
+    store.upsertTask({
+      gatewayId: 'gateway2',
+      subagentId: 'sa-1',
+      parentSessionId: 'sess-shared',
+      goal: 'GW2 Subagent',
+      status: 'completed',
+      filesWritten: ['/gw2/b.ts'],
+    });
+    store.upsertTask({
+      gatewayId: 'gateway2',
+      subagentId: 'sa-2',
+      parentSessionId: 'sess-shared',
+      goal: 'GW2 Second',
+      status: 'running',
+    });
+
+    const gw1Tasks = store.getTasksBySession('sess-shared', 'gateway1');
+    const gw2Tasks = store.getTasksBySession('sess-shared', 'gateway2');
+    assert.equal(gw1Tasks.length, 1);
+    assert.equal(gw1Tasks[0].subagentId, 'sa-1');
+    assert.equal(gw1Tasks[0].goal, 'GW1 Subagent');
+    assert.equal(gw2Tasks.length, 2);
+    assert.equal(gw2Tasks.find((x) => x.subagentId === 'sa-1')?.goal, 'GW2 Subagent');
+
+    // 伴生容器（logs / transcript / error / generation）按网关完全隔离
+    store.appendLog('sa-1', { seq: 1, timestamp: 100, kind: 'stdout', text: 'gw1-log' }, 'gateway1');
+    store.appendLog('sa-1', { seq: 1, timestamp: 100, kind: 'stdout', text: 'gw2-log' }, 'gateway2');
+    assert.deepEqual(store.getLogs('sa-1', 'gateway1').map((l) => l.text), ['gw1-log']);
+    assert.deepEqual(store.getLogs('sa-1', 'gateway2').map((l) => l.text), ['gw2-log']);
+
+    store.applyListSyncError('sess-shared', 'gw1 err', 'gateway1');
+    assert.equal(store.getListSyncError('sess-shared', 'gateway1'), 'gw1 err');
+    assert.equal(store.getListSyncError('sess-shared', 'gateway2'), undefined);
+
+    assert.equal(store.advanceSessionGeneration('sess-shared', 'gateway1'), 1);
+    assert.equal(store.getSessionGeneration('sess-shared', 'gateway2'), 0);
+
+    // TC-403: 同网关内合成记录 deleg:x 先到、真实记录后到时被吸收只剩 1 条；跨网关同名合成记录不得被误吸收
+    store.applyEventUpdate(
+      {
+        type: 'subagent-update',
+        sessionId: 'sess-reconcile',
+        subagentId: 'deleg:x:0',
+        delegationId: 'x',
+        taskIndex: 0,
+        goal: '分析协议',
+        lifecycleStatus: 'queued',
+        phaseHint: 'queued',
+        timestamp: 20000,
+      },
+      'gateway1',
+    );
+    store.applyEventUpdate(
+      {
+        type: 'subagent-update',
+        sessionId: 'sess-reconcile',
+        subagentId: 'deleg:x:0',
+        delegationId: 'x',
+        taskIndex: 0,
+        goal: '分析协议',
+        lifecycleStatus: 'queued',
+        phaseHint: 'queued',
+        timestamp: 20000,
+      },
+      'gateway2',
+    );
+
+    store.upsertTask({
+      gatewayId: 'gateway1',
+      subagentId: 'real-x-1',
+      parentSessionId: 'sess-reconcile',
+      delegationId: 'x',
+      taskIndex: 0,
+      goal: '分析协议',
+      lifecycleStatus: 'running',
+      phaseHint: 'tool',
+      source: 'subagent_list',
+      updatedAt: 20010,
+    });
+
+    const reconciledGw1 = store.getTasksBySession('sess-reconcile', 'gateway1');
+    assert.equal(reconciledGw1.length, 1);
+    assert.equal(reconciledGw1[0].subagentId, 'real-x-1');
+    assert.equal(store.resolveSubagentId('deleg:x:0', 'gateway1'), 'real-x-1');
+
+    // gateway2 的合成记录未被 gateway1 吸收
+    const gw2StillPending = store.getTasksBySession('sess-reconcile', 'gateway2');
+    assert.equal(gw2StillPending.length, 1);
+    assert.equal(gw2StillPending[0].subagentId, 'deleg:x:0');
+    assert.equal(store.resolveSubagentId('deleg:x:0', 'gateway2'), 'deleg:x:0');
+
+    // clearGateway(gateway1) 仅清 gateway1，保留 gateway2
+    store.clearGateway('gateway1');
+    assert.equal(store.getTasksBySession('sess-shared', 'gateway1').length, 0);
+    assert.equal(store.getTasksBySession('sess-reconcile', 'gateway1').length, 0);
+    assert.equal(store.getLogs('sa-1', 'gateway1').length, 0);
+    assert.equal(store.getListSyncError('sess-shared', 'gateway1'), undefined);
+    assert.equal(store.getTasksBySession('sess-shared', 'gateway2').length, 2);
+    assert.equal(store.getTasksBySession('sess-reconcile', 'gateway2').length, 1);
+    assert.deepEqual(store.getLogs('sa-1', 'gateway2').map((l) => l.text), ['gw2-log']);
   });
 });

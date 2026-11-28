@@ -137,18 +137,35 @@ export function mergeSubagentRecord(
     : Math.max(existing.progressPercent, incoming.progressPercent);
 
   const targetProfile = incoming.model || existing.model || incoming.targetProfile || existing.targetProfile || 'default';
+  const mergedToolCallId = existing.toolCallId || incoming.toolCallId;
+  const existingDelegIsFallback = Boolean(
+    existing.delegationId && mergedToolCallId && existing.delegationId === mergedToolCallId,
+  );
+  const incomingDelegIsFallback = Boolean(
+    incoming.delegationId && mergedToolCallId && incoming.delegationId === mergedToolCallId,
+  );
+  const mergedDelegationId =
+    existing.delegationId && !existingDelegIsFallback && incomingDelegIsFallback
+      ? existing.delegationId
+      : incoming.delegationId && !incomingDelegIsFallback && existingDelegIsFallback
+        ? incoming.delegationId
+        : incomingHigherPriority
+          ? incoming.delegationId || existing.delegationId
+          : existing.delegationId || incoming.delegationId;
 
   return {
     subagentId: incoming.subagentId,
     parentSessionId: incoming.parentSessionId || existing.parentSessionId,
+    ...(incoming.gatewayId || existing.gatewayId ? { gatewayId: incoming.gatewayId || existing.gatewayId } : {}),
     goal,
     lifecycleStatus,
     phaseHint,
     source,
-    ...(incoming.delegationId || existing.delegationId ? { delegationId: incoming.delegationId || existing.delegationId } : {}),
+    ...(mergedDelegationId ? { delegationId: mergedDelegationId } : {}),
     ...(incoming.taskIndex !== undefined || existing.taskIndex !== undefined
       ? { taskIndex: incoming.taskIndex ?? existing.taskIndex }
       : {}),
+    ...(mergedToolCallId ? { toolCallId: mergedToolCallId } : {}),
     ...(incoming.childSessionId || existing.childSessionId
       ? { childSessionId: incoming.childSessionId || existing.childSessionId }
       : {}),
@@ -206,12 +223,13 @@ function isCompatibleTaskIndex(a?: number, b?: number): boolean {
 
 function resolveUniqueCandidateByGoal(
   candidates: readonly SubagentTaskState[],
-  incoming: Pick<SubagentTaskState, 'parentSessionId' | 'goal' | 'taskIndex' | 'delegationId'>,
+  incoming: Pick<SubagentTaskState, 'parentSessionId' | 'goal' | 'taskIndex' | 'delegationId' | 'gatewayId'>,
 ): SubagentTaskState | null {
   const goalKey = incoming.goal ? normalizeGoalKey(incoming.goal) : '';
   if (!goalKey) return null;
   const matched = candidates.filter((c) => {
     if (c.parentSessionId !== incoming.parentSessionId) return false;
+    if (c.gatewayId && incoming.gatewayId && c.gatewayId !== incoming.gatewayId) return false;
     if (!c.goal || normalizeGoalKey(c.goal) !== goalKey) return false;
     // 仅在同一 delegationId 作用域或缺失 delegationId 时校对 taskIndex；不同工具调用各自的 0 基序号互不约束
     const differentDelegation = Boolean(c.delegationId && incoming.delegationId && c.delegationId !== incoming.delegationId);
@@ -223,6 +241,62 @@ function resolveUniqueCandidateByGoal(
     if (exactTaskIdx.length === 1) return exactTaskIdx[0];
   }
   return null;
+}
+
+function matchCandidateAcrossSources(
+  candidates: readonly SubagentTaskState[],
+  incoming: SubagentTaskState,
+  hasUniqueGoal: boolean,
+): SubagentTaskState | null {
+  const delegMatches = incoming.delegationId
+    ? candidates.filter((c) => c.delegationId === incoming.delegationId)
+    : [];
+  if (delegMatches.length > 0) {
+    if (incoming.taskIndex !== undefined) {
+      const byIndex = delegMatches.filter((c) => c.taskIndex === incoming.taskIndex);
+      if (byIndex.length === 1) return byIndex[0];
+    }
+    const compat = delegMatches.filter((c) => isCompatibleTaskIndex(c.taskIndex, incoming.taskIndex));
+    if (compat.length === 1) {
+      const only = compat[0];
+      if (!incoming.goal || !only.goal || normalizeGoalKey(only.goal) === normalizeGoalKey(incoming.goal)) {
+        return only;
+      }
+    } else if (compat.length > 1 && hasUniqueGoal) {
+      const byGoal = resolveUniqueCandidateByGoal(compat, incoming);
+      if (byGoal) return byGoal;
+    }
+  }
+
+  if (incoming.toolCallId) {
+    const toolMatches = candidates.filter(
+      (c) =>
+        c.toolCallId &&
+        c.toolCallId === incoming.toolCallId &&
+        isCompatibleTaskIndex(c.taskIndex, incoming.taskIndex),
+    );
+    if (toolMatches.length === 1) {
+      const only = toolMatches[0];
+      if (!incoming.goal || !only.goal || normalizeGoalKey(only.goal) === normalizeGoalKey(incoming.goal)) {
+        return only;
+      }
+    } else if (toolMatches.length > 1 && hasUniqueGoal) {
+      const byGoal = resolveUniqueCandidateByGoal(toolMatches, incoming);
+      if (byGoal) return byGoal;
+    }
+  }
+
+  if (delegMatches.length === 0 && hasUniqueGoal) {
+    return resolveUniqueCandidateByGoal(candidates, incoming);
+  }
+  return null;
+}
+
+function isSameScopeCandidate(a: SubagentTaskState, b: SubagentTaskState): boolean {
+  return (
+    a.parentSessionId === b.parentSessionId &&
+    (!a.gatewayId || !b.gatewayId || a.gatewayId === b.gatewayId)
+  );
 }
 
 /**
@@ -253,7 +327,7 @@ export function reconcileSubagentRecords(
     const goalKey = normalizeGoalKey(rawIncoming.goal);
     if (!goalKey) continue;
     const kindKey = isSyntheticSubagentId(mappedId) ? 'syn' : 'real';
-    const composite = `${kindKey}|${rawIncoming.parentSessionId}|${goalKey}`;
+    const composite = `${kindKey}|${rawIncoming.gatewayId ?? ''}|${rawIncoming.parentSessionId}|${goalKey}`;
     batchGoalCounts.set(composite, (batchGoalCounts.get(composite) ?? 0) + 1);
   }
 
@@ -262,7 +336,7 @@ export function reconcileSubagentRecords(
     const goalKey = normalizeGoalKey(rec.goal);
     if (!goalKey) return false;
     const kindKey = isSyntheticSubagentId(rec.subagentId) ? 'syn' : 'real';
-    return batchGoalCounts.get(`${kindKey}|${rec.parentSessionId}|${goalKey}`) === 1;
+    return batchGoalCounts.get(`${kindKey}|${rec.gatewayId ?? ''}|${rec.parentSessionId}|${goalKey}`) === 1;
   };
 
   for (const rawIncoming of incomingRecords) {
@@ -278,27 +352,15 @@ export function reconcileSubagentRecords(
     if (isSyntheticSubagentId(incoming.subagentId)) {
       const realCandidates: SubagentTaskState[] = [];
       for (const candidate of byId.values()) {
-        if (!isSyntheticSubagentId(candidate.subagentId) && candidate.parentSessionId === incoming.parentSessionId) {
+        if (!isSyntheticSubagentId(candidate.subagentId) && isSameScopeCandidate(candidate, incoming)) {
           realCandidates.push(candidate);
         }
       }
-      let matchedReal: SubagentTaskState | null = null;
-      const delegMatches = incoming.delegationId
-        ? realCandidates.filter((c) => c.delegationId === incoming.delegationId)
-        : [];
-      if (delegMatches.length > 0) {
-        if (incoming.taskIndex !== undefined) {
-          const byIndex = delegMatches.filter((c) => c.taskIndex === incoming.taskIndex);
-          if (byIndex.length === 1) matchedReal = byIndex[0];
-        } else if (delegMatches.length === 1) {
-          const only = delegMatches[0];
-          if (!incoming.goal || !only.goal || normalizeGoalKey(only.goal) === normalizeGoalKey(incoming.goal)) {
-            matchedReal = only;
-          }
-        }
-      } else if (hasUniqueIncomingGoal(incoming)) {
-        matchedReal = resolveUniqueCandidateByGoal(realCandidates, incoming);
-      }
+      const matchedReal = matchCandidateAcrossSources(
+        realCandidates,
+        incoming,
+        hasUniqueIncomingGoal(incoming),
+      );
 
       if (matchedReal) {
         byId.set(
@@ -308,45 +370,63 @@ export function reconcileSubagentRecords(
         resolvedAliases.push({ oldId: incoming.subagentId, newId: matchedReal.subagentId });
         continue;
       }
+
+      // 合成 <-> 合成双向升级：deleg:${tc.id}:idx <-> deleg:${outputDelegationId}:idx
+      if (incoming.toolCallId) {
+        const synMatches: SubagentTaskState[] = [];
+        for (const candidate of byId.values()) {
+          if (
+            isSyntheticSubagentId(candidate.subagentId) &&
+            isSameScopeCandidate(candidate, incoming) &&
+            candidate.toolCallId === incoming.toolCallId &&
+            isCompatibleTaskIndex(candidate.taskIndex, incoming.taskIndex)
+          ) {
+            synMatches.push(candidate);
+          }
+        }
+        if (synMatches.length === 1) {
+          const synMatch = synMatches[0];
+          const existingHasRealDeleg = Boolean(synMatch.delegationId && synMatch.delegationId !== synMatch.toolCallId);
+          const incomingHasRealDeleg = Boolean(incoming.delegationId && incoming.delegationId !== incoming.toolCallId);
+          const canonicalId =
+            incomingHasRealDeleg && !existingHasRealDeleg ? incoming.subagentId : synMatch.subagentId;
+          if (canonicalId !== synMatch.subagentId) {
+            byId.delete(synMatch.subagentId);
+            byId.set(canonicalId, mergeSubagentRecord({ ...synMatch, subagentId: canonicalId }, incoming));
+            resolvedAliases.push({ oldId: synMatch.subagentId, newId: canonicalId });
+          } else {
+            byId.set(canonicalId, mergeSubagentRecord(synMatch, { ...incoming, subagentId: canonicalId }));
+            if (incoming.subagentId !== canonicalId) {
+              resolvedAliases.push({ oldId: incoming.subagentId, newId: canonicalId });
+            }
+          }
+          continue;
+        }
+      }
+
       byId.set(incoming.subagentId, { ...incoming });
       continue;
     }
 
     // 真实 subagent_id 抵达时尝试 1:1 无歧义合并合成记录
-    let matchedSynthetic: SubagentTaskState | null = null;
     const syntheticCandidates: SubagentTaskState[] = [];
     for (const candidate of byId.values()) {
-      if (isSyntheticSubagentId(candidate.subagentId) && candidate.parentSessionId === incoming.parentSessionId) {
+      if (isSyntheticSubagentId(candidate.subagentId) && isSameScopeCandidate(candidate, incoming)) {
         syntheticCandidates.push(candidate);
       }
     }
-
-    const candidates = incoming.delegationId
-      ? syntheticCandidates.filter((c) => c.delegationId === incoming.delegationId)
-      : [];
-
-    if (candidates.length > 0) {
-      if (incoming.taskIndex !== undefined) {
-        const byIndex = candidates.filter((c) => c.taskIndex === incoming.taskIndex);
-        if (byIndex.length === 1) matchedSynthetic = byIndex[0];
-      } else if (candidates.length === 1) {
-        // SubagentSnapshot 无 task_index：仅当同会话+同 delegation_id 下唯一存在且 goal 匹配时并入
-        const only = candidates[0];
-        if (!incoming.goal || !only.goal || normalizeGoalKey(only.goal) === normalizeGoalKey(incoming.goal)) {
-          matchedSynthetic = only;
-        }
-      }
-    } else if (hasUniqueIncomingGoal(incoming)) {
-      // 网关与本地消息扫描 delegation_id 不一致或快照缺失 delegation_id 时，退化为同会话唯一 goal 1:1 并入
-      matchedSynthetic = resolveUniqueCandidateByGoal(syntheticCandidates, incoming);
-    }
+    const matchedSynthetic = matchCandidateAcrossSources(
+      syntheticCandidates,
+      incoming,
+      hasUniqueIncomingGoal(incoming),
+    );
 
     if (matchedSynthetic) {
       const oldId = matchedSynthetic.subagentId;
       byId.delete(oldId);
       const promoted = mergeSubagentRecord(
         { ...matchedSynthetic, subagentId: incoming.subagentId },
-        incoming
+        incoming,
       );
       byId.set(incoming.subagentId, promoted);
       resolvedAliases.push({ oldId, newId: incoming.subagentId });

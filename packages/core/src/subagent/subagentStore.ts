@@ -6,23 +6,22 @@
  *   统一沉淀多源（WS 实时事件 + `subagent.list` + `spawn_tree.load` + 主对话工具扫描）的子 Agent
  *   状态单调格、1:1 无歧义别名并入、`session.transcript` 分页排空及 `-32601 -> degraded_tail` 自愈降级，
  *   并与 `subagent.steer` / `subagent.interrupt` 控制契约对齐，零 DOM / React / Electron 依赖。
+ *   多网关并发下全部索引与伴生容器按 `gatewayId` 隔离，单网关断线仅清退该网关状态。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. `SubagentSnapshot` 不含 `task_index`：缺失 `task_index` 时多子任务并发下严禁盲并，仅 1:1 唯一匹配时并入。
  *   2. 乱序帧与切会话串台：使用终态吸收单调格 `mergeSubagentRecord` 与会话级代际栅栏（`sessionGeneration`）。
  *   3. 乐观谎言：调用 `interruptSubagent` 只置 `interruptPending`，必须等网关 `{ found: true }` 才落定终态。
  *   4. 时间戳混算：所有网关秒级时间统一经 `normalizeEpochMs` 转为毫秒。
+ *   5. 跨网关串味：内部主键与伴生容器均纳入 `gatewayId`，禁止跨网关互相覆盖/吸收或 `clearAll()` 误清。
  */
 
 import type {
   FailedDelegation,
   SessionLiveInfo,
-  StoredTranscriptResult,
   StoredTranscriptRow,
-  SubagentActiveStatus,
   SubagentInterruptParams,
   SubagentInterruptResult,
-  SubagentLifecycleStatus,
   SubagentListResult,
   SubagentLogEntry,
   SubagentSnapshot,
@@ -31,7 +30,6 @@ import type {
   SubagentSteerResult,
   SubagentTailResult,
   SubagentTaskState,
-  SubagentTerminalStatus,
 } from '../rpc/types.js';
 import type { SubagentUpdateAction } from '../session/eventReducer.js';
 import { normalizeEpochMs } from '../session/eventReducer.js';
@@ -55,11 +53,57 @@ export {
 } from './subagentDelegationScan.js';
 import { mergeSubagentRecord, reconcileSubagentRecords } from './subagentReconcile.js';
 export { mergeSubagentRecord, reconcileSubagentRecords } from './subagentReconcile.js';
+import { executeSubagentTranscriptLoad } from './subagentTranscriptLog.js';
+export { parseLiveTranscriptLogRows } from './subagentTranscriptLog.js';
 import { RingBuffer } from './ringBuffer.js';
 import { createLogger } from '../log/logger.js';
 import { UnsupportedCapabilityError } from '../rpc/errors.js';
 
 const log = createLogger('subagent');
+const DEFAULT_GATEWAY_SCOPE = 'default';
+
+function normalizeGatewayScope(gatewayId?: string): string {
+  const trimmed = (gatewayId || '').trim();
+  return trimmed || DEFAULT_GATEWAY_SCOPE;
+}
+
+function buildTaskCompositeKey(
+  gatewayId: string | undefined,
+  parentSessionId: string | undefined,
+  subagentId: string,
+): string {
+  return `${normalizeGatewayScope(gatewayId)}::${parentSessionId || ''}::${subagentId}`;
+}
+
+function buildScopedSubagentKey(gatewayId: string | undefined, subagentId: string): string {
+  return `${normalizeGatewayScope(gatewayId)}::${subagentId}`;
+}
+
+function buildScopedSessionKey(gatewayId: string | undefined, sessionId: string): string {
+  return `${normalizeGatewayScope(gatewayId)}::${sessionId}`;
+}
+
+function deleteByPrefix<T>(map: Map<string, T>, prefix: string): number {
+  let removed = 0;
+  for (const key of Array.from(map.keys())) {
+    if (key.startsWith(prefix)) {
+      map.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+function deleteSetByPrefix(set: Set<string>, prefix: string): number {
+  let removed = 0;
+  for (const key of Array.from(set.values())) {
+    if (key.startsWith(prefix)) {
+      set.delete(key);
+      removed += 1;
+    }
+  }
+  return removed;
+}
 
 export interface ISubagentRpcBridge {
   request<TResult = unknown, TParams = unknown>(method: string, params?: TParams): Promise<TResult>;
@@ -67,7 +111,12 @@ export interface ISubagentRpcBridge {
 
 export type SubagentStateListener = (tasks: ReadonlyMap<string, SubagentTaskState>) => void;
 export type SubagentTailListener = (entry: SubagentLogEntry) => void;
-export type SubagentAliasResolvedListener = (oldId: string, newId: string, parentSessionId: string) => void;
+export type SubagentAliasResolvedListener = (
+  oldId: string,
+  newId: string,
+  parentSessionId: string,
+  gatewayId?: string,
+) => void;
 
 export type SubagentTranscriptStatus = 'idle' | 'loading' | 'ready' | 'degraded_tail' | 'error';
 
@@ -94,251 +143,6 @@ export type SubagentSteerOutcome =
   | { ok: true; status: 'queued' | 'rejected'; text: string }
   | { ok: false; error: string };
 
-function buildRowDedupKey(row: StoredTranscriptRow, index: number): string {
-  if (typeof row.row_id === 'number' && Number.isFinite(row.row_id)) {
-    return `id:${row.row_id}`;
-  }
-  const textHead = typeof row.content === 'string' ? row.content.slice(0, 80) : '';
-  return `fp:${index}:${row.role}:${row.timestamp ?? ''}:${row.row_kind}:${row.tool_call_id ?? ''}:${textHead}`;
-}
-
-function isMethodUnsupportedError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const rec = err as { code?: unknown; message?: unknown };
-  if (rec.code === -32601) return true;
-  if (typeof rec.message === 'string' && rec.message.includes('-32601')) return true;
-  return false;
-}
-
-interface ParsedTranscriptToolCall {
-  id: string;
-  name: string;
-  args: Record<string, unknown>;
-  output?: string;
-  status: 'completed' | 'failed';
-}
-
-const LOG_ENTRY_LINE_RE = /^(\d{2}:\d{2}:\d{2})\s+([a-z_]+)\s*\|\s?(.*)$/i;
-const LOG_STARTED_DATE_RE = /^started:\s*(\d{4}-\d{2}-\d{2})\b/m;
-const LOG_TOOL_CALL_RE = /^->\s*([^\s(]+)(?:\(([\s\S]*)\))?$/;
-const LOG_TOOL_RESULT_RE = /^([^\s]+)\s+(ok|err(?:or)?|failed)\b[^:]*:\s*([\s\S]*)$/i;
-const LOG_TRUNCATION_MARKER_RE = /…\(\+\d+\s+chars\)$/;
-
-function parseLogEntryEpochSeconds(datePrefix: string, clock: string): number | undefined {
-  if (!datePrefix || !clock) return undefined;
-  const ms = Date.parse(`${datePrefix}T${clock}Z`);
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
-}
-
-/**
- * 将网关持久化子 Agent 日志 (`/opt/data/cache/delegation/live/<delegationId>/task-N.log`)
- * 解析为与 `session.transcript` 同构的 `StoredTranscriptRow[]`，供子 Agent 详情页复用 `parseTranscriptRows` 渲染。
- */
-export function parseLiveTranscriptLogRows(logText: string, taskSummary?: string): StoredTranscriptRow[] {
-  if (!logText || typeof logText !== 'string') return [];
-  const startedDate = LOG_STARTED_DATE_RE.exec(logText)?.[1] || '';
-  const lines = logText.split(/\r?\n/);
-  const sepIdx = lines.findIndex((line) => /^={10,}$/.test(line.trim()));
-  const bodyLines = sepIdx >= 0 ? lines.slice(sepIdx + 1) : lines;
-
-  const rawEntries: Array<{ clock: string; kind: string; text: string }> = [];
-  for (const line of bodyLines) {
-    const match = LOG_ENTRY_LINE_RE.exec(line);
-    if (match) {
-      rawEntries.push({
-        clock: match[1],
-        kind: match[2].toLowerCase(),
-        text: match[3] ?? '',
-      });
-    } else if (rawEntries.length > 0) {
-      rawEntries[rawEntries.length - 1].text += `\n${line}`;
-    }
-  }
-
-  const rows: StoredTranscriptRow[] = [];
-  let rowId = 1;
-  let toolSeq = 1;
-  let pendingThought = '';
-  type AssistantAcc = {
-    row: StoredTranscriptRow;
-    tools: ParsedTranscriptToolCall[];
-    lastTextTruncated: boolean;
-  };
-  let activeAssistant: AssistantAcc | null = null;
-
-  const peekAssistant = (): AssistantAcc | null => activeAssistant;
-
-  const flushAssistant = (): void => {
-    const target = activeAssistant;
-    if (!target) return;
-    if (target.tools.length > 0) {
-      target.row.tool_calls = target.tools;
-    }
-    if (
-      (typeof target.row.content === 'string' && target.row.content.trim()) ||
-      (typeof target.row.reasoning === 'string' && target.row.reasoning.trim()) ||
-      target.tools.length > 0
-    ) {
-      rows.push(target.row);
-    }
-    activeAssistant = null;
-  };
-
-  const ensureAssistant = (ts?: number): AssistantAcc => {
-    if (!activeAssistant) {
-      activeAssistant = {
-        row: {
-          row_id: rowId++,
-          role: 'assistant',
-          row_kind: 'message',
-          content: '',
-          ...(ts !== undefined ? { timestamp: ts } : {}),
-          ...(pendingThought ? { reasoning: pendingThought } : {}),
-        },
-        tools: [],
-        lastTextTruncated: false,
-      };
-      pendingThought = '';
-    } else if (pendingThought) {
-      activeAssistant.row.reasoning = activeAssistant.row.reasoning
-        ? `${activeAssistant.row.reasoning}\n${pendingThought}`
-        : pendingThought;
-      pendingThought = '';
-    }
-    return activeAssistant;
-  };
-
-  for (const entry of rawEntries) {
-    const text = entry.text.trim();
-    const ts = parseLogEntryEpochSeconds(startedDate, entry.clock);
-    if (entry.kind === 'user') {
-      flushAssistant();
-      let cleanUser = text.replace(/^kickoff:\s*/i, '');
-      const ctxSplit = cleanUser.indexOf(' | context: ');
-      if (ctxSplit > 0) {
-        cleanUser = cleanUser.slice(0, ctxSplit).trim();
-      }
-      if (cleanUser) {
-        rows.push({
-          row_id: rowId++,
-          role: 'user',
-          row_kind: 'message',
-          content: cleanUser,
-          ...(ts !== undefined ? { timestamp: ts } : {}),
-        });
-      }
-      continue;
-    }
-    if (entry.kind === 'start') continue;
-    if (entry.kind === 'think') {
-      if (text) {
-        pendingThought = pendingThought ? `${pendingThought}\n${text}` : text;
-      }
-      continue;
-    }
-    if (entry.kind === 'tool') {
-      const m = LOG_TOOL_CALL_RE.exec(text);
-      const name = m?.[1] || 'tool';
-      const arg = (m?.[2] || '').trim();
-      const cur = ensureAssistant(ts);
-      if (typeof cur.row.content === 'string' && cur.row.content.trim()) {
-        flushAssistant();
-      }
-      const targetAssistant = ensureAssistant(ts);
-      targetAssistant.tools.push({
-        id: `log-tc-${toolSeq++}`,
-        name,
-        args: arg ? { command: arg } : {},
-        status: 'completed',
-      });
-      continue;
-    }
-    if (entry.kind === 'result') {
-      const cur = ensureAssistant(ts);
-      const resMatch = LOG_TOOL_RESULT_RE.exec(text);
-      const resultStatus: 'completed' | 'failed' =
-        resMatch && !/^ok$/i.test(resMatch[2]) ? 'failed' : 'completed';
-      const resultBody = resMatch ? resMatch[3].trim() : text;
-      if (cur.tools.length > 0) {
-        const lastTool = cur.tools[cur.tools.length - 1];
-        lastTool.status = resultStatus;
-        lastTool.output = resultBody;
-      }
-      continue;
-    }
-    if (entry.kind === 'assistant') {
-      flushAssistant();
-      const cur = ensureAssistant(ts);
-      cur.row.content = text;
-      cur.lastTextTruncated = LOG_TRUNCATION_MARKER_RE.test(text);
-      continue;
-    }
-    if (entry.kind === 'final') {
-      const trimmedSummary = taskSummary?.trim() || '';
-      const curAcc = peekAssistant();
-      if (trimmedSummary && curAcc?.row.role === 'assistant' && curAcc.lastTextTruncated) {
-        curAcc.row.content = trimmedSummary;
-        curAcc.lastTextTruncated = false;
-      }
-      flushAssistant();
-      const hasAssistantText = rows.some(
-        (r) => r.role === 'assistant' && typeof r.content === 'string' && r.content.trim().length > 0
-      );
-      if (!hasAssistantText) {
-        const finalSummaryMatch = /\bsummary:\s*([\s\S]+)$/i.exec(text);
-        const finalBody = trimmedSummary || (finalSummaryMatch?.[1]?.trim() || '');
-        if (finalBody && !/^end status=/i.test(text)) {
-          rows.push({
-            row_id: rowId++,
-            role: 'assistant',
-            row_kind: 'message',
-            content: finalBody,
-            ...(ts !== undefined ? { timestamp: ts } : {}),
-          });
-        }
-      }
-    }
-  }
-  flushAssistant();
-
-  const trimmedSummary = taskSummary?.trim() || '';
-  if (trimmedSummary) {
-    for (let i = rows.length - 1; i >= 0; i -= 1) {
-      const r = rows[i];
-      if (r.role === 'assistant' && typeof r.content === 'string' && LOG_TRUNCATION_MARKER_RE.test(r.content)) {
-        r.content = trimmedSummary;
-        break;
-      }
-    }
-  }
-  return rows;
-}
-
-function buildTerminalSummaryTranscriptRows(task: SubagentTaskState): StoredTranscriptRow[] {
-  const body = (task.summary || task.resultSummary || task.error || '').trim();
-  if (!body) return [];
-  const rows: StoredTranscriptRow[] = [];
-  if (task.goal) {
-    rows.push({
-      row_id: 1,
-      role: 'user',
-      row_kind: 'message',
-      content: task.goal,
-      ...(task.startedAt > 0 ? { timestamp: Math.floor(task.startedAt / 1000) } : {}),
-    });
-  }
-  rows.push({
-    row_id: rows.length + 1,
-    role: 'assistant',
-    row_kind: 'message',
-    content: body,
-    ...(task.completedAt && task.completedAt > 0
-      ? { timestamp: Math.floor(task.completedAt / 1000) }
-      : {}),
-  });
-  return rows;
-}
-
 export { RingBuffer };
 
 export class SubagentStore {
@@ -347,7 +151,7 @@ export class SubagentStore {
   private listeners = new Set<SubagentStateListener>();
   private tailListeners = new Map<string, Set<SubagentTailListener>>();
   private aliasListeners = new Set<SubagentAliasResolvedListener>();
-  private activeTailSubagentId: string | null = null;
+  private activeTailTarget: { gatewayId: string; subagentId: string } | null = null;
   private readonly subagentAliasMap = new Map<string, string>();
   private readonly transcriptStates = new Map<string, SubagentTranscriptState>();
   private readonly transcriptUnsupported = new Set<string>();
@@ -355,9 +159,68 @@ export class SubagentStore {
   private readonly lastListSyncError = new Map<string, string>();
   private readonly seenTailSeqs = new Map<string, Set<number>>();
   private readonly lastTailSnapshotText = new Map<string, string>();
+  private readonly pendingInterrupts = new Set<string>();
+  private readonly gatewayClearEpochs = new Map<string, number>();
   private clearEpoch = 0;
 
   constructor(private readonly maxLogCapacity = 1000) {}
+
+  private getGatewayClearEpoch(gatewayId?: string): number {
+    return this.gatewayClearEpochs.get(normalizeGatewayScope(gatewayId)) ?? 0;
+  }
+
+  private isEpochStale(expectedGlobalEpoch: number, gatewayId?: string, expectedGwEpoch?: number): boolean {
+    if (this.clearEpoch !== expectedGlobalEpoch) return true;
+    if (expectedGwEpoch !== undefined && this.getGatewayClearEpoch(gatewayId) !== expectedGwEpoch) {
+      return true;
+    }
+    return false;
+  }
+
+  private findTaskEntry(
+    subagentId: string,
+    gatewayId?: string,
+    parentSessionId?: string,
+  ): { key: string; task: SubagentTaskState; gatewayScope: string } | undefined {
+    const searchInScope = (scope: string) => {
+      const canonical = this.resolveSubagentId(subagentId, scope);
+      if (parentSessionId !== undefined) {
+        const exactKey = buildTaskCompositeKey(scope, parentSessionId, canonical);
+        const exact = this.tasks.get(exactKey);
+        if (exact) return { key: exactKey, task: exact, gatewayScope: scope };
+      }
+      for (const [key, task] of this.tasks.entries()) {
+        if (normalizeGatewayScope(task.gatewayId) === scope && task.subagentId === canonical) {
+          return { key, task, gatewayScope: scope };
+        }
+      }
+      return undefined;
+    };
+
+    if (gatewayId !== undefined) {
+      return searchInScope(normalizeGatewayScope(gatewayId));
+    }
+
+    const defaultHit = searchInScope(DEFAULT_GATEWAY_SCOPE);
+    if (defaultHit) return defaultHit;
+
+    for (const [key, task] of this.tasks.entries()) {
+      const scope = normalizeGatewayScope(task.gatewayId);
+      const canonical = this.resolveSubagentId(subagentId, scope);
+      if (task.subagentId === canonical) {
+        return { key, task, gatewayScope: scope };
+      }
+    }
+    return undefined;
+  }
+
+  private resolveGatewayScopeForSubagent(subagentId: string, explicitGatewayId?: string): string {
+    if (explicitGatewayId !== undefined) {
+      return normalizeGatewayScope(explicitGatewayId);
+    }
+    const found = this.findTaskEntry(subagentId);
+    return found ? found.gatewayScope : DEFAULT_GATEWAY_SCOPE;
+  }
 
   public subscribe(listener: SubagentStateListener): () => void {
     this.listeners.add(listener);
@@ -373,21 +236,23 @@ export class SubagentStore {
     };
   }
 
-  public subscribeTail(subagentId: string, listener: SubagentTailListener): () => void {
-    const canonicalId = this.resolveSubagentId(subagentId);
-    let set = this.tailListeners.get(canonicalId);
+  public subscribeTail(subagentId: string, listener: SubagentTailListener, gatewayId?: string): () => void {
+    const gwScope = this.resolveGatewayScopeForSubagent(subagentId, gatewayId);
+    const canonicalId = this.resolveSubagentId(subagentId, gwScope);
+    const scopedKey = buildScopedSubagentKey(gwScope, canonicalId);
+    let set = this.tailListeners.get(scopedKey);
     if (!set) {
       set = new Set();
-      this.tailListeners.set(canonicalId, set);
+      this.tailListeners.set(scopedKey, set);
     }
     set.add(listener);
 
     return () => {
-      const currentSet = this.tailListeners.get(canonicalId);
+      const currentSet = this.tailListeners.get(scopedKey);
       if (currentSet) {
         currentSet.delete(listener);
         if (currentSet.size === 0) {
-          this.tailListeners.delete(canonicalId);
+          this.tailListeners.delete(scopedKey);
         }
       }
     };
@@ -399,43 +264,50 @@ export class SubagentStore {
     }
   }
 
-  public resolveSubagentId(id: string): string {
+  public resolveSubagentId(id: string, gatewayId?: string): string {
+    const gwScope = normalizeGatewayScope(gatewayId);
     let cur = id;
     const seen = new Set<string>();
-    while (this.subagentAliasMap.has(cur) && !seen.has(cur)) {
+    while (!seen.has(cur)) {
+      const next = this.subagentAliasMap.get(buildScopedSubagentKey(gwScope, cur));
+      if (!next) break;
       seen.add(cur);
-      cur = this.subagentAliasMap.get(cur)!;
+      cur = next;
     }
     return cur;
   }
 
-  public getSessionGeneration(sessionId: string): number {
-    return this.sessionGenerations.get(sessionId) ?? 0;
+  public getSessionGeneration(sessionId: string, gatewayId?: string): number {
+    return this.sessionGenerations.get(buildScopedSessionKey(gatewayId, sessionId)) ?? 0;
   }
 
-  public advanceSessionGeneration(sessionId: string): number {
-    const next = this.getSessionGeneration(sessionId) + 1;
-    this.sessionGenerations.set(sessionId, next);
+  public advanceSessionGeneration(sessionId: string, gatewayId?: string): number {
+    const key = buildScopedSessionKey(gatewayId, sessionId);
+    const next = (this.sessionGenerations.get(key) ?? 0) + 1;
+    this.sessionGenerations.set(key, next);
     return next;
   }
 
-  public getListSyncError(sessionId: string): string | undefined {
-    return this.lastListSyncError.get(sessionId);
+  public getListSyncError(sessionId: string, gatewayId?: string): string | undefined {
+    return this.lastListSyncError.get(buildScopedSessionKey(gatewayId, sessionId));
   }
 
-  public getTasksBySession(sessionId: string): SubagentTaskState[] {
+  public getTasksBySession(sessionId: string, gatewayId?: string): SubagentTaskState[] {
     const list: SubagentTaskState[] = [];
+    const targetScope = gatewayId !== undefined ? normalizeGatewayScope(gatewayId) : null;
     for (const task of this.tasks.values()) {
-      if (task.parentSessionId === sessionId) {
-        list.push({ ...task });
-      }
+      if (task.parentSessionId !== sessionId) continue;
+      if (targetScope !== null && normalizeGatewayScope(task.gatewayId) !== targetScope) continue;
+      list.push({ ...task });
     }
     return list.sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  public getRunningCount(): number {
+  public getRunningCount(gatewayId?: string): number {
     let count = 0;
+    const targetScope = gatewayId !== undefined ? normalizeGatewayScope(gatewayId) : null;
     for (const task of this.tasks.values()) {
+      if (targetScope !== null && normalizeGatewayScope(task.gatewayId) !== targetScope) continue;
       if (task.lifecycleStatus === 'queued' || task.lifecycleStatus === 'running') {
         count++;
       }
@@ -443,21 +315,23 @@ export class SubagentStore {
     return count;
   }
 
-  public getTask(subagentId: string): SubagentTaskState | undefined {
-    const canonical = this.resolveSubagentId(subagentId);
-    const task = this.tasks.get(canonical);
-    return task ? { ...task } : undefined;
+  public getTask(subagentId: string, gatewayId?: string): SubagentTaskState | undefined {
+    const found = this.findTaskEntry(subagentId, gatewayId);
+    return found ? { ...found.task } : undefined;
   }
 
-  public getLogs(subagentId: string): SubagentLogEntry[] {
-    const canonical = this.resolveSubagentId(subagentId);
-    const buffer = this.tailBuffers.get(canonical);
+  public getLogs(subagentId: string, gatewayId?: string): SubagentLogEntry[] {
+    const gwScope = this.resolveGatewayScopeForSubagent(subagentId, gatewayId);
+    const canonical = this.resolveSubagentId(subagentId, gwScope);
+    const buffer = this.tailBuffers.get(buildScopedSubagentKey(gwScope, canonical));
     return buffer ? buffer.toArray() : [];
   }
 
-  public getTranscriptState(subagentId: string): SubagentTranscriptState {
-    const canonical = this.resolveSubagentId(subagentId);
-    const state = this.transcriptStates.get(canonical);
+  public getTranscriptState(subagentId: string, gatewayId?: string): SubagentTranscriptState {
+    const gwScope = this.resolveGatewayScopeForSubagent(subagentId, gatewayId);
+    const canonical = this.resolveSubagentId(subagentId, gwScope);
+    const scopedKey = buildScopedSubagentKey(gwScope, canonical);
+    const state = this.transcriptStates.get(scopedKey);
     if (!state) {
       return {
         status: 'idle',
@@ -465,92 +339,131 @@ export class SubagentStore {
         nextCursor: null,
         running: false,
         available: false,
-        transcriptUnsupported: this.transcriptUnsupported.has(canonical),
+        transcriptUnsupported: this.transcriptUnsupported.has(scopedKey),
         updatedAt: 0,
       };
     }
     return { ...state, rows: state.rows.slice() };
   }
 
-  public setActiveTailTarget(subagentId: string | null): void {
-    this.activeTailSubagentId = subagentId ? this.resolveSubagentId(subagentId) : null;
+  public setActiveTailTarget(subagentId: string | null, gatewayId?: string): void {
+    if (!subagentId) {
+      this.activeTailTarget = null;
+      return;
+    }
+    const gwScope = this.resolveGatewayScopeForSubagent(subagentId, gatewayId);
+    this.activeTailTarget = {
+      gatewayId: gwScope,
+      subagentId: this.resolveSubagentId(subagentId, gwScope),
+    };
   }
 
   public getActiveTailTarget(): string | null {
-    return this.activeTailSubagentId;
+    return this.activeTailTarget?.subagentId ?? null;
   }
 
-  private migrateSubagentId(oldId: string, newId: string, parentSessionId: string): void {
+  private migrateSubagentId(
+    oldId: string,
+    newId: string,
+    parentSessionId: string,
+    gatewayId?: string,
+  ): void {
     if (!oldId || !newId || oldId === newId) return;
-    this.subagentAliasMap.set(oldId, newId);
+    const gwScope = normalizeGatewayScope(gatewayId);
+    const oldKey = buildScopedSubagentKey(gwScope, oldId);
+    const newKey = buildScopedSubagentKey(gwScope, newId);
+    this.subagentAliasMap.set(oldKey, newId);
 
-    const oldBuffer = this.tailBuffers.get(oldId);
+    const oldBuffer = this.tailBuffers.get(oldKey);
     if (oldBuffer) {
-      let targetBuffer = this.tailBuffers.get(newId);
+      let targetBuffer = this.tailBuffers.get(newKey);
       if (!targetBuffer) {
         targetBuffer = new RingBuffer<SubagentLogEntry>(this.maxLogCapacity);
-        this.tailBuffers.set(newId, targetBuffer);
+        this.tailBuffers.set(newKey, targetBuffer);
       }
       for (const entry of oldBuffer.toArray()) {
         targetBuffer.push(entry);
       }
-      this.tailBuffers.delete(oldId);
+      this.tailBuffers.delete(oldKey);
     }
 
-    const oldTranscript = this.transcriptStates.get(oldId);
-    if (oldTranscript && !this.transcriptStates.has(newId)) {
-      this.transcriptStates.set(newId, oldTranscript);
+    const oldTranscript = this.transcriptStates.get(oldKey);
+    if (oldTranscript && !this.transcriptStates.has(newKey)) {
+      this.transcriptStates.set(newKey, oldTranscript);
     }
-    this.transcriptStates.delete(oldId);
+    this.transcriptStates.delete(oldKey);
 
-    if (this.transcriptUnsupported.has(oldId)) {
-      this.transcriptUnsupported.add(newId);
+    if (this.transcriptUnsupported.has(oldKey)) {
+      this.transcriptUnsupported.delete(oldKey);
+      this.transcriptUnsupported.add(newKey);
     }
 
-    const oldSeqs = this.seenTailSeqs.get(oldId);
+    if (this.pendingInterrupts.has(oldKey)) {
+      this.pendingInterrupts.delete(oldKey);
+      this.pendingInterrupts.add(newKey);
+    }
+
+    const oldSeqs = this.seenTailSeqs.get(oldKey);
     if (oldSeqs) {
-      let targetSeqs = this.seenTailSeqs.get(newId);
+      let targetSeqs = this.seenTailSeqs.get(newKey);
       if (!targetSeqs) {
         targetSeqs = new Set<number>();
-        this.seenTailSeqs.set(newId, targetSeqs);
+        this.seenTailSeqs.set(newKey, targetSeqs);
       }
       for (const s of oldSeqs) {
         targetSeqs.add(s);
       }
-      this.seenTailSeqs.delete(oldId);
+      this.seenTailSeqs.delete(oldKey);
     }
-    const oldText = this.lastTailSnapshotText.get(oldId);
-    if (oldText && !this.lastTailSnapshotText.has(newId)) {
-      this.lastTailSnapshotText.set(newId, oldText);
+    const oldText = this.lastTailSnapshotText.get(oldKey);
+    if (oldText && !this.lastTailSnapshotText.has(newKey)) {
+      this.lastTailSnapshotText.set(newKey, oldText);
     }
-    this.lastTailSnapshotText.delete(oldId);
+    this.lastTailSnapshotText.delete(oldKey);
 
-    const oldTailListeners = this.tailListeners.get(oldId);
+    const oldTailListeners = this.tailListeners.get(oldKey);
     if (oldTailListeners) {
-      let targetSet = this.tailListeners.get(newId);
+      let targetSet = this.tailListeners.get(newKey);
       if (!targetSet) {
         targetSet = new Set();
-        this.tailListeners.set(newId, targetSet);
+        this.tailListeners.set(newKey, targetSet);
       }
       for (const listener of oldTailListeners) {
         targetSet.add(listener);
       }
-      this.tailListeners.delete(oldId);
+      this.tailListeners.delete(oldKey);
     }
 
-    if (this.activeTailSubagentId === oldId) {
-      this.activeTailSubagentId = newId;
+    if (this.activeTailTarget && this.activeTailTarget.gatewayId === gwScope && this.activeTailTarget.subagentId === oldId) {
+      this.activeTailTarget = { gatewayId: gwScope, subagentId: newId };
     }
 
+    const explicitGw = gatewayId && gatewayId !== DEFAULT_GATEWAY_SCOPE ? gatewayId : undefined;
     for (const listener of this.aliasListeners) {
-      listener(oldId, newId, parentSessionId);
+      listener(oldId, newId, parentSessionId, explicitGw);
     }
   }
 
-  private mergeSessionRecords(sessionId: string, incomingRecords: SubagentTaskState[]): void {
+  private collectGatewayAliasView(gatewayId?: string): Map<string, string> {
+    const prefix = `${normalizeGatewayScope(gatewayId)}::`;
+    const view = new Map<string, string>();
+    for (const [k, v] of this.subagentAliasMap.entries()) {
+      if (k.startsWith(prefix)) {
+        view.set(k.slice(prefix.length), v);
+      }
+    }
+    return view;
+  }
+
+  private mergeSessionRecords(
+    sessionId: string,
+    incomingRecords: SubagentTaskState[],
+    gatewayId?: string,
+  ): void {
+    const gwScope = normalizeGatewayScope(gatewayId);
     const existingForSession: SubagentTaskState[] = [];
     for (const t of this.tasks.values()) {
-      if (t.parentSessionId === sessionId) {
+      if (normalizeGatewayScope(t.gatewayId) === gwScope && t.parentSessionId === sessionId) {
         existingForSession.push(t);
       }
     }
@@ -558,16 +471,20 @@ export class SubagentStore {
     const { merged, resolvedAliases } = reconcileSubagentRecords(
       existingForSession,
       incomingRecords,
-      this.subagentAliasMap
+      this.collectGatewayAliasView(gwScope),
     );
 
     for (const { oldId, newId } of resolvedAliases) {
-      this.tasks.delete(oldId);
-      this.migrateSubagentId(oldId, newId, sessionId);
+      this.tasks.delete(buildTaskCompositeKey(gwScope, sessionId, oldId));
+      this.migrateSubagentId(oldId, newId, sessionId, gatewayId ?? gwScope);
     }
 
     for (const item of merged) {
-      this.tasks.set(item.subagentId, item);
+      const finalItem =
+        gatewayId && gatewayId !== DEFAULT_GATEWAY_SCOPE && !item.gatewayId
+          ? { ...item, gatewayId }
+          : item;
+      this.tasks.set(buildTaskCompositeKey(gwScope, sessionId, finalItem.subagentId), finalItem);
     }
     this.notify();
   }
@@ -577,26 +494,34 @@ export class SubagentStore {
    */
   public upsertTask(taskPatch: Partial<SubagentTaskState> & { subagentId: string }): SubagentTaskState {
     const now = Date.now();
-    const canonicalId = this.resolveSubagentId(taskPatch.subagentId);
-    const existing = this.tasks.get(canonicalId);
+    const gw = taskPatch.gatewayId;
+    const gwScope = normalizeGatewayScope(gw);
+    const canonicalId = this.resolveSubagentId(taskPatch.subagentId, gwScope);
+    const existingEntry = this.findTaskEntry(canonicalId, gw, taskPatch.parentSessionId);
+    const existing = existingEntry?.task;
+    const effectiveGw = gw ?? existing?.gatewayId;
+    const effectiveScope = normalizeGatewayScope(effectiveGw);
 
     const norm = normalizeStatusToLifecycleAndHint(
-      taskPatch.lifecycleStatus ?? taskPatch.status ?? existing?.lifecycleStatus ?? existing?.status ?? 'running'
+      taskPatch.lifecycleStatus ?? taskPatch.status ?? existing?.lifecycleStatus ?? existing?.status ?? 'running',
     );
     const goal =
       taskPatch.goal ?? taskPatch.taskTitle ?? existing?.goal ?? existing?.taskTitle ?? '子任务执行';
     const lastTool = taskPatch.lastTool ?? (taskPatch.phaseHint === 'tool' ? taskPatch.currentActionText : existing?.lastTool);
     const summary = taskPatch.summary ?? taskPatch.resultSummary ?? existing?.summary ?? existing?.resultSummary;
+    const parentSessionId = taskPatch.parentSessionId || existing?.parentSessionId || '';
 
     const incoming: SubagentTaskState = {
       subagentId: canonicalId,
-      parentSessionId: taskPatch.parentSessionId || existing?.parentSessionId || '',
+      parentSessionId,
+      ...(effectiveGw ? { gatewayId: effectiveGw } : {}),
       goal,
       lifecycleStatus: taskPatch.lifecycleStatus ?? norm.lifecycle,
       phaseHint: taskPatch.phaseHint ?? existing?.phaseHint ?? norm.phaseHint,
       source: taskPatch.source ?? existing?.source ?? 'live_event',
       ...(taskPatch.delegationId ?? existing?.delegationId ? { delegationId: taskPatch.delegationId ?? existing?.delegationId } : {}),
       ...(taskPatch.taskIndex !== undefined ? { taskIndex: taskPatch.taskIndex } : existing?.taskIndex !== undefined ? { taskIndex: existing.taskIndex } : {}),
+      ...(taskPatch.toolCallId ?? existing?.toolCallId ? { toolCallId: taskPatch.toolCallId ?? existing?.toolCallId } : {}),
       ...(taskPatch.childSessionId ?? existing?.childSessionId ? { childSessionId: taskPatch.childSessionId ?? existing?.childSessionId } : {}),
       ...(taskPatch.model ?? existing?.model ? { model: taskPatch.model ?? existing?.model } : {}),
       ...(taskPatch.depth !== undefined ? { depth: taskPatch.depth } : existing?.depth !== undefined ? { depth: existing.depth } : {}),
@@ -630,18 +555,23 @@ export class SubagentStore {
         taskPatch.currentActionText ?? existing?.currentActionText ?? lastTool ?? '',
     };
 
-    if (incoming.parentSessionId) {
-      this.mergeSessionRecords(incoming.parentSessionId, [incoming]);
-      return this.tasks.get(canonicalId) ?? incoming;
+    if (parentSessionId) {
+      const orphanKey = buildTaskCompositeKey(effectiveScope, '', canonicalId);
+      if (this.tasks.has(orphanKey)) {
+        this.tasks.delete(orphanKey);
+      }
+      this.mergeSessionRecords(parentSessionId, [incoming], effectiveGw);
+      return this.tasks.get(buildTaskCompositeKey(effectiveScope, parentSessionId, canonicalId)) ?? incoming;
     }
 
     const updated = mergeSubagentRecord(existing, incoming);
-    this.tasks.set(canonicalId, updated);
+    this.tasks.set(buildTaskCompositeKey(effectiveScope, '', canonicalId), updated);
     this.notify();
     return updated;
   }
 
-  public applyEventUpdate(update: SubagentUpdateAction): SubagentTaskState {
+  public applyEventUpdate(update: SubagentUpdateAction & { gatewayId?: string }, gatewayId?: string): SubagentTaskState {
+    const effectiveGw = gatewayId ?? update.gatewayId;
     const resolvedId =
       update.subagentId ||
       (update.delegationId
@@ -652,6 +582,7 @@ export class SubagentStore {
     const updated = this.upsertTask({
       subagentId: resolvedId,
       parentSessionId: update.sessionId,
+      ...(effectiveGw ? { gatewayId: effectiveGw } : {}),
       ...(update.delegationId ? { delegationId: update.delegationId } : {}),
       ...(update.taskIndex !== undefined ? { taskIndex: update.taskIndex } : {}),
       ...(update.childSessionId ? { childSessionId: update.childSessionId } : {}),
@@ -682,28 +613,42 @@ export class SubagentStore {
 
     if (update.outputTail && update.outputTail.length > 0) {
       for (const row of update.outputTail) {
-        this.appendLog(updated.subagentId, {
-          seq: Date.now(),
-          timestamp: update.timestamp,
-          kind: row.is_error ? 'stderr' : 'tool_call',
-          text: `${row.tool}: ${row.preview}`,
-        });
+        this.appendLog(
+          updated.subagentId,
+          {
+            seq: Date.now(),
+            timestamp: update.timestamp,
+            kind: row.is_error ? 'stderr' : 'tool_call',
+            text: `${row.tool}: ${row.preview}`,
+          },
+          effectiveGw,
+        );
       }
     }
     return updated;
   }
 
-  public reconcileFromMessages(sessionId: string, messages: readonly DelegationScanMessageInput[]): SubagentTaskState[] {
-    const records = extractDelegationsFromMessages(messages, sessionId);
+  public reconcileFromMessages(
+    sessionId: string,
+    messages: readonly DelegationScanMessageInput[],
+    gatewayId?: string,
+  ): SubagentTaskState[] {
+    const records = extractDelegationsFromMessages(messages, sessionId).map((rec) =>
+      gatewayId ? { ...rec, gatewayId } : rec,
+    );
     if (records.length > 0) {
-      this.mergeSessionRecords(sessionId, records);
+      this.mergeSessionRecords(sessionId, records, gatewayId);
     }
-    return this.getTasksBySession(sessionId);
+    return this.getTasksBySession(sessionId, gatewayId);
   }
 
-  public reconcileFromSpawnTree(sessionId: string, loadedSubagents: ReadonlyArray<Record<string, unknown>>): SubagentTaskState[] {
+  public reconcileFromSpawnTree(
+    sessionId: string,
+    loadedSubagents: ReadonlyArray<Record<string, unknown>>,
+    gatewayId?: string,
+  ): SubagentTaskState[] {
     if (!sessionId || !Array.isArray(loadedSubagents) || loadedSubagents.length === 0) {
-      return this.getTasksBySession(sessionId);
+      return this.getTasksBySession(sessionId, gatewayId);
     }
     const records: SubagentTaskState[] = [];
     for (const raw of loadedSubagents) {
@@ -722,6 +667,7 @@ export class SubagentStore {
       records.push({
         subagentId,
         parentSessionId: sessionId,
+        ...(gatewayId ? { gatewayId } : {}),
         goal,
         lifecycleStatus: norm.lifecycle,
         phaseHint: norm.phaseHint,
@@ -750,21 +696,23 @@ export class SubagentStore {
     }
 
     if (records.length > 0) {
-      this.mergeSessionRecords(sessionId, records);
+      this.mergeSessionRecords(sessionId, records, gatewayId);
     }
-    return this.getTasksBySession(sessionId);
+    return this.getTasksBySession(sessionId, gatewayId);
   }
 
-  public appendLog(subagentId: string, entry: SubagentLogEntry): void {
-    const canonical = this.resolveSubagentId(subagentId);
-    let buffer = this.tailBuffers.get(canonical);
+  public appendLog(subagentId: string, entry: SubagentLogEntry, gatewayId?: string): void {
+    const gwScope = this.resolveGatewayScopeForSubagent(subagentId, gatewayId);
+    const canonical = this.resolveSubagentId(subagentId, gwScope);
+    const scopedKey = buildScopedSubagentKey(gwScope, canonical);
+    let buffer = this.tailBuffers.get(scopedKey);
     if (!buffer) {
       buffer = new RingBuffer<SubagentLogEntry>(this.maxLogCapacity);
-      this.tailBuffers.set(canonical, buffer);
+      this.tailBuffers.set(scopedKey, buffer);
     }
     buffer.push(entry);
 
-    const listeners = this.tailListeners.get(canonical);
+    const listeners = this.tailListeners.get(scopedKey);
     if (listeners) {
       for (const listener of listeners) {
         listener(entry);
@@ -774,7 +722,7 @@ export class SubagentStore {
 
   public async spawnSubagent(
     params: SubagentSpawnParams,
-    bridge: ISubagentRpcBridge
+    bridge: ISubagentRpcBridge,
   ): Promise<SubagentTaskState> {
     void bridge;
     log.error('subagent.spawn is not an RPC on this gateway', {
@@ -785,7 +733,7 @@ export class SubagentStore {
     throw new UnsupportedCapabilityError(
       'subagent.spawn',
       '网关不提供 subagent.spawn RPC：子代理由 Agent 在回合内通过 delegate_task 工具派生，' +
-        '客户端只能 subagent.list / steer / interrupt / tail。'
+        '客户端只能 subagent.list / steer / interrupt / tail。',
     );
   }
 
@@ -796,14 +744,17 @@ export class SubagentStore {
     subagentId: string,
     instruction: string,
     bridge: ISubagentRpcBridge,
-    options?: { sessionId?: string; profile?: string }
+    options?: { sessionId?: string; profile?: string; gatewayId?: string },
   ): Promise<SubagentSteerOutcome> {
+    const found = this.findTaskEntry(subagentId, options?.gatewayId);
+    const gwScope = options?.gatewayId ? normalizeGatewayScope(options.gatewayId) : found?.gatewayScope ?? DEFAULT_GATEWAY_SCOPE;
     const expectedEpoch = this.clearEpoch;
-    const canonical = this.resolveSubagentId(subagentId);
+    const expectedGwEpoch = this.getGatewayClearEpoch(gwScope);
+    const canonical = this.resolveSubagentId(subagentId, gwScope);
     if (isSyntheticSubagentId(canonical)) {
       return { ok: false, error: `Subagent ID not yet assigned: ${canonical}` };
     }
-    const task = this.tasks.get(canonical);
+    const task = found?.task;
     if (!task) {
       return { ok: false, error: `Subagent task not found: ${subagentId}` };
     }
@@ -815,12 +766,16 @@ export class SubagentStore {
       return { ok: false, error: `Subagent session not found: ${subagentId}` };
     }
 
-    this.appendLog(canonical, {
-      seq: Date.now(),
-      timestamp: Date.now(),
-      kind: 'status_change',
-      text: `[用户实时干预指令]: ${instruction}`,
-    });
+    this.appendLog(
+      canonical,
+      {
+        seq: Date.now(),
+        timestamp: Date.now(),
+        kind: 'status_change',
+        text: `[用户实时干预指令]: ${instruction}`,
+      },
+      gwScope,
+    );
 
     try {
       const res = await bridge.request<SubagentSteerResult, SubagentSteerParams>('subagent.steer', {
@@ -830,7 +785,7 @@ export class SubagentStore {
         text: instruction,
       });
 
-      if (this.clearEpoch !== expectedEpoch) {
+      if (this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch)) {
         return { ok: false, error: 'Subagent store cleared' };
       }
 
@@ -842,9 +797,10 @@ export class SubagentStore {
           : 'rejected';
       const echoedText = typeof res.text === 'string' && res.text ? res.text : instruction;
 
-      if (status === 'queued' && this.tasks.has(canonical)) {
+      if (status === 'queued' && this.findTaskEntry(canonical, gwScope)) {
         this.upsertTask({
           subagentId: canonical,
+          ...(task.gatewayId || options?.gatewayId ? { gatewayId: task.gatewayId ?? options?.gatewayId } : {}),
           currentActionText: `已下发干预指令: ${echoedText.slice(0, 30)}...`,
         });
       }
@@ -852,46 +808,51 @@ export class SubagentStore {
       return { ok: true, status, text: echoedText };
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      if (this.clearEpoch !== expectedEpoch) {
+      if (this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch)) {
         return { ok: false, error: errorMsg };
       }
-      this.appendLog(canonical, {
-        seq: Date.now(),
-        timestamp: Date.now(),
-        kind: 'stderr',
-        text: `纠偏指令发送失败: ${errorMsg}`,
-      });
+      this.appendLog(
+        canonical,
+        {
+          seq: Date.now(),
+          timestamp: Date.now(),
+          kind: 'stderr',
+          text: `纠偏指令发送失败: ${errorMsg}`,
+        },
+        gwScope,
+      );
       return { ok: false, error: errorMsg };
     }
   }
 
   /**
    * 中断终止正在执行的子代理 (subagent.interrupt)
-   * 【约束】绝不在 RPC 返回前预设 `completedAt` 或落定 `'interrupted'`：
-   *   - `found: true` 才收口为 `'interrupted'` + `completedAt` 并返 `{ ok: true }`；
-   *   - `found: false` 清除 `interruptPending`，返 `{ ok: false, reason: 'not_found' }` 并触发列表对账；
-   *   - 异常抛错回滚 `interruptPending = false`，写 stderr 日志，返 `{ ok: false, reason: 'rpc_error', error }`。
    */
   public async interruptSubagent(
     subagentId: string,
     bridge: ISubagentRpcBridge,
-    options?: { sessionId?: string; profile?: string }
+    options?: { sessionId?: string; profile?: string; gatewayId?: string },
   ): Promise<SubagentInterruptOutcome> {
+    const foundEntry = this.findTaskEntry(subagentId, options?.gatewayId);
+    const gwScope = options?.gatewayId ? normalizeGatewayScope(options.gatewayId) : foundEntry?.gatewayScope ?? DEFAULT_GATEWAY_SCOPE;
     const expectedEpoch = this.clearEpoch;
-    const canonical = this.resolveSubagentId(subagentId);
+    const expectedGwEpoch = this.getGatewayClearEpoch(gwScope);
+    const canonical = this.resolveSubagentId(subagentId, gwScope);
     if (isSyntheticSubagentId(canonical)) {
       return { ok: false, reason: 'synthetic_id' };
     }
-    const task = this.tasks.get(canonical);
+    const task = foundEntry?.task;
     const sessionId = options?.sessionId || task?.parentSessionId;
-    if (!task || !sessionId) {
+    if (!task || !sessionId || !foundEntry) {
       return { ok: false, reason: 'not_found' };
     }
     if (isTerminalLifecycleStatus(task.lifecycleStatus)) {
       return { ok: false, reason: 'already_ended' };
     }
 
-    this.tasks.set(canonical, { ...task, interruptPending: true, updatedAt: Date.now() });
+    const scopedKey = buildScopedSubagentKey(gwScope, canonical);
+    this.pendingInterrupts.add(scopedKey);
+    this.tasks.set(foundEntry.key, { ...task, interruptPending: true, updatedAt: Date.now() });
     this.notify();
 
     try {
@@ -901,15 +862,17 @@ export class SubagentStore {
         ...(options?.profile ? { profile: options.profile } : {}),
       });
 
-      if (this.clearEpoch !== expectedEpoch) {
+      if (this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch)) {
         return { ok: false, reason: 'not_found' };
       }
 
       const found = typeof res?.found === 'boolean' ? res.found : Boolean(res?.interrupted);
       if (found) {
+        this.pendingInterrupts.delete(scopedKey);
         const now = Date.now();
         this.upsertTask({
           subagentId: canonical,
+          ...(task.gatewayId || options?.gatewayId ? { gatewayId: task.gatewayId ?? options?.gatewayId } : {}),
           lifecycleStatus: 'interrupted',
           status: 'interrupted',
           phaseHint: 'idle',
@@ -921,32 +884,39 @@ export class SubagentStore {
         return { ok: true };
       }
 
-      const current = this.tasks.get(canonical);
-      if (current) {
-        this.tasks.set(canonical, { ...current, interruptPending: false, updatedAt: Date.now() });
+      this.pendingInterrupts.delete(scopedKey);
+      const currentEntry = this.findTaskEntry(canonical, gwScope, task.parentSessionId);
+      if (currentEntry) {
+        this.tasks.set(currentEntry.key, { ...currentEntry.task, interruptPending: false, updatedAt: Date.now() });
         this.notify();
       }
       void this.syncSessionSubagents(sessionId, bridge, {
         ...options,
+        gatewayId: task.gatewayId ?? options?.gatewayId,
         storedSessionId: task.parentSessionId,
       });
       return { ok: false, reason: 'not_found' };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (this.clearEpoch !== expectedEpoch) {
+      if (this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch)) {
         return { ok: false, reason: 'rpc_error', error: errMsg };
       }
-      const current = this.tasks.get(canonical);
-      if (current) {
-        this.tasks.set(canonical, { ...current, interruptPending: false, updatedAt: Date.now() });
+      this.pendingInterrupts.delete(scopedKey);
+      const currentEntry = this.findTaskEntry(canonical, gwScope, task.parentSessionId);
+      if (currentEntry) {
+        this.tasks.set(currentEntry.key, { ...currentEntry.task, interruptPending: false, updatedAt: Date.now() });
         this.notify();
       }
-      this.appendLog(canonical, {
-        seq: Date.now(),
-        timestamp: Date.now(),
-        kind: 'stderr',
-        text: `终止指令发送失败: ${errMsg}`,
-      });
+      this.appendLog(
+        canonical,
+        {
+          seq: Date.now(),
+          timestamp: Date.now(),
+          kind: 'stderr',
+          text: `终止指令发送失败: ${errMsg}`,
+        },
+        gwScope,
+      );
       return { ok: false, reason: 'rpc_error', error: errMsg };
     }
   }
@@ -954,9 +924,9 @@ export class SubagentStore {
   /**
    * 同步列表失败处理（INV-SUBAGENT-07）：保留既有已观察子任务，不致空。
    */
-  public applyListSyncError(sessionId: string, errorMessage: string): void {
+  public applyListSyncError(sessionId: string, errorMessage: string, gatewayId?: string): void {
     if (!sessionId) return;
-    this.lastListSyncError.set(sessionId, errorMessage || 'subagent.list failed');
+    this.lastListSyncError.set(buildScopedSessionKey(gatewayId, sessionId), errorMessage || 'subagent.list failed');
     this.notify();
   }
 
@@ -966,24 +936,28 @@ export class SubagentStore {
   public async syncSessionSubagents(
     sessionId: string,
     bridge: ISubagentRpcBridge,
-    options?: { storedSessionId?: string; profile?: string; expectedGeneration?: number }
+    options?: { storedSessionId?: string; profile?: string; expectedGeneration?: number; gatewayId?: string },
   ): Promise<void> {
     if (!sessionId) return;
     const storedSessionId = options?.storedSessionId || sessionId;
+    const gwScope = normalizeGatewayScope(options?.gatewayId);
     const expectedEpoch = this.clearEpoch;
-    const expectedGen = options?.expectedGeneration ?? this.getSessionGeneration(storedSessionId);
+    const expectedGwEpoch = this.getGatewayClearEpoch(gwScope);
+    const expectedGen = options?.expectedGeneration ?? this.getSessionGeneration(storedSessionId, gwScope);
 
     try {
       const params: { session_id: string; profile?: string } = { session_id: sessionId };
       if (options?.profile) params.profile = options.profile;
       const res = await bridge.request<SubagentListResult>('subagent.list', params);
 
-      // 代际栅栏（INV-SUBAGENT-01）：切会话或全局清空后慢响应一律丢弃
-      if (this.clearEpoch !== expectedEpoch || this.getSessionGeneration(storedSessionId) !== expectedGen) {
+      if (
+        this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch) ||
+        this.getSessionGeneration(storedSessionId, gwScope) !== expectedGen
+      ) {
         return;
       }
 
-      this.lastListSyncError.delete(storedSessionId);
+      this.lastListSyncError.delete(buildScopedSessionKey(gwScope, storedSessionId));
       const batch: SubagentTaskState[] = [];
       const now = Date.now();
 
@@ -1009,6 +983,7 @@ export class SubagentStore {
           batch.push({
             subagentId: snap.subagent_id,
             parentSessionId,
+            ...(options?.gatewayId ? { gatewayId: options.gatewayId } : {}),
             goal,
             lifecycleStatus: norm.lifecycle,
             phaseHint: norm.phaseHint,
@@ -1043,6 +1018,7 @@ export class SubagentStore {
           batch.push({
             subagentId: synthId,
             parentSessionId: storedSessionId,
+            ...(options?.gatewayId ? { gatewayId: options.gatewayId } : {}),
             goal: failed.goal || '子任务失败',
             lifecycleStatus: norm.lifecycle === 'running' || norm.lifecycle === 'queued' ? 'failed' : norm.lifecycle,
             phaseHint: 'idle',
@@ -1064,13 +1040,16 @@ export class SubagentStore {
       }
 
       if (batch.length > 0) {
-        this.mergeSessionRecords(storedSessionId, batch);
+        this.mergeSessionRecords(storedSessionId, batch, options?.gatewayId);
       }
     } catch (err) {
-      if (this.clearEpoch !== expectedEpoch || this.getSessionGeneration(storedSessionId) !== expectedGen) {
+      if (
+        this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch) ||
+        this.getSessionGeneration(storedSessionId, gwScope) !== expectedGen
+      ) {
         return;
       }
-      this.applyListSyncError(storedSessionId, err instanceof Error ? err.message : String(err));
+      this.applyListSyncError(storedSessionId, err instanceof Error ? err.message : String(err), options?.gatewayId);
       log.debug('subagent.list sync failed (keeping cached tasks)', err);
     }
   }
@@ -1083,260 +1062,54 @@ export class SubagentStore {
     storedSessionId: string;
     liveSessionId?: string | null;
     profile?: string;
+    gatewayId?: string;
     bridge: ISubagentRpcBridge;
     childSessionId?: string;
     fetchChildMessages?: (childSessionId: string, profile?: string) => Promise<StoredTranscriptRow[] | null>;
     fetchTranscriptLogText?: (logPath: string, profile?: string) => Promise<string | null>;
     maxPages?: number;
   }): Promise<SubagentTranscriptState> {
-    const canonical = this.resolveSubagentId(options.subagentId);
-    const task = this.tasks.get(canonical);
+    const found = this.findTaskEntry(options.subagentId, options.gatewayId);
+    const gwScope = options.gatewayId ? normalizeGatewayScope(options.gatewayId) : found?.gatewayScope ?? DEFAULT_GATEWAY_SCOPE;
+    const canonicalId = this.resolveSubagentId(options.subagentId, gwScope);
+    const scopedKey = buildScopedSubagentKey(gwScope, canonicalId);
+    const task = found?.task;
     const parentSessionId = task?.parentSessionId || options.storedSessionId;
     const expectedEpoch = this.clearEpoch;
-    const expectedGen = this.getSessionGeneration(parentSessionId);
+    const expectedGwEpoch = this.getGatewayClearEpoch(gwScope);
+    const expectedGen = this.getSessionGeneration(parentSessionId, gwScope);
     const isStale = (): boolean =>
-      this.clearEpoch !== expectedEpoch || this.getSessionGeneration(parentSessionId) !== expectedGen;
-    const prevState = this.transcriptStates.get(canonical);
-    const knownChildId = options.childSessionId || task?.childSessionId || prevState?.childSessionId;
+      this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch) ||
+      this.getSessionGeneration(parentSessionId, gwScope) !== expectedGen;
 
-    const tryChildRestAndDegrade = async (
-      running: boolean,
-      errorMessage?: string
-    ): Promise<SubagentTranscriptState> => {
-      if (knownChildId && options.fetchChildMessages) {
-        try {
-          const restRows = await options.fetchChildMessages(knownChildId, options.profile);
-          if (isStale()) {
-            return this.getTranscriptState(canonical);
-          }
-          if (Array.isArray(restRows) && restRows.length > 0) {
-            const readyState: SubagentTranscriptState = {
-              status: 'ready',
-              rows: restRows,
-              nextCursor: null,
-              running,
-              available: true,
-              childSessionId: knownChildId,
-              transcriptUnsupported: true,
-              updatedAt: Date.now(),
-            };
-            this.transcriptStates.set(canonical, readyState);
-            this.notify();
-            return readyState;
-          }
-        } catch (restErr) {
-          log.debug('child session REST fallback unavailable', restErr);
+    return executeSubagentTranscriptLoad({
+      canonicalId,
+      scopedKey,
+      gwScope,
+      task,
+      options,
+      transcriptStates: this.transcriptStates,
+      transcriptUnsupported: this.transcriptUnsupported,
+      isStale,
+      getTranscriptState: () => this.getTranscriptState(canonicalId, gwScope),
+      loadTail: async () => {
+        if (options.liveSessionId) {
+          await this.loadSubagentTail(canonicalId, options.bridge, 100, {
+            sessionId: options.liveSessionId,
+            profile: options.profile,
+            gatewayId: gwScope,
+          });
         }
-      }
-
-      if (task?.transcriptLogPath && options.fetchTranscriptLogText) {
-        try {
-          const logText = await options.fetchTranscriptLogText(task.transcriptLogPath, options.profile);
-          if (isStale()) {
-            return this.getTranscriptState(canonical);
-          }
-          if (typeof logText === 'string' && logText.trim()) {
-            const parsedLogRows = parseLiveTranscriptLogRows(
-              logText,
-              task.summary || task.resultSummary || undefined
-            );
-            if (parsedLogRows.length > 0) {
-              const readyFromLog: SubagentTranscriptState = {
-                status: 'ready',
-                rows: parsedLogRows,
-                nextCursor: null,
-                running,
-                available: true,
-                ...(knownChildId ? { childSessionId: knownChildId } : {}),
-                transcriptUnsupported: true,
-                updatedAt: Date.now(),
-              };
-              this.transcriptStates.set(canonical, readyFromLog);
-              this.notify();
-              return readyFromLog;
-            }
-          }
-        } catch (logErr) {
-          log.debug('subagent live transcript log fallback unavailable', logErr);
-        }
-      }
-
-      if (!running && task && isTerminalLifecycleStatus(task.lifecycleStatus)) {
-        const summaryRows = buildTerminalSummaryTranscriptRows(task);
-        if (summaryRows.length > 0) {
-          const readyFromSummary: SubagentTranscriptState = {
-            status: 'ready',
-            rows: summaryRows,
-            nextCursor: null,
-            running: false,
-            available: true,
-            ...(knownChildId ? { childSessionId: knownChildId } : {}),
-            transcriptUnsupported: true,
-            updatedAt: Date.now(),
-          };
-          this.transcriptStates.set(canonical, readyFromSummary);
-          this.notify();
-          return readyFromSummary;
-        }
-      }
-
-      if (options.liveSessionId && !isSyntheticSubagentId(canonical)) {
-        await this.loadSubagentTail(canonical, options.bridge, 100, {
-          sessionId: options.liveSessionId,
-          profile: options.profile,
+      },
+      onChildSessionId: (childSessionId) => {
+        this.upsertTask({
+          subagentId: canonicalId,
+          ...(task?.gatewayId || options.gatewayId ? { gatewayId: task?.gatewayId ?? options.gatewayId } : {}),
+          childSessionId,
         });
-        if (isStale()) {
-          return this.getTranscriptState(canonical);
-        }
-      }
-
-      const degraded: SubagentTranscriptState = {
-        status: 'degraded_tail',
-        rows: prevState?.rows ?? [],
-        nextCursor: null,
-        running,
-        available: false,
-        ...(knownChildId ? { childSessionId: knownChildId } : {}),
-        transcriptUnsupported: this.transcriptUnsupported.has(canonical),
-        ...(errorMessage ? { error: errorMessage } : {}),
-        updatedAt: Date.now(),
-      };
-      this.transcriptStates.set(canonical, degraded);
-      this.notify();
-      return degraded;
-    };
-
-    if (this.transcriptUnsupported.has(canonical) || isSyntheticSubagentId(canonical)) {
-      const running = task ? task.lifecycleStatus === 'queued' || task.lifecycleStatus === 'running' : false;
-      return tryChildRestAndDegrade(running);
-    }
-
-    this.transcriptStates.set(canonical, {
-      status: prevState?.status === 'ready' ? 'ready' : 'loading',
-      rows: prevState?.rows ?? [],
-      nextCursor: prevState?.nextCursor ?? null,
-      running: prevState?.running ?? false,
-      available: prevState?.available ?? false,
-      ...(knownChildId ? { childSessionId: knownChildId } : {}),
-      transcriptUnsupported: false,
-      updatedAt: Date.now(),
+      },
+      notify: () => this.notify(),
     });
-    this.notify();
-
-    const maxPages = Math.max(1, Math.min(20, options.maxPages ?? 20));
-    let cursor: string | null = prevState?.nextCursor ?? null;
-    let accumulated: StoredTranscriptRow[] = prevState?.rows ? prevState.rows.slice() : [];
-    const seenKeys = new Set<string>(accumulated.map((row, i) => buildRowDedupKey(row, i)));
-    const seenCursors = new Set<string>();
-    let pageBaseIndex = cursor === null ? 0 : accumulated.length;
-    let lastResult: StoredTranscriptResult | null = null;
-
-    for (let page = 0; page < maxPages; page++) {
-      try {
-        const res = await options.bridge.request<StoredTranscriptResult>('session.transcript', {
-          session_id: options.storedSessionId,
-          subagent_id: canonical,
-          order: 'oldest',
-          ...(options.profile ? { profile: options.profile } : {}),
-          ...(cursor ? { cursor } : {}),
-        });
-
-        if (isStale()) {
-          return this.getTranscriptState(canonical);
-        }
-
-        lastResult = res;
-        if (res.child_session_id) {
-          this.upsertTask({ subagentId: canonical, childSessionId: res.child_session_id });
-        }
-
-        if (res.reset) {
-          accumulated = [];
-          seenKeys.clear();
-          pageBaseIndex = 0;
-        }
-
-        const pageRows = Array.isArray(res.rows) ? res.rows : [];
-        for (let i = 0; i < pageRows.length; i++) {
-          const key = buildRowDedupKey(pageRows[i], pageBaseIndex + i);
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key);
-            accumulated.push(pageRows[i]);
-          }
-        }
-        pageBaseIndex += pageRows.length;
-
-        if (res.available === false && accumulated.length === 0) {
-          return tryChildRestAndDegrade(Boolean(res.running));
-        }
-
-        const nextCursor = typeof res.next_cursor === 'string' && res.next_cursor ? res.next_cursor : null;
-        if (!nextCursor || seenCursors.has(nextCursor)) {
-          cursor = null;
-          break;
-        }
-        seenCursors.add(nextCursor);
-        cursor = nextCursor;
-      } catch (err) {
-        if (isStale()) {
-          return this.getTranscriptState(canonical);
-        }
-
-        if (isMethodUnsupportedError(err)) {
-          this.transcriptUnsupported.add(canonical);
-          const running = task ? task.lifecycleStatus === 'queued' || task.lifecycleStatus === 'running' : false;
-          return tryChildRestAndDegrade(running, err instanceof Error ? err.message : String(err));
-        }
-
-        const msg = err instanceof Error ? err.message : String(err);
-        if (accumulated.length > 0) {
-          const partialState: SubagentTranscriptState = {
-            status: 'ready',
-            rows: accumulated,
-            nextCursor: cursor,
-            running: Boolean(lastResult?.running),
-            available: true,
-            ...(knownChildId || lastResult?.child_session_id ? { childSessionId: lastResult?.child_session_id || knownChildId } : {}),
-            transcriptUnsupported: false,
-            error: msg,
-            isIncrementalError: true,
-            updatedAt: Date.now(),
-          };
-          this.transcriptStates.set(canonical, partialState);
-          this.notify();
-          return partialState;
-        }
-
-        const errState: SubagentTranscriptState = {
-          status: 'error',
-          rows: [],
-          nextCursor: null,
-          running: false,
-          available: false,
-          ...(knownChildId ? { childSessionId: knownChildId } : {}),
-          transcriptUnsupported: false,
-          error: msg,
-          updatedAt: Date.now(),
-        };
-        this.transcriptStates.set(canonical, errState);
-        this.notify();
-        return errState;
-      }
-    }
-
-    const ready: SubagentTranscriptState = {
-      status: 'ready',
-      rows: accumulated,
-      nextCursor: cursor,
-      running: Boolean(lastResult?.running),
-      available: lastResult?.available !== false,
-      ...(knownChildId || lastResult?.child_session_id ? { childSessionId: lastResult?.child_session_id || knownChildId } : {}),
-      transcriptUnsupported: false,
-      updatedAt: Date.now(),
-    };
-    this.transcriptStates.set(canonical, ready);
-    this.notify();
-    return ready;
   }
 
   /**
@@ -1346,13 +1119,17 @@ export class SubagentStore {
     subagentId: string,
     bridge: ISubagentRpcBridge,
     limit = 100,
-    options?: { sessionId?: string; profile?: string }
+    options?: { sessionId?: string; profile?: string; gatewayId?: string },
   ): Promise<SubagentLogEntry[]> {
-    const canonical = this.resolveSubagentId(subagentId);
-    const task = this.tasks.get(canonical);
+    const found = this.findTaskEntry(subagentId, options?.gatewayId);
+    const gwScope = options?.gatewayId ? normalizeGatewayScope(options.gatewayId) : found?.gatewayScope ?? DEFAULT_GATEWAY_SCOPE;
+    const canonical = this.resolveSubagentId(subagentId, gwScope);
+    const scopedKey = buildScopedSubagentKey(gwScope, canonical);
+    const task = found?.task;
     const expectedEpoch = this.clearEpoch;
+    const expectedGwEpoch = this.getGatewayClearEpoch(gwScope);
     const parentSessionId = task?.parentSessionId;
-    const expectedGen = parentSessionId ? this.getSessionGeneration(parentSessionId) : undefined;
+    const expectedGen = parentSessionId ? this.getSessionGeneration(parentSessionId, gwScope) : undefined;
     try {
       const res = await bridge.request<SubagentTailResult>('subagent.tail', {
         subagent_id: canonical,
@@ -1360,94 +1137,177 @@ export class SubagentStore {
         ...(options?.profile ? { profile: options.profile } : {}),
       });
       if (
-        this.clearEpoch !== expectedEpoch ||
-        (parentSessionId && this.getSessionGeneration(parentSessionId) !== expectedGen)
+        this.isEpochStale(expectedEpoch, gwScope, expectedGwEpoch) ||
+        (parentSessionId && this.getSessionGeneration(parentSessionId, gwScope) !== expectedGen)
       ) {
-        return this.getLogs(canonical);
+        return this.getLogs(canonical, gwScope);
       }
       if (res && Array.isArray(res.entries)) {
-        let seen = this.seenTailSeqs.get(canonical);
+        let seen = this.seenTailSeqs.get(scopedKey);
         if (!seen) {
-          seen = new Set(this.getLogs(canonical).map((e) => e.seq));
-          this.seenTailSeqs.set(canonical, seen);
+          seen = new Set(this.getLogs(canonical, gwScope).map((e) => e.seq));
+          this.seenTailSeqs.set(scopedKey, seen);
         }
         for (const entry of res.entries) {
           if (seen.has(entry.seq)) continue;
           seen.add(entry.seq);
-          this.appendLog(canonical, entry);
+          this.appendLog(canonical, entry, gwScope);
         }
       } else if (res && typeof res.text === 'string' && res.text) {
-        const prevText = this.lastTailSnapshotText.get(canonical);
+        const prevText = this.lastTailSnapshotText.get(scopedKey);
         if (res.text !== prevText) {
           const delta =
             prevText && res.text.startsWith(prevText)
               ? res.text.slice(prevText.length).trim()
               : res.text;
-          this.lastTailSnapshotText.set(canonical, res.text);
+          this.lastTailSnapshotText.set(scopedKey, res.text);
           if (delta) {
-            this.appendLog(canonical, {
-              seq: Date.now(),
-              timestamp: Date.now(),
-              kind: 'stdout',
-              text: delta,
-            });
+            this.appendLog(
+              canonical,
+              {
+                seq: Date.now(),
+                timestamp: Date.now(),
+                kind: 'stdout',
+                text: delta,
+              },
+              gwScope,
+            );
           }
         }
       }
     } catch (err) {
       log.warn('subagent.tail failed', { subagentId: canonical, limit, err });
     }
-    return this.getLogs(canonical);
+    return this.getLogs(canonical, gwScope);
   }
 
-  public clearSession(sessionId: string): void {
-    this.advanceSessionGeneration(sessionId);
-    this.lastListSyncError.delete(sessionId);
-    const idsToDelete: string[] = [];
-    for (const [id, task] of this.tasks.entries()) {
-      if (task.parentSessionId === sessionId) {
-        idsToDelete.push(id);
+  public clearSession(sessionId: string, gatewayId?: string): void {
+    const targetScope = gatewayId !== undefined ? normalizeGatewayScope(gatewayId) : null;
+    const touchedScopes = new Set<string>();
+    if (targetScope !== null) {
+      touchedScopes.add(targetScope);
+    } else {
+      touchedScopes.add(DEFAULT_GATEWAY_SCOPE);
+      for (const task of this.tasks.values()) {
+        if (task.parentSessionId === sessionId) {
+          touchedScopes.add(normalizeGatewayScope(task.gatewayId));
+        }
       }
     }
-    for (const id of idsToDelete) {
-      this.tasks.delete(id);
-      this.tailBuffers.delete(id);
-      this.tailListeners.delete(id);
-      this.transcriptStates.delete(id);
-      this.transcriptUnsupported.delete(id);
-      this.seenTailSeqs.delete(id);
-      this.lastTailSnapshotText.delete(id);
-      if (this.activeTailSubagentId === id) {
-        this.activeTailSubagentId = null;
+    for (const scope of touchedScopes) {
+      this.advanceSessionGeneration(sessionId, scope);
+      this.lastListSyncError.delete(buildScopedSessionKey(scope, sessionId));
+    }
+
+    const entriesToDelete: Array<{ key: string; id: string; scope: string }> = [];
+    for (const [key, task] of this.tasks.entries()) {
+      if (task.parentSessionId !== sessionId) continue;
+      const scope = normalizeGatewayScope(task.gatewayId);
+      if (targetScope !== null && scope !== targetScope) continue;
+      entriesToDelete.push({ key, id: task.subagentId, scope });
+    }
+    for (const { key, id, scope } of entriesToDelete) {
+      const scopedKey = buildScopedSubagentKey(scope, id);
+      this.tasks.delete(key);
+      this.tailBuffers.delete(scopedKey);
+      this.tailListeners.delete(scopedKey);
+      this.transcriptStates.delete(scopedKey);
+      this.transcriptUnsupported.delete(scopedKey);
+      this.seenTailSeqs.delete(scopedKey);
+      this.lastTailSnapshotText.delete(scopedKey);
+      this.pendingInterrupts.delete(scopedKey);
+      if (this.activeTailTarget && this.activeTailTarget.gatewayId === scope && this.activeTailTarget.subagentId === id) {
+        this.activeTailTarget = null;
       }
     }
-    for (const [alias, canonical] of this.subagentAliasMap.entries()) {
-      if (idsToDelete.includes(canonical) || idsToDelete.includes(alias)) {
-        this.subagentAliasMap.delete(alias);
+    for (const scope of touchedScopes) {
+      const scopePrefix = `${scope}::`;
+      const deletedIds = new Set(entriesToDelete.filter((e) => e.scope === scope).map((e) => e.id));
+      for (const [aliasKey, canonical] of Array.from(this.subagentAliasMap.entries())) {
+        if (!aliasKey.startsWith(scopePrefix)) continue;
+        const rawAlias = aliasKey.slice(scopePrefix.length);
+        if (deletedIds.has(canonical) || deletedIds.has(rawAlias)) {
+          this.subagentAliasMap.delete(aliasKey);
+        }
       }
     }
-    if (idsToDelete.length > 0) {
+    if (entriesToDelete.length > 0) {
       this.notify();
     }
   }
 
-  /** 清空全部会话子 Agent 缓存（断线 / 重连初始化使用） */
-  public clearAll(): void {
-    this.clearEpoch += 1;
-    const sessionsToBump = new Set<string>(this.sessionGenerations.keys());
+  /**
+   * 仅清空指定网关实例的子 Agent 缓存与伴生容器（单网关断线专用，不得影响其他在线网关）。
+   */
+  public clearGateway(gatewayId: string): void {
+    const scope = normalizeGatewayScope(gatewayId);
+    const prefix = `${scope}::`;
+    this.gatewayClearEpochs.set(scope, this.getGatewayClearEpoch(scope) + 1);
+
+    const sessionsToBump = new Set<string>();
+    for (const key of this.sessionGenerations.keys()) {
+      if (key.startsWith(prefix)) {
+        sessionsToBump.add(key.slice(prefix.length));
+      }
+    }
     for (const task of this.tasks.values()) {
-      if (task.parentSessionId) {
+      if (normalizeGatewayScope(task.gatewayId) === scope && task.parentSessionId) {
         sessionsToBump.add(task.parentSessionId);
       }
     }
     for (const sid of sessionsToBump) {
-      this.advanceSessionGeneration(sid);
+      this.advanceSessionGeneration(sid, scope);
+    }
+
+    let removedCount = 0;
+    removedCount += deleteByPrefix(this.tasks, prefix);
+    removedCount += deleteByPrefix(this.tailBuffers, prefix);
+    removedCount += deleteByPrefix(this.tailListeners, prefix);
+    removedCount += deleteByPrefix(this.transcriptStates, prefix);
+    removedCount += deleteSetByPrefix(this.transcriptUnsupported, prefix);
+    removedCount += deleteByPrefix(this.seenTailSeqs, prefix);
+    removedCount += deleteByPrefix(this.lastTailSnapshotText, prefix);
+    removedCount += deleteByPrefix(this.subagentAliasMap, prefix);
+    removedCount += deleteSetByPrefix(this.pendingInterrupts, prefix);
+    removedCount += deleteByPrefix(this.lastListSyncError, prefix);
+
+    if (this.activeTailTarget?.gatewayId === scope) {
+      this.activeTailTarget = null;
+      removedCount += 1;
+    }
+
+    if (removedCount > 0) {
+      this.notify();
+    }
+  }
+
+  /** 清空全部会话子 Agent 缓存（全局重置/测试使用；单网关断线请调用 `clearGateway`） */
+  public clearAll(): void {
+    this.clearEpoch += 1;
+    for (const [gw, epoch] of Array.from(this.gatewayClearEpochs.entries())) {
+      this.gatewayClearEpochs.set(gw, epoch + 1);
+    }
+    const sessionsToBump: Array<{ scope: string; sid: string }> = [];
+    for (const key of this.sessionGenerations.keys()) {
+      const idx = key.indexOf('::');
+      if (idx >= 0) {
+        sessionsToBump.push({ scope: key.slice(0, idx), sid: key.slice(idx + 2) });
+      }
+    }
+    for (const task of this.tasks.values()) {
+      if (task.parentSessionId) {
+        sessionsToBump.push({ scope: normalizeGatewayScope(task.gatewayId), sid: task.parentSessionId });
+      }
+    }
+    for (const { scope, sid } of sessionsToBump) {
+      this.advanceSessionGeneration(sid, scope);
     }
 
     const hadState =
       this.tasks.size > 0 ||
       this.lastListSyncError.size > 0 ||
-      this.activeTailSubagentId !== null;
+      this.pendingInterrupts.size > 0 ||
+      this.activeTailTarget !== null;
 
     this.tasks.clear();
     this.tailBuffers.clear();
@@ -1457,8 +1317,9 @@ export class SubagentStore {
     this.seenTailSeqs.clear();
     this.lastTailSnapshotText.clear();
     this.subagentAliasMap.clear();
+    this.pendingInterrupts.clear();
     this.lastListSyncError.clear();
-    this.activeTailSubagentId = null;
+    this.activeTailTarget = null;
 
     if (hadState) {
       this.notify();
