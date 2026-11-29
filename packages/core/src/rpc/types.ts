@@ -332,6 +332,8 @@ export type SubagentStatus =
 export interface SubagentTaskState {
   subagentId: string;
   parentSessionId: string;
+  /** 所属网关实例 ID（多网关并发下隔离主键作用域） */
+  gatewayId?: string;
   /** 规范目标描述（来自 SubagentSnapshot.goal / SubagentEventPayload.goal / delegate_task 参数） */
   goal: string;
   /** 严格生命周期终/活态（queued / running / completed / failed / error / timeout / interrupted） */
@@ -342,6 +344,7 @@ export interface SubagentTaskState {
   source: SubagentRecordSource;
   delegationId?: string;
   taskIndex?: number;
+  toolCallId?: string;
   childSessionId?: string;
   model?: string;
   depth?: number;
@@ -359,6 +362,7 @@ export interface SubagentTaskState {
   durationSeconds?: number;
   summary?: string;
   error?: string;
+  transcriptLogPath?: string;
   startedAt: number;
   updatedAt: number;
   completedAt?: number;

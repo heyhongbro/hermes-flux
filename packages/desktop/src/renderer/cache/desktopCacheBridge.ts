@@ -98,14 +98,16 @@ export function toLeftRailGroupRoom(row: CachedSessionSummary): LeftRailGroupRoo
     members: row.members ?? [],
     createdAt: row.timestamp,
     updatedAt: row.timestamp,
+    ...(row.ownerGatewayId ? { gatewayId: row.ownerGatewayId } : {}),
   };
 }
 
-/** 把左轨群聊结构收敛成缓存索引行（群聊固定写入 `__room__`，profile 固定空串）。 */
+/** 把左轨群聊结构收敛成缓存索引行（群聊固定写入 `__room__`，profile 固定空串，真实属主网关写入 `ownerGatewayId`）。 */
 export function toCachedGroup(room: LeftRailGroupRoom): CachedSessionSummary {
   return {
     id: room.roomId,
     gatewayId: ROOM_CACHE_GATEWAY_ID,
+    ...(room.gatewayId ? { ownerGatewayId: room.gatewayId } : {}),
     profile: '',
     kind: 'group',
     title: room.name,
@@ -120,9 +122,15 @@ export function toCachedGroup(room: LeftRailGroupRoom): CachedSessionSummary {
 }
 
 /** 把缓存消息行还原成渲染层消息视图。 */
-export function toMessageViewModel(row: CachedMessageRow): MessageViewModel {
+export function toMessageViewModel(row: CachedMessageRow, gatewayId?: string): MessageViewModel {
+  const rowGw =
+    row.gatewayId && row.gatewayId !== '__default__' && row.gatewayId !== ROOM_CACHE_GATEWAY_ID
+      ? row.gatewayId
+      : undefined;
+  const resolvedGw = gatewayId || rowGw;
   return {
     id: `row-${row.orderKey}`,
+    ...(resolvedGw ? { gatewayId: resolvedGw } : {}),
     rowId: row.orderKey,
     role: row.role,
     content: row.text,

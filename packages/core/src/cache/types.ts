@@ -52,6 +52,8 @@ export interface CachedSessionSummary {
   id: string;
   /** 归属网关实例 ID（群聊固定为 `'__room__'`，缺省兼容默认网关） */
   gatewayId?: string;
+  /** 群聊实体的真实所属网关 ID（因群聊 gatewayId 固定为 `__room__` 哨兵值，单独记录真实属主网关） */
+  ownerGatewayId?: string;
   /** 群聊权威代际（防止 promote 切主后低代际陈旧快照倒灌覆盖） */
   authorityEpoch?: number;
   /** 归属 profile；群聊房间固定为空串（hosted rooms 不属于任何 profile） */

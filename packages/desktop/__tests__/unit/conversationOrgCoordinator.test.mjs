@@ -499,4 +499,68 @@ test('哑光输入模态框建夹/改名、跨 Profile 同 ID 删除保护与未
   assert.deepEqual(storedRaw.hiddenProjectIds, ['p-work', 'p-other']);
   prjH.coordinator.setOrgPrefs({ hiddenProjectIds: ['p-other'] });
   assert.deepEqual(prjH.state.orgPrefs.hiddenProjectIds, ['p-other']);
+
+  // 6. 多网关模式下严格路由至归属 gatewayClient 并隔离跨网关 projects/rooms/sessions
+  const gwCalls = [];
+  const makeGwClient = (gwTag) => {
+    const fn = async (method, params) => {
+      gwCalls.push({ gwTag, method, params });
+      if (method === 'profiles.list') return { profiles: [{ name: 'default', is_default: true, ui_meta: {}, ui_meta_revisions: {} }] };
+      if (method === 'profiles.configure') return { ok: true, applied: { ui_meta: true, ui_meta_revisions: {} } };
+      return {};
+    };
+    return {
+      call: fn,
+      request: fn,
+      fetchSessionMessages: async () => ({ status: 'success', messages: [] }),
+      listArchivedSessions: async () => ({ ok: true, sessions: [] }),
+    };
+  };
+  const gw1C = makeGwClient('gw1');
+  const gw2C = makeGwClient('gw2');
+  const mgState = createBaseState({
+    gatewayCount: 2,
+    activeGatewayId: 'gw1',
+    activeFocus: { type: 'session', sessionId: 's-g2', gatewayId: 'gw2' },
+    doneSessionsLoaded: true,
+    sessionsPhase: 'ready',
+    profiles: [{ name: 'default', displayName: 'Default', isDefault: true, gatewayId: 'gw1', uiMeta: {}, uiMetaRevisions: {} }],
+    projects: [
+      { id: 'prj-g1', name: 'P1', path: '/shared/ws', archived: false, gatewayId: 'gw1' },
+      { id: 'prj-g2', name: 'P2', path: '/other/ws', archived: false, gatewayId: 'gw2' },
+    ],
+    groupRooms: [
+      { roomId: 'room-shared', name: 'R1', members: ['a'], gatewayId: 'gw1' },
+      { roomId: 'room-shared', name: 'R2', members: ['b'], gatewayId: 'gw2' },
+    ],
+    sessions: [
+      { id: 's-g2', title: 'S2', botName: 'default', gatewayId: 'gw2', cwd: '/shared/ws', isArchived: false, hidden: false },
+    ],
+  });
+  const mgCoord = createConversationOrgCoordinator({
+    getState: () => mgState,
+    getGatewayClient: () => gw1C,
+    getClientForGateway: (gw) => (gw === 'gw2' ? gw2C : gw1C),
+    render: () => {},
+    t: (k) => k,
+    describeRpcError: String,
+    fetchArchivedSessions: async () => {},
+    showToast: () => {},
+    setTimedDockNotice: () => {},
+    restoreComposerFocus: () => {},
+    storage: new Map(),
+    setSessionArchived: async () => true,
+    isForeverChatSession: () => false,
+  });
+
+  // cwd=/shared/ws 仅匹配 gw1 项目，gw2 下不得跨网关匹配 prj-g1
+  const g2Ctx = mgCoord.getMoveEntityContext('session', 's-g2', 'default', 'gw2');
+  assert.equal(g2Ctx.hasCwdProjectMatch, false);
+
+  await mgCoord.markDoneConfirmed('group', 'room-shared', undefined, 'gw2');
+  assert.equal(gwCalls.some((c) => c.gwTag === 'gw2' && c.method === 'profiles.configure'), true);
+  await mgCoord.restoreDone('group', 'room-shared', undefined, 'gw2');
+  await mgCoord.moveEntityToFolder('group', 'room-shared', null, 'default', 'gw2');
+  mgCoord.pruneDeletedEntity('group', 'room-shared', undefined, 'gw2');
+  await flushMicrotasks();
 });

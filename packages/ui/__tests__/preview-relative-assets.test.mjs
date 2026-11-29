@@ -1125,6 +1125,31 @@ test('Audio error i18n、MobileInspectorScreen openFiles preview/Copy、MediaLig
   assert.equal(badParentEl.classList.has('md-inline-image--error'), true);
   scopeDrv.unmount();
 
+  // 会话正文 (!documentBasePath) 下允许渲染 workspaceRoot 之外的安全交付物图片，但仍阻断敏感路径(.env)
+  const chatCalls = [];
+  const chatCacheEl = makeScopeImg('/opt/data/image_cache/chart.png');
+  const chatSecretEl = makeScopeImg('/opt/data/.env');
+  const chatHost = {
+    isConnected: true,
+    querySelectorAll: (sel) => (sel === '[data-preview-asset-path]' ? [chatCacheEl, chatSecretEl] : []),
+  };
+  const chatDrv = createLocalReactDriver(chatHost);
+  chatDrv.mount(() =>
+    React.createElement(MarkdownBlock, {
+      content: '![chart](/opt/data/image_cache/chart.png)',
+      workspaceRoot: '/opt/data/workspace/subproj',
+      resolveMediaUrl: async (p) => {
+        chatCalls.push(p);
+        return 'data:image/png;base64,Q0hBVA==';
+      },
+    }),
+  );
+  for (let i = 0; i < 15; i += 1) await Promise.resolve();
+  assert.deepEqual(chatCalls, ['/opt/data/image_cache/chart.png']);
+  assert.equal(chatCacheEl.getAttribute('src'), 'data:image/png;base64,Q0hBVA==');
+  assert.equal(chatSecretEl.classList.has('md-inline-image--error'), true);
+  chatDrv.unmount();
+
   const audioReaderHtml = renderToStaticMarkup(
     React.createElement(MobileInspectorScreen, {
       ...baseMobProps,
@@ -1169,4 +1194,21 @@ test('Audio error i18n、MobileInspectorScreen openFiles preview/Copy、MediaLig
   assert.ok(cssText.includes('.flux-doc-markdown audio') && cssText.includes('width: min(480px, 100%);'));
   const shellText = fs.readFileSync(path.join(uiPkgRoot, 'src/components-react/mobile/MobileWorkspaceShell.tsx'), 'utf8');
   assert.ok(shellText.includes('input, textarea, select, video, audio'));
+});
+
+test('renderMarkdownCore: 无 documentBasePath 时不得用 workspaceRoot/__session__.md 拼接相对图片 (TC-127)', () => {
+  const html = renderMarkdownCore('![ring](img/a.png)', {
+    workspaceRoot: '/opt/data',
+  });
+  assert.equal(
+    html.includes('/opt/data/img/a.png'),
+    false,
+    'TC-127: 缺失 documentBasePath 时不得生成 /opt/data/__session__.md 并把 img/a.png 错拼成 /opt/data/img/a.png',
+  );
+  assert.equal(html.includes('__session__.md'), false, 'TC-127: 禁止出现 __session__.md');
+  assert.ok(
+    html.includes('data-preview-asset-path="img/a.png"'),
+    'TC-127: 应保留原始相对引用交由 mediaResolver 消解',
+  );
+  assert.ok(html.includes('md-inline-image--pending'));
 });

@@ -759,3 +759,31 @@ test('extractCandidateMentionPaths: MEDIA/Markdown/URL 剥离、空格隔离、�
   ]);
 });
 
+test('extractMessageDeliverables: 透传并合并 gatewayId（含去重升级与缺失回填）', () => {
+  const withGw = extractMessageDeliverables({
+    id: 'm-gw-1',
+    gatewayId: 'gw-alpha',
+    role: 'assistant',
+    content: 'MEDIA:/out/gw.png',
+    toolCalls: [{ id: 'tc-w', name: 'write_file', args: JSON.stringify({ path: '/out/gw-doc.html' }) }],
+    attachments: [{ id: 'att-w', name: 'snap.png', path: '/out/gw-att.png' }],
+  });
+  assert.ok(withGw.every((it) => it.gatewayId === 'gw-alpha'));
+
+  const mergedSession = extractSessionDeliverables([
+    {
+      id: 'm-no-gw',
+      role: 'assistant',
+      content: 'MEDIA:/out/shared.html',
+    },
+    {
+      id: 'm-with-gw',
+      gatewayId: 'gw-beta',
+      role: 'assistant',
+      content: 'MEDIA:/out/shared.html',
+    },
+  ]);
+  const shared = mergedSession.find((d) => d.path === '/out/shared.html');
+  assert.equal(shared?.gatewayId, 'gw-beta');
+});
+

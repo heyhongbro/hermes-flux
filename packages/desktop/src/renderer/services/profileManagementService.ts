@@ -50,6 +50,7 @@ export interface ProfileManagementDeps {
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly getSessionHandleRegistryForGateway?: (gatewayId?: string) => SessionHandleRegistry;
   readonly onActiveFocusChanged?: () => void;
+  readonly onRekeyConversationScope?: (fromScopeKey: string, toScopeKey: string) => void;
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly describeRpcError: (error: unknown) => string;
@@ -336,7 +337,11 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       state.profiles.find(
         (p) => p.name === botProfile && (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId),
       ) ?? state.profiles.find((p) => p.name === botProfile);
-    const targetGw = gatewayId || matchedProfile?.gatewayId || state.activeGatewayId;
+    const targetGw =
+      gatewayId ||
+      matchedProfile?.gatewayId ||
+      state.activeGatewayId ||
+      ((state.gatewayCount ?? 1) >= 2 ? state.gatewayHealthSummary?.slots?.[0]?.gatewayId : undefined);
     const client = deps.getClientForGateway ? deps.getClientForGateway(targetGw) : deps.getGatewayClient();
     const outgoingFocus = state.activeFocus;
     const outgoingSessionId = state.activeSessionId;
@@ -350,9 +355,12 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       state.activeFocus.botName === botProfile &&
       (!targetGw || !state.activeFocus.gatewayId || state.activeFocus.gatewayId === targetGw);
 
+    const botCacheKey = resolveScopedBotRuntimeKey(botProfile, targetGw, state.gatewayCount);
+    const cachedSessionId = botForeverChatCache.get(botCacheKey);
     state.profileName = botProfile;
     state.activeGatewayId = targetGw;
     deps.disarmRollbackOnLeave();
+    state.activeSessionId = cachedSessionId || '';
     state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
     deps.onActiveFocusChanged?.();
     const generation = deps.nextLoadMessagesGeneration();
@@ -362,12 +370,10 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       localStorage.setItem('hermes_aura_profile', botProfile);
     }
 
-    const botCacheKey = resolveScopedBotRuntimeKey(botProfile, targetGw, state.gatewayCount);
     applyEnteredRead(deps.unreadBotNames, botCacheKey);
     deps.activityTransitionTracker.clear('bot', botCacheKey);
 
     // 1. 若内存缓存已持有该 Bot（按 gatewayId 隔离）的 Forever Chat ID，0ms 瞬间秒开切入！
-    const cachedSessionId = botForeverChatCache.get(botCacheKey);
     if (cachedSessionId) {
       const alreadyMounted = state.activeSessionId === cachedSessionId
         && Boolean(state.activeLiveSessionId)
@@ -434,6 +440,10 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       const foreverChat = guarded.value;
       botForeverChatCache.set(botCacheKey, foreverChat.sessionId);
 
+      deps.onRekeyConversationScope?.(
+        `${targetGw || ''}::bot:${botProfile}`,
+        `${targetGw || ''}::session:${foreverChat.sessionId}`,
+      );
       state.activeGatewayId = targetGw;
       state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
       deps.onActiveFocusChanged?.();
@@ -478,10 +488,16 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
           void deps.selectSession(outgoingForeverId, { preserveFocus: true, botName: outgoingFocus.botName, gatewayId: outgoingGw });
           deps.render();
         } else {
+          state.activeFocus = outgoingFocus;
+          state.activeSessionId = outgoingSessionId;
+          deps.onActiveFocusChanged?.();
           state.messagesPhase = 'ready';
           deps.render();
         }
       } else {
+        state.activeFocus = outgoingFocus;
+        state.activeSessionId = outgoingSessionId;
+        deps.onActiveFocusChanged?.();
         state.messagesPhase = 'ready';
         deps.render();
       }
@@ -509,7 +525,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
  * 构建按网关与 Bot 身份隔离的头像解析器（零 DOM，供渲染入口与各服务共享）。
  */
 export function createAgentAvatarResolver(deps: {
-  state: Pick<AppState, 'gatewayCount' | 'profiles'>;
+  state: Pick<AppState, 'gatewayCount' | 'profiles'> & { activeGatewayId?: string };
   avatarCache: Map<string, string>;
   persistAvatarCache: () => void;
 }): (nameOrDisplayName?: string, gatewayId?: string) => string {
@@ -517,23 +533,24 @@ export function createAgentAvatarResolver(deps: {
   return function resolveAgentAvatar(nameOrDisplayName?: string, gatewayId?: string): string {
     if (!nameOrDisplayName) return '';
     const key = nameOrDisplayName.trim().toLowerCase();
-    if (gatewayId) {
-      const scoped = avatarCache.get(`${gatewayId}:${key}`);
+    const effectiveGw = gatewayId || (state.gatewayCount >= 2 ? state.activeGatewayId : undefined);
+    if (effectiveGw) {
+      const scoped = avatarCache.get(`${effectiveGw}:${key}`);
       if (scoped) return scoped;
     }
-    const cached = !gatewayId || state.gatewayCount < 2 ? avatarCache.get(key) : undefined;
+    const cached = state.gatewayCount < 2 ? avatarCache.get(key) : undefined;
     if (cached) return cached;
     const match =
       state.profiles.find(
         (p) =>
-          (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId) &&
+          (!effectiveGw || !p.gatewayId || p.gatewayId === effectiveGw) &&
           (p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key),
       ) ||
-      (!gatewayId || state.gatewayCount < 2
+      (state.gatewayCount < 2
         ? state.profiles.find((p) => p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key)
         : undefined);
     if (match?.avatar) {
-      const prefix = gatewayId || match.gatewayId ? `${gatewayId || match.gatewayId}:` : '';
+      const prefix = effectiveGw || match.gatewayId ? `${effectiveGw || match.gatewayId}:` : '';
       avatarCache.set(`${prefix}${key}`, match.avatar);
       avatarCache.set(`${prefix}${match.name.toLowerCase()}`, match.avatar);
       if (match.displayName) {

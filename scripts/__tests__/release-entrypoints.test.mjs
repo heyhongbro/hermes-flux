@@ -65,35 +65,48 @@ function cleanSigningEnv(extra = {}) {
 test('四大打包入口脚本严格签名 fail-closed 与 dry-run 行为验证', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-entrypoints-'));
   try {
-    // 1. Android build-android.mjs: --require-signing 无凭据阻断；--dry-run 支持 debug 告警与 release 放行且零泄露
-    const androidFail = spawnSync(process.execPath, [ANDROID_SCRIPT, '--require-signing'], {
-      cwd: REPO_ROOT,
-      env: cleanSigningEnv(),
-      encoding: 'utf8',
-    });
+    // 1. Android build-android.mjs: --dry-run --require-signing 无凭据阻断；debug 告警与 release 放行且零泄露
+    const emptyAndroidDir = fs.mkdtempSync(path.join(tmpDir, 'android-empty-'));
+    const androidFail = spawnSync(
+      process.execPath,
+      [ANDROID_SCRIPT, '--dry-run', '--require-signing', `--android-dir=${emptyAndroidDir}`],
+      {
+        cwd: REPO_ROOT,
+        env: cleanSigningEnv(),
+        encoding: 'utf8',
+      },
+    );
     assert.equal(androidFail.status, 1);
     assert.ok(androidFail.stderr.includes('已启用严格正式签名门禁'));
 
-    const androidDryWarn = spawnSync(process.execPath, [ANDROID_SCRIPT, '--dry-run'], {
-      cwd: REPO_ROOT,
-      env: cleanSigningEnv(),
-      encoding: 'utf8',
-    });
+    const androidDryWarn = spawnSync(
+      process.execPath,
+      [ANDROID_SCRIPT, '--dry-run', `--android-dir=${emptyAndroidDir}`],
+      {
+        cwd: REPO_ROOT,
+        env: cleanSigningEnv(),
+        encoding: 'utf8',
+      },
+    );
     assert.equal(androidDryWarn.status, 0);
     assert.ok(androidDryWarn.stderr.includes('Android Debug'));
 
     const dummyKeystore = path.join(tmpDir, 'hermes-release.keystore');
     fs.writeFileSync(dummyKeystore, 'mock-keystore');
-    const androidDryPass = spawnSync(process.execPath, [ANDROID_SCRIPT, '--dry-run', '--require-signing'], {
-      cwd: REPO_ROOT,
-      env: cleanSigningEnv({
-        ANDROID_KEYSTORE_PATH: dummyKeystore,
-        ANDROID_KEYSTORE_PASSWORD: 'SUPER_SECRET_ANDROID_STORE_PW',
-        ANDROID_KEY_ALIAS: 'hermes-release',
-        ANDROID_KEY_PASSWORD: 'SUPER_SECRET_ANDROID_KEY_PW',
-      }),
-      encoding: 'utf8',
-    });
+    const androidDryPass = spawnSync(
+      process.execPath,
+      [ANDROID_SCRIPT, '--dry-run', '--require-signing', `--android-dir=${emptyAndroidDir}`],
+      {
+        cwd: REPO_ROOT,
+        env: cleanSigningEnv({
+          ANDROID_KEYSTORE_PATH: dummyKeystore,
+          ANDROID_KEYSTORE_PASSWORD: 'SUPER_SECRET_ANDROID_STORE_PW',
+          ANDROID_KEY_ALIAS: 'hermes-release',
+          ANDROID_KEY_PASSWORD: 'SUPER_SECRET_ANDROID_KEY_PW',
+        }),
+        encoding: 'utf8',
+      },
+    );
     assert.equal(androidDryPass.status, 0);
     assert.ok(androidDryPass.stdout.includes('Release signing: Release Keystore'));
     assert.equal(androidDryPass.stdout.includes('SUPER_SECRET_ANDROID_STORE_PW'), false);

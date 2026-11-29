@@ -99,6 +99,7 @@ export function createTokenStreamWriter(deps: TokenStreamWriterDeps): TokenStrea
           const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
           cachedTarget = {
             id: msgId,
+            ...(ownerGatewayId ? { gatewayId: ownerGatewayId } : {}),
             role: 'assistant',
             content: '',
             thought: '',

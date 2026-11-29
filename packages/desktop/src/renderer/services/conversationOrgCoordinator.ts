@@ -47,6 +47,7 @@ import type { AppState } from '../state/appState.js';
 export interface ConversationOrgCoordinatorDeps {
   readonly getState: () => AppState;
   readonly getGatewayClient: () => HermesGatewayClient | null;
+  readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly showToast: (message: string, durationMs?: number) => void;
@@ -112,6 +113,25 @@ export function createConversationOrgCoordinator(
 ): ConversationOrgCoordinator {
   const adapter = new UiMetaConversationOrgAdapter(() => deps.getGatewayClient());
   const orgService = new ConversationOrgService(adapter);
+  const orgServicesByGw = new Map<string, ConversationOrgService>();
+
+  function getOrgService(gatewayId?: string): ConversationOrgService {
+    if (!gatewayId || !deps.getClientForGateway) return orgService;
+    let svc = orgServicesByGw.get(gatewayId);
+    if (!svc) {
+      svc = new ConversationOrgService(
+        new UiMetaConversationOrgAdapter(() => deps.getClientForGateway?.(gatewayId) ?? null),
+      );
+      orgServicesByGw.set(gatewayId, svc);
+    }
+    return svc;
+  }
+
+  function scopedProjectsForGateway(state: AppState, gatewayId?: string) {
+    const gw = gatewayId || state.activeFocus?.gatewayId || state.activeGatewayId;
+    if (!gw || (state.gatewayCount ?? 1) < 2) return state.projects;
+    return state.projects.filter((p) => !p.gatewayId || p.gatewayId === gw);
+  }
 
   let lastFoldersStamp = '[]';
   let lastAssignmentsStamp = '{}';
@@ -236,7 +256,7 @@ export function createConversationOrgCoordinator(
       return deps.setSessionArchived(id, true, target.botName || profile, target.gatewayId || gatewayId);
     }
     try {
-      const snap = await orgService.setRoomDone(id, true);
+      const snap = await getOrgService(gatewayId).setRoomDone(id, true);
       applyOrgSnapshotToState(snap);
       deps.render();
       return true;
@@ -258,7 +278,7 @@ export function createConversationOrgCoordinator(
       return deps.setSessionArchived(id, false, target?.botName || profile, target?.gatewayId || gatewayId);
     }
     try {
-      const snap = await orgService.setRoomDone(id, false);
+      const snap = await getOrgService(gatewayId).setRoomDone(id, false);
       applyOrgSnapshotToState(snap);
       deps.render();
       return true;
@@ -279,7 +299,7 @@ export function createConversationOrgCoordinator(
     let resolvedGatewayId = gatewayId;
     if (kind === 'session') {
       const target = findSessionById(id, profile, gatewayId);
-      if (!target || target.hidden || deps.isForeverChatSession?.(id, profile)) return;
+      if (!target || target.hidden || deps.isForeverChatSession?.(id, profile, target.gatewayId || gatewayId)) return;
       resolvedGatewayId = resolvedGatewayId || target.gatewayId;
     }
     const label = title || id;
@@ -338,9 +358,9 @@ export function createConversationOrgCoordinator(
       const target = findSessionById(id, profile, gatewayId);
       const resolvedGw = target?.gatewayId || gatewayId;
       const entityKey = buildSessionEntityKey(resolveSessionBotName(id, profile, resolvedGw), id);
-      const hasCwdProjectMatch = Boolean(matchProjectByCwd(target?.cwd, state.projects));
+      const hasCwdProjectMatch = Boolean(matchProjectByCwd(target?.cwd, scopedProjectsForGateway(state, resolvedGw)));
       try {
-        const snap = await orgService.assignEntity({
+        const snap = await getOrgService(resolvedGw).assignEntity({
           entityKey,
           containerId,
           isForeverChat: false,
@@ -357,7 +377,7 @@ export function createConversationOrgCoordinator(
 
     const entityKey = buildRoomEntityKey(id);
     try {
-      const snap = await orgService.assignEntity({
+      const snap = await getOrgService(gatewayId).assignEntity({
         entityKey,
         containerId,
         isForeverChat: false,
@@ -464,13 +484,18 @@ export function createConversationOrgCoordinator(
 
   function pruneDeletedEntity(kind: 'session' | 'group', id: string, profile?: string, gatewayId?: string): void {
     const state = deps.getState();
-    if (!deps.getGatewayClient() || !state.gatewayConnected) return;
+    const client = (gatewayId ? deps.getClientForGateway?.(gatewayId) : null) ?? deps.getGatewayClient();
+    if (!client || !state.gatewayConnected) return;
+    const svc = getOrgService(gatewayId);
+    const allowCross = !gatewayId || (state.gatewayCount ?? 1) < 2;
 
     if (kind === 'group') {
       const validRoomIds = new Set(
-        state.groupRooms.filter((r) => r.roomId !== id).map((r) => r.roomId),
+        state.groupRooms
+          .filter((r) => (allowCross || !r.gatewayId || r.gatewayId === gatewayId) && r.roomId !== id)
+          .map((r) => r.roomId),
       );
-      void orgService
+      void svc
         .pruneStale({ validRoomIds })
         .then((snap) => {
           if (snap && applyOrgSnapshotToState(snap)) deps.render();
@@ -484,11 +509,12 @@ export function createConversationOrgCoordinator(
     if (state.sessionsPhase === 'ready' && state.doneSessionsLoaded) {
       const validSessionKeys = new Set<string>();
       for (const s of [...state.sessions, ...state.archivedSessions]) {
+        if (!allowCross && s.gatewayId && s.gatewayId !== gatewayId) continue;
         const candidateKey = buildSessionEntityKey(s.botName || 'default', s.id);
         if (candidateKey === deletedKey) continue;
         validSessionKeys.add(candidateKey);
       }
-      void orgService
+      void svc
         .pruneStale({ validSessionKeys })
         .then((snap) => {
           if (snap && applyOrgSnapshotToState(snap)) deps.render();
@@ -499,7 +525,7 @@ export function createConversationOrgCoordinator(
     }
 
     if (state.orgAssignments[deletedKey]) {
-      void orgService
+      void svc
         .assignEntity({ entityKey: deletedKey, containerId: null, isForeverChat: false, hasCwdProjectMatch: false })
         .then((snap) => {
           if (applyOrgSnapshotToState(snap)) deps.render();
@@ -606,6 +632,8 @@ export function createConversationOrgCoordinator(
   function getMoveEntityContext(kind: 'session' | 'group', id: string, profile?: string, gatewayId?: string) {
     const state = deps.getState();
     const target = kind === 'session' ? findSessionById(id, profile, gatewayId) : undefined;
+    const resolvedGw = target?.gatewayId || gatewayId;
+    const scopedProjects = scopedProjectsForGateway(state, resolvedGw);
     const key =
       kind === 'group'
         ? buildRoomEntityKey(id)
@@ -615,7 +643,7 @@ export function createConversationOrgCoordinator(
       cwd: kind === 'session' ? target?.cwd : undefined,
       folders: state.orgFolders,
       assignments: state.orgAssignments,
-      projects: state.projects,
+      projects: scopedProjects,
     });
     const currentContainerId =
       resolved?.kind === 'project'
@@ -624,7 +652,7 @@ export function createConversationOrgCoordinator(
           ? resolved.folderId
           : null;
     const hasCwdProjectMatch =
-      kind === 'session' ? Boolean(matchProjectByCwd(target?.cwd, state.projects)) : false;
+      kind === 'session' ? Boolean(matchProjectByCwd(target?.cwd, scopedProjects)) : false;
     return {
       isDone: kind === 'group' ? Boolean(state.orgDoneRooms[id]) : Boolean(target?.isArchived),
       currentContainerId,

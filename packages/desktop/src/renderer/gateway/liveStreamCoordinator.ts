@@ -329,6 +329,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
       ...current,
       {
         id: messageId,
+        ...(gatewayId ? { gatewayId } : {}),
         role: 'assistant',
         content: initialContent,
         timestamp: formatTimestamp(startedAtMs),
@@ -366,6 +367,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
       typeof userRowId === 'number' && Number.isInteger(userRowId) && userRowId > 0 ? userRowId : undefined;
     list.splice(plan.insertIndex, 0, {
       id: `msg-remote-user-${storedSessionId}-${Date.now()}-${++remoteBubbleSeq}`,
+      ...(gatewayId ? { gatewayId } : {}),
       role: 'user',
       content: userText,
       ...(validRowId !== undefined ? { rowId: validRowId } : {}),
@@ -649,6 +651,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
         }
       : {
           id: `msg-live-${input.storedSessionId}-${Date.now()}-${++remoteBubbleSeq}`,
+          ...(targetGw ? { gatewayId: targetGw } : {}),
           role: 'assistant',
           content: resumeState.inflightAssistant || '',
           timestamp: formatTimestamp(startedAtMs),
@@ -792,6 +795,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
     const list = [...readSessionMessages(storedSessionId, targetGw)];
     const assistantMsg: MessageViewModel = {
       id: `msg-live-${storedSessionId}-${nowMs}-${++remoteBubbleSeq}`,
+      ...(targetGw ? { gatewayId: targetGw } : {}),
       role: 'assistant',
       content: '',
       timestamp: formatTimestamp(nowMs),

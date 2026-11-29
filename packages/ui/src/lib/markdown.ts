@@ -15,7 +15,10 @@ import remend from 'remend';
 import DOMPurify from 'dompurify';
 import {
   classifyDeliverableKind,
+  hasPreviewEnvSecretSegment,
+  isPreviewSystemSensitivePath,
   isVideoExtension,
+  normalizeWorkspacePath,
   resolvePreviewResourceRef,
   splitSrcsetCandidates,
   stripMediaTags,
@@ -338,26 +341,54 @@ const parser = marked.use({
         )}"${titleAttr} />`;
       }
 
-      if (activeDocumentBasePath) {
-        const ref = resolvePreviewResourceRef(target, {
-          documentPath: activeDocumentBasePath,
-          workspaceRoot: activeWorkspaceRoot || undefined,
-        });
-        if (ref.blocked) {
-          return `<span class="md-asset-blocked" title="${escapeHtml(text || target)}">${escapeHtml(text || target)}</span>`;
-        }
-        if (ref.externalUrl) {
-          return `<img class="md-inline-image" src="${escapeHtml(ref.externalUrl)}" alt="${escapeHtml(
-            text || ''
-          )}" loading="lazy" data-media-src="${escapeHtml(ref.externalUrl)}" data-media-name="${escapeHtml(
-            text || ''
-          )}"${titleAttr} />`;
-        }
-        if (ref.resolvedPath) {
-          const preResolved = activeResolvedAssetUrls?.[ref.resolvedPath];
-          if (isVideoExtension(ref.resolvedPath)) {
-            return `<video class="md-inline-video" controls playsinline preload="metadata" data-preview-asset-path="${escapeHtml(
+      if (activeDocumentBasePath || activeWorkspaceRoot) {
+        if (activeDocumentBasePath) {
+          const ref = resolvePreviewResourceRef(target, {
+            documentPath: activeDocumentBasePath,
+            workspaceRoot: activeWorkspaceRoot || undefined,
+          });
+          if (ref.blocked) {
+            return `<span class="md-asset-blocked" title="${escapeHtml(text || target)}">${escapeHtml(text || target)}</span>`;
+          }
+          if (ref.externalUrl) {
+            return `<img class="md-inline-image" src="${escapeHtml(ref.externalUrl)}" alt="${escapeHtml(
+              text || ''
+            )}" loading="lazy" data-media-src="${escapeHtml(ref.externalUrl)}" data-media-name="${escapeHtml(
+              text || ''
+            )}"${titleAttr} />`;
+          }
+          if (ref.resolvedPath) {
+            const preResolved = activeResolvedAssetUrls?.[ref.resolvedPath];
+            if (isVideoExtension(ref.resolvedPath)) {
+              return `<video class="md-inline-video" controls playsinline preload="metadata" data-preview-asset-path="${escapeHtml(
+                ref.resolvedPath
+              )}" data-preview-asset-raw="${escapeHtml(target)}"${
+                preResolved ? ` src="${escapeHtml(preResolved)}"` : ''
+              }></video>`;
+            }
+            const srcAttr = preResolved
+              ? ` src="${escapeHtml(preResolved)}" data-media-src="${escapeHtml(preResolved)}"`
+              : '';
+            const pendingClass = preResolved ? '' : ' md-inline-image--pending';
+            return `<img class="md-inline-image${pendingClass}"${srcAttr} alt="${escapeHtml(
+              text || ''
+            )}" loading="lazy" data-preview-asset-path="${escapeHtml(
               ref.resolvedPath
+            )}" data-preview-asset-raw="${escapeHtml(target)}" data-media-name="${escapeHtml(
+              text || ''
+            )}"${titleAttr} />`;
+          }
+        } else {
+          // 会话正文中缺少 documentBasePath 时，禁止用 ${workspaceRoot}/__session__.md 拼接相对路径，保留原引用交由 mediaResolver 消解
+          if (hasPreviewEnvSecretSegment(target) || isPreviewSystemSensitivePath(target)) {
+            return `<span class="md-asset-blocked" title="${escapeHtml(text || target)}">${escapeHtml(text || target)}</span>`;
+          }
+          const isAbsTarget = target.startsWith('/') || /^[A-Za-z]:[\\/]/.test(target);
+          const pendingPath = isAbsTarget ? normalizeWorkspacePath(target) : target;
+          const preResolved = activeResolvedAssetUrls?.[pendingPath] ?? activeResolvedAssetUrls?.[target];
+          if (isVideoExtension(pendingPath)) {
+            return `<video class="md-inline-video" controls playsinline preload="metadata" data-preview-asset-path="${escapeHtml(
+              pendingPath
             )}" data-preview-asset-raw="${escapeHtml(target)}"${
               preResolved ? ` src="${escapeHtml(preResolved)}"` : ''
             }></video>`;
@@ -369,7 +400,7 @@ const parser = marked.use({
           return `<img class="md-inline-image${pendingClass}"${srcAttr} alt="${escapeHtml(
             text || ''
           )}" loading="lazy" data-preview-asset-path="${escapeHtml(
-            ref.resolvedPath
+            pendingPath
           )}" data-preview-asset-raw="${escapeHtml(target)}" data-media-name="${escapeHtml(
             text || ''
           )}"${titleAttr} />`;

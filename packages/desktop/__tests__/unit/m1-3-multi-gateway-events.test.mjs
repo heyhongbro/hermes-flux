@@ -103,7 +103,10 @@ test('M1.3 AppState resolveActiveWorkspaceCwd scopes sessionCwds and sessions by
   assert.equal(resolveActiveWorkspaceCwd(state), '/work/gw-b');
 
   state.sessionCwds = { 'shared-s': '/legacy/raw' };
+  assert.equal(resolveActiveWorkspaceCwd(state), '');
+  state.gatewayCount = 1;
   assert.equal(resolveActiveWorkspaceCwd(state), '/legacy/raw');
+  state.gatewayCount = 2;
 
   state.sessionCwds = {};
   state.sessions = [
@@ -117,9 +120,11 @@ test('M1.3 AppState resolveActiveWorkspaceCwd scopes sessionCwds and sessions by
   state.projects = [{ id: 'p-b', name: 'PB', path: '/proj/b' }];
   assert.equal(resolveActiveWorkspaceCwd(state), '/proj/b');
 
-  // fallback to unscoped match when gateway has no matching tagged session
+  // strict multi-gateway isolation blocks cross-gateway archived lookup; single-gateway allows fallback
   state.activeFocus = { type: 'session', sessionId: 'shared-s', gatewayId: 'gw-c' };
   state.activeGatewayId = 'gw-c';
+  assert.equal(resolveActiveWorkspaceCwd(state), '');
+  state.gatewayCount = 1;
   assert.equal(resolveActiveWorkspaceCwd(state), '/proj/b');
 });
 

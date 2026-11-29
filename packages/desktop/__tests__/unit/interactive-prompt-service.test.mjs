@@ -602,3 +602,113 @@ test('InteractivePromptService: handleServerRequest 安全退场、gateway-ready
   });
   assert.equal(service.getWaitingEntityMaps().sessionWaitingReasons.has('stored-early-conn'), false);
 });
+
+test('InteractivePromptService: 多网关 groupGatewayIds/sessionGatewayIds 路由、resolveGatewayForSummary 与 hasPendingPromptForSession 隔离', () => {
+  const state = makeBaseState({
+    gatewayCount: 2,
+    activeGatewayId: 'gw2',
+    activeFocus: { type: 'session', sessionId: 'sess-other', gatewayId: 'gw2' },
+    activeSessionId: 'sess-other',
+    groupRooms: [
+      { roomId: 'room-shared', name: 'Room GW1', members: ['bot1'], gatewayId: 'gw1' },
+      { roomId: 'room-unmapped', name: 'Room GW2', members: ['bot2'], gatewayId: 'gw2' },
+    ],
+    sessions: [
+      { id: 'sess-gw1', title: 'S1', botName: 'bot1', gatewayId: 'gw1' },
+    ],
+  });
+  const gw1Client = {
+    gatewayId: 'gw1',
+    getNegotiatedCapabilities: () => ({}),
+    getSocketGeneration: () => 1,
+    call: async () => ({}),
+  };
+  const service = createInteractivePromptService({
+    getState: () => state,
+    getGatewayClient: () => gw1Client,
+    getClientForGateway: (gwId) => (gwId === 'gw1' ? gw1Client : null),
+    getSessionHandleRegistry: () => createFakeRegistry(),
+    toStoredSessionId: (id) => id ?? null,
+    resolveBotForeverSessionMap: () => new Map(),
+    resolveBotNameForSession: () => null,
+    describeRpcError: String,
+    onPromptsChanged: () => {},
+  });
+
+  // 1. reconcileGroupState 记录 groupGatewayIds 并路由 resolveGatewayForSummary
+  service.reconcileGroupState(
+    'room-shared',
+    [
+      {
+        kind: 'approval',
+        requestId: 'gr-1',
+        memberId: 'bot1',
+        taskId: 't-1',
+        executionGeneration: 1,
+        command: 'ls',
+        choices: ['once', 'deny'],
+      },
+    ],
+    undefined,
+    undefined,
+    'gw1',
+  );
+  // 2. session serverRequest 通过 client 绑定 promptClients，触发 resolveGatewayForSummary 的 promptClients 回退路径
+  service.handleServerRequest(
+    {
+      kind: 'server-request',
+      id: 'srv-gw1',
+      method: 'clarify',
+      params: { session_id: 'sess-gw1', questions: [{ qid: 'q1', question: 'Q?' }] },
+      socketGeneration: 1,
+    },
+    gw1Client,
+    'gw1',
+  );
+
+  const summaries = service.getBackgroundWaitingSummaries();
+  const groupSummary = summaries.find((s) => s.entityType === 'group' && s.entityId === 'room-shared');
+  const sessSummary = summaries.find((s) => s.entityType === 'session' && s.entityId === 'sess-gw1');
+  assert.equal(service.resolveGatewayForSummary(groupSummary), 'gw1');
+  assert.equal(service.resolveGatewayForSummary(sessSummary), 'gw1');
+
+  // 无 groupGatewayIds 直接命中的 fallback 群聊 prompt
+  assert.equal(
+    service.resolveGatewayForSummary({
+      entityType: 'group',
+      entityId: 'room-unmapped',
+      scopeKey: 'group:room-unmapped',
+      scope: { kind: 'group', roomId: 'room-unmapped' },
+      reason: 'approval',
+      count: 1,
+    }),
+    undefined,
+  );
+
+  // hasPendingPromptForSession 严格按 gatewayId 过滤
+  assert.equal(service.hasPendingPromptForSession('sess-gw1', undefined, 'gw1'), true);
+  assert.equal(service.hasPendingPromptForSession('sess-gw1', undefined, 'gw2'), false);
+  assert.equal(service.hasPendingPromptForSession('other', 'sess-gw1', 'gw1'), true);
+
+  // connection-request 携带 gatewayId 绑定 promptClients，resolveGatewayForSummary 命中 prompt.scope.profile（bot 焦点）
+  state.sessions.push({ id: 'sess-bot-gw1', botName: 'bot-helper', gatewayId: 'gw1', title: 'Bot' });
+  service.handleTurnAction(
+    {
+      type: 'connection-request',
+      sessionId: 'sess-bot-gw1',
+      payload: {
+        op_id: 'op-gw1',
+        seq: 1,
+        deadline_at: 999999,
+        timeout_seconds: 60,
+        owner: { type: 'session', session_id: 'sess-bot-gw1' },
+        targets: [{ name: 'gh', kind: 'connector', action: 'authorize', state: 'pending' }],
+      },
+    },
+    'gw1',
+  );
+  const botConnSummary = service.getBackgroundWaitingSummaries().find((s) => s.entityId === 'sess-bot-gw1');
+  if (botConnSummary) {
+    assert.equal(service.resolveGatewayForSummary({ ...botConnSummary, entityType: 'bot', entityId: 'default' }), 'gw1');
+  }
+});

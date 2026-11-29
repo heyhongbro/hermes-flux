@@ -154,16 +154,24 @@ export function syncInteractiveTopPillOffset(): void {
 export function resolveWaitingSummaryEntityLabel(
   state: AppState,
   summary: BackgroundWaitingSummary,
+  gatewayId?: string,
 ): string {
+  const allowCross = !gatewayId || (state.gatewayCount ?? 1) < 2;
   if (summary.entityType === 'group') {
-    return state.groupRooms.find((r) => r.roomId === summary.entityId)?.name || summary.entityId;
+    const room =
+      (gatewayId ? state.groupRooms.find((r) => r.roomId === summary.entityId && (!r.gatewayId || r.gatewayId === gatewayId)) : undefined) ??
+      (allowCross ? state.groupRooms.find((r) => r.roomId === summary.entityId) : undefined);
+    return room?.name || summary.entityId;
   }
   if (summary.entityType === 'bot') {
-    return (
-      state.profiles.find((p) => p.name === summary.entityId)?.displayName || summary.entityId
-    );
+    const profile =
+      (gatewayId ? state.profiles.find((p) => p.name === summary.entityId && (!p.gatewayId || p.gatewayId === gatewayId)) : undefined) ??
+      (allowCross ? state.profiles.find((p) => p.name === summary.entityId) : undefined);
+    return profile?.displayName || summary.entityId;
   }
-  const sess = state.sessions.find((s) => s.id === summary.entityId);
+  const sess =
+    (gatewayId ? state.sessions.find((s) => s.id === summary.entityId && (!s.gatewayId || s.gatewayId === gatewayId)) : undefined) ??
+    (allowCross ? state.sessions.find((s) => s.id === summary.entityId) : undefined);
   return sess?.title || sess?.botDisplayName || sess?.botName || summary.entityId;
 }
 
@@ -266,7 +274,7 @@ export function createInteractiveWiring(
   };
 
   const resolveEntityLabel = (summary: BackgroundWaitingSummary): string =>
-    resolveWaitingSummaryEntityLabel(deps.getState(), summary);
+    resolveWaitingSummaryEntityLabel(deps.getState(), summary, deps.service.resolveGatewayForSummary?.(summary));
 
   const selectBackgroundSummary = (summary: BackgroundWaitingSummary): void => {
     deps.service.expandScope(summary.scopeKey);
@@ -274,23 +282,32 @@ export function createInteractiveWiring(
       deps.service.expandScope(`session:${summary.scope.storedSessionId || summary.entityId}`);
     }
     const state = deps.getState();
+    const summaryGw = deps.service.resolveGatewayForSummary?.(summary);
+    const allowCross = !summaryGw || (state.gatewayCount ?? 1) < 2;
     if (summary.entityType === 'group') {
-      const room = state.groupRooms.find((r) => r.roomId === summary.entityId);
-      void deps.openGroupRoom(summary.entityId, room?.gatewayId);
+      const room =
+        (summaryGw ? state.groupRooms.find((r) => r.roomId === summary.entityId && (!r.gatewayId || r.gatewayId === summaryGw)) : undefined) ??
+        (allowCross ? state.groupRooms.find((r) => r.roomId === summary.entityId) : undefined);
+      void deps.openGroupRoom(summary.entityId, summaryGw || room?.gatewayId);
       return;
     }
     if (summary.entityType === 'bot') {
-      const profile = state.profiles.find((p) => p.name === summary.entityId);
-      void deps.openBotChat(summary.entityId, profile?.gatewayId);
+      const profile =
+        (summaryGw ? state.profiles.find((p) => p.name === summary.entityId && (!p.gatewayId || p.gatewayId === summaryGw)) : undefined) ??
+        (allowCross ? state.profiles.find((p) => p.name === summary.entityId) : undefined);
+      void deps.openBotChat(summary.entityId, summaryGw || profile?.gatewayId);
       return;
     }
     const storedId = summary.scope.kind === 'session'
       ? (summary.scope.storedSessionId || summary.entityId)
       : summary.entityId;
-    const sess = state.sessions.find((s) => s.id === storedId);
+    const sess =
+      (summaryGw ? state.sessions.find((s) => s.id === storedId && (!s.gatewayId || s.gatewayId === summaryGw)) : undefined) ??
+      (allowCross ? state.sessions.find((s) => s.id === storedId) : undefined);
+    const resolvedGw = summaryGw || sess?.gatewayId;
     void deps.selectSession(storedId, {
       ...(sess?.botName ? { botName: sess.botName } : {}),
-      ...(sess?.gatewayId ? { gatewayId: sess.gatewayId } : {}),
+      ...(resolvedGw ? { gatewayId: resolvedGw } : {}),
     });
   };
 

@@ -31,9 +31,9 @@ const rendererSource = [
 test('display_kind 宿主编排接线（精确字符串契约）', async (t) => {
   await t.test('1. 快照缓存键必须同时比对 displayKind 与 displayMetadata', () => {
     const start = rendererSource.indexOf('const cached = conversationVmCache.get(m);');
-    const block = rendererSource.slice(start, start + 420);
+    const block = rendererSource.slice(start, start + 480);
     assert.ok(
-      block.includes('&& cached.displayKind === displayKind') && block.includes('&& cached.displayMetadata === m.displayMetadata)'),
+      block.includes('&& cached.displayKind === displayKind') && block.includes('&& cached.displayMetadata === m.displayMetadata && cached.gatewayId === m.gatewayId)'),
       '缓存命中条件必须同时比对 kind 与 metadata，否则同文本不同元数据会命中旧对象'
     );
     const writeStart = rendererSource.indexOf('conversationVmCache.set(m, {');
@@ -91,7 +91,7 @@ test('display_kind 宿主编排接线（精确字符串契约）', async (t) => 
     const msgLoadPath = path.resolve(__dirname, '../../src/renderer/services/messageLoadingService.ts');
     const targetSrc = existsSync(msgLoadPath) ? readFileSync(msgLoadPath, 'utf8') : rendererSource;
     const start = targetSrc.indexOf('syncActiveSessionPreviewToRail(sessionId: string');
-    const block = targetSrc.slice(start, start + 1600);
+    const block = targetSrc.slice(start, start + 2400);
     assert.ok(
       block.includes("const visibleMessages = messages.filter((m) => (m.displayKind ?? 'user') === 'user');"),
       '预览必须只用可上屏的人类行，否则副标题会显示 [System:] 或后台回执'

@@ -1088,4 +1088,23 @@ test('MessageLoadingService 变异边界强化：null checkRes / onInteractiveRe
   assert.equal(reconnectFinished.at(-1)?.sid, 'sess-a');
   assert.equal(reconnectFinished.at(-1)?.gw, 'gw-a');
   assert.ok(forceSyncCalls >= 1);
+
+  // 4. 多网关并发切换守卫：在 openChannel / fetchSessionMessages 期间切走网关时丢弃旧网关加载结果
+  state.gatewayCount = 2;
+  state.activeGatewayId = 'gw-a';
+  state.activeFocus = { type: 'session', sessionId: 'sess-a', gatewayId: 'gw-a' };
+  state.activeSessionId = 'sess-a';
+  let releaseFetch;
+  const fetchGate = new Promise((r) => { releaseFetch = r; });
+  clientA.fetchSessionMessages = async () => {
+    await fetchGate;
+    return { status: 'success', messages: [{ id: 'stale-m', row_id: 10, role: 'assistant', content: 'from gw-a' }] };
+  };
+  const pendingLoad = svc.loadMessages('sess-a', undefined, 'gw-a');
+  state.activeGatewayId = 'gw-b';
+  state.activeFocus = { type: 'session', sessionId: 'sess-a', gatewayId: 'gw-b' };
+  state.messages = [];
+  releaseFetch();
+  await pendingLoad;
+  assert.equal(state.messages.length, 0, '同名 sessionId 跨网关切换后迟到的 gw-a 消息绝不可写入 gw-b 视图');
 });

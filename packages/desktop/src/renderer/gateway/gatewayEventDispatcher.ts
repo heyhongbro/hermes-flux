@@ -158,15 +158,17 @@ export interface GatewayEventDispatcherDeps {
   readonly onConnectedSync?: (trigger: 'connected' | 'reconnected') => Promise<void> | void;
   readonly onResumeAliveSync?: () => Promise<void> | void;
   readonly onStatusConnected?: () => void;
-  readonly onStatusDisconnected?: () => void;
+  readonly onStatusDisconnected?: (gatewayId?: string) => void;
+  readonly onActiveFocusChanged?: () => void;
   readonly onReadyEnsureDoneSessions?: () => void;
   readonly onStatusTurnAction?: (
     action: TurnAction,
     toStoredSessionId: (id?: string | null) => string | null,
+    gatewayId?: string,
   ) => void;
   readonly onGatewayClientCreated?: (client: HermesGatewayClient) => void;
   readonly onGatewayDisconnect?: () => void;
-  readonly onInteractiveTurnAction?: (action: TurnAction) => void;
+  readonly onInteractiveTurnAction?: (action: TurnAction, gatewayId?: string) => void;
   readonly onToolOutputRisk?: (action: Extract<TurnAction, { type: 'tool-output-risk' }>) => boolean;
   readonly onGatewayNotification?: (action: TurnAction) => void;
   readonly onCaptureInteractiveFence?: () => number;
@@ -291,9 +293,9 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
       const id = typeof payload.id === 'string' ? payload.id : '';
       const name = typeof payload.name === 'string' ? payload.name : '';
       if (!id || !name) return;
-      const existing = state.artifacts.find((a) => a.id === id);
+      const existing = state.artifacts.find((a) => a.id === id && (!sourceGatewayId || !a.gatewayId || a.gatewayId === sourceGatewayId));
       if (existing) {
-        Object.assign(existing, payload);
+        Object.assign(existing, payload, sourceGatewayId ? { gatewayId: sourceGatewayId } : {});
       } else {
         state.artifacts.unshift({
           id,
@@ -301,6 +303,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
           type: typeof payload.type === 'string' ? payload.type : 'FILE',
           size: typeof payload.size === 'string' ? payload.size : '1KB',
           preview: typeof payload.preview === 'string' ? payload.preview : '',
+          ...(sourceGatewayId ? { gatewayId: sourceGatewayId } : {}),
         });
       }
       deps.render();
@@ -495,7 +498,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
             appendStartedTool(cached?.find((m) => m.id === action.messageId));
           }
           if (action.toolCall.name === 'delegate_task') {
-            deps.onStatusTurnAction?.(action, (id) => liveCoord.resolveStoredSessionId(id, sourceGatewayId));
+            deps.onStatusTurnAction?.(action, (id) => liveCoord.resolveStoredSessionId(id, sourceGatewayId), sourceGatewayId);
           }
           break;
         }
@@ -598,7 +601,9 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
           deps.stopRunningToolTimers();
           const rawTargetId =
             sourceStoredSessionId || action.sessionId || (matchesActiveGw ? ctx.activeStreamingStoredSessionId : null);
-          const completedTargetId = liveCoord.resolveStoredSessionId(rawTargetId, sourceGatewayId) ?? deps.toStoredSessionId(rawTargetId);
+          const completedTargetId =
+            liveCoord.resolveStoredSessionId(rawTargetId, sourceGatewayId) ??
+            (matchesActiveGw ? deps.toStoredSessionId(rawTargetId) : rawTargetId ?? null);
           const completedStream = completedTargetId ? streamRegistry?.removeSession(completedTargetId) : undefined;
           const completedBotName =
             completedStream?.botName ??
@@ -692,7 +697,9 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
           deps.stopRunningToolTimers();
           const rawFailedId =
             sourceStoredSessionId || action.sessionId || (matchesActiveGw ? ctx.activeStreamingStoredSessionId : null);
-          const failedTargetId = liveCoord.resolveStoredSessionId(rawFailedId, sourceGatewayId) ?? deps.toStoredSessionId(rawFailedId);
+          const failedTargetId =
+            liveCoord.resolveStoredSessionId(rawFailedId, sourceGatewayId) ??
+            (matchesActiveGw ? deps.toStoredSessionId(rawFailedId) : rawFailedId ?? null);
           const failedStream = failedTargetId ? streamRegistry?.removeSession(failedTargetId) : undefined;
           const failedBotName =
             failedStream?.botName ??
@@ -799,9 +806,9 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
         case 'subagent-log':
         case 'subagent-complete':
         case 'subagent-failed': {
-          deps.onStatusTurnAction?.(action, (id) => liveCoord.resolveStoredSessionId(id, sourceGatewayId));
+          deps.onStatusTurnAction?.(action, (id) => liveCoord.resolveStoredSessionId(id, sourceGatewayId), sourceGatewayId);
           if (action.type === 'session-info') {
-            deps.onInteractiveTurnAction?.(action);
+            deps.onInteractiveTurnAction?.(action, sourceGatewayId);
           }
           const rawSid = action.type === 'subagent-spawn' ? action.parentSessionId : action.sessionId;
           const storedSid = liveCoord.resolveStoredSessionId(rawSid, sourceGatewayId);
@@ -810,7 +817,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
             if (action.type === 'session-info') {
               const infoRec = action.info as Record<string, unknown>;
               if (
-                storedSid === state.activeSessionId &&
+                isFocusedOnEntity(state, storedSid, sourceGatewayId) &&
                 (infoRec?.approval_mode === 'manual' ||
                   infoRec?.approval_mode === 'smart' ||
                   infoRec?.approval_mode === 'off')
@@ -846,7 +853,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
         case 'connection-request':
         case 'connection-update':
         case 'gateway-ready': {
-          deps.onInteractiveTurnAction?.(action);
+          deps.onInteractiveTurnAction?.(action, sourceGatewayId);
           needsRender = true;
           break;
         }
@@ -1024,7 +1031,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     const state = deps.getState();
     state.activeLiveSessionId = '';
     deps.getSessionHandleRegistry().clear?.();
-    deps.onStatusDisconnected?.();
+    deps.onStatusDisconnected?.(state.activeFocus?.gatewayId || state.activeGatewayId);
     if (targetUrl) {
       state.gatewayUrl = targetUrl;
     }
@@ -1269,7 +1276,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
           // 断连瞬间必须同步清零 live 句柄，绝不能被 settings 编辑早退分支跳过
           state.activeLiveSessionId = '';
           deps.getSessionHandleRegistry().clear?.();
-          deps.onStatusDisconnected?.();
+          deps.onStatusDisconnected?.(state.activeFocus?.gatewayId || state.activeGatewayId);
         }
 
         const phaseOrAttemptChanged = prevPhase !== state.connectionPhase || prevAttempt !== nextAttempt;
@@ -1378,7 +1385,8 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     state.dockNotice = '';
     state.learningState = { status: 'idle' };
     state.learningDetail = { status: 'idle' };
-    deps.onStatusDisconnected?.();
+    deps.onActiveFocusChanged?.();
+    deps.onStatusDisconnected?.(state.activeFocus?.gatewayId || state.activeGatewayId);
     deps.render();
   }
 

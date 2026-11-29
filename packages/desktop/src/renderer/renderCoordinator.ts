@@ -68,12 +68,15 @@ import {
   chooseViewportAnchor,
   type DeliverableItem,
 } from '@hermes-flux/core';
-import { type AppState, resolveActiveViewportKey } from './state/appState.js';
+import { type AppState, resolveActiveViewportKey, resolveActiveWorkspaceCwd } from './state/appState.js';
+import { resolveFocusedGatewayId } from './gateway/multiGatewayCoordinator.js';
+import { resolveConversationScopeKey } from './services/fileViewerScope.js';
 import { createDesktopMediaLightboxController } from './services/desktopMediaLightboxController.js';
 import {
   buildInspectorProps,
   setInspectorClassFlag,
   setInspectorPodModeAttr,
+  syncInspectorFilesHost,
   syncInspectorRailChrome,
 } from './inspectorDomHelper.js';
 import { decideConversationPush } from './conversationPush.js';
@@ -97,6 +100,7 @@ export function shouldPreserveConversationShell(state: AppState): boolean {
 
 export interface RenderMessagesSnapshot {
   sessionId: string;
+  gatewayId?: string;
   count: number;
   lastMsgId: string;
   lastContentLen: number;
@@ -275,6 +279,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       toolsSignature?: string;
       displayKind?: string;
       displayMetadata?: unknown;
+      gatewayId?: string;
     }
   >();
 
@@ -312,7 +317,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let lastInspectorCollapsed = true;
   let lastInspectorFilesHtml: string | null = null;
   let inspectorMotionController: ReturnType<typeof attachMotionController> | null = null;
-  let lastRenderedSessionId: string | null = null;
+  let lastRenderedScopeKey: string | null = null;
   let mobileShellCoordinator: MobileShellCoordinator | undefined = deps.mobileShellCoordinator;
   let mountedMobileCoordinator: MobileShellCoordinator | undefined;
   let connectionPillHandle: ConnectionStatusPillHandle | null = null;
@@ -563,12 +568,13 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
             .join('|') ?? '';
         if (!isLast) {
           const cached = conversationVmCache.get(m);
-          if (cached && cached.content === m.content && cached.thought === m.thought && cached.attachmentsRef === m.attachments && cached.toolsRef === m.toolCalls && cached.toolsSignature === toolsSignature && cached.displayKind === displayKind && cached.displayMetadata === m.displayMetadata) {
+          if (cached && cached.content === m.content && cached.thought === m.thought && cached.attachmentsRef === m.attachments && cached.toolsRef === m.toolCalls && cached.toolsSignature === toolsSignature && cached.displayKind === displayKind && cached.displayMetadata === m.displayMetadata && cached.gatewayId === m.gatewayId) {
             return cached.vm;
           }
         }
         const vm: ConversationMessageVM = {
           id: m.id,
+          ...(m.gatewayId ? { gatewayId: m.gatewayId } : {}),
           rowId: m.rowId,
           role: m.role,
           content: m.content,
@@ -610,6 +616,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
             toolsSignature,
             displayKind,
             displayMetadata: m.displayMetadata,
+            gatewayId: m.gatewayId,
           });
         }
         return vm;
@@ -900,7 +907,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     ensurePostCommitPinObservers();
 
     const existingInput = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
-    const isSessionTransition = deps.isSessionEnterPending() || (lastRenderedSessionId !== null && lastRenderedSessionId !== state.activeSessionId);
+    const currentScopeKey = resolveConversationScopeKey(state);
+    const isSessionTransition = deps.isSessionEnterPending() || (lastRenderedScopeKey !== null && lastRenderedScopeKey !== currentScopeKey);
     const rawDraftText = existingInput ? existingInput.value : '';
     // 【会话隔离守卫 (Why)】跨会话过渡期或输入框残留系统报错时，绝不作为合法草稿记忆，杜绝幽灵报错跨会话复活
     const draftText = isSessionTransition || isCorruptedSystemErrorDraft(rawDraftText) ? '' : rawDraftText;
@@ -962,6 +970,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const currentLastMsg = state.messages.length > 0 ? state.messages[state.messages.length - 1] : null;
     const currentMessagesSnapshot: RenderMessagesSnapshot = {
       sessionId: resolveActiveViewportKey(state),
+      gatewayId: resolveFocusedGatewayId(state) || '',
       count: state.messages.length,
       lastMsgId: currentLastMsg ? currentLastMsg.id : '',
       lastContentLen: currentLastMsg ? currentLastMsg.content?.length || 0 : 0,
@@ -1007,6 +1016,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       state.isStreaming &&
       lastMessagesSnapshot?.isStreaming &&
       lastMessagesSnapshot.sessionId === currentMessagesSnapshot.sessionId &&
+      (lastMessagesSnapshot.gatewayId ?? '') === (currentMessagesSnapshot.gatewayId ?? '') &&
       lastMessagesSnapshot.count === currentMessagesSnapshot.count;
 
     const structureDirty = canvasStructureDirty;
@@ -1015,6 +1025,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       (structureDirty ||
         !lastMessagesSnapshot ||
         lastMessagesSnapshot.sessionId !== currentMessagesSnapshot.sessionId ||
+        (lastMessagesSnapshot.gatewayId ?? '') !== (currentMessagesSnapshot.gatewayId ?? '') ||
         lastMessagesSnapshot.count !== currentMessagesSnapshot.count ||
         lastMessagesSnapshot.lastMsgId !== currentMessagesSnapshot.lastMsgId ||
         lastMessagesSnapshot.isStreaming !== currentMessagesSnapshot.isStreaming ||
@@ -1180,19 +1191,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         setInspectorClassFlag(shellEl, 'inspector-shell-fullscreen', isFs);
         setInspectorClassFlag(inspectEl, 'inspector-fullscreen', isFs);
 
-        if (!state.inspectorCollapsed && targetMode === 'files') {
-          const filesHost = root.querySelector('#flux-inspector-files-host') as HTMLElement | null;
-          if (filesHost) {
-            const nextFilesHtml = renderInspectionPod({
-              ...buildInspectorProps(state, false, deps.getSessionDeliverables),
-              innerOnly: true,
-            });
-            if (lastInspectorFilesHtml !== nextFilesHtml || filesHost.childElementCount === 0) {
-              lastInspectorFilesHtml = nextFilesHtml;
-              filesHost.innerHTML = nextFilesHtml;
-            }
-          }
-        }
+        lastInspectorFilesHtml = syncInspectorFilesHost(root, state, targetMode, lastInspectorFilesHtml, deps.getSessionDeliverables);
 
         if (lastInspectorCollapsed !== state.inspectorCollapsed) {
           if (!state.inspectorCollapsed) {
@@ -1422,11 +1421,11 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       pinBottom,
       anchor: streamAnchor.id,
     });
-    lastRenderedSessionId = state.activeSessionId;
+    lastRenderedScopeKey = currentScopeKey;
   }
 
   function dispose(): void {
-    lastRenderedSessionId = null;
+    lastRenderedScopeKey = null;
     lastInspectorFilesHtml = null;
     cancelActivePostRenderPin();
     postCommitPinObservers?.dispose();

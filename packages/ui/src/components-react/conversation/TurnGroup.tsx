@@ -41,6 +41,8 @@ export interface TurnGroupProps {
   mode: ConversationMode;
   /** 语言标识：memo 后也必须让已挂载消息随语言切换重新渲染。 */
   locale?: string;
+  /** 网关链路状态：断线重连恢复时自动驱动交付物缩略图重试 */
+  connection?: 'connected' | 'connecting' | 'disconnected';
   isLastTurn: boolean;
   isStreaming: boolean;
   /** 会话内 Agent 真实读写过的文件（决定正文里的文件引用是否可点击） */
@@ -56,6 +58,7 @@ export interface TurnGroupProps {
   onOpenSubagentDetail?: (payload: { messageId: string; tools: ConversationToolVM[] }) => void;
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
   onOpenFile?: (filePath: string, previewUrl?: string) => void;
+  workspaceRoot?: string;
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
 }
 
@@ -71,11 +74,12 @@ const areEqual = (prev: TurnGroupProps, next: TurnGroupProps): boolean => {
     prev.onOpenSubagentDetail !== next.onOpenSubagentDetail ||
     prev.resolveMediaUrl !== next.resolveMediaUrl ||
     prev.onOpenFile !== next.onOpenFile ||
+    prev.workspaceRoot !== next.workspaceRoot ||
     prev.onOpenMediaLightbox !== next.onOpenMediaLightbox
   ) {
     return false;
   }
-  if (prev.locale !== next.locale) return false;
+  if (prev.locale !== next.locale || prev.connection !== next.connection) return false;
   // knownFiles / verifiedDeliverablePaths / subagentWrittenPaths 在列表层按引用缓存
   if (
     prev.knownFiles !== next.knownFiles ||
@@ -179,6 +183,7 @@ export const TurnGroup = React.memo(function TurnGroup({
   messages,
   mode,
   locale,
+  connection,
   isLastTurn,
   isStreaming,
   knownFiles,
@@ -191,6 +196,7 @@ export const TurnGroup = React.memo(function TurnGroup({
   onOpenSubagentDetail,
   resolveMediaUrl,
   onOpenFile,
+  workspaceRoot,
   onOpenMediaLightbox,
 }: TurnGroupProps): React.ReactElement {
   const renderedRows = React.useMemo<ConsolidatedMobileTurnRow[]>(() => {
@@ -271,6 +277,7 @@ export const TurnGroup = React.memo(function TurnGroup({
         deliverables={unmentionedDeliverables}
         allTurnImages={turnImages}
         isStreaming={isStreaming}
+        connection={connection}
         resolveMediaUrl={resolveMediaUrl}
         onOpenFile={onOpenFile}
         onOpenMediaLightbox={onOpenMediaLightbox}
@@ -305,6 +312,7 @@ export const TurnGroup = React.memo(function TurnGroup({
           onOpenSubagentDetail={onOpenSubagentDetail}
           resolveMediaUrl={resolveMediaUrl}
           onOpenFile={onOpenFile}
+          workspaceRoot={workspaceRoot}
           onOpenMediaLightbox={onOpenMediaLightbox}
         />
       ))}

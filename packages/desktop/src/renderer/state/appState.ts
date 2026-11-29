@@ -189,7 +189,15 @@ export interface AppState {
   recentModels: string[];
   modelSearchQuery: string;
   testStatus?: { ok?: boolean; message?: string; latency?: number };
-  artifacts: Array<{ id: string; name: string; type: string; size: string; preview?: string }>;
+  artifacts: Array<{
+    id: string;
+    name: string;
+    type: string;
+    size: string;
+    preview?: string;
+    gatewayId?: string;
+    sessionId?: string;
+  }>;
   browserFrame?: { url: string; title: string; screenshotUrl?: string };
   gitDiffs: Array<{ file: string; additions: number; deletions: number; patch?: string }>;
   memories: Array<{ category: string; content: string; updated?: string }>;
@@ -203,6 +211,13 @@ export interface AppState {
   openFiles: Array<{
     id?: string;
     path: string;
+    tabKey?: string;
+    origin?: {
+      gatewayId: string;
+      gatewayUrl: string;
+      profile: string;
+      sessionId?: string;
+    };
     content: string;
     language?: string;
     isDiff?: boolean;
@@ -215,6 +230,7 @@ export interface AppState {
     preview?: OpenFilePreviewProjection;
   }>;
   activeFilePath: string;
+  activeFileTabKey?: string;
   fileViewMode: 'rendered' | 'raw';
   fileShowLineNumbers: boolean;
   fileWordWrap: boolean;
@@ -499,8 +515,11 @@ export function resolveActiveWorkspaceCwd(
     return '';
   }
   const activeGw = state?.activeFocus?.gatewayId || state?.activeGatewayId;
+  const allowCrossGw = !activeGw || (state?.gatewayCount ?? 1) < 2;
   const scopedSessionId = resolveScopedEntityRuntimeKey(activeSessionId, activeGw, state?.gatewayCount ?? 1);
-  const recordedCwd = state?.sessionCwds?.[scopedSessionId] ?? state?.sessionCwds?.[activeSessionId];
+  const recordedCwd = allowCrossGw
+    ? (state?.sessionCwds?.[scopedSessionId] ?? state?.sessionCwds?.[activeSessionId])
+    : state?.sessionCwds?.[scopedSessionId];
   if (recordedCwd) {
     return normalizeWorkspacePath(recordedCwd);
   }
@@ -510,7 +529,7 @@ export function resolveActiveWorkspaceCwd(
   const matchSession = (list: typeof sessions) =>
     (activeGw
       ? list.find((s) => s.id === activeSessionId && (!s.gatewayId || s.gatewayId === activeGw))
-      : undefined) ?? list.find((s) => s.id === activeSessionId);
+      : undefined) ?? (allowCrossGw ? list.find((s) => s.id === activeSessionId) : undefined);
   const activeSession = matchSession(sessions) ?? matchSession(archivedSessions);
   if (activeSession?.cwd) {
     return normalizeWorkspacePath(activeSession.cwd);
@@ -518,8 +537,9 @@ export function resolveActiveWorkspaceCwd(
   const matchedProject = activeSession
     ? projects.find(
         (p) =>
-          p.id === activeSession.projectId ||
-          (Boolean(activeSession.projectName) && p.name === activeSession.projectName),
+          (allowCrossGw || !p.gatewayId || p.gatewayId === activeGw) &&
+          (p.id === activeSession.projectId ||
+            (Boolean(activeSession.projectName) && p.name === activeSession.projectName)),
       )
     : undefined;
   if (matchedProject?.path) {

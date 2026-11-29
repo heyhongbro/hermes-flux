@@ -371,7 +371,8 @@ test('previewProtocol: Windows 路径 Mode A/B、编码异常、符号链接报�
   const eqRoot = loopController.registerSession({ entryPath: 'E:/repo', entryContent: '<html>root</html>', workspaceRoot: 'E:/repo' });
   assert.ok(eqRoot.entryUrl.includes('/__doc__/E:/repo'));
 
-  const rootDoc = loopController.registerSession({ entryPath: '/rootpage.html', entryContent: '<html>rootpage</html>' });
+  const rootDoc = loopController.registerSession({ entryPath: '/ext/rootpage.html', entryContent: '<html>rootpage</html>' });
+  assert.ok(rootDoc, 'TC-121: 非根作用域 /ext/rootpage.html 应允许注册');
   assert.equal((await loopController.handleProtocolRequest(new Request(`${HERMES_PREVIEW_SCHEME}://${rootDoc.token}.preview/__doc__/etc/passwd`))).status, 403);
 
   const driveModeA = loopController.registerSession({
@@ -508,4 +509,65 @@ test('previewProtocol: Mode B /__rel__/ 越权阻断、符号链接双态逃逸�
   );
   assert.equal(remoteCssRes.status, 200);
   assert.equal(await remoteCssRes.text(), '.remote{color:blue}');
+});
+
+test('previewProtocol: 拒绝根作用域注册与盘符根越权 (TC-116 ~ TC-120)', async () => {
+  const controller = createPreviewProtocolController({
+    getGatewayAuth: () => ({ cookies: '', origin: '' }),
+    getFallbackCwd: () => '/opt/data',
+  });
+
+  // TC-116: 无 workspaceRoot 且 entryPath=/index.html -> docDir 为 '/' -> 返回 null
+  assert.equal(
+    controller.registerSession({ entryPath: '/index.html', entryContent: '<html>root</html>' }),
+    null,
+    'TC-116: 根作用域 /index.html 必须拒绝注册',
+  );
+
+  // TC-117: 无 workspaceRoot 且 entryPath=C:/index.html -> docDir 为 'C:/' -> 返回 null
+  assert.equal(
+    controller.registerSession({ entryPath: 'C:/index.html', entryContent: '<html>drive-root</html>' }),
+    null,
+    'TC-117: 盘符根 C:/index.html 必须拒绝注册',
+  );
+
+  // TC-118: workspaceRoot=/opt/data 且 entryPath=/opt/data/x/index.html -> Mode A 成功
+  const modeASession = controller.registerSession({
+    entryPath: '/opt/data/x/index.html',
+    entryContent: '<html>ok</html>',
+    workspaceRoot: '/opt/data',
+  });
+  assert.ok(modeASession, 'TC-118: 工作区内路径应成功注册');
+  assert.ok(modeASession.entryUrl.includes('/x/index.html'));
+  assert.equal(modeASession.entryUrl.includes('/__doc__/'), false);
+
+  // TC-119: workspaceRoot=/ 本地宽根下合法深层路径 /data/x/index.html 仍可注册成功
+  const wideRootSession = controller.registerSession({
+    entryPath: '/data/x/index.html',
+    entryContent: '<html>deep</html>',
+    workspaceRoot: '/',
+  });
+  assert.ok(wideRootSession, 'TC-119: 不得误伤合法深层路径');
+
+  // TC-120: 即使有 workspaceRoot=/opt/data，/index.html 未被工作区覆盖也必须拒绝
+  assert.equal(
+    controller.registerSession({
+      entryPath: '/index.html',
+      entryContent: '<html>root</html>',
+      workspaceRoot: '/opt/data',
+    }),
+    null,
+    'TC-120a: workspaceRoot 未覆盖根入口时必须拒绝注册',
+  );
+
+  // TC-120b: /ext/sub/page.html 在正常作用域内，请求 /__doc__/etc/passwd 仍返回 403
+  const extSession = controller.registerSession({
+    entryPath: '/ext/sub/page.html',
+    entryContent: '<html>ext</html>',
+  });
+  assert.ok(extSession);
+  const blockedRes = await controller.handleProtocolRequest(
+    new Request(`${HERMES_PREVIEW_SCHEME}://${extSession.token}.preview/__doc__/etc/passwd`),
+  );
+  assert.equal(blockedRes.status, 403, 'TC-120b: 越权访问 /etc/passwd 必须返回 403');
 });

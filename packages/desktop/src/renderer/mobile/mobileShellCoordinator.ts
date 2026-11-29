@@ -74,6 +74,7 @@ import type { LeftRailController } from '../events/leftRailController.js';
 import { openBrowserAttachmentPicker } from '../events/inputAttachmentPicker.js';
 import { resolveActiveWorkspaceCwd, type AppState } from '../state/appState.js';
 import type { ActiveViewContext } from '../services/foregroundSyncCoordinator.js';
+import { buildOpenFileTabKey } from '../services/mediaScope.js';
 
 export const MOBILE_SECTIONS_STORAGE_KEY = 'hermes_flux_mobile_sections';
 export const MOBILE_APPEARANCE_STORAGE_KEY = 'hermes_flux_mobile_appearance';
@@ -361,19 +362,29 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     return state.profileName || 'default';
   };
 
-  const resolveBotHubTargetProfile = (state: AppState): string =>
-    state.botManagementActiveBotId ||
-    state.profiles.find((p) => p.isDefault)?.name ||
-    state.profileName ||
-    'default';
+  const resolveBotHubTargetProfile = (state: AppState): string => {
+    const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+    const allowCross = !focusedGw || (state.gatewayCount ?? 1) < 2;
+    const scopedDefault = state.profiles.find(
+      (p) => p.isDefault && (!focusedGw || !p.gatewayId || p.gatewayId === focusedGw),
+    );
+    return (
+      state.botManagementActiveBotId ||
+      scopedDefault?.name ||
+      (allowCross ? state.profiles.find((p) => p.isDefault)?.name : undefined) ||
+      state.profileName ||
+      'default'
+    );
+  };
 
   const resolveInspectorGroupMembers = (state: AppState): Array<{ name: string; displayName: string; avatar?: string }> => {
     const focus = state.activeFocus;
     if (focus.type !== 'group') return [];
+    const allowCross = !focus.gatewayId || (state.gatewayCount ?? 1) < 2;
     const room =
       state.groupRooms.find(
         (r) => r.roomId === focus.roomId && (!focus.gatewayId || !r.gatewayId || r.gatewayId === focus.gatewayId),
-      ) || state.groupRooms.find((r) => r.roomId === focus.roomId);
+      ) || (allowCross ? state.groupRooms.find((r) => r.roomId === focus.roomId) : undefined);
     if (!room) return [];
     const roomGw = room.gatewayId || focus.gatewayId || state.activeGatewayId;
     return room.members.map((memberName) => {
@@ -396,6 +407,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       : extractSessionDeliverables(
           state.messages.map((m) => ({
             id: m.id,
+            ...(m.gatewayId ? { gatewayId: m.gatewayId } : {}),
             role: m.role,
             content: m.content,
             toolCalls: m.toolCalls?.map((tc) => ({
@@ -571,9 +583,15 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       inspectorReaderItem: (() => {
         if (!inspectorReaderItem?.filePath) return inspectorReaderItem;
         const normTarget = inspectorReaderItem.filePath.replace(/\\/g, '/');
-        const matched = state.openFiles.find(
-          (f) => f.path === inspectorReaderItem!.filePath || f.path.replace(/\\/g, '/') === normTarget,
-        );
+        const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId || '';
+        const expectedTabKey = state.activeFileTabKey || buildOpenFileTabKey(focusedGw, inspectorReaderItem.filePath);
+        const matched =
+          state.openFiles.find((f) => f.tabKey === expectedTabKey) ??
+          state.openFiles.find(
+            (f) =>
+              (!focusedGw || (state.gatewayCount ?? 1) < 2 || !f.origin?.gatewayId || f.origin.gatewayId === focusedGw) &&
+              (f.path === inspectorReaderItem!.filePath || f.path.replace(/\\/g, '/') === normTarget),
+          );
         if (!matched) return inspectorReaderItem;
         if (matched.preview === inspectorReaderItem.preview && matched.content === inspectorReaderItem.content) {
           return inspectorReaderItem;
@@ -1131,7 +1149,11 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     },
     onDownloadInspectorFile: () => {
       if (!inspectorReaderItem?.filePath) return;
-      void deps.downloadFile?.(inspectorReaderItem.filePath);
+      const state = deps.getState();
+      const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId || '';
+      const tabKey = buildOpenFileTabKey(focusedGw, inspectorReaderItem.filePath);
+      const matched = state.openFiles.find((f) => f.tabKey === tabKey);
+      void deps.downloadFile?.(matched?.tabKey || inspectorReaderItem.filePath);
     },
     onOpenMediaLightbox: (items, initialIndex) => {
       openMediaLightbox(items, initialIndex);
@@ -1145,7 +1167,12 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
         return;
       }
       const target = item.path || item.src;
-      if (target) void deps.downloadFile?.(target);
+      if (!target) return;
+      const state = deps.getState();
+      const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId || '';
+      const tabKey = buildOpenFileTabKey(focusedGw, target);
+      const matched = state.openFiles.find((f) => f.tabKey === tabKey);
+      void deps.downloadFile?.(matched?.tabKey || target);
     },
     resolveMediaUrl: deps.resolveMediaUrl,
     onEnsureLearning: (profile) => {
@@ -1245,13 +1272,24 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     const expectedGen = ++openFileGen;
     const initialState = deps.getState();
     const initialNorm = cleanPath.replace(/\\/g, '/');
-    const cachedReady = initialState.openFiles.find(
-      (f) =>
-        (f.path === cleanPath || f.path.replace(/\\/g, '/') === initialNorm) &&
+    const focusedGw = initialState.activeFocus?.gatewayId || initialState.activeGatewayId || '';
+    const expectedTabKey = buildOpenFileTabKey(focusedGw, cleanPath);
+    const findTargetFile = (files: AppState['openFiles']) =>
+      files.find((f) => f.tabKey === expectedTabKey) ??
+      files.find(
+        (f) =>
+          (!focusedGw || (initialState.gatewayCount ?? 1) < 2 || !f.origin?.gatewayId || f.origin.gatewayId === focusedGw) &&
+          (f.path === cleanPath || f.path.replace(/\\/g, '/') === initialNorm),
+      );
+    const cachedReady = (() => {
+      const f = findTargetFile(initialState.openFiles);
+      return f &&
         !f.isLoading &&
         f.source !== 'fallback' &&
-        (Boolean(f.content) || Boolean(f.isBinary) || Boolean(f.isTooLarge)),
-    );
+        (Boolean(f.content) || Boolean(f.isBinary) || Boolean(f.isTooLarge))
+        ? f
+        : undefined;
+    })();
     if (opts.switchToInspector) {
       activePane = 'inspector';
       if (inspectorTab !== 'artifacts' && inspectorTab !== 'files') {
@@ -1310,10 +1348,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       return;
     }
     const state = deps.getState();
-    const normalized = cleanPath.replace(/\\/g, '/');
-    const target = state.openFiles.find(
-      (f) => f.path === cleanPath || f.path.replace(/\\/g, '/') === normalized,
-    );
+    const target = findTargetFile(state.openFiles);
     if (target) {
       const targetTitle = extractPathBasename(target.path);
       inspectorReaderItem = {

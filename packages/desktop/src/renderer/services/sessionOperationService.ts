@@ -105,6 +105,7 @@ export interface SessionOperationDeps {
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly getGatewayUrlForGateway?: (gatewayId?: string) => string;
   readonly onActiveFocusChanged?: () => void;
+  readonly onDropConversationScope?: (scopeKey: string) => void;
   readonly getDesktopApi?: () => HermesDesktopBridge | undefined;
   readonly getCurrentTicket: () => string | null;
   readonly getEffectiveUrl: (url?: string) => string;
@@ -159,20 +160,21 @@ export interface SessionOperationDeps {
   readonly syncProfileLastMessages?: () => void;
   readonly logSessionWarn?: (msg: string, meta?: Record<string, unknown>) => void;
   readonly logSessionDebug?: (msg: string, meta?: Record<string, unknown>) => void;
-  readonly onSessionActivated?: (storedSessionId: string, profile?: string) => void;
+  readonly onSessionActivated?: (storedSessionId: string, profile?: string, gatewayId?: string) => void;
   readonly onLiveSessionReady?: (
     storedSessionId: string,
     liveSessionId: string,
     info?: Record<string, unknown> | null,
     profile?: string,
+    gatewayId?: string,
   ) => void;
   readonly onSessionCreatedInContainer?: (
     profile: string,
     storedSessionId: string,
     containerId: string,
   ) => Promise<void> | void;
-  readonly onSessionDeleted?: (storedSessionId: string, profile?: string) => void;
-  readonly onSessionInteractiveBound?: (storedSessionId: string, liveSessionId: string) => void;
+  readonly onSessionDeleted?: (storedSessionId: string, profile?: string, gatewayId?: string) => void;
+  readonly onSessionInteractiveBound?: (storedSessionId: string, liveSessionId: string, gatewayId?: string) => void;
   readonly requestRpcConfirm?: (
     options: RpcConfirmRequestOptions,
   ) => Promise<'confirm' | 'confirm_always' | 'cancel'>;
@@ -336,9 +338,9 @@ export class SessionOperationService {
           : res && typeof res === 'object'
           ? { ...res }
           : null;
-      this.deps.onSessionActivated?.(handles.storedId, targetProfile);
-      this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, targetProfile);
-      this.deps.onSessionInteractiveBound?.(handles.storedId, handles.liveId);
+      this.deps.onSessionActivated?.(handles.storedId, targetProfile, targetGw);
+      this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, targetProfile, targetGw);
+      this.deps.onSessionInteractiveBound?.(handles.storedId, handles.liveId, targetGw);
       if (targetContainerId) {
         void this.deps.onSessionCreatedInContainer?.(targetProfile, handles.storedId, targetContainerId);
       }
@@ -384,7 +386,7 @@ export class SessionOperationService {
     this.deps.activeRunningSessionIds.delete(scopedKey);
     this.deps.activityTransitionTracker.clear('session', scopedKey);
     (this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);
-    this.deps.onSessionDeleted?.(id, targetSession?.botName);
+    this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);
 
     if (options.dropPersistentCache) {
       const deleteCacheRef: CacheChannelRef = {
@@ -406,6 +408,7 @@ export class SessionOperationService {
       this.deps.resetActiveStreamingState();
     }
 
+    this.deps.onDropConversationScope?.(`${targetGw || ''}::session:${id}`);
     const isFocusedDeleted =
       state.activeSessionId === id &&
       (!targetGw || !state.activeGatewayId || state.activeGatewayId === targetGw);
@@ -839,6 +842,7 @@ export class SessionOperationService {
       state.activeLiveSessionId &&
       state.messages.length > 0
     ) {
+      this.deps.onActiveFocusChanged?.();
       this.deps.onReenterSameSession?.(id);
       return;
     }
@@ -885,6 +889,25 @@ export class SessionOperationService {
     this.deps.activityTransitionTracker.clear('session', scopedSessionKey);
     state.modelMenuOpen = false;
 
+    const targetBotName = options?.botName || targetSession?.botName;
+    if (targetBotName) {
+      state.profileName = targetBotName;
+    } else if (!options?.preserveFocus) {
+      // 切回无 Bot 归属的普通会话时，离开 Bot 焦点、跨网关或当前 profile 在目标网关无效，均重置为 default，避免带入他网关 Bot Profile 触发 404
+      const targetProfiles =
+        targetGw && state.gatewayCount > 1
+          ? state.profiles.filter((p) => !p.gatewayId || p.gatewayId === targetGw)
+          : state.profiles;
+      const validOnTarget =
+        state.profileName === 'default' ||
+        targetProfiles.some(
+          (p) => normalizeOrgProfileName(p.name) === normalizeOrgProfileName(state.profileName),
+        );
+      if (switchingGateway || state.activeFocus?.type === 'bot' || !validOnTarget) {
+        state.profileName = 'default';
+      }
+    }
+
     // 严格更新互斥单焦点：仅当未要求保持焦点时，更新为普通会话焦点
     if (!options?.preserveFocus) {
       state.activeFocus = targetGw
@@ -897,11 +920,6 @@ export class SessionOperationService {
     state.isStreaming =
       Boolean(existingLiveStream) ||
       (!switchingGateway && this.deps.getActiveStreamingStoredSessionId() === id);
-
-    const targetBotName = options?.botName || targetSession?.botName;
-    if (targetBotName && targetBotName !== state.profileName) {
-      state.profileName = targetBotName;
-    }
 
     // Force reset messages snapshot to re-bind reactive DOM for streaming
     this.deps.setLastMessagesSnapshot(null);
@@ -1308,9 +1326,12 @@ export class SessionOperationService {
       if (p.name) targetProfiles.add(p.name);
     }
 
+    const gw = state.activeGatewayId;
     const profileMap = new Map<string, AgentProfile>();
     for (const p of state.profiles) {
-      profileMap.set(p.name, p);
+      if (!gw || !p.gatewayId || p.gatewayId === gw) {
+        profileMap.set(p.name, p);
+      }
     }
 
     const results = await Promise.allSettled(
@@ -1324,7 +1345,7 @@ export class SessionOperationService {
           const botName = s.botName || profName;
           const matchingProfile = profileMap.get(botName) || prof;
           const timeWithDate = (this.deps.formatSessionTime ? this.deps.formatSessionTime(s.timestamp) : '') || s.time;
-          const resolvedAvatar = matchingProfile?.avatar || (this.deps.resolveAgentAvatar ? this.deps.resolveAgentAvatar(botName) || this.deps.resolveAgentAvatar(profName) : '') || '';
+          const resolvedAvatar = matchingProfile?.avatar || (this.deps.resolveAgentAvatar ? this.deps.resolveAgentAvatar(botName, gw) || this.deps.resolveAgentAvatar(profName, gw) : '') || '';
           return {
             ...s,
             time: timeWithDate,

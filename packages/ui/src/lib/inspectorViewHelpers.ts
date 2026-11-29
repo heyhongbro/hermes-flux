@@ -47,11 +47,24 @@ export interface OpenFilePreviewProjection {
   workspaceRoot?: string;
   /** 异步水合代次戳，避免切文件后竞态覆盖 */
   revision?: number;
+  /** 入口基准路径未能消解或退化为根作用域时的显式告警原因 */
+  unresolvedBaseWarning?: string;
+  /** 路径多义时可供用户手动选择的真实绝对路径候选 */
+  unresolvedCandidates?: string[];
+}
+
+export interface OpenFileOrigin {
+  gatewayId: string;
+  gatewayUrl: string;
+  profile: string;
+  sessionId?: string;
 }
 
 export interface OpenFileItem {
   id?: string;
   path: string;
+  tabKey?: string;
+  origin?: OpenFileOrigin;
   content: string;
   language?: string;
   isDiff?: boolean;
@@ -102,13 +115,14 @@ export function detectFileLanguage(path: string): string {
 
 export function renderFileTab(file: OpenFileItem, isActive: boolean): string {
   const fileName = file.path.split(/[/\\]/).pop() || file.path;
+  const tabKey = file.tabKey || file.path;
   const icon = renderFileTypeIcon(file.path, 'inspector-tab-file-icon');
 
   return `
-    <div class="inspector-file-tab ${isActive ? 'tab-active' : ''}" data-file-tab="${escapeInspectorHtml(file.path)}" title="${escapeInspectorHtml(file.path)}">
+    <div class="inspector-file-tab ${isActive ? 'tab-active' : ''}" data-file-tab="${escapeInspectorHtml(tabKey)}" title="${escapeInspectorHtml(file.path)}">
       ${icon}
       <span class="file-tab-label">${escapeInspectorHtml(fileName)}</span>
-      <button type="button" class="btn-close-file-tab" data-close-tab="${escapeInspectorHtml(file.path)}" title="${t('inspector.closeTab')}">
+      <button type="button" class="btn-close-file-tab" data-close-tab="${escapeInspectorHtml(tabKey)}" title="${t('inspector.closeTab')}">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
@@ -121,6 +135,7 @@ function renderInspectorStatusCard(opts: {
   title: string;
   sub: string;
   testId?: string;
+  candidates?: readonly string[];
 }): string {
   const fileName = opts.file.path.split(/[/\\]/).pop() || opts.file.path;
   const dotIdx = fileName.lastIndexOf('.');
@@ -128,6 +143,18 @@ function renderInspectorStatusCard(opts: {
   const sizeText = formatFileSize(opts.file.byteSize);
   const fileIcon = renderFileTypeIcon(opts.file.path, 'inspector-nonpreview-icon');
   const testAttr = opts.testId ? ` data-testid="${escapeInspectorHtml(opts.testId)}"` : '';
+  const candidateList =
+    opts.candidates && opts.candidates.length > 0
+      ? `<div class="inspector-candidate-list" data-testid="inspector-unresolved-candidates">
+          ${opts.candidates
+            .map(
+              (candidate) => `<button type="button" class="inspector-candidate-btn" data-open-file-candidate="${escapeInspectorHtml(
+                candidate,
+              )}" title="${escapeInspectorHtml(candidate)}">${escapeInspectorHtml(candidate)}</button>`,
+            )
+            .join('')}
+        </div>`
+      : '';
 
   return `
     <div class="inspector-nonpreview-card"${testAttr}>
@@ -142,6 +169,7 @@ function renderInspectorStatusCard(opts: {
       </div>
       <div class="inspector-nonpreview-title">${escapeInspectorHtml(opts.title)}</div>
       ${opts.sub ? `<div class="inspector-nonpreview-sub">${escapeInspectorHtml(opts.sub)}</div>` : ''}
+      ${candidateList}
       <button type="button" id="btn-preview-download-file" class="inspector-download-cta-btn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>${escapeInspectorHtml(t('inspector.downloadFileBtn'))}</span>
@@ -176,6 +204,17 @@ export function renderInspectorFileContent(
       title: isVideo ? t('inspector.videoLoading') : t('inspector.fileLoading'),
       sub: isVideo ? t('inspector.videoLoadingSub') : '',
       testId: 'inspector-file-loading',
+    });
+  }
+
+  if (file.preview?.unresolvedBaseWarning && (opts.viewMode === 'rendered' || !file.content)) {
+    return renderInspectorStatusCard({
+      file,
+      kindBadge: t('inspector.filePreview'),
+      title: t('inspector.unresolvedPreviewTitle'),
+      sub: t('inspector.unresolvedPreviewSub'),
+      testId: 'inspector-unresolved-base-warning',
+      candidates: file.preview.unresolvedCandidates,
     });
   }
 
@@ -299,8 +338,11 @@ export function renderInspectorFileContent(
     const rootAttr = effectiveWorkspaceRoot
       ? ` data-workspace-root="${escapeInspectorHtml(effectiveWorkspaceRoot)}"`
       : '';
+    const tabKeyAttr = file.tabKey
+      ? ` data-doc-tab-key="${escapeInspectorHtml(file.tabKey)}"`
+      : '';
     return `
-      <div class="inspector-rendered-markdown" data-doc-path="${escapeInspectorHtml(file.path)}"${rootAttr}>
+      <div class="inspector-rendered-markdown" data-doc-path="${escapeInspectorHtml(file.path)}"${tabKeyAttr}${rootAttr}>
         <div class="flux-doc-markdown__inner conv-markdown flux-doc-markdown">
           ${frontmatterHtml}${renderedMdHtml}
         </div>

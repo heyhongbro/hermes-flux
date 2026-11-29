@@ -264,7 +264,7 @@ export function MobileInspectorScreen({
         <div className="m-inspector__cards">
           {openFiles.map((file) => (
             <button
-              key={file.path}
+              key={file.tabKey || file.path}
               type="button"
               className="m-inspector-card"
               onClick={() =>
@@ -525,6 +525,28 @@ export function MobileInspectorScreen({
           <p className="m-inspector__empty">
             {item.content || t('mobile.inspector.fileBinaryHint')}
           </p>
+          {item.canDownload ? (
+            <button
+              type="button"
+              className="m-primary-btn"
+              onClick={onDownloadInspectorFile}
+            >
+              <Download size={16} aria-hidden="true" />
+              <span>{t('mobile.inspector.downloadFile')}</span>
+            </button>
+          ) : null}
+        </div>
+      );
+    }
+    if (item.preview?.unresolvedBaseWarning && (readerViewMode === 'rendered' || !item.content)) {
+      return (
+        <div
+          className="m-inspector__tree-state"
+          role="alert"
+          data-testid="mobile-inspector-unresolved-base-warning"
+        >
+          <div className="m-inspector__reader-loading-title">{t('inspector.unresolvedPreviewTitle')}</div>
+          <p className="m-inspector__reader-notice">{t('inspector.unresolvedPreviewSub')}</p>
           {item.canDownload ? (
             <button
               type="button"

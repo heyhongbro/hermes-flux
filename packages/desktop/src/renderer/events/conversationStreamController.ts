@@ -670,6 +670,7 @@ export function createConversationStreamController(
     if (streamEl && streamEl.dataset.fileLinkDelegated !== 'true') {
       streamEl.dataset.fileLinkDelegated = 'true';
       streamEl.addEventListener('click', (e) => {
+        if (e.defaultPrevented) return;
         const cancelBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-action="rollback-cancel"]');
         if (cancelBtn) {
           e.stopPropagation();
@@ -710,6 +711,9 @@ export function createConversationStreamController(
 
         const linkEl = (e.target as HTMLElement).closest<HTMLElement>('.tool-file-link, [data-preview-file], [data-preview-url]');
         if (linkEl) {
+          if (linkEl.closest('[data-testid="turn-deliverable-file"], .conv-inline-deliverable')) {
+            return;
+          }
           e.stopPropagation();
           e.preventDefault();
           const filePath = linkEl.getAttribute('data-preview-file') || linkEl.dataset.previewFile || '';
@@ -720,29 +724,6 @@ export function createConversationStreamController(
         }
       });
     }
-
-    document.querySelectorAll<HTMLElement>('.tool-file-link, [data-preview-file], [data-preview-url]').forEach((link) => {
-      link.onclick = (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        const filePath = link.getAttribute('data-preview-file') || link.dataset.previewFile || '';
-        const previewUrl = link.getAttribute('data-preview-url') || link.dataset.previewUrl || '';
-        if (filePath || previewUrl) {
-          void handleOpenFilePreview(filePath || previewUrl, previewUrl);
-        }
-      };
-    });
-
-    document.querySelectorAll<HTMLElement>('[data-open-subagent]').forEach((btn) => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        const subagentId = btn.dataset.openSubagent;
-        if (subagentId) {
-          deps.onOpenSubagent?.(subagentId);
-        }
-      };
-    });
 
     updateRunningToolTimers();
   }

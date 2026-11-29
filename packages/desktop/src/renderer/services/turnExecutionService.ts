@@ -114,6 +114,7 @@ export interface TurnExecutionDeps {
   readonly getInteractiveService: () => InteractiveService;
   readonly getCacheService: () => CacheService;
   readonly getGroupRoomStore: () => GroupRoomStore;
+  readonly getGroupRoomStoreForGateway?: (gatewayId?: string) => GroupRoomStore | undefined;
   readonly getActivityTransitionTracker: () => ActivityTransitionTracker;
   readonly getTokenCoalescer: () => TokenCoalescer;
   readonly getSessionHandleRegistry: () => SessionHandleRegistry;
@@ -144,8 +145,16 @@ export interface TurnExecutionDeps {
   readonly getLiveStreamRegistry?: () => LiveStreamRegistry;
   readonly getLiveStreamRegistryForGateway?: (gatewayId?: string) => LiveStreamRegistry | undefined;
   readonly resolveBotNameForSession?: (storedSessionId: string, gatewayId?: string) => string | null;
-  readonly onWatchdogTurnStillRunning?: (storedSessionId: string, resumeResult: Record<string, unknown>) => void;
-  readonly hasPendingInteractivePrompt?: (storedSessionId: string, liveSessionId?: string | null) => boolean;
+  readonly onWatchdogTurnStillRunning?: (
+    storedSessionId: string,
+    resumeResult: Record<string, unknown>,
+    gatewayId?: string,
+  ) => void;
+  readonly hasPendingInteractivePrompt?: (
+    storedSessionId: string,
+    liveSessionId?: string | null,
+    gatewayId?: string,
+  ) => boolean;
   readonly onCaptureInteractiveFence?: () => number;
   readonly onInteractiveResumeReconciled?: (input: {
     client: HermesGatewayClient;
@@ -165,7 +174,7 @@ export interface TurnExecutionDeps {
   readonly ensureLiveSessionId: () => Promise<string | null>;
   readonly setMessageContent: (messageId: string, content: string) => void;
   readonly syncActiveGroupSpeakerFromMessages: () => void;
-  readonly resolveAgentAvatar: (nameOrDisplayName?: string) => string;
+  readonly resolveAgentAvatar: (nameOrDisplayName?: string, gatewayId?: string) => string;
   readonly scrollStreamToBottom: (reason: string) => void;
   readonly setPendingScrollToBottom: (val: boolean) => void;
   readonly isStreamNearBottom?: () => boolean;
@@ -239,6 +248,9 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
   const resolveHandleReg = (gatewayId?: string): SessionHandleRegistry =>
     deps.getSessionHandleRegistryForGateway?.(gatewayId) ?? deps.getSessionHandleRegistry();
 
+  const resolveGroupStore = (gatewayId?: string): GroupRoomStore =>
+    deps.getGroupRoomStoreForGateway?.(gatewayId) ?? deps.getGroupRoomStore();
+
   const resolveTargetRpcCaller = (client: HermesGatewayClient): IRpcCaller =>
     client === deps.getGatewayClient()
       ? deps.getRpcCaller()
@@ -255,7 +267,12 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     if (state.activeFocus.type === 'group' && state.activeFocus.roomId === roomId && state.activeFocus.gatewayId) {
       return state.activeFocus.gatewayId;
     }
-    return groupRoomGatewayMap.get(roomId) || state.groupRooms.find((r) => r.roomId === roomId)?.gatewayId || state.activeGatewayId;
+    const allowCross = (state.gatewayCount ?? 1) < 2;
+    const matchingRooms = state.groupRooms.filter((r) => r.roomId === roomId && Boolean(r.gatewayId));
+    const resolvedRoomGw =
+      matchingRooms.find((r) => r.gatewayId === state.activeGatewayId)?.gatewayId ??
+      (matchingRooms.length === 1 ? matchingRooms[0].gatewayId : undefined);
+    return groupRoomGatewayMap.get(roomId) || resolvedRoomGw || (allowCross ? state.activeGatewayId : undefined);
   };
 
   const releaseTurnOwnership = (
@@ -275,10 +292,11 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
   // 【动态滑动看门狗】双层时序 + 权威探活续期：空闲静默先询问网关是否仍在运行，避免长耗时工具/深思考误杀
   let watchdogProbeGeneration = 0;
   let consecutiveProbeFailures = 0;
+  let activeWatchdogGatewayId: string | undefined = undefined;
 
-  function settleWatchdogTimeout(targetSessionOverride?: string | null): void {
+  function settleWatchdogTimeout(targetSessionOverride?: string | null, targetGatewayOverride?: string): void {
     const state = deps.getState();
-    const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+    const activeGw = targetGatewayOverride ?? activeWatchdogGatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId);
     const ctx = deps.getActiveStreamingContext();
     const streamRegistry = resolveStreamReg(activeGw);
     const timedOutSessionId = targetSessionOverride ?? ctx.activeStreamingStoredSessionId;
@@ -286,7 +304,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     const timedOutBotName =
       streamEntry?.botName ??
       (ctx.activeStreamingStoredSessionId === timedOutSessionId ? ctx.activeStreamingBotName : null) ??
-      (timedOutSessionId ? (deps.resolveBotNameForSession?.(timedOutSessionId) ?? null) : null);
+      (timedOutSessionId ? (deps.resolveBotNameForSession?.(timedOutSessionId, activeGw) ?? null) : null);
 
     // 【贴底意图必须在 flush 改写 DOM 前捕获 (Why)】避免 flush 撑高容器后误判为非贴底，
     // 导致超时收口 render 把视口锁回上方。
@@ -294,7 +312,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     deps.getTokenCoalescer().flush();
     deps.clearToolPatchQueue?.();
     deps.stopRunningToolTimers?.();
-    if (timedOutSessionId && timedOutSessionId === state.activeSessionId && wasNearBottomBeforeTimeout) {
+    if (timedOutSessionId && isFocusedGatewaySession(state, timedOutSessionId, activeGw) && wasNearBottomBeforeTimeout) {
       deps.setPendingScrollToBottom(true);
     }
     const scopedSessionId = timedOutSessionId
@@ -330,9 +348,9 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
       });
     }
     const isFocusedTimeout = !timedOutSessionId
-      ? state.activeFocus.type !== 'group'
-      : timedOutSessionId === state.activeSessionId ||
-        (!streamRegistry && timedOutSessionId === ctx.activeStreamingStoredSessionId && state.activeFocus.type !== 'group');
+      ? state.activeFocus.type !== 'group' && (!activeGw || (state.gatewayCount ?? 1) < 2 || (state.activeFocus?.gatewayId || state.activeGatewayId) === activeGw)
+      : isFocusedGatewaySession(state, timedOutSessionId, activeGw) ||
+        (!streamRegistry && timedOutSessionId === ctx.activeStreamingStoredSessionId && state.activeFocus.type !== 'group' && (!activeGw || (state.gatewayCount ?? 1) < 2 || (state.activeFocus?.gatewayId || state.activeGatewayId) === activeGw));
     if (isFocusedTimeout && (remainingStreams.length === 0 || !streamRegistry?.hasSession(state.activeSessionId))) {
       state.isStreaming = false;
       // 【在场指示器】看门狗解除锁定后回合已不在运行：时长锚点必须一并清空，
@@ -344,6 +362,8 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     deps.render();
     if (remainingStreams.length > 0) {
       slidingWatchdog.arm();
+    } else {
+      activeWatchdogGatewayId = undefined;
     }
   }
 
@@ -378,19 +398,24 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     }
   }
 
-  async function probeWatchdogAuthority(probeGen: number, targetStoredId: string): Promise<void> {
+  async function probeWatchdogAuthority(probeGen: number, targetStoredId: string, owningGw?: string): Promise<void> {
     const state = deps.getState();
-    const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+    const activeGw = owningGw ?? activeWatchdogGatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId);
     const client = resolveTargetClient(activeGw);
     const streamBotName = resolveStreamReg(activeGw)?.getBySession(targetStoredId)?.botName;
+    const allowCross = !activeGw || (state.gatewayCount ?? 1) < 2;
     const resolvedProfile =
       streamBotName ||
-      (state.activeFocus.type === 'bot' && state.activeSessionId === targetStoredId
+      (state.activeFocus.type === 'bot' && isFocusedGatewaySession(state, targetStoredId, activeGw)
         ? state.activeFocus.botName
-        : (state.sessions.find((s) => s.id === targetStoredId && (!activeGw || !s.gatewayId || s.gatewayId === activeGw)) ?? state.sessions.find((s) => s.id === targetStoredId))?.botName) ||
+        : (state.sessions.find((s) => s.id === targetStoredId && (!activeGw || !s.gatewayId || s.gatewayId === activeGw)) ??
+            (allowCross ? state.sessions.find((s) => s.id === targetStoredId) : undefined))?.botName) ||
       deps.resolveBotNameForSession?.(targetStoredId, activeGw) ||
       state.profileName ||
       'default';
+    const owningLiveId =
+      resolveHandleReg(activeGw).getRegisteredLiveId?.(targetStoredId) ||
+      (isFocusedGatewaySession(state, targetStoredId, activeGw) ? state.activeLiveSessionId || null : null);
 
     let resumeRes: Record<string, unknown> | null = null;
     let probeError = false;
@@ -402,7 +427,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
           deps.onInteractiveResumeReconciled?.({
             client,
             storedSessionId: targetStoredId,
-            liveSessionId: state.activeLiveSessionId || null,
+            liveSessionId: owningLiveId,
             profile: resolvedProfile,
             resume: resumeRes,
             fence: interactiveFence,
@@ -417,38 +442,37 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     if (probeGen !== watchdogProbeGeneration) return;
 
     const latestState = deps.getState();
-    const latestGw = latestState.activeFocus?.gatewayId || latestState.activeGatewayId;
     const inflight = extractResumeInflightState(resumeRes);
     const decision = decideWatchdogProbeAction({
       reason: 'inactivity',
-      isGatewayConnected: Boolean(resolveTargetClient(latestGw)) && latestState.gatewayConnected !== false,
+      isGatewayConnected: Boolean(resolveTargetClient(activeGw)) && latestState.gatewayConnected !== false,
       probeResult: resumeRes ? { isRunning: inflight.isRunning } : null,
       probeError,
       consecutiveProbeFailures,
-      hasPendingInteractivePrompt: deps.hasPendingInteractivePrompt?.(targetStoredId, state.activeLiveSessionId) ?? false,
+      hasPendingInteractivePrompt: deps.hasPendingInteractivePrompt?.(targetStoredId, owningLiveId, activeGw) ?? false,
     });
 
     if (decision === 'renew' || decision === 'defer-offline') {
       consecutiveProbeFailures = probeError || decision === 'defer-offline' ? consecutiveProbeFailures + 1 : 0;
       if (resumeRes && inflight.isRunning) {
-        deps.onWatchdogTurnStillRunning?.(targetStoredId, resumeRes);
+        deps.onWatchdogTurnStillRunning?.(targetStoredId, resumeRes, activeGw);
       }
       if (!slidingWatchdog.renewIdle()) {
-        settleWatchdogTimeout(targetStoredId);
+        settleWatchdogTimeout(targetStoredId, activeGw);
       }
       return;
     }
 
     consecutiveProbeFailures = 0;
-    settleWatchdogTimeout(targetStoredId);
+    settleWatchdogTimeout(targetStoredId, activeGw);
     if (decision === 'settle-completed') {
-      void deps.onWatchdogTurnCompleted?.(targetStoredId, latestGw);
+      void deps.onWatchdogTurnCompleted?.(targetStoredId, activeGw);
     }
   }
 
-  function pickLeastRecentlyActiveStreamId(): string | null {
+  function pickLeastRecentlyActiveStreamId(gatewayId?: string): string | null {
     const state = deps.getState();
-    const streamRegistry = resolveStreamReg(state.activeFocus?.gatewayId || state.activeGatewayId);
+    const streamRegistry = resolveStreamReg(gatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId));
     if (!streamRegistry) return null;
     let oldestSid: string | null = null;
     let oldestAt = Infinity;
@@ -464,22 +488,22 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
 
   function handleWatchdogTimeout(reason: WatchdogTimeoutReason): void {
     const state = deps.getState();
-    const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+    const activeGw = activeWatchdogGatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId);
     const streamIds = resolveStreamReg(activeGw)?.listSessionIds() ?? [];
     if (!state.isStreaming && streamIds.length === 0) return;
 
     const ctx = deps.getActiveStreamingContext();
     const targetStoredId =
-      pickLeastRecentlyActiveStreamId() ||
+      pickLeastRecentlyActiveStreamId(activeGw) ||
       ctx.activeStreamingStoredSessionId ||
       (state.isStreaming ? state.activeSessionId : null) ||
       streamIds[0] ||
       null;
-    const client = resolveTargetClient(state.activeFocus?.gatewayId || state.activeGatewayId);
+    const client = resolveTargetClient(activeGw);
     const probeGen = ++watchdogProbeGeneration;
 
     if (reason === 'hard-limit' || !targetStoredId) {
-      settleWatchdogTimeout(targetStoredId);
+      settleWatchdogTimeout(targetStoredId, activeGw);
       return;
     }
 
@@ -493,11 +517,11 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
         consecutiveProbeFailures += 1;
         if (slidingWatchdog.renewIdle()) return;
       }
-      settleWatchdogTimeout(targetStoredId);
+      settleWatchdogTimeout(targetStoredId, activeGw);
       return;
     }
 
-    void probeWatchdogAuthority(probeGen, targetStoredId);
+    void probeWatchdogAuthority(probeGen, targetStoredId, activeGw);
   }
 
   const slidingWatchdog = new SlidingActiveWatchdog({
@@ -512,6 +536,8 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
   });
 
   function armTurnWatchdog(): void {
+    const state = deps.getState();
+    activeWatchdogGatewayId = state.activeFocus?.gatewayId || state.activeGatewayId;
     watchdogProbeGeneration += 1;
     consecutiveProbeFailures = 0;
     slidingWatchdog.arm();
@@ -531,10 +557,11 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     // 【多流并发守卫 (Why)】删除/中断某个会话时若 LiveStreamRegistry 中仍有其他后台活跃流，
     // 不得误关共享看门狗，否则后台流永久丧失探活与兜底能力；仅在无活跃流或显式 force 时撤防。
     const state = deps.getState();
-    const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+    const activeGw = activeWatchdogGatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId);
     if (!force && (resolveStreamReg(activeGw)?.size() ?? 0) > 0) {
       return;
     }
+    activeWatchdogGatewayId = undefined;
     watchdogProbeGeneration += 1;
     consecutiveProbeFailures = 0;
     slidingWatchdog.disarm();
@@ -612,11 +639,13 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
   function syncGroupRoomLogsToState(roomId: string, logs: readonly GroupMessageEntry[]): void {
     if (!logs || logs.length === 0) return;
     const state = deps.getState();
-    const activeGw = state.activeFocus.type === 'group' ? state.activeFocus.gatewayId : state.activeGatewayId;
+    const activeGw = state.activeFocus.type === 'group' ? state.activeFocus.gatewayId : resolveGroupGatewayId(roomId);
+    const allowCross = !activeGw || (state.gatewayCount ?? 1) < 2;
     const matchesTargetRoom = (r: AppState['groupRooms'][number]): boolean =>
       r.roomId === roomId && (!activeGw || !r.gatewayId || r.gatewayId === activeGw);
     const lastEntry = logs[logs.length - 1];
-    const targetRoom = state.groupRooms.find(matchesTargetRoom) || state.groupRooms.find((r) => r.roomId === roomId);
+    const targetRoom =
+      state.groupRooms.find(matchesTargetRoom) || (allowCross ? state.groupRooms.find((r) => r.roomId === roomId) : undefined);
     if (targetRoom && lastEntry) {
       targetRoom.lastMessage = lastEntry.text;
       const rawEntryTs = lastEntry.timestamp || Date.now();
@@ -632,11 +661,12 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
         const parsed = role === 'user' ? extractMessageAttachments(entry.text) : null;
         return {
           id: entry.messageId || `g_msg_${idx}`,
+          ...(activeGw ? { gatewayId: activeGw } : {}),
           role,
           content: parsed ? parsed.cleanText : entry.text,
           ...(parsed && parsed.attachments.length > 0 ? { attachments: parsed.attachments } : {}),
           sender: senderName,
-          senderAvatar: deps.resolveAgentAvatar(senderName),
+          senderAvatar: deps.resolveAgentAvatar(senderName, state.activeFocus?.gatewayId || state.activeGatewayId),
           timestamp: formatTimestamp(entry.timestamp || Date.now()),
         };
       });
@@ -650,11 +680,12 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
 
   const groupPollerManager = new GroupLogPollerManager<GroupMessageEntry>({
     fetchLogs: (roomId) => {
-      const client = resolveTargetClient(resolveGroupGatewayId(roomId));
+      const targetGw = resolveGroupGatewayId(roomId);
+      const client = resolveTargetClient(targetGw);
       if (!client) {
         return Promise.reject(new Error('Gateway not connected'));
       }
-      return deps.getGroupRoomStore().fetchLogs(roomId, client);
+      return resolveGroupStore(targetGw).fetchLogs(roomId, client);
     },
     isFocused: (roomId) => {
       const state = deps.getState();
@@ -683,10 +714,11 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
   });
 
   async function refreshGroupRoomLog(roomId: string): Promise<number> {
-    const client = resolveTargetClient(resolveGroupGatewayId(roomId));
+    const targetGw = resolveGroupGatewayId(roomId);
+    const client = resolveTargetClient(targetGw);
     if (!client) return 0;
     try {
-      const logs = await deps.getGroupRoomStore().fetchLogs(roomId, client);
+      const logs = await resolveGroupStore(targetGw).fetchLogs(roomId, client);
       syncGroupRoomLogsToState(roomId, logs);
       return logs.length;
     } catch (e) {
@@ -740,12 +772,13 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     const threadId = activeGroupThreadId && now - activeGroupThreadAt < GROUP_THREAD_GAP_MS
       ? activeGroupThreadId
       : undefined;
-    const groupRoomStore = deps.getGroupRoomStore();
+    const groupRoomStore = resolveGroupStore(targetGw);
     const baseline = captureGroupLogBaseline(groupRoomStore.getLogs(roomId));
 
     const userMsgId = `grp-usr-${now}`;
     state.messages.push({
       id: userMsgId,
+      ...(targetGw ? { gatewayId: targetGw } : {}),
       role: 'user',
       content: trimmed,
       attachments: sentAttachments,
@@ -754,9 +787,11 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     deps.setPendingScrollToBottom(true);
 
     // 即时更新该群聊最新消息副标题与时间戳，并排在列表最前
+    const allowCross = !targetGw || (state.gatewayCount ?? 1) < 2;
     const matchesTargetRoom = (r: AppState['groupRooms'][number]): boolean =>
       r.roomId === roomId && (!targetGw || !r.gatewayId || r.gatewayId === targetGw);
-    const targetRoom = state.groupRooms.find(matchesTargetRoom) || state.groupRooms.find((r) => r.roomId === roomId);
+    const targetRoom =
+      state.groupRooms.find(matchesTargetRoom) || (allowCross ? state.groupRooms.find((r) => r.roomId === roomId) : undefined);
     if (targetRoom) {
       targetRoom.lastMessage = previewText;
       targetRoom.updatedAt = now;
@@ -802,7 +837,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     deps.clearToolPatchQueue?.();
     deps.stopRunningToolTimers?.();
 
-    const isCurrent = ctx.activeStreamingStoredSessionId === state.activeSessionId;
+    const isCurrent = isFocusedGatewaySession(state, ctx.activeStreamingStoredSessionId ?? '', activeGw);
     if (isCurrent && ctx.activeStreamingMessageId) {
       const target = state.messages.find((m) => m.id === ctx.activeStreamingMessageId);
       if (target) {
@@ -903,7 +938,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     setTimedDockNotice(deps.t('chat.turnInterruptedNotice'));
 
     // 2. Notify remote gateway
-    const client = resolveTargetClient(state.activeFocus?.gatewayId || state.activeGatewayId);
+    const client = resolveTargetClient(activeGw);
     if (client && targetLiveId) {
       try {
         await client.call('session.interrupt', { session_id: targetLiveId });
@@ -999,6 +1034,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     const userMsgId = `usr-${nowMs}-${turnSeq}`;
     const userMsg: MessageViewModel = {
       id: userMsgId,
+      ...(turnGatewayId ? { gatewayId: turnGatewayId } : {}),
       role: 'user',
       content: trimmed,
       attachments: sentAttachments,
@@ -1019,10 +1055,11 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     const ownerSessionKey = state.activeSessionId
       ? scopedEntityKey(turnGatewayId, state.activeSessionId)
       : '';
+    const allowCrossSess = !turnGatewayId || (state.gatewayCount ?? 1) < 2;
     const activeSess = state.activeSessionId
       ? state.sessions.find(
           (s) => s.id === state.activeSessionId && (!turnGatewayId || !s.gatewayId || s.gatewayId === turnGatewayId),
-        ) || state.sessions.find((s) => s.id === state.activeSessionId)
+        ) || (allowCrossSess ? state.sessions.find((s) => s.id === state.activeSessionId) : undefined)
       : undefined;
     if (state.activeSessionId) {
       sessionTurnOwner.set(ownerSessionKey, assistantMsgId);
@@ -1053,6 +1090,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
 
     const assistantMsg: MessageViewModel = {
       id: assistantMsgId,
+      ...(turnGatewayId ? { gatewayId: turnGatewayId } : {}),
       role: 'assistant',
       content: '',
       thought: '',

@@ -282,3 +282,24 @@ test('normalizeSessionApprovalMode 与 applyGroupState pending_actions/counts �
   assert.equal(snap?.pendingActions[7].errorDetail, 'stalled');
   assert.equal(snap?.pendingActions[8].errorDetail, undefined);
 });
+
+test('SessionStatusStore - buildSessionScopeKey/buildGroupScopeKey 与按网关隔离 compressionThreshold', () => {
+  assert.equal(buildSessionScopeKey('s1'), 'session:s1');
+  assert.equal(buildSessionScopeKey('s1', 'gw1'), 'gw:gw1:session:s1');
+  assert.equal(buildGroupScopeKey('r1'), 'group:r1');
+  assert.equal(buildGroupScopeKey('r1', 'gw2'), 'gw:gw2:group:r1');
+
+  const store = new SessionStatusStore();
+  store.setCompressionThreshold({ ratio: 0.6, thresholdTokens: 120000 }, 'gw1');
+  store.setCompressionThreshold({ ratio: 0.9, thresholdTokens: null }, 'gw2');
+  assert.deepEqual(store.getCompressionThreshold('gw1'), { ratio: 0.6, thresholdTokens: 120000 });
+  assert.deepEqual(store.getCompressionThreshold('gw2'), { ratio: 0.9, thresholdTokens: null });
+  assert.equal(store.getCompressionThreshold(), null);
+
+  store.applyGroupState('r-shared', {
+    room: { room_id: 'r-shared', name: 'GW2 Group', members: [] },
+    driver_status: { running: false, working: false, blocked: false, member_activity: [] },
+  }, 'gw2');
+  assert.equal(store.getScope(buildGroupScopeKey('r-shared', 'gw2'))?.groupState?.name, 'GW2 Group');
+  assert.equal(store.getScope(buildGroupScopeKey('r-shared', 'gw1')), undefined);
+});

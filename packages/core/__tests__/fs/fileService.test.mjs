@@ -499,6 +499,37 @@ test('Unified File Service (packages/core/src/fs/fileService.ts)', async (t) => 
       });
       assert.equal(remoteImgAllFail.source, 'fallback');
 
+      // 图片支持 /api/fs/download?${fsQuery} 回退（带 profile + session_id）、octet-stream MIME 修正及同源网关 URL 代理
+      const remoteImgFsDownload = await resolveFileContent('/opt/data/workspace/chart.webp', {
+        gatewayUrl: 'https://gw.example.com',
+        profile: 'coder',
+        sessionId: 'sess-img',
+        platformBridge: {
+          httpProxy: async ({ path: ep }) => {
+            if (ep === '/api/fs/download?path=%2Fopt%2Fdata%2Fworkspace%2Fchart.webp&profile=coder&session_id=sess-img') {
+              return { dataUrl: 'data:application/octet-stream;base64,V0VCUA==' };
+            }
+            throw new Error('404');
+          },
+        },
+      });
+      assert.equal(remoteImgFsDownload.source, 'gateway_api');
+      assert.equal(remoteImgFsDownload.content, 'data:image/webp;base64,V0VCUA==');
+
+      const sameOriginProxyCalls = [];
+      const sameOriginImg = await resolveFileContent('https://gw.example.com/media/chart.png?v=1', {
+        gatewayUrl: 'wss://gw.example.com/',
+        platformBridge: {
+          httpProxy: async ({ path: ep }) => {
+            sameOriginProxyCalls.push(ep);
+            return 'data:image/png;base64,SAMEORIGIN';
+          },
+        },
+      });
+      assert.deepEqual(sameOriginProxyCalls, ['/media/chart.png?v=1']);
+      assert.equal(sameOriginImg.source, 'gateway_api');
+      assert.equal(sameOriginImg.content, 'data:image/png;base64,SAMEORIGIN');
+
       const localNullBin = await resolveFileContent('/ws/elf-bin', {
         platformBridge: { readFile: async () => 'ELF\x00data' },
       });
@@ -624,8 +655,154 @@ test('Unified File Service (packages/core/src/fs/fileService.ts)', async (t) => 
       assert.equal(isDirectVideoStreamUrl(''), false);
       assert.equal(isDirectVideoStreamUrl(null), false);
       assert.equal(streamedNullFallback.isTooLarge, true, 'resolveMediaStreamUrl 返回 null 时应正确退回原有守卫');
+
+      // 同源判断遇到空串/非法 URL 时安全降级，不抛出异常
+      const blankGwImg = await resolveFileContent('https://cdn.example.com/a.png', {
+        gatewayUrl: '   ',
+      });
+      assert.equal(blankGwImg.source, 'remote_http');
+      const invalidGwImg = await resolveFileContent('https://cdn.example.com/a.png', {
+        gatewayUrl: 'http://[::invalid',
+      });
+      assert.equal(invalidGwImg.source, 'remote_http');
+      const invalidTargetImg = await resolveFileContent('https://[::invalid/a.png', {
+        gatewayUrl: 'https://gw.example.com',
+      });
+      assert.equal(invalidTargetImg.source, 'remote_http');
+
+      // blob: 响应在图片规范化函数下直通
+      const blobImg = await resolveFileContent('/ws/blob.png', {
+        gatewayUrl: 'https://gw.example.com',
+        platformBridge: {
+          httpProxy: async ({ path: ep }) => (ep.startsWith('/api/fs/download') ? 'blob:https://gw.example.com/1' : null),
+        },
+      });
+      assert.equal(blobImg.content, 'blob:https://gw.example.com/1');
+
+      // 相对 /api/files/download?path=... 与带 query 参数的同源网关媒体 URL 走直连代理且支持 url/base64 content/大小写 Data URL
+      const relPathsRequested = [];
+      const relApiImg = await resolveFileContent('/api/files/download?path=%2Ftmp%2Fpic.png', {
+        gatewayUrl: 'https://gw.example.com',
+        platformBridge: {
+          httpProxy: async ({ path: ep }) => {
+            relPathsRequested.push(ep);
+            return { url: '  DATA:IMAGE/PNG;base64,RELIMG  ' };
+          },
+        },
+      });
+      assert.deepEqual(relPathsRequested, ['/api/files/download?path=%2Ftmp%2Fpic.png']);
+      assert.equal(relApiImg.isImage, true);
+      assert.equal(relApiImg.content, 'DATA:IMAGE/PNG;base64,RELIMG');
+
+      const base64ObjImg = await resolveFileContent('https://gw.example.com/api/files/download?path=%2Ftmp%2Fb.png', {
+        gatewayUrl: 'https://gw.example.com',
+        platformBridge: {
+          httpProxy: async () => ({ encoding: 'base64', mimeType: 'image/png', content: 'QUJDRA==' }),
+        },
+      });
+      assert.equal(base64ObjImg.isImage, true);
+      assert.equal(base64ObjImg.content, 'data:image/png;base64,QUJDRA==');
+
+      // 非法/空白 gatewayUrl 在带 httpProxy 时走 isSameOriginAsGateway catch 与空串降级
+      const proxyNoGw = await resolveFileContent('https://cdn.example.com/no-gw.png', {
+        gatewayUrl: '   ',
+        platformBridge: { httpProxy: async () => null },
+      });
+      assert.equal(proxyNoGw.source, 'remote_http');
+      const proxyBadTarget = await resolveFileContent('https://[::invalid/bad.png', {
+        gatewayUrl: 'https://gw.example.com',
+        platformBridge: { httpProxy: async () => null },
+      });
+      assert.equal(proxyBadTarget.source, 'remote_http');
+
+      // 相对 /api 视频与内嵌 data: content 直接返回
+      const relVideo = await resolveFileContent('/api/files/download?path=%2Ftmp%2Fclip.mp4', {
+        gatewayUrl: 'https://gw.example.com',
+        platformBridge: {
+          httpProxy: async () => ({ content: 'data:video/mp4;base64,VVVV' }),
+        },
+      });
+      assert.equal(relVideo.isVideo, true);
+      assert.equal(relVideo.content, 'data:video/mp4;base64,VVVV');
     } finally {
       console.warn = savedWarn;
     }
+  });
+
+  await t.test('extractFileContentFromSessionTools 收紧 basename 兜底，禁止含目录段跨目录假命中 (TC-113~TC-115)', () => {
+    const messages = [
+      {
+        toolCalls: [
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-demo/index.html',
+              content: '<html><body>html-demo</body></html>',
+            }),
+          },
+          {
+            name: 'read_file',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-demo/style.css',
+            }),
+            output: 'body { color: red; }',
+          },
+        ],
+      },
+    ];
+
+    // TC-113: 传入含目录段的其他路径时，禁止仅凭 basename 跨目录命中
+    assert.equal(
+      extractFileContentFromSessionTools('/opt/data/index.html', messages),
+      null,
+      'TC-113: write_file 禁止 /opt/data/index.html 跨目录命中 html-demo/index.html',
+    );
+    assert.equal(
+      extractFileContentFromSessionTools('/opt/data/style.css', messages),
+      null,
+      'TC-113b: read_file 禁止 /opt/data/style.css 跨目录命中 html-demo/style.css',
+    );
+
+    // TC-114: 传入纯文件名（无目录段）仍允许 basename 兜底
+    const bareHit = extractFileContentFromSessionTools('index.html', messages);
+    assert.equal(bareHit, '<html><body>html-demo</body></html>', 'TC-114: 纯文件名仍可 basename 兜底');
+
+    // TC-115: 精确路径匹配不受影响
+    const exactHit = extractFileContentFromSessionTools('/opt/data/cache/scratch/html-demo/index.html', messages);
+    assert.equal(exactHit, '<html><body>html-demo</body></html>', 'TC-115: 精确路径必须命中');
+
+    // TC-116: isToolPathMatch 路径段边界守卫（禁止局部文件名后缀误命中）
+    const boundaryMsgs = [
+      {
+        toolCalls: [
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/bar.html',
+              content: '<html>bar</html>',
+            }),
+          },
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/foo-bar.html',
+              content: '<html>foobar</html>',
+            }),
+          },
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/sub/leaf.html',
+              content: '<html>sub-leaf</html>',
+            }),
+          },
+        ],
+      },
+    ];
+    assert.equal(extractFileContentFromSessionTools('ar.html', boundaryMsgs), null);
+    assert.equal(extractFileContentFromSessionTools('sub/bar.html', boundaryMsgs), null);
+    assert.equal(extractFileContentFromSessionTools('/xsub/leaf.html', boundaryMsgs), null);
+    assert.equal(extractFileContentFromSessionTools('sub/leaf.html', boundaryMsgs), '<html>sub-leaf</html>');
+    assert.equal(extractFileContentFromSessionTools('/sub/leaf.html', boundaryMsgs), '<html>sub-leaf</html>');
   });
 });

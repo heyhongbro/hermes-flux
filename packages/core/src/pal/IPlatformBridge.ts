@@ -64,6 +64,16 @@ export interface PreviewSessionRegistration {
   entryUrl: string;
 }
 
+export interface PreviewSessionRegistrationRejection {
+  ok: false;
+  reason: 'root-scope' | 'unavailable';
+}
+
+export type PreviewSessionRegistrationResult =
+  | (PreviewSessionRegistration & { ok?: true })
+  | PreviewSessionRegistrationRejection
+  | null;
+
 export interface IPlatformBridge {
   getSystemInfo(): Promise<SystemInfo>;
   
@@ -111,7 +121,7 @@ export interface IPlatformBridge {
     profile?: string;
     sessionId?: string;
   }): Promise<string | null>;
-  registerPreviewSession?(options: RegisterPreviewSessionOptions): Promise<PreviewSessionRegistration | null>;
+  registerPreviewSession?(options: RegisterPreviewSessionOptions): Promise<PreviewSessionRegistrationResult>;
   revokePreviewSession?(token: string): Promise<void>;
   saveFile?(options: {
     fileName: string;

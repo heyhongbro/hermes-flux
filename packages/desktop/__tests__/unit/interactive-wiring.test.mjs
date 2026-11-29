@@ -544,6 +544,80 @@ test('createInteractiveWiring、createGatewayNotificationBridge、applyToolOutpu
     assert.equal(subNotices.length, 1);
     assert.ok(presenceSyncs > 0 && subRenders > 0);
     sub.wiring.dispose();
+
+    // Multi-gateway waiting summary routing (group / bot / session) + gatewayId label disambiguation
+    const selectedNav = [];
+    const mgState = {
+      ...state,
+      gatewayCount: 2,
+      profiles: [
+        { name: 'coder', displayName: 'Coder One', gatewayId: 'gw1' },
+        { name: 'coder', displayName: 'Coder Two', gatewayId: 'gw2' },
+      ],
+      groupRooms: [
+        { roomId: 'shared-room', name: 'Alpha Room', gatewayId: 'gw1' },
+        { roomId: 'shared-room', name: 'Beta Room', gatewayId: 'gw2' },
+      ],
+      sessions: [
+        { id: 'shared-sess', title: 'S-GW2', botName: 'coder', gatewayId: 'gw2' },
+      ],
+    };
+    const mgWiring = createInteractiveWiring({
+      getState: () => mgState,
+      getDesktopApi: () => undefined,
+      service: {
+        getActivePromptsForCurrentFocus: () => [],
+        getActivePromptKeyForCurrentFocus: () => null,
+        isCollapsedForCurrentFocus: () => false,
+        setCollapsedForCurrentFocus: () => {},
+        setActivePromptKeyForCurrentFocus: () => {},
+        submitReply: async () => true,
+        lockClarifyAnswer: async () => {},
+        wakeConnection: async () => {},
+        getBackgroundWaitingSummaries: () => [],
+        expandScope: () => {},
+        resolveGatewayForSummary: (s) => s._testGw,
+      },
+      selectSession: (id, opts) => selectedNav.push(['session', id, opts]),
+      openBotChat: (name, gw) => selectedNav.push(['bot', name, gw]),
+      openGroupRoom: (roomId, gw) => selectedNav.push(['group', roomId, gw]),
+      syncStreamBottomInset: () => {},
+    });
+    assert.equal(
+      mgWiring.resolveEntityLabel({ entityType: 'group', entityId: 'shared-room', _testGw: 'gw2', scope: { kind: 'group', roomId: 'shared-room' } }),
+      'Beta Room',
+    );
+    assert.equal(
+      mgWiring.resolveEntityLabel({ entityType: 'bot', entityId: 'coder', _testGw: 'gw2', scope: { kind: 'session', profile: 'coder' } }),
+      'Coder Two',
+    );
+    mgWiring.selectBackgroundSummary({
+      entityType: 'group',
+      entityId: 'shared-room',
+      _testGw: 'gw2',
+      scopeKey: 'group:shared-room',
+      scope: { kind: 'group', roomId: 'shared-room' },
+    });
+    mgWiring.selectBackgroundSummary({
+      entityType: 'bot',
+      entityId: 'coder',
+      _testGw: 'gw2',
+      scopeKey: 'bot:coder',
+      scope: { kind: 'session', profile: 'coder' },
+    });
+    mgWiring.selectBackgroundSummary({
+      entityType: 'session',
+      entityId: 'shared-sess',
+      _testGw: 'gw2',
+      scopeKey: 'session:shared-sess',
+      scope: { kind: 'session', storedSessionId: 'shared-sess' },
+    });
+    assert.deepEqual(selectedNav, [
+      ['group', 'shared-room', 'gw2'],
+      ['bot', 'coder', 'gw2'],
+      ['session', 'shared-sess', { botName: 'coder', gatewayId: 'gw2' }],
+    ]);
+    mgWiring.dispose();
   } finally {
     globalThis.window = prevWin;
     globalThis.document = prevDoc;

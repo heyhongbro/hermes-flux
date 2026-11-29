@@ -187,3 +187,90 @@ test('profileManagementService: 过期代际的 getAsset 迟到响应不得污�
   assert.equal(deps.getState().sessions[0].botAvatar, undefined, '迟到 getAsset 不得篡改会话头像');
   assert.equal(persistAvatarCount, 0, '迟到 getAsset 不得触发缓存写盘');
 });
+
+test('profileManagementService: openBotChat rekeyScope 与异常回滚恢复 activeFocus/activeSessionId', async () => {
+  const rekeys = [];
+  const focusChanges = [];
+  const deps = createMockProfileDeps({
+    state: {
+      activeGatewayId: 'gw-1',
+      activeFocus: { type: 'session', sessionId: 'sess-orig', gatewayId: 'gw-1' },
+      activeSessionId: 'sess-orig',
+      profiles: [{ name: 'bot-new', displayName: 'New Bot', gatewayId: 'gw-1' }],
+    },
+    gatewayClient: {
+      listProfiles: async () => [],
+      call: async (method) => {
+        if (method === 'session.list') {
+          return { sessions: [{ id: 'fc-bot-1', title: 'Bot Chat', hidden: true, created_at: 1000 }] };
+        }
+        return {};
+      },
+      request: async (method) => {
+        if (method === 'session.list') {
+          return { sessions: [{ id: 'fc-bot-1', title: 'Bot Chat', hidden: true, created_at: 1000 }] };
+        }
+        return null;
+      },
+      fetchSessionMessages: async () => ({ status: 'success', messages: [] }),
+    },
+  });
+  deps.onActiveFocusChanged = () => focusChanges.push(deps.getState().activeSessionId);
+  deps.onRekeyConversationScope = (fromKey, toKey) => rekeys.push([fromKey, toKey]);
+  const service = createProfileManagementService(deps);
+
+  await service.openBotChat('bot-new', 'gw-1');
+  assert.deepEqual(rekeys, [['gw-1::bot:bot-new', 'gw-1::session:fc-bot-1']]);
+  assert.equal(focusChanges.length >= 1, true);
+
+  // session.list 抛出异常时进入 catch 回滚原 activeFocus / activeSessionId（bot 无缓存路径）
+  const rollbackFocus = [];
+  const emptyDeps = createMockProfileDeps({
+    state: {
+      activeGatewayId: 'gw-1',
+      activeFocus: { type: 'bot', botName: 'bot-prev', gatewayId: 'gw-1' },
+      activeSessionId: 'prev-bot-sid',
+      profiles: [{ name: 'bot-empty', displayName: 'Empty', gatewayId: 'gw-1' }],
+    },
+    gatewayClient: {
+      listProfiles: async () => [],
+      call: async () => ({ sessions: [] }),
+      request: async (method) => {
+        if (method === 'session.list') throw new Error('rpc failed');
+        return null;
+      },
+      fetchSessionMessages: async () => ({ status: 'success', messages: [] }),
+    },
+  });
+  emptyDeps.onActiveFocusChanged = () => rollbackFocus.push({ ...emptyDeps.getState().activeFocus });
+  const emptySvc = createProfileManagementService(emptyDeps);
+  await emptySvc.openBotChat('bot-empty', 'gw-1');
+  assert.deepEqual(emptyDeps.getState().activeFocus, { type: 'bot', botName: 'bot-prev', gatewayId: 'gw-1' });
+  assert.equal(emptyDeps.getState().activeSessionId, 'prev-bot-sid');
+  assert.equal(rollbackFocus.length >= 2, true);
+});
+
+test('profileManagementService: 多网关下冷启动无显式 gatewayId 时 openBotChat 从 gatewayHealthSummary.slots[0] 补全归属网关', async () => {
+  const selectedCalls = [];
+  const deps = createMockProfileDeps({
+    state: {
+      gatewayCount: 2,
+      activeGatewayId: '',
+      gatewayHealthSummary: { slots: [{ gatewayId: '__default__', connected: true }, { gatewayId: 'gw-2', connected: true }] },
+      profiles: [{ name: 'newmediaboy', displayName: 'NewMedia' }],
+      activeFocus: { type: 'session', sessionId: 'init' },
+      activeSessionId: 'init',
+    },
+  });
+  deps.botForeverChatCache.set('__default__:newmediaboy', 'fc-nmb-1');
+  deps.selectSession = async (id, opts) => {
+    selectedCalls.push({ id, gatewayId: opts?.gatewayId });
+  };
+  const service = createProfileManagementService(deps);
+
+  await service.openBotChat('newmediaboy');
+
+  assert.equal(deps.getState().activeGatewayId, '__default__');
+  assert.deepEqual(deps.getState().activeFocus, { type: 'bot', botName: 'newmediaboy', gatewayId: '__default__' });
+  assert.deepEqual(selectedCalls, [{ id: 'fc-nmb-1', gatewayId: '__default__' }]);
+});

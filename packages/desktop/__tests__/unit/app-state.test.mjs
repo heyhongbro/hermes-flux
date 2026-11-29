@@ -241,5 +241,33 @@ test('AppState 领域状态模型测试', async (t) => {
       }),
       '',
     );
+
+    // 6. 多网关模式下（gatewayCount >= 2），同 sessionId / projectId 严禁跨网关回落读取他网关 cwd 或 project.path
+    assert.equal(
+      resolveActiveWorkspaceCwd({
+        activeSessionId: 'shared-sid',
+        activeGatewayId: 'gateway1',
+        activeFocus: { type: 'session', sessionId: 'shared-sid', gatewayId: 'gateway1' },
+        gatewayCount: 2,
+        sessionCwds: { 'gateway2::shared-sid': '/ws/gw2-wrong', 'shared-sid': '/ws/unscoped-wrong' },
+        sessions: [{ id: 'shared-sid', gatewayId: 'gateway2', cwd: '/ws/gw2-wrong', projectId: 'p-shared' }],
+        projects: [{ id: 'p-shared', gatewayId: 'gateway2', name: 'P', path: '/ws/gw2-proj' }],
+      }),
+      '',
+    );
+    assert.equal(
+      resolveActiveWorkspaceCwd({
+        activeSessionId: 'shared-sid',
+        activeGatewayId: 'gateway1',
+        activeFocus: { type: 'session', sessionId: 'shared-sid', gatewayId: 'gateway1' },
+        gatewayCount: 2,
+        sessions: [{ id: 'shared-sid', gatewayId: 'gateway1', projectId: 'p-shared' }],
+        projects: [
+          { id: 'p-shared', gatewayId: 'gateway2', name: 'P', path: '/ws/gw2-proj' },
+          { id: 'p-shared', gatewayId: 'gateway1', name: 'P', path: '/ws/gw1-proj' },
+        ],
+      }),
+      '/ws/gw1-proj',
+    );
   });
 });

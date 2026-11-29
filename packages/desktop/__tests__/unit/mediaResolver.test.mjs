@@ -958,3 +958,350 @@ test('deliverableCoordinator: scheduleVerification 隔离 probedMsgCount/probedC
   assert.ok(gwRequests.some((ep) => ep.includes('profile=arch')));
   assert.equal(getStateCount, stateCountAtDispatch);
 });
+
+test('createMediaResolver: 相对路径成果物图片按会话 cwd 兜底解析，file:// URI 归一化读取', async () => {
+  const readAttempts = [];
+  const state = {
+    gatewayUrl: '',
+    profileName: 'default',
+    activeSessionId: 'sess-rel-img',
+    sessions: [{ id: 'sess-rel-img', cwd: 'D:\\work\\proj' }],
+    messages: [],
+  };
+  const resolver = createMediaResolver({
+    getState: () => state,
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      readFile: async (p) => {
+        readAttempts.push(p);
+        if (p === 'D:/work/proj/output/chart.png') {
+          return 'data:image/png;base64,RELOK';
+        }
+        if (p === 'D:/work/proj/local.png') {
+          return 'data:image/png;base64,FILEURLOK';
+        }
+        return null;
+      },
+    }),
+  });
+
+  const relResolved = await resolver.resolveMediaUrl('output/chart.png');
+  assert.equal(relResolved, 'data:image/png;base64,RELOK');
+  assert.deepEqual(readAttempts, ['output/chart.png', 'D:/work/proj/output/chart.png']);
+
+  const fileUriResolved = await resolver.resolveMediaUrl('file:///D:/work/proj/local.png');
+  assert.equal(fileUriResolved, 'data:image/png;base64,FILEURLOK');
+
+  // 边界路径覆盖：空字符串、协议直通、波浪线路径、POSIX file:// 与非法 URI
+  assert.equal(await resolver.resolveMediaUrl(''), null);
+  assert.equal(await resolver.resolveMediaUrl('hermes-media://gw/demo.png'), 'hermes-media://gw/demo.png');
+  assert.equal(await resolver.resolveMediaUrl('~/home-missing.png'), null);
+  assert.equal(await resolver.resolveMediaUrl('file:///tmp/posix-missing.png'), null);
+  assert.equal(await resolver.resolveMediaUrl('file://[invalid-host]/bad.png'), null);
+});
+
+test('createMediaResolver: 含 /ws 路径的网关 URL 仍正确识别同源图片并隔离跨网关过期 profileName', async () => {
+  const seenProxyCalls = [];
+  const state = {
+    gatewayUrl: 'ws://127.0.0.1:8642/ws',
+    gatewayCount: 2,
+    activeGatewayId: 'gw-2',
+    activeFocus: { type: 'session', sessionId: 'sess-gw2', gatewayId: 'gw-2' },
+    profileName: 'newmediaboy',
+    profiles: [{ name: 'newmediaboy', gatewayId: 'gw-1' }],
+    activeSessionId: 'sess-gw2',
+    sessions: [{ id: 'sess-gw2', gatewayId: 'gw-2', cwd: '/srv/work' }],
+    messages: [],
+  };
+  const resolver = createMediaResolver({
+    getState: () => state,
+    getGatewayClient: () => null,
+    getGatewayUrlForGateway: (gw) => (gw === 'gw-2' ? 'ws://127.0.0.1:8642/ws' : 'ws://127.0.0.1:8641/ws'),
+    getDesktopApi: () => ({
+      httpProxy: async ({ baseUrl, path: ep }) => {
+        seenProxyCalls.push({ baseUrl, ep });
+        if (ep.includes('out.png')) {
+          return { dataUrl: 'data:image/png;base64,WSORIGINOK' };
+        }
+        return null;
+      },
+    }),
+  });
+
+  const resolvedHttp = await resolver.resolveMediaUrl('http://127.0.0.1:8642/api/files/download?path=%2Fsrv%2Fout.png');
+  assert.equal(resolvedHttp, 'data:image/png;base64,WSORIGINOK');
+  assert.equal(seenProxyCalls.some((c) => c.ep === '/api/files/download?path=%2Fsrv%2Fout.png'), true);
+
+  const resolvedFile = await resolver.resolveMediaUrl('/srv/work/out.png');
+  assert.equal(resolvedFile, 'data:image/png;base64,WSORIGINOK');
+  assert.equal(
+    seenProxyCalls.some((c) => c.ep.includes('profile=newmediaboy')),
+    false,
+    '跨网关访问普通会话图片时严禁携带 gw-1 的 newmediaboy profile',
+  );
+
+  // Bot 焦点、Group 焦点、会话 botName、无 scheme 网关地址与非法 URL 容错分支
+  const botResolver = createMediaResolver({
+    getState: () => ({
+      gatewayUrl: '127.0.0.1:8642',
+      gatewayCount: 2,
+      activeGatewayId: 'gw-1',
+      activeFocus: { type: 'bot', botName: 'bot-alpha', gatewayId: 'gw-1' },
+      profileName: 'default',
+      profiles: [],
+      activeSessionId: 's-bot',
+      sessions: [],
+      messages: [],
+    }),
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      httpProxy: async ({ path: ep }) => (ep.includes('profile=bot-alpha') ? { dataUrl: 'data:image/png;base64,BOTOK' } : null),
+    }),
+  });
+  assert.equal(await botResolver.resolveMediaUrl('/srv/bot.png'), 'data:image/png;base64,BOTOK');
+  assert.equal(await botResolver.resolveMediaUrl('https://[::invalid/bad.png'), 'https://[::invalid/bad.png');
+
+  const groupResolver = createMediaResolver({
+    getState: () => ({
+      gatewayUrl: 'http://[::invalid',
+      gatewayCount: 1,
+      activeGatewayId: 'gw-1',
+      activeFocus: { type: 'group', roomId: 'room-1' },
+      profileName: 'bot-alpha',
+      profiles: [],
+      activeSessionId: '',
+      sessions: [],
+      messages: [],
+    }),
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      httpProxy: async ({ path: ep }) => (ep.includes('profile=') ? null : { dataUrl: 'data:image/png;base64,GRPOK' }),
+    }),
+  });
+  assert.equal(await groupResolver.resolveMediaUrl('/srv/grp.png'), 'data:image/png;base64,GRPOK');
+
+  const sessBotResolver = createMediaResolver({
+    getState: () => ({
+      gatewayUrl: 'https://gw.example.com',
+      gatewayCount: 1,
+      activeGatewayId: 'gw-1',
+      activeFocus: { type: 'session', sessionId: 's-b' },
+      profileName: 'default',
+      profiles: [],
+      activeSessionId: 's-b',
+      sessions: [{ id: 's-b', botName: 'sess-bot' }],
+      messages: [],
+    }),
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      httpProxy: async ({ path: ep }) => (ep.includes('profile=sess-bot') ? { dataUrl: 'data:image/png;base64,SBOT' } : null),
+    }),
+  });
+  assert.equal(await sessBotResolver.resolveMediaUrl('/srv/sbot.png'), 'data:image/png;base64,SBOT');
+});
+
+test('createMediaResolver: 相对媒体优先唯一后缀匹配 knownFiles/deliverables，缺失时回退 cwd (TC-125 ~ TC-126)', async () => {
+  const attemptedPaths = [];
+  const stateWithKnown = {
+    gatewayUrl: '',
+    activeSessionId: 's-media',
+    sessionCwds: { 's-media': '/opt/data' },
+    messages: [
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: 'rendered',
+        toolCalls: [
+          {
+            name: 'write_file',
+            args: JSON.stringify({
+              path: '/opt/data/cache/scratch/html-demo/img/gradient-rings.png',
+            }),
+          },
+        ],
+      },
+    ],
+  };
+
+  const resolverKnown = createMediaResolver({
+    getState: () => stateWithKnown,
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      readFile: async (p) => {
+        attemptedPaths.push(p);
+        if (p === '/opt/data/cache/scratch/html-demo/img/gradient-rings.png') {
+          return 'data:image/png;base64,SE1ERU1P';
+        }
+        return null;
+      },
+    }),
+  });
+
+  // TC-125: 必须命中 html-demo 全路径，不得错拼 /opt/data/img/gradient-rings.png
+  const hit = await resolverKnown.resolveMediaUrl('img/gradient-rings.png');
+  assert.equal(hit, 'data:image/png;base64,SE1ERU1P');
+  assert.equal(
+    attemptedPaths.includes('/opt/data/img/gradient-rings.png'),
+    false,
+    'TC-125: 命中 knownFiles 时不得退化拼成 /opt/data/img/gradient-rings.png',
+  );
+  assert.deepEqual(attemptedPaths, ['/opt/data/cache/scratch/html-demo/img/gradient-rings.png']);
+
+  // TC-126: knownFiles 为空时，回退 cwd 拼接 /opt/data/img/gradient-rings.png
+  const fallbackAttempts = [];
+  const stateNoKnown = {
+    gatewayUrl: '',
+    activeSessionId: 's-media-empty',
+    sessionCwds: { 's-media-empty': '/opt/data' },
+    messages: [],
+  };
+  const resolverFallback = createMediaResolver({
+    getState: () => stateNoKnown,
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      readFile: async (p) => {
+        fallbackAttempts.push(p);
+        if (p === '/opt/data/img/gradient-rings.png') {
+          return 'data:image/png;base64,Q1dET0s=';
+        }
+        return null;
+      },
+    }),
+  });
+  const fallbackHit = await resolverFallback.resolveMediaUrl('img/gradient-rings.png');
+  assert.equal(fallbackHit, 'data:image/png;base64,Q1dET0s=');
+  assert.ok(fallbackAttempts.includes('/opt/data/img/gradient-rings.png'));
+
+  // SVG 非音频/位图相对媒体通过 getKnownFiles 唯一匹配，不误拼 cwd
+  const svgAttempts = [];
+  const svgResolver = createMediaResolver({
+    getState: () => ({
+      gatewayUrl: '',
+      activeSessionId: 's-svg',
+      sessionCwds: { 's-svg': '/opt/data' },
+      messages: [],
+      artifacts: [],
+    }),
+    getKnownFiles: () => ['/opt/data/cache/scratch/html-demo/img/icon.svg'],
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      readFile: async (p) => {
+        svgAttempts.push(p);
+        if (p === '/opt/data/cache/scratch/html-demo/img/icon.svg') {
+          return '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>';
+        }
+        return null;
+      },
+    }),
+  });
+  const svgHit = await svgResolver.resolveMediaUrl('img/icon.svg');
+  assert.ok(svgHit?.startsWith('data:image/svg+xml;base64,'));
+  assert.deepEqual(svgAttempts, ['/opt/data/cache/scratch/html-demo/img/icon.svg']);
+});
+
+test('createMediaResolver & mediaScope: 补齐 file:// URL、scope 作用域、getClientForGateway 与多网关 profile 过滤分支', async () => {
+  const { buildOpenFileTabKey, resolveScopedMediaProfile } = await import('../../dist/renderer/services/mediaScope.mjs');
+
+  assert.equal(buildOpenFileTabKey(undefined, '/a.txt'), '::/a.txt');
+  assert.equal(buildOpenFileTabKey('gw1', '/a.txt'), 'gw1::/a.txt');
+
+  // resolveScopedMediaProfile: 显式 scope 含/不含 profile/sessionId，matchedSession.botName，gatewayCount > 1 跨网关过滤
+  assert.equal(
+    resolveScopedMediaProfile(
+      {
+        activeSessionId: 's1',
+        profileName: 'coder',
+        gatewayCount: 2,
+        sessions: [{ id: 's1', gatewayId: 'gw1', botName: 'bot-s1' }],
+        profiles: [{ name: 'coder', gatewayId: 'gw2' }],
+      },
+      { gatewayId: 'gw1' },
+    ),
+    'bot-s1',
+  );
+  assert.equal(
+    resolveScopedMediaProfile(
+      {
+        activeSessionId: '',
+        profileName: 'default',
+        gatewayCount: 2,
+        sessions: null,
+        profiles: [],
+      },
+      { gatewayId: 'gw1' },
+    ),
+    'default',
+  );
+  assert.equal(
+    resolveScopedMediaProfile(
+      {
+        activeSessionId: '',
+        profileName: '',
+        gatewayCount: 2,
+        sessions: [],
+        profiles: [],
+      },
+      { gatewayId: 'gw1' },
+    ),
+    undefined,
+  );
+  assert.equal(
+    resolveScopedMediaProfile(
+      {
+        activeSessionId: '',
+        profileName: 'only-gw2',
+        gatewayCount: 2,
+        sessions: [],
+        profiles: [{ name: 'only-gw2', gatewayId: 'gw2' }],
+      },
+      { gatewayId: 'gw1' },
+    ),
+    undefined,
+  );
+
+  // createMediaResolver: file:///C:/... 转换、非法 file:// 兜底、scope.sessionId='' 覆盖、getClientForGateway 分发
+  const clientCalls = [];
+  const state = {
+    gatewayUrl: '',
+    gatewayCount: 2,
+    activeFocus: undefined,
+    activeGatewayId: 'gw-local',
+    activeSessionId: 's-active',
+    profileName: 'default',
+    sessions: [],
+    artifacts: [{ name: '/ws/art/diagram.svg' }],
+    messages: [
+      { id: 'm1', role: 'assistant', content: 'hi' },
+      { id: 'm2', role: 'assistant', content: 'ok', toolCalls: [{ id: 't1', name: 'read_file', args: '{"path":"/ws/tool/a.png"}' }] },
+    ],
+  };
+  const resolver = createMediaResolver({
+    getState: () => state,
+    getDesktopApi: () => ({
+      readFile: async (p) => {
+        if (p === 'C:/win/pic.png') return 'data:image/png;base64,V0lO';
+        if (p === '/unix/pic.png') return 'data:image/png;base64,VU5J';
+        if (p === '/ws/art/diagram.svg') return '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
+        if (p === '/ws/art/media-link.txt') return 'https://cdn.example.com/ok.png';
+        return null;
+      },
+    }),
+    getGatewayClient: () => null,
+    getClientForGateway: (gwId) => {
+      clientCalls.push(gwId);
+      return null;
+    },
+    getGatewayUrlForGateway: (gwId) => (gwId === 'gw1' ? 'http://127.0.0.1:8080' : ''),
+  });
+
+  assert.equal(await resolver.resolveMediaUrl('file:///C:/win/pic.png'), 'data:image/png;base64,V0lO');
+  assert.equal(await resolver.resolveMediaUrl('file:///unix/pic.png'), 'data:image/png;base64,VU5J');
+  assert.equal(await resolver.resolveMediaUrl('file:///%ZZ'), null);
+
+  state.activeGatewayId = 'gw1';
+  const svgFromScoped = await resolver.resolveMediaUrl('diagram.svg', { gatewayId: 'gw1', sessionId: '' });
+  assert.ok(svgFromScoped?.startsWith('data:image/svg+xml;base64,'));
+  const txtLink = await resolver.resolveMediaUrl('/ws/art/media-link.txt', { gatewayId: 'gw1', sessionId: '' });
+  assert.equal(txtLink, 'https://cdn.example.com/ok.png');
+  assert.ok(clientCalls.includes('gw1'));
+});

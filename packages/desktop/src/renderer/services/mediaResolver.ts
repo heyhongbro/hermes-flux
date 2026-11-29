@@ -26,6 +26,8 @@ import {
   encodeUtf8ToBase64,
   extractSessionDeliverables,
   extractUnverifiedCandidatePaths,
+  joinWorkspacePath,
+  matchUniqueKnownAbsolutePath,
   normalizeDeliverableKey,
   resolveFileContent,
   resolvePreviewAsset,
@@ -39,7 +41,10 @@ import {
   resolveActiveWorkspaceCwd,
   type AppState,
 } from '../state/appState.js';
+import { resolveFocusedGatewayId } from '../gateway/multiGatewayCoordinator.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
+import { resolveScopedMediaProfile, type MediaScopeContext } from './mediaScope.js';
+export { resolveScopedMediaProfile, type MediaScopeContext };
 
 export interface MediaResolverDeps {
   getState: () => AppState;
@@ -47,15 +52,60 @@ export interface MediaResolverDeps {
   getGatewayClient: () => HermesGatewayClient | null;
   getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   getGatewayUrlForGateway?: (gatewayId?: string) => string;
+  getKnownFiles?: () => readonly string[];
 }
 
 export interface MediaResolver {
-  resolveMediaUrl(pathOrUrl: string): Promise<string | null>;
+  resolveMediaUrl(pathOrUrl: string, scope?: MediaScopeContext): Promise<string | null>;
 }
 
 const MAX_CACHE_ENTRIES = 64;
 const DIRECT_RENDERABLE_RE = /^(?:data:image\/|data:video\/|data:audio\/|blob:|hermes-(?:media|preview):\/\/)/i;
 const SAFE_RESULT_RE = /^(?:data:image\/|data:video\/|data:audio\/|https?:\/\/|blob:|hermes-(?:media|preview):\/\/)/i;
+
+function isRelativeMediaPath(rawPath: string): boolean {
+  if (!rawPath) return false;
+  if (/^(?:https?:\/\/|data:|blob:|hermes-(?:media|preview):\/\/)/i.test(rawPath)) return false;
+  if (rawPath.startsWith('/') || rawPath.startsWith('~/') || rawPath.startsWith('\\\\') || /^[A-Za-z]:[\\/]/.test(rawPath)) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeMediaTarget(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!/^file:\/\//i.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    const decoded = decodeURIComponent(parsed.pathname || '');
+    return /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded;
+  // gate-degrade: 非法 file:// URL 保持原样交由下游判定
+  } catch {
+    return trimmed;
+  }
+}
+
+function resolveGatewayHttpOrigin(rawGatewayUrl: string): string {
+  const trimmed = (rawGatewayUrl || '').trim();
+  if (!trimmed) return '';
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  const httpUrl = withScheme.replace(/^ws(s?):\/\//i, 'http$1://');
+  try {
+    return new URL(httpUrl).origin.toLowerCase();
+  // gate-degrade: URL 解析失败时回退为去尾斜杠字符串
+  } catch {
+    return httpUrl.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function resolveHttpUrlOrigin(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin.toLowerCase();
+  // gate-degrade: URL 解析失败返回空串交由下游直连
+  } catch {
+    return '';
+  }
+}
 
 /**
  * 构建带并发去重与有界 LRU 缓存的跨端媒体解析器。
@@ -64,29 +114,37 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
   const cache = new Map<string, string>();
   const inflight = new Map<string, Promise<string | null>>();
 
-  async function resolveMediaUrl(pathOrUrl: string): Promise<string | null> {
-    const clean = (pathOrUrl || '').trim();
+  async function resolveMediaUrl(pathOrUrl: string, scope?: MediaScopeContext): Promise<string | null> {
+    const clean = normalizeMediaTarget(pathOrUrl);
     if (!clean) return null;
     if (DIRECT_RENDERABLE_RE.test(clean)) return clean;
 
     const state = deps.getState();
-    const targetGatewayId = state.activeFocus?.gatewayId || state.activeGatewayId;
+    const hasExplicitGateway = scope !== undefined && (scope.gatewayId !== undefined || scope.gatewayUrl !== undefined);
+    const targetGatewayId = hasExplicitGateway
+      ? (scope?.gatewayId || undefined)
+      : (state.activeFocus?.gatewayId || state.activeGatewayId);
     const targetGatewayUrl = (
-      deps.getGatewayUrlForGateway?.(targetGatewayId) ||
-      state.gatewayUrl ||
-      ''
+      hasExplicitGateway
+        ? ((targetGatewayId ? deps.getGatewayUrlForGateway?.(targetGatewayId) : '') || scope?.gatewayUrl || '')
+        : (deps.getGatewayUrlForGateway?.(targetGatewayId) || state.gatewayUrl || '')
     ).trim();
-    const gwOrigin = targetGatewayUrl
-      .replace(/^ws/i, 'http')
-      .replace(/\/+$/, '')
-      .toLowerCase();
-    const isHttp = clean.startsWith('http://') || clean.startsWith('https://');
-    if (isHttp && (!gwOrigin || !clean.toLowerCase().startsWith(gwOrigin))) {
-      return clean;
+    const gwOrigin = resolveGatewayHttpOrigin(targetGatewayUrl);
+    const isHttp = /^https?:\/\//i.test(clean);
+    if (isHttp) {
+      const cleanOrigin = resolveHttpUrlOrigin(clean);
+      if (!gwOrigin || !cleanOrigin || cleanOrigin !== gwOrigin) {
+        return clean;
+      }
     }
 
+    const effectiveProfile = scope
+      ? resolveScopedMediaProfile(state, scope)
+      : resolveScopedMediaProfile(state, targetGatewayId);
+    const targetSessionId =
+      scope && 'sessionId' in scope ? (scope.sessionId || undefined) : (state.activeSessionId || undefined);
     const scopeAnchor = targetGatewayId || targetGatewayUrl || '';
-    const cacheKey = `${scopeAnchor}|${state.profileName}|${state.activeSessionId}|${clean}`;
+    const cacheKey = `${scopeAnchor}|${effectiveProfile || ''}|${targetSessionId || ''}|${clean}`;
     const hit = cache.get(cacheKey);
     if (hit) {
       cache.delete(cacheKey);
@@ -101,34 +159,79 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
       try {
         const cleanNoQuery = clean.split(/[?#]/)[0].toLowerCase();
         const detectedMime = detectPreviewAssetMime(cleanNoQuery);
-        let out = '';
-        if (detectedMime && detectedMime.startsWith('audio/')) {
-          const audioRes = await resolvePreviewAsset(clean, {
-            platformBridge: deps.getDesktopApi() ?? null,
-            gatewayUrl: targetGatewayUrl,
-            profile: state.profileName || undefined,
-            sessionId: state.activeSessionId || undefined,
-            workspaceRoot: resolveActiveWorkspaceCwd(state) || undefined,
-            messages: state.messages,
-          });
-          out = (audioRes.dataUrl || '').trim();
-        } else {
-          const resolved = await resolveFileContent(clean, {
-            platformBridge: deps.getDesktopApi() ?? null,
-            gatewayClient: deps.getClientForGateway
-              ? deps.getClientForGateway(targetGatewayId)
-              : deps.getGatewayClient(),
-            gatewayUrl: targetGatewayUrl,
-            profile: state.profileName || undefined,
-            sessionId: state.activeSessionId || undefined,
-            messages: state.messages,
-          });
-          if (resolved.isBinary || resolved.isTooLarge || resolved.isDirectory) {
-            return null;
+        const workspaceCwd = resolveActiveWorkspaceCwd(state) || undefined;
+
+        let matchedKnownPath = '';
+        if (isRelativeMediaPath(clean)) {
+          const messages = state.messages ?? [];
+          const touched = collectTouchedFiles(messages.flatMap((m) => m.toolCalls ?? []));
+          const delivered = extractSessionDeliverables(toDeliverableInputs(messages)).map((d) => d.path);
+          const artifactPaths = (state.artifacts ?? []).map((a) => a.name).filter(Boolean);
+          const extraKnown = deps.getKnownFiles?.() ?? [];
+          const knownMatch = matchUniqueKnownAbsolutePath(clean, [
+            ...extraKnown,
+            ...delivered,
+            ...touched,
+            ...artifactPaths,
+          ]);
+          if (knownMatch.kind === 'unique') {
+            matchedKnownPath = knownMatch.path;
           }
-          out = resolved.content.trim();
-          if (cleanNoQuery.endsWith('.svg') && out && !out.startsWith('data:') && out.includes('<svg')) {
-            out = `data:image/svg+xml;base64,${encodeUtf8ToBase64(out)}`;
+        }
+        const primaryTarget = matchedKnownPath || clean;
+
+        let out = '';
+        if (detectedMime && (detectedMime.startsWith('audio/') || detectedMime.startsWith('image/'))) {
+          const previewRes = await resolvePreviewAsset(primaryTarget, {
+            platformBridge: deps.getDesktopApi() ?? null,
+            gatewayUrl: targetGatewayUrl,
+            profile: effectiveProfile,
+            sessionId: targetSessionId,
+            workspaceRoot: workspaceCwd,
+            messages: state.messages,
+          });
+          out = (previewRes.dataUrl || '').trim();
+          if (!out && !matchedKnownPath && workspaceCwd && isRelativeMediaPath(clean)) {
+            const joined = joinWorkspacePath(workspaceCwd, clean);
+            if (joined && joined !== clean) {
+              const joinedRes = await resolvePreviewAsset(joined, {
+                platformBridge: deps.getDesktopApi() ?? null,
+                gatewayUrl: targetGatewayUrl,
+                profile: effectiveProfile,
+                sessionId: targetSessionId,
+                workspaceRoot: workspaceCwd,
+                messages: state.messages,
+              });
+              out = (joinedRes.dataUrl || '').trim();
+            }
+          }
+        } else {
+          const resolveNonAudio = async (targetPath: string): Promise<string> => {
+            const resolved = await resolveFileContent(targetPath, {
+              platformBridge: deps.getDesktopApi() ?? null,
+              gatewayClient: deps.getClientForGateway
+                ? deps.getClientForGateway(targetGatewayId)
+                : deps.getGatewayClient(),
+              gatewayUrl: targetGatewayUrl,
+              profile: effectiveProfile,
+              sessionId: targetSessionId,
+              messages: state.messages,
+            });
+            if (resolved.isTooLarge || resolved.isDirectory || resolved.source === 'fallback') {
+              return '';
+            }
+            let content = resolved.content.trim();
+            if (cleanNoQuery.endsWith('.svg') && content && !content.startsWith('data:') && content.includes('<svg')) {
+              content = `data:image/svg+xml;base64,${encodeUtf8ToBase64(content)}`;
+            }
+            return content;
+          };
+          out = await resolveNonAudio(primaryTarget);
+          if (!SAFE_RESULT_RE.test(out) && !matchedKnownPath && workspaceCwd && isRelativeMediaPath(clean)) {
+            const joined = joinWorkspacePath(workspaceCwd, clean);
+            if (joined && joined !== clean) {
+              out = await resolveNonAudio(joined);
+            }
           }
         }
         if (!SAFE_RESULT_RE.test(out)) return null;
@@ -156,6 +259,7 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
 function toDeliverableInputs(messages: readonly MessageViewModel[]): DeliverableMessageInput[] {
   return messages.map((m) => ({
     id: m.id,
+    ...(m.gatewayId ? { gatewayId: m.gatewayId } : {}),
     role: m.role,
     content: m.content,
     toolCalls: m.toolCalls?.map((tc) => ({
@@ -277,7 +381,14 @@ export function createSessionDeliverableCoordinator(
   let cachedDeliverables: DeliverableItem[] = [];
 
   function computeScopeKey(state: AppState): string {
-    return `${state.activeGatewayId || state.gatewayUrl || ''}|${state.profileName || ''}|${resolveActiveViewportKey(state)}`;
+    const gwScope = resolveFocusedGatewayId(state) || state.gatewayUrl || '';
+    return `${gwScope}|${state.profileName || ''}|${resolveActiveViewportKey(state)}`;
+  }
+
+  function filterMessagesForActiveGateway(state: AppState, activeGw?: string): readonly MessageViewModel[] {
+    const messages = state.messages ?? [];
+    if (!activeGw || (state.gatewayCount ?? 1) < 2) return messages;
+    return messages.filter((m) => !m.gatewayId || m.gatewayId === activeGw);
   }
 
   function syncScope(state: AppState): string {
@@ -322,7 +433,8 @@ export function createSessionDeliverableCoordinator(
   function getSessionDeliverables(): DeliverableItem[] {
     const state = deps.getState();
     const scopeKey = syncScope(state);
-    const messages = state.messages ?? [];
+    const activeGw = resolveFocusedGatewayId(state);
+    const messages = filterMessagesForActiveGateway(state, activeGw);
     const nextSigs = messages.map(computeMessageMutationSignature);
     const nextContents = messages.map((m) => m.content);
     const subWritten = getSubagentWrittenPaths();
@@ -352,7 +464,8 @@ export function createSessionDeliverableCoordinator(
     if (state.isStreaming) return;
     const bridge = deps.getDesktopApi();
     if (!bridge) return;
-    const messages = state.messages ?? [];
+    const activeGw = resolveFocusedGatewayId(state);
+    const messages = filterMessagesForActiveGateway(state, activeGw);
     if (messages.length === 0) return;
 
     const scopeKey = syncScope(state);
@@ -378,9 +491,8 @@ export function createSessionDeliverableCoordinator(
       if (k) probedKeys.add(k);
     }
 
-    const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
     const gw = deps.getGatewayUrlForGateway?.(activeGw) || state.gatewayUrl;
-    const profile = state.profileName || undefined;
+    const profile = resolveScopedMediaProfile(state, activeGw);
 
     void verifier
       .verifyPathsExist(candidates, { gatewayUrl: gw, profile, cwd: cwd || undefined })

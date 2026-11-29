@@ -657,4 +657,35 @@ test('InputDockController 领域行为测试', async (t) => {
       globalThis.document = prevDoc;
     }
   });
+
+  await t.test('7. 多网关下 handleInput @提及严格过滤掉其他网关的 Bot 与同名群聊', () => {
+    const { deps, getState } = createMockDeps({
+      gatewayCount: 2,
+      activeGatewayId: 'gw-1',
+      activeFocus: { type: 'session', sessionId: 's-1', gatewayId: 'gw-1' },
+      profiles: [
+        { name: 'alice', displayName: 'Alice GW1', gatewayId: 'gw-1' },
+        { name: 'bob', displayName: 'Bob GW2', gatewayId: 'gw-2' },
+      ],
+      groupRooms: [
+        { roomId: 'shared-room', name: 'GW1 Room', members: ['alice'], gatewayId: 'gw-1' },
+        { roomId: 'shared-room', name: 'GW2 Room', members: ['bob'], gatewayId: 'gw-2' },
+      ],
+    });
+    const ctrl = createInputDockController(deps);
+    ctrl.handleInput({ value: '@', selectionStart: 1 });
+    assert.deepEqual(
+      getState().mentionItems.map((it) => it.detail),
+      ['alice'],
+      '单聊 @ 候选必须过滤掉 gw-2 的 Bot',
+    );
+
+    deps.commitState({
+      activeFocus: { type: 'group', roomId: 'shared-room', gatewayId: 'gw-1' },
+    });
+    ctrl.handleInput({ value: '@', selectionStart: 1 });
+    const names = getState().mentionItems.map((it) => it.name);
+    assert.equal(names.includes('alice'), true);
+    assert.equal(names.includes('bob'), false);
+  });
 });

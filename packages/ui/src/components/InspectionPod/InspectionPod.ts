@@ -39,6 +39,7 @@ export interface InspectionPodProps {
   // Multi-tab file management
   openFiles?: OpenFileItem[];
   activeFilePath?: string;
+  activeFileTabKey?: string;
   // Preview view options
   viewMode?: FileViewMode;
   showLineNumbers?: boolean;
@@ -127,8 +128,14 @@ export function renderInspectionPod(props: InspectionPodProps): string {
     }
 
     let currentFile: OpenFileItem | undefined;
-    if (props.activeFilePath) {
-      currentFile = files.find((f) => f.path === props.activeFilePath);
+    if (props.activeFileTabKey) {
+      const byTabKey = files.find((f) => f.tabKey === props.activeFileTabKey);
+      if (byTabKey && (!props.activeFilePath || byTabKey.path === props.activeFilePath)) {
+        currentFile = byTabKey;
+      }
+    }
+    if (!currentFile && props.activeFilePath) {
+      currentFile = files.find((f) => f.tabKey === props.activeFilePath || f.path === props.activeFilePath);
     }
     if (!currentFile && files.length > 0) {
       currentFile = files[0];
@@ -184,7 +191,7 @@ export function renderInspectionPod(props: InspectionPodProps): string {
               <div class="inspector-tabs-list">
                 ${
                   files.length > 0
-                    ? files.map((file) => renderFileTab(file, currentFile?.path === file.path)).join('')
+                    ? files.map((file) => renderFileTab(file, currentFile === file)).join('')
                     : `<div class="inspector-empty-tab-hint">${t('inspector.noOpenFiles')}</div>`
                 }
               </div>

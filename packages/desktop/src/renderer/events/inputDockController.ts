@@ -432,12 +432,17 @@ export class InputDockController {
       const query = mentionToken.query;
       const agentItems: MentionReferenceOption[] = [];
       const isGroupChat = state.activeFocus.type === 'group';
+      const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+      const allowCrossGw = !focusedGw || (state.gatewayCount ?? 1) < 2;
 
       if (!mentionToken.isPath) {
         if (isGroupChat) {
           agentItems.push({ type: 'agent', name: 'all', detail: this.deps.t('mention.allDetail') });
           const activeRoomId = state.activeFocus.type === 'group' ? state.activeFocus.roomId : undefined;
-          const currentRoom = state.groupRooms.find((r) => r.roomId === activeRoomId);
+          const currentRoom =
+            state.groupRooms.find(
+              (r) => r.roomId === activeRoomId && (!focusedGw || !r.gatewayId || r.gatewayId === focusedGw),
+            ) ?? (allowCrossGw ? state.groupRooms.find((r) => r.roomId === activeRoomId) : undefined);
           if (currentRoom) {
             for (const member of currentRoom.members) {
               agentItems.push({ type: 'agent', name: member, detail: this.deps.t('mention.groupMember') });
@@ -446,6 +451,7 @@ export class InputDockController {
         } else {
           const selfName = state.activeFocus.type === 'bot' ? state.activeFocus.botName : null;
           for (const p of state.profiles) {
+            if (!allowCrossGw && p.gatewayId && p.gatewayId !== focusedGw) continue;
             if (selfName && (p.name === selfName || p.displayName === selfName)) continue;
             agentItems.push({ type: 'agent', name: p.displayName || p.name, detail: p.name });
           }

@@ -57,6 +57,7 @@ export function buildInspectorProps(
     isFullscreen: state.inspectorFullscreen,
     openFiles: state.openFiles,
     activeFilePath: state.activeFilePath,
+    activeFileTabKey: state.activeFileTabKey,
     viewMode: state.fileViewMode,
     showLineNumbers: state.fileShowLineNumbers,
     wordWrap: state.fileWordWrap,
@@ -111,4 +112,33 @@ export function syncInspectorRailChrome(
       }
     }
   });
+}
+
+/**
+ * 同步 `#flux-inspector-files-host` 内容；收起或切至非 `files` 模式时立即清空宿主以卸载隐藏 `<iframe>`。
+ */
+export function syncInspectorFilesHost(
+  root: ParentNode,
+  state: AppState,
+  targetMode: string,
+  lastHtml: string | null,
+  getSessionDeliverables?: () => readonly DeliverableItem[],
+): string | null {
+  const filesHost = root.querySelector('#flux-inspector-files-host') as HTMLElement | null;
+  if (state.inspectorCollapsed || targetMode !== 'files') {
+    if (filesHost && (filesHost.innerHTML !== '' || filesHost.childElementCount > 0)) {
+      filesHost.innerHTML = '';
+    }
+    return null;
+  }
+  if (!filesHost) return lastHtml;
+  const nextFilesHtml = renderInspectionPod({
+    ...buildInspectorProps(state, false, getSessionDeliverables),
+    innerOnly: true,
+  });
+  if (lastHtml !== nextFilesHtml || filesHost.childElementCount === 0) {
+    filesHost.innerHTML = nextFilesHtml;
+    return nextFilesHtml;
+  }
+  return lastHtml;
 }
