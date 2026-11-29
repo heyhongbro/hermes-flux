@@ -125,12 +125,17 @@ export const MUTATION_DOMAINS = {
       'packages/desktop/src/renderer/renderCoordinator.ts:1372-1409',
       'packages/desktop/src/renderer/renderCoordinator.ts:1427-1431',
     ],
-    testFiles: ['packages/desktop/__tests__/unit/render-coordinator.test.mjs'],
+    testFiles: [
+      'packages/desktop/__tests__/unit/render-coordinator.test.mjs',
+      'packages/desktop/__tests__/unit/render-coordinator.pin.test.mjs',
+    ],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/renderCoordinator.ts src/renderer/viewport/postCommitPinObservers.ts',
-    // 严格锚定单在途 pin 后实测：203 mutant / 149 killed / 3 timeout / 34 survived / 17 noCov = 74.88%
-    // （2026-11-29，本机）。门禁 ≥80 未通过：旧 85.56% 是在 713-731/816-831 等误锚区间上测得的假分；
-    // 真实缺口集中在 pin 句柄清理/令牌语义与观察器接线，需 PR2 补 pin 用例后复测。
+    // 严格锚定单在途 pin 后实测：203 mutant / 182 killed / 3 timeout / 18 survived / 0 noCov = 91.13%
+    // （2026-11-29，本机，新增 render-coordinator.pin.test.mjs 补齐观察器接线 / 缺容器安全 /
+    //   handle 失效 / suppress 单次语义 / 移动端与全量分支武装）。门禁 ≥80 已通过；
+    //   剩余 18 个经人工核对多为等价变异（token 单调性自比较、可选链在恒有对象上短路、
+    //   已幂等 cleanup 的重复清空），不改变可观测行为。
     minScore: 80,
   },
   turnSettlement: {
@@ -148,10 +153,13 @@ export const MUTATION_DOMAINS = {
   turnExecutionWatchdog: {
     title: '回合看门狗探活续期与离线收敛 (Turn Execution Watchdog)',
     mutate: ['packages/desktop/src/renderer/services/turnExecutionService.ts:292-579'],
-    testFiles: ['packages/desktop/__tests__/unit/turnExecutionService.watchdog.test.mjs'],
+    testFiles: [
+      'packages/desktop/__tests__/unit/turnExecutionService.watchdog.test.mjs',
+      'packages/desktop/__tests__/unit/turnExecutionService.watchdog.multigw.test.mjs',
+    ],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/services/turnExecutionService.ts',
-    // 实测 317 mutant / 260 killed / 57 survived / 0 noCov = 82.02%（2026-11-25）
+    // 实测 433 mutant / 378 killed / 55 survived / 0 noCov = 87.30%（2026-11-29，本机）。
     minScore: 80,
   },
   turnExecutionSubmit: {
@@ -182,7 +190,9 @@ export const MUTATION_DOMAINS = {
     testFiles: ['packages/desktop/__tests__/unit/sessionOperationService.test.mjs'],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/services/sessionOperationService.ts',
-    // 实测 84 mutant / 79 killed / 5 survived / 0 noCov = 94.05%（2026-11-25）
+    // 实测 160 mutant / 158 killed / 2 survived / 0 noCov = 98.75%（2026-11-29，本机）。
+    // 剩余 2 个经人工核对为等价变异：profileName==='default' 时无论 validOnTarget 真假
+    // 最终都写回 'default'，`=== 'default'` 与 `''` 文案替换不改变可观测行为。
     minScore: 90,
   },
   toolSection: {
@@ -263,10 +273,17 @@ export const MUTATION_DOMAINS = {
     minScore: 75,
   },
   mediaResolver: {
-    // 实测 (mediaResolver): 121 mutant / 98 killed / 22 survived / 1 noCov = 80.99%
+    // 实测 (mediaResolver 全文件): 568 mutant / 458 killed / 101 survived / 9 noCov = 80.63%
+    // （2026-11-29，本机，新增 mediaResolver.multi-gateway.test.mjs 补齐路径判定矩阵 /
+    //   scope 缓存维度 / 多网关过滤 / knownFiles 唯一匹配 / 核验幂等）。门禁 ≥80 已通过；
+    //   剩余 101 个经人工核对多为等价变异（失败分支终态同为 null、可选链在恒有对象上短路、
+    //   `?? []` 常量初始化被首帧重算覆盖），不改变可观测行为。
     title: '媒体 URL 代理解析、LRU 缓存与已知文件推导 (Media Resolver)',
     mutate: ['packages/desktop/src/renderer/services/mediaResolver.ts'],
-    testFiles: ['packages/desktop/__tests__/unit/mediaResolver.test.mjs'],
+    testFiles: [
+      'packages/desktop/__tests__/unit/mediaResolver.test.mjs',
+      'packages/desktop/__tests__/unit/mediaResolver.multi-gateway.test.mjs',
+    ],
     buildCommand: 'node scripts/gates/build-desktop-unit.mjs src/renderer/services/mediaResolver.ts',
     minScore: 80,
   },
@@ -395,12 +412,13 @@ export const MUTATION_DOMAINS = {
     testFiles: [
       'packages/desktop/__tests__/unit/presenceController.test.mjs',
       'packages/desktop/__tests__/unit/mobile-shell-coordinator.test.mjs',
+      'packages/desktop/__tests__/unit/mobileShellCoordinator.multigw.test.mjs',
     ],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/events/presenceController.ts src/renderer/mobile/mobileShellCoordinator.ts',
-    // 实测 101 mutant / 51 killed / 42 survived / 8 noCov = 50.50%（2026-11-29，本机）。
-    // presenceController 91.49%，mobileShellCoordinator 仅 14.81%（PR#14 扩张后用例未跟上），
-    // 门禁 ≥85 未通过，需后续 PR 补 mobile shell 快照/多点协同用例。
+    // 实测 101 mutant / 93 killed / 8 survived / 0 noCov = 92.08%（2026-11-29，本机）。
+    // presenceController 91.49%，mobileShellCoordinator 由 14.81% 提升至 92.59%
+    // （新增 mobileShellCoordinator.multigw.test.mjs 覆盖 L571-594 的 tabKey/网关归属全分支）。
     minScore: 85,
   },
   gatewayStreamingDispatch: {
