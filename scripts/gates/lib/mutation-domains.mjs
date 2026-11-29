@@ -89,7 +89,8 @@ export const MUTATION_DOMAINS = {
   streamViewport: {
     title: '流视口占位高度去重与中性补偿 (Stream Viewport Intrinsic)',
     // 分段必须覆盖本次逻辑的全部输入与输出契约：
-    // 190-215 上限常量、455-540 淘汰与采样去重、570-760 变量写入/中性补偿/锚点采集
+    // 190-217 单链推进闸门/采样去重上限常量与视口记忆字段、483-571 淘汰与采样去重、
+    // 601-791 变量写入/中性补偿/锚点采集
     mutate: [
       'packages/desktop/src/renderer/viewport/streamViewportManager.ts:190-217',
       'packages/desktop/src/renderer/viewport/streamViewportManager.ts:483-571',
@@ -106,23 +107,37 @@ export const MUTATION_DOMAINS = {
   },
   renderCoordinatorPin: {
     title: '渲染协调提交后单在途贴底锚定 (Render Coordinator Pin)',
+    // 区间必须只覆盖「单在途 pin 句柄 + 视口裁决 + 多帧收敛」本身：
+    //   404-476 单在途句柄（cancel/arm/cleanup 契约）、484-505 提交后观察器接线、
+    //   936-941 贴底输入标志、1043-1059 视口裁决与取消/锚点选择、
+    //   1075-1077 / 1161-1163 / 1177-1179 三条渲染分支的武装调用点、
+    //   1372-1409 多帧防漂移收敛循环、1427-1431 dispose 取消。
+    // 历史误锚：713-731 实为 bindInspectorController.onExited + syncTitlebar，
+    //   816-831 实为 mountTitlebar 窗口按钮，251-315 属会话进入探针与协调器初始化，均已剔除。
     mutate: [
-      'packages/desktop/src/renderer/renderCoordinator.ts:247-310',
-      'packages/desktop/src/renderer/renderCoordinator.ts:706-724',
-      'packages/desktop/src/renderer/renderCoordinator.ts:809-824',
-      'packages/desktop/src/renderer/renderCoordinator.ts:1018-1075',
+      'packages/desktop/src/renderer/renderCoordinator.ts:404-476',
+      'packages/desktop/src/renderer/renderCoordinator.ts:484-505',
+      'packages/desktop/src/renderer/renderCoordinator.ts:936-941',
+      'packages/desktop/src/renderer/renderCoordinator.ts:1043-1059',
+      'packages/desktop/src/renderer/renderCoordinator.ts:1075-1077',
+      'packages/desktop/src/renderer/renderCoordinator.ts:1161-1163',
+      'packages/desktop/src/renderer/renderCoordinator.ts:1177-1179',
+      'packages/desktop/src/renderer/renderCoordinator.ts:1372-1409',
+      'packages/desktop/src/renderer/renderCoordinator.ts:1427-1431',
     ],
     testFiles: ['packages/desktop/__tests__/unit/render-coordinator.test.mjs'],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/renderCoordinator.ts src/renderer/viewport/postCommitPinObservers.ts',
-    // 实测 180 mutant / 151 killed / 3 timeout / 26 survived / 0 noCov = 85.56%（2026-11-18）
+    // 严格锚定单在途 pin 后实测：203 mutant / 149 killed / 3 timeout / 34 survived / 17 noCov = 74.88%
+    // （2026-11-29，本机）。门禁 ≥80 未通过：旧 85.56% 是在 713-731/816-831 等误锚区间上测得的假分；
+    // 真实缺口集中在 pin 句柄清理/令牌语义与观察器接线，需 PR2 补 pin 用例后复测。
     minScore: 80,
   },
   turnSettlement: {
     title: '流式回合收口与状态收敛 (Turn Settlement)',
     mutate: [
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:589-770',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:869-912',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:592-777',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:876-919',
     ],
     testFiles: ['packages/desktop/__tests__/unit/gatewayEventDispatcher.settlement.test.mjs'],
     buildCommand:
@@ -132,7 +147,7 @@ export const MUTATION_DOMAINS = {
   },
   turnExecutionWatchdog: {
     title: '回合看门狗探活续期与离线收敛 (Turn Execution Watchdog)',
-    mutate: ['packages/desktop/src/renderer/services/turnExecutionService.ts:275-552'],
+    mutate: ['packages/desktop/src/renderer/services/turnExecutionService.ts:292-579'],
     testFiles: ['packages/desktop/__tests__/unit/turnExecutionService.watchdog.test.mjs'],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/services/turnExecutionService.ts',
@@ -142,9 +157,9 @@ export const MUTATION_DOMAINS = {
   turnExecutionSubmit: {
     title: '回合并发提交、打断与流式绑定 (Turn Execution Submit & Interrupt)',
     mutate: [
-      'packages/desktop/src/renderer/services/turnExecutionService.ts:877-882',
-      'packages/desktop/src/renderer/services/turnExecutionService.ts:1063-1139',
-      'packages/desktop/src/renderer/services/turnExecutionService.ts:1218-1290',
+      'packages/desktop/src/renderer/services/turnExecutionService.ts:912-917',
+      'packages/desktop/src/renderer/services/turnExecutionService.ts:1101-1177',
+      'packages/desktop/src/renderer/services/turnExecutionService.ts:1256-1328',
     ],
     testFiles: [
       'packages/desktop/__tests__/unit/turnExecutionService.submit.test.mjs',
@@ -158,11 +173,11 @@ export const MUTATION_DOMAINS = {
   sessionSelectToolPatch: {
     title: '会话切回流式工具补刷与删除清理 (Session Select & Delete Cleanup)',
     mutate: [
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:386-387',
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:400-407',
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:835-844',
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:875-899',
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:922-935',
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:388-389',
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:402-409',
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:838-848',
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:879-922',
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:940-953',
     ],
     testFiles: ['packages/desktop/__tests__/unit/sessionOperationService.test.mjs'],
     buildCommand:
@@ -172,10 +187,12 @@ export const MUTATION_DOMAINS = {
   },
   toolSection: {
     title: '工具区块流式/收口原子交接 (ToolSection Key Swap)',
-    mutate: ['packages/ui/src/components-react/conversation/ToolCapsule.tsx:378-387'],
+    // 区间锁定 ToolSection 的流式/收口所有权交接：`key="streaming"` 空壳与
+    // `key="settled"` 内容块的原子切换。历史 378-387 落在无关 SVG 图标属性上，已修正；
+    // 实测 5 mutant / 5 killed = 100.00%（2026-11-29，本机）。
+    mutate: ['packages/ui/src/components-react/conversation/ToolCapsule.tsx:439-446'],
     testFiles: ['packages/ui/__tests__/streaming-anchor-contract.test.mjs'],
     buildCommand: 'npm run build:ui',
-    // 实测 7 mutant / 6 killed / 0 survived / 1 noCov = 85.71%（覆盖分 100%）（2026-11-18）
     minScore: 70,
   },
   avatarSize: {
@@ -240,7 +257,7 @@ export const MUTATION_DOMAINS = {
   deliverables: {
     // 实测 (deliverables :134-620): 761 mutant / 614 killed / 2 timeout / 140 survived / 5 noCov = 80.95%
     title: '回合与会话成果物提取与 MEDIA 标签剥离 (Deliverables Engine)',
-    mutate: ['packages/core/src/session/deliverables.ts:134-620'],
+    mutate: ['packages/core/src/session/deliverables.ts:136-628'],
     testFiles: ['packages/core/__tests__/session/deliverables.test.mjs'],
     buildCommand: 'npm run build:core',
     minScore: 75,
@@ -258,7 +275,7 @@ export const MUTATION_DOMAINS = {
     title: '浮动媒体灯箱手势与回合交付物画廊 (MediaLightbox & TurnDeliverables)',
     mutate: [
       'packages/ui/src/components-react/conversation/MediaLightbox.tsx:50-128',
-      'packages/ui/src/components-react/conversation/TurnDeliverables.tsx:47-142',
+      'packages/ui/src/components-react/conversation/TurnDeliverables.tsx:49-157',
     ],
     testFiles: ['packages/ui/__tests__/media-lightbox.test.mjs'],
     buildCommand: 'npm run build:ui',
@@ -331,7 +348,7 @@ export const MUTATION_DOMAINS = {
   },
   liveStreamCoordHydration: {
     title: '实时流解析、同步与远端补全协调器 (Live Stream Hydration)',
-    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:200-561'],
+    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:200-563'],
     testFiles: [
       'packages/desktop/__tests__/unit/liveStreamCoordinator.test.mjs',
       'packages/desktop/__tests__/unit/liveStreamCoordinator.boundaries.test.mjs',
@@ -343,7 +360,7 @@ export const MUTATION_DOMAINS = {
   },
   liveStreamCoordAttach: {
     title: '实时流恢复挂载与观察者投影协调器 (Live Stream Attach & Observer)',
-    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:563-848'],
+    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:565-852'],
     testFiles: [
       'packages/desktop/__tests__/unit/liveStreamCoordinator.test.mjs',
       'packages/desktop/__tests__/unit/liveStreamCoordinator.boundaries.test.mjs',
@@ -356,12 +373,12 @@ export const MUTATION_DOMAINS = {
   messageLoadingStreaming: {
     title: '会话加载权威对账与恢复状态机 (Message Loading Streaming)',
     mutate: [
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:184-209',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:235-275',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:427-492',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:547-629',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:736-770',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:860-888',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:185-210',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:236-276',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:451-516',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:571-654',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:761-795',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:885-913',
     ],
     testFiles: ['packages/desktop/__tests__/unit/messageLoadingService.test.mjs'],
     buildCommand:
@@ -372,8 +389,8 @@ export const MUTATION_DOMAINS = {
   multideviceHooks: {
     title: '多端协同状态与桌面/移动端钩子 (Multidevice Hooks)',
     mutate: [
-      'packages/desktop/src/renderer/events/presenceController.ts:94-150',
-      'packages/desktop/src/renderer/mobile/mobileShellCoordinator.ts:559-576',
+      'packages/desktop/src/renderer/events/presenceController.ts:95-151',
+      'packages/desktop/src/renderer/mobile/mobileShellCoordinator.ts:571-594',
     ],
     testFiles: [
       'packages/desktop/__tests__/unit/presenceController.test.mjs',
@@ -381,15 +398,17 @@ export const MUTATION_DOMAINS = {
     ],
     buildCommand:
       'node scripts/gates/build-desktop-unit.mjs src/renderer/events/presenceController.ts src/renderer/mobile/mobileShellCoordinator.ts',
-    // 实测 69 mutant / 60 killed / 9 survived / 0 noCov = 86.96%（2026-11-25）
+    // 实测 101 mutant / 51 killed / 42 survived / 8 noCov = 50.50%（2026-11-29，本机）。
+    // presenceController 91.49%，mobileShellCoordinator 仅 14.81%（PR#14 扩张后用例未跟上），
+    // 门禁 ≥85 未通过，需后续 PR 补 mobile shell 快照/多点协同用例。
     minScore: 85,
   },
   gatewayStreamingDispatch: {
     title: '网关流式事件动作分发 (Gateway Streaming Dispatch)',
     mutate: [
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:236-270',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:331-451',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:470-583',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:238-272',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:334-454',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:473-586',
     ],
     testFiles: [
       'packages/desktop/__tests__/unit/gatewayEventDispatcher.dispatch.test.mjs',
@@ -403,11 +422,11 @@ export const MUTATION_DOMAINS = {
   gatewayFrameAndReconnect: {
     title: '网关帧解析与重连续流 (Gateway Frame & Reconnect)',
     mutate: [
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:224-234',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:801-867',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:914-1001',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1321-1323',
-      'packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:850-918',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:226-236',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:808-874',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:921-1008',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1328-1330',
+      'packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:854-922',
     ],
     testFiles: ['packages/desktop/__tests__/unit/gatewayEventDispatcher.reconnect.test.mjs'],
     buildCommand:

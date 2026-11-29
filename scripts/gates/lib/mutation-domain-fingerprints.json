@@ -1,0 +1,856 @@
+{
+  "version": 1,
+  "algorithm": "sha256-16/trim-collapse",
+  "domains": {
+    "streamViewport": [
+      {
+        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:190-217",
+        "hash": "7076c6ef9c8c38ba",
+        "head": "*/",
+        "tail": "public getSessionScrollMemory(): SessionScrollMemory {",
+        "headSeq": [
+          "*/",
+          "private pinFrameInFlight = false;",
+          "private pinFrameSerial = 0;"
+        ],
+        "tailSeq": [
+          "private insetSyncScheduled = false;",
+          "constructor(private readonly host: StreamViewportHost) {}",
+          "public getSessionScrollMemory(): SessionScrollMemory {"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:483-571",
+        "hash": "033d1cd4139be968",
+        "head": "this.setInitialBottomSettling(true);",
+        "tail": "continue;",
+        "headSeq": [
+          "this.setInitialBottomSettling(true);",
+          "this.settleInitialBottom();",
+          "}"
+        ],
+        "tailSeq": [
+          "const dedupKey = turnId ? `${activeSessionId}:${turnId}` : '';",
+          "if (dedupKey ? this.sampledTurnKeys.has(dedupKey) : this.sampledTurnElements.has(turn)) {",
+          "continue;"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:601-791",
+        "hash": "6b0c70b6a46d3b09",
+        "head": "}",
+        "tail": "prevScrollHeight: capturedScrollHeight,",
+        "headSeq": [
+          "}",
+          "/**",
+          "* 把当前估算的回合占位高度写进 CSS 变量，并对因离屏占位高度变化引起的 scrollHeight 跳变做视口中性补偿。"
+        ],
+        "tailSeq": [
+          "this.applyIntrinsicHeightVariable(stream, {",
+          "wasNearBottom,",
+          "prevScrollHeight: capturedScrollHeight,"
+        ]
+      }
+    ],
+    "renderCoordinatorPin": [
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:404-476",
+        "hash": "e8b3ffa9614bf24b",
+        "head": "/**",
+        "tail": "}",
+        "headSeq": [
+          "/**",
+          "* 【单在途渲染后贴底句柄 (Why)】",
+          "* 每次 `messagesChanged && pinBottom` 的渲染都会挂起多帧贴底收敛，"
+        ],
+        "tailSeq": [
+          "cleanup,",
+          "};",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:484-505",
+        "hash": "fa2a2da72da7032c",
+        "head": "const postCommitPinObservers = deps.reassertActivePin",
+        "tail": "}",
+        "headSeq": [
+          "const postCommitPinObservers = deps.reassertActivePin",
+          "? createPostCommitPinObservers({",
+          "getMessageHost: () => (typeof document === 'undefined' ? null : document.getElementById('react-message-list-host')),"
+        ],
+        "tailSeq": [
+          "if (typeof document === 'undefined' || !deps.reassertActivePin) return;",
+          "postCommitPinObservers?.ensure();",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:936-941",
+        "hash": "c331ad9ac37e5858",
+        "head": "const suppressPinOnce = suppressPinBottomOnce;",
+        "tail": "const wasNearBottom = deps.isStreamNearBottom(streamEl);",
+        "headSeq": [
+          "const suppressPinOnce = suppressPinBottomOnce;",
+          "suppressPinBottomOnce = false;",
+          "const forcedBottom = suppressPinOnce ? false : pendingScrollToBottom;"
+        ],
+        "tailSeq": [
+          "pendingScrollToBottom = false;",
+          "const streamEl = document.getElementById('conversation-stream');",
+          "const wasNearBottom = deps.isStreamNearBottom(streamEl);"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:1043-1059",
+        "hash": "944a6d32b9bfbaf4",
+        "head": "const scrollDecision = decideViewportPin({",
+        "tail": "const applyAnchorAfterDom = () => { if (scrollDecision.applyAnchor) deps.applyStreamAnchor(streamAnchor, pinBottom); };",
+        "headSeq": [
+          "const scrollDecision = decideViewportPin({",
+          "enterPending: deps.isSessionEnterPending(),",
+          "forcedBottom,"
+        ],
+        "tailSeq": [
+          "const streamAnchor = chooseViewportAnchor(scrollDecision, () => deps.captureStreamAnchor(), fallbackAnchor);",
+          "// 单点 apply：三个渲染分支共用同一判定，避免分支漂移。",
+          "const applyAnchorAfterDom = () => { if (scrollDecision.applyAnchor) deps.applyStreamAnchor(streamAnchor, pinBottom); };"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:1075-1077",
+        "hash": "e04959d01049ca00",
+        "head": "if (shouldArmPostRenderPin) {",
+        "tail": "}",
+        "headSeq": [
+          "if (shouldArmPostRenderPin) {",
+          "armedPostRenderPin = armPostRenderPinAnchor();",
+          "}"
+        ],
+        "tailSeq": [
+          "if (shouldArmPostRenderPin) {",
+          "armedPostRenderPin = armPostRenderPinAnchor();",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:1161-1163",
+        "hash": "e04959d01049ca00",
+        "head": "if (shouldArmPostRenderPin) {",
+        "tail": "}",
+        "headSeq": [
+          "if (shouldArmPostRenderPin) {",
+          "armedPostRenderPin = armPostRenderPinAnchor();",
+          "}"
+        ],
+        "tailSeq": [
+          "if (shouldArmPostRenderPin) {",
+          "armedPostRenderPin = armPostRenderPinAnchor();",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:1177-1179",
+        "hash": "e04959d01049ca00",
+        "head": "if (shouldArmPostRenderPin) {",
+        "tail": "}",
+        "headSeq": [
+          "if (shouldArmPostRenderPin) {",
+          "armedPostRenderPin = armPostRenderPinAnchor();",
+          "}"
+        ],
+        "tailSeq": [
+          "if (shouldArmPostRenderPin) {",
+          "armedPostRenderPin = armPostRenderPinAnchor();",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:1372-1409",
+        "hash": "2fbc102f4250e92d",
+        "head": "if (armedPostRenderPin) {",
+        "tail": "});",
+        "headSeq": [
+          "if (armedPostRenderPin) {",
+          "// 【多帧防漂移收敛 (Why)】React 19 异步提交 + 虚拟窗口 ResizeObserver 重放可能晚于前 2 帧，",
+          "// 且提交瞬间替换 #msg-content-* 节点时 Blink `overflow-anchor: auto` 会把视口锚定到上方用户提示词。"
+        ],
+        "tailSeq": [
+          "deps.stabilizeStreamAnchor(streamAnchor);",
+          "}",
+          "});"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/renderCoordinator.ts:1427-1431",
+        "hash": "1c84484cbee0526a",
+        "head": "function dispose(): void {",
+        "tail": "postCommitPinObservers?.dispose();",
+        "headSeq": [
+          "function dispose(): void {",
+          "lastRenderedScopeKey = null;",
+          "lastInspectorFilesHtml = null;"
+        ],
+        "tailSeq": [
+          "lastInspectorFilesHtml = null;",
+          "cancelActivePostRenderPin();",
+          "postCommitPinObservers?.dispose();"
+        ]
+      }
+    ],
+    "turnSettlement": [
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:592-777",
+        "hash": "620aa0799a895681",
+        "head": "case 'turn-completed': {",
+        "tail": "break;",
+        "headSeq": [
+          "case 'turn-completed': {",
+          "// 【贴底意图必须在 flush / finalReplace 改写 DOM 之前捕获 (Why)】",
+          "// flush() 与 setMessageContent() 会瞬间撑高 #msg-content-*，若等到 render()"
+        ],
+        "tailSeq": [
+          "deps.scheduleSessionsRefresh();",
+          "if (matchesActiveGw) liveCoord.scheduleActiveSessionIdleSync();",
+          "break;"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:876-919",
+        "hash": "5fedd522a8a18fbb",
+        "head": "function settleTurnTerminalView(",
+        "tail": "}",
+        "headSeq": [
+          "function settleTurnTerminalView(",
+          "streamRegistry: LiveStreamRegistry | undefined,",
+          "state: AppState,"
+        ],
+        "tailSeq": [
+          "deps.disarmTurnWatchdog();",
+          "}",
+          "}"
+        ]
+      }
+    ],
+    "turnExecutionWatchdog": [
+      {
+        "spec": "packages/desktop/src/renderer/services/turnExecutionService.ts:292-579",
+        "hash": "e2a95e30b9f5abec",
+        "head": "// 【动态滑动看门狗】双层时序 + 权威探活续期：空闲静默先询问网关是否仍在运行，避免长耗时工具/深思考误杀",
+        "tail": "}",
+        "headSeq": [
+          "// 【动态滑动看门狗】双层时序 + 权威探活续期：空闲静默先询问网关是否仍在运行，避免长耗时工具/深思考误杀",
+          "let watchdogProbeGeneration = 0;",
+          "let consecutiveProbeFailures = 0;"
+        ],
+        "tailSeq": [
+          "if ((state.gatewayCount ?? 1) < 2 || !activeGw || !ctx.activeStreamingMessageId) return true;",
+          "return sessionTurnOwner.get(scopedEntityKey(activeGw, state.activeSessionId)) === ctx.activeStreamingMessageId;",
+          "}"
+        ]
+      }
+    ],
+    "turnExecutionSubmit": [
+      {
+        "spec": "packages/desktop/src/renderer/services/turnExecutionService.ts:912-917",
+        "hash": "1dc5caeb129d60cf",
+        "head": "releaseTurnOwnership(ctx.activeStreamingMessageId, interruptedSessionId, interruptedBotName);",
+        "tail": "const tracker = deps.getActivityTransitionTracker();",
+        "headSeq": [
+          "releaseTurnOwnership(ctx.activeStreamingMessageId, interruptedSessionId, interruptedBotName);",
+          "if (interruptedSessionId) {",
+          "resolveStreamReg(activeGw)?.removeSession(interruptedSessionId);"
+        ],
+        "tailSeq": [
+          "}",
+          "disarmTurnWatchdog();",
+          "const tracker = deps.getActivityTransitionTracker();"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/turnExecutionService.ts:1101-1177",
+        "hash": "73b71464dfa4b48a",
+        "head": "resolveStreamReg(turnGatewayId)?.registerStream({",
+        "tail": "if (ownedBotName) {",
+        "headSeq": [
+          "resolveStreamReg(turnGatewayId)?.registerStream({",
+          "storedSessionId: targetStoredSessionId,",
+          "liveSessionId: liveId,"
+        ],
+        "tailSeq": [
+          "disarmTurnWatchdog();",
+          "}",
+          "if (ownedBotName) {"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/turnExecutionService.ts:1256-1328",
+        "hash": "38e4d5ef74404eb9",
+        "head": "const acceptedStatuses = new Set(['streaming', 'queued', 'steered', 'redirected']);",
+        "tail": "}",
+        "headSeq": [
+          "const acceptedStatuses = new Set(['streaming', 'queued', 'steered', 'redirected']);",
+          "if (submitResult?.status && !acceptedStatuses.has(submitResult.status)) {",
+          "const rejectedStatus = String(submitResult.status);"
+        ],
+        "tailSeq": [
+          "void deps.onQueuedSubmitRace?.(targetStoredSessionId, turnGatewayId);",
+          "return;",
+          "}"
+        ]
+      }
+    ],
+    "sessionSelectToolPatch": [
+      {
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:388-389",
+        "hash": "e8ea86c6a0a90ed5",
+        "head": "(this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);",
+        "tail": "this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);",
+        "headSeq": [
+          "(this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);",
+          "this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);"
+        ],
+        "tailSeq": [
+          "(this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);",
+          "this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:402-409",
+        "hash": "0e5dbff8dcc8f406",
+        "head": "// 如果被删除的会话正在流式运行，安全重置流式看门狗与标志，彻底杜绝输入框被全局 isStreaming 锁死",
+        "tail": "}",
+        "headSeq": [
+          "// 如果被删除的会话正在流式运行，安全重置流式看门狗与标志，彻底杜绝输入框被全局 isStreaming 锁死",
+          "(this.deps.getLiveStreamRegistryForGateway?.(targetGw) ?? this.deps.getLiveStreamRegistry?.())?.removeSession(id);",
+          "const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;"
+        ],
+        "tailSeq": [
+          "if (matchesActiveStreamGw && this.deps.getActiveStreamingStoredSessionId() === id) {",
+          "this.deps.resetActiveStreamingState();",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:838-848",
+        "hash": "f70ffc7cd7398976",
+        "head": "if (",
+        "tail": "}",
+        "headSeq": [
+          "if (",
+          "state.activeSessionId === id &&",
+          "!switchingProfile &&"
+        ],
+        "tailSeq": [
+          "this.deps.onReenterSameSession?.(id);",
+          "return;",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:879-922",
+        "hash": "3aeb1e17b0ba03b8",
+        "head": "const streamRegistry = this.resolveStreamRegistry(targetGw);",
+        "tail": "(!switchingGateway && this.deps.getActiveStreamingStoredSessionId() === id);",
+        "headSeq": [
+          "const streamRegistry = this.resolveStreamRegistry(targetGw);",
+          "const existingLiveStream = streamRegistry?.getBySession(id);",
+          "state.activeSessionId = id;"
+        ],
+        "tailSeq": [
+          "state.isStreaming =",
+          "Boolean(existingLiveStream) ||",
+          "(!switchingGateway && this.deps.getActiveStreamingStoredSessionId() === id);"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:940-953",
+        "hash": "6bcfa84dc95ca5b3",
+        "head": "if (state.isStreaming) {",
+        "tail": "}",
+        "headSeq": [
+          "if (state.isStreaming) {",
+          "if (streamRegistry?.hasSession(id)) {",
+          "this.deps.onSyncFocusedStream?.(id);"
+        ],
+        "tailSeq": [
+          "}",
+          "}",
+          "}"
+        ]
+      }
+    ],
+    "toolSection": [
+      {
+        "spec": "packages/ui/src/components-react/conversation/ToolCapsule.tsx:439-446",
+        "hash": "57f4a06832319b79",
+        "head": "if (isStreaming) {",
+        "tail": ");",
+        "headSeq": [
+          "if (isStreaming) {",
+          "return <div key=\"streaming\" className=\"conv-tools\" id={`msg-tools-${messageId}`} />;",
+          "}"
+        ],
+        "tailSeq": [
+          "<ToolBlocks tools={tools} actionEnabled={effectiveActionEnabled} onOpenSubagent={onOpenSubagent} />",
+          "</div>",
+          ");"
+        ]
+      }
+    ],
+    "constellationLayout": [
+      {
+        "spec": "packages/core/src/learning/constellationLayout.ts:64-106",
+        "hash": "3667a0617e7caeb8",
+        "head": "function sanitizeUses(uses: number): number {",
+        "tail": "}",
+        "headSeq": [
+          "function sanitizeUses(uses: number): number {",
+          "return typeof uses === 'number' && Number.isFinite(uses) && uses > 0 ? Math.floor(uses) : 0;",
+          "}"
+        ],
+        "tailSeq": [
+          "const b = nodeMap.get(edge.target);",
+          "return Boolean(a && b && a.kind === 'skill' && b.kind === 'skill');",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/core/src/learning/constellationLayout.ts:124-205",
+        "hash": "ee3c0d1c9e56c088",
+        "head": "export function layoutFullConstellationGraph(",
+        "tail": "}",
+        "headSeq": [
+          "export function layoutFullConstellationGraph(",
+          "graph: ConstellationGraph,",
+          "options: {"
+        ],
+        "tailSeq": [
+          "if (group) group.push(node);",
+          "else clusters.set(key, [node]);",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/core/src/learning/constellationLayout.ts:361-482",
+        "hash": "bce38cd8c9780fe7",
+        "head": "// 4. 原点归正并投影成 FullPositionedNode",
+        "tail": "}",
+        "headSeq": [
+          "// 4. 原点归正并投影成 FullPositionedNode",
+          "let minLeft = Infinity;",
+          "let minTop = Infinity;"
+        ],
+        "tailSeq": [
+          "});",
+          "return summaries;",
+          "}"
+        ]
+      }
+    ],
+    "learningConstellation": [
+      {
+        "spec": "packages/core/src/learning/learningConstellation.ts:115-725",
+        "hash": "63f0d361616d9bb4",
+        "head": "const MAX_EDGES_PER_NODE = 4;",
+        "tail": "}",
+        "headSeq": [
+          "const MAX_EDGES_PER_NODE = 4;",
+          "const MAX_REST_EDGES_PER_NODE = 12;",
+          "/** 归一化认知星图归属 Profile 标识（空值一律收敛为 `default`）。 */"
+        ],
+        "tailSeq": [
+          "axisEnd: '',",
+          "};",
+          "}"
+        ]
+      }
+    ],
+    "deliverables": [
+      {
+        "spec": "packages/core/src/session/deliverables.ts:136-628",
+        "hash": "54dd4539239c5a6a",
+        "head": "const WRITE_TOOL_PATH_FIELDS = [",
+        "tail": "for (const bare of scanRawFilePathsInText(withoutBackticks)) {",
+        "headSeq": [
+          "const WRITE_TOOL_PATH_FIELDS = [",
+          "...STRUCTURED_OUTPUT_FIELDS,",
+          "'resolved_path',"
+        ],
+        "tailSeq": [
+          "return ' ';",
+          "});",
+          "for (const bare of scanRawFilePathsInText(withoutBackticks)) {"
+        ]
+      }
+    ],
+    "mediaLightbox": [
+      {
+        "spec": "packages/ui/src/components-react/conversation/MediaLightbox.tsx:50-128",
+        "hash": "3298444155fedb72",
+        "head": "const SAFE_MEDIA_SRC_RE = /^(?:data:image\\/|https?:\\/\\/|blob:|hermes-preview:\\/\\/)/i;",
+        "tail": "}",
+        "headSeq": [
+          "const SAFE_MEDIA_SRC_RE = /^(?:data:image\\/|https?:\\/\\/|blob:|hermes-preview:\\/\\/)/i;",
+          "/** 夹取灯箱缩放比例至合法区间 `[0.5, 4]`。 */",
+          "export function clampLightboxScale(scale: number): number {"
+        ],
+        "tailSeq": [
+          "function pointerDistance(a: { x: number; y: number }, b: { x: number; y: number }): number {",
+          "return Math.hypot(a.x - b.x, a.y - b.y);",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/ui/src/components-react/conversation/TurnDeliverables.tsx:49-157",
+        "hash": "3cc2f2279ad90cbd",
+        "head": "return Boolean(val && DIRECT_URL_RE.test(val.trim()));",
+        "tail": "if (loadingVideosRef.current[targetPath]) return;",
+        "headSeq": [
+          "return Boolean(val && DIRECT_URL_RE.test(val.trim()));",
+          "}",
+          "function DeliverableFileIcon({ kind }: { kind: DeliverableItem['kind'] }): React.ReactElement {"
+        ],
+        "tailSeq": [
+          "const requestVideoUrl = React.useCallback(",
+          "(targetPath: string, resolver: NonNullable<TurnDeliverablesProps['resolveMediaUrl']>) => {",
+          "if (loadingVideosRef.current[targetPath]) return;"
+        ]
+      }
+    ],
+    "eventReducerStreaming": [
+      {
+        "spec": "packages/core/src/session/eventReducer.ts:461-475",
+        "hash": "ea5c6c1c38746873",
+        "head": "if (type === 'session.reclaimed') {",
+        "tail": "const message = asText(payload.message) || '网关返回了未标注内容的系统错误';",
+        "headSeq": [
+          "if (type === 'session.reclaimed') {",
+          "const sessionId = frameSessionId || asText(payload.session_id);",
+          "const storedSessionId = asText(payload.stored_session_id) || undefined;"
+        ],
+        "tailSeq": [
+          "}",
+          "if (type === 'error') {",
+          "const message = asText(payload.message) || '网关返回了未标注内容的系统错误';"
+        ]
+      },
+      {
+        "spec": "packages/core/src/session/eventReducer.ts:722-854",
+        "hash": "29f9209b0a4db28b",
+        "head": "// --- Turn-scoped events: ignore streams belonging to other sessions ------",
+        "tail": "...(inlineDiff ? { inlineDiff } : {}),",
+        "headSeq": [
+          "// --- Turn-scoped events: ignore streams belonging to other sessions ------",
+          "if (frameSessionId && !ctx.activeSessionIds.includes(frameSessionId)) {",
+          "return [];"
+        ],
+        "tailSeq": [
+          "output,",
+          "...(imagePath ? { imagePath } : {}),",
+          "...(inlineDiff ? { inlineDiff } : {}),"
+        ]
+      }
+    ],
+    "liveStreamCoordHydration": [
+      {
+        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:200-563",
+        "hash": "ddcc4f2fe6cbcab3",
+        "head": "export function resolveBotNameForSession(",
+        "tail": "}",
+        "headSeq": [
+          "export function resolveBotNameForSession(",
+          "storedSessionId: string,",
+          "botForeverChatCache: ReadonlyMap<string, string>,"
+        ],
+        "tailSeq": [
+          "hydratingRemoteSessions.delete(hydratingKey);",
+          "}",
+          "}"
+        ]
+      }
+    ],
+    "liveStreamCoordAttach": [
+      {
+        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:565-852",
+        "hash": "7e1e7606c74407f2",
+        "head": "function attachLiveTurnFromResume(input: {",
+        "tail": "}",
+        "headSeq": [
+          "function attachLiveTurnFromResume(input: {",
+          "storedSessionId: string;",
+          "liveSessionId: string;"
+        ],
+        "tailSeq": [
+          "}",
+          "return stream;",
+          "}"
+        ]
+      }
+    ],
+    "messageLoadingStreaming": [
+      {
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:185-210",
+        "hash": "1bf717fa2caf7715",
+        "head": "function areMessageListsEquivalent(prev: readonly MessageViewModel[], next: readonly MessageViewModel[]): boolean {",
+        "tail": "}",
+        "headSeq": [
+          "function areMessageListsEquivalent(prev: readonly MessageViewModel[], next: readonly MessageViewModel[]): boolean {",
+          "if (prev.length !== next.length) return false;",
+          "for (let i = 0; i < prev.length; i += 1) {"
+        ],
+        "tailSeq": [
+          "}",
+          "return true;",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:236-276",
+        "hash": "d6577b4e40fe41a6",
+        "head": "private reconnectHooks: {",
+        "tail": "}",
+        "headSeq": [
+          "private reconnectHooks: {",
+          "onReconnectStillStreaming?: (",
+          "storedSessionId: string,"
+        ],
+        "tailSeq": [
+          "}): void {",
+          "this.reconnectHooks = hooks;",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:451-516",
+        "hash": "e6bc632751827017",
+        "head": "private async callSessionResume(",
+        "tail": "const cacheService = this.deps.cacheService;",
+        "headSeq": [
+          "private async callSessionResume(",
+          "gatewayClient: HermesGatewayClient,",
+          "sessionId: string,"
+        ],
+        "tailSeq": [
+          "const targetGw = gatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId);",
+          "const gatewayClient = this.resolveTargetClient(targetGw);",
+          "const cacheService = this.deps.cacheService;"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:571-654",
+        "hash": "7b677b22daf6498e",
+        "head": "// 2. If this session is currently actively streaming:",
+        "tail": "}",
+        "headSeq": [
+          "// 2. If this session is currently actively streaming:",
+          "// - 正常切换保留实时流缓冲区（若因重进清空 activeLiveSessionId 则立即恢复）；",
+          "// - 断连重连/重检后先调 session.resume 校验网关端是否仍在生成，已收口则清理本地卡死流态并重拉权威历史。"
+        ],
+        "tailSeq": [
+          "return;",
+          "}",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:761-795",
+        "hash": "f7b6996791c51c57",
+        "head": "this.sessionServerOffset.set(cacheKey, currentKnown);",
+        "tail": "const res = await this.callSessionResume(gatewayClient, sessionId, resolvedBotName, fastLoaded);",
+        "headSeq": [
+          "this.sessionServerOffset.set(cacheKey, currentKnown);",
+          "const messagesChanged = !silent || !areMessageListsEquivalent(state.messages, merged);",
+          "state.messages = merged;"
+        ],
+        "tailSeq": [
+          "const resumeFence = this.deps.onCaptureInteractiveFence?.() ?? 0;",
+          "try {",
+          "const res = await this.callSessionResume(gatewayClient, sessionId, resolvedBotName, fastLoaded);"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:885-913",
+        "hash": "542cb384f9c9c454",
+        "head": "countLocalCoveredRows(merged, sessionId),",
+        "tail": "});",
+        "headSeq": [
+          "countLocalCoveredRows(merged, sessionId),",
+          "));",
+          "state.hasOlderMessages = computeHasOlderMessages("
+        ],
+        "tailSeq": [
+          "hasInflightStreaming: resumeState.isRunning,",
+          "currentStreamingId: this.isSessionStreaming(sessionId, targetGw) ? cacheKey : this.deps.getActiveStreamingStoredSessionId(),",
+          "});"
+        ]
+      }
+    ],
+    "multideviceHooks": [
+      {
+        "spec": "packages/desktop/src/renderer/events/presenceController.ts:95-151",
+        "hash": "f16ccc9bb10eb940",
+        "head": "private syncTurnStartedAnchor(): void {",
+        "tail": "}",
+        "headSeq": [
+          "private syncTurnStartedAnchor(): void {",
+          "const sid = this.deps.getTurnStartedSessionId?.();",
+          "if (sid !== undefined) {"
+        ],
+        "tailSeq": [
+          "this.manager.syncAgentPresence();",
+          "}",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/mobile/mobileShellCoordinator.ts:571-594",
+        "hash": "0cf6facfcd54fc91",
+        "head": "activeInteractivePromptKey:",
+        "tail": ");",
+        "headSeq": [
+          "activeInteractivePromptKey:",
+          "deps.interactivePromptService?.getActivePromptKeyForCurrentFocus() ?? null,",
+          "interactiveDockCollapsed:"
+        ],
+        "tailSeq": [
+          "(!focusedGw || (state.gatewayCount ?? 1) < 2 || !f.origin?.gatewayId || f.origin.gatewayId === focusedGw) &&",
+          "(f.path === inspectorReaderItem!.filePath || f.path.replace(/\\\\/g, '/') === normTarget),",
+          ");"
+        ]
+      }
+    ],
+    "gatewayStreamingDispatch": [
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:238-272",
+        "hash": "1381d1fecaf8266a",
+        "head": "const liveCoord = createLiveStreamCoordinator({",
+        "tail": "});",
+        "headSeq": [
+          "const liveCoord = createLiveStreamCoordinator({",
+          "getConnectionEpoch: () => connectionEpoch,",
+          "getState: () => deps.getState(),"
+        ],
+        "tailSeq": [
+          "onCaptureInteractiveFence: deps.onCaptureInteractiveFence,",
+          "onInteractiveResumeReconciled: deps.onInteractiveResumeReconciled,",
+          "});"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:334-454",
+        "hash": "ee8649c8b9b90ca3",
+        "head": "function applyTurnActionsInternal(",
+        "tail": "}",
+        "headSeq": [
+          "function applyTurnActionsInternal(",
+          "actions: TurnAction[],",
+          "sourceStoredSessionId: string | null,"
+        ],
+        "tailSeq": [
+          "}",
+          "break;",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:473-586",
+        "hash": "e0afe8fae7bdc81e",
+        "head": "const ownerSessionId =",
+        "tail": "}",
+        "headSeq": [
+          "const ownerSessionId =",
+          "streamRegistry?.getSessionIdForMessage(action.messageId) ??",
+          "(matchesActiveGw ? ctx.activeStreamingStoredSessionId : null);"
+        ],
+        "tailSeq": [
+          "}",
+          "break;",
+          "}"
+        ]
+      }
+    ],
+    "gatewayFrameAndReconnect": [
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:226-236",
+        "hash": "bdf478a9187af658",
+        "head": "const TURN_STREAM_EVENT_TYPES = new Set([",
+        "tail": "]);",
+        "headSeq": [
+          "const TURN_STREAM_EVENT_TYPES = new Set([",
+          "'message.start',",
+          "'message.delta',"
+        ],
+        "tailSeq": [
+          "'tool.end',",
+          "'tool.error',",
+          "]);"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:808-874",
+        "hash": "04bfda1d4dcc2bd6",
+        "head": "case 'subagent-failed': {",
+        "tail": "}",
+        "headSeq": [
+          "case 'subagent-failed': {",
+          "deps.onStatusTurnAction?.(action, (id) => liveCoord.resolveStoredSessionId(id, sourceGatewayId), sourceGatewayId);",
+          "if (action.type === 'session-info') {"
+        ],
+        "tailSeq": [
+          "if (needsRender) deps.render();",
+          "deps.syncAgentPresence();",
+          "}"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:921-1008",
+        "hash": "4aaa2b8ff3bff908",
+        "head": "function applyTurnActions(actions: TurnAction[], sourceGatewayId?: string): void {",
+        "tail": "if (actions.length > 0) applyTurnActionsInternal(actions, frameStoredId, sourceGatewayId);",
+        "headSeq": [
+          "function applyTurnActions(actions: TurnAction[], sourceGatewayId?: string): void {",
+          "applyTurnActionsInternal(actions, null, sourceGatewayId);",
+          "}"
+        ],
+        "tailSeq": [
+          "activeStreamingMessageId: resolvedStreamingMessageId,",
+          "});",
+          "if (actions.length > 0) applyTurnActionsInternal(actions, frameStoredId, sourceGatewayId);"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1328-1330",
+        "hash": "02bb06acef7ab9bf",
+        "head": "liveCoord.clearActiveSessionSyncTimer();",
+        "tail": "deps.getLiveStreamRegistry?.().clear();",
+        "headSeq": [
+          "liveCoord.clearActiveSessionSyncTimer();",
+          "liveCoord.clearHydrationState();",
+          "deps.getLiveStreamRegistry?.().clear();"
+        ],
+        "tailSeq": [
+          "liveCoord.clearActiveSessionSyncTimer();",
+          "liveCoord.clearHydrationState();",
+          "deps.getLiveStreamRegistry?.().clear();"
+        ]
+      },
+      {
+        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:854-922",
+        "hash": "c40f8309b18640d2",
+        "head": "function resumeReconnectStreaming(",
+        "tail": "}",
+        "headSeq": [
+          "function resumeReconnectStreaming(",
+          "storedSessionId: string,",
+          "liveSessionId: string,"
+        ],
+        "tailSeq": [
+          "resolveScopedEntityRuntimeKey(storedSessionId, gatewayId, state.gatewayCount),",
+          ");",
+          "}"
+        ]
+      }
+    ]
+  }
+}

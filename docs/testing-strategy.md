@@ -37,6 +37,22 @@ Global coverage averages hide unverified new code behind well-tested legacy modu
 
 Coverage answers "did this line execute?"; mutation testing answers "would a bug on this line fail a test?". `scripts/gates/mutation-check.mjs` verifies anchor uniqueness strictly (must match exactly once) so refactored anchors fail loudly rather than skipping silently.
 
+### 1.2.1 Why Mutation Ranges Carry Fingerprints
+
+Stryker's `mutate` config only accepts `path` or `path:startLine-endLine`, so every mutation domain pins literal line numbers. Any insertion above a pinned range shifts the real target without failing anything: Stryker keeps running and reports a plausible score for the wrong code.
+
+`scripts/gates/lib/mutation-domain-fingerprints.json` records, per range, a content hash plus the first and last anchor lines. Enforcement is deliberately layered:
+
+| Gate | Command | Scope |
+|---|---|---|
+| Gate 0-4 (`gates` job, ubuntu + windows) | `npm run mutation:fingerprints` (`Gate 0e`) | All registered domains, before any build |
+| Gate 5 (`pr-mutation` job) | `mutation-stryker-changed.mjs` | **Full registry, before domain selection** |
+| Single domain | `mutation-stryker.mjs --domain=<name>` | The selected domain, before sandbox setup |
+
+Gate 5 must validate the whole registry *before* `selectAffectedDomains` runs. Validating only the selected domains is bypassable: inserting lines above a pinned range makes the diff hunks miss the stale line numbers, the selection returns zero domains, and the run exits green without ever comparing hashes. Both entrypoints therefore fail closed on any drift or missing fingerprint file — including `--dry-run` and zero-hit diffs.
+
+`npm run mutation:fingerprints -- --fix --all` re-anchors the ranges whose first and last anchors are still unique; a changed hash means the pinned logic itself changed, so its mutation score must be re-verified rather than waved through. Never edit the fingerprint file by hand to silence a drift.
+
 ### 1.3 Scan Scope Hygiene
 
 A broken rule errors visibly; an incomplete scan scope stays silent. Every static gate rule must verify it actually reaches its target files (`packages/core/src`, `packages/ui/src`, `packages/desktop/src`, `packages/mobile/src`, and `testAware` targets).

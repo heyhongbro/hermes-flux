@@ -15,8 +15,11 @@
  *
  * 【约束与规则 (Rules)】
  *   - `git diff` 失败或参数非法时必须显式非零退出，禁止静默降级为 0 命中。
+ *   - 选域之前必须对**全量已登记域**校验行号指纹：任何漂移/缺失都 fail-closed，
+ *     即使本次 0 命中或 `--dry-run`（否则在区间上方插行即可绕过校验）。
  *   - 导出纯函数 `parseMutateSpec`、`parseUnifiedDiffHunks`、`selectAffectedDomains`、
- *     `parseChangedCliArgs` 供单元测试严格校验。
+ *     `parseChangedCliArgs`、`verifyAllDomainFingerprints` 与可注入依赖的
+ *     `runChangedMutationGate` 供单元测试严格校验。
  */
 
 import fs from 'node:fs';
@@ -24,6 +27,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MUTATION_DOMAINS } from './lib/mutation-domains.mjs';
+import { assertDomainsFingerprint } from './lib/mutation-domain-alignment.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
@@ -261,15 +265,15 @@ function runGit(args) {
   });
 }
 
-function resolveDiffBase(explicitBase) {
+function resolveDiffBase(explicitBase, git = runGit) {
   if (explicitBase) {
-    const mb = runGit(['merge-base', 'HEAD', explicitBase]);
+    const mb = git(['merge-base', 'HEAD', explicitBase]);
     if (mb.status === 0 && mb.stdout.trim()) return mb.stdout.trim();
     return explicitBase;
   }
 
   for (const ref of ['origin/main', 'main', 'origin/dev/v0.1']) {
-    const mb = runGit(['merge-base', 'HEAD', ref]);
+    const mb = git(['merge-base', 'HEAD', ref]);
     if (mb.status === 0 && mb.stdout.trim()) return mb.stdout.trim();
   }
   return null;
@@ -288,11 +292,68 @@ function appendStepSummary(markdown, env = process.env) {
   fs.appendFileSync(summaryPath, `${markdown}\n`, 'utf8');
 }
 
-function main() {
-  const req = parseChangedCliArgs(process.argv.slice(2), process.env, MUTATION_DOMAINS);
+/**
+ * 全量域指纹前置校验。
+ *
+ * 【为什么放在选域之前 (Why)】
+ *   选域用的是域注册表里的固定行号。若只在「命中域」上校验指纹，PR 只要在区间上方
+ *   插入几行、让 hunk 与旧区间不重叠，`selectAffectedDomains` 就会返回 0 命中，
+ *   随后 `--dry-run` / 空命中分支直接跳过校验——行号漂移被静默放行。
+ *   因此必须在解析参数之后、解析 diff 基线之前，对**全部已登记域**做一次 fail-closed 校验。
+ */
+export function verifyAllDomainFingerprints(domains = MUTATION_DOMAINS, opts = {}) {
+  return assertDomainsFingerprint(Object.keys(domains), domains, opts);
+}
+
+/**
+ * PR 变更集 Stryker 调度器主体（可注入依赖，便于单测直接验证“选域前 fail-closed”）。
+ *
+ * @param {{
+ *   argv?: string[],
+ *   env?: Record<string, string | undefined>,
+ *   domains?: Record<string, { title?: string, mutate?: string[], testFiles?: string[] }>,
+ *   git?: (args: string[]) => { status?: number | null, stdout?: string | null, stderr?: string | null, error?: Error, signal?: string | null },
+ *   summary?: (markdown: string) => void,
+ *   fingerprint?: { doc?: unknown, readFile?: (rel: string) => string, repoRoot?: string },
+ *   log?: (line: string) => void,
+ *   logError?: (line: string) => void,
+ * }} [options]
+ * @returns {{ ok: boolean, exitCode: number, reason: string, details?: object[], unmappedSourceFiles?: string[] }}
+ */
+export function runChangedMutationGate(options = {}) {
+  const argv = options.argv ?? process.argv.slice(2);
+  const env = options.env ?? process.env;
+  const domains = options.domains ?? MUTATION_DOMAINS;
+  const git = options.git ?? runGit;
+  const summary = options.summary ?? ((markdown) => appendStepSummary(markdown, env));
+  const fingerprint = options.fingerprint ?? {};
+  const log = options.log ?? ((line) => console.log(line));
+  const logError = options.logError ?? ((line) => console.error(line));
+
+  const req = parseChangedCliArgs(argv, env, domains);
   if (!req.ok) {
-    console.error(`✗ ${req.error}`);
-    process.exit(1);
+    logError(`✗ ${req.error}`);
+    return { ok: false, exitCode: 1, reason: 'invalid-args' };
+  }
+
+  /**
+   * 选域前必须全量校验指纹：任何域漂移/缺失都拒绝执行，即使本次 0 命中或 --dry-run。
+   * 这是「行号漂移即静默测错代码」的唯一结构性拦截点。
+   */
+  const fingerprintCheck = verifyAllDomainFingerprints(domains, fingerprint);
+  if (!fingerprintCheck.ok) {
+    logError('\n✗ 变异域区间指纹已漂移或缺失，拒绝执行 Stryker（fail-closed，选域前全量校验）:');
+    if (fingerprintCheck.message) logError(fingerprintCheck.message);
+    logError('\n修复: node scripts/gates/mutation-fingerprints.mjs --fix --all');
+    summary(
+      [
+        '## PR 变更集 Stryker 变异测试',
+        '',
+        '- 状态：变异域区间指纹漂移/缺失，已拒绝执行（fail-closed，选域前全量校验）',
+        '',
+      ].join('\n'),
+    );
+    return { ok: false, exitCode: 1, reason: 'fingerprint-drift' };
   }
 
   let baseLabel = req.manualDomain ? 'manual:workflow_dispatch' : '';
@@ -303,15 +364,15 @@ function main() {
     details = [
       {
         domain: req.manualDomain,
-        title: MUTATION_DOMAINS[req.manualDomain].title || req.manualDomain,
+        title: domains[req.manualDomain]?.title || req.manualDomain,
         reasons: ['manual:workflow_dispatch'],
       },
     ];
   } else {
-    const resolvedBase = resolveDiffBase(req.base);
+    const resolvedBase = resolveDiffBase(req.base, git);
     if (!resolvedBase) {
-      console.error('✗ 无法解析 Git 比较基线，请显式传入 --base=<ref>');
-      process.exit(1);
+      logError('✗ 无法解析 Git 比较基线，请显式传入 --base=<ref>');
+      return { ok: false, exitCode: 1, reason: 'missing-base' };
     }
     baseLabel = resolvedBase;
 
@@ -322,30 +383,30 @@ function main() {
       ? ['diff', '--unified=0', '--diff-filter=ACMR', `${resolvedBase}...HEAD`]
       : ['diff', '--unified=0', '--diff-filter=ACMR', resolvedBase];
 
-    const diffRes = runGit(diffArgs);
+    const diffRes = git(diffArgs);
     if (diffRes.error || diffRes.signal || diffRes.status !== 0) {
       const reason = diffRes.error?.message || diffRes.signal || diffRes.stderr?.trim() || `exit ${diffRes.status}`;
-      console.error(`✗ 执行 git diff 失败 (${diffArgs.join(' ')}): ${reason}`);
-      process.exit(1);
+      logError(`✗ 执行 git diff 失败 (${diffArgs.join(' ')}): ${reason}`);
+      return { ok: false, exitCode: 1, reason: 'diff-failed' };
     }
     const baseHunks = parseUnifiedDiffHunks(diffRes.stdout || '');
     for (const file of baseHunks.keys()) changedSet.add(file);
     mergeRangeMaps(changedRangesByFile, baseHunks);
 
     if (!req.ci) {
-      const cachedRes = runGit(['diff', '--unified=0', '--cached', '--diff-filter=ACMR']);
+      const cachedRes = git(['diff', '--unified=0', '--cached', '--diff-filter=ACMR']);
       if (cachedRes.error || cachedRes.signal || cachedRes.status !== 0) {
-        console.error(`✗ 读取暂存区 diff 失败: ${cachedRes.stderr || cachedRes.status}`);
-        process.exit(1);
+        logError(`✗ 读取暂存区 diff 失败: ${cachedRes.stderr || cachedRes.status}`);
+        return { ok: false, exitCode: 1, reason: 'cached-diff-failed' };
       }
       const cachedHunks = parseUnifiedDiffHunks(cachedRes.stdout || '');
       for (const file of cachedHunks.keys()) changedSet.add(file);
       mergeRangeMaps(changedRangesByFile, cachedHunks);
 
-      const untrackedRes = runGit(['ls-files', '--others', '--exclude-standard']);
+      const untrackedRes = git(['ls-files', '--others', '--exclude-standard']);
       if (untrackedRes.error || untrackedRes.signal || untrackedRes.status !== 0) {
-        console.error(`✗ 枚举未跟踪文件失败: ${untrackedRes.stderr || untrackedRes.status}`);
-        process.exit(1);
+        logError(`✗ 枚举未跟踪文件失败: ${untrackedRes.stderr || untrackedRes.status}`);
+        return { ok: false, exitCode: 1, reason: 'untracked-enum-failed' };
       }
       for (const line of (untrackedRes.stdout || '').split(/\r?\n/)) {
         const rel = toPosix(line.trim());
@@ -355,28 +416,28 @@ function main() {
 
     const selection = selectAffectedDomains(
       { changedFiles: [...changedSet], changedRangesByFile },
-      MUTATION_DOMAINS,
+      domains,
     );
     details = selection.details;
     unmappedSourceFiles = selection.unmappedSourceFiles;
   }
 
-  console.log(`PR / 变更集 Stryker 变异调度 (基线: ${baseLabel}${req.dryRun ? ', dry-run' : ''})`);
+  log(`PR / 变更集 Stryker 变异调度 (基线: ${baseLabel}${req.dryRun ? ', dry-run' : ''})`);
   if (details.length === 0) {
-    console.log('  · 未命中任何已登记变异域，无需运行 Stryker（跳过构建与沙盒）');
+    log('  · 未命中任何已登记变异域，无需运行 Stryker（跳过构建与沙盒）');
   } else {
-    console.log(`  · 命中 ${details.length} 个变异域:`);
+    log(`  · 命中 ${details.length} 个变异域:`);
     for (const item of details) {
-      console.log(`    - [${item.domain}] ${item.title} (${item.reasons.join(', ')})`);
+      log(`    - [${item.domain}] ${item.title} (${item.reasons.join(', ')})`);
     }
   }
   if (unmappedSourceFiles.length > 0) {
-    console.log(`  ! 未登记变异域的生产源码变更 (${unmappedSourceFiles.length} 个，显式可见):`);
-    for (const f of unmappedSourceFiles) console.log(`    - ${f}`);
+    log(`  ! 未登记变异域的生产源码变更 (${unmappedSourceFiles.length} 个，显式可见):`);
+    for (const f of unmappedSourceFiles) log(`    - ${f}`);
   }
 
   if (req.dryRun || details.length === 0) {
-    appendStepSummary(
+    summary(
       [
         '## PR 变更集 Stryker 变异测试',
         '',
@@ -388,22 +449,21 @@ function main() {
         '',
       ].join('\n'),
     );
-    return;
+    return { ok: true, exitCode: 0, reason: 'no-op', details, unmappedSourceFiles };
   }
 
   const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const needsShell = process.platform === 'win32' && /\.cmd$/i.test(NPM);
-  console.log('\n正在构建全量产物 (npm run build)...');
+  log('\n正在构建全量产物 (npm run build)...');
   const buildRes = spawnSync(NPM, ['run', 'build'], {
     cwd: REPO_ROOT,
     stdio: 'inherit',
     shell: needsShell,
   });
   if (buildRes.error || buildRes.signal || buildRes.status !== 0) {
-    console.error('✗ npm run build 失败，中止变更域 Stryker 执行');
-    appendStepSummary('## PR 变更集 Stryker 变异测试\n\n- 状态：前置构建 `npm run build` 失败');
-    process.exitCode = 1;
-    return;
+    logError('✗ npm run build 失败，中止变更域 Stryker 执行');
+    summary('## PR 变更集 Stryker 变异测试\n\n- 状态：前置构建 `npm run build` 失败');
+    return { ok: false, exitCode: 1, reason: 'build-failed', details, unmappedSourceFiles };
   }
 
   const strykerRunner = path.join(HERE, 'mutation-stryker.mjs');
@@ -412,7 +472,7 @@ function main() {
     const runArgs = [strykerRunner, `--domain=${item.domain}`];
     if (req.concurrency !== null) runArgs.push(`--concurrency=${req.concurrency}`);
     const startedAt = Date.now();
-    console.log(`\n=== 运行变异域 [${item.domain}] ===`);
+    log(`\n=== 运行变异域 [${item.domain}] ===`);
     const res = spawnSync(process.execPath, runArgs, {
       cwd: REPO_ROOT,
       stdio: 'inherit',
@@ -423,7 +483,7 @@ function main() {
   }
 
   const failedCount = outcomes.filter((o) => !o.ok).length;
-  appendStepSummary(
+  summary(
     [
       '## PR 变更集 Stryker 变异测试',
       '',
@@ -442,11 +502,16 @@ function main() {
   );
 
   if (failedCount > 0) {
-    console.error(`\n✗ PR 变更域变异测试失败：${failedCount} / ${outcomes.length} 个域未通过`);
-    process.exitCode = 1;
-    return;
+    logError(`\n✗ PR 变更域变异测试失败：${failedCount} / ${outcomes.length} 个域未通过`);
+    return { ok: false, exitCode: 1, reason: 'domain-failed', details, unmappedSourceFiles };
   }
-  console.log(`\n✓ PR 变更域变异测试全部通过（${outcomes.length} / ${outcomes.length} 域）`);
+  log(`\n✓ PR 变更域变异测试全部通过（${outcomes.length} / ${outcomes.length} 域）`);
+  return { ok: true, exitCode: 0, reason: 'passed', details, unmappedSourceFiles };
+}
+
+function main() {
+  const result = runChangedMutationGate();
+  if (result.exitCode !== 0) process.exitCode = result.exitCode;
 }
 
 function isMainEntry() {

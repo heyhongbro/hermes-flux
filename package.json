@@ -58,6 +58,7 @@
     "gates:mutation": "node scripts/gates/mutation-check.mjs",
     "mutation:stryker": "node scripts/gates/mutation-stryker.mjs",
     "mutation:stryker:changed": "node scripts/gates/mutation-stryker-changed.mjs",
+    "mutation:fingerprints": "node scripts/gates/mutation-fingerprints.mjs",
     "gates:allow": "node scripts/gates/allow-budget.mjs",
     "gates:invariants": "node scripts/verify/invariant-map.mjs --check",
     "gates:self-proof": "node scripts/verify/gate-self-proof.mjs",
@@ -74,7 +75,7 @@
     "contract:doc:check": "node scripts/contract/doc.mjs --check",
     "probe:gateway": "node scripts/contract/probe.mjs",
     "probe:drift": "node scripts/contract/probe.mjs --check",
-    "verify": "npm run gates && npm run gates:targets && npm run gates:self-proof && npm run gates:coverage-proof && npm run gates:fake-tests && npm run gates:allow && npm run gates:invariants && npm run gates:ci && npm run contract:verify && npm run contract:coverage && npm run contract:doc:check && npm run typecheck && npm test && npm run verify:formal && npm run test:perf",
+    "verify": "npm run gates && npm run gates:targets && npm run gates:self-proof && npm run gates:coverage-proof && npm run gates:fake-tests && npm run gates:allow && npm run gates:invariants && npm run gates:ci && npm run mutation:fingerprints && npm run contract:verify && npm run contract:coverage && npm run contract:doc:check && npm run typecheck && npm test && npm run verify:formal && npm run test:perf",
     "verify:display-kind": "node scripts/verify/display-kind-check.mjs",
     "prepare": "node -e \"try { require('child_process').execSync('git config core.hooksPath .githooks'); } catch {}\""
   },
