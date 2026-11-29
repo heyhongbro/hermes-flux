@@ -26,6 +26,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MUTATION_DOMAINS } from './lib/mutation-domains.mjs';
+import { assertDomainFingerprint } from './lib/mutation-domain-alignment.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
@@ -487,6 +488,22 @@ function main() {
     for (const item of fileCheck.missing) {
       console.error(`  - [${item.kind}] ${item.raw} (解析路径: ${item.resolved})`);
     }
+    process.exit(1);
+  }
+
+  /**
+   * Stryker 只接受 `path:startLine-endLine`，域注册表的行号一旦漂移，
+   * 变异就会在错误的代码区间上运行并产出误导分数。
+   * 这里在构建沙盒前做指纹校验：漂移即拒绝执行（fail-closed）。
+   */
+  const fingerprintCheck = assertDomainFingerprint(req.domain, domainConfig);
+  if (!fingerprintCheck.ok) {
+    console.error(`${C.red}✗ 领域 [${req.domain}] 变异区间已漂移，拒绝在错误代码上运行 Stryker:${C.reset}`);
+    if (fingerprintCheck.message) console.error(fingerprintCheck.message);
+    console.error(
+      `\n修复: node scripts/gates/mutation-fingerprints.mjs --fix --all\n` +
+        `确认后用 --write --all 重算指纹。`,
+    );
     process.exit(1);
   }
 
