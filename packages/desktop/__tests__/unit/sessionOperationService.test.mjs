@@ -1205,3 +1205,195 @@ test('SessionOperationService 跨网关/离 Bot 切换普通会话时必须在 o
   await svc.selectSession('plain-gw1', { gatewayId: 'gw-1' });
   assert.equal(state.profileName, 'default');
 });
+
+test('SessionOperationService: deleteSession 跨网关流状态守卫必须按 activeFocus/activeGateway 组合与单网关边界精确判定', async () => {
+  // (a) activeFocus.gatewayId 有值但 activeGatewayId 缺失：activeGw 只能取 activeFocus 网关，
+  //     删除另一网关同名流绝不可误重置本网关流态（|| 与 && 语义差异）
+  let resetCalls = 0;
+  const { deps: depsA, state: stateA } = createMockDeps({
+    state: {
+      gatewayCount: 2,
+      activeSessionId: 'sess-current',
+      activeGatewayId: undefined,
+      activeFocus: { type: 'session', sessionId: 'sess-current', gatewayId: 'gw-a' },
+      sessions: [
+        { id: 's-dup', title: 'A', gatewayId: 'gw-a', botName: 'bot-a', isArchived: false },
+        { id: 's-dup', title: 'B', gatewayId: 'gw-b', botName: 'bot-b', isArchived: false },
+      ],
+    },
+    getActiveStreamingStoredSessionId: () => 's-dup',
+    resetActiveStreamingState: () => { resetCalls += 1; },
+  });
+  await createSessionOperationService(depsA).deleteSession('s-dup', 'gw-b');
+  assert.equal(resetCalls, 0, 'activeFocus=gw-a、activeGatewayId 缺失时删除 gw-b 同名流不得重置流态');
+  assert.equal(stateA.sessions.some((s) => s.id === 's-dup' && s.gatewayId === 'gw-a'), true);
+
+  // (b) activeFocus 完全缺失：可选链必须安全回退 activeGatewayId，不得抛错且不得重置跨网关流
+  let resetCallsB = 0;
+  const { deps: depsB, state: stateB } = createMockDeps({
+    state: {
+      gatewayCount: 2,
+      activeSessionId: 'sess-current',
+      activeGatewayId: 'gw-a',
+      activeFocus: undefined,
+      sessions: [
+        { id: 's-dup', title: 'A', gatewayId: 'gw-a', botName: 'bot-a', isArchived: false },
+        { id: 's-dup', title: 'B', gatewayId: 'gw-b', botName: 'bot-b', isArchived: false },
+      ],
+    },
+    getActiveStreamingStoredSessionId: () => 's-dup',
+    resetActiveStreamingState: () => { resetCallsB += 1; },
+  });
+  await assert.doesNotReject(
+    createSessionOperationService(depsB).deleteSession('s-dup', 'gw-b'),
+    'activeFocus 缺失时跨网关删除必须安全降级',
+  );
+  assert.equal(stateB.dockNotice, '', 'activeFocus 缺失绝不可触发可选链异常导致删除失败横幅');
+  assert.equal(resetCallsB, 0, 'activeFocus 缺失回退 gw-a 时删除 gw-b 流不得重置流态');
+
+  // (c) 单网关（gatewayCount=1）：无论 targetGw 是否等于当前网关，删除命中活跃流必须重置
+  let resetCallsC = 0;
+  const { deps: depsC } = createMockDeps({
+    state: {
+      gatewayCount: 1,
+      activeSessionId: 'sess-current',
+      activeGatewayId: 'gw-a',
+      activeFocus: { type: 'session', sessionId: 'sess-current', gatewayId: 'gw-a' },
+      sessions: [
+        { id: 's-dup', title: 'A', gatewayId: 'gw-a', botName: 'bot-a', isArchived: false },
+        { id: 's-dup', title: 'B', gatewayId: 'gw-b', botName: 'bot-b', isArchived: false },
+      ],
+    },
+    getActiveStreamingStoredSessionId: () => 's-dup',
+    resetActiveStreamingState: () => { resetCallsC += 1; },
+  });
+  await createSessionOperationService(depsC).deleteSession('s-dup', 'gw-b');
+  assert.equal(resetCallsC, 1, '单网关模式下不同 targetGw 也必须重置活跃流态');
+});
+
+function createProfileSelectDeps(overrides = {}) {
+  const loadedCalls = [];
+  const { state: stateOverride, ...rest } = overrides;
+  const created = createMockDeps({
+    ...rest,
+    state: {
+      gatewayCount: 2,
+      activeSessionId: 'sess-other',
+      activeGatewayId: 'gw-a',
+      activeFocus: { type: 'session', sessionId: 'sess-other', gatewayId: 'gw-a' },
+      profileName: 'default',
+      profiles: [
+        { name: 'default' },
+        { name: 'p-target', gatewayId: 'gw-a' },
+        { name: 'p-legacy' },
+        { name: 'p-foreign', gatewayId: 'gw-b' },
+        { name: 'bot-a', gatewayId: 'gw-a' },
+        { name: 'bot-b', gatewayId: 'gw-a' },
+      ],
+      sessions: [
+        { id: 's1', title: 'S1', gatewayId: 'gw-a', botName: 'bot-b', isArchived: false },
+        { id: 's-plain', title: 'Plain', gatewayId: 'gw-a', isArchived: false },
+      ],
+      ...(stateOverride || {}),
+    },
+    loadMessages: async (id, botName, gatewayId) => {
+      loadedCalls.push({ id, botName, gatewayId, stateProfile: created?.state?.profileName });
+    },
+  });
+  return { ...created, loadedCalls };
+}
+
+test('SessionOperationService: selectSession 跨网关 profile 解析、显式 botName 优先与 preserveFocus 边界', async () => {
+  // (a) 显式 options.botName 必须优先于目标会话自身 botName（|| 改写为 && 会误用会话归属）
+  {
+    const { deps, state } = createProfileSelectDeps();
+    await createSessionOperationService(deps).selectSession('s1', { gatewayId: 'gw-a', botName: 'bot-a' });
+    assert.equal(state.profileName, 'bot-a', '显式 botName 必须覆盖目标会话 botName');
+  }
+
+  // (b) preserveFocus 时不得进入“无 Bot 归属普通会话”的重置分支（activeFocus=bot 场景可观测）
+  {
+    const { deps, state } = createProfileSelectDeps({
+      state: {
+        gatewayCount: 1,
+        activeFocus: { type: 'bot', botName: 'p-target', gatewayId: 'gw-a' },
+        profileName: 'p-target',
+      },
+    });
+    await createSessionOperationService(deps).selectSession('s-plain', {
+      gatewayId: 'gw-a',
+      preserveFocus: true,
+    });
+    assert.equal(state.profileName, 'p-target', 'preserveFocus 必须原样保留 profileName');
+  }
+
+  // (c) 多网关下目标网关不支持的 profile 必须回退 default；目标网关/全局 profile 必须保留
+  for (const [profileName, expected] of [
+    ['p-target', 'p-target'],
+    ['p-legacy', 'p-legacy'],
+    ['p-foreign', 'default'],
+    ['default', 'default'],
+  ]) {
+    const { deps, state } = createProfileSelectDeps({ state: { profileName } });
+    await createSessionOperationService(deps).selectSession('s-plain', { gatewayId: 'gw-a' });
+    assert.equal(state.profileName, expected, `多网关 profile 校验错误: ${profileName} -> ${expected}`);
+  }
+
+  // (d) 单网关不做网关过滤：gw-b 归属的 profile 仍视为有效并保留
+  {
+    const { deps, state } = createProfileSelectDeps({
+      state: { gatewayCount: 1, activeGatewayId: 'gw-a', profileName: 'p-foreign' },
+    });
+    await createSessionOperationService(deps).selectSession('s-plain', { gatewayId: 'gw-a' });
+    assert.equal(state.profileName, 'p-foreign', '单网关必须跳过网关归属过滤');
+  }
+
+  // (e) activeFocus 缺失时 profile 归一化分支必须安全走可选链
+  {
+    const { deps, state } = createProfileSelectDeps({
+      state: { gatewayCount: 1, activeFocus: undefined, profileName: 'default' },
+    });
+    await assert.doesNotReject(
+      createSessionOperationService(deps).selectSession('s-plain', { gatewayId: 'gw-a' }),
+      'activeFocus 缺失时 selectSession 必须安全',
+    );
+    assert.equal(state.profileName, 'default');
+  }
+});
+
+test('SessionOperationService: selectSession 流式补刷在缺失消息 ID / 缺失依赖时必须严格静默', async () => {
+  // (a) 活跃流式消息 ID 缺失，但消息列表存在 id=undefined 的条目：不得误补排 scheduleToolPatch
+  {
+    const patched = [];
+    const { deps } = createMockDeps({
+      getActiveStreamingStoredSessionId: () => 'sess-next',
+      getActiveStreamingMessageId: () => undefined,
+      scheduleToolPatch: (mid) => patched.push(mid),
+      loadMessages: async () => {
+        deps.getState().messages = [
+          { id: undefined, role: 'assistant', content: 'x', toolCalls: [{ id: 'tc-u', name: 'bash' }] },
+        ];
+      },
+    });
+    await createSessionOperationService(deps).selectSession('sess-next');
+    assert.deepEqual(patched, [], '流式消息 ID 缺失时不得匹配缺省 id 消息补刷');
+  }
+
+  // (b) 消息 ID 命中但未注入 scheduleToolPatch：可选调用必须安全降级
+  {
+    const { deps, state } = createMockDeps({
+      getActiveStreamingStoredSessionId: () => 'sess-next',
+      getActiveStreamingMessageId: () => 'ast-stream',
+      scheduleToolPatch: undefined,
+      loadMessages: async () => {
+        state.messages = [
+          { id: 'ast-stream', role: 'assistant', content: 'x', toolCalls: [{ id: 'tc-s', name: 'bash' }] },
+        ];
+      },
+    });
+    await assert.doesNotReject(
+      createSessionOperationService(deps).selectSession('sess-next'),
+      'scheduleToolPatch 缺失时补刷分支必须安全降级',
+    );
+  }
+});
