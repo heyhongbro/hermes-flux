@@ -36,6 +36,8 @@ import {
   type SessionHandleRegistry,
   ProfileService,
   applyEnteredRead,
+  botActivityKey,
+  normalizeTimestamp,
   runGuarded,
 } from '@hermes-flux/core';
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
@@ -179,6 +181,9 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       // 无论展示字段是否变化，先向会话组织协同器同步 ui_meta（文件夹 / 已完成群聊）
       deps.onProfilesFetched?.(list);
 
+      // 主工位预取必须早于「展示字段无变化就提前返回」：头像拉取/短路都不能跳过它。
+      void warmBotForeverChats(list, client);
+
       // 定时/聚焦刷新：关键展示字段完全一致时直接返回，不产生 render、资产拉取与预取。
       if (options.refresh && !profilesDiffer(prevProfiles, list)) return;
       const profileTopologyChanged = options.refresh && (
@@ -202,7 +207,6 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       }
 
       // 主工位预取必须与头像拉取并行启动：任意一个头像请求慢/挂起，都不能阻塞 Forever Chat 缓存
-      void warmBotForeverChats(list, client);
       await Promise.allSettled(
         list.filter((p) => !p.avatar).map(async (p) => {
           if (generation !== profileFetchGeneration) return;
@@ -272,9 +276,13 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
             const textPart = parts.find((pt) => pt.type === 'text');
             const previewText = textPart?.text || (typeof last.content === 'string' ? last.content : '');
             const ts = last.created_at || last.timestamp;
-            const numTs = typeof ts === 'number' ? (ts > 1e11 ? ts : ts * 1000) : typeof ts === 'string' ? Date.parse(ts) || Date.now() : Date.now();
-            deps.botActivityStore.updateLatestActivity(p.name, previewText, numTs, targetGw);
-            deps.render();
+            const numTs = normalizeTimestamp(typeof ts === 'number' || typeof ts === 'string' ? ts : null, 0);
+            const actKey = botActivityKey(p.name, targetGw);
+            const existingTs = deps.botActivityStore.withActivityMap?.((m) => m.get(actKey)?.timestamp ?? 0) ?? 0;
+            if (numTs > 0 && numTs >= existingTs) {
+              deps.botActivityStore.updateLatestActivity(p.name, previewText, numTs, targetGw);
+              deps.render();
+            }
           }
         // gate-degrade: 单条主工位探测失败按跳过处理，不影响其余 Bot 资产渲染
         } catch {
@@ -357,10 +365,49 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
 
     const botCacheKey = resolveScopedBotRuntimeKey(botProfile, targetGw, state.gatewayCount);
     const cachedSessionId = botForeverChatCache.get(botCacheKey);
+
+    // 1. 若内存缓存已持有该 Bot（按 gatewayId 隔离）的 Forever Chat ID，0ms 瞬间秒开切入！
+    //    注意：必须在调用 selectSession 之前保持 outgoing activeSessionId / activeGatewayId / activeFocus /
+    //    profileName 原值，否则 selectSession 会误判为“未切换会话与网关”而跳过清理旧 activeLiveSessionId 与快照。
+    if (cachedSessionId) {
+      const alreadyMounted =
+        wasBotFocused &&
+        outgoingSessionId === cachedSessionId &&
+        Boolean(state.activeLiveSessionId) &&
+        state.messages.length > 0;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('hermes_flux_profile', botProfile);
+        localStorage.setItem('hermes_aura_profile', botProfile);
+      }
+      applyEnteredRead(deps.unreadBotNames, botCacheKey);
+      deps.activityTransitionTracker.clear('bot', botCacheKey);
+      deps.disarmRollbackOnLeave();
+      void deps.selectSession(cachedSessionId, { preserveFocus: true, botName: botProfile, gatewayId: targetGw });
+      const focusSynced =
+        state.activeFocus.type === 'bot' &&
+        state.activeFocus.botName === botProfile &&
+        (state.activeFocus.gatewayId || '') === (targetGw || '') &&
+        state.activeSessionId === cachedSessionId;
+      if (!focusSynced) {
+        state.profileName = botProfile;
+        state.activeGatewayId = targetGw;
+        state.activeSessionId = cachedSessionId;
+        state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
+        deps.onActiveFocusChanged?.();
+      }
+      void deps.fetchModelOptions({ clearNotice: true });
+      if (alreadyMounted) {
+        if (wasBotFocused) deps.restoreComposerFocus();
+        deps.render();
+      }
+      return;
+    }
+
     state.profileName = botProfile;
     state.activeGatewayId = targetGw;
     deps.disarmRollbackOnLeave();
-    state.activeSessionId = cachedSessionId || '';
+    state.activeSessionId = '';
+    state.activeLiveSessionId = '';
     state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
     deps.onActiveFocusChanged?.();
     const generation = deps.nextLoadMessagesGeneration();
@@ -372,20 +419,6 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
 
     applyEnteredRead(deps.unreadBotNames, botCacheKey);
     deps.activityTransitionTracker.clear('bot', botCacheKey);
-
-    // 1. 若内存缓存已持有该 Bot（按 gatewayId 隔离）的 Forever Chat ID，0ms 瞬间秒开切入！
-    if (cachedSessionId) {
-      const alreadyMounted = state.activeSessionId === cachedSessionId
-        && Boolean(state.activeLiveSessionId)
-        && state.messages.length > 0;
-      void deps.selectSession(cachedSessionId, { preserveFocus: true, botName: botProfile, gatewayId: targetGw });
-      void deps.fetchModelOptions({ clearNotice: true });
-      if (alreadyMounted) {
-        if (wasBotFocused) deps.restoreComposerFocus();
-        deps.render();
-      }
-      return;
-    }
 
     // 离线容错：缓存未命中且网关离线时仍允许更新焦点并加载本地持久主工位，等重连后再补拉权威会话
     if (!client) {

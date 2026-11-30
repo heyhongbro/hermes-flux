@@ -45,11 +45,9 @@ export function formatSessionTime(timestamp: number): string {
 /** 消息缓存上限：每会话 5000 行。 */
 export const MESSAGE_CACHE_LIMIT = 5000;
 
-/** 把缓存索引行还原成渲染层使用的会话结构。 */
+/** 把缓存索引行还原成渲染层使用的会话结构（保留 `'__default__'` 归属，仅剥离 `'__room__'` 哨兵）。 */
 export function toNormalizedSession(row: CachedSessionSummary): NormalizedSession {
-  const hasGateway = Boolean(
-    row.gatewayId && row.gatewayId !== DEFAULT_CACHE_GATEWAY_ID && row.gatewayId !== ROOM_CACHE_GATEWAY_ID,
-  );
+  const hasGateway = Boolean(row.gatewayId && row.gatewayId !== ROOM_CACHE_GATEWAY_ID);
   return {
     id: row.id,
     title: row.title,
@@ -121,10 +119,10 @@ export function toCachedGroup(room: LeftRailGroupRoom): CachedSessionSummary {
   };
 }
 
-/** 把缓存消息行还原成渲染层消息视图。 */
+/** 把缓存消息行还原成渲染层消息视图（保留 `'__default__'` 归属，仅剥离 `'__room__'` 哨兵）。 */
 export function toMessageViewModel(row: CachedMessageRow, gatewayId?: string): MessageViewModel {
   const rowGw =
-    row.gatewayId && row.gatewayId !== '__default__' && row.gatewayId !== ROOM_CACHE_GATEWAY_ID
+    row.gatewayId && row.gatewayId !== ROOM_CACHE_GATEWAY_ID
       ? row.gatewayId
       : undefined;
   const resolvedGw = gatewayId || rowGw;
@@ -191,9 +189,9 @@ export function toCachedMessage(
   };
 }
 
-/** 把缓存 Agent 行还原成渲染层档案结构。 */
+/** 把缓存 Agent 行还原成渲染层档案结构（保留 `'__default__'` 归属）。 */
 export function toAgentProfile(row: CachedAgentSummary): AgentProfile {
-  const hasGateway = Boolean(row.gatewayId && row.gatewayId !== DEFAULT_CACHE_GATEWAY_ID);
+  const hasGateway = Boolean(row.gatewayId && row.gatewayId !== ROOM_CACHE_GATEWAY_ID);
   return {
     name: row.name,
     displayName: row.displayName,
@@ -325,17 +323,17 @@ export function persistTurnToCache(
   }
 }
 
-/** 多网关按 gatewayId 分桶持久化会话索引；单网关复用默认桶零开销。 */
+/** 统一按 `gatewayId` 分桶持久化会话索引（`N = 1` 与多网关同轨，仅未配置网关列表时退回默认桶）。 */
 export function persistMultiGatewaySessionsToCache(
   sessions: NormalizedSession[],
   cacheService: CacheService,
   defaultProfile: string = 'default',
   queue: IndexWriteQueue = defaultIndexWriteQueue,
   gatewayIds: readonly string[] = [],
-  gatewayCount = 1,
+  _gatewayCount = 1,
 ): void {
   const validGwIds = gatewayIds.filter(Boolean);
-  if (gatewayCount < 2 || validGwIds.length === 0) {
+  if (validGwIds.length === 0) {
     persistSessionsToCache(sessions, cacheService, defaultProfile, queue);
     return;
   }
@@ -355,25 +353,25 @@ export function persistMultiGatewaySessionsToCache(
   }
 }
 
-/** 多网关按 `__room__` 哨兵桶持久化群聊索引；单网关维持默认桶。 */
+/** 统一按 `__room__` 哨兵桶持久化群聊索引（消除 `1↔2` 分叉）。 */
 export function persistMultiGatewayGroupsToCache(
   rooms: LeftRailGroupRoom[],
   cacheService: CacheService,
   queue: IndexWriteQueue = defaultIndexWriteQueue,
-  gatewayCount = 1,
+  _gatewayCount = 1,
 ): void {
-  persistGroupsToCache(rooms, cacheService, queue, gatewayCount >= 2 ? ROOM_CACHE_GATEWAY_ID : undefined);
+  persistGroupsToCache(rooms, cacheService, queue, ROOM_CACHE_GATEWAY_ID);
 }
 
-/** 多网关按 gatewayId 分桶持久化 Agent 索引；单网关复用默认桶零开销。 */
+/** 统一按 `gatewayId` 分桶持久化 Agent 索引（`N = 1` 与多网关同轨）。 */
 export function persistMultiGatewayAgentsToCache(
   profiles: AgentProfile[],
   cacheService: CacheService,
   gatewayIds: readonly string[] = [],
-  gatewayCount = 1,
+  _gatewayCount = 1,
 ): void {
   const validGwIds = gatewayIds.filter(Boolean);
-  if (gatewayCount < 2 || validGwIds.length === 0) {
+  if (validGwIds.length === 0) {
     persistAgentsToCache(profiles, cacheService);
     return;
   }
@@ -393,7 +391,7 @@ export function persistMultiGatewayAgentsToCache(
   }
 }
 
-/** 冷启动读取单/多网关持久化索引快照（含群聊稳定 __room__ 桶与跨机分桶 Agent）。 */
+/** 冷启动读取单/多网关持久化索引快照（含按网关分桶头像与历史无前缀键一次性惰性迁移删除）。 */
 export async function restoreMultiGatewayCacheSnapshot(
   cacheService: CacheService,
   gatewayIds: readonly string[] = [],
@@ -404,7 +402,7 @@ export async function restoreMultiGatewayCacheSnapshot(
   avatars: Record<string, string>;
 }> {
   const validIds = gatewayIds.filter(Boolean);
-  if (validIds.length < 2) {
+  if (validIds.length === 0) {
     const [sessions, agents, avatars] = readSingleFallback
       ? await readSingleFallback()
       : await Promise.all([
@@ -414,19 +412,66 @@ export async function restoreMultiGatewayCacheSnapshot(
         ]);
     return { sessions, agents, avatars };
   }
-  const [sessionBuckets, roomRows, agentBuckets, avatars] = await Promise.all([
+  const [sessionBuckets, roomRows, agentBuckets, avatarBuckets] = await Promise.all([
     Promise.all(validIds.map((gwId) => cacheService.readSessions(gwId))),
     cacheService.readSessions(ROOM_CACHE_GATEWAY_ID),
     Promise.all(validIds.map((gwId) => cacheService.readAgents(gwId))),
-    cacheService.readAvatars(),
+    Promise.all(validIds.map((gwId) => cacheService.readAvatars(gwId))),
   ]);
+
+  const mergedSessions = [
+    ...sessionBuckets.flat().filter((r) => r.kind === 'session'),
+    ...roomRows.filter((r) => r.kind === 'group'),
+  ];
+  const mergedAgents = agentBuckets.flat();
+  const mergedAvatars: Record<string, string> = {};
+  for (const bucket of avatarBuckets) {
+    Object.assign(mergedAvatars, bucket);
+  }
+
+  // 一次性惰性回退迁移：若所有分桶均为空，尝试读取老无前缀键；迁移入桶后立即删除老键防复活
+  if (mergedSessions.length === 0 && mergedAgents.length === 0) {
+    const [legacySessions, legacyAgents, legacyAvatars] = readSingleFallback
+      ? await readSingleFallback()
+      : await Promise.all([
+          cacheService.readSessions(),
+          cacheService.readAgents(),
+          cacheService.readAvatars(),
+        ]);
+    if (legacySessions.length > 0 || legacyAgents.length > 0 || Object.keys(legacyAvatars).length > 0) {
+      const targetGw = validIds.includes(DEFAULT_CACHE_GATEWAY_ID) ? DEFAULT_CACHE_GATEWAY_ID : validIds[0];
+      const migratedSessions = legacySessions
+        .filter((r) => r.kind === 'session')
+        .map((r) => ({ ...r, gatewayId: r.gatewayId || targetGw }));
+      const migratedGroups = legacySessions
+        .filter((r) => r.kind === 'group')
+        .map((r) => ({ ...r, gatewayId: ROOM_CACHE_GATEWAY_ID, ownerGatewayId: r.ownerGatewayId || targetGw }));
+      const migratedAgents = legacyAgents.map((a) => ({ ...a, gatewayId: a.gatewayId || targetGw }));
+      if (migratedSessions.length > 0) {
+        await cacheService.writeSessions(migratedSessions, targetGw);
+      }
+      if (migratedGroups.length > 0) {
+        await cacheService.writeSessions(migratedGroups, ROOM_CACHE_GATEWAY_ID);
+      }
+      if (migratedAgents.length > 0) {
+        await cacheService.writeAgents(migratedAgents, targetGw);
+      }
+      if (Object.keys(legacyAvatars).length > 0) {
+        await cacheService.writeAvatars(legacyAvatars, targetGw);
+      }
+      await cacheService.clearLegacyUnscopedIndexes();
+      return {
+        sessions: [...migratedSessions, ...migratedGroups],
+        agents: migratedAgents,
+        avatars: { ...legacyAvatars, ...mergedAvatars },
+      };
+    }
+  }
+
   return {
-    sessions: [
-      ...sessionBuckets.flat().filter((r) => r.kind === 'session'),
-      ...roomRows.filter((r) => r.kind === 'group'),
-    ],
-    agents: agentBuckets.flat(),
-    avatars,
+    sessions: mergedSessions,
+    agents: mergedAgents,
+    avatars: mergedAvatars,
   };
 }
 

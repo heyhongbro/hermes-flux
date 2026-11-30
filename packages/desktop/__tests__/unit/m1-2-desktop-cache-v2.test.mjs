@@ -242,6 +242,21 @@ test('M1.2: DesktopCacheStore V1 -> V2 升级重建 5 元组表与多网关物�
     // gw-b 完全不受 gw-a 删除影响
     assert.equal(await store.countMessages({ gatewayId: 'gw-b', profile: 'default', channel: 'session', channelId: 's1' }), 1);
 
+    // dropGateway 清空目标网关消息与分桶索引，保留兄弟网关及 __room__ 群聊消息分区
+    assert.equal(await store.dropGateway(''), 0);
+    assert.equal(await store.dropGateway(ROOM_CACHE_GATEWAY_ID), 0);
+    await store.putMessages([
+      { gatewayId: 'gw-b', profile: 'default', channel: 'session', channelId: 's2', orderKey: 1, role: 'user', text: 'b2', timestamp: 1, status: 'complete' },
+    ]);
+    await store.writeIndex('sessions:gw-b', { v: CACHE_SCHEMA_VERSION, items: ['b'] });
+    await store.writeIndex('agents:gw-b', { v: CACHE_SCHEMA_VERSION, items: ['ab'] });
+    const droppedB = await store.dropGateway('gw-b');
+    assert.equal(droppedB, 2);
+    assert.equal(await store.countMessages({ gatewayId: 'gw-b', profile: 'default', channel: 'session', channelId: 's1' }), 0);
+    assert.equal(await store.readIndex('sessions:gw-b'), null);
+    assert.equal(await store.readIndex('agents:gw-b'), null);
+    assert.equal(await store.countMessages({ gatewayId: ROOM_CACHE_GATEWAY_ID, profile: '', channel: 'room', channelId: 'rm-1' }), 1);
+
     // 分桶索引读写与 localStorage 异常降级内存路径
     await store.writeIndex('sessions:gw-a', { v: CACHE_SCHEMA_VERSION, items: ['a'] });
     await store.writeIndex('sessions:gw-b', { v: CACHE_SCHEMA_VERSION, items: ['b'] });

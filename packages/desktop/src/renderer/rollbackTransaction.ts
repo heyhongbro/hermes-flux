@@ -80,11 +80,32 @@ export function findLastDurableRowId<T extends { rowId?: number }>(
  *   无法对齐（不同源）则整体保留本地更长列表，等待后续对账。
  * 纯函数、零变异，供单测正向/负向/慢响应竞态穷尽证伪。
  */
-export function planSessionLoadMerge<T extends { id: string; rowId?: number }>(
+/**
+ * 取列表中最后一条可解析的时间戳（毫秒），用于判断哪一侧是更新的快照。
+ *
+ * 【约束与规则 (Rules)】只读 `rawTimestamp` / `timestamp`，绝不使用 `Date.now()` 兜底：
+ *   兜底会把旧缓存伪装成「最新」，正是「只显示昨天对话」的成因之一。
+ */
+function newestTimestampMs(
+  messages: readonly { rawTimestamp?: number; timestamp?: number | string }[],
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (!m) continue;
+    const raw = m.rawTimestamp ?? m.timestamp;
+    const ms = typeof raw === 'number'
+      ? (raw > 1e12 ? raw : raw * 1000)
+      : typeof raw === 'string' ? Date.parse(raw) : Number.NaN;
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  return 0;
+}
+
+export function planSessionLoadMerge<T extends { id: string; rowId?: number; rawTimestamp?: number; timestamp?: number | string }>(
   parsed: readonly T[],
   existing: readonly T[] | undefined,
   serverPriority: boolean,
-  options?: { dropStaleUncommittedTail?: boolean },
+  options?: { dropStaleUncommittedTail?: boolean; fromPersistentCache?: boolean },
 ): T[] {
   if (serverPriority) return [...parsed];
   if (!existing || existing.length === 0) return [...parsed];
@@ -102,6 +123,7 @@ export function planSessionLoadMerge<T extends { id: string; rowId?: number }>(
    * 逆序定位最后一个具备持久化正数 rowId 的消息索引与 rowId，忽略末尾未落盘乐观气泡或系统提示。
    */
   const lastDurable = findLastDurableRow(existing);
+  const lastParsedDurable = findLastDurableRow(parsed);
 
   const lastParsed = parsed[parsed.length - 1];
   const matchIdx = lastParsed ? existing.findIndex((m) => matchKey(m, lastParsed)) : -1;
@@ -146,6 +168,23 @@ export function planSessionLoadMerge<T extends { id: string; rowId?: number }>(
             ? []
             : existing.slice(anyMatchExistingIdx + 1).filter((m) => typeof m.rowId !== 'number' || m.rowId <= 0);
         return [...head, ...middle, ...uncommittedTail];
+      }
+      // 既无重合项且服务端末条持久行号严格高于本地缓存末尾，说明服务端已进入更新窗口
+      if (lastDurable && lastParsedDurable && lastParsedDurable.rowId > lastDurable.rowId) {
+        return [...parsed];
+      }
+      // 冷启动自浏览器持久缓存加载的历史与今日权威响应完全无重合时（含 session.resume 无 rowId），采用权威列表
+      if (options?.fromPersistentCache) {
+        return [...parsed];
+      }
+      // 新旧判据：本地缓存可能停在昨天，权威窗口已经推进到今天。
+      // 只按 rowId 判新旧不够，因为持久缓存行可能没有 rowId；
+      // 只要本次权威窗口的最后一条比本地缓存更新，就必须采用权威窗口，
+      // 否则今天整段对话会被永久压在旧缓存下面（实测「BOT 只显示昨天的对话」）。
+      const parsedNewest = newestTimestampMs(parsed);
+      const existingNewest = newestTimestampMs(existing);
+      if (parsedNewest > 0 && parsedNewest > existingNewest) {
+        return [...parsed];
       }
       return [...existing];
     }

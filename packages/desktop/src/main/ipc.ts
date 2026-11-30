@@ -316,8 +316,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle('gateway:get-default-config', () => {
     return {
-      // 开源项目不内置默认网关地址：只有用户显式设置的地址才允许回填
-      url: process.env.HERMES_GATEWAY_URL || '',
+      // 开源项目不内置默认网关地址：只能来自用户在连接面板或网关配置中的显式输入
+      url: '',
       key: '',
       profile: process.env.HERMES_PROFILE || 'default',
     };

@@ -28,8 +28,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-// 开源项目不内置默认网关：地址只能来自部署方环境变量或用户在连接面板填写，凭据绝不落盘
-const GW_BASE = (process.env.FLUX_GATEWAY_URL || process.env.HERMES_GATEWAY_URL || '').replace(/\/+$/, '');
+// 开源项目不内置默认网关：地址只能来自 deployments 配置环境变量 FLUX_GATEWAY_URL 或用户在连接面板填写，凭据绝不落盘
+const GW_BASE = (process.env.FLUX_GATEWAY_URL || '').replace(/\/+$/, '');
 const PORT = Number(process.env.PORT) || 9120;
 
 const cookieByOrigin = new Map();

@@ -86,6 +86,17 @@ export function botActivityKey(botName: string, gatewayId?: string): string {
   return gatewayId ? `${gatewayId}:${botName}` : botName;
 }
 
+/** 稳定比较器：优先按活跃时间戳倒序，同时间戳按 gatewayId / displayName / name 确定性排序，杜绝点击或刷新时同分条目随机漂移。 */
+function compareProfilesStable(a: AgentProfile, b: AgentProfile): number {
+  const tsDiff = (b.timestamp || 0) - (a.timestamp || 0);
+  if (tsDiff !== 0) return tsDiff;
+  const gwCmp = (a.gatewayId || '').localeCompare(b.gatewayId || '');
+  if (gwCmp !== 0) return gwCmp;
+  const dispCmp = (a.displayName || a.name).localeCompare(b.displayName || b.name);
+  if (dispCmp !== 0) return dispCmp;
+  return a.name.localeCompare(b.name);
+}
+
 export function applyBotActivity(params: {
   profiles: AgentProfile[];
   activityMap: Map<string, BotActivityRecord>;
@@ -100,10 +111,13 @@ export function applyBotActivity(params: {
     return { profiles };
   }
 
-  const numTs = normalizeTimestamp(timestamp);
+  const actKey = botActivityKey(botName, gatewayId);
+  const parsedTs = normalizeTimestamp(timestamp, 0);
+  const existingTs = activityMap.get(actKey)?.timestamp ?? 0;
+  const numTs = parsedTs > 0 ? parsedTs : existingTs;
   const cleanText = cleanMessageSnippet(text);
 
-  activityMap.set(botActivityKey(botName, gatewayId), {
+  activityMap.set(actKey, {
     lastMessage: cleanText,
     timestamp: numTs,
   });
@@ -113,17 +127,18 @@ export function applyBotActivity(params: {
     const matchesDisplay = Boolean(p.displayName && p.displayName.toLowerCase() === botName.toLowerCase());
     const matchesGw = !gatewayId || !p.gatewayId || p.gatewayId === gatewayId;
     if ((matchesName || matchesDisplay) && matchesGw) {
+      const resolvedTs = numTs > 0 ? numTs : (p.timestamp || 0);
       return {
         ...p,
         lastMessage: cleanText || p.lastMessage,
-        timestamp: numTs,
-        lastTime: formatTime(numTs),
+        timestamp: resolvedTs,
+        lastTime: resolvedTs > 0 ? formatTime(resolvedTs) : p.lastTime,
       };
     }
     return p;
   });
 
-  nextProfiles.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  nextProfiles.sort(compareProfilesStable);
   const updatedProfile = nextProfiles.find(
     (p) =>
       (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId) &&
@@ -183,12 +198,13 @@ export function syncBotProfiles(params: {
         const lastMsg = cachedMsgs[cachedMsgs.length - 1];
         const previewText = extractMessagePreview(lastMsg);
         const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
-        const numTs = normalizeTimestamp(rawTs);
+        const numTs = normalizeTimestamp(rawTs, 0);
+        const resolvedTs = numTs > 0 ? numTs : (p.timestamp || 0);
         return {
           ...p,
           lastMessage: previewText || p.lastMessage,
-          timestamp: numTs,
-          lastTime: formatTime(numTs),
+          timestamp: resolvedTs,
+          lastTime: resolvedTs > 0 ? formatTime(resolvedTs) : (p.lastTime || ''),
         };
       }
     }
@@ -216,7 +232,7 @@ export function syncBotProfiles(params: {
     };
   });
 
-  return nextProfiles.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  return nextProfiles.sort(compareProfilesStable);
 }
 
 /**
@@ -238,7 +254,7 @@ export function syncActiveSessionToBot(params: {
   const lastMsg = messages[messages.length - 1];
   const lastText = extractMessagePreview(lastMsg);
   const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
-  const numTs = normalizeTimestamp(rawTs);
+  const numTs = normalizeTimestamp(rawTs, 0);
 
   let matchedBotName: string | null = null;
   for (const [rawKey, fId] of foreverChatCache.entries()) {
@@ -258,19 +274,30 @@ export function syncActiveSessionToBot(params: {
   }
 
   if (matchedBotName) {
+    const actKey = botActivityKey(matchedBotName, gatewayId);
+    const existingAct = activityMap.get(actKey);
+    const matchedProfile = profiles.find(
+      (p) =>
+        (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId) &&
+        (p.name.toLowerCase() === matchedBotName.toLowerCase() ||
+          Boolean(p.displayName && p.displayName.toLowerCase() === matchedBotName.toLowerCase())),
+    );
+    const prevTs = existingAct?.timestamp ?? matchedProfile?.timestamp ?? 0;
+    const effectiveTs = Math.max(numTs, prevTs);
+    if (effectiveTs === 0 && !lastText) return null;
     const res = applyBotActivity({
       profiles,
       activityMap,
       botName: matchedBotName,
       text: lastText,
-      timestamp: numTs,
+      timestamp: effectiveTs,
       formatTime,
       gatewayId,
     });
     return {
       matchedBotName,
       updatedText: lastText,
-      updatedTimestamp: numTs,
+      updatedTimestamp: effectiveTs,
       profiles: res.profiles,
     };
   }

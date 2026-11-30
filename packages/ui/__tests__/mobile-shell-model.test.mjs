@@ -258,16 +258,18 @@ test('buildMobileHomeModel 构建全量三段视图：无数量/普通会话标�
     nowMs: NOW_MS,
   });
 
-  // default 置顶排序第一，随后按时间/字母序
+  // default 置顶第一，其余按确定性稳定序（默认 → 网关 → 名称），不再按活跃时间
   assert.equal(model.botsSection.items[0].id, 'default');
   assert.equal(model.botsSection.items[0].isDefault, true);
   assert.equal(model.botsSection.items[0].statusTextKey, 'mobile.status.thinking');
-  assert.equal(model.botsSection.items[1].id, 'arch');
-  assert.equal(model.botsSection.items[1].statusTextKey, 'mobile.status.unread');
-  assert.equal(model.botsSection.items[1].subtitle, '架构方案 好的，已完成设计');
-  assert.equal(model.botsSection.items[2].id, 'ops');
-  assert.equal(model.botsSection.items[2].statusTextKey, null);
-  assert.equal(model.botsSection.items[2].subtitle, '守护线上环境');
+  assert.equal(model.botsSection.items[1].id, 'alpha');
+  assert.equal(model.botsSection.items[1].statusTextKey, null);
+  assert.equal(model.botsSection.items[2].id, 'arch');
+  assert.equal(model.botsSection.items[2].statusTextKey, 'mobile.status.unread');
+  assert.equal(model.botsSection.items[2].subtitle, '架构方案 好的，已完成设计');
+  assert.equal(model.botsSection.items[3].id, 'ops');
+  assert.equal(model.botsSection.items[3].statusTextKey, null);
+  assert.equal(model.botsSection.items[3].subtitle, '守护线上环境');
 
   // 折叠且有 running 时，仅智能体与群聊大标题出现状态；普通会话大标题恒为 null
   assert.deepEqual(model.botsSection.headerStatus, { state: 'running', statusTextKey: 'mobile.status.thinking' });

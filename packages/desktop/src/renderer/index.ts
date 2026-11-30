@@ -287,6 +287,16 @@ if (typeof window !== 'undefined') window.__fluxState = state;
 const logApp = createLogger('app'), logRender = createLogger('render'), logSession = createLogger('session'), logStream = createLogger('stream'), logScroll = createLogger('scroll');
 
 let gatewayClient: HermesGatewayClient | null = null, currentTicket: string | null = null;
+/**
+ * 真正由「旧单网关连接路径」创建的客户端。
+ *
+ * 【防范的历史坑 (Pitfall)】`gatewayClient` 会被 `onPrimaryClientChange` 改指向多网关池里的主分片客户端，
+ *   而 `isLegacyClientConnected` 直接拿它判断，导致多网关模式下被误判为「旧客户端在线」：
+ *   `onSlotEvent` 因此吞掉该分片的全部下行事件，而旧客户端的事件处理器根本没挂在那条连接上，
+ *   表现为 BOT 一直「正在思考」、实际输出在其他客户端可见（实测第一台网关如此，第二台正常）。
+ *   这里单独记录旧路径客户端，二者不再共用同一个变量。
+ */
+let legacyGatewayClient: HermesGatewayClient | null = null;
 let sessionsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let activeStreamingMessageId: string | null = null, activeStreamingStoredSessionId: string | null = null;
 let activeStreamingLiveId: string | null = null, activeStreamingBotName: string | null = null, activeLoadMessagesGeneration = 0;
@@ -472,7 +482,7 @@ const multiGateway = createDesktopMultiGatewayWiring({
   getFallbackClient: () => gatewayClient,
   getFallbackHandleRegistry: () => defaultSessionHandleRegistry,
   getFallbackLiveStreamRegistry: () => liveStreamRegistry,
-  isLegacyClientConnected: () => Boolean(gatewayClient && gatewayClient.getFsm().getState() === 'CONNECTED'),
+  isLegacyClientConnected: () => Boolean(legacyGatewayClient && legacyGatewayClient.getFsm().getState() === 'CONNECTED'),
   onPrimaryClientChange: (c) => { gatewayClient = c; },
   onMultiGatewayConnected: (_gwId, isFirstOnline) => {
     void foregroundSyncCoordinator.syncOnConnected('connected');
@@ -859,7 +869,7 @@ const groupPollerManager = turnExecutionService.getGroupPollerManager();
 
 const gatewayEventDispatcher = createGatewayEventDispatcher({
   getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient,
-  setGatewayClient: (client) => { gatewayClient = client; },
+  setGatewayClient: (client) => { gatewayClient = client; legacyGatewayClient = client; },
   getCurrentTicket: () => currentTicket ?? undefined, setCurrentTicket: (ticket) => { currentTicket = ticket ?? null; },
   getDesktopApi: () => desktopApi, getEffectiveUrl: (url) => getEffectiveUrl(url ?? state.gatewayUrl),
   testConnection: (url, user, pass) => testConnection(url, user, pass), completeEntityTurn,

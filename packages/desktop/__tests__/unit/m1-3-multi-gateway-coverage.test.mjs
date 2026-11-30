@@ -101,8 +101,12 @@ test('M1.3 desktopCacheBridge multi-gateway groups, extra gateway buckets, and f
   );
   await flushMicrotasks();
 
+  const populatedWithRoom = await restoreMultiGatewayCacheSnapshot(cache, ['gw-a']);
+  assert.equal(populatedWithRoom.sessions.some((s) => s.id === 'r-single' && s.kind === 'group'), true);
+
+  const emptyCache = new CacheService(new MemoryCacheStore(), { sessionCap: 50, messageCap: 200 });
   let fallbackCalls = 0;
-  const singleWithFallback = await restoreMultiGatewayCacheSnapshot(cache, ['gw-a'], async () => {
+  const singleWithFallback = await restoreMultiGatewayCacheSnapshot(emptyCache, ['gw-a'], async () => {
     fallbackCalls += 1;
     return [
       [{ id: 'fb', kind: 'session', gatewayId: 'default', profile: 'default', title: 'FB', botName: 'default', timestamp: 1 }],
@@ -113,7 +117,7 @@ test('M1.3 desktopCacheBridge multi-gateway groups, extra gateway buckets, and f
   assert.equal(fallbackCalls, 1);
   assert.equal(singleWithFallback.sessions[0].id, 'fb');
 
-  const singleNoFallback = await restoreMultiGatewayCacheSnapshot(cache, ['gw-a']);
+  const singleNoFallback = await restoreMultiGatewayCacheSnapshot(emptyCache, ['gw-a']);
   assert.equal(Array.isArray(singleNoFallback.sessions), true);
 });
 

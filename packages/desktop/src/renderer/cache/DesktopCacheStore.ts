@@ -20,8 +20,10 @@
  */
 
 import {
+  ROOM_CACHE_GATEWAY_ID,
   buildChannelBounds,
   normalizeCachedMessageRow,
+  resolveIndexKey,
   type CacheChannelRef,
   type CacheIndexKey,
   type CachedMessageRow,
@@ -190,6 +192,33 @@ export class DesktopCacheStore implements ICacheStore {
     if (total === 0) return 0;
     await this.deleteMessages({ ...ref });
     return total;
+  }
+
+  async dropGateway(gatewayId: string): Promise<number> {
+    const trimmed = typeof gatewayId === 'string' ? gatewayId.trim() : '';
+    if (!trimmed || trimmed === ROOM_CACHE_GATEWAY_ID) return 0;
+
+    for (const base of ['sessions', 'agents', 'avatars', 'sync-meta'] as const) {
+      await this.removeIndex(resolveIndexKey(base, trimmed));
+    }
+
+    const db = await this.openDb();
+    const range = IDBKeyRange.bound(
+      [trimmed, '', '', '', 0],
+      [trimmed, '\uffff', '\uffff', '\uffff', Number.MAX_SAFE_INTEGER],
+    );
+    let removed = 0;
+    await this.runTransaction(db, 'readwrite', (store) => {
+      const request = store.openCursor(range, 'next');
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        cursor.delete();
+        removed += 1;
+        cursor.continue();
+      };
+    });
+    return removed;
   }
 
   // ───────────────────────── 内部 ─────────────────────────

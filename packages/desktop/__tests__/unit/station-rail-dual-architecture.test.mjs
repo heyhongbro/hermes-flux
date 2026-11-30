@@ -32,6 +32,21 @@ function between(markup, startMarker, endMarker) {
   return markup.slice(start, end === -1 ? markup.length : end);
 }
 
+/**
+ * 按工位名截取单个微轨条目，不依赖相邻工位的文档顺序。
+ * 站位顺序已改为确定性稳定序（默认 → 网关 → 名称），不再按活跃时间排序，
+ * 因此测试不得再用「A 到 B 之间」这种相邻假设。
+ */
+function stationRow(markup, name) {
+  const marker = `data-station-profile="${name}"`;
+  const at = markup.indexOf(marker);
+  if (at === -1) return '';
+  const start = markup.lastIndexOf('<button', at);
+  const from = start === -1 ? at : start;
+  const close = markup.indexOf('</button>', from);
+  return markup.slice(from, close === -1 ? markup.length : close + '</button>'.length);
+}
+
 test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
   const baseProfiles = [
     { name: 'default', displayName: 'Default 助理', isDefault: true, activityState: 'read', lastMessage: '主中枢已就绪', lastTime: '10:00' },
@@ -56,15 +71,15 @@ test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
   await t.test('2. 三态指示器在微轨中的精准映射（running 脉冲 / unread 绿点 / read 纯净）', () => {
     const html = renderRail({ profiles: baseProfiles, profileName: 'arch-wang', activeFocus: { type: 'bot', botName: 'arch-wang' } });
 
-    const wang = between(html, 'data-station-profile="arch-wang"', 'data-station-profile="fe-zhang"');
+    const wang = stationRow(html, 'arch-wang');
     assert.ok(wang.includes('activity-pulse-indicator'), '执行中 Agent 必须含脉冲');
     assert.equal(wang.includes('activity-unread-badge'), false, '执行中严禁展示未读绿点');
 
-    const zhang = between(html, 'data-station-profile="fe-zhang"', 'data-station-profile="qa-li"');
+    const zhang = stationRow(html, 'fe-zhang');
     assert.ok(zhang.includes('activity-unread-badge'), '未读 Agent 必须含绿点');
     assert.equal(zhang.includes('activity-pulse-indicator'), false, '未读态严禁展示脉冲');
 
-    const li = between(html, 'data-station-profile="qa-li"', 'flux-context-drawer');
+    const li = stationRow(html, 'qa-li');
     assert.equal(li.includes('activity-pulse-indicator'), false, '已读 Agent 严禁脉冲');
     assert.equal(li.includes('activity-unread-badge'), false, '已读 Agent 严禁绿点');
   });
@@ -104,7 +119,7 @@ test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
     const html = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang', profiles: baseProfiles });
     assert.ok(html.includes('src="data:image/png;base64,mock-avatar"'), '有自定义头像必须渲染真实 img');
 
-    const zhang = between(html, 'data-station-profile="fe-zhang"', 'data-station-profile="qa-li"');
+    const zhang = stationRow(html, 'fe-zhang');
     assert.equal(zhang.includes('<img'), false, '无自定义头像严禁渲染 img');
     assert.ok(zhang.includes('<svg'), '无自定义头像必须回退几何图腾');
   });
@@ -141,7 +156,7 @@ test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
       activeFocus: { type: 'bot', botName: 'only-read' },
       profileName: 'only-read',
     });
-    const station = between(html, 'data-station-profile="only-read"', 'flux-context-drawer');
+    const station = stationRow(html, 'only-read');
     assert.equal(station.includes('activity-pulse-indicator'), false);
     assert.equal(station.includes('activity-unread-badge'), false);
   });

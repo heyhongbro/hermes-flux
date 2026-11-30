@@ -481,5 +481,40 @@ test('ProfileService - 专职 Bot 管理与 Forever Chat 终身主工位状态�
       }),
       null,
     );
+
+    // 时钟串（如 '14:23'）与无时间戳消息不得伪造 Date.now() 把被点击 Bot 顶到最前面
+    const stableProfiles = [
+      { name: 'bot-top', displayName: 'Top', timestamp: 2000000000000, gatewayId: 'gw-a' },
+      { name: 'bot-clicked', displayName: 'Clicked', timestamp: 1700000000000, gatewayId: 'gw-b' },
+      { name: 'bot-tie', displayName: 'Same', timestamp: 1700000000000, gatewayId: 'gw-a' },
+      { name: 'bot-tie-b', displayName: 'Same', timestamp: 1700000000000, gatewayId: 'gw-a' },
+    ];
+    const stableActMap = new Map([['gw-b:bot-clicked', { lastMessage: 'old', timestamp: 1700000000000 }]]);
+    const stableFcMap = new Map([['gw-b:bot-clicked', 'fc-clicked']]);
+    const clickRes = syncActiveSessionToBot({
+      sessionId: 'fc-clicked',
+      messages: [{ content: 'old', timestamp: '14:23' }],
+      foreverChatCache: stableFcMap,
+      profiles: stableProfiles,
+      activityMap: stableActMap,
+      formatTime: fmt,
+      gatewayId: 'gw-b',
+    });
+    assert.equal(clickRes?.updatedTimestamp, 1700000000000);
+    assert.deepEqual(
+      clickRes?.profiles.map((p) => `${p.gatewayId}:${p.name}`),
+      ['gw-a:bot-top', 'gw-a:bot-tie', 'gw-a:bot-tie-b', 'gw-b:bot-clicked'],
+    );
+    assert.equal(
+      syncActiveSessionToBot({
+        sessionId: 'fc-empty',
+        messages: [{ content: '' }],
+        foreverChatCache: new Map([['default', 'fc-empty']]),
+        profiles: [{ name: 'default', displayName: 'D' }],
+        activityMap: new Map(),
+        formatTime: fmt,
+      }),
+      null,
+    );
   });
 });

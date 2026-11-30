@@ -544,9 +544,17 @@ export class MessageLoadingService {
     this.deps.onSessionActivated?.(sessionId, resolvedBotName, targetGw);
 
     const cached = silent ? undefined : this.deps.sessionMessagesCache.get(cacheKey);
+    /**
+     * 本次上屏的基线是否来自「缓存快照」而非本次权威响应。
+     * 内存缓存与持久缓存都算：两者的共同点是「可能是昨天的旧快照」，
+     * 合并时必须允许今日权威窗口覆盖它们。旧实现只标记持久缓存路径，
+     * 导致同一次运行内第二次进入同一会话时仍会被旧快照压住。
+     */
+    let fromCachedSnapshot = false;
     if (!silent) {
       // 1. Instant Cache Hit (0ms)
       if (cached && cached.length > 0) {
+        fromCachedSnapshot = true;
         state.messages = [...cached];
         this.syncActiveSessionPreviewToRail(sessionId, state.messages, resolvedBotName, targetGw);
         state.hasOlderMessages = computeHasOlderMessages(
@@ -669,6 +677,7 @@ export class MessageLoadingService {
         if (opened.rows.length > 0 && stillCurrent && state.messages.length === 0) {
           this.syncUntrustedCacheOrderFlag(sessionId, opened.rows, targetGw);
           state.messages = sortByDisplayAsc(opened.rows).map((row) => toMessageViewModel(row, targetGw));
+          fromCachedSnapshot = true;
           this.deps.sessionMessagesCache.set(cacheKey, state.messages);
           this.sessionServerOffset.set(cacheKey, Math.max(
             this.sessionServerOffset.get(cacheKey) || 0,
@@ -730,8 +739,20 @@ export class MessageLoadingService {
           parsed,
           existing,
           serverPriority || replaceUntrustedCache,
-          { dropStaleUncommittedTail },
+          { dropStaleUncommittedTail, fromPersistentCache: fromCachedSnapshot },
         );
+        if (
+          fromCachedSnapshot &&
+          !replaceUntrustedCache &&
+          existing &&
+          existing.length > parsed.length &&
+          merged.length === parsed.length
+        ) {
+          await cacheService.dropChannel(cacheRef);
+          if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
+          cacheFenceMax = 0;
+          this.sessionServerOffset.delete(cacheKey);
+        }
         const existingLastDurableRowId =
           existing && existing.length > 0 ? findLastDurableRowId(existing) : undefined;
         const nonContiguousJump =
@@ -794,7 +815,7 @@ export class MessageLoadingService {
       try {
         const res = await this.callSessionResume(gatewayClient, sessionId, resolvedBotName, fastLoaded);
 
-        if (currentGen !== this.activeLoadMessagesGeneration || state.activeSessionId !== sessionId) {
+        if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) {
           return;
         }
 
@@ -869,7 +890,24 @@ export class MessageLoadingService {
               cacheFenceMax = 0;
               this.sessionServerOffset.delete(cacheKey);
             }
-            const merged = planSessionLoadMerge(parsed, existing, wsServerPriority || replaceUntrustedCache);
+            const merged = planSessionLoadMerge(
+              parsed,
+              existing,
+              wsServerPriority || replaceUntrustedCache,
+              { fromPersistentCache: fromCachedSnapshot },
+            );
+            if (
+              fromCachedSnapshot &&
+              !replaceUntrustedCache &&
+              existing &&
+              existing.length > parsed.length &&
+              merged.length === parsed.length
+            ) {
+              await cacheService.dropChannel(cacheRef);
+              if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
+              cacheFenceMax = 0;
+              this.sessionServerOffset.delete(cacheKey);
+            }
             this.deps.sessionMessagesCache.set(cacheKey, merged);
             this.deps.persistMessagesToCache(cacheRef, merged, cacheFenceMax);
             this.syncActiveSessionPreviewToRail(sessionId, merged, resolvedBotName, targetGw);

@@ -44,6 +44,7 @@ import {
   reduceGatewayEvent,
   applyTurnFailed,
   applySessionTitle,
+  normalizeGatewayOriginUrl,
 } from '@hermes-flux/core';
 import { safeSetItem, type I18nKey, type MessageViewModel, type StorageWriteFailure } from '@hermes-flux/ui';
 import { bindTurnRowIds } from '../rollbackTransaction.js';
@@ -59,7 +60,7 @@ import {
   isFocusedOnEntity,
   isSameActiveGateway,
 } from './liveStreamCoordinator.js';
-import { saveSingleGatewaySecret } from './gatewayRegistryStore.js';
+import { saveSingleGatewaySecret, loadGatewayConfigs } from './gatewayRegistryStore.js';
 import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
 export {
@@ -223,6 +224,19 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     deps.getSessionHandleRegistryForGateway?.(gw) ?? deps.getSessionHandleRegistry();
   const resolveStreamReg = (gw?: string) =>
     deps.getLiveStreamRegistryForGateway?.(gw) ?? deps.getLiveStreamRegistry?.();
+
+  /**
+   * 旧单网关客户端的归属网关 id。
+   * 多网关下发送端按焦点网关注册流，而旧客户端事件若不带 id 会查全局注册表，
+   * 键空间不一致会让 live→stored 映射失败、`message.delta/complete` 被丢弃。
+   */
+  function resolveLegacySourceGatewayId(): string | undefined {
+    const state = deps.getState();
+    if ((state.gatewayCount ?? 1) < 2) return undefined;
+    const legacyOrigin = normalizeGatewayOriginUrl((state.gatewayUrl || '').trim());
+    if (!legacyOrigin) return undefined;
+    return loadGatewayConfigs().find((cfg) => normalizeGatewayOriginUrl(cfg.url || '') === legacyOrigin)?.id;
+  }
 
   const TURN_STREAM_EVENT_TYPES = new Set([
     'message.start',
@@ -1255,7 +1269,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
       }
 
       client.onNotification('event', (params: unknown) => {
-        handleGatewayEvent(params);
+        handleGatewayEvent(params, resolveLegacySourceGatewayId());
       });
 
       client.getFsm().onStateChange((fsmState) => {

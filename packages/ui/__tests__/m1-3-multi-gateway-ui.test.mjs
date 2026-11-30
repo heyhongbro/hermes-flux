@@ -1080,3 +1080,40 @@ test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无
     driver.cleanupAll();
   }
 });
+
+test('leftRailModel & mobileShellModel: 同时间戳跨网关同名 Bot 保持确定性排序，不随机漂移', () => {
+  const tiedProfiles = [
+    { name: 'flux-probe-bot', displayName: 'Flux Probe Bot', gatewayId: 'gw-2', timestamp: 1700000000000 },
+    { name: 'flux-probe-bot', displayName: 'Flux Probe Bot', gatewayId: 'gw-1', timestamp: 1700000000000 },
+    { name: 'alpha-bot', displayName: 'Alpha Bot', gatewayId: 'gw-2', timestamp: 1700000000000 },
+    { name: 'default', displayName: 'Default', isDefault: true, gatewayId: 'gw-1', timestamp: 1700000000000 },
+  ];
+  const left = buildLeftRailModel({
+    activeSessionId: '',
+    profiles: tiedProfiles,
+    sessions: [],
+    groups: [],
+    profileName: 'default',
+    searchQuery: '',
+    gatewayCount: 2,
+  });
+  assert.deepEqual(
+    left.allAgents.map((p) => `${p.gatewayId}:${p.name}`),
+    ['gw-1:default', 'gw-1:flux-probe-bot', 'gw-2:alpha-bot', 'gw-2:flux-probe-bot'],
+  );
+
+  const mobile = buildMobileHomeModel({
+    activeSessionId: '',
+    profiles: tiedProfiles,
+    groups: [],
+    sessions: [],
+    profileName: 'default',
+    searchQuery: '',
+    collapsed: { bots: false, groups: false, sessions: false },
+    gatewayCount: 2,
+  });
+  assert.deepEqual(
+    mobile.botsSection.items.map((row) => `${row.gatewayId}:${row.id}`),
+    ['gw-1:default', 'gw-1:flux-probe-bot', 'gw-2:alpha-bot', 'gw-2:flux-probe-bot'],
+  );
+});

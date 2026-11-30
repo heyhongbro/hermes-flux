@@ -350,14 +350,18 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
   };
   const sameOptionalGateway = (a?: string, b?: string): boolean => !a || !b || a === b;
 
-  // 1. 智能体主工位行（全量 Bot，default 置顶其余按最近活跃排序）
+  // 1. 智能体主工位行（全量 Bot，默认中枢置顶，其余按确定性稳定序）。
+  // 站位顺序绝不能按活跃时间排：点击任一 Bot 或后台学到新消息都会让整列重排，
+  // 用户需要在固定位置找到固定 Bot（与桌面微轨保持同一规则）。
   const sortedProfiles = [...input.profiles].sort((a, b) => {
     const aDef = a.isDefault || a.name.toLowerCase() === 'default' ? 1 : 0;
     const bDef = b.isDefault || b.name.toLowerCase() === 'default' ? 1 : 0;
     if (aDef !== bDef) return bDef - aDef;
-    const diff = (b.timestamp || 0) - (a.timestamp || 0);
-    if (diff !== 0) return diff;
-    return (a.displayName || a.name).localeCompare(b.displayName || b.name);
+    const gwCmp = (a.gatewayId || '').localeCompare(b.gatewayId || '');
+    if (gwCmp !== 0) return gwCmp;
+    const dispCmp = (a.displayName || a.name).localeCompare(b.displayName || b.name);
+    if (dispCmp !== 0) return dispCmp;
+    return a.name.localeCompare(b.name);
   });
 
   const botRows: MobileBotRowVM[] = sortedProfiles

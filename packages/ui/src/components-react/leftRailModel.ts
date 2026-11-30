@@ -268,7 +268,10 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
     };
 
   const isDefaultHq = selectedAgent.name.toLowerCase() === 'default';
-  const byNewest = <T extends { timestamp?: number }>(a: T, b: T): number => (b.timestamp || 0) - (a.timestamp || 0);
+  const byNewest = <T extends { timestamp?: number; gatewayId?: string; name?: string }>(a: T, b: T): number =>
+    (b.timestamp || 0) - (a.timestamp || 0) ||
+    (a.gatewayId || '').localeCompare(b.gatewayId || '') ||
+    (a.name || '').localeCompare(b.name || '');
   const byRoomUpdated = (a: LeftRailGroupRoom, b: LeftRailGroupRoom): number =>
     (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
 
@@ -321,22 +324,34 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
   });
 
   const isMultiGateway = (input.gatewayCount ?? 1) >= 2;
+  /**
+   * 微轨 Agent 站位排序必须是「确定性稳定序」，绝不能按活跃时间排。
+   *
+   * 【防范的历史坑 (Pitfall)】曾按 `timestamp` 降序：该时间来自本地交互推断与后台探测，
+   *   点击任一 Bot、后台学到一条更新的消息，都会让整列站位重排（实测点一下就换位，
+   *   不点也会因后台刷新偶尔换位）。站位是「我的助手列表」，不是会话时间线，
+   *   用户需要在固定位置找到固定 Bot。
+   *
+   * 【约束与规则 (Rules)】顺序 = 默认中枢优先 → 网关分组 → 名称字典序；
+   *   `timestamp` 只用于副标题与时间标签，不参与排序。
+   */
+  const compareAgentStation = (a: LeftRailProfile, b: LeftRailProfile): number => {
+    const aDef = a.isDefault || a.name.toLowerCase() === 'default' ? 1 : 0;
+    const bDef = b.isDefault || b.name.toLowerCase() === 'default' ? 1 : 0;
+    return bDef - aDef
+      || (a.gatewayId || '').localeCompare(b.gatewayId || '')
+      || (a.displayName || a.name).localeCompare(b.displayName || b.name)
+      || a.name.localeCompare(b.name);
+  };
+
   const allAgents = profiles
     .filter((p) => matchesQuery(query, p.displayName, p.name, p.description, p.lastMessage, p.gatewayLabel))
-    .sort((a, b) => {
-      const gwCmp = (a.gatewayId || '').localeCompare(b.gatewayId || '');
-      if (isMultiGateway && gwCmp !== 0) {
-        return (b.timestamp || 0) - (a.timestamp || 0) || gwCmp;
-      }
-      const aDef = a.isDefault || a.name.toLowerCase() === 'default' ? 1 : 0;
-      const bDef = b.isDefault || b.name.toLowerCase() === 'default' ? 1 : 0;
-      return bDef - aDef || (b.timestamp || 0) - (a.timestamp || 0) || a.name.localeCompare(b.name);
-    });
+    .sort(compareAgentStation);
 
   const otherAgents = profiles
     .filter((p) => !p.isDefault && p.name.toLowerCase() !== 'default')
     .filter((p) => matchesQuery(query, p.displayName, p.name, p.description, p.lastMessage, p.gatewayLabel))
-    .sort(byNewest);
+    .sort(compareAgentStation);
 
   return {
     isMultiGateway,

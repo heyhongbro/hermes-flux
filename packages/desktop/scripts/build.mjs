@@ -350,6 +350,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/services/messageLoadingService.ts', 'dist/renderer/services/messageLoadingService.mjs'),
     nodeModuleTask('src/renderer/services/turnExecutionService.ts', 'dist/renderer/services/turnExecutionService.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayRegistryStore.ts', 'dist/renderer/gateway/gatewayRegistryStore.mjs'),
+    nodeModuleTask('src/renderer/gateway/gatewayPurgeService.ts', 'dist/renderer/gateway/gatewayPurgeService.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayRuntime.ts', 'dist/renderer/gateway/multiGatewayRuntime.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayCoordinator.ts', 'dist/renderer/gateway/multiGatewayCoordinator.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayEventDispatcher.ts', 'dist/renderer/gateway/gatewayEventDispatcher.mjs'),

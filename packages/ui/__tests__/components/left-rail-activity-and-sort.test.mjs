@@ -184,12 +184,19 @@ test('会话、群聊与 Bot 的排序与摘要契约', async (t) => {
     assert.equal(markup.includes('claude-3-7-sonnet'), false);
   });
 
-  await t.test('Bot 列表按最新活跃倒序', () => {
-    const markup = renderRail({ profiles: [
-      { name: 'bot-sleepy', displayName: '沉睡Bot', timestamp: 1000, lastMessage: '很久以前' },
-      { name: 'bot-active', displayName: '活跃Bot', timestamp: 8888, lastMessage: '刚刚完成' },
-    ] });
-    assert.ok(markup.indexOf('data-profile="bot-active"') < markup.indexOf('data-profile="bot-sleepy"'));
+  await t.test('Bot 站位顺序与活跃时间解耦（确定性稳定序）', () => {
+    const orderOf = (markup) => [...markup.matchAll(/data-profile="([^"]+)"/g)].map((m) => m[1]);
+    const base = [
+      { name: 'bot-sleepy', displayName: '沉睡Bot', lastMessage: '很久以前' },
+      { name: 'bot-active', displayName: '活跃Bot', lastMessage: '刚刚完成' },
+    ];
+    const a = renderRail({ profiles: base.map((p, i) => ({ ...p, timestamp: i === 0 ? 1000 : 8888 })) });
+    const b = renderRail({ profiles: base.map((p, i) => ({ ...p, timestamp: i === 0 ? 9999 : 1 })) });
+    assert.deepEqual(
+      orderOf(a),
+      orderOf(b),
+      '活跃时间变化不得改变 Bot 站位顺序（站位是固定工位，不是会话时间线）',
+    );
   });
 });
 

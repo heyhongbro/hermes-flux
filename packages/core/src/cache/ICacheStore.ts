@@ -82,6 +82,9 @@ export interface ICacheStore {
 
   /** 清空该通道全部消息（删除会话时使用）。 */
   dropChannel(ref: CacheChannelRef): Promise<number>;
+
+  /** 按 gatewayId 清空目标网关的消息行与分桶索引（严禁清除 `__room__` 分区）。 */
+  dropGateway(gatewayId: string): Promise<number>;
 }
 
 /** 把通道引用拼成 5 元组前缀稳定字符串键，供内存实现与日志使用。 */

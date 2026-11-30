@@ -908,11 +908,15 @@ export class SessionOperationService {
       }
     }
 
-    // 严格更新互斥单焦点：仅当未要求保持焦点时，更新为普通会话焦点
+    // 严格更新互斥单焦点：未要求保持焦点时切为普通会话焦点；Bot 主工位切换通过 preserveFocus + botName 原子同步
     if (!options?.preserveFocus) {
       state.activeFocus = targetGw
         ? { type: 'session', sessionId: id, gatewayId: targetGw }
         : { type: 'session', sessionId: id };
+    } else if (options.botName) {
+      state.activeFocus = targetGw
+        ? { type: 'bot', botName: options.botName, gatewayId: targetGw }
+        : { type: 'bot', botName: options.botName };
     }
     this.deps.onActiveFocusChanged?.();
 
@@ -1421,7 +1425,9 @@ export class SessionOperationService {
 
     if (this.deps.sessionPreviewCache) {
       for (const s of state.sessions) {
-        const cachedPrev = this.deps.sessionPreviewCache.get(s.id);
+        const scopedPrevKey = resolveScopedEntityRuntimeKey(s.id, s.gatewayId);
+        const cachedPrev =
+          this.deps.sessionPreviewCache.get(scopedPrevKey) ?? this.deps.sessionPreviewCache.get(s.id);
         if (cachedPrev && cachedPrev.text) {
           const tsDiff = Math.abs((s.timestamp || 0) - (cachedPrev.lastActive || 0));
           if (tsDiff < 1000 || (cachedPrev.lastActive || 0) >= (s.timestamp || 0)) {

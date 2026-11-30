@@ -17,12 +17,14 @@
  */
 
 import {
+  ROOM_CACHE_GATEWAY_ID,
   normalizeCachedMessageRow,
   type CacheChannelRef,
   type CachedMessageRow,
 } from './types.js';
 import {
   channelKey,
+  resolveIndexKey,
   type CacheIndexKey,
   type ICacheStore,
   type MessageDeleteQuery,
@@ -123,6 +125,25 @@ export class MemoryCacheStore implements ICacheStore {
     const bucket = this.channels.get(key);
     const removed = bucket?.size ?? 0;
     this.channels.delete(key);
+    return removed;
+  }
+
+  async dropGateway(gatewayId: string): Promise<number> {
+    const trimmed = typeof gatewayId === 'string' ? gatewayId.trim() : '';
+    if (!trimmed || trimmed === ROOM_CACHE_GATEWAY_ID) return 0;
+
+    for (const base of ['sessions', 'agents', 'avatars', 'sync-meta'] as const) {
+      this.index.delete(resolveIndexKey(base, trimmed));
+    }
+
+    const prefix = `${trimmed}\u0000`;
+    let removed = 0;
+    for (const [key, bucket] of [...this.channels.entries()]) {
+      if (key.startsWith(prefix)) {
+        removed += bucket.size;
+        this.channels.delete(key);
+      }
+    }
     return removed;
   }
 

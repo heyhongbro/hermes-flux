@@ -57,6 +57,7 @@ import {
   saveGatewayConfigs,
   upsertGatewayConfig,
 } from './gatewayRegistryStore.js';
+import { gcOrphanGatewayCredentials } from './gatewayPurgeService.js';
 import {
   createMultiGatewayRuntime,
   type MultiGatewayRuntime,
@@ -125,6 +126,7 @@ export interface MultiGatewayCoordinator {
   refreshAllSlotsIfMulti(isConfigured?: () => boolean): Promise<boolean>;
   reconnectGateway(gatewayId: string): Promise<boolean>;
   disconnectGateway(gatewayId: string): boolean;
+  clearGatewayRegistries(gatewayId: string): void;
   readonly onManageGateways?: () => void;
 }
 
@@ -354,6 +356,16 @@ export function createMultiGatewayCoordinator(
       state.gatewayConnected = health.onlineCount > 0;
     }
 
+    if (health.totalCount === 1 && state.activeFocus && !state.activeFocus.gatewayId) {
+      const soleGw = health.slots[0]?.gatewayId;
+      if (soleGw) {
+        state.activeFocus = { ...state.activeFocus, gatewayId: soleGw };
+        if (!state.activeGatewayId) {
+          state.activeGatewayId = soleGw;
+        }
+      }
+    }
+
     syncConnectionPhaseToState(state, health);
     state.activeEntityGatewayOffline = isActiveEntityGatewayOffline(state, state.gatewayHealthSummary);
     return view;
@@ -558,6 +570,14 @@ export function createMultiGatewayCoordinator(
     refreshAllSlotsIfMulti,
     reconnectGateway,
     disconnectGateway,
+    clearGatewayRegistries: (gatewayId: string): void => {
+      const trimmed = (gatewayId || '').trim();
+      if (!trimmed) return;
+      handleRegistries.get(trimmed)?.clear();
+      handleRegistries.delete(trimmed);
+      streamRegistries.get(trimmed)?.clear();
+      streamRegistries.delete(trimmed);
+    },
     onManageGateways: deps.onManageGateways,
   };
 }
@@ -616,11 +636,28 @@ export async function resolveActiveLiveSessionId(deps: {
 }): Promise<string> {
   const state = deps.getState();
   if (state.activeFocus.type === 'group') return '';
-  if (state.activeLiveSessionId) return state.activeLiveSessionId;
   const activeGw = state.activeFocus.gatewayId || state.activeGatewayId;
+  const targetHandleRegistry = deps.getHandleRegistry ? deps.getHandleRegistry(activeGw) : deps.sessionHandleRegistry;
+  if (state.activeLiveSessionId) {
+    const registeredForActive = state.activeSessionId
+      ? targetHandleRegistry.getRegisteredLiveId(state.activeSessionId)
+      : '';
+    const mappedStored = targetHandleRegistry.toStoredId(state.activeLiveSessionId);
+    const isStaleLiveId =
+      Boolean(registeredForActive && registeredForActive !== state.activeLiveSessionId) ||
+      Boolean(
+        mappedStored &&
+        mappedStored !== state.activeLiveSessionId &&
+        state.activeSessionId &&
+        mappedStored !== state.activeSessionId,
+      );
+    if (!isStaleLiveId) {
+      return state.activeLiveSessionId;
+    }
+    state.activeLiveSessionId = '';
+  }
   const client = deps.resolveClient(activeGw);
   if (!client || !state.activeSessionId) return '';
-  const targetHandleRegistry = deps.getHandleRegistry ? deps.getHandleRegistry(activeGw) : deps.sessionHandleRegistry;
   const registered = deps.getHandleRegistry
     ? targetHandleRegistry.getRegisteredLiveId(state.activeSessionId)
     : (state.gatewayCount ?? 1) < 2 || !activeGw
@@ -742,6 +779,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   let bootstrapPromise: Promise<void> | null = null;
   let legacyMigrationDone = false;
   let legacyMigrationInFlight: Promise<void> | null = null;
+  let orphanGcDone = false;
   const prevConnected = new Map<string, boolean>();
   const openConnectionSettings =
     deps.onManageGateways ??
@@ -868,6 +906,12 @@ export function createDesktopMultiGatewayWiring(deps: {
         }
       } else if (!result.password) {
         legacyMigrationDone = true;
+      }
+      if (!orphanGcDone) {
+        orphanGcDone = true;
+        const api = deps.getDesktopApi();
+        const currentConfigs = loadGatewayConfigs();
+        void gcOrphanGatewayCredentials(currentConfigs.length > 0 ? currentConfigs : configured, api).catch(() => undefined);
       }
     })().finally(() => {
       legacyMigrationInFlight = null;

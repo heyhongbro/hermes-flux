@@ -19,6 +19,7 @@
 
 import {
   CACHE_SCHEMA_VERSION,
+  ROOM_CACHE_GATEWAY_ID,
   createEnvelope,
   isReadableEnvelope,
   normalizeCachedMessageRow,
@@ -348,6 +349,29 @@ export class CacheService {
   async dropChannel(ref: CacheChannelRef): Promise<number> {
     const normRef = this.normalizeChannelRef(ref);
     return this.withChannelLock(normRef, async () => this.store.dropChannel(normRef));
+  }
+
+  /**
+   * 级联清除指定网关的全部持久化缓存（`INV-CACHE-11`：保留 `__room__` 分区，仅裁剪 `ownerGatewayId === gatewayId` 的群聊索引行）。
+   */
+  async dropGateway(gatewayId: string): Promise<number> {
+    const trimmed = typeof gatewayId === 'string' ? gatewayId.trim() : '';
+    if (!trimmed || trimmed === ROOM_CACHE_GATEWAY_ID) return 0;
+
+    const removed = await this.store.dropGateway(trimmed);
+    const roomRows = await this.readSessions(ROOM_CACHE_GATEWAY_ID);
+    const kept = roomRows.filter((row) => !(row.kind === 'group' && row.ownerGatewayId === trimmed));
+    if (kept.length !== roomRows.length) {
+      await this.writeSessions(kept, ROOM_CACHE_GATEWAY_ID);
+    }
+    return removed;
+  }
+
+  /** 清理历史无前缀的全局索引键（一次性惰性迁移完成后调用，防止删网关后旧键复活）。 */
+  async clearLegacyUnscopedIndexes(): Promise<void> {
+    for (const key of ['sessions', 'agents', 'avatars'] as const) {
+      await this.store.removeIndex(key);
+    }
   }
 
   /** 复用纯函数做一次幂等 upsert（供调用方在本端合并时使用）。 */

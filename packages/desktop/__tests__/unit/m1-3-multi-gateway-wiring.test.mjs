@@ -469,11 +469,11 @@ test('M1.3 Coordinator helpers: matchesForeverChatSession / resolveActiveLiveSes
 });
 
 test('M1.3 LeftRailSnapshotManager, LeftRailController, MediaResolver & ModalInteractionController branches', async () => {
-  assert.equal(resolveScopedEntityRuntimeKey('s1', 'gw-a', 1), 's1');
+  assert.equal(resolveScopedEntityRuntimeKey('s1', 'gw-a', 1), 'gw-a::s1');
   assert.equal(resolveScopedEntityRuntimeKey('s1', undefined, 2), 's1');
   assert.equal(resolveScopedEntityRuntimeKey('s1', 'gw-b', 2), 'gw-b::s1');
   assert.equal(resolveScopedBotRuntimeKey('coder', 'gw-b', 2), 'gw-b:coder');
-  assert.equal(resolveScopedBotRuntimeKey('coder', 'gw-b', 1), 'coder');
+  assert.equal(resolveScopedBotRuntimeKey('coder', 'gw-b', 1), 'gw-b:coder');
 
   const snap = new LeftRailSnapshotManager({
     getState: () => 'ready',

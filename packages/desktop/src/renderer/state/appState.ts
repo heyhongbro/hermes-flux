@@ -548,21 +548,23 @@ export function resolveActiveWorkspaceCwd(
   return '';
 }
 
-/** 多网关共存时按 `gatewayId` 隔离实体运行/缓存键；单网关态保留裸 ID 以兼容现有键值空间。 */
+/** 按 `gatewayId` 无条件隔离实体运行/缓存键（单网关与多网关共享同一键空间，避免 `1↔2` 切换撕裂）。 */
 export function resolveScopedEntityRuntimeKey(
   entityId: string,
   gatewayId?: string,
-  gatewayCount = 1,
+  _gatewayCount = 1,
 ): string {
-  return gatewayCount >= 2 && gatewayId ? scopedEntityKey(gatewayId, entityId) : entityId;
+  const cleanGw = gatewayId ? gatewayId.trim() : '';
+  return cleanGw ? scopedEntityKey(cleanGw, entityId) : entityId;
 }
 
-/** 多网关共存时按 `gatewayId` 隔离 Bot 运行/主工位键；单网关态保留裸名。 */
+/** 按 `gatewayId` 无条件隔离 Bot 运行/主工位键（单网关与多网关共享同一键空间）。 */
 export function resolveScopedBotRuntimeKey(
   botName: string,
   gatewayId?: string,
-  gatewayCount = 1,
+  _gatewayCount = 1,
 ): string {
-  return gatewayCount >= 2 && gatewayId ? scopedBotKey(gatewayId, botName) : botName;
+  const cleanGw = gatewayId ? gatewayId.trim() : '';
+  return cleanGw ? scopedBotKey(cleanGw, botName) : botName;
 }
 

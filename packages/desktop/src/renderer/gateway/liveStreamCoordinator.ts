@@ -71,20 +71,25 @@ export function isFocusedOnBot(
   return (state.activeFocus.gatewayId || state.activeGatewayId) === sourceGatewayId;
 }
 
-/** 按网关前缀过滤并还原原始会话 ID 列表，防止跨网关活跃流集合互相串台。 */
+/** 按网关前缀过滤并还原原始会话 ID 列表，防止跨网关活跃流集合互相串台（兼容单网关带 `__default__::` 键）。 */
 export function collectGatewayScopedSessionIds(
   sessionIds: Iterable<string>,
   gatewayId: string | undefined,
   gatewayCount?: number,
 ): string[] {
   const result: string[] = [];
-  if (!gatewayId || (gatewayCount ?? 1) < 2) {
+  if (!gatewayId) {
     for (const id of sessionIds) result.push(id);
     return result;
   }
   const prefix = `${gatewayId}::`;
+  const allowLegacyBare = (gatewayCount ?? 1) < 2;
   for (const id of sessionIds) {
-    if (id.startsWith(prefix)) result.push(id.slice(prefix.length));
+    if (id.startsWith(prefix)) {
+      result.push(id.slice(prefix.length));
+    } else if (allowLegacyBare && !id.includes('::')) {
+      result.push(id);
+    }
   }
   return result;
 }

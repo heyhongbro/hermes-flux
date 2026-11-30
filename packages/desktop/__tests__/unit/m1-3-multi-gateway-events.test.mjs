@@ -135,7 +135,7 @@ test('M1.3 desktopCacheBridge multi-gateway bucketed persist and restore', async
 
   assert.equal(
     toNormalizedSession({ gatewayId: '__default__', profile: 'default', kind: 'session', id: 's1', title: 'T', lastActive: 1000 }).gatewayId,
-    undefined,
+    '__default__',
   );
   assert.equal(
     toNormalizedSession({ gatewayId: 'gw-b', profile: 'default', kind: 'session', id: 's2', title: 'T2', lastActive: 1000 }).gatewayId,
@@ -147,10 +147,10 @@ test('M1.3 desktopCacheBridge multi-gateway bucketed persist and restore', async
   );
   assert.equal(
     toAgentProfile({ gatewayId: '__default__', name: 'def', displayName: 'Def', description: '', model: 'm' }).gatewayId,
-    undefined,
+    '__default__',
   );
 
-  // < 2 fallback path
+  // N=1 同样统一按 gatewayId 分桶持久化与恢复（消除 1↔2 键空间撕裂）
   persistMultiGatewaySessionsToCache(
     [{ id: 's-single', title: 'S1', botName: 'default', timestamp: 1000, time: '10:00', preview: '' }],
     cacheService,
@@ -167,8 +167,26 @@ test('M1.3 desktopCacheBridge multi-gateway bucketed persist and restore', async
   );
   await flushMicrotasks();
   const singleSnap = await restoreMultiGatewayCacheSnapshot(cacheService, ['gw-a']);
-  assert.equal(singleSnap.sessions.some((s) => s.id === 's-single'), true);
-  assert.equal(singleSnap.agents.some((a) => a.name === 'def'), true);
+  assert.equal(singleSnap.sessions.some((s) => s.id === 's-single' && s.gatewayId === 'gw-a'), true);
+  assert.equal(singleSnap.agents.some((a) => a.name === 'def' && a.gatewayId === 'gw-a'), true);
+
+  // 一次性惰性回退迁移：分桶为空时迁移老无前缀键并立即删除老键防复活
+  const legacyStore = new MemoryCacheStore();
+  const legacyCache = new CacheService(legacyStore, { sessionCap: 200, messageCap: 500 });
+  await legacyCache.writeSessions([
+    { id: 'leg-s1', gatewayId: '__default__', profile: 'default', kind: 'session', title: 'Leg', timestamp: 1, isArchived: false, hidden: false, pinned: false, unread: false },
+    { id: 'leg-g1', gatewayId: '__room__', profile: '', kind: 'group', title: 'LegG', timestamp: 1, isArchived: false, hidden: false, pinned: false, unread: false, members: ['default'] },
+  ]);
+  await legacyCache.writeAgents([{ name: 'leg-a', displayName: 'LegA', hasAvatar: false }]);
+  await legacyCache.writeAvatars({ 'leg-a': 'data:image/png;base64,AA==' });
+  const migratedSnap = await restoreMultiGatewayCacheSnapshot(legacyCache, ['gw-solo']);
+  assert.equal(migratedSnap.sessions.some((s) => s.id === 'leg-s1'), true);
+  assert.equal(migratedSnap.sessions.some((s) => s.id === 'leg-g1'), true);
+  assert.equal(migratedSnap.agents.some((a) => a.name === 'leg-a'), true);
+  assert.equal(migratedSnap.avatars['leg-a'], 'data:image/png;base64,AA==');
+  assert.equal(await legacyStore.readIndex('sessions'), null, '迁移完成后必须立即删除老无前缀 sessions 键');
+  assert.equal(await legacyStore.readIndex('agents'), null, '迁移完成后必须立即删除老无前缀 agents 键');
+  assert.equal(await legacyStore.readIndex('avatars'), null, '迁移完成后必须立即删除老无前缀 avatars 键');
 
   // Multi-gateway bucketed persist & restore + __room__ group bucket + turn cache
   persistMultiGatewaySessionsToCache(

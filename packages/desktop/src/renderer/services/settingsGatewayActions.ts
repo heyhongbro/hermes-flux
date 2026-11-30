@@ -59,6 +59,11 @@ export interface SettingsGatewayActionsDeps {
   }) => Promise<void>;
   readonly connectGatewayInstance?: (gatewayId: string) => Promise<boolean>;
   readonly disconnectGatewayInstance?: (gatewayId: string) => boolean;
+  readonly purgeGateway?: (
+    gatewayId: string,
+    target: GatewayInstanceConfig,
+    remainingConfigs: readonly GatewayInstanceConfig[],
+  ) => Promise<void>;
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly bootLog: { warn(message: string, meta?: Record<string, unknown>): void };
@@ -339,10 +344,24 @@ export function createSettingsGatewayController(
           return { ok: false, message: deps.t('settings.loadFailed') };
         }
         const nextConfigs = removeGatewayConfig(configs, gatewayId);
-        reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
-        await deleteGatewayPassword(target, deps.getDesktopApi?.());
+        // 强制顺序：先断连，再清内存与磁盘，最后删配置（防止配置已删但连接还在写缓存）
+        deps.disconnectGatewayInstance?.(gatewayId);
+        if (deps.purgeGateway) {
+          await deps.purgeGateway(gatewayId, target, nextConfigs);
+        } else {
+          const desktopApi = deps.getDesktopApi?.();
+          await deleteGatewayPassword(target, desktopApi);
+          const targetOrigin = normalizeGatewayOriginUrl(target.url);
+          const originShared = Boolean(
+            targetOrigin && nextConfigs.some((c) => normalizeGatewayOriginUrl(c.url) === targetOrigin),
+          );
+          if (targetOrigin && !originShared) {
+            await desktopApi?.clearGatewayCookie?.(target.url);
+          }
+        }
         hasPasswordByGateway.delete(gatewayId);
         profileNamesByGateway.delete(gatewayId);
+        reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
         const state = deps.getState();
         if (state.settingsGatewayId === gatewayId) {
           state.settingsGatewayId = nextConfigs[0].id;
