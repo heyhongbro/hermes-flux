@@ -139,20 +139,22 @@ export function buildSettingsGatewayItems(input: {
 }
 
 function generateGatewayInstanceId(
-  name: string,
-  url: string,
+  _name: string,
+  _url: string,
   existing: readonly GatewayInstanceConfig[],
 ): string {
   const used = new Set(existing.map((item) => item.id));
-  const rawSlug = (name.trim() || deriveGatewayShortLabel('', url))
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  const base = rawSlug || 'gw';
-  if (!used.has(base)) return base;
-  let suffix = 2;
-  while (used.has(`${base}-${suffix}`)) suffix += 1;
-  return `${base}-${suffix}`;
+  const nextId = (): string => {
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+      return `gw_${globalThis.crypto.randomUUID()}`;
+    }
+    return `gw_${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  };
+  let candidate = nextId();
+  while (used.has(candidate)) {
+    candidate = nextId();
+  }
+  return candidate;
 }
 
 export interface SettingsGatewayController {

@@ -11,6 +11,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +33,8 @@ const GW_BASE = (process.env.FLUX_GATEWAY_URL || process.env.HERMES_GATEWAY_URL 
 const PORT = Number(process.env.PORT) || 9120;
 
 const cookieByOrigin = new Map();
+const secretStore = new Map();
+const SECRET_CSRF_TOKEN = crypto.randomBytes(32).toString('hex');
 let lastKnownBaseUrl = '';
 
 function getUrlOrigin(rawUrl) {
@@ -108,9 +111,9 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     return null;
   }
 
-  // 仅按目标网关 Origin 检索会话 Cookie 换取 ticket
+  // 仅按目标网关 Origin 检索会话 Cookie 换取 ticket（刷新后密码为空但 cookie 仍有效时直接复用）
   const existingCookie = getOriginCookie(base);
-  if (existingCookie && !username && !password) {
+  if (existingCookie && !password) {
     try {
       const ticketRes = await fetch(`${base}/api/auth/ws-ticket`, {
         method: 'POST',
@@ -119,14 +122,17 @@ async function authenticateWithCredentials(baseUrl, username, password) {
       if (ticketRes.ok) {
         const ticketData = await ticketRes.json().catch(() => ({}));
         if (ticketData?.ticket) return ticketData.ticket;
+      } else if (ticketRes.status === 401) {
+        clearOriginCookie(base);
       }
-    } catch {}
-    return null;
+    } catch {
+      // 网络异常保留既有 cookie，继续走下方的缺密码提示
+    }
   }
 
-  // 若无用户名密码且网关需要认证，抛出清晰提示
-  if (!username && !password) {
-    if (statusData.auth_required) {
+  // 若无密码且网关需要认证（或有已持久化用户名），禁止向登录接口发送空密码
+  if (!password) {
+    if (statusData.auth_required || username) {
       throw new Error('该网关开启了安全拦截，必须输入用户名与密码');
     }
     return null;
@@ -138,11 +144,9 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     body: JSON.stringify({ username, password, provider: 'basic' }),
   });
   if (loginRes.status === 401) {
-    clearOriginCookie(base);
     throw new Error('认证失败: 用户名或密码错误 (HTTP 401)');
   }
   if (!loginRes.ok) {
-    clearOriginCookie(base);
     throw new Error(`登录接口异常 HTTP ${loginRes.status}`);
   }
 
@@ -152,7 +156,6 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     : [loginRes.headers.get('set-cookie') || ''];
   const nextCookie = setCookies.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
   if (!nextCookie) {
-    clearOriginCookie(base);
     throw new Error('登录成功但网关未下发会话 Cookie，无法换取 WS ticket');
   }
   setOriginCookie(base, nextCookie);
@@ -161,6 +164,9 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     method: 'POST',
     headers: { Accept: 'application/json', Cookie: nextCookie, Origin: base },
   });
+  if (ticketRes.status === 401) {
+    clearOriginCookie(base);
+  }
   if (!ticketRes.ok) {
     throw new Error(`获取 WebSocket 凭证失败 HTTP ${ticketRes.status}`);
   }
@@ -263,6 +269,28 @@ function isLoopbackOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
   return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(String(origin).trim());
+}
+
+function isExactLocalHost(req) {
+  const host = String(req.headers.host || '').trim();
+  return new RegExp(`^(127\\.0\\.0\\.1|localhost):${PORT}$`, 'i').test(host);
+}
+
+function isExactLocalOrigin(req, { requireOrigin = false } = {}) {
+  if (!isExactLocalHost(req)) return false;
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (fetchSite && String(fetchSite).trim().toLowerCase() !== 'same-origin') {
+    return false;
+  }
+  const origin = req.headers.origin;
+  if (!origin) return !requireOrigin;
+  return new RegExp(`^http://(127\\.0\\.0\\.1|localhost):${PORT}$`, 'i').test(String(origin).trim());
+}
+
+function isAuthorizedSecretRequest(req) {
+  if (req.method !== 'POST') return false;
+  if (!isExactLocalOrigin(req, { requireOrigin: true })) return false;
+  return req.headers['x-flux-secret-token'] === SECRET_CSRF_TOKEN;
 }
 
 function isEnvSecretFile(name) {
@@ -441,6 +469,7 @@ async function start() {
 
     // 1. 网关认证换票据接口：凭据来自连接面板，原样透传，不做环境变量预登录
     if (url.pathname === '/__gw/auth') {
+      if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
       const startAt = Date.now();
       try {
         const body = await readBody(req);
@@ -455,8 +484,44 @@ async function start() {
       }
     }
 
+    // 1b. 清理指定网关 Origin Cookie
+    if (url.pathname === '/__gw/clear-cookie') {
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
+      const body = await readBody(req);
+      const targetUrl = normalizeGatewayUrl(body?.url || body?.origin || '');
+      if (targetUrl) clearOriginCookie(targetUrl);
+      return sendJson({ ok: true });
+    }
+
+    // 1c. 浏览器直跑内存密钥库接口（严格同源 + Host + Sec-Fetch-Site + 启动期 CSRF Token 校验）
+    if (url.pathname === '/__secret/set') {
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
+      const body = await readBody(req);
+      const key = typeof body?.key === 'string' ? body.key.trim() : '';
+      if (!key) return sendJson({ ok: false });
+      secretStore.set(key, String(body?.value ?? ''));
+      return sendJson({ ok: true });
+    }
+
+    if (url.pathname === '/__secret/get') {
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
+      const body = await readBody(req);
+      const key = typeof body?.key === 'string' ? body.key.trim() : '';
+      if (!key) return sendJson({ value: null });
+      return sendJson({ value: secretStore.has(key) ? secretStore.get(key) : null });
+    }
+
+    if (url.pathname === '/__secret/delete') {
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
+      const body = await readBody(req);
+      const key = typeof body?.key === 'string' ? body.key.trim() : '';
+      if (!key) return sendJson({ ok: false });
+      return sendJson({ ok: secretStore.delete(key) });
+    }
+
     // 2. 网关 REST 代理
     if (url.pathname === '/__gw/proxy') {
+      if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
       let body;
       try {
         body = await readBody(req);
@@ -723,6 +788,7 @@ async function start() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="flux-secret-token" content="${SECRET_CSRF_TOKEN}">
   <title>Hermes Flux — 桌面壳浏览器直跑模式</title>
   <link rel="icon" type="image/svg+xml" href="/icons/brand/hermes-flux-icon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/brand/favicon-32.png">
@@ -742,13 +808,31 @@ async function start() {
 
     // 4. 桌面桥注入
     if (url.pathname === '/inject.js') {
+      if (!isExactLocalHost(req)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+      const fetchSite = req.headers['sec-fetch-site'];
+      if (fetchSite && String(fetchSite).trim().toLowerCase() !== 'same-origin') {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'application/javascript; charset=utf-8',
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         'Pragma': 'no-cache',
         'Expires': '0',
       });
-      res.end(`
+      res.end(`(() => {
+        const metaToken = document.querySelector('meta[name="flux-secret-token"]');
+        const secretToken = metaToken ? (metaToken.getAttribute('content') || '') : '';
+        if (metaToken && metaToken.parentNode) metaToken.parentNode.removeChild(metaToken);
+        const secretHeaders = () => ({
+          'Content-Type': 'application/json',
+          'X-Flux-Secret-Token': secretToken,
+        });
         window.hermesDesktop = {
           getSystemInfo: async () => ({ platform: 'windows', arch: 'x64' }),
           isMaximized: async () => false,
@@ -886,6 +970,46 @@ async function start() {
           clipboardRead: async () => {
             try { return await navigator.clipboard.readText(); } catch { return ''; }
           },
+          setGatewaySecret: async (key, value) => {
+            const r = await fetch('/__secret/set', {
+              method: 'POST',
+              headers: secretHeaders(),
+              body: JSON.stringify({ key, value }),
+            });
+            if (!r.ok) return false;
+            const data = await r.json().catch(() => null);
+            return Boolean(data && data.ok);
+          },
+          getGatewaySecret: async (key) => {
+            const r = await fetch('/__secret/get', {
+              method: 'POST',
+              headers: secretHeaders(),
+              body: JSON.stringify({ key }),
+            });
+            if (!r.ok) return null;
+            const data = await r.json().catch(() => null);
+            return data && typeof data.value === 'string' ? data.value : null;
+          },
+          deleteGatewaySecret: async (key) => {
+            const r = await fetch('/__secret/delete', {
+              method: 'POST',
+              headers: secretHeaders(),
+              body: JSON.stringify({ key }),
+            });
+            if (!r.ok) return false;
+            const data = await r.json().catch(() => null);
+            return Boolean(data && data.ok);
+          },
+          clearGatewayCookie: async (originOrUrl) => {
+            const r = await fetch('/__gw/clear-cookie', {
+              method: 'POST',
+              headers: secretHeaders(),
+              body: JSON.stringify({ url: originOrUrl, origin: originOrUrl }),
+            });
+            if (!r.ok) return false;
+            const data = await r.json().catch(() => null);
+            return Boolean(data && data.ok);
+          },
         };
         try {
           // 网关地址与用户名只能由用户在连接面板填写，首次启动不注入任何默认值
@@ -901,7 +1025,7 @@ async function start() {
             localStorage.removeItem('hermes_flux_rail_w_left');
           }
         } catch (e) {}
-      `);
+      })();`);
       return;
     }
 

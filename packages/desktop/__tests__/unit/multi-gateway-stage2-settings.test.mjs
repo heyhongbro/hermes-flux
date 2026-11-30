@@ -209,13 +209,15 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     profileName: 'ops',
   });
   assert.equal(addBeta.ok, true);
+  const betaId = addBeta.gatewayId;
+  assert.match(betaId, /^gw_[0-9a-f-]+$/i);
   assert.equal(storedConfigs.length, 2);
-  assert.equal(controller.getProfileNameForGateway(addBeta.gatewayId), 'ops');
+  assert.equal(controller.getProfileNameForGateway(betaId), 'ops');
   assert.equal(controller.getProfileNameForGateway('missing-gw'), 'alpha-bot');
   assert.equal(controller.getItems().length, 2);
   assert.ok(controller.getSelectedGatewayId());
 
-  // Duplicate slug collision + symbol-only name ('gw') fallback + single-gw onAddGateway
+  // Immutable random gw_<uuid> IDs never collide across duplicate names or symbols
   const dupRes = await controller.actions.onAddGateway({
     name: 'Beta',
     url: 'http://127.0.0.1:18644',
@@ -223,7 +225,8 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     password: '',
     profileName: '',
   });
-  assert.equal(dupRes.gatewayId, 'beta-2');
+  assert.match(dupRes.gatewayId, /^gw_[0-9a-f-]+$/i);
+  assert.notEqual(dupRes.gatewayId, betaId);
   const dup2Res = await controller.actions.onAddGateway({
     name: 'Beta',
     url: 'http://127.0.0.1:18645',
@@ -231,7 +234,9 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     password: '',
     profileName: '',
   });
-  assert.equal(dup2Res.gatewayId, 'beta-3');
+  assert.match(dup2Res.gatewayId, /^gw_[0-9a-f-]+$/i);
+  assert.notEqual(dup2Res.gatewayId, betaId);
+  assert.notEqual(dup2Res.gatewayId, dupRes.gatewayId);
   const symRes = await controller.actions.onAddGateway({
     name: '!!!',
     url: 'http://???',
@@ -240,9 +245,10 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     profileName: '',
   });
   assert.ok(symRes.ok);
+  assert.match(symRes.gatewayId, /^gw_[0-9a-f-]+$/i);
 
   // onUpdateGateway: empty url, missing id, valid multi-gw update + clearing username & saving pw
-  assert.deepEqual(await controller.actions.onUpdateGateway('beta', { name: 'B', url: '', username: '', password: '', profileName: '' }), {
+  assert.deepEqual(await controller.actions.onUpdateGateway(betaId, { name: 'B', url: '', username: '', password: '', profileName: '' }), {
     ok: false,
     message: 'gateway.urlRequired',
   });
@@ -251,13 +257,13 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     message: 'settings.loadFailed',
   });
   assert.deepEqual(
-    await controller.actions.onUpdateGateway('beta', { name: 'Beta-Edited', url: 'http://127.0.0.1:18643', username: '', password: 'new-pw', profileName: 'custom' }),
+    await controller.actions.onUpdateGateway(betaId, { name: 'Beta-Edited', url: 'http://127.0.0.1:18643', username: '', password: 'new-pw', profileName: 'custom' }),
     { ok: true },
   );
 
   // onTestGatewayInstance with stored password resolution
   const testStored = await controller.actions.onTestGatewayInstance({
-    id: 'beta',
+    id: betaId,
     name: 'Beta',
     url: 'http://127.0.0.1:18643',
     username: 'bob',
@@ -268,10 +274,10 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
   assert.ok(testStored.message.includes('stored-pw'));
 
   // Toggle, connect instance, disconnect instance
-  await controller.actions.onToggleGatewayEnabled('beta', false);
-  await controller.actions.onToggleGatewayEnabled('beta', true);
-  await controller.actions.onConnectGatewayInstance('beta');
-  controller.actions.onDisconnectGatewayInstance('beta');
+  await controller.actions.onToggleGatewayEnabled(betaId, false);
+  await controller.actions.onToggleGatewayEnabled(betaId, true);
+  await controller.actions.onConnectGatewayInstance(betaId);
+  controller.actions.onDisconnectGatewayInstance(betaId);
 
   // Connect/Disconnect/Test legacy
   controller.actions.onTestGateway({ url: 'http://127.0.0.1:18642', username: 'a', password: 'b', profileName: 'default' });
@@ -287,7 +293,61 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
   await controller.actions.onRemoveGateway(dupRes.gatewayId);
   await controller.actions.onRemoveGateway(dup2Res.gatewayId);
   await controller.actions.onRemoveGateway(symRes.gatewayId);
-  await controller.actions.onRemoveGateway('beta');
+  await controller.actions.onRemoveGateway(betaId);
+  // Deleting and recreating with identical name/URL never reuses the deleted gatewayId
+  const recreatedBeta = await controller.actions.onAddGateway({
+    name: 'Beta',
+    url: 'http://127.0.0.1:18643',
+    username: 'bob',
+    password: 'pw2',
+    profileName: 'ops',
+  });
+  assert.equal(recreatedBeta.ok, true);
+  assert.match(recreatedBeta.gatewayId, /^gw_[0-9a-f-]+$/i);
+  assert.notEqual(recreatedBeta.gatewayId, betaId);
+
+  // Stub globalThis.crypto to cover collision retry + non-randomUUID fallback branches
+  const origCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    let callCount = 0;
+    const existingUuid = recreatedBeta.gatewayId.replace(/^gw_/, '');
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: {
+        randomUUID: () => {
+          callCount += 1;
+          return callCount === 1 ? existingUuid : '11111111-2222-4333-8444-555555555555';
+        },
+      },
+    });
+    const collidedRes = await controller.actions.onAddGateway({
+      name: 'Collided',
+      url: 'http://127.0.0.1:18646',
+      username: '',
+      password: '',
+      profileName: '',
+    });
+    assert.equal(collidedRes.gatewayId, 'gw_11111111-2222-4333-8444-555555555555');
+    await controller.actions.onRemoveGateway(collidedRes.gatewayId);
+
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: undefined,
+    });
+    const fallbackRes = await controller.actions.onAddGateway({
+      name: 'Fallback',
+      url: 'http://127.0.0.1:18647',
+      username: '',
+      password: '',
+      profileName: '',
+    });
+    assert.match(fallbackRes.gatewayId, /^gw_[a-z0-9-]+$/i);
+    await controller.actions.onRemoveGateway(fallbackRes.gatewayId);
+  } finally {
+    if (origCryptoDesc) Object.defineProperty(globalThis, 'crypto', origCryptoDesc);
+  }
+
+  await controller.actions.onRemoveGateway(recreatedBeta.gatewayId);
   assert.equal(storedConfigs.length, 1);
   assert.deepEqual(await controller.actions.onRemoveGateway(storedConfigs[0].id), {
     ok: false,

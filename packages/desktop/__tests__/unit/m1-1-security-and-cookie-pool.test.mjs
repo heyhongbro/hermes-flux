@@ -696,7 +696,11 @@ test('M1.1: ipc.cjs / main/index.js / preload/index.js 多源代理、安全密�
     const secretSet = handlers.get('secret:set');
     const secretGet = handlers.get('secret:get');
     const secretDelete = handlers.get('secret:delete');
-    assert.ok(secretSet && secretGet && secretDelete);
+    const clearGatewayCookie = handlers.get('gateway:clear-cookie');
+    assert.ok(secretSet && secretGet && secretDelete && clearGatewayCookie);
+
+    assert.equal(await clearGatewayCookie({}, ''), false);
+    assert.equal(await clearGatewayCookie({}, 123), false);
 
     assert.equal(await secretSet({}, 'gw:https://a.local', 'pw-a'), true);
     assert.equal(await secretGet({}, 'gw:https://a.local'), 'pw-a');
@@ -768,6 +772,11 @@ test('M1.1: ipc.cjs / main/index.js / preload/index.js 多源代理、安全密�
     assert.equal(seenProxyCalls.at(-1).headers.Cookie, 'sid=cookie-b');
     assert.equal(seenProxyCalls.at(-1).redirect, 'manual');
 
+    // gateway:clear-cookie 按 origin 精准清理主进程 Cookie 池
+    assert.equal(await clearGatewayCookie({}, 'http://127.0.0.1:9120'), true);
+    await proxy({}, { baseUrl: 'http://127.0.0.1:9120', path: '/api/sessions' });
+    assert.equal(seenProxyCalls.at(-1).headers.Cookie, undefined);
+
     await assert.rejects(
       proxy({}, { baseUrl: 'http://127.0.0.1:9120', path: '/api/redirect-302' }),
       /302/,
@@ -837,10 +846,12 @@ test('M1.1: ipc.cjs / main/index.js / preload/index.js 多源代理、安全密�
     assert.equal(await exposedBridge.setGatewaySecret('k1', 'v1'), true);
     assert.equal(await exposedBridge.getGatewaySecret('k1'), 'v1');
     assert.equal(await exposedBridge.deleteGatewaySecret('k1'), true);
+    assert.equal(await exposedBridge.clearGatewayCookie('http://127.0.0.1:9120'), true);
     assert.deepEqual(invoked, [
       ['secret:set', ['k1', 'v1']],
       ['secret:get', ['k1']],
       ['secret:delete', ['k1']],
+      ['gateway:clear-cookie', ['http://127.0.0.1:9120']],
     ]);
   } finally {
     globalThis.fetch = prevFetch;

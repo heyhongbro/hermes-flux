@@ -134,6 +134,13 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle('secret:delete', (_event, key: string) =>
     getSecretStore().deleteSecret(key),
   );
+  ipcMain.removeHandler('gateway:clear-cookie');
+  ipcMain.handle('gateway:clear-cookie', (_event, originOrUrl: string) => {
+    const normalized = normalizeGatewayBaseUrl(typeof originOrUrl === 'string' ? originOrUrl : '');
+    if (!normalized) return false;
+    cookiePool.clear(normalized);
+    return true;
+  });
 
   const mediaStreamController = createMediaStreamController({
     getGatewayAuth: (targetOrigin?: string) => cookiePool.getSnapshot(targetOrigin),

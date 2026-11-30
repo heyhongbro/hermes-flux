@@ -85,13 +85,20 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
       seen.login.push({ body, headers: req.headers });
       if (body.password !== 'correct-horse') return send(401, { detail: 'Invalid credentials' });
       if (body.username === 'no-cookie') return send(200, { ok: true });
-      const cookie = body.username === 'no-ticket' ? 'session=sid-empty' : 'session=sid-42';
+      const cookie = body.username === 'no-ticket'
+        ? 'session=sid-empty'
+        : body.username === 'ticket-401'
+          ? 'session=sid-expired'
+          : 'session=sid-42';
       return send(200, { ok: true }, { 'Set-Cookie': `${cookie}; Path=/; HttpOnly` });
     }
 
     if (url.pathname === '/api/auth/ws-ticket') {
       seen.ticket.push({ headers: req.headers });
       if (req.headers.cookie === 'session=sid-empty') return send(200, {});
+      if (req.headers.cookie === 'session=sid-expired') {
+        return send(401, { error: 'unauthenticated', reason: 'expired' });
+      }
       if (req.headers.cookie !== 'session=sid-42') {
         return send(401, { error: 'unauthenticated', reason: 'no_cookie' });
       }
@@ -520,7 +527,7 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     assert.match(crossReconnect.data.message, /用户名与密码/);
     assert.ok(binGwSeenHeaders.every((h) => !h.cookie), '空密码跨 Origin 重连 ws-ticket 不得携带主网关 Cookie');
 
-    // 主网关失败登录 (401) 后必须清空 sessionCookie 与 authenticatedOrigin
+    // 主网关失败登录 (401) 不得清空既有的有效 sessionCookie（避免刷新或误输密码破坏已登录会话）
     const fail401 = await postJson('/__gw/auth', {
       url: `http://127.0.0.1:${gwPort}`,
       username: 'alice',
@@ -528,7 +535,7 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     });
     assert.equal(fail401.data.ok, false);
     await postJson('/__gw/proxy', { baseUrl: `http://127.0.0.1:${gwPort}`, path: '/api/probe', method: 'GET' });
-    assert.equal(seen.proxy.at(-1).headers.cookie, undefined, '登录 401 后必须清空残留 sessionCookie');
+    assert.equal(seen.proxy.at(-1).headers.cookie, 'session=sid-42', '登录 401 不得清空既有有效 sessionCookie');
 
     // 重新登录 gwPort 后再连接免密 binGwPort：双网关 Cookie 按 Origin 隔离（gwPort 保留、binGwPort 绝不带 Cookie）；同源切换免密则清理自身 Cookie
     await postJson('/__gw/auth', { url: `http://127.0.0.1:${gwPort}`, username: 'alice', password: 'correct-horse' });
@@ -692,5 +699,154 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
       filePath: path.join(rendererDistDir, String(sampleFontRel)),
     });
     assert.ok(String(localFontRes.data?.content).startsWith('data:font/woff2;base64,'));
+  });
+
+  await t.test('9. /__secret/* 与 /__gw/clear-cookie 安全边界、刷新复用 Cookie 及 ticket 401 清理', async () => {
+    const html = await (await fetch(`${baseUrl}/`)).text();
+    const tokenMatch = html.match(/<meta\s+name="flux-secret-token"\s+content="([0-9a-f]+)"/i);
+    assert.ok(tokenMatch && tokenMatch[1], 'index.html 必须注入启动期随机 CSRF token');
+    const csrfToken = tokenMatch[1];
+
+    const injectRes = await fetch(`${baseUrl}/inject.js`);
+    assert.equal(injectRes.status, 200);
+    const injectCode = await injectRes.text();
+    assert.equal(injectCode.includes(csrfToken), false, '/inject.js 严禁内联 CSRF token（防 XSSI）');
+    assert.match(injectCode, /setGatewaySecret\s*:/);
+    assert.match(injectCode, /getGatewaySecret\s*:/);
+    assert.match(injectCode, /deleteGatewaySecret\s*:/);
+    assert.match(injectCode, /clearGatewayCookie\s*:/);
+
+    const injectCrossSite = await fetch(`${baseUrl}/inject.js`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.equal(injectCrossSite.status, 403);
+
+    // /__gw/auth 与 /__gw/proxy 拒绝跨源/跨端口/cross-site 请求
+    const evilAuth = await fetch(`${baseUrl}/__gw/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:3000' },
+      body: JSON.stringify({ url: `http://127.0.0.1:${gwPort}` }),
+    });
+    assert.equal(evilAuth.status, 403);
+    const evilProxy = await fetch(`${baseUrl}/__gw/proxy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' },
+      body: JSON.stringify({ baseUrl: `http://127.0.0.1:${gwPort}`, path: '/api/probe' }),
+    });
+    assert.equal(evilProxy.status, 403);
+
+    // /__secret/* 校验矩阵：无 Origin / 错端口 Origin / cross-site / 错 CSRF Token 均 403
+    const secNoOrigin = await fetch(`${baseUrl}/__secret/set`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Flux-Secret-Token': csrfToken },
+      body: JSON.stringify({ key: 'k', value: 'v' }),
+    });
+    assert.equal(secNoOrigin.status, 403);
+
+    const secWrongPort = await fetch(`${baseUrl}/__secret/set`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'http://127.0.0.1:3000',
+        'X-Flux-Secret-Token': csrfToken,
+      },
+      body: JSON.stringify({ key: 'k', value: 'v' }),
+    });
+    assert.equal(secWrongPort.status, 403);
+
+    const secCrossSite = await fetch(`${baseUrl}/__secret/set`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: baseUrl,
+        'Sec-Fetch-Site': 'cross-site',
+        'X-Flux-Secret-Token': csrfToken,
+      },
+      body: JSON.stringify({ key: 'k', value: 'v' }),
+    });
+    assert.equal(secCrossSite.status, 403);
+
+    const secBadToken = await fetch(`${baseUrl}/__secret/set`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: baseUrl,
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Flux-Secret-Token': 'wrong-token',
+      },
+      body: JSON.stringify({ key: 'k', value: 'v' }),
+    });
+    assert.equal(secBadToken.status, 403);
+
+    // 合法同源 + CSRF token 完成 set / get / delete 闭环
+    const secretPost = (pathname, payload) =>
+      fetch(`${baseUrl}${pathname}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: baseUrl,
+          'Sec-Fetch-Site': 'same-origin',
+          'X-Flux-Secret-Token': csrfToken,
+        },
+        body: JSON.stringify(payload),
+      }).then(async (r) => ({ status: r.status, data: await r.json() }));
+
+    assert.deepEqual(await secretPost('/__secret/set', { key: 'gw-id:gw2', value: 'pw-2' }), {
+      status: 200,
+      data: { ok: true },
+    });
+    assert.deepEqual(await secretPost('/__secret/get', { key: 'gw-id:gw2' }), {
+      status: 200,
+      data: { value: 'pw-2' },
+    });
+    assert.deepEqual(await secretPost('/__secret/delete', { key: 'gw-id:gw2' }), {
+      status: 200,
+      data: { ok: true },
+    });
+    assert.deepEqual(await secretPost('/__secret/get', { key: 'gw-id:gw2' }), {
+      status: 200,
+      data: { value: null },
+    });
+
+    // 刷新场景：已持久化 username='alice' 但 password='' 时，复用有效 Cookie 换回 ticket，不向 login 发空密码
+    const gwOrigin = `http://127.0.0.1:${gwPort}`;
+    const loginRes = await postJson('/__gw/auth', {
+      url: gwOrigin,
+      username: 'alice',
+      password: 'correct-horse',
+    });
+    assert.equal(loginRes.data.ok, true);
+    const loginCountBeforeRefresh = seen.login.length;
+    const refreshRes = await postJson('/__gw/auth', {
+      url: gwOrigin,
+      username: 'alice',
+      password: '',
+    });
+    assert.equal(refreshRes.data.ok, true);
+    assert.equal(refreshRes.data.ticket, 'TICKET-XYZ');
+    assert.equal(seen.login.length, loginCountBeforeRefresh, '刷新复用有效 cookie 时不得再发空密码登录');
+
+    // /__gw/clear-cookie 清理指定 origin Cookie，且拒绝未授权请求
+    const evilClear = await fetch(`${baseUrl}/__gw/clear-cookie`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+      body: JSON.stringify({ url: gwOrigin }),
+    });
+    assert.equal(evilClear.status, 403);
+    const okClear = await secretPost('/__gw/clear-cookie', { url: gwOrigin });
+    assert.deepEqual(okClear, { status: 200, data: { ok: true } });
+    await postJson('/__gw/proxy', { baseUrl: gwOrigin, path: '/api/probe', method: 'GET' });
+    assert.equal(seen.proxy.at(-1).headers.cookie, undefined);
+
+    // ws-ticket 返回 401 时必须清空失效 cookie
+    const ticket401Res = await postJson('/__gw/auth', {
+      url: gwOrigin,
+      username: 'ticket-401',
+      password: 'correct-horse',
+    });
+    assert.equal(ticket401Res.data.ok, false);
+    assert.match(ticket401Res.data.message, /401/);
+    await postJson('/__gw/proxy', { baseUrl: gwOrigin, path: '/api/probe', method: 'GET' });
+    assert.equal(seen.proxy.at(-1).headers.cookie, undefined, 'ws-ticket 401 后必须清除失效 cookie');
   });
 });
