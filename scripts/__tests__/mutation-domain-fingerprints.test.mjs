@@ -12,9 +12,11 @@ import {
   findSequenceHits,
   hashRangeLines,
   locateRangeByAnchors,
+  locateRangeByHash,
   normalizeLine,
   parseRangeSpec,
   assertDomainFingerprint,
+  verifyWritePreservesContent,
 } from '../gates/lib/mutation-domain-alignment.mjs';
 import { parseCli, rewriteSpecLiteral } from '../gates/mutation-fingerprints.mjs';
 import {
@@ -127,8 +129,7 @@ test('checkDomainAlignment: 域只有整文件区间时无需指纹', () => {
   assert.equal(res.ok, true);
 });
 
-test('findSequenceHits / locateRangeByAnchors: 唯一匹配才定位，多义返回 null', () => {
-  const lines = ['if (x) {', '  a();', '}', 'if (x) {', '  a();', '}'];
+test('findSequenceHits / locateRangeByAnchors: 唯一匹配才定位，多义返回 null', () => {  const lines = ['if (x) {', '  a();', '}', 'if (x) {', '  a();', '}'];
   assert.deepEqual(findSequenceHits(lines.map(normalizeLine), ['if (x) {']), [0, 3]);
   assert.equal(locateRangeByAnchors(lines, ['if (x) {'], ['}']), null, '多义锚点必须拒绝定位');
 
@@ -138,6 +139,123 @@ test('findSequenceHits / locateRangeByAnchors: 唯一匹配才定位，多义返
 
   const weak = locateRangeByAnchors(unique, ['function b() {'], ['}']);
   assert.equal(weak, null, '单行锚点即使唯一也不自动采纳');
+});
+
+test('locateRangeByHash: 唯一命中才定位，多义 / 未命中 / 越界长度都返回 null', () => {
+  const lines = ['function a() {', '  return 1;', '}', '', 'function b() {', '  return 2;', '}'];
+  const hash = hashRangeLines(lines, 5, 7);
+
+  assert.deepEqual(locateRangeByHash(lines, hash, 3), {
+    startLine: 5,
+    endLine: 7,
+    matchedLines: 3,
+    autoFixable: true,
+  });
+
+  const duplicated = [...lines, '', 'function b() {', '  return 2;', '}'];
+  assert.equal(locateRangeByHash(duplicated, hash, 3), null, '多处命中必须拒绝');
+  assert.equal(locateRangeByHash(lines, 'deadbeefdeadbeef', 3), null, '无命中返回 null');
+  assert.equal(locateRangeByHash(lines, hash, 0), null);
+  assert.equal(locateRangeByHash(lines, hash, lines.length + 1), null);
+  assert.equal(locateRangeByHash(lines, '', 3), null);
+});
+
+test('checkDomainAlignment: 区间首行是空行时按哈希定位，不因锚点跳过空行而偏 +1', () => {
+  const original = ['function a() {', '  return 1;', '}', '', 'function b() {', '  return 2;', '}'];
+  const doc = buildDomainFingerprints({ demo: { mutate: [`${FILE}:4-7`] } }, makeReader(original));
+  assert.deepEqual(
+    doc.domains.demo[0].headSeq,
+    ['function b() {', 'return 2;', '}'],
+    '前置条件：锚点序列天然丢掉了区间开头的空行',
+  );
+
+  const shifted = ['// i1', '// i2', ...original];
+  const res = checkDomainAlignment('demo', { mutate: [`${FILE}:4-7`] }, doc, makeReader(shifted));
+  assert.equal(res.ok, false);
+  assert.equal(res.drifts[0].suggestion.spec, `${FILE}:6-9`, '必须包含区间开头的空行');
+});
+
+test('checkDomainAlignment: 首末锚点序列多义时，仍用哈希唯一定位', () => {
+  const original = [
+    'function wrap() {',
+    '  step();',
+    '  const mid = 1;',
+    '  return mid;',
+    '  step();',
+    '  }',
+    '',
+    'function wrap() {',
+    '  step();',
+    '  const mid = 1;',
+    '  return mid + 1;',
+    '  step();',
+    '  }',
+  ];
+  const doc = buildDomainFingerprints({ demo: { mutate: [`${FILE}:1-6`] } }, makeReader(original));
+  assert.equal(
+    locateRangeByAnchors(original, doc.domains.demo[0].headSeq, doc.domains.demo[0].tailSeq),
+    null,
+    '前置条件：首末锚点序列在文件中重复，锚点定位必须放弃',
+  );
+
+  const shifted = ['// i1', ...original];
+  const res = checkDomainAlignment('demo', { mutate: [`${FILE}:1-6`] }, doc, makeReader(shifted));
+  assert.equal(res.ok, false);
+  assert.equal(res.drifts[0].suggestion.spec, `${FILE}:2-7`);
+});
+
+test('verifyWritePreservesContent: 纯平移放行，新增/删除/改写行拒绝，首次登记放行', () => {
+  const original = ['function a() {', '  return 1;', '}', '', 'function b() {', '  return 2;', '}'];
+  const doc = buildDomainFingerprints({ demo: { mutate: [`${FILE}:5-7`] } }, makeReader(original));
+
+  const shifted = ['// i1', '// i2', ...original];
+  const pureShift = verifyWritePreservesContent(
+    ['demo'],
+    { demo: { mutate: [`${FILE}:7-9`] } },
+    doc,
+    makeReader(shifted),
+  );
+  assert.equal(pureShift.ok, true, '行号平移内容哈希不变，必须放行');
+
+  const inserted = [...original];
+  inserted.splice(5, 0, '  log();');
+  const addedLine = verifyWritePreservesContent(
+    ['demo'],
+    { demo: { mutate: [`${FILE}:5-8`] } },
+    doc,
+    makeReader(inserted),
+  );
+  assert.equal(addedLine.ok, false, '区间内新增行必须拒绝登记');
+  assert.equal(addedLine.problems[0].reason, 'content-changed');
+  assert.equal(addedLine.problems[0].domain, 'demo');
+
+  const rewritten = [...original];
+  rewritten[5] = '  return 999;';
+  const changedLine = verifyWritePreservesContent(
+    ['demo'],
+    { demo: { mutate: [`${FILE}:5-7`] } },
+    doc,
+    makeReader(rewritten),
+  );
+  assert.equal(changedLine.ok, false, '区间内改写行必须拒绝登记');
+
+  const deleted = [...original];
+  deleted.splice(5, 1);
+  const removedLine = verifyWritePreservesContent(
+    ['demo'],
+    { demo: { mutate: [`${FILE}:5-6`] } },
+    doc,
+    makeReader(deleted),
+  );
+  assert.equal(removedLine.ok, false, '区间内删除行必须拒绝登记');
+
+  const firstTime = verifyWritePreservesContent(
+    ['demo'],
+    { demo: { mutate: [`${FILE}:1-3`] } },
+    { version: 1, algorithm: 'x', domains: {} },
+    makeReader(original),
+  );
+  assert.equal(firstTime.ok, true, '该域首次登记没有旧指纹可比，必须放行');
 });
 
 test('assertDomainFingerprint: 指纹缺失必须 fail-closed', () => {
@@ -159,6 +277,13 @@ test('parseCli: 写入/自愈必须显式指定作用域，且拒绝未知参数
   assert.equal(parseCli(['--domain='], domains).ok, false);
   assert.equal(parseCli(['--nope'], domains).ok, false);
   assert.equal(parseCli(['--json', '--json'], domains).ok, false);
+  assert.equal(parseCli(['--accept-content-change'], domains).ok, false, '覆盖语义变化必须配合写入动作');
+  assert.equal(parseCli(['--write', '--all', '--accept-content-change'], domains).ok, true);
+  assert.equal(
+    parseCli(['--fix', '--all', '--accept-content-change', '--accept-content-change'], domains).ok,
+    false,
+    '重复的覆盖开关必须拒绝',
+  );
 });
 
 test('rewriteSpecLiteral: 仅唯一字面量可替换，未找到或多义都拒绝', () => {

@@ -15,7 +15,10 @@
  * 【安全边界 (Rules)】
  *   - 默认只校验，不改任何文件；
  *   - `--write` 必须显式指定作用域（`--domain=` 或 `--all`），避免顺手把未确认的漂移合法化；
- *   - `--fix` 只采纳锚点唯一解，多义区间一律保留并报错，绝不猜测。
+ *   - 定位优先「同长度同哈希唯一命中」，找不到才退回首末锚点；`--fix` 只采纳唯一解，
+ *     多义区间一律保留并报错，绝不猜测；
+ *   - 写入指纹前校验「当前区间内容哈希必须能在已登记指纹中找到」：行号平移放行，
+ *     新增/删除/改写行则拒绝并报人工确认；确认语义无误后才可用 `--accept-content-change` 覆盖。
  */
 
 import fs from 'node:fs';
@@ -28,8 +31,10 @@ import {
   buildDomainFingerprints,
   checkDomainAlignment,
   formatDriftReport,
+  formatWriteGuardReport,
   loadFingerprintDoc,
   readRepoFile,
+  verifyWritePreservesContent,
 } from './lib/mutation-domain-alignment.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +64,7 @@ export function parseCli(argv = process.argv.slice(2), domains = MUTATION_DOMAIN
   let fix = false;
   let json = false;
   let all = false;
+  let acceptContentChange = false;
   let domain = null;
 
   for (const arg of argv) {
@@ -70,6 +76,11 @@ export function parseCli(argv = process.argv.slice(2), domains = MUTATION_DOMAIN
     if (arg === '--fix') {
       if (fix) return { ok: false, error: '--fix 重复' };
       fix = true;
+      continue;
+    }
+    if (arg === '--accept-content-change') {
+      if (acceptContentChange) return { ok: false, error: '--accept-content-change 重复' };
+      acceptContentChange = true;
       continue;
     }
     if (arg === '--json') {
@@ -100,8 +111,11 @@ export function parseCli(argv = process.argv.slice(2), domains = MUTATION_DOMAIN
     return { ok: false, error: '--write / --fix 必须显式指定 --domain=<name> 或 --all' };
   }
   if (fix && write) return { ok: false, error: '--fix 已包含写入，禁止与 --write 并用' };
+  if (acceptContentChange && !write && !fix) {
+    return { ok: false, error: '--accept-content-change 只能与 --write / --fix 并用' };
+  }
 
-  return { ok: true, write, fix, json, all, domain };
+  return { ok: true, write, fix, json, all, domain, acceptContentChange };
 }
 
 function resolveTargets(req, domains) {
@@ -151,7 +165,6 @@ async function runFix(req, doc, targets) {
   let registryText = fs.readFileSync(DOMAIN_REGISTRY_FILE, 'utf8');
   const failures = [];
   let fixedCount = 0;
-
   for (const name of targets) {
     const cfg = MUTATION_DOMAINS[name];
     if (!cfg) continue;
@@ -180,15 +193,37 @@ async function runFix(req, doc, targets) {
   }
 
   const refreshed = fixedCount > 0 ? await reloadDomains() : MUTATION_DOMAINS;
+  if (!req.acceptContentChange) {
+    const guard = verifyWritePreservesContent(targets, refreshed, doc, readRepoFile);
+    if (!guard.ok) {
+      console.error(`\n${C.red}✗ 区间内容与已登记指纹不一致，拒绝写入指纹：${C.reset}`);
+      console.error(formatWriteGuardReport(guard.problems));
+      console.error(
+        `\n请逐条确认区间仍覆盖原语义；确认无误后执行: --fix --all --accept-content-change`,
+      );
+      return { ok: false, fixedCount, failures: guard.problems };
+    }
+  }
   const nextDoc = mergeDomains(doc ?? emptyDoc(), refreshed, targets);
   writeFingerprintDoc(nextDoc);
   return { ok: true, fixedCount, failures: [] };
 }
 
-function runWrite(doc, targets) {
+function runWrite(doc, targets, acceptContentChange) {
+  if (!acceptContentChange) {
+    const guard = verifyWritePreservesContent(targets, MUTATION_DOMAINS, doc, readRepoFile);
+    if (!guard.ok) {
+      console.error(`\n${C.red}✗ 区间内容与已登记指纹不一致，拒绝写入指纹：${C.reset}`);
+      console.error(formatWriteGuardReport(guard.problems));
+      console.error(
+        `\n行号平移应当内容哈希一致；哈希不一致说明行被新增/删除/改写。\n请逐条确认区间仍覆盖原语义；确认无误后执行: --write --all --accept-content-change`,
+      );
+      return { ok: false, problems: guard.problems };
+    }
+  }
   const nextDoc = mergeDomains(doc ?? emptyDoc(), MUTATION_DOMAINS, targets);
   writeFingerprintDoc(nextDoc);
-  return nextDoc;
+  return { ok: true, doc: nextDoc };
 }
 
 function runCheck(doc, targets) {
@@ -221,7 +256,7 @@ async function main() {
   if (!req.ok) {
     console.error(`${C.red}✗ ${req.error}${C.reset}`);
     console.error(
-      '用法: node scripts/gates/mutation-fingerprints.mjs [--domain=<name>|--all] [--write|--fix] [--json]',
+      '用法: node scripts/gates/mutation-fingerprints.mjs [--domain=<name>|--all] [--write|--fix] [--accept-content-change] [--json]',
     );
     process.exitCode = 1;
     return;
@@ -241,7 +276,11 @@ async function main() {
   }
 
   if (req.write) {
-    runWrite(doc, targets);
+    const res = runWrite(doc, targets, req.acceptContentChange);
+    if (!res.ok) {
+      process.exitCode = 1;
+      return;
+    }
     console.log(`${C.green}✔ 已为 ${targets.length} 个域重算指纹${C.reset}`);
     return;
   }

@@ -13,8 +13,9 @@
  * 【规则 (Rules)】
  *   - 指纹覆盖区间**全部行的规范化文本**，域内任何逻辑改动都会触发重新验证；
  *   - 规范化只折叠空白（trim + 连续空白压成单空格），格式化工具重排不误报；
- *   - 自动定位只用同一置信度的一对锚点序列（首尾各 ≥2 行唯一匹配），
- *     单行锚点即使唯一也只作提示，不自动改写，杜绝猜错区间。
+ *   - 自动定位优先「同长度同哈希唯一命中」：命中即逐行一致，连区间开头的空行也在覆盖内；
+ *   - 哈希无唯一解时才退回首末锚点序列（首尾各 ≥2 行唯一匹配），单行锚点只作提示；
+ *   - 两种方式都无唯一解即放弃定位，交给人工，绝不猜错区间。
  */
 
 import crypto from 'node:crypto';
@@ -110,6 +111,36 @@ function locateOneSide(normalizedLines, seq, resolveStart) {
     }
   }
   return null;
+}
+
+/**
+ * 用「同长度同哈希」在当前文件中定位区间。
+ *
+ * 指纹覆盖区间**全部行**（含空行与注释），因此唯一命中即证明新旧区间逐行一致，
+ * 只是行号平移。相比锚点定位，它不会因为区间开头的空行而把起点推后一行，
+ * 也不会因为首末锚点序列在文件中重复而放弃定位。
+ *
+ * 多处命中视为多义，返回 null，绝不猜测。
+ * @returns {{ startLine: number, endLine: number, matchedLines: number, autoFixable: boolean } | null}
+ */
+export function locateRangeByHash(lines, expectedHash, rangeLength) {
+  if (typeof expectedHash !== 'string' || expectedHash.length === 0) return null;
+  if (!Number.isInteger(rangeLength) || rangeLength < 1) return null;
+  if (!Array.isArray(lines) || rangeLength > lines.length) return null;
+
+  let hit = null;
+  for (let startLine = 1; startLine + rangeLength - 1 <= lines.length; startLine += 1) {
+    if (hashRangeLines(lines, startLine, startLine + rangeLength - 1) !== expectedHash) continue;
+    if (hit !== null) return null;
+    hit = startLine;
+  }
+  if (hit === null) return null;
+  return {
+    startLine: hit,
+    endLine: hit + rangeLength - 1,
+    matchedLines: rangeLength,
+    autoFixable: true,
+  };
 }
 
 /**
@@ -233,7 +264,15 @@ export function checkDomainAlignment(domainName, domainConfig, fingerprintDoc, r
     const drift = classifyDrift(entry, lines, parsed);
     if (!drift) continue;
 
-    const located = locateRangeByAnchors(lines, entry.headSeq ?? [], entry.tailSeq ?? []);
+    /**
+     * 定位优先级：同长度同哈希 → 首末锚点。
+     * 哈希命中即证明区间逐行一致，连区间开头的空行都在覆盖范围内；
+     * 锚点以首个非空行起步，遇到首行空行会整体偏 +1，只作兜底。
+     */
+    const rangeLength = parsed.endLine - parsed.startLine + 1;
+    const located =
+      locateRangeByHash(lines, entry.hash, rangeLength)
+      ?? locateRangeByAnchors(lines, entry.headSeq ?? [], entry.tailSeq ?? []);
     drifts.push({
       domain: domainName,
       spec,
@@ -267,6 +306,71 @@ export function checkDomainsAlignment(domainNames, domains, fingerprintDoc, read
     drifts.push(...res.drifts);
   }
   return { ok: drifts.length === 0, drifts };
+}
+
+/**
+ * `--write` / `--fix` 落盘前的语义保护。
+ *
+ * 【为什么 (Why)】行号漂移与语义改写都会让指纹失配，但两者后果相反：
+ *   平移只需把区间挪过去，改写却意味着 Stryker 即将在一段**没被验证过**的新逻辑上变异。
+ *   如果 `--write` 无条件按当前 spec 重算哈希，一次命令就能把「测错代码」永久合法化。
+ *
+ * 【规则 (Rules)】当前每个区间的内容哈希必须能在该域已登记指纹中找到（同文件同哈希）。
+ *   命中 = 逐行一致，允许登记；未命中 = 新增行/删行/改行，拒绝写入并要求人工确认语义。
+ *   该域从未登记过（首次接入）时放行。
+ */
+export function verifyWritePreservesContent(domainNames, domains, fingerprintDoc, readFile) {
+  const problems = [];
+  for (const name of domainNames) {
+    const cfg = domains[name];
+    const entries = fingerprintDoc?.domains?.[name];
+    if (!cfg || !Array.isArray(entries) || entries.length === 0) continue;
+
+    const registered = new Set();
+    for (const entry of entries) {
+      const parsed = parseRangeSpec(entry.spec);
+      if (parsed) registered.add(`${parsed.file}#${entry.hash}`);
+    }
+    if (registered.size === 0) continue;
+
+    const cache = new Map();
+    for (const spec of cfg.mutate ?? []) {
+      const parsed = parseRangeSpec(spec);
+      if (!parsed) continue;
+      if (!cache.has(parsed.file)) cache.set(parsed.file, readFile(parsed.file).split(/\r?\n/));
+      const lines = cache.get(parsed.file);
+      if (parsed.startLine < 1 || parsed.endLine > lines.length) {
+        problems.push({
+          domain: name,
+          spec,
+          reason: 'out-of-bounds',
+          detail: `区间越界（文件仅 ${lines.length} 行）`,
+        });
+        continue;
+      }
+      const hash = hashRangeLines(lines, parsed.startLine, parsed.endLine);
+      if (registered.has(`${parsed.file}#${hash}`)) continue;
+      problems.push({
+        domain: name,
+        spec,
+        reason: 'content-changed',
+        detail: '当前区间内容与已登记指纹不一致：行被新增/删除/改写，语义可能已变化',
+        hash,
+      });
+    }
+  }
+  return { ok: problems.length === 0, problems };
+}
+
+/** 把写入门禁问题渲染成人类可读文本 */
+export function formatWriteGuardReport(problems) {
+  const lines = [];
+  for (const p of problems) {
+    lines.push(`  ✗ [${p.domain}] ${p.spec}`);
+    lines.push(`      原因: ${p.reason} — ${p.detail}`);
+    if (p.hash) lines.push(`      当前区间哈希: ${p.hash}`);
+  }
+  return lines.join('\n');
 }
 
 /** 把漂移明细渲染成人类可读的多行文本 */
