@@ -200,7 +200,7 @@
     ],
     "turnSettlement": [
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:592-777",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:607-792",
         "hash": "620aa0799a895681",
         "head": "case 'turn-completed': {",
         "tail": "break;",
@@ -216,7 +216,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:876-919",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:891-934",
         "hash": "5fedd522a8a18fbb",
         "head": "function settleTurnTerminalView(",
         "tail": "}",
@@ -348,8 +348,8 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:879-922",
-        "hash": "3aeb1e17b0ba03b8",
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:879-926",
+        "hash": "d08de6b83c6fdc25",
         "head": "const streamRegistry = this.resolveStreamRegistry(targetGw);",
         "tail": "(!switchingGateway && this.deps.getActiveStreamingStoredSessionId() === id);",
         "headSeq": [
@@ -364,7 +364,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:940-953",
+        "spec": "packages/desktop/src/renderer/services/sessionOperationService.ts:944-957",
         "hash": "6bcfa84dc95ca5b3",
         "head": "if (state.isStreaming) {",
         "tail": "}",
@@ -554,7 +554,7 @@
     ],
     "liveStreamCoordHydration": [
       {
-        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:200-563",
+        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:205-568",
         "hash": "ddcc4f2fe6cbcab3",
         "head": "export function resolveBotNameForSession(",
         "tail": "}",
@@ -572,7 +572,7 @@
     ],
     "liveStreamCoordAttach": [
       {
-        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:565-852",
+        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:570-857",
         "hash": "7e1e7606c74407f2",
         "head": "function attachLiveTurnFromResume(input: {",
         "tail": "}",
@@ -638,7 +638,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:571-654",
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:579-662",
         "hash": "7b677b22daf6498e",
         "head": "// 2. If this session is currently actively streaming:",
         "tail": "}",
@@ -654,7 +654,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:761-795",
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:782-816",
         "hash": "f7b6996791c51c57",
         "head": "this.sessionServerOffset.set(cacheKey, currentKnown);",
         "tail": "const res = await this.callSessionResume(gatewayClient, sessionId, resolvedBotName, fastLoaded);",
@@ -670,7 +670,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:885-913",
+        "spec": "packages/desktop/src/renderer/services/messageLoadingService.ts:923-951",
         "hash": "542cb384f9c9c454",
         "head": "countLocalCoveredRows(merged, sessionId),",
         "tail": "});",
@@ -722,7 +722,7 @@
     ],
     "gatewayStreamingDispatch": [
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:238-272",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:253-287",
         "hash": "1381d1fecaf8266a",
         "head": "const liveCoord = createLiveStreamCoordinator({",
         "tail": "});",
@@ -738,7 +738,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:334-454",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:349-469",
         "hash": "ee8649c8b9b90ca3",
         "head": "function applyTurnActionsInternal(",
         "tail": "}",
@@ -754,7 +754,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:473-586",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:488-601",
         "hash": "e0afe8fae7bdc81e",
         "head": "const ownerSessionId =",
         "tail": "}",
@@ -772,7 +772,7 @@
     ],
     "gatewayFrameAndReconnect": [
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:226-236",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:241-251",
         "hash": "bdf478a9187af658",
         "head": "const TURN_STREAM_EVENT_TYPES = new Set([",
         "tail": "]);",
@@ -788,7 +788,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:808-874",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:823-889",
         "hash": "04bfda1d4dcc2bd6",
         "head": "case 'subagent-failed': {",
         "tail": "}",
@@ -804,7 +804,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:921-1008",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:936-1023",
         "hash": "4aaa2b8ff3bff908",
         "head": "function applyTurnActions(actions: TurnAction[], sourceGatewayId?: string): void {",
         "tail": "if (actions.length > 0) applyTurnActionsInternal(actions, frameStoredId, sourceGatewayId);",
@@ -820,7 +820,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1328-1330",
+        "spec": "packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1354-1356",
         "hash": "02bb06acef7ab9bf",
         "head": "liveCoord.clearActiveSessionSyncTimer();",
         "tail": "deps.getLiveStreamRegistry?.().clear();",
@@ -836,7 +836,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:854-922",
+        "spec": "packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:859-927",
         "hash": "c40f8309b18640d2",
         "head": "function resumeReconnectStreaming(",
         "tail": "}",

@@ -142,8 +142,8 @@ export const MUTATION_DOMAINS = {
   turnSettlement: {
     title: '流式回合收口与状态收敛 (Turn Settlement)',
     mutate: [
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:592-777',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:876-919',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:607-792',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:891-934',
     ],
     testFiles: ['packages/desktop/__tests__/unit/gatewayEventDispatcher.settlement.test.mjs'],
     buildCommand:
@@ -185,8 +185,9 @@ export const MUTATION_DOMAINS = {
       'packages/desktop/src/renderer/services/sessionOperationService.ts:388-389',
       'packages/desktop/src/renderer/services/sessionOperationService.ts:402-409',
       'packages/desktop/src/renderer/services/sessionOperationService.ts:838-848',
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:879-922',
-      'packages/desktop/src/renderer/services/sessionOperationService.ts:940-953',
+      // 879-926 含 8271b61 新增的 preserveFocus + botName 焦点同步分支，与主区间同属「互斥单焦点更新」。
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:879-926',
+      'packages/desktop/src/renderer/services/sessionOperationService.ts:944-957',
     ],
     testFiles: ['packages/desktop/__tests__/unit/sessionOperationService.test.mjs'],
     buildCommand:
@@ -366,7 +367,7 @@ export const MUTATION_DOMAINS = {
   },
   liveStreamCoordHydration: {
     title: '实时流解析、同步与远端补全协调器 (Live Stream Hydration)',
-    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:200-563'],
+    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:205-568'],
     testFiles: [
       'packages/desktop/__tests__/unit/liveStreamCoordinator.test.mjs',
       'packages/desktop/__tests__/unit/liveStreamCoordinator.boundaries.test.mjs',
@@ -378,7 +379,7 @@ export const MUTATION_DOMAINS = {
   },
   liveStreamCoordAttach: {
     title: '实时流恢复挂载与观察者投影协调器 (Live Stream Attach & Observer)',
-    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:565-852'],
+    mutate: ['packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:570-857'],
     testFiles: [
       'packages/desktop/__tests__/unit/liveStreamCoordinator.test.mjs',
       'packages/desktop/__tests__/unit/liveStreamCoordinator.boundaries.test.mjs',
@@ -394,9 +395,9 @@ export const MUTATION_DOMAINS = {
       'packages/desktop/src/renderer/services/messageLoadingService.ts:185-210',
       'packages/desktop/src/renderer/services/messageLoadingService.ts:236-276',
       'packages/desktop/src/renderer/services/messageLoadingService.ts:451-516',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:571-654',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:761-795',
-      'packages/desktop/src/renderer/services/messageLoadingService.ts:885-913',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:579-662',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:782-816',
+      'packages/desktop/src/renderer/services/messageLoadingService.ts:923-951',
     ],
     testFiles: ['packages/desktop/__tests__/unit/messageLoadingService.test.mjs'],
     buildCommand:
@@ -425,9 +426,9 @@ export const MUTATION_DOMAINS = {
   gatewayStreamingDispatch: {
     title: '网关流式事件动作分发 (Gateway Streaming Dispatch)',
     mutate: [
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:238-272',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:334-454',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:473-586',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:253-287',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:349-469',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:488-601',
     ],
     testFiles: [
       'packages/desktop/__tests__/unit/gatewayEventDispatcher.dispatch.test.mjs',
@@ -441,11 +442,11 @@ export const MUTATION_DOMAINS = {
   gatewayFrameAndReconnect: {
     title: '网关帧解析与重连续流 (Gateway Frame & Reconnect)',
     mutate: [
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:226-236',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:808-874',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:921-1008',
-      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1328-1330',
-      'packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:854-922',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:241-251',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:823-889',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:936-1023',
+      'packages/desktop/src/renderer/gateway/gatewayEventDispatcher.ts:1354-1356',
+      'packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:859-927',
     ],
     testFiles: ['packages/desktop/__tests__/unit/gatewayEventDispatcher.reconnect.test.mjs'],
     buildCommand:
