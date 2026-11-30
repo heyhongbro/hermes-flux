@@ -113,11 +113,37 @@ function createFakeCacheService() {
 
 test('M1.3 Secret Migration & Runtime Reverse RPC guard', async () => {
   const storageEmpty = createMemoryStorage({});
-  assert.equal(await migrateLegacyGatewaySecrets([], undefined, storageEmpty), '');
+  assert.deepEqual(await migrateLegacyGatewaySecrets([], undefined, storageEmpty), {
+    migrated: false,
+    password: '',
+  });
 
   const storageNoBridge = createMemoryStorage({ hermes_flux_password: 'no-bridge-pw' });
-  assert.equal(await migrateLegacyGatewaySecrets([], null, storageNoBridge), 'no-bridge-pw');
+  assert.deepEqual(await migrateLegacyGatewaySecrets([], null, storageNoBridge), {
+    migrated: false,
+    password: 'no-bridge-pw',
+  });
+  assert.equal(storageNoBridge.getItem('hermes_flux_password'), 'no-bridge-pw', '无密钥库时严禁删除遗留明文');
 
+  // 写入失败时必须保留明文并报告 migrated:false
+  const storageFailWrite = createMemoryStorage({
+    hermes_flux_gateway_url: 'https://fail.local',
+    hermes_flux_password: 'keep-me',
+  });
+  const failBridge = {
+    async setGatewaySecret() {
+      return false;
+    },
+  };
+  const failedMig = await migrateLegacyGatewaySecrets(
+    [{ id: '__default__', name: 'F', url: 'https://fail.local' }],
+    failBridge,
+    storageFailWrite,
+  );
+  assert.deepEqual(failedMig, { migrated: false, password: 'keep-me' });
+  assert.equal(storageFailWrite.getItem('hermes_flux_password'), 'keep-me', '写入返回 false 时不得删除遗留明文');
+
+  // 多网关场景：仅迁移唯一归属网关（不广播到 gw-b），写入成功后再删明文
   const storageWithPlaintext = createMemoryStorage({
     hermes_flux_gateway_url: 'https://gw-a.local',
     hermes_flux_password: 'legacy-secret-value',
@@ -126,18 +152,20 @@ test('M1.3 Secret Migration & Runtime Reverse RPC guard', async () => {
   const savedSecrets = [];
   const bridge = {
     async setGatewaySecret(key, val) {
-      if (key.includes('fail.local')) throw new Error('keystore write error');
       savedSecrets.push([key, val]);
+      return true;
     },
   };
   const configs = [
     { id: 'gw-a', name: 'A', url: 'https://gw-a.local' },
     { id: 'gw-b', name: 'B', url: 'https://gw-b.local' },
-    { id: 'gw-fail', name: 'F', url: 'https://fail.local' },
   ];
   const migrated = await migrateLegacyGatewaySecrets(configs, bridge, storageWithPlaintext);
-  assert.equal(migrated, 'legacy-secret-value');
-  assert.equal(savedSecrets.some(([k, v]) => k.includes('gw-b.local') && v === 'legacy-secret-value'), true);
+  assert.equal(migrated.migrated, true);
+  assert.equal(migrated.password, 'legacy-secret-value');
+  assert.equal(migrated.updatedConfig?.id, 'gw-a');
+  assert.ok(migrated.updatedConfig?.credentialRef?.startsWith('cred1_'));
+  assert.equal(savedSecrets.length, 1, '迁移只能投递归属的那一条网关，禁止广播');
   assert.equal(storageWithPlaintext.getItem('hermes_flux_password'), null);
   assert.equal(storageWithPlaintext.getItem('hermes_aura_password'), null);
 

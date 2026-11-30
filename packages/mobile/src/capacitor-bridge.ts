@@ -182,6 +182,8 @@ export interface HermesMobileBridge {
   setGatewaySecret?(key: string, value: string): Promise<boolean>;
   getGatewaySecret?(key: string): Promise<string | null>;
   deleteGatewaySecret?(key: string): Promise<boolean>;
+  hasGatewaySecret?(key: string): Promise<boolean>;
+  listGatewaySecretKeys?(): Promise<string[]>;
 }
 
 export interface CapacitorBridgePluginOverrides {
@@ -319,6 +321,12 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
   const SECRET_STORE_PATH = 'gateway-secrets.json';
   const secretMemoryCache = new Map<string, string>();
+  let secretWriteQueue: Promise<unknown> = Promise.resolve();
+  const enqueueSecretWrite = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = secretWriteQueue.then(task, task);
+    secretWriteQueue = next.catch(() => undefined);
+    return next;
+  };
 
   const readSecretStoreFile = async (): Promise<Record<string, string>> => {
     try {
@@ -939,21 +947,23 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       }
     },
 
-    // 14. 移动端安全密钥库 (App 沙箱隔离持久化存储，与桌面端 secretStore 100% 同构)
+    // 14. 移动端安全密钥库 (App 沙箱隔离持久化存储，串行写队列防止并发读改写覆盖)
     async setGatewaySecret(key: string, value: string): Promise<boolean> {
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
       secretMemoryCache.set(normalizedKey, value);
-      try {
-        const existing = await readSecretStoreFile();
-        existing[normalizedKey] = value;
-        await writeSecretStoreFile(existing);
-        return true;
-      // gate-degrade: 移动端沙箱写入失败时保留在内存缓存中，防止阻断当前会话
-      } catch (err) {
-        console.warn('[Mobile PAL] setGatewaySecret 持久化失败，降级纯内存缓存:', describeError(err, 'unknown'));
-        return true;
-      }
+      return enqueueSecretWrite(async () => {
+        try {
+          const existing = await readSecretStoreFile();
+          existing[normalizedKey] = value;
+          await writeSecretStoreFile(existing);
+          return true;
+        // gate-degrade: 持久化写入失败时保留当前会话内存并明确返回 false，禁止误判成功删明文
+        } catch (err) {
+          console.warn('[Mobile PAL] setGatewaySecret 持久化失败:', describeError(err, 'unknown'));
+          return false;
+        }
+      });
     },
 
     async getGatewaySecret(key: string): Promise<string | null> {
@@ -979,20 +989,35 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     async deleteGatewaySecret(key: string): Promise<boolean> {
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
-      const memRemoved = secretMemoryCache.delete(normalizedKey);
-      try {
-        const existing = await readSecretStoreFile();
-        if (!(normalizedKey in existing)) {
+      return enqueueSecretWrite(async () => {
+        const memRemoved = secretMemoryCache.delete(normalizedKey);
+        try {
+          const existing = await readSecretStoreFile();
+          if (!(normalizedKey in existing)) {
+            return memRemoved;
+          }
+          delete existing[normalizedKey];
+          await writeSecretStoreFile(existing);
+          return true;
+        // gate-degrade: 移动端沙箱文件删除失败仅保留内存删除
+        } catch (err) {
+          console.warn('[Mobile PAL] deleteGatewaySecret 删除失败:', describeError(err, 'unknown'));
           return memRemoved;
         }
-        delete existing[normalizedKey];
-        await writeSecretStoreFile(existing);
-        return true;
-      // gate-degrade: 移动端沙箱文件删除失败仅保留内存删除
-      } catch (err) {
-        console.warn('[Mobile PAL] deleteGatewaySecret 删除失败:', describeError(err, 'unknown'));
-        return memRemoved;
-      }
+      });
+    },
+
+    async hasGatewaySecret(key: string): Promise<boolean> {
+      const normalizedKey = (key || '').trim();
+      if (!normalizedKey) return false;
+      if (secretMemoryCache.has(normalizedKey)) return true;
+      const stored = await readSecretStoreFile();
+      return Object.prototype.hasOwnProperty.call(stored, normalizedKey);
+    },
+
+    async listGatewaySecretKeys(): Promise<string[]> {
+      const stored = await readSecretStoreFile();
+      return Array.from(new Set([...Object.keys(stored), ...secretMemoryCache.keys()]));
     },
   };
 

@@ -21,10 +21,8 @@
 import type { AppState } from '../state/appState.js';
 import type { I18nKey } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
-import {
-  buildGatewaySecretKey,
-  purgeLegacyPlaintextPasswords,
-} from '../persistence/secretMigration.js';
+import { saveSingleGatewaySecret } from '../gateway/gatewayRegistryStore.js';
+import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
 export interface OnboardingControllerDeps {
   getState: () => AppState;
@@ -53,11 +51,22 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
     const desktopApi = getDesktopApi();
     const syncGatewaySecret = (rawUrl: string, rawPassword: string): void => {
       purgeLegacyPlaintextPasswords();
-      const secretKey = buildGatewaySecretKey(rawUrl);
-      if (secretKey && rawPassword) {
-        void desktopApi?.setGatewaySecret?.(secretKey, rawPassword)?.catch((err: unknown) => {
-          console.warn('[Onboarding] setGatewaySecret failed:', err);
-        });
+      if (rawUrl.trim() && rawPassword && desktopApi) {
+        void saveSingleGatewaySecret({
+          gatewayUrl: rawUrl,
+          password: rawPassword,
+          username: state.username,
+          gatewayId: state.activeGatewayId,
+          secretBridge: desktopApi,
+        })
+          .then((res) => {
+            if (!res.ok) {
+              console.warn('[Onboarding] setGatewaySecret failed: vault write failed');
+            }
+          })
+          .catch((err: unknown) => {
+            console.warn('[Onboarding] setGatewaySecret failed:', err);
+          });
       }
     };
 

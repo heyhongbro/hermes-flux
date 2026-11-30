@@ -1248,7 +1248,7 @@ test('setGatewaySecret / getGatewaySecret / deleteGatewaySecret 移动端沙箱�
   const parsedAfterDel = JSON.parse(fileStore.get('gateway-secrets.json'));
   assert.equal(parsedAfterDel['gw:http://127.0.0.1:9120'], undefined);
 
-  // 6. 异常降级防御：底层 writeFile 报错时安全降级内存缓存不抛错
+  // 6. 磁盘持久化报错时明确返回 false（阻止上层删除明文），同时保留当前会话内存态
   const errorFilesystem = {
     readFile: async () => ({ data: '{}' }),
     writeFile: async () => {
@@ -1260,8 +1260,35 @@ test('setGatewaySecret / getGatewaySecret / deleteGatewaySecret 移动端沙箱�
     filesystem: errorFilesystem,
   });
   const fallbackSaved = await bridgeDegraded.setGatewaySecret?.('gw:fallback', 'temp-secret');
-  assert.equal(fallbackSaved, true);
+  assert.equal(fallbackSaved, false);
   assert.equal(await bridgeDegraded.getGatewaySecret?.('gw:fallback'), 'temp-secret');
+
+  // 6b. 串行写队列 + hasGatewaySecret / listGatewaySecretKeys
+  const queuedStore = new Map();
+  const queueBridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    filesystem: {
+      readFile: async () => {
+        await Promise.resolve();
+        return { data: queuedStore.get('gateway-secrets.json') ?? '{}' };
+      },
+      writeFile: async (opts) => {
+        await Promise.resolve();
+        queuedStore.set(opts.path, opts.data);
+      },
+    },
+  });
+  const [r1, r2] = await Promise.all([
+    queueBridge.setGatewaySecret?.('cred1_alpha', 'val-a'),
+    queueBridge.setGatewaySecret?.('cred1_beta', 'val-b'),
+  ]);
+  assert.equal(r1, true);
+  assert.equal(r2, true);
+  assert.equal(await queueBridge.hasGatewaySecret?.('cred1_alpha'), true);
+  assert.equal(await queueBridge.hasGatewaySecret?.(''), false);
+  assert.equal(await queueBridge.hasGatewaySecret?.('cred1_missing'), false);
+  const listedMobile = await queueBridge.listGatewaySecretKeys?.();
+  assert.deepEqual(listedMobile?.sort(), ['cred1_alpha', 'cred1_beta']);
 
   // 7. 补齐 readSecretStoreFile 空白/数组 JSON 守卫、非字符串 key、deleteGatewaySecret 不存在键与磁盘写入失败降级
   let storePayload = '   ';

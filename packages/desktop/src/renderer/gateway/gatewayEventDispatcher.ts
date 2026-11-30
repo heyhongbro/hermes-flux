@@ -59,7 +59,8 @@ import {
   isFocusedOnEntity,
   isSameActiveGateway,
 } from './liveStreamCoordinator.js';
-import { buildGatewaySecretKey, purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
+import { saveSingleGatewaySecret } from './gatewayRegistryStore.js';
+import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
 export {
   collectGatewayScopedSessionIds,
@@ -1096,12 +1097,23 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
         error: String(persistFailure.error),
       });
     }
-    const secretKey = buildGatewaySecretKey(state.gatewayUrl);
     const desktopApiForSecret = deps.getDesktopApi();
-    if (secretKey && state.password && desktopApiForSecret?.setGatewaySecret) {
-      void desktopApiForSecret.setGatewaySecret(secretKey, state.password).catch((err: unknown) => {
-        console.warn('[gateway] failed to sync gateway secret to OS keystore', err);
-      });
+    if (state.gatewayUrl.trim() && state.password && desktopApiForSecret) {
+      void saveSingleGatewaySecret({
+        gatewayUrl: state.gatewayUrl,
+        password: state.password,
+        username: state.username,
+        gatewayId: state.activeGatewayId,
+        secretBridge: desktopApiForSecret,
+      })
+        .then((res) => {
+          if (!res.ok) {
+            console.warn('[gateway] failed to sync gateway secret to OS keystore');
+          }
+        })
+        .catch((err: unknown) => {
+          console.warn('[gateway] failed to sync gateway secret to OS keystore', err);
+        });
     }
 
     const triggerConnectedSync = (trigger: 'connected' | 'reconnected'): void => {

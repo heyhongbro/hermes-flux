@@ -101,6 +101,10 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   getGatewaySecret: (key: string) => Promise<string | null>;
   /** 安全密钥库：按网关 origin 键删除口令 */
   deleteGatewaySecret: (key: string) => Promise<boolean>;
+  /** 安全密钥库：检查指定键是否存在（不触发解密） */
+  hasGatewaySecret?: (key: string) => Promise<boolean>;
+  /** 安全密钥库：列举当前已存储的所有凭据键 */
+  listGatewaySecretKeys?: () => Promise<string[]>;
   /** 清理指定网关 origin 的主进程会话 Cookie */
   clearGatewayCookie?: (originOrUrl: string) => Promise<boolean>;
 }
@@ -156,6 +160,8 @@ const bridge: HermesDesktopBridge = {
   setGatewaySecret: (key: string, value: string) => ipcRenderer.invoke('secret:set', key, value),
   getGatewaySecret: (key: string) => ipcRenderer.invoke('secret:get', key),
   deleteGatewaySecret: (key: string) => ipcRenderer.invoke('secret:delete', key),
+  hasGatewaySecret: (key: string) => ipcRenderer.invoke('secret:has', key),
+  listGatewaySecretKeys: () => ipcRenderer.invoke('secret:list'),
   clearGatewayCookie: (originOrUrl: string) => ipcRenderer.invoke('gateway:clear-cookie', originOrUrl),
 };
 

@@ -21,6 +21,7 @@
 import { DEFAULT_CACHE_GATEWAY_ID } from '../cache/types.js';
 
 import type { GatewayConnectionPhase } from '../rpc/connectionPhase.js';
+import type { CredentialRef } from './credential.js';
 
 export type GatewayInstanceId = string;
 
@@ -36,6 +37,7 @@ export interface GatewayInstanceConfig {
   shortAlias?: string;
   url: string;
   username?: string;
+  credentialRef?: CredentialRef;
   installId?: string;
   fingerprint?: string;
   enabled?: boolean;

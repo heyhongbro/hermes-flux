@@ -18,6 +18,15 @@
 import {
   DEFAULT_CACHE_GATEWAY_ID,
   deriveGatewayShortLabel,
+  isCredentialRef,
+  mintCredentialRef,
+  normalizeGatewayOriginUrl,
+  parseCredentialRecord,
+  serializeCredentialRecord,
+  verifyCredentialBinding,
+  type CredentialRecord,
+  type CredentialRef,
+  type CredentialSource,
   type GatewayInstanceConfig,
   type GatewayRouteKind,
 } from '@hermes-flux/core';
@@ -30,6 +39,7 @@ import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
   buildGatewaySecretKey,
   purgeLegacyPlaintextPasswords,
+  readLegacyPlaintextPasswords,
   type PlainStorageLike,
 } from '../persistence/secretMigration.js';
 
@@ -73,6 +83,7 @@ function sanitizeGatewayConfig(raw: unknown): GatewayInstanceConfig | null {
   const rawName = typeof rec.name === 'string' ? rec.name.trim() : '';
   const name = rawName || deriveGatewayShortLabel('', url, shortAlias);
   const username = typeof rec.username === 'string' && rec.username.trim() ? rec.username.trim() : undefined;
+  const credentialRef = isCredentialRef(rec.credentialRef) ? rec.credentialRef.trim() as CredentialRef : undefined;
   const installId = typeof rec.installId === 'string' && rec.installId.trim() ? rec.installId.trim() : undefined;
   const fingerprint = typeof rec.fingerprint === 'string' && rec.fingerprint.trim() ? rec.fingerprint.trim() : undefined;
   const routeKind: GatewayRouteKind =
@@ -88,6 +99,7 @@ function sanitizeGatewayConfig(raw: unknown): GatewayInstanceConfig | null {
     routeKind,
     ...(shortAlias ? { shortAlias } : {}),
     ...(username ? { username } : {}),
+    ...(credentialRef ? { credentialRef } : {}),
     ...(installId ? { installId } : {}),
     ...(fingerprint ? { fingerprint } : {}),
   };
@@ -192,92 +204,285 @@ export function buildGatewaySecretIdKey(gatewayId: string): string {
 }
 
 const runtimeGatewaySecrets = new Map<string, string>();
+const runtimeCredentialRefsByGatewayId = new Map<string, CredentialRef>();
 
 /** 清空非持久化运行时口令缓存（仅供测试环境与退出清理调用）。 */
 export function clearRuntimeGatewaySecrets(): void {
   runtimeGatewaySecrets.clear();
+  runtimeCredentialRefsByGatewayId.clear();
 }
 
-function buildGatewaySecretKeys(config: Pick<GatewayInstanceConfig, 'id' | 'url'>): string[] {
+function buildLegacyGatewaySecretKeys(config: Pick<GatewayInstanceConfig, 'id' | 'url'>): string[] {
   return [buildGatewaySecretIdKey(config.id), buildGatewaySecretKey(config.url)].filter(Boolean);
 }
 
-/** 按「OS 密钥库 ➔ 运行时内存隔离缓存 ➔ 显式兜底值」顺序解析网关口令。 */
+function extractSecretFromStored(
+  raw: string | null | undefined,
+  config: Pick<GatewayInstanceConfig, 'id' | 'url' | 'username'>,
+  requireEnvelope: boolean,
+): { matched: boolean; secret: string } {
+  if (typeof raw !== 'string' || !raw) {
+    return { matched: false, secret: '' };
+  }
+  const record = parseCredentialRecord(raw);
+  if (record) {
+    const outcome = verifyCredentialBinding(record, {
+      gatewayId: config.id,
+      url: config.url,
+      username: config.username,
+    });
+    return { matched: true, secret: outcome.ok ? outcome.secret : '' };
+  }
+  if (requireEnvelope) {
+    return { matched: false, secret: '' };
+  }
+  return { matched: true, secret: raw };
+}
+
+/** 按「credentialRef 信封 ➔ 只读旧键回退 ➔ 运行时内存隔离缓存 ➔ 显式兜底值」解析网关口令。 */
 export async function resolveGatewayPassword(
-  config: Pick<GatewayInstanceConfig, 'id' | 'url'>,
+  config: Pick<GatewayInstanceConfig, 'id' | 'url' | 'username' | 'credentialRef'>,
   secretBridge?: Pick<HermesDesktopBridge, 'getGatewaySecret'> | null,
   fallbackPassword = '',
 ): Promise<string> {
-  const keys = buildGatewaySecretKeys(config);
-  const readRuntimeSecret = (): string => {
-    for (const key of keys) {
-      const value = runtimeGatewaySecrets.get(key);
-      if (value) return value;
+  const effectiveRef = isCredentialRef(config.credentialRef)
+    ? config.credentialRef
+    : runtimeCredentialRefsByGatewayId.get(config.id);
+
+  if (effectiveRef) {
+    const runtimeRaw = runtimeGatewaySecrets.get(effectiveRef);
+    if (secretBridge?.getGatewaySecret) {
+      try {
+        const stored = await secretBridge.getGatewaySecret(effectiveRef);
+        if (stored !== null) {
+          const parsed = extractSecretFromStored(stored, config, true);
+          if (parsed.matched) {
+            if (parsed.secret) runtimeGatewaySecrets.set(effectiveRef, stored);
+            return parsed.secret;
+          }
+        }
+      // gate-degrade: 安全密钥库 IPC 不可用时回退运行时内存缓存或显式兜底口令
+      } catch {
+        const parsedMem = extractSecretFromStored(runtimeRaw, config, true);
+        if (parsedMem.matched) return parsedMem.secret;
+        return fallbackPassword;
+      }
+    }
+    const parsedMem = extractSecretFromStored(runtimeRaw, config, true);
+    if (parsedMem.matched) return parsedMem.secret;
+    return fallbackPassword;
+  }
+
+  const legacyKeys = buildLegacyGatewaySecretKeys(config);
+  const readLegacyRuntimeSecret = (): string => {
+    for (const key of legacyKeys) {
+      const parsed = extractSecretFromStored(runtimeGatewaySecrets.get(key), config, false);
+      if (parsed.matched && parsed.secret) return parsed.secret;
     }
     return '';
   };
 
   if (secretBridge?.getGatewaySecret) {
     try {
-      for (const key of keys) {
+      for (const key of legacyKeys) {
         const stored = await secretBridge.getGatewaySecret(key);
-        if (stored) return stored;
+        const parsed = extractSecretFromStored(stored, config, false);
+        if (parsed.matched) {
+          return parsed.secret;
+        }
       }
     // gate-degrade: 安全密钥库 IPC 不可用时回退运行时内存隔离缓存或显式兜底口令，防止阻塞并发连接
     } catch {
-      return readRuntimeSecret() || fallbackPassword;
+      return readLegacyRuntimeSecret() || fallbackPassword;
     }
   }
-  return readRuntimeSecret() || fallbackPassword;
+  return readLegacyRuntimeSecret() || fallbackPassword;
 }
 
-/** 将网关口令同步写入运行时内存隔离缓存与 OS 安全密钥库（口令为空时执行双键抹除）。 */
+export interface SaveGatewayPasswordResult {
+  readonly ok: boolean;
+  readonly credentialRef?: CredentialRef;
+}
+
+/**
+ * 单一凭据写入口：
+ * - 非空口令按 `credentialRef` + 版本化 `CredentialRecord` 信封写入运行时缓存与宿主密钥库；
+ * - 空口令仅删除目标网关 `credentialRef` 与 `gw-id:<id>`（严禁连带误删共享 `gw:<origin>`）。
+ */
 export async function saveGatewayPassword(
-  config: Pick<GatewayInstanceConfig, 'id' | 'url'>,
+  config: Pick<GatewayInstanceConfig, 'id' | 'url' | 'username' | 'installId' | 'credentialRef'>,
   password: string,
   secretBridge?: Partial<Pick<HermesDesktopBridge, 'setGatewaySecret' | 'deleteGatewaySecret'>> | null,
-): Promise<void> {
-  const keys = buildGatewaySecretKeys(config);
-  for (const key of keys) {
-    if (password) {
-      runtimeGatewaySecrets.set(key, password);
-    } else {
+  options?: { readonly source?: CredentialSource },
+): Promise<SaveGatewayPasswordResult> {
+  if (!password) {
+    const existingRef = isCredentialRef(config.credentialRef)
+      ? config.credentialRef
+      : runtimeCredentialRefsByGatewayId.get(config.id);
+    runtimeCredentialRefsByGatewayId.delete(config.id);
+    const keysToDelete = [existingRef, buildGatewaySecretIdKey(config.id)].filter(
+      (k): k is string => Boolean(k),
+    );
+    let allDeleted = true;
+    for (const key of keysToDelete) {
       runtimeGatewaySecrets.delete(key);
-    }
-    if (!secretBridge) continue;
-    try {
-      if (password) {
-        await secretBridge.setGatewaySecret?.(key, password);
-      } else {
-        await secretBridge.deleteGatewaySecret?.(key);
+      if (!secretBridge?.deleteGatewaySecret) continue;
+      try {
+        await secretBridge.deleteGatewaySecret(key);
+      // gate-degrade: 密钥环删除单键失败不阻塞内存清理与剩余键删除
+      } catch {
+        allDeleted = false;
       }
-    // gate-degrade: 密钥环写入单键失败不阻塞剩余密钥或内存连接
-    } catch {
-      // safeStorage write failure intentionally isolated per key
     }
+    return { ok: allDeleted };
   }
+
+  const ref: CredentialRef = isCredentialRef(config.credentialRef)
+    ? config.credentialRef
+    : (runtimeCredentialRefsByGatewayId.get(config.id) ?? mintCredentialRef());
+  const record: CredentialRecord = {
+    v: 1,
+    gatewayId: config.id,
+    material: {
+      kind: 'password',
+      ...(config.username?.trim() ? { username: config.username.trim() } : {}),
+      password,
+    },
+    binding: {
+      origin: normalizeGatewayOriginUrl(config.url),
+      ...(config.installId?.trim() ? { installId: config.installId.trim() } : {}),
+    },
+    updatedAt: Date.now(),
+    source: options?.source ?? 'user',
+  };
+  const payload = serializeCredentialRecord(record);
+  runtimeCredentialRefsByGatewayId.set(config.id, ref);
+  runtimeGatewaySecrets.set(ref, payload);
+
+  if (!secretBridge?.setGatewaySecret) {
+    return { ok: false, credentialRef: ref };
+  }
+  try {
+    const ok = await secretBridge.setGatewaySecret(ref, payload);
+    return { ok: ok !== false, credentialRef: ref };
+  // gate-degrade: 密钥环写入失败保留当前会话内存并向上层返回 ok:false（阻止迁移删除明文）
+  } catch {
+    return { ok: false, credentialRef: ref };
+  }
+}
+
+/** 收敛历史单网关直写入口：匹配并写入单一网关 `credentialRef`，同步回写配置表。 */
+export async function saveSingleGatewaySecret(options: {
+  gatewayUrl: string;
+  password: string;
+  username?: string;
+  gatewayId?: string;
+  secretBridge?: Partial<Pick<HermesDesktopBridge, 'setGatewaySecret' | 'deleteGatewaySecret'>> | null;
+  storage?: RegistryStorageLike | null;
+  source?: CredentialSource;
+}): Promise<SaveGatewayPasswordResult> {
+  const cleanUrl = options.gatewayUrl.trim();
+  if (!cleanUrl) return { ok: false };
+  const targetOrigin = normalizeGatewayOriginUrl(cleanUrl);
+  const configs = loadGatewayConfigs(options.storage);
+  const matched =
+    (options.gatewayId ? configs.find((c) => c.id === options.gatewayId) : undefined) ??
+    (targetOrigin ? configs.find((c) => normalizeGatewayOriginUrl(c.url) === targetOrigin) : undefined);
+
+  const target: GatewayInstanceConfig = matched
+    ? {
+        ...matched,
+        ...(options.username?.trim() ? { username: options.username.trim() } : {}),
+      }
+    : {
+        id: options.gatewayId || DEFAULT_CACHE_GATEWAY_ID,
+        name: deriveGatewayShortLabel('', cleanUrl),
+        url: cleanUrl,
+        enabled: true,
+        routeKind: 'direct',
+        ...(options.username?.trim() ? { username: options.username.trim() } : {}),
+      };
+
+  const result = await saveGatewayPassword(target, options.password, options.secretBridge, {
+    source: options.source ?? 'user',
+  });
+
+  if (matched && result.credentialRef && matched.credentialRef !== result.credentialRef) {
+    const updated: GatewayInstanceConfig = { ...target, credentialRef: result.credentialRef };
+    saveGatewayConfigs(upsertGatewayConfig(configs, updated), options.storage);
+  }
+  return result;
 }
 
 /** 删除指定网关在安全密钥库中的所有关联凭证。 */
 export async function deleteGatewayPassword(
-  config: Pick<GatewayInstanceConfig, 'id' | 'url'>,
+  config: Pick<GatewayInstanceConfig, 'id' | 'url' | 'credentialRef'>,
   secretBridge?: Pick<HermesDesktopBridge, 'deleteGatewaySecret'> | null,
 ): Promise<void> {
   await saveGatewayPassword(config, '', secretBridge);
 }
 
-/** 启动迁移：若存储中仍残留遗留明文口令键，转写入安全密钥库（主键与 Origin 键）并立即抹除明文。 */
+export interface LegacySecretMigrationResult {
+  readonly migrated: boolean;
+  readonly password: string;
+  readonly updatedConfig?: GatewayInstanceConfig;
+}
+
+function selectLegacySecretOwner(
+  configs: readonly GatewayInstanceConfig[],
+  storage?: (PlainStorageLike & RegistryStorageLike) | null,
+): GatewayInstanceConfig | undefined {
+  const defaultOwner = configs.find((c) => c.id === DEFAULT_CACHE_GATEWAY_ID);
+  if (defaultOwner) return defaultOwner;
+  const store = resolveReadableStorage(storage);
+  if (store) {
+    const legacyUrl = (
+      readKeySafe(store, 'hermes_flux_gateway_url') ||
+      readKeySafe(store, 'hermes_aura_gateway_url') ||
+      ''
+    ).trim();
+    const legacyOrigin = normalizeGatewayOriginUrl(legacyUrl);
+    if (legacyOrigin) {
+      const originMatch = configs.find((c) => normalizeGatewayOriginUrl(c.url) === legacyOrigin);
+      if (originMatch) return originMatch;
+    }
+  }
+  return configs.length === 1 ? configs[0] : undefined;
+}
+
+/**
+ * 启动迁移（先写后删、仅投归属一条、显式返回状态）：
+ * - 先只读遗留明文，确定唯一归属网关后写入 Vault；
+ * - 仅当 Vault 写入确认成功后才删除 `localStorage` 明文键，绝不广播给无关网关。
+ */
 export async function migrateLegacyGatewaySecrets(
   configs: readonly GatewayInstanceConfig[],
   secretBridge?: Partial<Pick<HermesDesktopBridge, 'setGatewaySecret' | 'deleteGatewaySecret'>> | null,
-  storage?: PlainStorageLike | null,
-): Promise<string> {
-  const legacyPassword = purgeLegacyPlaintextPasswords(storage);
-  if (!legacyPassword || !secretBridge) {
-    return legacyPassword;
+  storage?: (PlainStorageLike & RegistryStorageLike) | null,
+): Promise<LegacySecretMigrationResult> {
+  const legacyPassword = readLegacyPlaintextPasswords(storage);
+  if (!legacyPassword) {
+    purgeLegacyPlaintextPasswords(storage);
+    return { migrated: false, password: '' };
   }
-  for (const cfg of configs) {
-    await saveGatewayPassword(cfg, legacyPassword, secretBridge);
+  if (!secretBridge?.setGatewaySecret || configs.length === 0) {
+    return { migrated: false, password: legacyPassword };
   }
-  return legacyPassword;
+  const owner = selectLegacySecretOwner(configs, storage);
+  if (!owner) {
+    return { migrated: false, password: legacyPassword };
+  }
+  const saved = await saveGatewayPassword(owner, legacyPassword, secretBridge, {
+    source: 'legacy-plain',
+  });
+  if (!saved.ok) {
+    return { migrated: false, password: legacyPassword };
+  }
+  purgeLegacyPlaintextPasswords(storage);
+  const updatedConfig: GatewayInstanceConfig = { ...owner, credentialRef: saved.credentialRef };
+  return {
+    migrated: true,
+    password: legacyPassword,
+    updatedConfig,
+  };
 }

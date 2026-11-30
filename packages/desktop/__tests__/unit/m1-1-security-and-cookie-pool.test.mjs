@@ -27,8 +27,11 @@ import {
   LEGACY_PASSWORD_STORAGE_KEYS,
   buildGatewaySecretKey,
   purgeLegacyPlaintextPasswords,
+  readLegacyPlaintextPasswords,
   hydrateOrMigrateGatewaySecret,
 } from '../../dist/renderer/persistence/secretMigration.mjs';
+import { isCredentialRef, parseCredentialRecord } from '@hermes-flux/core';
+import { clearRuntimeGatewaySecrets } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { writeGatewayDraft } from '../../dist/renderer/services/settingsStorageHelpers.mjs';
 import { createOnboardingController } from '../../dist/renderer/events/onboardingController.mjs';
 import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
@@ -226,6 +229,46 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     assert.equal(await store2.deleteSecret('gw:http://127.0.0.1:9119'), true);
     assert.equal(await store2.deleteSecret('gw:http://127.0.0.1:9119'), false);
 
+    // 串行写队列 + Windows EPERM 重试 + hasSecret / listSecretKeys + 原子写失败清理 tmp
+    let renameAttempts = 0;
+    const queuedStore = createSecretStore({
+      filePath,
+      ...fakeCrypto,
+      renameFile: (src, dest) => {
+        renameAttempts += 1;
+        if (renameAttempts === 1) {
+          throw Object.assign(new Error('locked'), { code: 'EPERM' });
+        }
+        fs.renameSync(src, dest);
+      },
+    });
+    const [okA, okB] = await Promise.all([
+      queuedStore.setSecret('cred1_aaaa1111', 'pass-a'),
+      queuedStore.setSecret('cred1_bbbb2222', 'pass-b'),
+    ]);
+    assert.equal(okA, true);
+    assert.equal(okB, true);
+    assert.equal(await queuedStore.hasSecret('cred1_aaaa1111'), true);
+    assert.equal(await queuedStore.hasSecret(''), false);
+    assert.deepEqual((await queuedStore.listSecretKeys()).sort(), ['cred1_aaaa1111', 'cred1_bbbb2222']);
+
+    // 新建冷实例（空内存）检查磁盘态 hasSecret 命中与缺失
+    const coldStore = createSecretStore({ filePath, ...fakeCrypto });
+    assert.equal(await coldStore.hasSecret('cred1_aaaa1111'), true);
+    assert.equal(await coldStore.hasSecret('cred1_missing'), false);
+
+    const failRenameStore = createSecretStore({
+      filePath,
+      ...fakeCrypto,
+      renameFile: () => {
+        throw Object.assign(new Error('access denied'), { code: 'EACCES' });
+      },
+    });
+    assert.equal(await failRenameStore.setSecret('cred1_fail', 'v'), false);
+    assert.equal(await failRenameStore.deleteSecret('cred1_aaaa1111'), false);
+    const leftoverTmp = fs.readdirSync(path.dirname(filePath)).filter((f) => f.endsWith('.tmp'));
+    assert.equal(leftoverTmp.length, 0, '原子写失败后必须清理临时文件');
+
     // 写入损坏条目测试恢复与异常捕获
     fs.writeFileSync(filePath, '{"broken-key": 123, "bad-cipher": "aGVsbG8="}', 'utf8');
     const storeCorruptEntry = createSecretStore({ filePath, ...fakeCrypto });
@@ -251,6 +294,9 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     assert.equal(await memStore.setSecret('gw:mem', 'mem-pass'), true);
     assert.equal(fs.existsSync(memFile), false, '系统密钥库不可用时严禁落盘明文');
     assert.equal(await memStore.getSecret('gw:mem'), 'mem-pass');
+    assert.equal(await memStore.hasSecret('gw:mem'), true);
+    assert.equal(await memStore.hasSecret('gw:absent'), false);
+    assert.deepEqual(await memStore.listSecretKeys(), ['gw:mem']);
     assert.equal(await memStore.deleteSecret('gw:mem'), true);
     assert.equal(await memStore.deleteSecret('gw:mem'), false);
   } finally {
@@ -342,6 +388,29 @@ test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与
   });
   assert.equal(noUrl, '');
 
+  // 先写后删：密钥库写入返回 false 或抛错时，不得删除遗留明文
+  assert.equal(
+    readLegacyPlaintextPasswords({
+      getItem: () => {
+        throw new Error('locked');
+      },
+    }),
+    '',
+  );
+  map.set('hermes_flux_password', 'keep-until-saved');
+  assert.equal(readLegacyPlaintextPasswords(storage), 'keep-until-saved');
+  const falseBridge = { setGatewaySecret: async () => false };
+  assert.equal(
+    await hydrateOrMigrateGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      storage,
+      secretBridge: falseBridge,
+    }),
+    'keep-until-saved',
+  );
+  assert.equal(map.get('hermes_flux_password'), 'keep-until-saved', 'setGatewaySecret 返回 false 时严禁提前删除明文');
+  map.delete('hermes_flux_password');
+
   const failBridge = await hydrateOrMigrateGatewaySecret({
     gatewayUrl: 'http://127.0.0.1:9119',
     storage,
@@ -357,6 +426,7 @@ test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与
   assert.equal(failBridge, '');
 
   // writeGatewayDraft 不写入密码到 localStorage，并同步密钥环
+  clearRuntimeGatewaySecrets();
   const savedStorage = globalThis.localStorage;
   const hadStorage = 'localStorage' in globalThis;
   const warnings = [];
@@ -395,7 +465,10 @@ test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
     assert.equal(lsMap.get('hermes_flux_gateway_url'), 'http://127.0.0.1:9119');
-    assert.deepEqual(secretCalls[0], ['set', 'gw:http://127.0.0.1:9119', 'pw']);
+    assert.equal(secretCalls[0][0], 'set');
+    assert.equal(isCredentialRef(secretCalls[0][1]), true);
+    assert.equal(parseCredentialRecord(secretCalls[0][2])?.material.password, 'pw');
+    const mintedRef = secretCalls[0][1];
 
     writeGatewayDraft(
       {
@@ -418,7 +491,7 @@ test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与
       },
     );
     await flushMicrotasks();
-    assert.deepEqual(secretCalls[1], ['del', 'gw:http://127.0.0.1:9119']);
+    assert.deepEqual(secretCalls[1], ['del', mintedRef]);
 
     writeGatewayDraft(
       {
@@ -437,6 +510,26 @@ test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与
         profileName: 'default',
       },
     );
+
+    // writeGatewayDraft 无 username 分支
+    writeGatewayDraft(
+      {
+        bootLog: { warn: (...a) => warnings.push(a) },
+        showToast: () => {},
+        t: (k) => k,
+        getDesktopApi: () => ({
+          setGatewaySecret: async () => true,
+          deleteGatewaySecret: async () => true,
+        }),
+      },
+      {
+        gatewayUrl: 'http://127.0.0.1:9119',
+        username: '',
+        password: 'pw-no-user',
+        profileName: 'default',
+      },
+    );
+    await flushMicrotasks();
 
     // 验证 setGatewaySecret throw 时只记 warn 不外抛
     writeGatewayDraft(
@@ -523,9 +616,29 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     await inputs['btn-test-connection'].onclick();
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
-    assert.ok(obSecrets.some(([, v]) => v === 'ob-secret'));
+    assert.ok(
+      obSecrets.some(([k, v]) => isCredentialRef(k) && parseCredentialRecord(v)?.material.password === 'ob-secret'),
+    );
 
     await inputs['btn-save-and-connect'].onclick();
+    await flushMicrotasks();
+
+    // Onboarding 写 Vault 返回 false 时告警不抛错
+    const obFailCtrl = createOnboardingController({
+      getState: () => ({ gatewayUrl: 'http://127.0.0.1:9119', username: '', password: '', profileName: '', testStatus: null }),
+      render: () => {},
+      connect: () => {},
+      testConnection: async () => ({ ok: true, latency: 5 }),
+      switchApproval: async () => {},
+      getDesktopApi: () => ({
+        setGatewaySecret: async () => false,
+        deleteGatewaySecret: async () => true,
+      }),
+      t: (k) => k,
+    });
+    obFailCtrl.bindDomEvents(mockDoc);
+    inputs['onboarding-gateway-url'].oninput();
+    inputs['onboarding-password'].oninput();
     await flushMicrotasks();
 
     // gatewayEventDispatcher connect 写入 non-empty secret 且不落明文密码到 localStorage
@@ -547,7 +660,14 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     await flushMicrotasks();
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
-    assert.ok(dispSecrets.some(([k, v]) => k === 'gw:http://127.0.0.1:9119' && v === 'disp-secret'));
+    assert.ok(
+      dispSecrets.some(
+        ([k, v]) =>
+          isCredentialRef(k) &&
+          parseCredentialRecord(v)?.binding.origin === 'http://127.0.0.1:9119' &&
+          parseCredentialRecord(v)?.material.password === 'disp-secret',
+      ),
+    );
     dispatcher.disconnect();
 
     state.password = '';
@@ -696,8 +816,10 @@ test('M1.1: ipc.cjs / main/index.js / preload/index.js 多源代理、安全密�
     const secretSet = handlers.get('secret:set');
     const secretGet = handlers.get('secret:get');
     const secretDelete = handlers.get('secret:delete');
+    const secretHas = handlers.get('secret:has');
+    const secretList = handlers.get('secret:list');
     const clearGatewayCookie = handlers.get('gateway:clear-cookie');
-    assert.ok(secretSet && secretGet && secretDelete && clearGatewayCookie);
+    assert.ok(secretSet && secretGet && secretDelete && secretHas && secretList && clearGatewayCookie);
 
     assert.equal(await clearGatewayCookie({}, ''), false);
     assert.equal(await clearGatewayCookie({}, 123), false);
@@ -844,11 +966,15 @@ test('M1.1: ipc.cjs / main/index.js / preload/index.js 多源代理、安全密�
       },
     });
     assert.equal(await exposedBridge.setGatewaySecret('k1', 'v1'), true);
+    assert.equal(await exposedBridge.hasGatewaySecret('k1'), true);
+    assert.deepEqual(await exposedBridge.listGatewaySecretKeys(), ['k1']);
     assert.equal(await exposedBridge.getGatewaySecret('k1'), 'v1');
     assert.equal(await exposedBridge.deleteGatewaySecret('k1'), true);
     assert.equal(await exposedBridge.clearGatewayCookie('http://127.0.0.1:9120'), true);
     assert.deepEqual(invoked, [
       ['secret:set', ['k1', 'v1']],
+      ['secret:has', ['k1']],
+      ['secret:list', []],
       ['secret:get', ['k1']],
       ['secret:delete', ['k1']],
       ['gateway:clear-cookie', ['http://127.0.0.1:9120']],

@@ -153,13 +153,22 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
   const secretOps = [];
   const legacyDrafts = [];
   const connCalls = [];
+  const storedSecretMap = new Map();
   const desktopApi = {
     getGatewaySecret: async (key) => {
       secretOps.push(['get', key]);
+      if (storedSecretMap.has(key)) return storedSecretMap.get(key);
       return 'stored-pw';
     },
-    setGatewaySecret: async (key, pw) => secretOps.push(['set', key, pw]),
-    deleteGatewaySecret: async (key) => secretOps.push(['del', key]),
+    setGatewaySecret: async (key, pw) => {
+      secretOps.push(['set', key, pw]);
+      storedSecretMap.set(key, pw);
+      return true;
+    },
+    deleteGatewaySecret: async (key) => {
+      secretOps.push(['del', key]);
+      return storedSecretMap.delete(key);
+    },
   };
   let useConnectInstanceFn = true;
   const controller = createSettingsGatewayController({
@@ -260,8 +269,18 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     await controller.actions.onUpdateGateway(betaId, { name: 'Beta-Edited', url: 'http://127.0.0.1:18643', username: '', password: 'new-pw', profileName: 'custom' }),
     { ok: true },
   );
+  // Changing origin without supplying a new password invalidates stored password readiness
+  assert.deepEqual(
+    await controller.actions.onUpdateGateway(betaId, { name: 'Beta-Edited', url: 'http://127.0.0.1:18648', username: '', password: '', profileName: 'custom' }),
+    { ok: true },
+  );
+  assert.equal(controller.getItems().find((i) => i.id === betaId)?.hasStoredPassword, false);
+  assert.deepEqual(
+    await controller.actions.onUpdateGateway(betaId, { name: 'Beta-Edited', url: 'http://127.0.0.1:18643', username: '', password: 'new-pw', profileName: 'custom' }),
+    { ok: true },
+  );
 
-  // onTestGatewayInstance with stored password resolution
+  // onTestGatewayInstance with stored password resolution (reads cred1_ record via storedConfigs)
   const testStored = await controller.actions.onTestGatewayInstance({
     id: betaId,
     name: 'Beta',
@@ -271,7 +290,21 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     profileName: 'default',
   });
   assert.equal(testStored.ok, true);
-  assert.ok(testStored.message.includes('stored-pw'));
+  assert.ok(testStored.message.includes('new-pw'));
+  const betaConfig = storedConfigs.find((c) => c.id === betaId);
+  assert.ok(betaConfig?.credentialRef?.startsWith('cred1_'));
+
+  // Legacy gateway without credentialRef still falls back to legacy key lookup ('stored-pw')
+  const testLegacyStored = await controller.actions.onTestGatewayInstance({
+    id: 'legacy-no-ref',
+    name: 'Legacy',
+    url: 'http://127.0.0.1:18649',
+    username: '',
+    password: '',
+    profileName: 'default',
+  });
+  assert.equal(testLegacyStored.ok, true);
+  assert.ok(testLegacyStored.message.includes('stored-pw'));
 
   // Toggle, connect instance, disconnect instance
   await controller.actions.onToggleGatewayEnabled(betaId, false);
@@ -979,6 +1012,19 @@ test('Non-keychain runtime gateway secret isolation & cross-origin fallback guar
     assert.equal(await resolveGatewayPassword(alphaCfg, undefined, ''), 'alpha-pass');
 
     // Cross-origin fallback guard inside multiGatewayCoordinator: primary state.password must NEVER leak to secondary gateway
+    const prevLs = globalThis.localStorage;
+    const coordLs = new Map([
+      ['hermes_flux_gateways_v1', JSON.stringify([
+        { id: '__default__', name: 'Alpha', url: 'http://127.0.0.1:18642', username: 'alpha', enabled: true, routeKind: 'direct' },
+        { id: 'beta', name: 'Beta', url: 'http://127.0.0.1:18643', username: 'beta', enabled: true, routeKind: 'direct' },
+      ])],
+      ['hermes_flux_password', 'alpha-only-password'],
+    ]);
+    globalThis.localStorage = {
+      getItem: (k) => (coordLs.has(k) ? coordLs.get(k) : null),
+      setItem: (k, v) => coordLs.set(k, String(v)),
+      removeItem: (k) => coordLs.delete(k),
+    };
     const seenAuthPasswords = [];
     const coordState = makeBaseState({
       gatewayUrl: 'http://127.0.0.1:18642',
@@ -989,10 +1035,16 @@ test('Non-keychain runtime gateway secret isolation & cross-origin fallback guar
       activeGatewayId: '__default__',
       sessions: [],
     });
+    const migratedVault = new Map();
     const wiring = createDesktopMultiGatewayWiring({
       getState: () => coordState,
       render: () => {},
       getDesktopApi: () => ({
+        setGatewaySecret: async (k, v) => {
+          migratedVault.set(k, v);
+          return true;
+        },
+        getGatewaySecret: async (k) => migratedVault.get(k) ?? null,
         authenticateGateway: async (opts) => {
           seenAuthPasswords.push([opts.url, opts.password]);
           return { ok: false, message: 'auth check captured', latency: 1 };
@@ -1001,13 +1053,45 @@ test('Non-keychain runtime gateway secret isolation & cross-origin fallback guar
       getFallbackHandleRegistry: () => new SessionHandleRegistry(),
       getFallbackLiveStreamRegistry: () => new LiveStreamRegistry(),
     });
-    await wiring.syncConfiguredGateways({
-      configs: [
-        { id: '__default__', name: 'Alpha', url: 'http://127.0.0.1:18642', username: 'alpha', enabled: true, routeKind: 'direct' },
-        { id: 'beta', name: 'Beta', url: 'http://127.0.0.1:18643', username: 'beta', enabled: true, routeKind: 'direct' },
-      ],
-      connectIds: ['__default__', 'beta'],
-    });
+    try {
+      // 首次 Vault 写入失败时不标记 legacyMigrationDone，后续重试成功后再清明文
+      let failOnce = true;
+      const retryWiring = createDesktopMultiGatewayWiring({
+        getState: () => coordState,
+        render: () => {},
+        getDesktopApi: () => ({
+          setGatewaySecret: async (k, v) => {
+            if (failOnce) {
+              failOnce = false;
+              return false;
+            }
+            migratedVault.set(k, v);
+            return true;
+          },
+          getGatewaySecret: async (k) => migratedVault.get(k) ?? null,
+          authenticateGateway: async () => ({ ok: false, message: 'retry', latency: 1 }),
+        }),
+        getFallbackHandleRegistry: () => new SessionHandleRegistry(),
+        getFallbackLiveStreamRegistry: () => new LiveStreamRegistry(),
+      });
+      await retryWiring.bootstrap();
+      assert.equal(coordLs.get('hermes_flux_password'), 'alpha-only-password');
+
+      // Concurrent bootstrap + syncConfiguredGateways exercises legacyMigrationInFlight deduplication & config credRef persistence
+      await Promise.all([
+        wiring.bootstrap(),
+        wiring.syncConfiguredGateways({
+          configs: [
+            { id: '__default__', name: 'Alpha', url: 'http://127.0.0.1:18642', username: 'alpha', enabled: true, routeKind: 'direct' },
+            { id: 'beta', name: 'Beta', url: 'http://127.0.0.1:18643', username: 'beta', enabled: true, routeKind: 'direct' },
+          ],
+          connectIds: ['__default__', 'beta'],
+        }),
+      ]);
+      assert.equal(coordLs.has('hermes_flux_password'), false);
+    } finally {
+      globalThis.localStorage = prevLs;
+    }
     const alphaAuth = seenAuthPasswords.find(([u]) => u.includes('18642'));
     const betaAuth = seenAuthPasswords.find(([u]) => u.includes('18643'));
     assert.equal(alphaAuth?.[1], 'alpha-only-password');

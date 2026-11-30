@@ -40,6 +40,23 @@ export function buildGatewaySecretKey(rawGatewayUrl: string): string {
   }
 }
 
+/** 只读探查 `localStorage` 中遗留的明文密码键（不立即删除，供先写后删迁移使用）。 */
+export function readLegacyPlaintextPasswords(
+  storage: PlainStorageLike | undefined | null = typeof localStorage !== 'undefined' ? localStorage : null,
+): string {
+  if (!storage) return '';
+  for (const key of LEGACY_PASSWORD_STORAGE_KEYS) {
+    try {
+      const value = storage.getItem?.(key);
+      if (value) return value;
+    // gate-degrade: 若宿主存储被隐私策略锁定，读取异常不应阻断启动或登录流程
+    } catch {
+      // ignore storage policy lock
+    }
+  }
+  return '';
+}
+
 /** 读取并立即物理清除 `localStorage` 中的遗留明文密码键，返回非空遗留值（如有）。 */
 export function purgeLegacyPlaintextPasswords(
   storage: PlainStorageLike | undefined | null = typeof localStorage !== 'undefined' ? localStorage : null,
@@ -61,7 +78,7 @@ export function purgeLegacyPlaintextPasswords(
 
 /**
  * 启动期按网关地址同步安全凭据：
- * - 若发现历史遗留 `localStorage` 明文口令，立即转存到主进程 `safeStorage` 并抹除明文；
+ * - 若发现历史遗留 `localStorage` 明文口令，先转存到主进程 `safeStorage`，写入成功后再抹除明文；
  * - 否则从 `safeStorage` 读取已保存的密文口令注入内存态 `state.password`。
  */
 export async function hydrateOrMigrateGatewaySecret(options: {
@@ -70,20 +87,23 @@ export async function hydrateOrMigrateGatewaySecret(options: {
   storage?: PlainStorageLike | null;
   secretBridge?: Pick<HermesDesktopBridge, 'setGatewaySecret' | 'getGatewaySecret'>;
 }): Promise<string> {
-  const purged = purgeLegacyPlaintextPasswords(options.storage);
-  const effectiveLegacy = options.initialPassword || purged;
+  const legacyStored = readLegacyPlaintextPasswords(options.storage);
+  const effectiveLegacy = options.initialPassword || legacyStored;
   const secretKey = buildGatewaySecretKey(options.gatewayUrl);
   if (!secretKey || !options.secretBridge) {
     return effectiveLegacy;
   }
   try {
     if (effectiveLegacy) {
-      await options.secretBridge.setGatewaySecret?.(secretKey, effectiveLegacy);
+      const saved = await options.secretBridge.setGatewaySecret?.(secretKey, effectiveLegacy);
+      if (saved !== false && legacyStored) {
+        purgeLegacyPlaintextPasswords(options.storage);
+      }
       return effectiveLegacy;
     }
     const stored = await options.secretBridge.getGatewaySecret?.(secretKey);
     return stored ?? '';
-  // gate-degrade: 安全密钥库 IPC 异常时回退返回内存/遗留口令，不阻断启动流程
+  // gate-degrade: 安全密钥库 IPC 异常时回退返回内存/遗留口令，保留遗留键不阻断启动流程
   } catch {
     return effectiveLegacy;
   }

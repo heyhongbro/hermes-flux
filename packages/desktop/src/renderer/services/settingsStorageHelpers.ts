@@ -13,10 +13,8 @@
 
 import { safeSetItem, type I18nKey, type StorageWriteFailure } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
-import {
-  buildGatewaySecretKey,
-  purgeLegacyPlaintextPasswords,
-} from '../persistence/secretMigration.js';
+import { saveSingleGatewaySecret } from '../gateway/gatewayRegistryStore.js';
+import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 import type { AppState } from '../state/appState.js';
 
 export interface SettingsStorageHelpersDeps {
@@ -65,15 +63,23 @@ export function writeGatewayDraft(deps: SettingsStorageHelpersDeps, state: AppSt
   }
   reportStorageFailure(deps, 'gateway', failure);
 
-  const secretKey = buildGatewaySecretKey(state.gatewayUrl);
   const desktopApi = deps.getDesktopApi?.();
-  if (secretKey && desktopApi) {
-    const syncOp = state.password
-      ? desktopApi.setGatewaySecret?.(secretKey, state.password)
-      : desktopApi.deleteGatewaySecret?.(secretKey);
-    void syncOp?.catch((err: unknown) => {
-      deps.bootLog.warn('gateway secret sync failed', { error: String(err) });
-    });
+  if (state.gatewayUrl.trim() && desktopApi) {
+    void saveSingleGatewaySecret({
+      gatewayUrl: state.gatewayUrl,
+      password: state.password,
+      username: state.username,
+      gatewayId: state.activeGatewayId,
+      secretBridge: desktopApi,
+    })
+      .then((res) => {
+        if (state.password && !res.ok) {
+          deps.bootLog.warn('gateway secret sync failed', { error: 'vault write failed' });
+        }
+      })
+      .catch((err: unknown) => {
+        deps.bootLog.warn('gateway secret sync failed', { error: String(err) });
+      });
   }
 }
 

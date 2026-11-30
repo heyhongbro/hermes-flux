@@ -5,10 +5,15 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_CACHE_GATEWAY_ID } from '@hermes-flux/core';
+import {
+  DEFAULT_CACHE_GATEWAY_ID,
+  isCredentialRef,
+  parseCredentialRecord,
+} from '@hermes-flux/core';
 import {
   GATEWAY_REGISTRY_STORAGE_KEY,
   buildGatewaySecretIdKey,
+  clearRuntimeGatewaySecrets,
   loadGatewayConfigs,
   saveGatewayConfigs,
   upsertGatewayConfig,
@@ -16,7 +21,9 @@ import {
   setGatewayEnabled,
   resolveGatewayPassword,
   saveGatewayPassword,
+  saveSingleGatewaySecret,
   deleteGatewayPassword,
+  migrateLegacyGatewaySecrets,
 } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 import {
@@ -199,24 +206,155 @@ test('M1.3 gatewayRegistryStore: 持久化/单机自动迁移/禁写明文密码
     },
   };
 
+  clearRuntimeGatewaySecrets();
   assert.equal(
     await resolveGatewayPassword({ id: 'gw-legacy', url: 'http://legacy.local:8765' }, bridge, 'fb'),
     'legacy-secret',
   );
-  await saveGatewayPassword({ id: 'gw-legacy', url: 'http://legacy.local:8765' }, 'new-pw', bridge);
-  assert.equal(secrets.get('gw-id:gw-legacy'), 'new-pw');
-  assert.equal(secrets.get('gw:http://legacy.local:8765'), 'new-pw');
+  const savedLegacy = await saveGatewayPassword(
+    { id: 'gw-legacy', url: 'http://legacy.local:8765', username: 'alice' },
+    'new-pw',
+    bridge,
+  );
+  assert.equal(savedLegacy.ok, true);
+  assert.equal(isCredentialRef(savedLegacy.credentialRef), true);
+  const storedRecord = parseCredentialRecord(secrets.get(savedLegacy.credentialRef));
+  assert.equal(storedRecord?.gatewayId, 'gw-legacy');
+  assert.equal(storedRecord?.material.password, 'new-pw');
   assert.equal(
-    await resolveGatewayPassword({ id: 'gw-legacy', url: 'http://legacy.local:8765' }, bridge),
+    await resolveGatewayPassword(
+      { id: 'gw-legacy', url: 'http://legacy.local:8765', username: 'alice', credentialRef: savedLegacy.credentialRef },
+      bridge,
+    ),
     'new-pw',
   );
+  // Origin change or username mismatch fails closed (returns '')
+  assert.equal(
+    await resolveGatewayPassword(
+      { id: 'gw-legacy', url: 'http://changed-origin.local:8765', username: 'alice', credentialRef: savedLegacy.credentialRef },
+      bridge,
+      'should-not-use',
+    ),
+    '',
+  );
+  assert.equal(
+    await resolveGatewayPassword(
+      { id: 'gw-legacy', url: 'http://legacy.local:8765', username: 'bob', credentialRef: savedLegacy.credentialRef },
+      bridge,
+      'should-not-use',
+    ),
+    '',
+  );
 
-  await saveGatewayPassword({ id: 'gw-legacy', url: 'http://legacy.local:8765' }, '', bridge);
-  assert.equal(secrets.has('gw-id:gw-legacy'), false);
+  await saveGatewayPassword(
+    { id: 'gw-legacy', url: 'http://legacy.local:8765', credentialRef: savedLegacy.credentialRef },
+    '',
+    bridge,
+  );
+  assert.equal(secrets.has(savedLegacy.credentialRef), false);
+  // Shared legacy origin key was not clobbered by single-gateway delete
+  assert.equal(secrets.has('gw:http://legacy.local:8765'), true);
 
-  await saveGatewayPassword({ id: 'gw-del', url: 'http://del.local:8765' }, 'pw2', bridge);
-  await deleteGatewayPassword({ id: 'gw-del', url: 'http://del.local:8765' }, bridge);
-  assert.equal(secrets.has('gw-id:gw-del'), false);
+  const savedDel = await saveGatewayPassword({ id: 'gw-del', url: 'http://del.local:8765' }, 'pw2', bridge);
+  await deleteGatewayPassword(
+    { id: 'gw-del', url: 'http://del.local:8765', credentialRef: savedDel.credentialRef },
+    bridge,
+  );
+  assert.equal(secrets.has(savedDel.credentialRef), false);
+
+  // 分支覆盖：信封区非 JSON 拒绝、getGatewaySecret 抛错回退运行时缓存、deleteGatewaySecret 抛错、installId 落盘、saveSingleGatewaySecret 及迁移边界
+  secrets.set('cred1_plaintext_bad', 'raw-not-json');
+  assert.equal(
+    await resolveGatewayPassword(
+      { id: 'gw-bad-env', url: 'http://bad.local', credentialRef: 'cred1_plaintext_bad' },
+      bridge,
+      'fb-bad',
+    ),
+    'fb-bad',
+  );
+  const throwingReadBridge = {
+    getGatewaySecret: async () => {
+      throw new Error('ipc fail');
+    },
+  };
+  const savedWithInst = await saveGatewayPassword(
+    { id: 'gw-inst', url: 'http://inst.local:8765', installId: 'inst-1', username: 'u1' },
+    'inst-pw',
+    bridge,
+  );
+  assert.equal(
+    await resolveGatewayPassword(
+      { id: 'gw-inst', url: 'http://inst.local:8765', username: 'u1', credentialRef: savedWithInst.credentialRef },
+      throwingReadBridge,
+      'fb',
+    ),
+    'inst-pw',
+  );
+  assert.equal(
+    await saveGatewayPassword(
+      { id: 'gw-inst', url: 'http://inst.local:8765', credentialRef: savedWithInst.credentialRef },
+      '',
+      {
+        deleteGatewaySecret: async () => {
+          throw new Error('del fail');
+        },
+      },
+    ).then((r) => r.ok),
+    false,
+  );
+  assert.deepEqual(await saveSingleGatewaySecret({ gatewayUrl: '   ', password: 'x', secretBridge: bridge }), { ok: false });
+  const singleStorageMap = new Map([
+    [
+      GATEWAY_REGISTRY_STORAGE_KEY,
+      JSON.stringify([{ id: 'gw-single', name: 'S', url: 'http://single.local:8765' }]),
+    ],
+  ]);
+  const singleStorage = {
+    getItem: (k) => singleStorageMap.get(k) ?? null,
+    setItem: (k, v) => singleStorageMap.set(k, v),
+  };
+  const singleSaved = await saveSingleGatewaySecret({
+    gatewayUrl: 'http://single.local:8765',
+    password: 'pw-single',
+    username: 'suser',
+    gatewayId: 'gw-single',
+    secretBridge: bridge,
+    storage: singleStorage,
+  });
+  assert.equal(singleSaved.ok, true);
+  assert.equal(loadGatewayConfigs(singleStorage)[0]?.credentialRef, singleSaved.credentialRef);
+
+  // 不传 gatewayId 仅按 origin 匹配，且不传 username
+  const originOnlySaved = await saveSingleGatewaySecret({
+    gatewayUrl: 'http://single.local:8765',
+    password: 'pw-origin-only',
+    secretBridge: bridge,
+    storage: singleStorage,
+  });
+  assert.equal(originOnlySaved.ok, true);
+  assert.equal(originOnlySaved.credentialRef, singleSaved.credentialRef);
+
+  const migStorageMap = new Map([['hermes_flux_password', 'solo-pw']]);
+  const migStorage = {
+    getItem: (k) => migStorageMap.get(k) ?? null,
+    removeItem: (k) => migStorageMap.delete(k),
+  };
+  const migAmbiguous = await migrateLegacyGatewaySecrets(
+    [
+      { id: 'gw-1', name: '1', url: 'http://one.local' },
+      { id: 'gw-2', name: '2', url: 'http://two.local' },
+    ],
+    bridge,
+    migStorage,
+  );
+  assert.equal(migAmbiguous.migrated, false);
+  const migSolo = await migrateLegacyGatewaySecrets(
+    [{ id: 'gw-solo', name: 'Solo', url: 'http://solo.local' }],
+    bridge,
+    migStorage,
+  );
+  assert.equal(migSolo.migrated, true);
+  assert.equal(migSolo.updatedConfig?.id, 'gw-solo');
   assert.equal(
     await resolveGatewayPassword({ id: 'gw-missing', url: 'http://missing.local' }, bridge, 'fallback'),
     'fallback',

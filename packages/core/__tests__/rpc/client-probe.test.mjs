@@ -207,16 +207,21 @@ test('HermesGatewayClient probeOrWake & handshake hardening unit suite', async (
       assert.equal(await client.probeOrWake('legacy-alive'), 'alive');
 
       // CONNECTED probe when socket replaced mid-flight returns 'reconnecting' safely
-      s2._onSend = () => {}; // never responds
-      const replaceRace = client.probeOrWake('replace-race', { probeTimeoutMs: 30 });
-      client['ws'] = { readyState: 1, send() {}, close() {} };
-      assert.equal(await replaceRace, 'reconnecting');
+      const keepAlive = setInterval(() => {}, 100);
+      try {
+        s2._onSend = () => {}; // never responds
+        const replaceRace = client.probeOrWake('replace-race', { probeTimeoutMs: 30 });
+        client['ws'] = { readyState: 1, send() {}, close() {} };
+        assert.equal(await replaceRace, 'reconnecting');
 
-      // Restore s2 as active socket and test CONNECTED half-open probe timeout -> recycles socket
-      client['ws'] = s2;
-      s2.readyState = 1;
-      s2._onSend = () => {};
-      assert.equal(await client.probeOrWake('half-open', { probeTimeoutMs: 25 }), 'reconnecting');
+        // Restore s2 as active socket and test CONNECTED half-open probe timeout -> recycles socket
+        client['ws'] = s2;
+        s2.readyState = 1;
+        s2._onSend = () => {};
+        assert.equal(await client.probeOrWake('half-open', { probeTimeoutMs: 25 }), 'reconnecting');
+      } finally {
+        clearInterval(keepAlive);
+      }
       const s3 = sockets[sockets.length - 1];
       assert.ok(sockets.indexOf(s3) > sockets.indexOf(s2));
 

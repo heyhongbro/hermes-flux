@@ -795,6 +795,14 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
       status: 200,
       data: { ok: true },
     });
+    assert.deepEqual(await secretPost('/__secret/has', { key: 'gw-id:gw2' }), {
+      status: 200,
+      data: { has: true },
+    });
+    assert.deepEqual(await secretPost('/__secret/list', {}), {
+      status: 200,
+      data: { keys: ['gw-id:gw2'] },
+    });
     assert.deepEqual(await secretPost('/__secret/get', { key: 'gw-id:gw2' }), {
       status: 200,
       data: { value: 'pw-2' },
@@ -802,6 +810,10 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     assert.deepEqual(await secretPost('/__secret/delete', { key: 'gw-id:gw2' }), {
       status: 200,
       data: { ok: true },
+    });
+    assert.deepEqual(await secretPost('/__secret/has', { key: 'gw-id:gw2' }), {
+      status: 200,
+      data: { has: false },
     });
     assert.deepEqual(await secretPost('/__secret/get', { key: 'gw-id:gw2' }), {
       status: 200,

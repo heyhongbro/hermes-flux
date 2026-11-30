@@ -134,6 +134,14 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle('secret:delete', (_event, key: string) =>
     getSecretStore().deleteSecret(key),
   );
+  ipcMain.removeHandler('secret:has');
+  ipcMain.handle('secret:has', (_event, key: string) =>
+    getSecretStore().hasSecret(key),
+  );
+  ipcMain.removeHandler('secret:list');
+  ipcMain.handle('secret:list', () =>
+    getSecretStore().listSecretKeys(),
+  );
   ipcMain.removeHandler('gateway:clear-cookie');
   ipcMain.handle('gateway:clear-cookie', (_event, originOrUrl: string) => {
     const normalized = normalizeGatewayBaseUrl(typeof originOrUrl === 'string' ? originOrUrl : '');

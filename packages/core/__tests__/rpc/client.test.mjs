@@ -259,13 +259,18 @@ test('HermesGatewayClient JSON-RPC 2.0 Unit Tests', async (t) => {
     pendingMap.delete(lastId);
     p1.catch(() => {});
 
-    // 显式指定 timeoutMs = 30ms 必须覆盖长耗时表
-    const p2 = client.call('slash.exec', { session_id: 'sess-1', command: '/compress' }, 30);
-    await assert.rejects(
-      p2,
-      /timed out after 30ms/,
-      '显式传入的 timeoutMs 必须覆盖长耗时查表配置'
-    );
+    // 显式指定 timeoutMs = 30ms 必须覆盖长耗时表（call() 的定时器会 unref，需保活事件循环至超时触发）
+    const keepAlive = setInterval(() => {}, 100);
+    try {
+      const p2 = client.call('slash.exec', { session_id: 'sess-1', command: '/compress' }, 30);
+      await assert.rejects(
+        p2,
+        /timed out after 30ms/,
+        '显式传入的 timeoutMs 必须覆盖长耗时查表配置'
+      );
+    } finally {
+      clearInterval(keepAlive);
+    }
   });
 
   await t.test('fetchGatewayConfig：优先 REST /api/config 解包，失败回退 config.get({ key: "full" }) 并解包 .config', async () => {

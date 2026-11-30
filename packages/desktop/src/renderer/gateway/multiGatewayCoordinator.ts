@@ -54,6 +54,8 @@ import {
   loadGatewayConfigs,
   migrateLegacyGatewaySecrets,
   resolveGatewayPassword,
+  saveGatewayConfigs,
+  upsertGatewayConfig,
 } from './gatewayRegistryStore.js';
 import {
   createMultiGatewayRuntime,
@@ -738,6 +740,8 @@ export function createDesktopMultiGatewayWiring(deps: {
   let coordinatorRef: MultiGatewayCoordinator | null = null;
   let started = false;
   let bootstrapPromise: Promise<void> | null = null;
+  let legacyMigrationDone = false;
+  let legacyMigrationInFlight: Promise<void> | null = null;
   const prevConnected = new Map<string, boolean>();
   const openConnectionSettings =
     deps.onManageGateways ??
@@ -846,15 +850,42 @@ export function createDesktopMultiGatewayWiring(deps: {
     return loadGatewayConfigs().length >= 2;
   }
 
+  function ensureLegacyMigration(configured: GatewayInstanceConfig[]): Promise<void> {
+    if (legacyMigrationDone) return Promise.resolve();
+    if (legacyMigrationInFlight) return legacyMigrationInFlight;
+    legacyMigrationInFlight = (async () => {
+      const result = await migrateLegacyGatewaySecrets(configured, deps.getDesktopApi());
+      if (result.migrated) {
+        legacyMigrationDone = true;
+        if (result.updatedConfig) {
+          const updated = result.updatedConfig;
+          const latest = loadGatewayConfigs();
+          if (latest.some((cfg) => cfg.id === updated.id)) {
+            saveGatewayConfigs(upsertGatewayConfig(latest, updated));
+          }
+          const idx = configured.findIndex((cfg) => cfg.id === updated.id);
+          if (idx >= 0) configured[idx] = updated;
+        }
+      } else if (!result.password) {
+        legacyMigrationDone = true;
+      }
+    })().finally(() => {
+      legacyMigrationInFlight = null;
+    });
+    return legacyMigrationInFlight;
+  }
+
   async function bootstrap(): Promise<void> {
     if (bootstrapPromise) return bootstrapPromise;
     bootstrapPromise = (async () => {
       started = true;
       const configured = loadGatewayConfigs();
-      await migrateLegacyGatewaySecrets(configured, deps.getDesktopApi());
+      const migrationPromise = ensureLegacyMigration(configured);
       if (configured.length >= 2) {
         runtime.syncGateways(configured);
         coordinator.seedCachedSlicesFromState();
+        await migrationPromise;
+        runtime.syncGateways(configured);
         await runtime.connectAll();
         const st = deps.getState();
         st.profilesPhase = 'ready';
@@ -862,6 +893,8 @@ export function createDesktopMultiGatewayWiring(deps: {
         coordinator.syncPoolToState();
         deps.onPrimaryClientChange?.(runtime.getClient());
         deps.render();
+      } else {
+        await migrationPromise;
       }
     })();
     try {
@@ -878,13 +911,15 @@ export function createDesktopMultiGatewayWiring(deps: {
   }): Promise<void> {
     started = true;
     const configured = [...(options?.configs ?? loadGatewayConfigs())];
-    await migrateLegacyGatewaySecrets(configured, deps.getDesktopApi());
+    const migrationPromise = ensureLegacyMigration(configured);
     runtime.syncGateways(configured);
     if (options?.disconnectIds) {
       for (const gwId of options.disconnectIds) {
         runtime.disconnectGateway(gwId, true);
       }
     }
+    await migrationPromise;
+    runtime.syncGateways(configured);
     const connectTargets = options?.connectIds
       ? configured.filter((cfg) => options.connectIds?.includes(cfg.id) && cfg.enabled !== false)
       : configured.filter((cfg) => cfg.enabled !== false && !runtime.getSlot(cfg.id)?.connected);

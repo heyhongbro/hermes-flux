@@ -23,12 +23,15 @@ export interface SecretStoreDeps {
   isEncryptionAvailable(): boolean;
   encryptString(plainText: string): Buffer;
   decryptString(encrypted: Buffer): string;
+  renameFile?(src: string, dest: string): void;
 }
 
 export interface SecretStore {
   setSecret(key: string, value: string): Promise<boolean>;
   getSecret(key: string): Promise<string | null>;
   deleteSecret(key: string): Promise<boolean>;
+  hasSecret(key: string): Promise<boolean>;
+  listSecretKeys(): Promise<string[]>;
 }
 
 function readEncryptedMap(filePath: string): Record<string, string> {
@@ -47,27 +50,75 @@ function readEncryptedMap(filePath: string): Record<string, string> {
   }
 }
 
-function writeEncryptedMap(filePath: string, data: Record<string, string>): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+let tmpSequence = 0;
+
+function writeEncryptedMapAtomic(
+  filePath: string,
+  data: Record<string, string>,
+  renameFn: (src: string, dest: string) => void,
+): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  tmpSequence += 1;
+  const tmpPath = `${filePath}.${process.pid}.${tmpSequence}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const maxAttempts = 3;
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        renameFn(tmpPath, filePath);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code;
+        if ((code === 'EPERM' || code === 'EBUSY') && attempt < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    // gate-degrade: 临时文件清理失败不掩盖原始原子写错误
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
-/** 创建基于 Electron `safeStorage` 的分键安全存储实例。 */
+/** 创建基于 Electron `safeStorage` 的分键安全存储实例（串行写队列 + 原子替换）。 */
 export function createSecretStore(deps: SecretStoreDeps): SecretStore {
   const memoryFallback = new Map<string, string>();
+  const renameFn = deps.renameFile ?? ((src: string, dest: string) => fs.renameSync(src, dest));
+  let writeQueue: Promise<unknown> = Promise.resolve();
+
+  const enqueueWrite = <T>(task: () => T): Promise<T> => {
+    const next = writeQueue.then(task, task);
+    writeQueue = next.catch(() => undefined);
+    return next;
+  };
 
   return {
     async setSecret(key: string, value: string): Promise<boolean> {
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
-      memoryFallback.set(normalizedKey, value);
       if (!deps.isEncryptionAvailable()) {
+        memoryFallback.set(normalizedKey, value);
         return true;
       }
-      const existing = readEncryptedMap(deps.filePath);
-      existing[normalizedKey] = deps.encryptString(value).toString('base64');
-      writeEncryptedMap(deps.filePath, existing);
-      return true;
+      return enqueueWrite(() => {
+        try {
+          const existing = readEncryptedMap(deps.filePath);
+          existing[normalizedKey] = deps.encryptString(value).toString('base64');
+          writeEncryptedMapAtomic(deps.filePath, existing, renameFn);
+          memoryFallback.set(normalizedKey, value);
+          return true;
+        // gate-degrade: 密钥环写入或原子落盘失败返回 false，阻止上层删除遗留明文
+        } catch {
+          return false;
+        }
+      });
     },
 
     async getSecret(key: string): Promise<string | null> {
@@ -96,17 +147,41 @@ export function createSecretStore(deps: SecretStoreDeps): SecretStore {
     async deleteSecret(key: string): Promise<boolean> {
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
-      const removedMem = memoryFallback.delete(normalizedKey);
       if (!deps.isEncryptionAvailable()) {
-        return removedMem;
+        return memoryFallback.delete(normalizedKey);
+      }
+      return enqueueWrite(() => {
+        const removedMem = memoryFallback.delete(normalizedKey);
+        const existing = readEncryptedMap(deps.filePath);
+        if (!(normalizedKey in existing)) {
+          return removedMem;
+        }
+        delete existing[normalizedKey];
+        try {
+          writeEncryptedMapAtomic(deps.filePath, existing, renameFn);
+          return true;
+        // gate-degrade: 磁盘删除失败返回 false
+        } catch {
+          return false;
+        }
+      });
+    },
+
+    async hasSecret(key: string): Promise<boolean> {
+      const normalizedKey = (key || '').trim();
+      if (!normalizedKey) return false;
+      if (memoryFallback.has(normalizedKey)) return true;
+      if (!deps.isEncryptionAvailable()) return false;
+      const existing = readEncryptedMap(deps.filePath);
+      return Object.prototype.hasOwnProperty.call(existing, normalizedKey);
+    },
+
+    async listSecretKeys(): Promise<string[]> {
+      if (!deps.isEncryptionAvailable()) {
+        return Array.from(memoryFallback.keys());
       }
       const existing = readEncryptedMap(deps.filePath);
-      if (!(normalizedKey in existing)) {
-        return removedMem;
-      }
-      delete existing[normalizedKey];
-      writeEncryptedMap(deps.filePath, existing);
-      return true;
+      return Array.from(new Set([...Object.keys(existing), ...memoryFallback.keys()]));
     },
   };
 }

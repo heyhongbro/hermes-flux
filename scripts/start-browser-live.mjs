@@ -519,6 +519,19 @@ async function start() {
       return sendJson({ ok: secretStore.delete(key) });
     }
 
+    if (url.pathname === '/__secret/has') {
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
+      const body = await readBody(req);
+      const key = typeof body?.key === 'string' ? body.key.trim() : '';
+      if (!key) return sendJson({ has: false });
+      return sendJson({ has: secretStore.has(key) });
+    }
+
+    if (url.pathname === '/__secret/list') {
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
+      return sendJson({ keys: Array.from(secretStore.keys()) });
+    }
+
     // 2. 网关 REST 代理
     if (url.pathname === '/__gw/proxy') {
       if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
@@ -999,6 +1012,26 @@ async function start() {
             if (!r.ok) return false;
             const data = await r.json().catch(() => null);
             return Boolean(data && data.ok);
+          },
+          hasGatewaySecret: async (key) => {
+            const r = await fetch('/__secret/has', {
+              method: 'POST',
+              headers: secretHeaders(),
+              body: JSON.stringify({ key }),
+            });
+            if (!r.ok) return false;
+            const data = await r.json().catch(() => null);
+            return Boolean(data && data.has);
+          },
+          listGatewaySecretKeys: async () => {
+            const r = await fetch('/__secret/list', {
+              method: 'POST',
+              headers: secretHeaders(),
+              body: JSON.stringify({}),
+            });
+            if (!r.ok) return [];
+            const data = await r.json().catch(() => null);
+            return Array.isArray(data && data.keys) ? data.keys : [];
           },
           clearGatewayCookie: async (originOrUrl) => {
             const r = await fetch('/__gw/clear-cookie', {
