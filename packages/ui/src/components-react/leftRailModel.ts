@@ -9,7 +9,7 @@
  * botActivitySync 供给，这里只做展示层选择与排序）。
  */
 
-import { t } from '../i18n/index.js';
+import { getLocale, t } from '../i18n/index.js';
 import { resolveDataPhase, type DataPhase } from './loadPhase.js';
 import type { OrgContainerCollapseState } from '../tokens/conversationOrgPrefs.js';
 import {
@@ -334,14 +334,20 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
    *
    * 【约束与规则 (Rules)】顺序 = 默认中枢优先 → 网关分组 → 名称字典序；
    *   `timestamp` 只用于副标题与时间标签，不参与排序。
+   *
+   * 【排序必须绑定应用语言 (Why)】`localeCompare()` 不传 locale 时按**运行环境**默认
+   *   ICU collation 比较，同一份数据在 zh-CN 与 en-US 机器上会得出不同顺序（中文名与
+   *   拉丁名互换了分组），「确定性稳定序」随即失效，跨平台 CI 也会因此变红。
+   *   排序语言固定取应用当前语言，用户切换界面语言时顺序随之收敛，与机器 locale 无关。
    */
+  const stationLocale = getLocale();
   const compareAgentStation = (a: LeftRailProfile, b: LeftRailProfile): number => {
     const aDef = a.isDefault || a.name.toLowerCase() === 'default' ? 1 : 0;
     const bDef = b.isDefault || b.name.toLowerCase() === 'default' ? 1 : 0;
     return bDef - aDef
-      || (a.gatewayId || '').localeCompare(b.gatewayId || '')
-      || (a.displayName || a.name).localeCompare(b.displayName || b.name)
-      || a.name.localeCompare(b.name);
+      || (a.gatewayId || '').localeCompare(b.gatewayId || '', stationLocale)
+      || (a.displayName || a.name).localeCompare(b.displayName || b.name, stationLocale)
+      || a.name.localeCompare(b.name, stationLocale);
   };
 
   const allAgents = profiles

@@ -11,6 +11,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
 import { buildLeftRailModel } from '../../dist/components-react/leftRailModel.js';
+import { setLocale } from '../../dist/i18n/index.js';
 import { assertCollapsedRailGeometry } from '../helpers/rail-geometry.mjs';
 
 const NOW = new Date(2026, 10, 3, 15, 30).getTime();
@@ -197,6 +198,34 @@ test('会话、群聊与 Bot 的排序与摘要契约', async (t) => {
       orderOf(b),
       '活跃时间变化不得改变 Bot 站位顺序（站位是固定工位，不是会话时间线）',
     );
+  });
+
+  await t.test('站位顺序由应用语言决定，不随运行环境 locale 变化', () => {
+    const stationOrder = () => {
+      const model = buildLeftRailModel({
+        activeSessionId: '',
+        profileName: 'default',
+        profiles: [
+          { name: 'default', displayName: 'Default 助理', isDefault: true },
+          { name: 'arch', displayName: '架构师' },
+          { name: 'alpha', displayName: '阿尔法' },
+          { name: 'beta' },
+        ],
+        sessions: [],
+        groups: [],
+        searchQuery: '',
+      });
+      return model.allAgents.map((p) => p.name);
+    };
+
+    setLocale('zh-CN');
+    const zhOrder = stationOrder();
+    setLocale('en-US');
+    const enOrder = stationOrder();
+    setLocale('zh-CN');
+
+    assert.deepEqual(zhOrder, ['default', 'alpha', 'arch', 'beta']);
+    assert.deepEqual(enOrder, ['default', 'beta', 'arch', 'alpha']);
   });
 });
 

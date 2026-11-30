@@ -658,3 +658,31 @@ test('短模型名收敛、模型列表归一化、轮播拖拽物理与子代�
   assert.equal(resolveSwipeReleaseEndX('pointercancel', 0, 0), 0);
   assert.equal(resolveSwipeReleaseEndX('pointerup', 0, 220), 0);
 });
+
+test('Bot 站位顺序由应用语言决定，不随运行环境 locale 变化', () => {
+  const stationOrder = () =>
+    buildMobileHomeModel({
+      activeSessionId: '',
+      profiles: [
+        { name: 'default', displayName: 'Default 助理', isDefault: true },
+        { name: 'arch', displayName: '架构师' },
+        { name: 'alpha', displayName: '阿尔法' },
+        { name: 'beta' },
+      ],
+      groups: [],
+      sessions: [],
+      profileName: 'default',
+      searchQuery: '',
+      collapsed: DEFAULT_MOBILE_SECTIONS_COLLAPSED,
+      nowMs: NOW_MS,
+    }).botsSection.items.map((b) => b.id);
+
+  setLocale('zh-CN');
+  const zhOrder = stationOrder();
+  setLocale('en-US');
+  const enOrder = stationOrder();
+  setLocale('zh-CN');
+
+  assert.deepEqual(zhOrder, ['default', 'alpha', 'arch', 'beta']);
+  assert.deepEqual(enOrder, ['default', 'beta', 'arch', 'alpha']);
+});

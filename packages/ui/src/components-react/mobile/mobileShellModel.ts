@@ -21,7 +21,7 @@
  */
 
 import { SKINS, SKIN_ALIASES } from '../../tokens/skins.js';
-import type { I18nKey } from '../../i18n/index.js';
+import { getLocale, type I18nKey } from '../../i18n/index.js';
 import type { OrgContainerCollapseState } from '../../tokens/conversationOrgPrefs.js';
 import type { WaitingPromptReason } from '@hermes-flux/core';
 import type { MobileActionSheetStep } from './types.js';
@@ -353,15 +353,18 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
   // 1. 智能体主工位行（全量 Bot，默认中枢置顶，其余按确定性稳定序）。
   // 站位顺序绝不能按活跃时间排：点击任一 Bot 或后台学到新消息都会让整列重排，
   // 用户需要在固定位置找到固定 Bot（与桌面微轨保持同一规则）。
+  // 排序语言必须取应用当前语言：`localeCompare()` 省略 locale 时按运行环境 ICU collation
+  // 比较，中文名与拉丁名在 zh-CN / en-US 机器上会换组，跨平台顺序不再确定。
+  const stationLocale = getLocale();
   const sortedProfiles = [...input.profiles].sort((a, b) => {
     const aDef = a.isDefault || a.name.toLowerCase() === 'default' ? 1 : 0;
     const bDef = b.isDefault || b.name.toLowerCase() === 'default' ? 1 : 0;
     if (aDef !== bDef) return bDef - aDef;
-    const gwCmp = (a.gatewayId || '').localeCompare(b.gatewayId || '');
+    const gwCmp = (a.gatewayId || '').localeCompare(b.gatewayId || '', stationLocale);
     if (gwCmp !== 0) return gwCmp;
-    const dispCmp = (a.displayName || a.name).localeCompare(b.displayName || b.name);
+    const dispCmp = (a.displayName || a.name).localeCompare(b.displayName || b.name, stationLocale);
     if (dispCmp !== 0) return dispCmp;
-    return a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name, stationLocale);
   });
 
   const botRows: MobileBotRowVM[] = sortedProfiles
