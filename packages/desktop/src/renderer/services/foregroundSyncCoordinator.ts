@@ -238,11 +238,22 @@ export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): Foreg
 
   const scheduleSync = async (trigger: ForegroundSyncTrigger): Promise<void> => {
     if (disposed || !deps.getState().gatewayConnected) return;
-    if (activePromise) {
+    const inFlight = activePromise;
+    if (inFlight) {
       if (!queuedTrigger || TRIGGER_WEIGHT[trigger] >= TRIGGER_WEIGHT[queuedTrigger]) {
         queuedTrigger = trigger;
       }
-      await activePromise;
+      await inFlight;
+      /**
+       * 【竞态收口】runSingleFlight 的「消费排队触发」检查与 activePromise 清空之间有空档：
+       * 本轮若在清空前已经完成，刚排入的触发不会再被任何一轮消费，重连刷新会永久丢失。
+       * 因此只有确认没有新 flight 接手（activePromise 已清空）时才补跑排队触发。
+       */
+      if (!disposed && activePromise === null && queuedTrigger) {
+        const next = queuedTrigger;
+        queuedTrigger = null;
+        await scheduleSync(next);
+      }
       return;
     }
     activePromise = runSingleFlight(trigger).finally(() => {

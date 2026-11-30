@@ -16,9 +16,12 @@ import type { AgentProfile } from '@hermes-flux/core';
 
 export function profilesDiffer(previous: readonly AgentProfile[], next: readonly AgentProfile[]): boolean {
   if (previous.length !== next.length) return true;
-  const byName = new Map(previous.map((profile) => [profile.name, profile]));
+  // 身份必须是 gatewayId + name：多网关下同名 Bot 共存，仅按 name 建索引会拿 A 网关的旧值
+  // 去比对 B 网关的新值，未变化也误报刷新，还会让异步刷新反复重渲染列表。
+  const keyOf = (profile: AgentProfile): string => `${profile.gatewayId ?? ''}::${profile.name}`;
+  const byIdentity = new Map(previous.map((profile) => [keyOf(profile), profile]));
   return next.some((profile) => {
-    const old = byName.get(profile.name);
+    const old = byIdentity.get(keyOf(profile));
     return !old
       || old.displayName !== profile.displayName
       || old.description !== profile.description

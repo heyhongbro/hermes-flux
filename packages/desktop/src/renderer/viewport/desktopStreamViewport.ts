@@ -46,6 +46,8 @@ export interface DesktopStreamViewportDeps {
   readonly getWindowGeom: () => { start: number; end: number; averageRowHeightPx: number };
   readonly onBeforeSessionEnter?: () => void;
   readonly onViewportSettled?: () => void;
+  /** 读者是否已主动上翻当前会话（流结束跟随必须让权）。 */
+  readonly isReaderReadingHistory?: () => boolean;
 }
 
 /**
@@ -77,5 +79,6 @@ export function createDesktopStreamViewport(deps: DesktopStreamViewportDeps): St
     setSettledLayoutSignature: (val) => { settle.settledLayoutSignature = val; },
     onBeforeSessionEnter: deps.onBeforeSessionEnter,
     onViewportSettled: deps.onViewportSettled,
+    isReaderReadingHistory: deps.isReaderReadingHistory,
   });
 }

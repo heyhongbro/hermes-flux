@@ -523,3 +523,40 @@ test('TokenStreamWriter: 多网关场景按 ownerGatewayId 隔离前台流投影
   assert.equal(state.sessions[1].preview, 'C-fallback');
   assert.equal(state.sessions[0].preview, 'A:1', 'gw-a preview must remain unchanged');
 });
+
+test('TokenStreamWriter: 贴底跟随必须委托视口管理器（收口后继续吸收布局增长）', (t) => {
+  const streamEl = { id: 'conversation-stream', scrollTop: 40, scrollHeight: 900, clientHeight: 600 };
+  const contentEl = { id: 'msg-content-m1', innerHTML: '', style: { display: 'block' } };
+  const previousDocument = globalThis.document;
+  globalThis.document = {
+    getElementById: (id) => {
+      if (id === 'conversation-stream') return streamEl;
+      if (id === 'msg-content-m1') return contentEl;
+      return null;
+    },
+  };
+  t.after(() => { globalThis.document = previousDocument; });
+
+  const followReasons = [];
+  const marked = [];
+  const { deps } = createMockDeps({
+    deps: {
+      followStreamToBottom: (reason) => followReasons.push(reason),
+      markProgrammaticScroll: (el) => marked.push(el),
+    },
+  });
+  const writer = createTokenStreamWriter(deps);
+  writer.writeFlushedTokens(new Map([['m1', { content: 'tail' }]]));
+
+  assert.deepEqual(followReasons, ['token flush'], '贴底时必须交给视口管理器接管后续布局增长');
+  assert.equal(streamEl.scrollTop, 40, '委托后不得再由 writer 直接写视口（避免双写与漏跟）');
+  assert.equal(marked.length, 0, '程序化滚动登记归视口管理器所有');
+
+  followReasons.length = 0;
+  const writerPaused = createTokenStreamWriter({
+    ...deps,
+    isStreamNearBottom: () => false,
+  });
+  writerPaused.writeFlushedTokens(new Map([['m1', { content: ' more' }]]));
+  assert.deepEqual(followReasons, [], '读者上翻时不得调用跟随入口');
+});

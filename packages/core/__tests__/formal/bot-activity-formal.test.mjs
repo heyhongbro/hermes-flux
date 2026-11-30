@@ -21,6 +21,16 @@ import {
  */
 test('Formal Invariant Verifier: Bot Primary Station & Domain Isolation', async (t) => {
   const formatTimeMock = (ts) => `TIME_${ts}`;
+  /**
+   * 活动时间戳的合法域：超前超过一天的值会被生产端按“无时间”拒绝（防时钟畸变毒化棘轮），
+   * 因此生成器必须落在该域内，否则定理会拿非法输入去要求生产端接受。
+   */
+  const VALID_FUTURE_MS = Date.now() + 20 * 60 * 60 * 1000;
+  const VALID_SECONDS_MAX = Math.floor((Date.now() - 86_400_000) / 1000);
+  const validActivityTs = fc.oneof(
+    fc.integer({ min: 1_000_000, max: VALID_SECONDS_MAX }),
+    fc.integer({ min: 100_000_000_001, max: VALID_FUTURE_MS }),
+  );
 
   await t.test('定理 1 [领域绝对隔离]: 任意普通会话池的任何变动、乱序与时间刷新在所有输入下绝对不可污染专职 Bot 卡片', () => {
     // 形式化状态空间约束：
@@ -35,7 +45,7 @@ test('Formal Invariant Verifier: Bot Primary Station & Domain Isolation', async 
           description: fc.string({ minLength: 1, maxLength: 80 }),
           hasForeverChat: fc.boolean(),
           foreverChatText: fc.string({ minLength: 1, maxLength: 100 }),
-          foreverChatTs: fc.integer({ min: 1000000, max: 2000000000000 }),
+          foreverChatTs: validActivityTs,
           regularSessions: fc.array(
             fc.record({
               id: fc.uuid(),

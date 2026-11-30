@@ -480,13 +480,15 @@ export function createConversationStreamController(
 
         if (isNearBottomNow) {
           scheduleStreamBottomInset();
-          // 【双因子退出闭环 (Why)】当物理贴底且窗口已覆盖尾部时，宣告读者已回到最新对话流，
-          //   解除 userExpanded 锁定并清空 readerScrolledSessionId，允许后续微漂移重新自动吸附。
+          // 【回底即恢复跟随 (Why)】纯原生流全量窗口下 getMessageWindowEnd() 恒等于总数，
+          //   userExpanded 只在扩窗时置真，若把清标记绑在它上面，普通短会话上翻再手动回底
+          //   也永远清不掉 readerScrolledSessionId，后续 token 与首屏落定都不再跟随。
+          // 【规则】物理贴底且窗口覆盖尾部 = 读者已回到最新对话流，两个标记一起复位。
           if (getMessageWindowEnd() >= state.messages.length) {
             if (isMessageWindowUserExpanded()) {
               setMessageWindowUserExpanded(false);
-              setReaderScrolledSessionId('');
             }
+            setReaderScrolledSessionId('');
           }
         }
 

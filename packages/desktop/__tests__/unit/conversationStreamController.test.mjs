@@ -262,6 +262,56 @@ test('ConversationStreamController - 滚动几何与滑窗状态机回归守卫'
     }
   });
 
+  await t.test('2b. 普通短会话：窗口未标记 expanded 时贴底也必须清空回溯标记', () => {
+    let windowExpanded = false;
+    let readerScrolledSessionId = 'sess-1';
+
+    const fakeStream = {
+      scrollTop: 3952,
+      scrollHeight: 4000,
+      clientHeight: 800, // distanceToBottom = 48px，物理贴底
+      onscroll: null,
+      onwheel: null,
+      dataset: {},
+      addEventListener: () => {},
+    };
+
+    const globalDoc = globalThis.document;
+    globalThis.document = {
+      getElementById: (id) => (id === 'conversation-stream' ? fakeStream : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+
+    try {
+      const { deps } = createMockDeps({
+        state: {
+          activeSessionId: 'sess-1',
+          messages: Array.from({ length: 40 }, (_, i) => ({ id: `m-${i}` })),
+        },
+        deps: {
+          getMessageWindowStart: () => 0,
+          getMessageWindowEnd: () => 40, // 纯原生流全量窗口恒覆盖末尾
+          isMessageWindowUserExpanded: () => windowExpanded,
+          getReaderScrolledSessionId: () => readerScrolledSessionId,
+          setReaderScrolledSessionId: (val) => { readerScrolledSessionId = val; },
+        },
+      });
+
+      const controller = createConversationStreamController(deps);
+      controller.bindDomEvents();
+      fakeStream.onscroll();
+
+      assert.equal(
+        readerScrolledSessionId,
+        '',
+        '读者手动回底必须清空回溯标记，否则后续 token 永远不再跟随',
+      );
+    } finally {
+      globalThis.document = globalDoc;
+    }
+  });
+
   await t.test('3. 直接拖动滚动条寻址解耦：outside 分支无条件放行 relocateMessageWindowToIndex', () => {
     let relocatedIndex = -1;
 

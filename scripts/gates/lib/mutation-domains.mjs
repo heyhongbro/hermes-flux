@@ -89,12 +89,13 @@ export const MUTATION_DOMAINS = {
   streamViewport: {
     title: '流视口占位高度去重与中性补偿 (Stream Viewport Intrinsic)',
     // 分段必须覆盖本次逻辑的全部输入与输出契约：
-    // 190-217 单链推进闸门/采样去重上限常量与视口记忆字段、483-571 淘汰与采样去重、
-    // 601-791 变量写入/中性补偿/锚点采集
+    // 197-239 单链推进闸门/采样去重上限常量与视口记忆字段、518-606 淘汰与采样去重、
+    // 636-826 变量写入/中性补偿/锚点采集。
+    // 行号随「流式跟随状态机」抽出到 streamFollowSettle.ts 而平移；语义区间未变。
     mutate: [
-      'packages/desktop/src/renderer/viewport/streamViewportManager.ts:190-217',
-      'packages/desktop/src/renderer/viewport/streamViewportManager.ts:483-571',
-      'packages/desktop/src/renderer/viewport/streamViewportManager.ts:601-791',
+      'packages/desktop/src/renderer/viewport/streamViewportManager.ts:197-239',
+      'packages/desktop/src/renderer/viewport/streamViewportManager.ts:518-606',
+      'packages/desktop/src/renderer/viewport/streamViewportManager.ts:636-826',
     ],
     testFiles: [
       'packages/desktop/__tests__/unit/stream-viewport-manager.test.mjs',

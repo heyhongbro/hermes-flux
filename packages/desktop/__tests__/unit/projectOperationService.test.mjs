@@ -23,8 +23,9 @@ function createMockProjectDeps(overrides = {}) {
     ...(overrides.state || {}),
   };
 
+  // 生产端 applyBotActivity 写入活动映射前已归一到毫秒，夹具必须与真实存储单位一致
   const botActivityMap = new Map([
-    ['bot-1', { lastMessage: 'Forever Chat Activity', timestamp: 1234567890 }],
+    ['bot-1', { lastMessage: 'Forever Chat Activity', timestamp: 1234567890000 }],
   ]);
 
   const botActivityStore = {
@@ -110,7 +111,7 @@ test('projectOperationService: syncProfileLastMessages uses botActivity and fore
   assert.ok(bot1);
   // 必须来自 Forever Chat 活动，绝不能被普通旁聊 'Side task preview' 覆盖
   assert.equal(bot1.lastMessage, 'Forever Chat Activity');
-  assert.equal(bot1.lastTime, 'TIME:1234567890');
+  assert.equal(bot1.lastTime, 'TIME:1234567890000');
 });
 
 test('projectOperationService: archived 项目过滤、畸形负载 Failure Is Not Empty 与 create/deleteProject', async () => {

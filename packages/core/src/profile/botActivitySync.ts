@@ -112,8 +112,9 @@ export function applyBotActivity(params: {
   }
 
   const actKey = botActivityKey(botName, gatewayId);
-  const parsedTs = normalizeTimestamp(timestamp, 0);
-  const existingTs = activityMap.get(actKey)?.timestamp ?? 0;
+  // 生成端也过界：超前/畸变时间不得写进活动映射，否则会被持久化并在下次启动复活
+  const parsedTs = positiveTimestamp(normalizeTimestamp(timestamp, 0)) ?? 0;
+  const existingTs = positiveTimestamp(normalizeTimestamp(activityMap.get(actKey)?.timestamp, 0)) ?? 0;
   const numTs = parsedTs > 0 ? parsedTs : existingTs;
   const cleanText = cleanMessageSnippet(text);
 
@@ -127,7 +128,7 @@ export function applyBotActivity(params: {
     const matchesDisplay = Boolean(p.displayName && p.displayName.toLowerCase() === botName.toLowerCase());
     const matchesGw = !gatewayId || !p.gatewayId || p.gatewayId === gatewayId;
     if ((matchesName || matchesDisplay) && matchesGw) {
-      const resolvedTs = numTs > 0 ? numTs : (p.timestamp || 0);
+      const resolvedTs = numTs > 0 ? numTs : (positiveTimestamp(normalizeTimestamp(p.timestamp, 0)) ?? 0);
       return {
         ...p,
         lastMessage: cleanText || p.lastMessage,
@@ -151,6 +152,127 @@ export function applyBotActivity(params: {
   };
 }
 
+/** 同一张 BOT 行的身份键：多网关必须按 gatewayId + name 区分，同名 Bot 严禁互相串台。 */
+function profileActivityIdentity(profile: AgentProfile): string {
+  return `${profile.gatewayId ?? ''}::${profile.name}`;
+}
+
+/** 时间戳上界：超前超过一天视为时钟畸变或单位错误，按“无时间”处理，避免毒值被活动棘轮写盘永久保留。 */
+const MAX_ACTIVITY_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+
+function positiveTimestamp(value: number | undefined): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return value <= Date.now() + MAX_ACTIVITY_FUTURE_SKEW_MS ? value : undefined;
+}
+
+/** 取候选里最大的毫秒时间戳；全部缺省时返回 undefined。 */
+function latestTimestamp(values: readonly (number | undefined)[]): number | undefined {
+  let latest: number | undefined;
+  for (const value of values) {
+    if (value !== undefined && (latest === undefined || value > latest)) latest = value;
+  }
+  return latest;
+}
+
+/**
+ * 把多网关聚合快照里的原始 Profile 投影为 BOT 行可展示的摘要与时间。
+ *
+ * 【设计意图 (Why)】
+ *   网关 `profiles.list` 不返回 `lastMessage` / `lastTime` / `timestamp`，只返回 `last_session`。
+ *   多网关协调器在健康变化、重连、休眠唤醒时都会用聚合快照整体替换 `state.profiles`：
+ *   直接替换会抹掉 BOT 行的时间与摘要；无条件沿用上一轮又会把网关侧的新活动永久挡在门外。
+ *   因此这里按「摘要与时间各自收敛到最新来源」处理，而不是整对象选一个候选。
+ *
+ * 【候选来源与规则 (Rules)】
+ *   1. 载荷自带派生字段（从磁盘缓存恢复的 Profile）只在比上一轮/网关更新时接管；
+ *   2. 上一轮投影结果只在时间戳 > 0（确有真实历史）时参选，用于空闲刷新不回退，
+ *      也避免把人设描述替身当成历史继承；时间一律从时间戳重算，不沿用冻结的相对标签；
+ *   3. 网关 `last_session` 代表该 Bot 名下最新会话，缺 `last_active` 时摘要仍接管、时间沿用上一轮
+ *      （`started_at` 是创建时间，只用于没有任何时间时的展示，不参与新旧比较）；
+ *      只有它的时间严格更旧时才让位给更晚的本地/缓存摘要。同时间戳优先网关，
+ *      这样同一秒内完成的新回合不会被「保留上一轮」挡在门外。这里用毫秒严格序，
+ *      刻意不复用 sessionMerge 的 1s 容差：单行摘要与时间错配比晚一轮显示更糟；
+ *   4. 时间取所有来源里最新的毫秒值；所有来源都没有历史时原样返回 incoming，绝不凭空产生时间；
+ *   5. 全程不读普通会话池，旁聊会话不能冒充 BOT 主工位；
+ *   6. 身份按 gatewayId + name 区分，多网关同名 Bot 各走各的。
+ */
+export function projectProfileActivity(params: {
+  incoming: readonly AgentProfile[];
+  previous?: readonly AgentProfile[];
+  formatTime: (timestamp: number) => string;
+}): AgentProfile[] {
+  const { incoming, previous = [], formatTime } = params;
+  if (incoming.length === 0) return [...incoming];
+
+  const priorByIdentity = new Map<string, AgentProfile>();
+  for (const prior of previous) priorByIdentity.set(profileActivityIdentity(prior), prior);
+
+  return incoming.map((profile) => {
+    const prior = priorByIdentity.get(profileActivityIdentity(profile));
+    // 载荷与上一轮都可能来自旧版本/磁盘缓存，统一归一到毫秒后再比较，避免秒与毫秒互相压制。
+    const payloadTs = positiveTimestamp(normalizeTimestamp(profile.timestamp, 0));
+    const priorTs = positiveTimestamp(normalizeTimestamp(prior?.timestamp, 0));
+    const payloadMessage = profile.lastMessage ?? '';
+    // 上一轮只有携带真实历史时间戳时才可作为摘要来源，避免把人设描述替身当成活动继承
+    const priorMessage = priorTs !== undefined ? prior?.lastMessage ?? '' : '';
+
+    const lastSession = profile.last_session;
+    /**
+     * `last_active` 才是“最后活跃”，可用于判定摘要新鲜度；`started_at` 只是会话创建时间，
+     * 拿它参与比较会把网关的新会话误判成旧时间，从而挡住新摘要。只有所有来源都无时间时，
+     * 才退而用 `started_at` 展示。
+     */
+    const lastSessionLastActive = lastSession
+      ? positiveTimestamp(normalizeTimestamp(lastSession.last_active, 0))
+      : undefined;
+    const lastSessionStartedAt = lastSession
+      ? positiveTimestamp(normalizeTimestamp(lastSession.started_at, 0))
+      : undefined;
+    const lastSessionMessage = lastSession
+      ? cleanMessageSnippet(lastSession.preview || lastSession.title || '')
+      : '';
+
+    const nextTimestamp = latestTimestamp([payloadTs, priorTs, lastSessionLastActive]) ?? lastSessionStartedAt;
+
+    /**
+     * 摘要与时间分开收敛：
+     * - 时间取所有来源里最新的毫秒值；
+     * - 摘要优先用网关 last_session（它代表该 Bot 名下最新会话，缺时间字段也要能接管），
+     *   只有网关摘要时间严格更旧时才让位给更新的本地/缓存摘要；
+     * - 网关没有摘要时沿用上一轮，其次载荷；
+     * - 全部没有则保持 incoming 原样。
+     */
+    let nextLastMessage = '';
+    const localLatestTs = Math.max(payloadTs ?? 0, priorTs ?? 0);
+    if (lastSessionMessage && (lastSessionLastActive === undefined || lastSessionLastActive >= localLatestTs)) {
+      nextLastMessage = lastSessionMessage;
+    } else if (priorMessage && (payloadMessage === '' || (priorTs ?? 0) >= (payloadTs ?? 0))) {
+      nextLastMessage = priorMessage;
+    } else if (payloadMessage) {
+      nextLastMessage = payloadMessage;
+    } else {
+      nextLastMessage = lastSessionMessage;
+    }
+
+    const nextLastTime = nextTimestamp !== undefined ? formatTime(nextTimestamp) : profile.lastTime;
+    const resolvedMessage = nextLastMessage || profile.lastMessage;
+
+    if (
+      nextTimestamp === profile.timestamp
+      && resolvedMessage === profile.lastMessage
+      && nextLastTime === profile.lastTime
+    ) {
+      return profile;
+    }
+
+    const projected: AgentProfile = { ...profile };
+    if (resolvedMessage !== undefined) projected.lastMessage = resolvedMessage;
+    if (nextTimestamp !== undefined) projected.timestamp = nextTimestamp;
+    if (nextLastTime !== undefined) projected.lastTime = nextLastTime;
+    return projected;
+  });
+}
+
 /**
  * 智能体副标题与时间联动纯函数（严格物理隔离与单一事实来源）
  *
@@ -159,8 +281,9 @@ export function applyBotActivity(params: {
  * 1. 本地最新交互 (activityMap)；
  * 2. Forever Chat 缓存真实历史最后一条消息 (sessionMessagesCache)；
  * 3. 网关原始返回的 last_session 兜底；
- * 4. 若无历史对话则回退至 description，时间为空。
- * 严禁使用普通会话池覆盖！
+ * 4. 本行已带的真实历史（多网关投影 / 磁盘缓存恢复），仅在它比上述来源更新时保留；
+ * 5. 若从未产生过任何对话则回退至 description，时间为空。
+ * 严禁使用普通会话池覆盖！时间戳更新的来源永远优先，避免异步快照把行推回旧值。
  */
 export function syncBotProfiles(params: {
   profiles: AgentProfile[];
@@ -173,16 +296,27 @@ export function syncBotProfiles(params: {
 
   const nextProfiles = profiles.map((p) => {
     const gw = p.gatewayId;
+    /**
+     * 【不回退规则】本行已带真实历史（多网关协调器投影、磁盘缓存恢复）时，
+     * 只允许被时间戳更新的来源改写。任何更旧的来源（含异步快照缺字段）都必须让位，
+     * 否则 60s 刷新会把刚显示的新摘要/时间推回旧值，甚至清空成时间戳 0。
+     */
+    const carriedTs = positiveTimestamp(normalizeTimestamp(p.timestamp, 0));
     // 1. 本地最新交互最高优先（多网关按 gatewayId:botName 隔离，防止同名 default 串台）
     const localAct = gw
       ? (activityMap.get(botActivityKey(p.name, gw)) || (p.displayName ? activityMap.get(botActivityKey(p.displayName, gw)) : undefined))
       : (activityMap.get(p.name) || (p.displayName ? activityMap.get(p.displayName) : undefined));
-    if (localAct) {
+    const rawLocalTs = localAct ? normalizeTimestamp(localAct.timestamp, 0) : 0;
+    const localActTs = positiveTimestamp(rawLocalTs);
+    // 超前/畸变时间戳的本地记录直接丢弃，绝不写回行的棘轮
+    const localActPoisoned = rawLocalTs > 0 && localActTs === undefined;
+    if (localAct && !localActPoisoned && (carriedTs === undefined || (localActTs ?? 0) >= carriedTs)) {
+      const resolvedLocalTs = localActTs ?? 0;
       return {
         ...p,
         lastMessage: localAct.lastMessage,
-        timestamp: localAct.timestamp,
-        lastTime: formatTime(localAct.timestamp),
+        timestamp: resolvedLocalTs,
+        lastTime: formatTime(resolvedLocalTs),
       };
     }
 
@@ -198,14 +332,17 @@ export function syncBotProfiles(params: {
         const lastMsg = cachedMsgs[cachedMsgs.length - 1];
         const previewText = extractMessagePreview(lastMsg);
         const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
-        const numTs = normalizeTimestamp(rawTs, 0);
-        const resolvedTs = numTs > 0 ? numTs : (p.timestamp || 0);
-        return {
-          ...p,
-          lastMessage: previewText || p.lastMessage,
-          timestamp: resolvedTs,
-          lastTime: resolvedTs > 0 ? formatTime(resolvedTs) : (p.lastTime || ''),
-        };
+        // 消息时间同样要过界：缓存里的超前时间不得把行钉死
+        const numTs = positiveTimestamp(normalizeTimestamp(rawTs, 0)) ?? 0;
+        const resolvedTs = numTs > 0 ? numTs : (carriedTs ?? 0);
+        if (carriedTs === undefined || numTs >= carriedTs) {
+          return {
+            ...p,
+            lastMessage: previewText || p.lastMessage,
+            timestamp: resolvedTs,
+            lastTime: resolvedTs > 0 ? formatTime(resolvedTs) : (p.lastTime || ''),
+          };
+        }
       }
     }
 
@@ -213,17 +350,28 @@ export function syncBotProfiles(params: {
     const lastSess = p.last_session;
     if (lastSess) {
       const preview = cleanMessageSnippet(lastSess.preview || lastSess.title || '');
-      const rawActive = lastSess.last_active ?? lastSess.started_at;
-      const lastActiveMs = normalizeTimestamp(rawActive, 0);
-      return {
-        ...p,
-        lastMessage: preview || p.lastMessage,
-        timestamp: lastActiveMs,
-        lastTime: lastActiveMs > 0 ? formatTime(lastActiveMs) : '',
-      };
+      // 新鲜度只认 last_active；started_at 是创建时间，仅在完全没有时间时用于展示。
+      // 两者都必须过界，否则原始 last_session 里的超前值会在这里被写回行并每轮复活。
+      const lastActiveMs = positiveTimestamp(normalizeTimestamp(lastSess.last_active, 0)) ?? 0;
+      const startedAtMs = positiveTimestamp(normalizeTimestamp(lastSess.started_at, 0)) ?? 0;
+      if (carriedTs === undefined || lastActiveMs === 0 || lastActiveMs >= carriedTs) {
+        const displayTs = lastActiveMs > 0 ? lastActiveMs : (carriedTs ?? startedAtMs);
+        return {
+          ...p,
+          lastMessage: preview || p.lastMessage,
+          timestamp: displayTs,
+          lastTime: displayTs > 0 ? formatTime(displayTs) : '',
+        };
+      }
     }
 
-    // 4. 若从未产生过任何对话，副标题使用人设描述，时间清空，严禁拿无关普通会话冒充
+    // 4. 本行已带真实历史：沿用并重算相对时间，绝不因来源暂缺而回退；
+    //    不得把 description 冒充成摘要写进 lastMessage，否则下一轮会被人设文案压住真实活动
+    if (carriedTs !== undefined) {
+      return { ...p, timestamp: carriedTs, lastTime: formatTime(carriedTs) };
+    }
+
+    // 5. 若从未产生过任何对话，副标题使用人设描述，时间清空，严禁拿无关普通会话冒充
     return {
       ...p,
       lastMessage: p.description ? cleanMessageSnippet(p.description) : p.lastMessage,
@@ -254,7 +402,7 @@ export function syncActiveSessionToBot(params: {
   const lastMsg = messages[messages.length - 1];
   const lastText = extractMessagePreview(lastMsg);
   const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
-  const numTs = normalizeTimestamp(rawTs, 0);
+  const numTs = positiveTimestamp(normalizeTimestamp(rawTs, 0)) ?? 0;
 
   let matchedBotName: string | null = null;
   for (const [rawKey, fId] of foreverChatCache.entries()) {
@@ -282,7 +430,9 @@ export function syncActiveSessionToBot(params: {
         (p.name.toLowerCase() === matchedBotName.toLowerCase() ||
           Boolean(p.displayName && p.displayName.toLowerCase() === matchedBotName.toLowerCase())),
     );
-    const prevTs = existingAct?.timestamp ?? matchedProfile?.timestamp ?? 0;
+    const prevTs = positiveTimestamp(normalizeTimestamp(existingAct?.timestamp, 0))
+      ?? positiveTimestamp(normalizeTimestamp(matchedProfile?.timestamp, 0))
+      ?? 0;
     const effectiveTs = Math.max(numTs, prevTs);
     if (effectiveTs === 0 && !lastText) return null;
     const res = applyBotActivity({

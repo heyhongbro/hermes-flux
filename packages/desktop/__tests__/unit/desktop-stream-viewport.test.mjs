@@ -49,6 +49,7 @@ function createDeps(overrides = {}) {  const traces = [];
     },
     markProgrammaticScroll: (stream) => scrolls.push(stream),
     isPromptJumpSettling: () => overrides.isPromptJumpSettling ?? false,
+    isReaderReadingHistory: overrides.isReaderReadingHistory,
     getWindowGeom: () => overrides.windowGeom ?? { start: 0, end: 1, averageRowHeightPx: 72 },
     _state: state,
     _traces: traces,
@@ -196,6 +197,30 @@ test('DesktopStreamViewport 装配与单一真值源单测', async (t) => {
     assert.equal(fakeStream.scrollTop, 500, '落定期内不得重放锚点，否则会与 settleInitialBottom 抢方向盘');
 
     streamSettleState.initialBottomSettling = false;
+    globalThis.document.getElementById = () => null;
+  });
+
+  await t.test('9. 读者回溯信号经壳层装配透传到贴底跟随状态机', () => {
+    const box = { top: 0 };
+    const fakeStream = {
+      scrollHeight: 900,
+      clientHeight: 600,
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
+    };
+    Object.defineProperty(fakeStream, 'scrollTop', {
+      get: () => box.top,
+      set: (value) => { box.top = Math.max(0, Math.min(value, 300)); },
+    });
+    globalThis.document.getElementById = () => fakeStream;
+
+    const reading = createDesktopStreamViewport(createDeps({ isReaderReadingHistory: () => true }));
+    reading.followStreamToBottom('token flush');
+    assert.equal(fakeStream.scrollTop, 0, '读者回溯时必须让权，不得贴底');
+
+    const following = createDesktopStreamViewport(createDeps({ isReaderReadingHistory: () => false }));
+    following.followStreamToBottom('token flush');
+    assert.equal(fakeStream.scrollTop, 300, '未回溯时必须贴到底');
+
     globalThis.document.getElementById = () => null;
   });
 });

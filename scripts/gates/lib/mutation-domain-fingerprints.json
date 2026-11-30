@@ -4,8 +4,8 @@
   "domains": {
     "streamViewport": [
       {
-        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:190-217",
-        "hash": "7076c6ef9c8c38ba",
+        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:197-239",
+        "hash": "8186cbe013b580fb",
         "head": "*/",
         "tail": "public getSessionScrollMemory(): SessionScrollMemory {",
         "headSeq": [
@@ -14,13 +14,13 @@
           "private pinFrameSerial = 0;"
         ],
         "tailSeq": [
-          "private insetSyncScheduled = false;",
-          "constructor(private readonly host: StreamViewportHost) {}",
+          "});",
+          "}",
           "public getSessionScrollMemory(): SessionScrollMemory {"
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:483-571",
+        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:518-606",
         "hash": "033d1cd4139be968",
         "head": "this.setInitialBottomSettling(true);",
         "tail": "continue;",
@@ -36,7 +36,7 @@
         ]
       },
       {
-        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:601-791",
+        "spec": "packages/desktop/src/renderer/viewport/streamViewportManager.ts:636-826",
         "hash": "6b0c70b6a46d3b09",
         "head": "}",
         "tail": "prevScrollHeight: capturedScrollHeight,",

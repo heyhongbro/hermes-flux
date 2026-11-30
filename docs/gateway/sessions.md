@@ -5,7 +5,7 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `config.set` | `profile` `key` `value` `session_id` `scope` `confirm_expensive_model` | `key` `value` `warning` `confirm_required` `confirm_message` `scope` `deferred` `tool_progress` `cwd` `branch` `history_reset` `info` | `packages/desktop/src/renderer/services/sessionOperationService.ts:1019`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1158`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1190`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:987` | ✅ 0.22.5 |
+| `config.set` | `profile` `key` `value` `session_id` `scope` `confirm_expensive_model` | `key` `value` `warning` `confirm_required` `confirm_message` `scope` `deferred` `tool_progress` `cwd` `branch` `history_reset` `info` | `packages/desktop/src/renderer/services/sessionOperationService.ts:1023`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1162`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1194`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:991` | ✅ 0.22.5 |
 | `session.archive` | `session_id` `session_key` `archived` `profile` | `archived` `session_key` | `packages/desktop/src/renderer/services/sessionOperationService.ts:638`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:641` | ✅ 0.22.5 |
 | `session.branch_whole` | `session_id` `profile` `name` `idempotency_key` | `session_id` `stored_session_id` `title` `parent` `message_count` `messages_omitted` `info` | `packages/core/src/session/handoffService.ts:91` | ✅ 0.22.5 |
 | `session.close` | `session_id` `profile` | `closed` `messages` | `packages/core/src/session/SessionLifecycleService.ts:40` | ✅ 0.22.5 |
@@ -16,7 +16,7 @@
 | `session.events.since` | `session_id` `profile` `last_seen` `replay_epoch` `last_sequence` | `events` `latest_seq` `truncated` `count` `epoch` `open_requests` | `packages/core/src/rpc/client.ts:1032` | Skipped: 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护 |
 | `session.interrupt` | `session_id` `profile` `expected_hosted_task_id` `execution_generation` | `status` `interrupted` `turn_isolation` | `packages/core/src/session/SessionLifecycleService.ts:45`<br>`packages/core/src/session/interactiveService.ts:196`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:944` | ✅ 0.22.5 |
 | `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` | `sessions` | `packages/core/src/profile/profileService.ts:355`<br>`packages/core/src/rpc/clientChannelHelpers.ts:137` | ✅ 0.22.5 |
-| `session.resume` | `session_id` `profile` `cols` `source` `lazy` `defer_history` `omit_messages` `eager_build` `close_on_disconnect` `inline_images` `title` `latest` `workspace` `editor` `api_key` `display_projection` | `session_id` `message_count` `messages` `info` `stored_session_id` `resumed` `session_key` `messages_omitted` `hydrating` `running` `turn_started_at` `started_at` `status` `inflight` `queued` `pending_approval` `open_requests` `pending_connection` `todo_state` `auto_continue` | `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:447`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:456`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:463`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:644`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:650`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:459`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:465`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:475`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:483`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:486`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:376`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:386`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:394` | ✅ 0.22.5 |
+| `session.resume` | `session_id` `profile` `cols` `source` `lazy` `defer_history` `omit_messages` `eager_build` `close_on_disconnect` `inline_images` `title` `latest` `workspace` `editor` `api_key` `display_projection` | `session_id` `message_count` `messages` `info` `stored_session_id` `resumed` `session_key` `messages_omitted` `hydrating` `running` `turn_started_at` `started_at` `status` `inflight` `queued` `pending_approval` `open_requests` `pending_connection` `todo_state` `auto_continue` | `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:452`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:461`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:468`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:727`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:733`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:459`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:465`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:475`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:483`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:486`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:376`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:386`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:394` | ✅ 0.22.5 |
 | `session.set_hidden` | `session_id` `hidden` `profile` | `hidden` `session_key` | `packages/core/src/profile/profileService.ts:401`<br>`packages/core/src/session/SessionLifecycleService.ts:57` | ✅ 0.22.5 |
 | `session.title` | `session_id` `profile` `title` | `title` `session_key` `pending` | `packages/desktop/src/renderer/services/sessionOperationService.ts:530` | ✅ 0.22.5 |
 
@@ -28,10 +28,10 @@
 - Result type: `ConfigSetResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1019`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1158`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1190`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:987`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1023`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1162`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1194`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:991`
 
 ### `session.archive`
 
@@ -128,11 +128,11 @@
 - Result type: `SessionResumeResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:447`
-  - `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:456`
-  - `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:463`
-  - `packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:644`
-  - `packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:650`
+  - `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:452`
+  - `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:461`
+  - `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:468`
+  - `packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:727`
+  - `packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:733`
   - `packages/desktop/src/renderer/services/messageLoadingService.ts:459`
   - `packages/desktop/src/renderer/services/messageLoadingService.ts:465`
   - `packages/desktop/src/renderer/services/messageLoadingService.ts:475`

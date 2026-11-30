@@ -41,6 +41,11 @@ export interface TokenStreamWriterDeps {
   resolveBotNameForSession?: (storedSessionId: string, gatewayId?: string) => string | null;
   isStreamNearBottom: (stream: HTMLElement | null) => boolean;
   markProgrammaticScroll: (stream: HTMLElement) => void;
+  /**
+   * 贴底跟随入口（可选）。提供时由视口管理器负责「写入 + 收口窗口内吸收后续布局增长」；
+   * 缺省时退回旧的单次 scrollTop 写入，保持单测与旧装配语义。
+   */
+  followStreamToBottom?: (reason: string) => void;
   logStream?: { trace: (msg: string, meta?: unknown) => void };
 }
 
@@ -200,8 +205,12 @@ export function createTokenStreamWriter(deps: TokenStreamWriterDeps): TokenStrea
     }
 
     if (streamEl && followBottom) {
-      streamEl.scrollTop = streamEl.scrollHeight;
-      markProgrammaticScroll(streamEl);
+      if (deps.followStreamToBottom) {
+        deps.followStreamToBottom('token flush');
+      } else {
+        streamEl.scrollTop = streamEl.scrollHeight;
+        markProgrammaticScroll(streamEl);
+      }
     }
 
     logStream?.trace('flush', {

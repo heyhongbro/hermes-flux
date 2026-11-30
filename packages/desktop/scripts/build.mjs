@@ -314,6 +314,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/navigation/promptNavigatorManager.ts', 'dist/renderer/navigation/promptNavigatorManager.mjs'),
     nodeModuleTask('src/renderer/cascade/modelCascadeManager.ts', 'dist/renderer/cascade/modelCascadeManager.mjs'),
     nodeModuleTask('src/renderer/viewport/streamViewportManager.ts', 'dist/renderer/viewport/streamViewportManager.mjs'),
+    nodeModuleTask('src/renderer/viewport/streamFollowSettle.ts', 'dist/renderer/viewport/streamFollowSettle.mjs'),
     nodeModuleTask('src/renderer/viewport/postCommitPinObservers.ts', 'dist/renderer/viewport/postCommitPinObservers.mjs'),
 
     // 桌面壳视口装配：外部化 ./streamViewportManager.mjs 防止重复进入覆盖率分支计数

@@ -401,6 +401,7 @@ const settleInitialBottom = (attempt = 0): void => { streamViewportManager?.sett
 const syncStreamBottomInset = (): void => { streamViewportManager?.syncStreamBottomInset(); };
 const scheduleStreamBottomInset = (): void => { streamViewportManager?.scheduleStreamBottomInset(); };
 const scrollStreamToContentBottom = (s: HTMLElement, r: number): void => { streamViewportManager?.scrollStreamToContentBottom(s, r); };
+const followStreamToBottom = (r: string): void => { streamViewportManager?.followStreamToBottom(r); };
 
 const sessionMessagesCache = new Map<string, MessageViewModel[]>();
 const tokenStreamWriter = createTokenStreamWriter({
@@ -410,6 +411,7 @@ const tokenStreamWriter = createTokenStreamWriter({
   resolveSessionOwnerForMessage: (mid) => multiGateway.coordinator.resolveMessageOwner(mid),
   resolveBotNameForSession,
   isStreamNearBottom: (s) => isStreamNearBottom(s), markProgrammaticScroll: (s) => markProgrammaticScroll(s), logStream,
+  followStreamToBottom: (reason) => followStreamToBottom(reason),
 });
 
 const tokenCoalescer = new TokenCoalescer((flushedMap) => { tokenStreamWriter.writeFlushedTokens(flushedMap); });
@@ -491,6 +493,9 @@ const multiGateway = createDesktopMultiGatewayWiring({
     }
   },
   onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); },
+  // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
+  // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
+  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); },
   onForwardSlotEvent: (params, gwId) => gatewayEventDispatcher.handleGatewayEvent(params, gwId),
   onSlotInteractiveRequest: (gwId, frame, client) => interactiveSubsystem.handleSlotServerRequest(gwId, frame, client),
   onSlotSocketClosed: (gwId, closedGen) => interactiveSubsystem.handleSlotSocketClosed(gwId, closedGen),
@@ -677,6 +682,7 @@ streamViewportManager = createDesktopStreamViewport({
   getWindowGeom: () => ({ start: messageWindowManager.getMessageWindowStart(), end: messageWindowManager.getMessageWindowEnd(), averageRowHeightPx: messageWindowManager.getAverageRowHeightPx() }),
   onBeforeSessionEnter: () => scrollEndController.cancelSmoothScroll({ stopNativeSmooth: false, hideImmediately: true }),
   onViewportSettled: () => scrollEndController.syncVisibility(),
+  isReaderReadingHistory: () => readerScrolledSessionId === state.activeSessionId,
 });
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;

@@ -22,6 +22,7 @@
  */
 
 import { SessionScrollMemory, AdaptiveMedianEstimator, type ScrollRestoreStrategy } from '@hermes-flux/core';
+import { StreamFollowSettle } from './streamFollowSettle.js';
 
 export const STICK_TO_BOTTOM_THRESHOLD_PX = 48;
 
@@ -151,6 +152,12 @@ export interface StreamViewportHost {
   readonly onBeforeSessionEnter?: () => void;
   /** finishPinPlan / settleInitialBottom / 底部内边距变化后触发显隐重校 */
   readonly onViewportSettled?: () => void;
+  /**
+   * 读者是否已主动向上回溯阅读当前会话。
+   * 【设计意图 (Why)】流结束后的异步布局增长（图片/媒体水合）必须继续贴底，
+   *   但读者一旦主动上翻就绝不能再拽回底部；该信号由宿主手势链路统一判定。
+   */
+  readonly isReaderReadingHistory?: () => boolean;
 }
 
 export class StreamViewportManager {
@@ -212,7 +219,22 @@ export class StreamViewportManager {
   private lastInteractivePromptHeight = 0;
   private insetSyncScheduled = false;
 
-  constructor(private readonly host: StreamViewportHost) {}
+  /** 贴底后的布局增长跟随；每个跟随意图持有 serial，迟到帧不写视口。 */
+  private readonly streamFollow: StreamFollowSettle;
+
+  constructor(private readonly host: StreamViewportHost) {
+    this.streamFollow = new StreamFollowSettle({
+      getStreamElement: () => this.host.getStreamElement(),
+      getActiveSessionId: () => this.host.getActiveSessionId(),
+      isPromptJumpSettling: () => this.host.isPromptJumpSettling(),
+      isSessionEnterPending: () => this.isSessionEnterPending(),
+      isReaderReadingHistory: this.host.isReaderReadingHistory,
+      isNearBottom: (stream) => this.isNearBottom(stream),
+      scrollStreamToContentBottom: (stream, reserve) => this.scrollStreamToContentBottom(stream, reserve),
+      readBottomReservePx: (stream) => this.readBottomReservePx(stream),
+      runRaf: (callback) => this.runRaf(callback),
+    });
+  }
 
   public getSessionScrollMemory(): SessionScrollMemory {
     return this.sessionScrollMemory;
@@ -354,6 +376,19 @@ export class StreamViewportManager {
         residualDrift: Math.round(drift),
       });
     });
+  }
+
+  /**
+   * 流式跟随：立即贴底，并在收口窗口内吸收后续布局增长（图片/媒体水合、footer 提交）。
+   * 【规则】排队帧与观察器只在跟随意图有效期内写视口；读者上翻、切会话、超时一律让权。
+   */
+  public followStreamToBottom(_reason: string): void {
+    this.streamFollow.follow();
+  }
+
+  /** 解除流式跟随的布局观察窗口（读者上翻、切会话、收口超时）。 */
+  public stopStreamFollow(): void {
+    this.streamFollow.stop();
   }
 
   /**
@@ -821,6 +856,7 @@ export class StreamViewportManager {
       return;
     }
     const ticket = ++this.sessionEnterTicket;
+    this.streamFollow.stop();
     let plan: ScrollRestoreStrategy;
     if (options.forcePinToBottom) {
       plan = { type: 'pin-to-bottom', reason: 'new-session' };
@@ -1340,6 +1376,7 @@ export class StreamViewportManager {
     // 【跨会话切换优先遵从状态机记忆】若为切换会话，绝对优先由 sessionScrollMemory 决策；
     // 严禁旧会话的 wasNearBottom 状态污染目标会话的视口恢复
     if (isSessionSwitch) {
+      this.streamFollow.stop();
       const currentSessionId = this.host.getActiveSessionId();
       const plan = this.sessionScrollMemory.planSessionEnter(currentSessionId);
       const paddingBottom = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(stream).paddingBottom) || 0 : 0;
@@ -1380,6 +1417,7 @@ export class StreamViewportManager {
     if (pinBottom) {
       const paddingBottom = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(stream).paddingBottom) || 0 : 0;
       this.scrollStreamToContentBottom(stream, paddingBottom);
+      this.streamFollow.keepFollowing();
       this.host.logTrace?.('pinned after render', { session: this.host.getActiveSessionId() });
       return;
     }

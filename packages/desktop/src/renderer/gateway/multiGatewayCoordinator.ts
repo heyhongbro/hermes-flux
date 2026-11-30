@@ -24,6 +24,7 @@ import {
   modelCatalogFingerprint,
   normalizeGatewayOriginUrl,
   normalizeOrgProfileName,
+  projectProfileActivity,
   readSessionHandles,
   resolveAggregateConnectionMeta,
   runGuarded,
@@ -46,7 +47,12 @@ import {
   type ProbeOrWakeResult,
   type ServerRequestFrame,
 } from '@hermes-flux/core';
-import { renderToolCapsuleSlot, type I18nKey, type MessageViewModel } from '@hermes-flux/ui';
+import {
+  formatLeftRailTime,
+  renderToolCapsuleSlot,
+  type I18nKey,
+  type MessageViewModel,
+} from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import { resolveColdStartFocus } from '../coldStartFocus.js';
 import { type AppState, resolveScopedEntityRuntimeKey } from '../state/appState.js';
@@ -89,6 +95,36 @@ export type MultiGatewayCoordState = Pick<
 
 const mgwLog = createLogger('gateway');
 
+/**
+ * 把聚合快照里的原始 Profile 投影成 BOT 行可展示的摘要与时间。
+ *
+ * 【设计意图 (Why)】`lastMessage` / `lastTime` / `timestamp` 由 botActivitySync 管道派生，
+ * 网关 `profiles.list` 只返回 `last_session`。这里统一交给 core 的投影：
+ * 网关侧新活动按时间戳接管，空闲刷新沿用上一轮，任何情况下都不读普通会话池。
+ */
+function projectProfileRows(state: MultiGatewayCoordState, incoming: readonly AgentProfile[]): AgentProfile[] {
+  const projected = projectProfileActivity({
+    incoming,
+    previous: state.profiles,
+    formatTime: (timestamp) => formatLeftRailTime(timestamp),
+  });
+  if (projected.every((profile) => profile.avatar)) return projected;
+  // `profiles.list` 不携带头像；槽位重新聚合会把已拉到的头像覆盖成空值。
+  // 只按 gatewayId + name 继承上一轮头像，网关隔离，绝不跨网关串用同名 Bot 的资产。
+  const avatarByIdentity = new Map<string, string>();
+  for (const prior of state.profiles) {
+    if (prior.avatar) {
+      avatarByIdentity.set(`${prior.gatewayId ?? ''}::${prior.name}`, prior.avatar);
+    }
+  }
+  if (avatarByIdentity.size === 0) return projected;
+  return projected.map((profile) => {
+    if (profile.avatar) return profile;
+    const carried = avatarByIdentity.get(`${profile.gatewayId ?? ''}::${profile.name}`);
+    return carried ? { ...profile, avatar: carried } : profile;
+  });
+}
+
 export interface MultiGatewayCoordinatorDeps {
   readonly runtime: Omit<MultiGatewayRuntime, 'seedSlotSliceIfEmpty'> &
     Partial<Pick<MultiGatewayRuntime, 'seedSlotSliceIfEmpty'>>;
@@ -98,6 +134,12 @@ export interface MultiGatewayCoordinatorDeps {
   readonly getFallbackHandleRegistry?: () => SessionHandleRegistry;
   readonly getFallbackLiveStreamRegistry?: () => LiveStreamRegistry;
   readonly onManageGateways?: () => void;
+  /**
+   * 槽位快照落盘后的头像复核入口（由组合根接头像服务）。
+   * 【为什么不在协调器里直接拉头像】协调器只搬运 profiles.list，不拥有头像缓存与
+   *   归属客户端解析；这里只通知「哪台网关的快照刚更新」，由服务按 gatewayId 隔离补拉。
+   */
+  readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
 }
 
 export type CachedSliceSeedSnapshot = {
@@ -297,7 +339,7 @@ export function createMultiGatewayCoordinator(
 
     if (view.isMultiGateway || health.totalCount >= 2) {
       hadMultiGatewayState = true;
-      state.profiles = view.profiles;
+      state.profiles = projectProfileRows(state, view.profiles);
       state.sessions = view.sessions;
       state.groupRooms = view.groups;
       state.gatewayConnected = health.onlineCount > 0;
@@ -350,7 +392,7 @@ export function createMultiGatewayCoordinator(
       }
     } else if (hadMultiGatewayState) {
       hadMultiGatewayState = false;
-      state.profiles = view.profiles;
+      state.profiles = projectProfileRows(state, view.profiles);
       state.sessions = view.sessions;
       state.groupRooms = view.groups;
       state.gatewayConnected = health.onlineCount > 0;
@@ -500,6 +542,8 @@ export function createMultiGatewayCoordinator(
 
     if (patch.profiles !== undefined || patch.sessions !== undefined || patch.groups !== undefined) {
       runtime.setSlotSlice(gatewayId, patch);
+      // 快照已同步进 state.profiles，头像复核必须非阻塞：槽位更新不能被 get_asset 拖住。
+      deps.onSlotSlicesRefreshed?.(gatewayId);
     }
   }
 
@@ -762,6 +806,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly onPrimaryClientChange?: (client: HermesGatewayClient | null) => void;
   readonly onMultiGatewayConnected?: (gatewayId: string, isFirstOnline: boolean) => void;
   readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
+  readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
 }): {
   readonly runtime: MultiGatewayRuntime;
   readonly coordinator: MultiGatewayCoordinator;
@@ -881,6 +926,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     getFallbackHandleRegistry: deps.getFallbackHandleRegistry,
     getFallbackLiveStreamRegistry: deps.getFallbackLiveStreamRegistry,
     onManageGateways: openConnectionSettings,
+    onSlotSlicesRefreshed: deps.onSlotSlicesRefreshed,
   });
   coordinatorRef = coordinator;
 
