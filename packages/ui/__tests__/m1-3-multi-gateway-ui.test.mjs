@@ -312,8 +312,8 @@ test('M1.3 UI RailEntityRow: 非紧凑行来源微标固定在 Row 2 左侧，�
   assert.ok(titleIdx < subtitleIdx && subtitleIdx < badgeIdx, 'badge 必须位于 Row 2 subtitle 之后（贴行尾右缘）');
   assert.ok(row2BadgeHtml.includes('@Home'), '网关徽标采用 @网关名 形式');
   assert.ok(
-    /style="color:var\(--flux-gw-tint-\d\)"/.test(row2BadgeHtml),
-    '网关徽标颜色必须引用 --flux-gw-tint-N 语义变量（禁止字面色）',
+    /style="color:color-mix\(in srgb, var\(--flux-gw-tint-\d\) 40%, var\(--muted-foreground\)\)"/.test(row2BadgeHtml),
+    '网关徽标颜色必须以 40% --flux-gw-tint-N 混入次要灰（禁止字面色）',
   );
   assert.equal(
     row2BadgeHtml.includes('border-border-subtle'),
