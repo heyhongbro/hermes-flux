@@ -41,7 +41,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 export function Button({ className, variant, size, asChild = false, ...props }: ButtonProps): React.ReactElement {
   const Component = asChild ? Slot : 'button';
-  return <Component className={cn(buttonVariants({ variant, size }), className)} {...props} />;
+  return <Component className={cn(buttonVariants({ variant, size }), className)} data-variant={variant ?? 'default'} {...props} />;
 }
 
 export { buttonVariants };

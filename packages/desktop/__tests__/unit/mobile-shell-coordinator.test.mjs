@@ -435,12 +435,9 @@ test('MobileShellCoordinator 全部动作回调与 Bot 终身工位删除物理�
   actions.onSelectSettingsSubpage('gateway');
   assert.equal(coordinator.buildSnapshot().settingsSubpage, 'gateway');
   actions.onSelectSettingsSubpage('providers');
-  actions.onSelectSettingsSubpage('extensions');
   assert.ok(calls.some(([k, sec]) => k === 'ensureSettingsSectionData' && sec === 'providers'));
-  assert.ok(calls.some(([k, sec]) => k === 'ensureSettingsSectionData' && sec === 'extensions'));
   actions.onOpenSettingsSubpage('providers');
   assert.equal(coordinator.buildSnapshot().settingsSubpage, 'providers');
-  actions.onOpenSettingsSubpage('extensions');
   actions.onOpenSettingsSubpage('gateway');
   actions.onCloseSettings();
   assert.equal(state.isSettingsOpen, false);

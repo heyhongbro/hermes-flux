@@ -3492,10 +3492,9 @@ details[open] > summary > .tool-row__expand {
  * `border` 会把 14px 的内容盒撑成 16px 外径，与同排真图标差 2px，名字起点随之右移。
  */
 .vendor-icon--badge {
-  box-shadow: inset 0 0 0 1px var(--border);
   border-radius: var(--radius-inner, 4px);
-  background: var(--secondary);
-  color: var(--muted-foreground);
+  background: var(--primary-subtle);
+  color: var(--primary);
   font-size: var(--fs-micro, 10px);
   font-weight: 600;
   line-height: 1;
@@ -3504,7 +3503,7 @@ details[open] > summary > .tool-row__expand {
 
 /* 选中行里图标跟随强调色，与整行激活态同频 */
 .model-option.active .vendor-icon--badge {
-  box-shadow: inset 0 0 0 1px var(--primary-border);
+  background: var(--primary-subtle);
   color: var(--primary);
 }
 
@@ -13710,6 +13709,16 @@ html[data-platform="macos"] .flux-lightbox__topbar {
     width: max(100%, 44px);
     height: max(100%, 44px);
   }
+}
+
+/* 设置页内次要按钮降重：Button 基线是 13px/500 + 字距，放在设置页里会让
+   普通操作比行标题还重。这里只收设置弹窗作用域内的 ghost / outline / secondary，
+   主按钮与全局按钮基线保持不动。 */
+.flux-settings button[data-variant='ghost'],
+.flux-settings button[data-variant='outline'],
+.flux-settings button[data-variant='secondary'] {
+  font-weight: 400;
+  letter-spacing: normal;
 }
 
 

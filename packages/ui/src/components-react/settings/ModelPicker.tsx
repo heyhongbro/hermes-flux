@@ -146,7 +146,7 @@ export function ModelOptionRow({
   size?: 'compact' | 'comfortable';
 }): React.ReactElement {
   const view: ModelPresentation = presentModel(modelId, providerName);
-  const nameClass = size === 'comfortable' ? 'text-body font-medium' : 'text-caption';
+  const nameClass = size === 'comfortable' ? 'text-body font-medium' : 'text-aux';
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
       <ModelVendorIcon modelId={modelId} providerName={providerName} />
@@ -521,7 +521,7 @@ export function ModelPickerDialog({
       >
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-5">
           <div className="flex min-w-0 items-center gap-2">
-            <DialogTitle className="truncate text-section font-medium text-foreground">{title}</DialogTitle>
+            <DialogTitle className="truncate text-section font-semibold text-foreground">{title}</DialogTitle>
             <span className="shrink-0 rounded-full surface-raised px-2 text-caption text-muted-foreground">
               {t('settings.providerModels', { count: models.length })}
             </span>
@@ -994,7 +994,7 @@ export function GroupedModelSelect({
                                       providerName={group.name}
                                       size={16}
                                     />
-                                    <span className="min-w-0 flex-1 truncate text-body">{view.name}</span>
+                                    <span className="min-w-0 flex-1 truncate text-aux">{view.name}</span>
                                   </span>
                                   {isSelected ? (
                                     <Check

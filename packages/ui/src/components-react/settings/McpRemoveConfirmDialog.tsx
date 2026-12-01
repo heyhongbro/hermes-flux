@@ -47,7 +47,7 @@ export function McpRemoveConfirmDialog({
         className="flex max-h-modal-sm w-full max-w-md flex-col gap-0 overflow-hidden rounded-window p-0"
       >
         <div className="px-5 pb-2 pt-5">
-          <DialogTitle className="text-section font-medium text-foreground">
+          <DialogTitle className="text-section font-semibold text-foreground">
             {t('bot.mcpRemoveConfirmTitle')}
           </DialogTitle>
         </div>

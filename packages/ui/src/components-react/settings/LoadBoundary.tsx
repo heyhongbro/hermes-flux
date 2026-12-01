@@ -30,7 +30,7 @@ export function LoadBoundary<T>({
   }
   if (state.status === 'error') {
     return (
-      <div className="flex flex-col items-start gap-2 rounded-panel surface-raised px-4 py-3">
+      <div className="flex flex-col items-start gap-2 py-3">
         <span className="text-body text-destructive">{t('settings.loadFailed')}</span>
         <span className="text-caption text-muted-foreground">{state.message}</span>
         <Button variant="outline" size="sm" type="button" onClick={onRetry}>

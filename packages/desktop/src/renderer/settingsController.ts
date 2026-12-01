@@ -60,6 +60,10 @@ export type SettingsSectionId =
   | 'projects'
   | 'providers'
   | 'agents'
+  /**
+   * 已无导航入口与面板（扩展页已下线），仅保留为 MCP/技能数据的预取键：
+   * 移动端新会话统计仍需 `settingsMcp` / `settingsSkills` 计数。
+   */
   | 'extensions'
   | 'about';
 

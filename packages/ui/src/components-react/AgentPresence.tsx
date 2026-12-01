@@ -199,10 +199,13 @@ export function formatPresenceTarget(tool: PresenceToolKind, target: string): st
 }
 
 /**
- * 把 `renderBotAvatar` 产出的两颗瞳孔包进带 `conv-presence__eyes` 的眼组。
+ * 把头像 SVG 里成对出现的瞳孔圆包进带 `conv-presence__eyes` 的眼组。
  *
  * 【设计意图 (Why)】眨眼必须作用在一个可整体 scaleY 的 `<g>` 上，
  *   而共享头像原语产出的 SVG 里瞳孔是裸 `<circle>`，没有可挂载的容器。
+ *
+ * 【设计变更 (Note)】`renderBotAvatar` 的默认兜底已改为「渐变底 + 首字母」，
+ *   不再有瞳孔；本包装只对仍含两颗 `<circle>` 的资产生效，无瞳孔时原样返回（不产出空眼组）。
  *
  * 【防范的历史坑 (Pitfall)】不能修改 `renderBotAvatar` 去无条件输出眼组：
  *   左轨、标题栏、群聊拼图、任务弹窗全部是它的消费者，多出一层 `<g>` 会改变
@@ -210,7 +213,7 @@ export function formatPresenceTarget(tool: PresenceToolKind, target: string): st
  *
  * 【约束与规则 (Rules)】
  *   1. 只在确实存在两颗瞳孔圆时包装；真实资产 `<img>` 与异常输入原样返回；
- *   2. 包装区间是「倒数第二个 `<circle`」到 `</svg>`，与具体坐标无关，形状分支无关。
+ *   2. 包装区间是「倒数第二个 `<circle`」到 `</svg>`，与具体坐标、形状分支无关。
  */
 function wrapBlinkEyes(avatarHtml: string): string {
   const lastCircle = avatarHtml.lastIndexOf('<circle');

@@ -20,15 +20,15 @@ export type BotAvatarState =
  */
 export type BotAvatarBadge = 'none' | 'checked' | 'locked' | 'default';
 
-/** 名称截断预算：112px 宽轨道下支持 16 显示单位（如 `flux-product` / 8 个汉字）。 */
+/** 名称截断预算：96px 宽轨道下保留 16 显示单位，超宽由 CSS truncate 兜底。 */
 const LABEL_MAX_UNITS = 16;
 
 const SIZE = {
   regular: {
-    cell: 'w-28 flex-col items-center gap-2 rounded-card border border-transparent px-1 py-2 transition-colors',
-    face: 'size-14',
-    glyph: 'size-7',
-    badge: 'size-5 -bottom-1 -right-1',
+    cell: 'w-20 flex-col items-center gap-2 rounded-card border border-transparent px-1 py-2 transition-colors',
+    face: 'size-9',
+    glyph: 'size-5',
+    badge: 'size-4 -bottom-1 -right-1',
     badgeGlyph: 'size-3',
     lockGlyph: 'size-3',
     name: 'w-full text-center',
@@ -53,7 +53,7 @@ const SIZE = {
  *   「这个提供商配置到哪些 Bot」在设置里出现两处：提供商列表的成员网格、
  *   添加端点弹框的「启用 BOT」。两处问的是同一个问题，只是作用时机不同
  *   （改既有绑定 / 建端点时一次写入）。它们必须是同一个组件的两档尺寸：
- *   列表页有充足空间，用 56px 头像竖排宽格，保证常用中英文名称完整可读；
+ *   列表页有充足空间，用 36px 头像（与 BOT 列表头像 36px 对齐）竖排宽格，保证常用中英文名称完整可读；
  *   弹框高度受硬限，用 32px 头像横排，否则头像网格会把「保存」推出可达区。
  *   差异只允许是尺寸与排布，语义模型（状态、角标、截断、兜底）必须完全共用。
  *
@@ -64,9 +64,9 @@ const SIZE = {
  *   4. 锁定角标用反色描边环，保证 1x 下与普通对号清晰可辨。
  *
  * 【约束与规则 (Rules)】
- *   1. 头像两档：regular 56px（格宽 112px，与 `agent-grid` 轨道同值）、compact 32px；
+ *   1. 头像两档：regular 36px（与 BOT 列表头像 36px 对齐，格宽 80px，与 `agent-grid` 轨道同值）、compact 32px；
  *   2. 名称最多 16 个显示单位，完整名称留在 `title` 与 `aria-label`，截断不丢信息；
- *   3. 名称字号消费 `--ui-text-caption`（11px × 用户字号档位），不写死 px；
+ *   3. 名称字号走设计系统 `text-caption`（11px）语义档，与其余说明文字同源，不写内联 px；
  *   4. 角标由 `badge` 单一枚举决定：`none` 无角标、`checked` 主色实心对号、
  *      `default` 名字下方「默认」微标（不遮脸）、`locked` 描边环锁形；
  *   5. `state` 是判别联合，当前默认由 `badge="default"` 表达，已无 `current` 绿环态；
@@ -119,7 +119,7 @@ export function BotAvatarToggle({
   const nameNode = (
     <span
       className={[
-        'truncate font-ui leading-tight',
+        'truncate font-ui leading-tight text-caption',
         s.name,
         compact ? 'text-left' : '',
         badge === 'locked' || badge === 'default'
@@ -128,7 +128,6 @@ export function BotAvatarToggle({
             ? 'font-medium text-muted-foreground'
             : 'font-medium text-secondary-foreground',
       ].join(' ')}
-      style={{ fontSize: 'var(--ui-text-caption, var(--fs-caption))' }}
     >
       {truncateProfileLabel(displayName, LABEL_MAX_UNITS)}
     </span>
@@ -158,7 +157,7 @@ export function BotAvatarToggle({
         aria-controls={expandable?.controls}
         onChange={onToggle}
       />
-      {/* 头像本身就是勾选面：56px 竖排格把「默认」移至名字下方，绝不遮挡头像脸部。 */}
+      {/* 头像本身就是勾选面：36px 竖排格（与 BOT 列表头像 36px 对齐）把「默认」移至名字下方，绝不遮挡头像脸部。 */}
       <span className="relative">
         <span
           className={[
@@ -217,10 +216,9 @@ export function BotAvatarToggle({
             <span
               aria-hidden="true"
               data-bot-badge="default"
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-warning/40 bg-popover px-2 text-micro font-semibold text-foreground"
+              className="whitespace-nowrap text-micro font-medium text-muted-foreground"
             >
-              <span className="size-1 shrink-0 rounded-full bg-warning" />
-              <span>{t('settings.agentDefault')}</span>
+              {t('settings.agentDefault')}
             </span>
           ) : null}
         </span>

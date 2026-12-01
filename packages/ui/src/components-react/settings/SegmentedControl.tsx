@@ -76,7 +76,7 @@ export function SegmentedControl<T extends string>({
               data-segmented-value={option.value}
               onClick={() => onChange(option.value)}
               className={cn(
-                'flex h-9 flex-1 items-center justify-center gap-2 rounded-card text-body transition-colors',
+                'flex h-9 flex-1 items-center justify-center gap-2 rounded-card text-caption transition-colors',
                 active
                   ? 'bg-popover font-semibold text-foreground shadow-card'
                   : 'font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',

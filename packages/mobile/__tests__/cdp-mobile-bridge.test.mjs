@@ -605,7 +605,6 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
         hasAppearance: Boolean(document.querySelector('[data-testid="mobile-settings-row-appearance"]')),
         hasGateway: Boolean(document.querySelector('[data-testid="mobile-settings-row-gateway"]')),
         hasProviders: Boolean(document.querySelector('[data-testid="mobile-settings-row-providers"]')),
-        hasExtensions: Boolean(document.querySelector('[data-testid="mobile-settings-row-extensions"]')),
         hasAbout: Boolean(document.querySelector('[data-testid="mobile-settings-row-about"]')),
         hasInlineGatewayInput: Boolean(document.querySelector('.m-settings-page input[type="url"]')),
       };
@@ -613,7 +612,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     returnByValue: true,
   });
   assert.equal(settingsMenuCheck.result.value.settingsAboveBotSubpage, true, `.m-settings-page zIndex (${settingsMenuCheck.result.value.settingsZ}) must exceed .m-bot-subpage zIndex (${settingsMenuCheck.result.value.botSubZ})`);
-  assert.equal(settingsMenuCheck.result.value.hasAppearance && settingsMenuCheck.result.value.hasGateway && settingsMenuCheck.result.value.hasProviders && settingsMenuCheck.result.value.hasExtensions && settingsMenuCheck.result.value.hasAbout, true, 'Root settings must present grouped drill-down menu rows');
+  assert.equal(settingsMenuCheck.result.value.hasAppearance && settingsMenuCheck.result.value.hasGateway && settingsMenuCheck.result.value.hasProviders && settingsMenuCheck.result.value.hasAbout, true, 'Root settings must present grouped drill-down menu rows');
   assert.equal(settingsMenuCheck.result.value.hasInlineGatewayInput, false, 'Root settings must not inline-expand gateway form directly');
 
   await send('Runtime.evaluate', {
@@ -668,34 +667,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.deepEqual(providersLayoutCheck.result.value.smallBtns, [], 'All visible embedded settings buttons must be >=44x44px');
   assert.ok(providersLayoutCheck.result.value.scrollWidth <= providersLayoutCheck.result.value.innerWidth + 2, 'Providers subpage must fit 390px viewport with zero horizontal overflow');
 
-  // 退回菜单并进入 extensions，验证无横向溢出与按钮热区 >=44px
-  await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-settings-back"]')?.click()`,
-  });
-  await new Promise((r) => setTimeout(r, 120));
-  await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-settings-row-extensions"]')?.click()`,
-  });
-  await new Promise((r) => setTimeout(r, 120));
-  const extensionsLayoutCheck = await send('Runtime.evaluate', {
-    expression: `(() => {
-      const smallPills = Array.from(document.querySelectorAll('.m-settings-embedded-panel button'))
-        .filter((b) => {
-          const r = b.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
-        })
-        .map((b) => b.textContent?.trim());
-      return {
-        smallPills,
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
-      };
-    })()`,
-    returnByValue: true,
-  });
-  assert.deepEqual(extensionsLayoutCheck.result.value.smallPills, [], 'Extensions subpage buttons must meet >=44x44px');
-  assert.ok(extensionsLayoutCheck.result.value.scrollWidth <= extensionsLayoutCheck.result.value.innerWidth + 2, 'Extensions subpage must fit 390px viewport cleanly');
-
+  // 退回根菜单，再回退关闭设置（扩展子页已下线，不再验证该页布局）
   await send('Runtime.evaluate', {
     expression: `document.querySelector('[data-testid="mobile-settings-back"]')?.click()`,
   });

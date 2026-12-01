@@ -134,7 +134,7 @@ export function BotHeroCarousel({
     <aside
       data-bot-carousel="true"
       data-bot-rail-expanded={expanded ? 'true' : 'false'}
-      className="relative flex h-full shrink-0 flex-col border-r border-border-subtle bg-sidebar ease-out"
+      className="relative flex h-full shrink-0 flex-col ease-out"
       style={{
         width: expanded ? 204 : 64,
         transitionProperty: 'width',
@@ -145,7 +145,7 @@ export function BotHeroCarousel({
       {expanded ? (
         <div className="flex shrink-0 flex-col gap-2 px-3 pb-2 pt-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-caption font-semibold text-secondary-foreground">
+            <span className="truncate text-aux font-semibold text-secondary-foreground">
               {t('bot.railTitle', { count: roster.length })}
             </span>
           </div>
@@ -178,7 +178,7 @@ export function BotHeroCarousel({
           <>
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-2 top-0 rounded-card bg-card-active shadow-card transition-transform duration-200 ease-out"
+              className="pointer-events-none absolute inset-x-2 top-0 rounded-card bg-card-active transition-transform duration-200 ease-out"
               style={{
                 height: glider.height,
                 transform: `translate3d(0, ${glider.top}px, 0)`,

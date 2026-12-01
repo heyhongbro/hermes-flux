@@ -9,9 +9,13 @@ import * as React from 'react';
  *   标题独占一行，解释在下一行可换行。
  *
  * 【约束与规则 (Rules)】
- *   1. 标题字阶 `text-section`（14px/500），解释字阶 `text-caption`（11px/500）；
+ *   1. 标题字阶 `text-section`（14px/600），解释字阶 `text-caption`（11px/500）；
+ *      【为什么用 14px】扁平排版下用 14px/600 与 13px 行标签拉开字重层级，
+ *      16px 会显得压过正文；
  *   2. 解释允许换行，不 `truncate`，不做单行椭圆；
- *   3. `meta` 是可选计数徽标，钉在标题右侧，不参与宽度竞争。
+ *   3. `meta` 是可选计数徽标，钉在标题右侧，不参与宽度竞争；
+ *   4. 本组件不承担分区留白：上方 24px 由父级 `gap-6`、下方 16px 由 `SettingSection` 的
+ *      `gap-4` 提供，禁止在这里再叠 margin 造成双份间距。
  */
 export function SettingsSectionHeading({
   title,
@@ -25,7 +29,7 @@ export function SettingsSectionHeading({
   action?: React.ReactNode;
 }): React.ReactElement {
   return (
-    <div className="mb-2 flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-section font-semibold text-foreground">{title}</h3>
         {meta || action ? (

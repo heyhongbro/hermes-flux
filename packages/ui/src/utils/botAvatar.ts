@@ -4,17 +4,42 @@
  * 设计意图 (Why)：头像资产来自网关（Base64 Data URL / HTTP URL / 本地文件 URL），
  *   渲染规则必须只有一处，否则微轨、会话行、群聊拼图、任务弹窗会各自漂移出不同兜底。
  * 防范的历史坑 (Pitfall)：该函数一度寄生在 LeftRail 模板文件里，模板迁 React 后变成"模板文件只为导出它而活着"的僵尸。
- * 约束与规则 (Rules)：优先真实 <img>；仅在明确无资产时回退确定性几何图腾；色值只用 Token（两个品牌色有 gate-theme-allow）。
+ * 约束与规则 (Rules)：优先真实 <img>；无资产时回退「按名字哈希选语义色相做 135° 渐变 + 首字母」，
+ *   颜色只走 token（--primary/--success/--warning 与 --primary-foreground），不写死任何色值。
  */
 
 // gate-theme-allow: 适配全皮肤主题色彩，消除与暗黑界面的冲突
 import { escapeHtml } from './html.js';
 import { resolveAvatarSizeAttributes, resolveAvatarSizeCss } from './avatarSize.js';
-const XIAOFAWANG_YELLOW = 'var(--foreground)';
-// gate-theme-allow: 1:1 对齐官方 Bot 双眼瞳孔自然黑，属品牌资产固定色而非皮肤面
-const BOT_PUPIL_BLACK = '#18181B';
 
 export { escapeHtml };
+
+/** 默认头像的 SVG 视口边长：字号、半宽都按它折算，随外层尺寸等比缩放。 */
+const BOT_AVATAR_VIEWBOX = 36;
+/** 首字母字号占视口边长的比例（36 → 15），保证小头像里也清晰可读。 */
+const BOT_AVATAR_LETTER_RATIO = 0.42;
+
+/**
+ * 默认头像的首字母：取 `displayName || name` 的第一个 Unicode 码位。
+ *
+ * 【约束与规则】按码位切分（`Array.from`）而不是 `charAt`，否则 emoji/生僻字会被劈成半个代理对；
+ *   英文转大写后仍只保留一个码位（'ß'.toUpperCase() 是 'SS'，必须再截断）；中文原样；
+ *   空名回退 'A'，保证 SVG 里永远有一个可读字符。
+ */
+function resolveAvatarInitial(displayName?: string, name?: string): string {
+  const raw = (displayName || name || '').trim();
+  const first = Array.from(raw)[0];
+  if (!first) return 'A';
+  return Array.from(first.toUpperCase())[0] || 'A';
+}
+
+/*
+ * 以下两色仅群聊拼图的「三角」成员格使用（单个 Bot 头像已不再有瞳孔与三角特例，
+ * 见 renderBotAvatar）。刻意留在群聊拼图旁边，避免被误当成默认头像的调色板。
+ */
+const XIAOFAWANG_YELLOW = 'var(--foreground)';
+// gate-theme-allow: 群聊拼图沿用官方 Bot 双眼瞳孔自然黑，属品牌资产固定色而非皮肤面
+const BOT_PUPIL_BLACK = '#18181B';
 
 /**
  * 群聊拼图头像：2 人左右分栏、3-4 人 2x2 网格。
@@ -111,19 +136,23 @@ export function renderGroupCollageAvatar(
 }
 
 /**
- * Bot 头像渲染（唯一实现）：真实资产优先，缺失时回退确定性几何图腾。
+ * Bot 头像渲染（唯一实现）：真实资产优先，缺失时回退「语义色渐变 + 首字母」。
  *
  * 【设计意图】微轨、抽屉行、标题栏、群聊拼图、任务弹窗共用同一资产管线，
- *   真实 `<img>`（Base64 / HTTP / file URL）优先；无资产时用「形状 × 色调」二维哈希给出
- *   确定性几何图腾，保证同一 Bot 每次渲染一致、不同 Bot 可区分。
- * 【防范的历史坑】早期只 7 种形状，其中 5 种落到同一个 rect 兜底分支，实测 3 个 Bot
- *   全渲染成同一块橙色方块，微轨完全无法辨认（真实截图取证）。
+ *   真实 `<img>`（Base64 / HTTP / file URL）优先；无资产时按「名字哈希 → 语义色相」
+ *   生成 135° 线性渐变底并叠一个首字母，保证同一 Bot 每次渲染一致、不同 Bot 可区分，
+ *   且深浅主题下颜色都由 token 自动换肤。
+ * 【防范的历史坑】旧实现用「形状 × 色调」二维哈希画几何图腾外加两颗黑瞳孔：
+ *   形状档位实际只落在少数几个 rect 分支（多个 Bot 渲染成同一块方块），
+ *   瞳孔又是写死色值，暗色主题下像一块脏斑。现在只保留一种可读性更高的表达。
  * 【约束与规则】
- *   1. 色调只取皮肤语义槽，禁止硬编码色值；
+ *   1. 色相只取语义槽 `--primary` / `--success` / `--warning`，前景取 `--primary-foreground`，
+ *      禁止硬编码任何色值；
  *   2. 尺寸形参接受 `number | string`（微轨站点卡是 clamp 动态量），解析与白名单
  *      统一收敛到 utils/avatarSize.ts（纯函数，可被单测与变异测试直接命中）；
- *   3. shape 默认 'rounded'（8px 圆角方形）；在场指示器的 56px 正圆传 'circle'。
- *      三角形分支不参与圆角计算——圆形裁切会把三个尖角削掉，反而失去辨识度。
+ *   3. shape 默认 'rounded'（rx=8 圆角方形）；在场指示器的 56px 正圆传 'circle'；
+ *   4. 渐变 id 由名字哈希派生：同页不同 Bot 不共享 id；同名 Bot 的渐变定义完全相同，
+ *      重复出现时解析到哪一份都等价。首字母取 `displayName || name` 的第一个码位。
  */
 export function renderBotAvatar(
   name: string,
@@ -153,43 +182,35 @@ export function renderBotAvatar(
     " alt="${escapeHtml(displayName || name)}" />`;
   }
 
+  // 名字决定色相与渐变 id：同一 Bot 永远同色，不同 Bot 的 <linearGradient> 互不串用。
   const cleanName = (name || 'agent').toLowerCase().trim();
-
   let hash = 0;
   for (const ch of cleanName) {
     hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   }
-
-  if (cleanName.includes('xiaofawang')) {
-    return `
-      <svg${dimAttrs} viewBox="0 0 36 36" fill="none" style="width: ${cssSize}; height: ${cssSize}; flex-shrink: 0; display: block;">
-        <path d="M18 4.5 C19.2 2.5 21.8 2.5 23 4.5 L34 26 C35.2 28.2 33.8 31 31.2 31 L6.8 31 C4.2 31 2.8 28.2 4 26 Z" fill="${XIAOFAWANG_YELLOW}" />
-        <circle cx="15" cy="18" r="1.8" fill="${BOT_PUPIL_BLACK}" />
-        <circle cx="23" cy="18" r="1.8" fill="${BOT_PUPIL_BLACK}" />
-      </svg>
-    `;
-  }
-
-  // 4 种形状 × 3 种色调 = 12 种可辨识组合，足以区分常见 Bot 数量
-  const shapes = ['circle', 'squircle', 'hexagon', 'pill'] as const;
   const tones = ['--primary', '--success', '--warning'] as const;
-  const pickedShape = shapes[hash % shapes.length];
-  const pickedTone = tones[Math.floor(hash / shapes.length) % tones.length];
+  const pickedTone = tones[hash % tones.length];
+  const gradientId = `bot-avatar-grad-${hash.toString(36)}`;
 
-  const body = pickedShape === 'circle'
-    ? `<circle cx="18" cy="18" r="13" fill="var(${pickedTone})" />`
-    : pickedShape === 'hexagon'
-      ? `<path d="M18 5 L30 12 L30 25 L18 32 L6 25 L6 12 Z" fill="var(${pickedTone})" />`
-      : pickedShape === 'pill'
-        ? `<rect x="6" y="9" width="24" height="18" rx="9" fill="var(${pickedTone})" />`
-        : `<rect x="5" y="5" width="26" height="26" rx="7" fill="var(${pickedTone})" />`;
+  // viewBox 固定 36：字号按边长 0.42 折算（36 → 15），随 SVG 等比缩放，无需解析 cssSize。
+  const half = BOT_AVATAR_VIEWBOX / 2;
+  const letterFontSize = Math.round(BOT_AVATAR_VIEWBOX * BOT_AVATAR_LETTER_RATIO);
+  const initial = resolveAvatarInitial(displayName, name);
+
+  const body = shape === 'circle'
+    ? `<circle cx="${half}" cy="${half}" r="${half}" fill="url(#${gradientId})" />`
+    : `<rect width="${BOT_AVATAR_VIEWBOX}" height="${BOT_AVATAR_VIEWBOX}" rx="8" fill="url(#${gradientId})" />`;
 
   return `
-    <svg${dimAttrs} viewBox="0 0 36 36" fill="none" style="width: ${cssSize}; height: ${cssSize}; flex-shrink: 0; display: block;">
-      <rect width="36" height="36" rx="${shape === 'circle' ? 18 : 8}" fill="var(--panel)" />
+    <svg${dimAttrs} viewBox="0 0 ${BOT_AVATAR_VIEWBOX} ${BOT_AVATAR_VIEWBOX}" fill="none" style="width: ${cssSize}; height: ${cssSize}; flex-shrink: 0; display: block;">
+      <defs>
+        <linearGradient id="${gradientId}" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="var(${pickedTone})" stop-opacity="1" />
+          <stop offset="1" stop-color="var(${pickedTone})" stop-opacity="0.62" />
+        </linearGradient>
+      </defs>
       ${body}
-      <circle cx="14" cy="17" r="1.8" fill="${BOT_PUPIL_BLACK}" />
-      <circle cx="22" cy="17" r="1.8" fill="${BOT_PUPIL_BLACK}" />
+      <text x="${half}" y="${half}" fill="var(--primary-foreground)" font-size="${letterFontSize}" font-weight="600" text-anchor="middle" dominant-baseline="central" style="font-family: var(--font-sans);">${escapeHtml(initial)}</text>
     </svg>
   `;
 }

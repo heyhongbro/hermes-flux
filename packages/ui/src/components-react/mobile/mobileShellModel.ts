@@ -56,7 +56,6 @@ export type MobileSettingsSubpage =
   | 'projects'
   | 'gateway'
   | 'providers'
-  | 'extensions'
   | 'about'
   | null;
 export type MobileBotSubpage = 'identity' | 'model' | 'soul' | 'skills' | 'toolsets' | 'mcp' | 'memory' | null;

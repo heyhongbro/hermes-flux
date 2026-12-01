@@ -184,7 +184,7 @@ test('设置中心关闭时必须渲染空 DOM（不保留隐藏壳）', () => {
 test('导航只有真实能力域：不出现竞品分组名，也不出现任何占位域', () => {
   setLocale('zh-CN');
   const html = render();
-  assert.equal(SETTINGS_SECTIONS.length, 8);
+  assert.equal(SETTINGS_SECTIONS.length, 7);
   for (const section of SETTINGS_SECTIONS) assert.ok(html.includes(`data-settings-section="${section.id}"`), `缺少导航项 ${section.id}`);
   for (const banned of ['OPENCHAMBER', 'tunnels', 'websearch', 'notifications', 'usage', 'keybindings']) {
     assert.equal(html.includes(banned), false, `导航不得残留竞品域 ${banned}`);
@@ -295,18 +295,16 @@ test('网关页表单值来自快照，且给出真实连接状态', () => {
   assert.ok(html.includes(t('settings.saveAndConnect')));
 });
 
-test('扩展页分别渲染 MCP 运行态与技能清单', () => {
+test('扩展页已下线：导航与检索索引都不再暴露全局扩展入口', () => {
   setLocale('zh-CN');
-  const html = render({
-    section: 'extensions',
-    mcp: { status: 'ready', data: [{ name: 'github', transport: 'stdio', toolCount: 7, connected: true, disabled: false, status: 'connected' }] },
-    skills: { status: 'ready', data: [{ name: 'code-review', category: 'builtin' }] },
-  });
-  assert.ok(html.includes('github'));
-  assert.ok(html.includes('code-review'));
-  assert.ok(html.includes(t('settings.mcpToolCount', { count: 7 })));
-  assert.ok(html.includes('data-skill-group="builtin"'), '技能必须按 category 分组，不能混排成一堆徽标');
-  assert.ok(html.includes('data-atom="surface"'), 'MCP 行必须走 Surface 原子，与其他工作台卡片同一物理层级');
+  assert.equal(SETTINGS_SECTIONS.some((section) => section.id === 'extensions'), false, '导航不得保留扩展分区');
+  assert.equal(
+    SETTINGS_SEARCH_ENTRIES.some((entry) => entry.id === 'ext-mcp' || entry.id === 'ext-skills'),
+    false,
+    '检索索引不得保留扩展页锚点',
+  );
+  const html = render();
+  assert.equal(html.includes('data-settings-section="extensions"'), false, '设置弹窗不得渲染扩展导航项');
 });
 
 /** 构造 BOT 面板详情：能力清单显式标为非权威，避免测试把"没返回"当成"空配置"。 */
@@ -502,14 +500,21 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
   assert.ok(dirtyHtml.includes('data-bot-cap-search="skills"'), '技能分页必须提供即时搜索框');
   assert.ok(dirtyHtml.includes('data-bot-install-skill="true"'), '技能分页必须直出安装技能按钮');
   assert.ok(dirtyHtml.includes('data-bot-add-mcp="true"'), 'MCP 分页必须直出新增 MCP 按钮');
-  assert.ok((dirtyHtml.match(/data-atom="surface"/g) || []).length >= 1, '长期记忆只读卡必须使用 Surface');
+  {
+    const basicPanel = dirtyHtml.slice(
+      dirtyHtml.indexOf('data-bot-tabpanel="basic"'),
+      dirtyHtml.indexOf('data-bot-tabpanel="soul"'),
+    );
+    assert.ok(basicPanel.length > 0, '必须能切出 basic 页签（防止切片失效后空断言假绿）');
+    assert.equal(basicPanel.includes(t('bot.memoryTitle')), false, 'basic 页签不得再渲染长期记忆只读卡');
+    assert.equal(basicPanel.includes(t('bot.memoryLocked')), false, 'basic 页签不得再渲染长期记忆隔离徽标');
+  }
   assert.ok(dirtyHtml.includes('lg:grid-cols-2'), '能力开关列表在宽屏下必须走双列网格');
   assert.ok(dirtyHtml.includes(t('bot.capFilterAll', { count: 2 })), '分页筛选胶囊必须展示全部计数');
   assert.ok(dirtyHtml.includes(t('bot.capabilityReadonly')), '非权威能力区必须展示只读摘要');
   assert.ok(dirtyHtml.includes(t('bot.soulLines', { count: 1 })), 'SOUL Studio 页脚必须展示实时行数');
   assert.ok(dirtyHtml.includes(t('bot.soulCount', { bytes: 5 })), 'SOUL Studio 页脚必须展示实时字节数');
   assert.ok(dirtyHtml.includes(t('bot.draftNotice')), '有草稿时悬浮胶囊条必须提示未保存修改');
-  assert.ok(dirtyHtml.includes(t('bot.memoryLocked')), '长期记忆只读卡必须直出隔离徽标');
   assert.equal(dirtyHtml.includes('data-bot-section="memory"'), false, '长期记忆不再藏进空洞折叠抽屉');
 });
 
@@ -926,8 +931,13 @@ test('BOT 能力矩阵：逐项开关、非权威清单只读、MCP 未知不画
   assert.ok(html.includes(t('bot.mcpOnline')), '已连接 MCP 必须显示在线');
   assert.ok(html.includes(t('bot.mcpUnknown')), '探活没有结论时必须显示状态未知');
   assert.equal(html.includes(t('bot.mcpOffline')), false, '未知状态不得被画成离线红灯');
-  assert.ok(html.includes(t('bot.memoryTitle')));
-  assert.ok(html.includes(t('bot.memoryNotice')));
+  {
+    const basicPanel = html.slice(html.indexOf('data-bot-tabpanel="basic"'), html.indexOf('data-bot-tabpanel="soul"'));
+    assert.ok(basicPanel.length > 0, '必须能切出 basic 页签（防止切片失效后空断言假绿）');
+    assert.equal(basicPanel.includes(t('bot.memoryTitle')), false, 'basic 页签不得再渲染长期记忆卡片标题');
+    assert.equal(basicPanel.includes(t('bot.memoryLocked')), false, 'basic 页签不得再渲染长期记忆隔离徽标');
+  }
+  assert.ok(html.includes(t('bot.memoryNotice')), '记忆页签（constellation）仍保留，页脚说明不得一起删掉');
   assert.equal(html.includes('id="bot-memory"'), false, '长期记忆不得提供编辑入口');
 
   const readonly = render({
@@ -1127,17 +1137,14 @@ test('设置域注册表：未知 section 回落到第一个域，旧 connection
 
   setLocale('zh-CN');
   const translate = (key) => t(key);
-  assert.equal(filterSettingsSections(SETTINGS_SECTIONS, '', translate).length, 8);
+  assert.equal(filterSettingsSections(SETTINGS_SECTIONS, '', translate).length, 7);
   assert.deepEqual(
     filterSettingsSections(SETTINGS_SECTIONS, '提供方', translate).map((section) => section.id),
     ['providers'],
   );
   assert.deepEqual(filterSettingsSections(SETTINGS_SECTIONS, 'zzz', translate), []);
   setLocale('en-US');
-  assert.deepEqual(
-    filterSettingsSections(SETTINGS_SECTIONS, 'extension', translate).map((section) => section.id),
-    ['extensions'],
-  );
+  assert.deepEqual(filterSettingsSections(SETTINGS_SECTIONS, 'extension', translate), []);
   setLocale('zh-CN');
 });
 
@@ -1246,7 +1253,7 @@ test('生效范围是每个 Agent 一个格子：头像 + 名称 + 勾选框，�
   assert.equal(/data-profile-slot=/.test(html), false, '不得再出现首字母头像槽位');
 });
 
-test('Agent 成员网格：56px 大头像、112px 宽轨道、常规名完整展示但 title 保留全名，不再绘默认绿环', () => {
+test('Agent 成员网格：36px 头像、80px 宽轨道、常规名完整展示但 title 保留全名，不再绘默认绿环', () => {
   setLocale('zh-CN');
   const longName = 'auralis-infrastructure-ops';
   const html = render(providerSnapshot({
@@ -1263,17 +1270,22 @@ test('Agent 成员网格：56px 大头像、112px 宽轨道、常规名完整展
       })],
     },
   }));
-  assert.ok(html.includes('w-28'), '成员轨道放宽至 112px（w-28），让常规英文与中文名完整显示');
-  assert.ok(html.includes('size-14'), '头像放大到 56px（size-14）');
+  assert.ok(html.includes('w-20'), '成员轨道收紧至 80px（w-20），减小横向空隙');
+  assert.ok(html.includes('size-9'), '头像尺寸为 36px（size-9，与 BOT 列表一致）');
   assert.equal(html.includes('min-h-15'), false, '不再保留 60px 高的正方形卡片');
-  assert.equal(html.includes('w-20'), false, '不再保留 80px 宽的正方形卡片');
-  assert.ok(html.includes('agent-grid'), '网格按 112px 固定轨道自动铺列，行数随数量增长');
+  assert.ok(html.includes('w-20'), '格宽收到 80px（w-20）');
+  assert.ok(html.includes('agent-grid'), '网格按 80px 固定轨道自动铺列，行数随数量增长');
   const tailwindCss = fs.readFileSync(path.resolve(import.meta.dirname, '../src/tailwind-entry.css'), 'utf8');
   assert.ok(
-    /@utility agent-grid\s*\{[\s\S]*--spacing:\s*4px;[\s\S]*112px/.test(tailwindCss),
-    'tailwind-entry.css 的 .agent-grid 必须锁定 --spacing: 4px 与 112px 轨道，避免受 13px 根字号缩放错位',
+    /@utility agent-grid\s*\{[\s\S]*--spacing:\s*4px;[\s\S]*80px/.test(tailwindCss),
+    'tailwind-entry.css 的 .agent-grid 必须锁定 --spacing: 4px 与 80px 轨道，避免受 13px 根字号缩放错位',
   );
-  assert.ok(html.includes('--ui-text-caption'), '名称字号必须消费用户字号档位变量');
+  const longNameCell = agentCell(html, 'default');
+  assert.ok(
+    /class="[^"]*\btext-caption\b[^"]*"[^>]*>auralis-infrast/.test(longNameCell),
+    '名称字号必须走 text-caption 语义档，与其余说明文字同源',
+  );
+  assert.equal(longNameCell.includes('font-size'), false, '名称不得再用内联 fontSize 覆写字号档');
   assert.ok(html.includes('auralis-infrast…'), '超长英文名按 16 个半角单位截断，与 112px 轨道匹配');
   assert.ok(html.includes('>基础设施运维助手<'), '8 个汉字以内中文名完整显示，不再腰斩');
   assert.ok(html.includes('基础设施运维保…'), '超出 16 单位的超长中文名按预算预留省略号');
@@ -1304,11 +1316,11 @@ test('Agent 成员网格：普通勾选与当前默认以名字下方微标区�
   assert.ok(active.includes('lucide-check'), '可编辑默认成员必须保留勾选对号图标');
   const defaultBadgeTag = active.match(/<span[^>]*data-bot-badge="default"[^>]*>/);
   assert.ok(defaultBadgeTag, '必须找到默认微标节点');
-  assert.ok(defaultBadgeTag[0].includes('text-foreground'), '默认微标节点本身必须使用 text-foreground 高对比前景色');
-  assert.ok(defaultBadgeTag[0].includes('border-warning/40'), '默认微标须保留克制警示描边');
+  assert.ok(defaultBadgeTag[0].includes('text-muted-foreground'), '默认标识用次要文字色，不抢主信息');
+  assert.equal(defaultBadgeTag[0].includes('border'), false, '默认标识不再画描边胶囊');
   assert.ok(active.includes(`>${t('settings.agentDefault')}<`), '默认角标应展示简明「默认」标签');
-  // 「默认」标签位于名字容器内（size-14 头像包裹之后），不得压在 56px 头像脸部
-  const faceImgPos = active.indexOf('size-14');
+  // 「默认」标签位于名字容器内（size-9 头像包裹之后），不得压在 36px 头像脸部
+  const faceImgPos = active.indexOf('size-9');
   const defaultBadgePos = active.indexOf('data-bot-badge="default"');
   const namePos = active.indexOf('>default<');
   assert.ok(faceImgPos > 0 && namePos > faceImgPos && defaultBadgePos > namePos, '默认微标应放在 BOT 名称下方，不得遮挡头像');
@@ -2406,13 +2418,18 @@ test('设置中心弹窗尺寸：按主窗口视口自适应放大，不再写�
   const dialogTagMatch = html.match(/<div[^>]*data-testid="settings-dialog"[^>]*>/);
   assert.ok(dialogTagMatch, '必须渲染 settings-dialog 容器');
   const dialogTag = dialogTagMatch[0];
-  assert.ok(dialogTag.includes('clamp(900px, 88vw, 1440px)'), '弹窗宽度必须使用视口自适应 clamp(900px, 88vw, 1440px)');
+  assert.ok(dialogTag.includes('clamp(820px, 74vw, 1180px)'), '弹窗宽度必须使用视口自适应 clamp(820px, 74vw, 1180px)');
   assert.ok(dialogTag.includes('clamp(620px, 86vh, 960px)'), '弹窗高度必须使用视口自适应 clamp(620px, 86vh, 960px)');
   assert.ok(dialogTag.includes('calc(100vw - 48px)'), '弹窗最大宽度必须约束在主窗口安全边距内');
   assert.ok(dialogTag.includes('calc(100vh - 48px)'), '弹窗最大高度必须约束在主窗口安全边距内');
   assert.equal(dialogTag.includes('min(680px, calc(100vh - 96px))'), false, '不得保留旧版 680px 固定高度上限');
   assert.equal(/width:\s*900px/.test(dialogTag), false, '不得保留旧版 900px 固定宽度');
-  assert.ok(html.includes('class="flex w-56 shrink-0 flex-col border-r border-border-subtle bg-sidebar"'), '左侧导航栏应使用 8pt 对齐的 w-56 (224px)');
+  assert.ok(html.includes('class="flex w-56 shrink-0 flex-col"'), '左侧导航栏应使用 8pt 对齐的 w-56 (224px)');
+  assert.equal(
+    html.includes('border-r border-border-subtle bg-sidebar'),
+    false,
+    '扁平双栏：左栏不得再有 border-r 与 bg-sidebar 造成的第二层色块',
+  );
 });
 
 /* -------------------------------------------------------------------------- */
@@ -2788,27 +2805,18 @@ test('提供商页简化：已去除顶部按 BOT 下拉框与搜索提供商输
   assert.ok(html.includes(t('settings.providerAdd')), '添加提供商按钮必须保留');
 });
 
-test('卡片层级：提供商行与 MCP 行必须消费 Surface，主题卡靠受光线与投影撑层级', () => {
-  const providers = readSettingsSource('ProvidersAdminPanel.tsx');
-  assert.ok(
-    providers.includes('<Surface level="raised" padding="normal" elevated'),
-    'ProviderRow 必须消费 Surface 原子并使用 raised 档（card 与 popover 同值时靠派生色建立层级）',
-  );
-  assert.equal(
-    providers.includes('specular-top rounded-card border border-border-subtle bg-card'),
-    false,
-    '禁止手写 Surface 同构串（双标实现）',
-  );
-
+test('扁平排版：设置页静态区块零底色（完整守卫见 settings-flat-layout.test.mjs）', () => {
   const modal = readSettingsSource('SettingsModal.tsx');
   assert.ok(
-    modal.includes('specular-top shadow-card'),
-    '主题卡必须带受光线与投影：默认皮肤下 card 与 popover 同色，只靠边框无法撑起层级',
+    modal.includes("active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'"),
+    '主题卡与活动卡：未选中零底色，仅悬停出 --card-hover、选中出 --card-active',
   );
+  assert.equal(modal.includes('shadow-card'), false, '主题卡不得再带投影');
+  assert.equal(modal.includes('specular-top'), false, '主题卡不得再带受光线');
   assert.ok(modal.includes('xl:grid-cols-3'), '三列必须用 xl 断点，避免 1024~1280 视口下每列被压到 204px');
   assert.ok(
     modal.includes("classList.add('outline-2', 'outline-primary', 'outline-offset-2')"),
-    '跳转高亮必须用 outline：ring 走 box-shadow，会覆盖 Surface 的 shadow-card',
+    '跳转高亮必须用 outline：ring 走 box-shadow，会与悬停/选中底色抢合成层',
   );
   assert.equal(/classList\.add\('ring-2'/.test(modal), false, '禁止用 ring 做高亮（阴影会闪失一次）');
   assert.equal(
@@ -2816,26 +2824,9 @@ test('卡片层级：提供商行与 MCP 行必须消费 Surface，主题卡靠�
     false,
     '跳转高亮不得改圆角（会触发一次重排）',
   );
-
-  // 派生表面：card 与 popover 同值的皮肤下，唯一不触碰全局色值的层级解法。
-  const css = fs.readFileSync(path.resolve(import.meta.dirname, '../src/tailwind-entry.css'), 'utf8');
-  assert.ok(css.includes('@utility surface-raised'), '派生表面必须在 Token 入口登记');
-  assert.ok(
-    css.includes('color-mix(in oklab, var(--card) 92%, var(--foreground) 8%)'),
-    '派生色必须由既有 token 计算，不得写死色值',
-  );
-  assert.ok(
-    /@utility surface-raised \{\s*background-color: var\(--card\);/.test(css),
-    '必须保留 var(--card) 兜底：旧环境退化为原卡片色，而不是透明',
-  );
-
-  // surface-raised 与 bg-* 同属背景色，必须能被 cn 按书写顺序正确合并。
+  // 派生表面工具本身保留（浮层/弹窗仍在用），其 cn 合并语义也必须保持。
   assert.equal(cn('bg-primary-subtle', 'surface-raised'), 'surface-raised', '后写的派生表面必须胜出');
   assert.equal(cn('surface-raised', 'bg-primary-subtle'), 'bg-primary-subtle', '反向书写时后者同样胜出');
-  assert.ok(
-    modal.includes("'border-border-subtle surface-raised hover:bg-card-hover'"),
-    '主题卡未选中态必须使用派生表面（浅色皮肤下 bg-card 与浮层同值）',
-  );
 });
 
 test('术语基准：设置中心统一 BOT / Bot，技能与 MCP 服务器不再中英混用', () => {
@@ -3061,7 +3052,6 @@ test('扩展新增、移除确认与技能市场共用弹窗及 BOT 能力运维
   assert.ok(managerSrc.includes('h-1 w-16 overflow-hidden rounded-full bg-popover') && !managerSrc.includes('h-1 w-16 overflow-hidden rounded-full bg-secondary'), 'SOUL 进度轨道必须使用在 surface-raised 底栏下 5 皮肤全分层的 bg-popover');
   assert.equal(managerSrc.includes('mcpRemoveConfirmTitle'), false, 'BotManagerView 必须复用 McpRemoveConfirmDialog，禁止内联拷贝确认弹窗');
   assert.equal(modalSrc.includes('mcpRemoveConfirmTitle'), false, 'SettingsModal 必须复用 McpRemoveConfirmDialog，禁止内联拷贝确认弹窗');
-  assert.ok(modalSrc.includes('const targetProfile = snapshot.gateway.profileName'), 'ExtensionsPanel 必须消费主连接 gateway.profileName，不得受 scopedProfile 漂移污染');
   assert.ok(managerSrc.includes('probeEpochRef'), 'BotManagerView MCP 探活须带纪元令牌防止切换 BOT 后慢响应串台');
   assert.ok(managerSrc.includes('testingMcpId === id'), 'BotManagerView 在 MCP 探活期间须锁定同行删除按钮');
   assert.ok(/try\s*\{[\s\S]*finally\s*\{\s*setSubmitting\(false\)/.test(addDlgSrc), 'McpAddDialog 提交锁必须置于 finally 防止 reject 卡死弹窗');
@@ -3163,17 +3153,6 @@ test('Switch 单色高对比样式、模型/厂商双图标选择器、技能简
   );
   assert.equal(nestedButtonInLabel, false, '禁止把详情 button 嵌套进 Switch 的 label 内部');
 
-  const extHtml = render({
-    section: 'extensions',
-    actionsOverride: { onInspectSkill: async () => ({ ok: true, data: { name: 'github', tags: [], markdown: '# Hi', isPreview: false } }) },
-    skills: { status: 'ready', data: [{ name: 'github', category: 'official' }] },
-  });
-  assert.ok(extHtml.includes('data-ext-skill-inspect="github"'), '扩展页技能徽标在支持 inspect 时应可点击查看文档');
-  assert.ok(
-    extHtml.includes('inline-flex min-h-7 cursor-pointer items-center rounded-full'),
-    '扩展页技能按钮热区须 ≥28px 且焦点环贴合胶囊圆角',
-  );
-
   const pickerSrc = readSettingsSource('ModelPicker.tsx');
   assert.ok(pickerSrc.includes('data-model-group') && pickerSrc.includes('flex min-h-7 w-full items-center'), '模型分组标题按钮须维持 ≥28px 热区对齐 InputDock');
   assert.ok(pickerSrc.includes('event.isComposing || event.keyCode === 229'), '模型搜索浮层 Esc 处理须尊重 IME 组词状态');
@@ -3227,21 +3206,28 @@ test('Phase 2 桌面端纯哑光去框化与全局 4px 栅格锁定守卫', () =
     'tailwind-entry.css 必须在 @theme 中全局锁定 --spacing: 4px，消除 Desktop 1rem=13px 缩水',
   );
   assert.ok(
-    /@utility agent-grid\s*\{[\s\S]*--spacing:\s*4px;[\s\S]*112px/.test(tailwindCss),
-    'agent-grid 局部 --spacing: 4px 与 112px 轨道守卫必须继续保持',
+    /@utility agent-grid\s*\{[\s\S]*--spacing:\s*4px;[\s\S]*80px/.test(tailwindCss),
+    'agent-grid 局部 --spacing: 4px 与 80px 轨道守卫必须继续保持',
   );
 
   const settingRowSrc = readSettingsSource('SettingRow.tsx');
-  assert.ok(settingRowSrc.includes('surface-raised'), 'SettingInset 必须使用无边框纯哑光 surface-raised 托盘');
   assert.equal(
-    /SettingInset[\s\S]*border border-border-subtle/.test(settingRowSrc),
+    settingRowSrc.includes('surface-raised'),
     false,
-    'SettingInset 不得保留外层套框 border-border-subtle',
+    'SettingInset 必须零底色：托盘底色会把分区重新变回色块',
   );
-  assert.equal(
-    /SettingSection[\s\S]*border-b border-border-subtle/.test(settingRowSrc),
-    false,
-    'SettingSection 不得保留旧式底部整行切割线 border-b',
+  assert.ok(
+    settingRowSrc.includes('className="flex items-start justify-between gap-6 py-3"'),
+    'SettingRow 不得再用行分隔线切割分组（扁平排版靠 py-3 留白）',
+  );
+  assert.ok(
+    settingRowSrc.includes("cn('flex flex-col gap-4', className)"),
+    'SettingSection 用 16px 间距承接上方 24px 分区留白',
+  );
+  const headingSrc = readSettingsSource('SettingsSectionHeading.tsx');
+  assert.ok(
+    headingSrc.includes('text-section font-semibold'),
+    '分区标题必须是 14px/600：与 13px 行标签靠字重拉开层级，16px 会压过正文',
   );
 
   const segmentedSrc = readSettingsSource('SegmentedControl.tsx');

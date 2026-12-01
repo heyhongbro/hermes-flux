@@ -3515,12 +3515,26 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     );
     findAll(setView.tree, (n) => n.props?.['data-testid'] === 'mobile-settings-back')[0]?.props.onClick();
     assert.ok(log.some(([k]) => k === 'onCloseSettings'));
-    for (const rid of ['general', 'appearance', 'gateway', 'providers', 'extensions', 'about']) {
+    for (const rid of ['general', 'appearance', 'gateway', 'providers', 'about']) {
       findAll(setView.tree, (n) => n.props?.['data-testid'] === `mobile-settings-row-${rid}`)[0]?.props.onClick();
     }
     assert.deepEqual(
       log.filter(([k]) => k === 'onOpenSettingsSubpage').map(([, v]) => v),
-      ['general', 'appearance', 'gateway', 'providers', 'extensions', 'about'],
+      ['general', 'appearance', 'gateway', 'providers', 'about'],
+    );
+    assert.equal(
+      findAll(setView.tree, (n) => n.props?.['data-testid'] === 'mobile-settings-row-extensions').length,
+      0,
+      '移动端设置根菜单不得再出现「全局扩展」行',
+    );
+    const mobileShellModelSource = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../src/components-react/mobile/mobileShellModel.ts'),
+      'utf8',
+    );
+    assert.equal(
+      /MobileSettingsSubpage\s*=[\s\S]*?'extensions'[\s\S]*?;/.test(mobileShellModelSource),
+      false,
+      'MobileSettingsSubpage 不得保留 extensions 子页，保证该页不可达',
     );
 
     sSnapshot = { ...snapshot.settingsSnapshot, locale: 'en', gateway: { ...snapshot.settingsSnapshot.gateway, status: 'disconnected', hasStoredPassword: false, test: undefined }, providerViews: { status: 'idle' }, appVersion: '' };
@@ -3554,36 +3568,6 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     sPage = 'providers';
     setView.rerender();
 
-    sPage = 'extensions';
-    setView.rerender();
-    findAll(setView.tree, (n) => n.props?.className === 'm-bot-action-pill').forEach((b) => b.props.onClick());
-    assert.ok(log.some(([k]) => k === 'settings.onRefreshExtensions'));
-    assert.ok(log.some(([k]) => k === 'settings.onReloadSkills'));
-    setView.rerender();
-    const extTestP = findAll(setView.tree, (n) => n.props?.['aria-label'] === '测试连通')[0]?.props.onClick();
-    setView.rerender();
-    await extTestP;
-    const extRmTrigger = findAll(setView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
-    assert.ok(extRmTrigger, 'MCP remove trigger must exist in MobileSettingsPage');
-    extRmTrigger.props.onClick();
-    setView.rerender();
-    let extRmDlg = findAll(setView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
-    assert.ok(extRmDlg, 'McpRemoveConfirmDialog must open in MobileSettingsPage');
-    findAll(extRmDlg, (n) => n.type === 'button')[0]?.props.onClick();
-    setView.rerender();
-    extRmTrigger.props.onClick();
-    setView.rerender();
-    extRmDlg = findAll(setView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
-    await findAll(extRmDlg, (n) => n.type === 'button')[1]?.props.onClick();
-    assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.mcpRemoved', { name: 'fs' })));
-    sSnapshot = { ...sSnapshot, busy: true };
-    setView.rerender();
-    sSnapshot = { ...sSnapshot, busy: false };
-    setView.rerender();
-    findAll(setView.tree, (n) => n.props?.className === 'm-menu-row')[0]?.props.onClick();
-    setView.rerender();
-    findAll(setView.tree, (n) => n.props?.children === '关闭' && n.type === 'button').forEach((b) => b.props.onClick?.());
-    findAll(setView.tree, (n) => typeof n.props?.onOpenChange === 'function').forEach((dlg) => dlg.props.onOpenChange(false));
 
     sPage = 'about';
     setView.rerender();
@@ -3592,24 +3576,6 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     setView.rerender();
     setView.unmount();
 
-    // extensions 空列表与无操作回调分支
-    const emptyExtHtml = renderToStaticMarkup(
-      React.createElement(MobileSettingsPage, {
-        open: true,
-        subpage: 'extensions',
-        appearancePref: 'dark',
-        snapshot: {
-          ...snapshot.settingsSnapshot,
-          mcp: { status: 'ready', data: [] },
-          skills: { status: 'ready', data: [] },
-        },
-        onClose: () => {},
-        onSelectSubpage: () => {},
-        onSetAppearancePreference: () => {},
-        settingsActions: actions.settingsActions,
-      }),
-    );
-    assert.ok(emptyExtHtml.includes('m-bot-subpage__empty'));
 
     // 5. MobileWorkspaceShell 新返回栈优先级 + 覆盖从 Bot 子页跳设置页的层级关系
     let shellSnap = {

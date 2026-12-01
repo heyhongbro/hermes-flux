@@ -428,7 +428,7 @@ test('settingsModel pure helpers: section compat, skill category localization, a
   setLocale('zh-CN');
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
-    ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'extensions', 'about'],
+    ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'about'],
   );
   assert.equal(resolveSettingsSection('connection'), 'gateway');
   assert.equal(resolveSettingsSection('nonexistent'), 'general');

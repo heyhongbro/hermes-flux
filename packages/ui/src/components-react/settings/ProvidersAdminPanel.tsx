@@ -209,7 +209,7 @@ export function AgentBindingGrid({
     : null;
 
   return (
-    <div className="mt-3 flex flex-col gap-2 border-t border-border-subtle pt-3">
+    <div className="mt-3 flex flex-col gap-2 pt-3">
       <BotAvatarGrid>
         {view.agents.map((agent) => {
           const bot = bots.find((item) => item.profile === agent.profile);
@@ -393,13 +393,20 @@ function ProviderRow({
       : '';
 
   return (
-    <Surface level="raised" padding="normal" elevated bordered={false} specular={false} className="flex flex-col" data-provider-key={view.key}>
+    <Surface
+      level="flat"
+      padding="normal"
+      bordered={false}
+      specular={false}
+      className="-mx-3 flex flex-col transition-colors hover:bg-card-hover"
+      data-provider-key={view.key}
+    >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <AvailabilityDot availability={view.availability} />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 truncate text-body text-foreground">{view.name}</span>
+              <span className="min-w-0 truncate text-body font-medium text-foreground">{view.name}</span>
               <span className="shrink-0 rounded-inner bg-popover px-1 text-micro text-muted-foreground">
                 {isSubscription ? t('settings.providerKindSubscription') : t('settings.providerKindCustom')}
               </span>
@@ -426,13 +433,14 @@ function ProviderRow({
           </div>
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           <Tooltip content={t('settings.providerNoModels')} placement="bottom" disabled={view.models.length > 0}>
             <span className="inline-flex">
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
+                className="font-normal tracking-normal"
                 aria-haspopup="dialog"
                 disabled={busy || pending || view.models.length === 0}
                 onClick={() => setModelsOpen(true)}
@@ -442,21 +450,21 @@ function ProviderRow({
             </span>
           </Tooltip>
           {isSubscription ? (
-            <Button variant="ghost" size="sm" type="button" className="text-destructive hover:text-destructive" disabled={busy || pending} onClick={onLogout}>
+            <Button variant="ghost" size="xs" type="button" className="font-normal tracking-normal text-muted-foreground hover:text-foreground" disabled={busy || pending} onClick={onLogout}>
               {t('settings.providerLogout')}
             </Button>
           ) : (
             <>
-              <Button variant="ghost" size="sm" type="button" disabled={busy || pending} onClick={onEdit}>
+              <Button variant="ghost" size="xs" type="button" className="font-normal tracking-normal" disabled={busy || pending} onClick={onEdit}>
                 {t('settings.providerEdit')}
               </Button>
               <Tooltip content={t('settings.providerDeleteBlockedShort')} placement="bottom" disabled={!hasActive}>
                 <span className="inline-flex">
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     type="button"
-                    className="text-destructive hover:text-destructive"
+                    className="font-normal tracking-normal text-muted-foreground hover:text-foreground"
                     disabled={busy || pending || hasActive}
                     onClick={onDelete}
                   >
@@ -743,14 +751,14 @@ export function ProvidersAdminPanel({
         <SettingsSectionHeading
           title={t('settings.providersTitle')}
           action={
-            <Button size="sm" type="button" onClick={openAdd}>
+            <Button size="sm" type="button" variant="outline" onClick={openAdd}>
               {t('settings.providerAdd')}
             </Button>
           }
         />
 
         {failures.length > 0 ? (
-          <div className="mb-2 flex flex-col gap-1 rounded-panel surface-raised px-3 py-2">
+          <div className="mb-2 flex flex-col gap-1">
             {failures.map((failure) => (
               <p key={failure.profile} className="text-caption text-destructive" role="alert">
                 {failure.displayName} · {failure.message}

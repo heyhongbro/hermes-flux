@@ -297,7 +297,7 @@ export function AddProviderDialog({
       >
         <div className="shrink-0 px-5 pb-2 pt-5">
           <div className="flex items-center justify-between gap-3">
-            <DialogTitle className="truncate text-section font-medium text-foreground">
+            <DialogTitle className="truncate text-section font-semibold text-foreground">
               {isEditing ? t('settings.editTitle') : t('settings.addTitle')}
             </DialogTitle>
             <DialogDescription className="sr-only">{headerHint}</DialogDescription>

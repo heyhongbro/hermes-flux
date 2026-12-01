@@ -302,7 +302,6 @@ const MOBILE_SUBPAGE_TO_SECTION: Readonly<Record<string, SettingsSectionId>> = {
   gateway: 'gateway',
   projects: 'projects',
   providers: 'providers',
-  extensions: 'extensions',
   about: 'about',
 };
 

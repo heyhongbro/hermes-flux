@@ -17,9 +17,12 @@ import { cn } from '../../lib/utils.js';
  *
  * 【约束与规则 (Rules)】
  *   1. 只用语义 Token 与 4px 网格整数档，不写色值、不写小数间距；
- *   2. 纵向字段的标签用 `text-aux`（12px），比 `text-caption`（11px）高半档，
- *      避免标签与按钮同档导致信息阶梯塌平；
- *   3. 控件区永远 `shrink-0`（横向）或 `w-full`（纵向），不参与文字换行竞争。
+ *   2. 横向行与纵向字段的标签统一用 `text-body`（13px），
+ *      纵向字段靠 `text-muted-foreground` 与控件值保持主次，避免标签与按钮同档导致信息阶梯塌平；
+ *   3. 控件区永远 `shrink-0`（横向）或 `w-full`（纵向），不参与文字换行竞争；
+ *   4. 扁平排版（用户裁决 2026-12-01）：分区与行都不画底色/边框/分隔线，
+ *      层次只由 `SettingsSectionHeading` 的字阶与 24px 分区留白承担；
+ *      行与行之间靠 `py-3` 的上下留白分开，禁止再加底部切割线。
  */
 
 /** 横向行：左标签右控件。用于开关、选择器、行内动作。 */
@@ -50,7 +53,7 @@ export function SettingRow({
   return (
     <div
       data-settings-anchor={anchorId}
-      className="flex items-start justify-between gap-6 border-b border-border-subtle py-3 last:border-b-0"
+      className="flex items-start justify-between gap-6 py-3"
     >
       <div className="min-w-0">
         {onLabelActivate ? (
@@ -94,13 +97,13 @@ export function SettingField({
     <div className="flex flex-col gap-2" data-settings-anchor={anchorId}>
       {meta !== undefined ? (
         <div className="flex items-center justify-between gap-2">
-          <label htmlFor={htmlFor} className="text-aux text-muted-foreground">
+          <label htmlFor={htmlFor} className="text-body text-muted-foreground">
             {label}
           </label>
           {meta}
         </div>
       ) : (
-        <label htmlFor={htmlFor} className="text-aux text-muted-foreground">
+        <label htmlFor={htmlFor} className="text-body text-muted-foreground">
           {label}
         </label>
       )}
@@ -109,7 +112,7 @@ export function SettingField({
   );
 }
 
-/** 设置大区容器：依靠 24px 分区节奏与内嵌纯哑光托盘建立层次，避免多层横线切割。 */
+/** 设置大区容器：分区只靠 24px 留白与标题字阶分开，不画底色、边框与分隔线。 */
 export function SettingSection({
   className,
   anchorId,
@@ -123,14 +126,22 @@ export function SettingSection({
   return (
     <section
       data-settings-anchor={anchorId}
-      className={cn('flex flex-col gap-3', className)}
+      className={cn('flex flex-col gap-4', className)}
     >
       {children}
     </section>
   );
 }
 
-/** 内嵌纯哑光分组容器：以无边框 surface-raised 托盘承载成组设置行，全 5 皮肤与浮层拉开层次。 */
+/**
+ * 内嵌分组容器（扁平）。
+ *
+ * 【设计意图】分组语义仍然存在（一组相关设置项），但不再用托盘/卡片表达：
+ *   零底色、零边框、零内距，行与分区标题左缘严格对齐；
+ *   分区层次由 `SettingsSectionHeading` 的 16px 标题与 24px 分区留白承担。
+ * 【防范的历史坑】历史实现给托盘加 `px-4`，行文字比分区标题内缩 16px，
+ *   扁平化后这种缩进会被读成"没对齐"，所以内距一并收掉。
+ */
 export function SettingInset({
   className,
   children,
@@ -139,7 +150,7 @@ export function SettingInset({
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <div className={cn('flex flex-col rounded-panel surface-raised px-4 py-1', className)}>
+    <div className={cn('flex flex-col', className)}>
       {children}
     </div>
   );

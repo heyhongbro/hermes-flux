@@ -21,8 +21,16 @@
 import * as React from 'react';
 import { cn } from '../../lib/utils.js';
 
-/** 表面层级：panel=主面板（最贴近底图）、card=内容卡片、raised=浮起卡片（与浮层拉开一档）、popover=浮层。 */
-export type SurfaceLevel = 'panel' | 'card' | 'raised' | 'popover';
+/**
+ * 表面层级：panel=主面板（最贴近底图）、card=内容卡片、raised=浮起卡片（与浮层拉开一档）、
+ * popover=浮层、flat=静态分组容器（零底色）。
+ *
+ * 【flat 的语义登记】flat 不是"另一种卡片"，而是"这一块内容不需要卡片语言"：
+ *   层级只由标题字阶与留白承担（设置页扁平排版），底色/边框/阴影一律不画，
+ *   高亮只在 hover / selected 时由调用方叠加（hover:bg-card-hover / bg-card-active）。
+ *   仍走 Surface 是为了让"分组容器"这一角色只有一处实现，而不是散落手写 div。
+ */
+export type SurfaceLevel = 'panel' | 'card' | 'raised' | 'popover' | 'flat';
 /** 内边距档位：none=0 / tight=8px / normal=12px / loose=16px，全部为 4px 网格整数倍。 */
 export type SurfacePadding = 'none' | 'tight' | 'normal' | 'loose';
 
@@ -32,6 +40,8 @@ const LEVEL_CLASS: Record<SurfaceLevel, string> = {
   // 与 --card 同源但派生一档明度：card 与 popover 同值的皮肤下，靠这一档建立层级。
   raised: 'surface-raised',
   popover: 'bg-popover',
+  // 零底色：显式 transparent 而不是省略，避免被父级色块"借"成一层底色。
+  flat: 'bg-transparent',
 };
 
 const PADDING_CLASS: Record<SurfacePadding, string> = {

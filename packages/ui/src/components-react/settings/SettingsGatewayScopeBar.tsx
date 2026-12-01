@@ -67,7 +67,7 @@ export function SettingsGatewayScopeBar({
   const guardContent =
     selected.status === 'disabled' ? (
       <div className={fillHeight ? 'p-6' : ''} data-testid="settings-gateway-disabled-guard">
-        <Surface level="raised" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3 rounded-panel">
+        <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3">
           <div className="flex items-start gap-3">
             <Power size={18} className="mt-1 shrink-0 text-muted-foreground" aria-hidden="true" />
             <div className="flex min-w-0 flex-col gap-1">
@@ -99,7 +99,7 @@ export function SettingsGatewayScopeBar({
       </div>
     ) : selected.status !== 'connected' ? (
       <div className={fillHeight ? 'p-6' : ''} data-testid="settings-gateway-offline-guard">
-        <Surface level="raised" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3 rounded-panel">
+        <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3">
           <div className="flex items-start gap-3">
             <Server size={18} className="mt-1 shrink-0 text-destructive" aria-hidden="true" />
             <div className="flex min-w-0 flex-col gap-1">
@@ -115,6 +115,7 @@ export function SettingsGatewayScopeBar({
             {onConnectGateway ? (
               <Button
                 type="button"
+                variant="outline"
                 size="sm"
                 data-testid="settings-scope-reconnect-btn"
                 disabled={selected.status === 'connecting'}
@@ -122,8 +123,8 @@ export function SettingsGatewayScopeBar({
                   void onConnectGateway(selected.id);
                 }}
               >
-                <RefreshCw size={13} aria-hidden="true" />
-                {t('settings.gatewayReconnectBtn')}
+                <RefreshCw size={13} className={selected.status === 'connecting' ? 'animate-spin' : undefined} aria-hidden="true" />
+                {selected.status === 'connecting' ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
               </Button>
             ) : null}
             <Button type="button" variant="outline" size="sm" onClick={onOpenGatewaySettings}>
@@ -140,7 +141,7 @@ export function SettingsGatewayScopeBar({
       <div
         data-testid="settings-gateway-scope-bar"
         className={`flex flex-wrap items-center justify-between gap-3 ${
-          fillHeight ? 'border-b border-border-subtle px-6 py-3 shrink-0' : 'rounded-panel surface-raised px-4 py-3'
+          fillHeight ? 'px-6 py-3 shrink-0' : 'py-3'
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">

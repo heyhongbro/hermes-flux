@@ -221,8 +221,8 @@
  *   使 Tailwind 默认 `--spacing: 0.25rem` 实际缩水为 `3.25px`，导致 `w-28` 变成 `91px`、
  *   `size-14` 缩成 `45.5px`，与 `112px` 轨道产生 21px 错位缝且补密钥聚焦环偏右。
  *   在 `@utility agent-grid` 局部锁定 `--spacing: 4px;` 后，内部所有 `w-28`/`size-14`/`px-1`/`py-2`
- *   均严格对齐真实 4px 物理像素网格（`w-28 === 112px`、`size-14 === 56px`、`size-7 === 28px`）。
- * 几何依据：轨道 112px（`w-28`）、头像 56px（`size-14`）、列间距 8px、行间距 12px；
+ *   均严格对齐真实 4px 物理像素网格（`w-20 === 80px`、`size-9 === 36px`、`size-5 === 20px`）。
+ * 几何依据：轨道 80px（`w-20`）、头像 36px（`size-9`）、列间距 8px、行间距 12px；
  *   窄屏自动降列换行，不承诺固定列数。
  * 约束与规则(Rules)：112px 与成员自身的 `w-28` 同值（配合 `--spacing: 4px` 恒等）；
  *   禁止改成 auto-fit 或 1fr，否则头像间距会被拉伸得不均匀；
@@ -231,7 +231,7 @@
 @utility agent-grid {
   --spacing: 4px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, 112px);
+  grid-template-columns: repeat(auto-fill, 80px);
   justify-content: start;
   gap: 12px 8px;
 }

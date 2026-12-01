@@ -70,11 +70,15 @@ export type SettingsSectionId =
   | 'projects'
   | 'providers'
   | 'agents'
+  /**
+   * 已无导航入口与面板（扩展页已下线），仅保留为 MCP/技能数据的预取键：
+   * 移动端新会话统计仍需 `settingsMcp` / `settingsSkills` 计数。
+   */
   | 'extensions'
   | 'about';
 
 /** 图标以名字登记，组件层再映射到具体图标组件，保持本文件零 React 依赖。 */
-export type SettingsIconName = 'sliders' | 'palette' | 'folder' | 'key' | 'bot' | 'blocks' | 'plug' | 'info';
+export type SettingsIconName = 'sliders' | 'palette' | 'folder' | 'key' | 'bot' | 'plug' | 'info';
 
 export interface SettingsSectionDef {
   id: SettingsSectionId;
@@ -86,8 +90,8 @@ export interface SettingsSectionDef {
 }
 
 /**
- * 设置中心平铺导航树（唯一真值，共 8 项，不做本机/网关分组）。
- * 顺序：通用 → 外观 → 网关 → 项目 → 模型与提供方 → BOT → 扩展 → 关于。
+ * 设置中心平铺导航树（唯一真值，共 7 项，不做本机/网关分组）。
+ * 顺序：通用 → 外观 → 网关 → 项目 → 模型与提供方 → BOT → 关于。
  */
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = Object.freeze([
   { id: 'general', icon: 'sliders', titleKey: 'settings.sectionGeneral', descKey: 'settings.sectionGeneralDesc' },
@@ -96,7 +100,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = Object.freeze([
   { id: 'projects', icon: 'folder', titleKey: 'settings.sectionProjects', descKey: 'settings.sectionProjectsDesc', gatewayScoped: true },
   { id: 'providers', icon: 'key', titleKey: 'settings.sectionProviders', descKey: 'settings.sectionProvidersDesc', gatewayScoped: true },
   { id: 'agents', icon: 'bot', titleKey: 'settings.sectionAgents', descKey: 'settings.sectionAgentsDesc', gatewayScoped: true },
-  { id: 'extensions', icon: 'blocks', titleKey: 'settings.sectionExtensions', descKey: 'settings.sectionExtensionsDesc', gatewayScoped: true },
   { id: 'about', icon: 'info', titleKey: 'settings.sectionAbout', descKey: 'settings.sectionAboutDesc' },
 ] as const);
 
@@ -201,8 +204,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'bot-skills', sectionId: 'agents', labelKey: 'bot.skillsTitle' },
   { id: 'bot-mcp', sectionId: 'agents', labelKey: 'bot.mcpTitle' },
   { id: 'bot-memory', sectionId: 'agents', labelKey: 'bot.memoryTitle' },
-  { id: 'ext-mcp', sectionId: 'extensions', labelKey: 'settings.mcpTitle' },
-  { id: 'ext-skills', sectionId: 'extensions', labelKey: 'settings.skillsTitle' },
   { id: 'gateway-url', sectionId: 'gateway', labelKey: 'settings.gatewayUrl' },
   { id: 'gateway-username', sectionId: 'gateway', labelKey: 'settings.gatewayUsername' },
   { id: 'gateway-password', sectionId: 'gateway', labelKey: 'settings.gatewayPassword' },

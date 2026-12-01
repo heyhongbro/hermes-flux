@@ -1,5 +1,5 @@
 ﻿import * as React from 'react';
-import { Blocks, Bot, Check, Download, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X, Zap } from 'lucide-react';
+import { Bot, Check, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import type { I18nKey } from '../../i18n/index.js';
 import { SKINS, SKIN_ALIASES, type SkinId } from '../../tokens/skins.js';
@@ -26,18 +26,12 @@ import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ProvidersAdminPanel } from './ProvidersAdminPanel.js';
 import { BotManagerView } from './BotManagerView.js';
-import { McpAddDialog } from './McpAddDialog.js';
-import { McpOAuthInlinePanel, startMcpOauthFlow, triggerMcpReload, type McpOauthInlineState } from './McpOAuthInlinePanel.js';
-import { McpRemoveConfirmDialog } from './McpRemoveConfirmDialog.js';
-import { SkillDetailDialog } from './SkillDetailDialog.js';
-import { SkillInstallDialog } from './SkillInstallDialog.js';
 import { ProjectDirectoryPicker, remapPathPrefix } from './ProjectDirectoryPicker.js';
 import {
   SETTINGS_SECTIONS,
   SETTINGS_SEARCH_ENTRIES,
   filterSettingsEntries,
   filterSettingsSections,
-  formatSkillCategoryLabel,
   isSelectedSettingsGatewayConnected,
   type GatewayDraft,
   type SettingsSearchEntry,
@@ -60,7 +54,6 @@ const ICONS: Record<SettingsIconName, React.ComponentType<{ size?: number; class
   folder: Folder,
   key: KeyRound,
   bot: Bot,
-  blocks: Blocks,
   plug: Plug,
   info: Info,
 };
@@ -116,12 +109,6 @@ const ACTIVITY_VARIANT_TEXT: Record<ActivityIndicatorVariant, { label: I18nKey; 
   'dipole-vortex': { label: 'settings.activityDipoleVortex', hint: 'settings.activityDipoleVortexHint' },
 };
 
-function StatusDot({ tone }: { tone: 'success' | 'warning' | 'destructive' | 'muted' }): React.ReactElement {
-  const color =
-    tone === 'success' ? 'bg-success' : tone === 'warning' ? 'bg-warning' : tone === 'destructive' ? 'bg-destructive' : 'bg-muted-foreground';
-  return <span className={`size-2 shrink-0 rounded-full ${color}`} aria-hidden="true" />;
-}
-
 function AppearancePanel({
   snapshot,
   actions,
@@ -147,8 +134,8 @@ function AppearancePanel({
                 aria-checked={active}
                 data-theme-option={id}
                 onClick={() => actions.onThemeChange(id)}
-                className={`specular-top shadow-card flex items-center gap-3 rounded-panel border px-3 py-3 text-left transition-colors ${
-                  active ? 'border-primary bg-primary-subtle' : 'border-border-subtle surface-raised hover:bg-card-hover'
+                className={`flex items-center gap-3 rounded-card px-3 py-3 text-left transition-colors ${
+                  active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'
                 }`}
               >
                 <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
@@ -181,8 +168,8 @@ function AppearancePanel({
                 aria-checked={active}
                 data-activity-variant={variant}
                 onClick={() => actions.onActivityVariantChange(variant)}
-                className={`specular-top shadow-card flex items-center gap-3 rounded-panel border px-3 py-3 text-left transition-colors ${
-                  active ? 'border-primary bg-primary-subtle' : 'border-border-subtle surface-raised hover:bg-card-hover'
+                className={`flex items-center gap-3 rounded-card px-3 py-3 text-left transition-colors ${
+                  active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'
                 }`}
               >
                 {/* 预览即真实组件：卡片里的动效就是左轨运行态，用户不必先选中再回左轨确认。 */}
@@ -385,12 +372,13 @@ export function ProjectsPanel({
               return <p className="text-aux text-muted-foreground">{t('settings.projectsEmpty')}</p>;
             }
             return (
-              <Surface level="raised" padding="none" bordered={false} specular={false} className="flex flex-col overflow-hidden rounded-panel">
+              // 扁平列表：无托盘底色/边框，行靠留白分开，高亮只出现在悬停时。
+              <Surface level="flat" padding="none" bordered={false} specular={false} className="flex flex-col">
                 {activeRows.map((proj) => (
                   <div
                     key={proj.id}
                     data-settings-project-id={proj.id}
-                    className="flex flex-col gap-2 border-b border-border-subtle px-3 py-2 last:border-b-0"
+                    className="-mx-3 flex flex-col gap-2 rounded-card px-3 py-2 transition-colors hover:bg-card-hover"
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -644,269 +632,14 @@ function ProvidersPanel({
   );
 }
 
-function ExtensionsPanel({
-  snapshot,
-  actions,
-}: {
-  snapshot: SettingsSnapshot;
-  actions: SettingsActions;
-}): React.ReactElement {
-  // 与 settingsController.loadExtensions / reloadSkills 保持严格一致的作用域（主连接 Profile）。
-  const targetProfile = snapshot.gateway.profileName || 'default';
-  const [mcpAddOpen, setMcpAddOpen] = React.useState(false);
-  const [skillHubOpen, setSkillHubOpen] = React.useState(false);
-  const [inspectingSkill, setInspectingSkill] = React.useState<string | null>(null);
-  const [testingMcp, setTestingMcp] = React.useState<string | null>(null);
-  const [confirmRemoveMcp, setConfirmRemoveMcp] = React.useState<string | null>(null);
-  const [removingMcp, setRemovingMcp] = React.useState(false);
-  const [mcpInline, setMcpInline] = React.useState<McpOauthInlineState>({ busy: false, reloadConfirm: null, oauth: null });
-
-  const installedMcp = React.useMemo(
-    () => new Set(snapshot.mcp.status === 'ready' ? snapshot.mcp.data.map((row) => row.name) : []),
-    [snapshot.mcp],
-  );
-  const installedSkills = React.useMemo(
-    () => new Set(snapshot.skills.status === 'ready' ? snapshot.skills.data.map((row) => row.name) : []),
-    [snapshot.skills],
-  );
-
-  const handleTest = async (name: string): Promise<void> => {
-    if (!actions.onTestMcpServer || testingMcp) return;
-    setTestingMcp(name);
-    actions.onNotify(t('bot.mcpTesting', { name }));
-    try {
-      const result = await actions.onTestMcpServer(targetProfile, name);
-      if (result.oauthNeeded) actions.onNotify(t('bot.mcpTestOauthNeeded', { name }));
-      else if (result.ok) actions.onNotify(t('bot.mcpTestOk', { name, count: result.tools.length }));
-      else actions.onNotify(t('bot.mcpTestFailed', { name, message: result.error || t('settings.loadFailed') }));
-      actions.onRefreshExtensions();
-    } catch (error) {
-      actions.onNotify(
-        t('bot.mcpTestFailed', { name, message: error instanceof Error ? error.message : String(error) }),
-      );
-    } finally {
-      setTestingMcp(null);
-    }
-  };
-
-  const handleConfirmRemove = async (): Promise<void> => {
-    if (!confirmRemoveMcp || !actions.onRemoveMcpServer || removingMcp) return;
-    const name = confirmRemoveMcp;
-    setRemovingMcp(true);
-    try {
-      const result = await actions.onRemoveMcpServer(targetProfile, name);
-      if (result.ok) {
-        actions.onNotify(t('bot.mcpRemoved', { name }));
-        setConfirmRemoveMcp(null);
-      } else {
-        actions.onNotify(t('bot.mcpRemoveFailed', { message: result.message || t('settings.loadFailed') }));
-      }
-    } catch (error) {
-      actions.onNotify(
-        t('bot.mcpRemoveFailed', { message: error instanceof Error ? error.message : String(error) }),
-      );
-    } finally {
-      setRemovingMcp(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-6">
-      <SettingSection anchorId="ext-mcp">
-        <SettingsSectionHeading
-          title={t('settings.mcpTitle')}
-          action={
-            <div className="flex items-center gap-2">
-              {actions.onAddMcpServer ? (
-                <Button variant="outline" size="sm" type="button" disabled={snapshot.busy} onClick={() => setMcpAddOpen(true)}>
-                  <Plus aria-hidden="true" size={12} />
-                  {t('bot.mcpAddBtn')}
-                </Button>
-              ) : null}
-              {actions.onReloadMcp ? <Button variant="outline" size="sm" type="button" disabled={snapshot.busy || mcpInline.busy} data-testid="settings-mcp-reload-btn" onClick={() => { void triggerMcpReload({ actions, setState: setMcpInline }); }}>{t('interactive.mcp.reloadBtn')}</Button> : null}
-              <Button variant="outline" size="sm" type="button" disabled={snapshot.busy} onClick={actions.onRefreshExtensions}>
-                <RefreshCw aria-hidden="true" size={12} />
-                {t('settings.refresh')}
-              </Button>
-            </div>
-          }
-        />
-        <LoadBoundary state={snapshot.mcp} onRetry={actions.onRefreshExtensions} emptyLabel={t('settings.mcpEmpty')}>
-          {(rows) => (
-            // 无框纯哑光派生托盘：用 surface-raised 与内部分隔线建立层次，去掉外层套框边界。
-            <Surface level="raised" padding="none" bordered={false} specular={false} className="flex flex-col overflow-hidden rounded-panel">
-              {rows.map((row) => (
-                <div
-                  key={row.name}
-                  className="flex items-center justify-between gap-4 border-b border-border-subtle px-3 py-2 last:border-b-0"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <StatusDot tone={row.disabled ? 'muted' : row.connected ? 'success' : 'warning'} />
-                    <span className="truncate text-body text-foreground">{row.name}</span>
-                    <span className="font-code text-micro text-muted-foreground">{row.transport}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-code text-caption text-muted-foreground">
-                      {t('settings.mcpToolCount', { count: row.toolCount })}
-                    </span>
-                    {actions.onStartMcpOAuth ? <Tooltip content={t('interactive.mcp.oauthBtn')} placement="top"><span className="inline-flex"><Button type="button" variant="ghost" size="icon-xs" disabled={snapshot.busy || mcpInline.busy} aria-label={t('interactive.mcp.oauthBtn')} onClick={() => { void startMcpOauthFlow({ profile: targetProfile, name: row.name, actions, setState: setMcpInline }); }}><KeyRound aria-hidden="true" className="size-3" /></Button></span></Tooltip> : null}
-                    {actions.onTestMcpServer ? (
-                      <Tooltip content={t('bot.mcpTestBtn')} placement="top">
-                        <span className="inline-flex">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            disabled={snapshot.busy || testingMcp === row.name}
-                            aria-label={t('bot.mcpTestBtn')}
-                            onClick={() => {
-                              void handleTest(row.name);
-                            }}
-                          >
-                            <Zap aria-hidden="true" className="size-3" />
-                          </Button>
-                        </span>
-                      </Tooltip>
-                    ) : null}
-                    {actions.onRemoveMcpServer ? (
-                      <Tooltip content={t('bot.mcpRemoveBtn')} placement="top">
-                        <span className="inline-flex">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            disabled={snapshot.busy || removingMcp || testingMcp === row.name}
-                            aria-label={t('bot.mcpRemoveBtn')}
-                            onClick={() => setConfirmRemoveMcp(row.name)}
-                          >
-                            <Trash2 aria-hidden="true" className="size-3" />
-                          </Button>
-                        </span>
-                      </Tooltip>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </Surface>
-          )}
-        </LoadBoundary>
-        <McpOAuthInlinePanel profile={targetProfile} actions={actions} state={mcpInline} setState={setMcpInline} />
-      </SettingSection>
-
-      <SettingSection anchorId="ext-skills">
-        <SettingsSectionHeading
-          title={t('settings.skillsTitle')}
-          action={
-            <div className="flex items-center gap-2">
-              {actions.onInstallSkill ? (
-                <Button variant="outline" size="sm" type="button" disabled={snapshot.busy} onClick={() => setSkillHubOpen(true)}>
-                  <Download aria-hidden="true" size={12} />
-                  {t('bot.skillInstallBtn')}
-                </Button>
-              ) : null}
-              <Button variant="outline" size="sm" type="button" disabled={snapshot.busy} onClick={actions.onReloadSkills}>
-                <RefreshCw aria-hidden="true" size={12} />
-                {t('settings.skillsReload')}
-              </Button>
-            </div>
-          }
-        />
-        <LoadBoundary state={snapshot.skills} onRetry={actions.onRefreshExtensions} emptyLabel={t('settings.skillsEmpty')}>
-          {(rows) => {
-            // 按 category 分组：混排成一堆徽标时，用户无法区分内建 / 全局 / 工作区来源。
-            const groups = new Map<string, Array<{ name: string; category: string }>>();
-            for (const row of rows) {
-              const key = row.category || 'other';
-              const list = groups.get(key);
-              if (list) list.push(row);
-              else groups.set(key, [row]);
-            }
-            return (
-              <div className="flex flex-col gap-3">
-                {Array.from(groups.entries()).map(([category, list]) => (
-                  <div key={category} className="flex flex-col gap-2" data-skill-group={category}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-aux font-medium text-secondary-foreground">{formatSkillCategoryLabel(category, t)}</span>
-                      <span className="font-code text-micro text-muted-foreground">{list.length}</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {list.map((row) =>
-                        actions.onInspectSkill ? (
-                          <button
-                            key={`${category}:${row.name}`}
-                            type="button"
-                            data-ext-skill-inspect={row.name}
-                            aria-label={t('bot.skillInspectLabel', { name: row.name })}
-                            onClick={() => setInspectingSkill(row.name)}
-                            className="inline-flex min-h-7 cursor-pointer items-center rounded-full transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          >
-                            <Badge variant="secondary">{row.name}</Badge>
-                          </button>
-                        ) : (
-                          <Badge key={`${category}:${row.name}`} variant="secondary">
-                            {row.name}
-                          </Badge>
-                        ),
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            );
-          }}
-        </LoadBoundary>
-      </SettingSection>
-
-      <McpAddDialog
-        open={mcpAddOpen}
-        targetProfile={targetProfile}
-        targetLabel={targetProfile}
-        installedNames={installedMcp}
-        onClose={() => setMcpAddOpen(false)}
-        onFetchCatalog={actions.onFetchMcpCatalog}
-        onAddServer={actions.onAddMcpServer}
-        onNotify={actions.onNotify}
-      />
-
-      <SkillInstallDialog
-        open={skillHubOpen}
-        targetProfile={targetProfile}
-        installedNames={installedSkills}
-        onClose={() => setSkillHubOpen(false)}
-        onSearchSkills={actions.onSearchSkillsHub}
-        onInstallSkill={actions.onInstallSkill}
-        onNotify={actions.onNotify}
-      />
-
-      <SkillDetailDialog
-        skillName={inspectingSkill}
-        targetProfile={targetProfile}
-        onClose={() => setInspectingSkill(null)}
-        onInspectSkill={actions.onInspectSkill}
-        onCopy={actions.onCopy}
-        onNotify={actions.onNotify}
-      />
-
-      <McpRemoveConfirmDialog
-        serverName={confirmRemoveMcp}
-        busy={removingMcp}
-        onCancel={() => setConfirmRemoveMcp(null)}
-        onConfirm={() => {
-          void handleConfirmRemove();
-        }}
-      />
-    </div>
-  );
-}
-
 function AboutPanel({ snapshot }: { snapshot: SettingsSnapshot }): React.ReactElement {
   return (
     <div className="flex flex-col gap-3">
-      <Surface level="raised" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3" data-settings-anchor="about-version">
+      <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3" data-settings-anchor="about-version">
         <div className="flex items-center gap-3">
           <BrandSwiftMark variant="icon" motion="static" size={48} className="shrink-0" decorative />
           <div className="flex flex-col gap-1">
-            <span className="text-title text-foreground">Hermes Flux</span>
+            <span className="text-title font-semibold text-foreground">Hermes Flux</span>
             <span className="font-code text-caption text-muted-foreground">
               {t('settings.aboutVersion', { version: snapshot.appVersion || t('settings.aboutVersionUnknown') })}
             </span>
@@ -955,8 +688,6 @@ function renderPanel(
       return wrapGatewayScope(<ProvidersPanel snapshot={snapshot} actions={actions} />);
     case 'agents':
       return wrapGatewayScope(<BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />, true);
-    case 'extensions':
-      return wrapGatewayScope(<ExtensionsPanel snapshot={snapshot} actions={actions} />);
     case 'about':
       return <AboutPanel snapshot={snapshot} />;
     default:
@@ -1113,8 +844,8 @@ export function SettingsModal({
         return;
       }
       node.scrollIntoView({ block: 'center' });
-      // 用 outline 而不是 ring：ring 走 box-shadow，会整体替换 Surface 的 shadow-card，
-      // 高亮 1.6s 内卡片阴影闪失。outline 不参与 box-shadow 合成，且自动跟随圆角。
+      // 用 outline 而不是 ring：ring 走 box-shadow，会与悬停/选中的底色高亮抢同一个合成层，
+      // 高亮 1.6s 内出现一次底色闪失；outline 不参与 box-shadow 合成，且自动跟随圆角。
       node.classList.add('outline-2', 'outline-primary', 'outline-offset-2');
       schedule(() => node.classList.remove('outline-2', 'outline-primary', 'outline-offset-2'), 1600);
     };
@@ -1172,15 +903,17 @@ export function SettingsModal({
         }}
         className="flux-settings flex max-w-none gap-0 overflow-hidden rounded-window border-border-subtle bg-popover p-0"
         style={{
-          width: 'clamp(900px, 88vw, 1440px)',
+          width: 'clamp(820px, 74vw, 1180px)',
           maxWidth: 'calc(100vw - 48px)',
           height: 'clamp(620px, 86vh, 960px)',
           maxHeight: 'calc(100vh - 48px)',
         }}
       >
-        <aside className="flex w-56 shrink-0 flex-col border-r border-border-subtle bg-sidebar">
+        {/* 扁平双栏：左栏与右内容区共用弹窗底色（bg-popover），不画 border-r 造第二层色块；
+            导航的可读性完全由 hover(--card-hover) 与选中(--card-active) 高亮承担。 */}
+        <aside className="flex w-56 shrink-0 flex-col">
           <div className="px-4 pb-3 pt-4">
-            <DialogTitle id="settings-dialog-title" className="text-title text-foreground">
+            <DialogTitle id="settings-dialog-title" className="text-title font-semibold text-foreground">
               {t('settings.title')}
             </DialogTitle>
           </div>
@@ -1227,7 +960,7 @@ export function SettingsModal({
 
             {/* 真实设置项命中：只按一级分类过滤时，「字号 / 密码 / 版本 / SOUL」全部搜不到。 */}
             {query.trim() ? (
-              <div className="mt-2 flex flex-col gap-1 border-t border-border-subtle pt-2" data-settings-results="true" aria-label={t('settings.searchPlaceholder')}>
+              <div className="mt-2 flex flex-col gap-1 pt-2" data-settings-results="true" aria-label={t('settings.searchPlaceholder')}>
                 {entryHits.length === 0 ? (
                   <p className="px-1 py-1 text-caption text-muted-foreground">{t('settings.searchEmpty')}</p>
                 ) : (

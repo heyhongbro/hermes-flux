@@ -3,8 +3,8 @@
  *
  * 【设计意图 (Why)】
  *   离线 CDP 只能证明"没连网关时的失败态"。设置页最容易骗人的地方恰恰在联网时：
- *   提供商卡片是不是真实 `model.options` 返回的、技能/MCP 是不是真实运行态、
- *   搜索与排序在 50+ 条真实数据下是否可用。这些必须对着真实网关点出来。
+ *   提供商卡片是不是真实 `model.options` 返回的、搜索与排序在 50+ 条真实数据下是否可用。
+ *   这些必须对着真实网关点出来。
  *
  * 【防范的历史坑 (Pitfall)】
  *   旧设置页把 7 个提供商写死在模板里（jev / agnes-ai / CPA / FN / magpie），
@@ -23,7 +23,7 @@ import path from 'node:path';
 import { launchLiveApp, findBrowser, liveGatewayEnvReady } from './browser-harness.mjs';
 import { login, openRpc, fetchTicket, liveGatewayBase } from './live-gateway-client.mjs';
 
-test('settings-center-live: 真实网关下的提供商、技能与检索（出图）', async (t) => {
+test('settings-center-live: 真实网关下的提供商与检索（出图）', async (t) => {
   const noop = t.skip ? t.skip.bind(t) : () => {};
   if (!findBrowser()) return noop('未找到 Edge/Chrome');
   if (!liveGatewayEnvReady()) return noop('未配置 FLUX_GATEWAY_URL/USER/PASS');
@@ -39,16 +39,11 @@ test('settings-center-live: 真实网关下的提供商、技能与检索（出�
   const rpc = openRpc(cookie, ticket);
   await rpc.ready;
   let expectedProviders = [];
-  let expectedSkills = 0;
   try {
     const options = await rpc.call('model.options', { profile: 'default', explicit_only: true });
     expectedProviders = (Array.isArray(options?.providers) ? options.providers : [])
       .map((row) => String(row?.slug || '').trim().replace(/^custom:/, ''))
       .filter(Boolean);
-    const skills = await rpc.call('skills.manage', { profile: 'default', action: 'list' });
-    for (const names of Object.values(skills?.skills || {})) {
-      if (Array.isArray(names)) expectedSkills += names.filter((name) => typeof name === 'string' && name.trim()).length;
-    }
   } finally {
     rpc.close();
   }
@@ -104,24 +99,6 @@ test('settings-center-live: 真实网关下的提供商、技能与检索（出�
   assert.equal(redundantControls.hasSearch, false, '提供商页不得再显示搜索框');
   assert.equal(redundantControls.hasScopeSelect, false, '提供商页不得再显示 BOT 作用域下拉框');
 
-  // 扩展页：技能清单必须来自真实 skills.manage。
-  await app.evaluate('document.querySelector("[data-settings-section=extensions]").click()');
-  await app.waitFor('document.querySelectorAll("[data-settings-section=extensions][aria-current=page]").length === 1', {
-    label: '扩展页激活',
-  });
-  await app.waitFor(
-    'document.body.textContent.includes("技能") && !document.body.textContent.includes("正在加载…")',
-    { label: '技能数据落位', timeoutMs: 20000 },
-  );
-  const skillsPanelText = await app.evaluate('document.querySelector("[data-testid=settings-dialog] section").textContent');
-  assert.ok(skillsPanelText.length > 0);
-  if (expectedSkills > 0) {
-    const skillBadges = await app.evaluate(
-      'Array.from(document.querySelectorAll("[data-testid=settings-dialog] section span")).filter((node) => node.className.includes("rounded-full")).length',
-    );
-    assert.ok(skillBadges > 0, `网关返回 ${expectedSkills} 个技能，但扩展页没有渲染任何技能徽标`);
-  }
-
   // 数字员工页：真实 profiles.list。
   await app.evaluate('document.querySelector("[data-settings-section=agents]").click()');
   await app.waitFor('Boolean(document.querySelector("[data-settings-section=agents][aria-current=page]"))', { label: '数字员工页激活' });
@@ -143,11 +120,6 @@ test('settings-center-live: 真实网关下的提供商、技能与检索（出�
   await settle();
   const shot = await app.cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
   fs.writeFileSync(path.join(shotDir, 'settings-center-live-providers.png'), Buffer.from(shot.data, 'base64'));
-
-  await app.evaluate('document.querySelector("[data-settings-section=extensions]").click()');
-  await settle();
-  const shot2 = await app.cdp('Page.captureScreenshot', { format: 'png', fromSurface: true });
-  fs.writeFileSync(path.join(shotDir, 'settings-center-live-extensions.png'), Buffer.from(shot2.data, 'base64'));
 
   assert.deepEqual(app.pageErrors, [], `页面不得有未捕获异常：${app.pageErrors.join(' | ')}`);
   assert.equal(liveGatewayBase().startsWith('http'), true);

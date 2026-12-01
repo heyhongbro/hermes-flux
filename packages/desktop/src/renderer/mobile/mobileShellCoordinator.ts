@@ -720,8 +720,6 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       settingsSubpage = subpage;
       if (subpage === 'providers') {
         deps.ensureSettingsSectionData('providers');
-      } else if (subpage === 'extensions') {
-        deps.ensureSettingsSectionData('extensions');
       } else if (subpage === 'projects') {
         deps.ensureSettingsSectionData('projects');
       } else {
@@ -1205,7 +1203,6 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       settingsSubpage = null;
       deps.ensureSettingsSectionData(state.settingsSection);
       if (state.gatewayConnected) {
-        deps.ensureSettingsSectionData('extensions');
         deps.ensureSettingsSectionData('providers');
       }
       deps.render();
@@ -1223,8 +1220,6 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       settingsSubpage = subpage;
       if (subpage === 'providers') {
         deps.ensureSettingsSectionData('providers');
-      } else if (subpage === 'extensions') {
-        deps.ensureSettingsSectionData('extensions');
       } else if (subpage === 'projects') {
         deps.ensureSettingsSectionData('projects');
       }
@@ -1245,7 +1240,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       onSelectSettingsGateway: (gatewayId) => {
         baseSettingsActions.onSelectSettingsGateway?.(gatewayId);
         const state = deps.getState();
-        if (state.isSettingsOpen && (settingsSubpage === 'projects' || settingsSubpage === 'providers' || settingsSubpage === 'extensions')) {
+        if (state.isSettingsOpen && (settingsSubpage === 'projects' || settingsSubpage === 'providers')) {
           deps.ensureSettingsSectionData(settingsSubpage, true);
         }
         if (homeTab === 'bots') {

@@ -166,7 +166,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   const navIds = await evaluate(
     'Array.from(document.querySelectorAll("[data-settings-section]")).map((node) => node.getAttribute("data-settings-section"))',
   );
-  assert.deepEqual(navIds, ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'extensions', 'about']);
+  assert.deepEqual(navIds, ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'about']);
 
   const navText = await evaluate(
     'document.querySelector("[data-settings-section]").closest("nav").textContent',
@@ -180,7 +180,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   })()`);
   assert.equal(emojiFree, true, '导航图标不得是 emoji');
   const iconCount = await evaluate('document.querySelectorAll("[data-settings-section] svg").length');
-  assert.equal(iconCount, 8, '每个导航项必须有一个 lucide SVG 图标');
+  assert.equal(iconCount, 7, '每个导航项必须有一个 lucide SVG 图标');
 
   const settle = async () => {
     await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -189,7 +189,12 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   const shotDir = path.resolve(rootDir, 'artifacts/verification');
   fs.mkdirSync(shotDir, { recursive: true });
 
-  // 验证全局 4px 栅格锁定（修复 1rem=13px 缩水）与暗色皮肤下 SettingInset 去框纯哑光层次
+  // 扁平排版断言取「外观」页的 SettingInset：设置默认落在通用页，而 ui-font 锚点只在外观页，
+  // 不先真实点导航就会读到 null（历史遗留：旧断言在改版后一直因取空锚点而报 '' !== '0px'）。
+  await evaluate('document.querySelector("[data-settings-section=appearance]").click()');
+  await waitFor('Boolean(document.querySelector("[data-settings-anchor=ui-font]"))', '外观页挂载');
+
+  // 验证全局 4px 栅格锁定（修复 1rem=13px 缩水）与扁平排版下设置页的零底色/零分隔线
   const readMatteLayoutMetrics = () => evaluate(`(() => {
     const dlg = document.querySelector('[data-testid=settings-dialog]');
     const aside = dlg?.querySelector('aside');
@@ -197,14 +202,19 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
     const tray = row?.parentElement;
     const dlgCs = dlg ? getComputedStyle(dlg) : null;
     const trayCs = tray ? getComputedStyle(tray) : null;
+    const asideCs = aside ? getComputedStyle(aside) : null;
     return {
       spacing: dlgCs ? dlgCs.getPropertyValue('--spacing').trim() : '',
       asideWidth: aside ? aside.getBoundingClientRect().width : 0,
       dialogBg: dlgCs ? dlgCs.backgroundColor : '',
       trayBg: trayCs ? trayCs.backgroundColor : '',
       trayBorderTop: trayCs ? trayCs.borderTopWidth : '',
+      trayShadow: trayCs ? trayCs.boxShadow : '',
+      asideBg: asideCs ? asideCs.backgroundColor : '',
+      asideBorderRight: asideCs ? asideCs.borderRightWidth : '',
     };
   })()`);
+  const isTransparent = (value) => /rgba\(0, 0, 0, 0\)|transparent/.test(value);
 
   await settle();
   const darkMetrics = await readMatteLayoutMetrics();
@@ -213,8 +223,18 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
     Math.abs(darkMetrics.asideWidth - 224) <= 1,
     `左导航栏 w-56 必须还原为 224px 而非 182px，实际=${darkMetrics.asideWidth}`,
   );
-  assert.equal(darkMetrics.trayBorderTop, '0px', 'SettingInset 不得再有外框线');
-  assert.notEqual(darkMetrics.trayBg, darkMetrics.dialogBg, 'obsidian-gold 下 SettingInset 必须与浮层底色拉开层次');
+  assert.equal(darkMetrics.trayBorderTop, '0px', 'SettingInset 不得有外框线');
+  assert.equal(darkMetrics.trayShadow, 'none', 'SettingInset 不得有阴影');
+  assert.ok(
+    isTransparent(darkMetrics.trayBg),
+    `扁平排版：SettingInset 必须零底色（静态区块不得与浮层拉开色差），实际=${darkMetrics.trayBg}`,
+  );
+  assert.ok(
+    isTransparent(darkMetrics.asideBg),
+    `扁平双栏：左栏必须与右内容区同底色（不得再有 bg-sidebar 第二层色块），实际=${darkMetrics.asideBg}`,
+  );
+  assert.equal(darkMetrics.asideBorderRight, '0px', '扁平双栏：左栏不得再有 border-r 竖线');
+  assert.ok(darkMetrics.dialogBg.length > 0 && !isTransparent(darkMetrics.dialogBg), '弹窗必须持有唯一底色');
 
   const darkShot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
   fs.writeFileSync(path.join(shotDir, 'settings-center-appearance-dark.png'), Buffer.from(darkShot.data, 'base64'));
@@ -230,8 +250,15 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
 
   await settle();
   const lightMetrics = await readMatteLayoutMetrics();
-  assert.equal(lightMetrics.trayBorderTop, '0px', 'ayu-light 下 SettingInset 不得再有外框线');
-  assert.notEqual(lightMetrics.trayBg, lightMetrics.dialogBg, 'ayu-light 下 SettingInset 必须与浮层底色拉开层次');
+  assert.equal(lightMetrics.trayBorderTop, '0px', 'ayu-light 下 SettingInset 不得有外框线');
+  assert.ok(
+    isTransparent(lightMetrics.trayBg),
+    `ayu-light 下 SettingInset 必须零底色，实际=${lightMetrics.trayBg}`,
+  );
+  assert.ok(
+    isTransparent(lightMetrics.asideBg),
+    `ayu-light 下左栏必须与右内容区同底色，实际=${lightMetrics.asideBg}`,
+  );
 
   // 语言：切到通用页点 English 后导航文案必须真的变成英文
   await evaluate('document.querySelector("[data-settings-section=general]").click()');

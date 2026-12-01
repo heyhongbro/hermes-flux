@@ -70,7 +70,7 @@ const CONSUMPTION = {
    * 约束与规则 (Rules)：
    *   后续业务视图接入时，必须把新消费者补进本清单（测试会强制枚举，禁止隐式消费）。
    */
-  Surface: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx', 'components-react/settings/SettingsModal.tsx', 'components-react/settings/SettingsGatewayScopeBar.tsx', 'components-react/settings/GatewaySettingsPanel.tsx', 'components-react/settings/ProvidersAdminPanel.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/settings/McpOAuthInlinePanel.tsx', 'components-react/settings/SkillInstallDialog.tsx'] },
+  Surface: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx', 'components-react/settings/SettingsModal.tsx', 'components-react/settings/SettingsGatewayScopeBar.tsx', 'components-react/settings/GatewaySettingsPanel.tsx', 'components-react/settings/ProvidersAdminPanel.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/settings/McpOAuthInlinePanel.tsx', 'components-react/settings/SkillInstallDialog.tsx'] },
   ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Toolbar: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Stat: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },

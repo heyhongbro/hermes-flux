@@ -268,10 +268,10 @@ test('头像资产：自定义头像渲染真实 img，无资产时回退确定�
     const markup = renderRail();
     const zhang = between(markup, 'data-station-profile="fe-zhang"', 'data-station-profile="qa-li"');
     assert.equal(zhang.includes('<img'), false, '无资产严禁渲染 img');
-    assert.ok(zhang.includes('<svg') || zhang.includes('viewBox'), '必须回退几何图腾');
+    assert.ok(zhang.includes('<svg') || zhang.includes('viewBox'), '必须回退 SVG 兜底头像');
   });
 
-  await t.test('多个无资产 Bot 必须可区分（形状×色调二维指纹，不得全部同形同色）', () => {
+  await t.test('多个无资产 Bot 必须可区分（语义色相哈希 + 首字母指纹，不得全部同图同字）', () => {
     const markup = renderRail({
       profiles: [
         { name: 'default', displayName: 'Default', isDefault: true, activityState: 'read' },
@@ -282,9 +282,9 @@ test('头像资产：自定义头像渲染真实 img，无资产时回退确定�
     });
     const signatures = ['bot-alpha', 'bot-beta', 'bot-gamma'].map((name) => {
       const chunk = between(markup, `data-station-profile="${name}"`, 'data-station-profile=');
-      const fill = /fill="var\((--[a-z-]+)\)"/.exec(chunk.split('alt=')[0]) || [];
-      const shape = /<(circle|rect|path|polygon)\b/.exec(chunk.split('fill="var(--panel)"')[1] || chunk);
-      return `${shape ? shape[1] : '?'}|${fill[1] || '?'}`;
+      const tone = /stop-color="var\((--[a-z-]+)\)"/.exec(chunk)?.[1] ?? '?';
+      const initial = /<text[^>]*>([^<]+)<\/text>/.exec(chunk)?.[1] ?? '?';
+      return `${tone}|${initial}`;
     });
     assert.equal(new Set(signatures).size, 3, `三个无资产 Bot 必须得到三种不同指纹，实际=${JSON.stringify(signatures)}`);
   });

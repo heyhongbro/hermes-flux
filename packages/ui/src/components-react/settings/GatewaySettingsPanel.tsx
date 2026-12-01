@@ -343,11 +343,11 @@ export function GatewaySettingsPanel({
             return (
               <Surface
                 key={item.id}
-                level="raised"
+                level="flat"
                 padding="none"
                 bordered={false}
                 specular={false}
-                className="flex flex-col gap-3 rounded-panel px-4 py-3"
+                className="-mx-4 flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-card-hover"
                 data-gateway-id={item.id}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -356,7 +356,7 @@ export function GatewaySettingsPanel({
                       <span className={`size-2 shrink-0 rounded-full ${meta.dotClass}`} aria-hidden="true" />
                       <span className="truncate text-body font-medium text-foreground">{item.name}</span>
                       {item.isDefault ? <Badge variant="secondary">{t('settings.gatewayDefaultBadge')}</Badge> : null}
-                      <span className="text-caption text-muted-foreground">{t(meta.labelKey)}</span>
+                      <span className="text-aux text-muted-foreground">{t(meta.labelKey)}</span>
                       {item.status === 'connected' && typeof item.latencyMs === 'number' ? (
                         <span className="font-code text-micro text-muted-foreground">{item.latencyMs}ms</span>
                       ) : null}
@@ -387,10 +387,12 @@ export function GatewaySettingsPanel({
                           void onConnectGatewayInstance(item.id);
                         }}
                       >
-                        <RefreshCw size={12} aria-hidden="true" />
-                        {item.status === 'offline' || item.status === 'auth_error'
-                          ? t('settings.gatewayReconnectBtn')
-                          : t('settings.gatewayConnectBtn')}
+                        <RefreshCw size={12} className={item.status === 'connecting' ? 'animate-spin' : undefined} aria-hidden="true" />
+                        {item.status === 'connecting'
+                          ? t('settings.gatewayConnecting')
+                          : item.status === 'offline' || item.status === 'auth_error'
+                            ? t('settings.gatewayReconnectBtn')
+                            : t('settings.gatewayConnectBtn')}
                       </Button>
                     ) : null}
                     {onUpdateGateway ? (
@@ -423,7 +425,7 @@ export function GatewaySettingsPanel({
 
                 {confirming && onRemoveGateway ? (
                   <div
-                    className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3"
+                    className="flex flex-wrap items-center justify-between gap-2 pt-3"
                     data-testid={`gateway-remove-confirm-${item.id}`}
                   >
                     <span className="text-caption text-destructive">
@@ -476,10 +478,10 @@ export function GatewaySettingsPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-4 py-3">
+      <div className="flex items-center justify-between gap-3 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`size-2 shrink-0 rounded-full ${dotTone}`} aria-hidden="true" />
-          <span className="text-body text-foreground">{statusLabel}</span>
+          <span className="text-aux text-foreground">{statusLabel}</span>
           {status === 'connected' ? (
             <span className="font-code text-caption text-muted-foreground">{snapshot.gateway.latencyMs}ms</span>
           ) : null}

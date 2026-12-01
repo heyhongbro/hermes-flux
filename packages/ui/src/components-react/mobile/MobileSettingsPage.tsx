@@ -4,10 +4,10 @@
  * 【设计意图 (Why)】
  *   贯彻「设置页收口统一系统/提供方配置，Bot 专属配置独立成页」与分级下钻菜单架构：
  *   1. 一级入口视图 (`subpage === null`)：仅呈现分组胶囊列表菜单
- *      （「系统与外观」→ 外观/字体/语言；「连接与模型服务」→ 网关连接 / 模型提供商；「扩展与关于」→ 全局扩展概览 / 关于），
- *      彻底告别把几十个表单与扩展全部堆在一个超长滚动页里的“大杂烩”；
+ *      （「系统与外观」→ 通用/外观/项目；「连接与模型服务」→ 网关连接 / 模型提供商；「关于」→ 版本与协议），
+ *      彻底告别把几十个表单堆在一个超长滚动页里的“大杂烩”；
  *   2. 二级详情子页 (`subpage !== null`)：全屏平滑展开，顶部配备共享悬浮返回胶囊 `MobileFloatingBackBar`；
- *      其中 `providers` 直连共享 `ProvidersAdminPanel`（零重复代码），`extensions` 共用 `McpAddDialog` / `SkillInstallDialog` / `SkillDetailDialog`。
+ *      其中 `providers` 直连共享 `ProvidersAdminPanel`（零重复代码）。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. `.m-settings-page` 层级必须高于 `.m-bot-subpage`，确保从 Bot 模型子页跳转到全局提供商管理时可见且可逐级返回；
@@ -19,21 +19,17 @@
 
 import * as React from 'react';
 import {
-  Blocks,
   Check,
-  Download,
   Folder,
   Info,
   KeyRound,
   Palette,
   Pencil,
   Plug,
-  Plus,
   RefreshCw,
   SlidersHorizontal,
   Trash2,
   X,
-  Zap,
 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import {
@@ -45,15 +41,10 @@ import {
 import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
-import { McpAddDialog } from '../settings/McpAddDialog.js';
-import { McpRemoveConfirmDialog } from '../settings/McpRemoveConfirmDialog.js';
-import { SkillDetailDialog } from '../settings/SkillDetailDialog.js';
-import { SkillInstallDialog } from '../settings/SkillInstallDialog.js';
 import { ProjectDirectoryPicker, remapPathPrefix } from '../settings/ProjectDirectoryPicker.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from '../settings/GatewaySettingsPanel.js';
 import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
 import {
-  formatSkillCategoryLabel,
   isSelectedSettingsGatewayConnected,
   type GatewayDraft,
   type SettingsActions,
@@ -65,8 +56,6 @@ import {
   MobileMenuCard,
   MobileMenuGroup,
   MobileMenuRow,
-  runMobileMcpRemove,
-  runMobileMcpTest,
 } from './MobileMenuPrimitives.js';
 
 export interface MobileSettingsPageProps {
@@ -126,7 +115,6 @@ const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> =
   projects: 'mobile.settings.rowProjects',
   gateway: 'mobile.settings.rowGateway',
   providers: 'mobile.settings.rowProviders',
-  extensions: 'mobile.settings.rowExtensions',
   about: 'mobile.settings.rowAbout',
 };
 
@@ -153,13 +141,6 @@ export function MobileSettingsPage({
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [profileDraft, setProfileDraft] = React.useState(snapshot.gateway.profileName || 'default');
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
-
-  const [mcpAddOpen, setMcpAddOpen] = React.useState(false);
-  const [skillHubOpen, setSkillHubOpen] = React.useState(false);
-  const [inspectingSkill, setInspectingSkill] = React.useState<string | null>(null);
-  const [testingMcp, setTestingMcp] = React.useState<string | null>(null);
-  const [confirmRemoveMcp, setConfirmRemoveMcp] = React.useState<string | null>(null);
-  const [removingMcp, setRemovingMcp] = React.useState(false);
 
   React.useEffect(() => {
     setUrlDraft(snapshot.gateway.url);
@@ -193,8 +174,6 @@ export function MobileSettingsPage({
         ? t('mobile.settings.statusConnecting')
         : t('mobile.settings.statusDisconnected');
 
-  const mcpRows = snapshot.mcp.status === 'ready' ? snapshot.mcp.data : [];
-  const skillsRows = snapshot.skills.status === 'ready' ? snapshot.skills.data : [];
   const providersCount = snapshot.providerViews.status === 'ready' ? snapshot.providerViews.data.length : 0;
   const activeProjects =
     snapshot.projects?.status === 'ready' ? snapshot.projects.data.filter((p) => !p.archived) : [];
@@ -210,33 +189,9 @@ export function MobileSettingsPage({
       settingsActions.onConversationOrgPrefsChange?.(patch);
     }
   };
-  const targetProfile = snapshot.gateway.profileName || 'default';
 
   const generalSummary = snapshot.locale === 'en' ? t('mobile.settings.langEn') : t('mobile.settings.langZh');
   const appearanceSummary = t(MOBILE_SKIN_LABEL_KEY[appearancePref]);
-  const extensionsSummary = `${mcpRows.length} MCP · ${skillsRows.length} Skills`;
-
-  const handleTestMcp = (name: string): Promise<void> =>
-    runMobileMcpTest({
-      targetProfile,
-      serverName: name,
-      busy: Boolean(testingMcp),
-      testServer: settingsActions.onTestMcpServer,
-      notify: settingsActions.onNotify,
-      setTesting: setTestingMcp,
-      onResult: () => settingsActions.onRefreshExtensions(),
-    });
-
-  const handleConfirmRemoveMcp = (): Promise<void> =>
-    runMobileMcpRemove({
-      targetProfile,
-      serverName: confirmRemoveMcp,
-      busy: removingMcp,
-      removeServer: settingsActions.onRemoveMcpServer,
-      notify: settingsActions.onNotify,
-      setRemoving: setRemovingMcp,
-      onRemoved: () => setConfirmRemoveMcp(null),
-    });
 
   const renderRootMenu = (): React.ReactElement => (
     <>
@@ -287,13 +242,6 @@ export function MobileSettingsPage({
 
       <MobileMenuGroup title={t('mobile.settings.groupAdvanced')}>
         <MobileMenuCard>
-          <MobileMenuRow
-            icon={<Blocks size={18} strokeWidth={1.85} />}
-            title={t('mobile.settings.rowExtensions')}
-            summary={extensionsSummary}
-            testId="mobile-settings-row-extensions"
-            onClick={() => onSelectSubpage('extensions')}
-          />
           <MobileMenuRow
             icon={<Info size={18} strokeWidth={1.85} />}
             title={t('mobile.settings.rowAbout')}
@@ -801,143 +749,6 @@ export function MobileSettingsPage({
       </div>,
     );
 
-  const renderExtensionsSubpage = (): React.ReactElement =>
-    wrapScope(
-      <div className="flux-settings m-settings-embedded-panel">
-      <section className="m-settings-group">
-        <div className="m-settings-group__header">
-          <h2 className="m-settings-group__title">{t('settings.mcpTitle')}</h2>
-          <div className="m-bot-filter-pills">
-            {settingsActions.onAddMcpServer ? (
-              <button type="button" className="m-bot-action-pill" onClick={() => setMcpAddOpen(true)}>
-                <Plus size={14} aria-hidden="true" />
-                <span>{t('bot.mcpAddBtn')}</span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="m-bot-action-pill"
-              onClick={settingsActions.onRefreshExtensions}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              <span>{t('mobile.settings.refreshBtn')}</span>
-            </button>
-          </div>
-        </div>
-        {mcpRows.length === 0 ? (
-          <div className="m-bot-subpage__empty">{t('settings.mcpEmpty')}</div>
-        ) : (
-          <MobileMenuCard>
-            {mcpRows.map((row) => (
-              <div key={row.name} className="m-bot-cap-row">
-                <div className="m-bot-cap-row__main">
-                  <span className="m-bot-cap-row__title">{row.name}</span>
-                  <span className="m-bot-cap-row__desc">
-                    {row.transport} · {t('settings.mcpToolCount', { count: row.toolCount })}
-                  </span>
-                </div>
-                <div className="m-bot-cap-row__right">
-                  {settingsActions.onTestMcpServer ? (
-                    <button
-                      type="button"
-                      className="m-icon-btn"
-                      aria-label={t('bot.mcpTestBtn')}
-                      disabled={snapshot.busy || testingMcp === row.name}
-                      onClick={() => void handleTestMcp(row.name)}
-                    >
-                      <Zap size={15} />
-                    </button>
-                  ) : null}
-                  {settingsActions.onRemoveMcpServer ? (
-                    <button
-                      type="button"
-                      className="m-icon-btn"
-                      aria-label={t('bot.mcpRemoveBtn')}
-                      disabled={snapshot.busy || removingMcp}
-                      onClick={() => setConfirmRemoveMcp(row.name)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </MobileMenuCard>
-        )}
-      </section>
-
-      <section className="m-settings-group">
-        <div className="m-settings-group__header">
-          <h2 className="m-settings-group__title">{t('settings.skillsTitle')}</h2>
-          <div className="m-bot-filter-pills">
-            {settingsActions.onInstallSkill ? (
-              <button type="button" className="m-bot-action-pill" onClick={() => setSkillHubOpen(true)}>
-                <Download size={14} aria-hidden="true" />
-                <span>{t('bot.skillInstallBtn')}</span>
-              </button>
-            ) : null}
-            <button type="button" className="m-bot-action-pill" onClick={() => void settingsActions.onReloadSkills()}>
-              <RefreshCw size={14} aria-hidden="true" />
-              <span>{t('settings.skillsReload')}</span>
-            </button>
-          </div>
-        </div>
-        {skillsRows.length === 0 ? (
-          <div className="m-bot-subpage__empty">{t('settings.skillsEmpty')}</div>
-        ) : (
-          <MobileMenuCard>
-            {skillsRows.map((row) => (
-              <MobileMenuRow
-                key={row.name}
-                icon={<Blocks size={17} strokeWidth={1.85} />}
-                title={row.name}
-                summary={formatSkillCategoryLabel(row.category, t)}
-                onClick={() => setInspectingSkill(row.name)}
-              />
-            ))}
-          </MobileMenuCard>
-        )}
-      </section>
-
-      <McpAddDialog
-        open={mcpAddOpen}
-        targetProfile={targetProfile}
-        targetLabel={targetProfile}
-        installedNames={new Set(mcpRows.map((r) => r.name))}
-        onClose={() => setMcpAddOpen(false)}
-        onFetchCatalog={settingsActions.onFetchMcpCatalog}
-        onAddServer={settingsActions.onAddMcpServer}
-        onNotify={settingsActions.onNotify}
-      />
-
-      <SkillInstallDialog
-        open={skillHubOpen}
-        targetProfile={targetProfile}
-        installedNames={new Set(skillsRows.map((r) => r.name))}
-        onClose={() => setSkillHubOpen(false)}
-        onSearchSkills={settingsActions.onSearchSkillsHub}
-        onInstallSkill={settingsActions.onInstallSkill}
-        onNotify={settingsActions.onNotify}
-      />
-
-      <SkillDetailDialog
-        skillName={inspectingSkill}
-        targetProfile={targetProfile}
-        onClose={() => setInspectingSkill(null)}
-        onInspectSkill={settingsActions.onInspectSkill}
-        onCopy={settingsActions.onCopy}
-        onNotify={settingsActions.onNotify}
-      />
-
-      <McpRemoveConfirmDialog
-        serverName={confirmRemoveMcp}
-        busy={removingMcp}
-        onCancel={() => setConfirmRemoveMcp(null)}
-        onConfirm={() => void handleConfirmRemoveMcp()}
-      />
-    </div>
-    );
-
   const renderAboutSubpage = (): React.ReactElement => (
     <section className="m-settings-group">
       <div className="m-settings-card">
@@ -975,8 +786,6 @@ export function MobileSettingsPage({
         return renderGatewaySubpage();
       case 'providers':
         return renderProvidersSubpage();
-      case 'extensions':
-        return renderExtensionsSubpage();
       case 'about':
         return renderAboutSubpage();
       default:

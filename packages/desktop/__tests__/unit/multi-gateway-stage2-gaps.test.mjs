@@ -893,7 +893,7 @@ test('Stage 2A coverage top-up: coordinator default configs, focus without gw, f
   mActs2.onSelectNewChatGateway('gw-a');
   mActs2.onOpenSettingsSubpage('providers');
   mActs2.settingsActions.onSelectSettingsGateway('gw-b');
-  mActs2.onOpenSettingsSubpage('extensions');
+  mActs2.onOpenSettingsSubpage('projects');
   mActs2.settingsActions.onSelectSettingsGateway('gw-a');
   mActs2.onOpenSettingsSubpage('general');
   mActs2.settingsActions.onSelectSettingsGateway('gw-b');

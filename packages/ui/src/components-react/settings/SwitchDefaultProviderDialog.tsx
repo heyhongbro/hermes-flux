@@ -159,7 +159,7 @@ export function SwitchDefaultProviderDialog({
         className="flex max-h-modal-lg w-full max-w-lg flex-col gap-0 overflow-hidden rounded-window p-0"
       >
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-5">
-          <DialogTitle className="truncate text-section font-medium text-foreground">
+          <DialogTitle className="truncate text-section font-semibold text-foreground">
             {t('settings.providerSwitchTitle')}
           </DialogTitle>
           <DialogDescription className="sr-only">{bodyMessage}</DialogDescription>

@@ -7,8 +7,6 @@ import {
   Copy,
   Download,
   FileCode2,
-  Lock,
-  Network,
   Plus,
   RotateCcw,
   Search,
@@ -34,7 +32,6 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primit
 import { Input } from '../primitives/Input.js';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives/Menu.js';
 import { Skeleton } from '../primitives/Skeleton.js';
-import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { Tooltip } from '../primitives/Tooltip.js';
@@ -548,7 +545,7 @@ export function BotManagerView({
       {status.status === 'uninitialized' || status.status === 'fetching_list' ? (
         <div className="flex flex-1 overflow-hidden" aria-busy="true">
           <div
-            className="flex shrink-0 flex-col gap-2 border-r border-border-subtle bg-sidebar p-3"
+            className="flex shrink-0 flex-col gap-2 p-3"
             style={{ width: 204 }}
           >
             <Skeleton className="h-7 w-full rounded-card" />
@@ -602,7 +599,7 @@ export function BotManagerView({
             {errorBanner && !confirmPending ? (
               <div
                 role="alert"
-                className="mx-6 mt-3 flex shrink-0 items-start justify-between gap-3 rounded-panel surface-raised px-3 py-2"
+                className="mx-6 mt-3 flex shrink-0 items-start justify-between gap-3 px-3 py-2"
               >
                 <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-caption text-destructive">
                   {errorBanner}
@@ -627,7 +624,7 @@ export function BotManagerView({
                 role="status"
                 aria-live="polite"
                 data-bot-confirm="true"
-                className="mx-6 mt-3 flex shrink-0 flex-col gap-2 rounded-panel surface-raised px-3 py-2"
+                className="mx-6 mt-3 flex shrink-0 flex-col gap-2 px-3 py-2"
               >
                 <p className="whitespace-pre-wrap break-words text-caption text-warning">
                   {confirmPending.message || t('bot.confirmRequired')}
@@ -678,7 +675,7 @@ export function BotManagerView({
             {showDetailLoading ? (
               <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" aria-busy="true">
                 <div className="flex items-center gap-4">
-                  <Skeleton className="size-12 shrink-0 rounded-full" />
+                  <Skeleton className="size-8 shrink-0 rounded-full" />
                   <div className="flex flex-1 flex-col gap-2">
                     <Skeleton className="h-5 w-40" />
                     <Skeleton className="h-4 w-56" />
@@ -704,13 +701,13 @@ export function BotManagerView({
                           disabled={locked || !activeId}
                           aria-label={t('bot.avatarUpload')}
                           onClick={() => handleRequestAvatarUpload(activeId)}
-                          style={{ width: 48, height: 48 }}
+                          style={{ width: 32, height: 32 }}
                           className="group relative flex shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <span
                             aria-hidden="true"
                             data-bot-avatar="true"
-                            style={{ width: 48, height: 48 }}
+                            style={{ width: 32, height: 32 }}
                             className="flex shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full"
                             // eslint-disable-next-line react/no-danger
                             dangerouslySetInnerHTML={{ __html: identityAvatarHtml }}
@@ -745,7 +742,7 @@ export function BotManagerView({
 
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex min-w-0 items-center gap-2">
-                        <h4 className="truncate text-title font-semibold text-foreground">{identityTitle}</h4>
+                        <h4 className="truncate text-section font-semibold text-foreground">{identityTitle}</h4>
                         {draft.isDefault ? (
                           <Badge variant="default" className="shrink-0 px-2 py-0 text-micro">
                             {t('bot.defaultBadge')}
@@ -855,7 +852,7 @@ export function BotManagerView({
                         aria-selected={active}
                         data-bot-tab={tab}
                         onClick={() => selectTab(tab)}
-                        className={`relative flex shrink-0 items-center whitespace-nowrap py-2 text-aux transition-colors ${
+                        className={`relative flex shrink-0 items-center whitespace-nowrap py-2 text-caption transition-colors ${
                           active
                             ? 'font-semibold text-foreground'
                             : 'font-medium text-muted-foreground hover:text-foreground'
@@ -931,37 +928,6 @@ export function BotManagerView({
                         onChange={(event) => patchDraft({ description: event.target.value })}
                       />
                     </SettingField>
-
-                    <Surface level="raised" padding="normal" bordered={false} specular={false} className="shrink-0 rounded-panel">
-                      <div className="flex items-start gap-3">
-                        <span
-                          aria-hidden="true"
-                          className="flex size-8 shrink-0 items-center justify-center rounded-card bg-popover text-muted-foreground"
-                        >
-                          <Lock aria-hidden="true" className="size-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-section font-semibold text-foreground">{t('bot.memoryTitle')}</span>
-                              <Badge variant="secondary">{t('bot.memoryLocked')}</Badge>
-                            </div>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="xs"
-                              onClick={() => selectTab('constellation')}
-                            >
-                              <Network aria-hidden="true" className="size-3" />
-                              <span>{t('bot.tabConstellation')}</span>
-                            </Button>
-                          </div>
-                          <p className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                            {t('bot.memoryNotice')}
-                          </p>
-                        </div>
-                      </div>
-                    </Surface>
                   </div>
 
                   {/* Tab 2：Studio 级 SOUL.md 编辑器 */}
@@ -1433,7 +1399,7 @@ export function BotManagerView({
         >
           <DialogContent portal={false} className="flex w-full max-w-md flex-col gap-0 overflow-hidden rounded-window p-0">
             <div className="px-5 pb-2 pt-5">
-              <DialogTitle className="text-section font-medium text-foreground">
+              <DialogTitle className="text-section font-semibold text-foreground">
                 {t('bot.discardConfirmTitle')}
               </DialogTitle>
             </div>

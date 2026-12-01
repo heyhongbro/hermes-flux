@@ -169,11 +169,11 @@ export function CapabilitySection({
     return (
       <div className="flex flex-col gap-2">
         {!list.authoritative ? (
-          <p className="rounded-panel surface-raised px-3 py-2 text-caption text-warning">
+          <p className="text-caption text-warning">
             {t('bot.capabilityReadonly')}
           </p>
         ) : null}
-        <p className="rounded-panel surface-raised px-4 py-3 text-caption text-muted-foreground">
+        <p className="text-caption text-muted-foreground">
           {list.authoritative ? t('bot.capabilityNone') : t('bot.capabilityEmpty')}
         </p>
       </div>
@@ -183,7 +183,7 @@ export function CapabilitySection({
   return (
     <div className="flex flex-col">
       {!list.authoritative ? (
-        <p className="mb-3 rounded-panel surface-raised px-3 py-2 text-caption text-warning">
+        <p className="mb-3 text-caption text-warning">
           {t('bot.capabilityReadonly')}
         </p>
       ) : null}
