@@ -149,8 +149,9 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
         </span>
         {(badgePill || subtitle) ? (
           <span className="flex min-w-0 items-center gap-1">
-            {badgePill}
             {subtitle ? <span className="m-entity-row__subtitle min-w-0 flex-1">{subtitle}</span> : null}
+            {/* 网关徽标贴 Row 2 右缘（与桌面 RailEntityRow 同构）：副标题 flex-1 占满左侧，徽标靠右。 */}
+            {badgePill}
           </span>
         ) : null}
       </span>

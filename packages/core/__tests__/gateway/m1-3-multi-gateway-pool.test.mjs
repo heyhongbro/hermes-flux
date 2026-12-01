@@ -15,6 +15,8 @@ import {
   scopedBotKey,
   deriveGatewayShortLabel,
   deriveGatewayMonogram,
+  deriveGatewayTintIndex,
+  GATEWAY_TINT_COUNT,
   resolveAggregateTitlebarStatus,
   RPC_SOCKET_READY_STATE,
   DEFAULT_CACHE_GATEWAY_ID,
@@ -79,6 +81,17 @@ test('M1.3 types & aggregate status: deterministic scoped keys, labels, monogram
   assert.equal(deriveGatewayMonogram('主机A'), '主');
   assert.equal(deriveGatewayMonogram(''), 'G');
   assert.equal(deriveGatewayMonogram('  b '), 'B');
+
+  // 网关标识色板档位：确定性 + 大小写/空白归一 + 档位范围
+  assert.equal(deriveGatewayTintIndex('Home'), deriveGatewayTintIndex('Home'), '同标签必须恒定同档（列表重排/刷新不换色）');
+  assert.equal(deriveGatewayTintIndex('Home'), deriveGatewayTintIndex('  home '), '大小写与首尾空白必须归一后同档');
+  for (const label of ['Home', 'Office', 'hermes1', 'hermes2', '主机A', '', '  ', 'relay-gw.example.com']) {
+    const idx = deriveGatewayTintIndex(label);
+    assert.ok(Number.isInteger(idx) && idx >= 0 && idx < GATEWAY_TINT_COUNT, `档位必须落在 [0, ${GATEWAY_TINT_COUNT})，得到 ${idx}`);
+  }
+  // 两档以上必须真的散开，否则"一网关一色"退化成全员同色
+  const distinct = new Set(['Home', 'Office', 'hermes1', 'hermes2', 'Mac Studio', 'Relay'].map((l) => deriveGatewayTintIndex(l)));
+  assert.ok(distinct.size >= 3, `常见网关标签至少应散开到 3 个档位，实际 ${distinct.size}`);
 
   assert.equal(normalizeGatewayOriginUrl(''), '');
   assert.equal(normalizeGatewayOriginUrl('wss://host.local:8443/api/ws'), 'https://host.local:8443');

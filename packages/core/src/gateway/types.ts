@@ -139,3 +139,37 @@ export function deriveGatewayMonogram(label: string): string {
   const [first] = Array.from(trimmed);
   return first.toUpperCase();
 }
+
+/**
+ * 网关标识色板档位数。
+ *
+ * 【设计意图 (Why)】与 `packages/desktop/src/renderer/styles.css` 的
+ *   `--flux-gw-tint-1..6` 六档保持同源：这里只产出档位下标，色值真值唯一面在 CSS，
+ *   组件通过 `var(--flux-gw-tint-N)` 消费，换肤/调色只改那一处。
+ */
+export const GATEWAY_TINT_COUNT = 6;
+
+/**
+ * 为 UI 网关标识（`@网关名`）推导稳定色板档位（0..GATEWAY_TINT_COUNT-1）。
+ *
+ * 【设计意图 (Why)】多网关会话列表里每个网关实例要"一网关一色"，颜色必须由
+ *   网关标签确定性派生：同一网关在桌面/移动端、刷新前后、任何组件里恒定同色，
+ *   否则用户会把换色误读成"会话换了个网关"。
+ *
+ * 【防范的历史坑 (Pitfall)】不得用随机数或渲染序号取色——列表重排、虚拟滚动复用
+ *   行、跨端渲染顺序差异都会让同一网关在不同行显示不同颜色。
+ *
+ * 【约束与规则 (Rules)】
+ *   1. FNV-1a 32 位：确定性、零依赖、跨端一致（与 agentPresence 的眨眼抖动同法）；
+ *   2. 大小写不敏感 + 去首尾空白：`Home` / ` home ` 必须同色，改名大小写不换色；
+ *   3. 纯函数，不读时钟、不读随机数、不依赖 DOM。
+ */
+export function deriveGatewayTintIndex(label: string): number {
+  const seed = label.trim().toLowerCase();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) % GATEWAY_TINT_COUNT;
+}

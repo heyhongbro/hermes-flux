@@ -125,6 +125,20 @@
   --flux-activity-ink-soft: rgba(255, 255, 255, 0.06);
   --flux-activity-ink-label: rgba(255, 255, 255, 0.88);
 
+  /* 网关标识色板 6 档（会话列表行尾 `@网关名`，一网关一色）。
+     设计意图(Why)：多网关混排时用户靠颜色瞬间分辨"这条会话在哪台网关上"，
+     比读标签文本快一个数量级；档位下标由 core 的 deriveGatewayTintIndex(label) 确定性派生，
+     同一网关在任何行、任何端、刷新前后恒定同色。
+     约束与规则(Rules)：本段是六档色值的唯一真值面（深色极性），浅色极性在下方
+     浅色覆盖块成对回落；组件只准引用 var(--flux-gw-tint-N)，禁止写字面色。
+     消费方：RailEntityRow / MobileEntityRow 的 EntityGatewayBadgePill。 */
+  --flux-gw-tint-1: #60A5FA;
+  --flux-gw-tint-2: #34D399;
+  --flux-gw-tint-3: #FBBF24;
+  --flux-gw-tint-4: #C084FC;
+  --flux-gw-tint-5: #22D3EE;
+  --flux-gw-tint-6: #F472B6;
+
   /* 4pt 空间阶梯与半透明交互叠加态（对标 OpenChamber） */
   --space-0: 0px;
   --space-05: 2px;
@@ -1935,6 +1949,17 @@ html[data-rail-resizing] webview {
   --flux-activity-ink-done: #1D4ED8;
   --flux-activity-ink-soft: rgba(37, 99, 235, 0.14);
   --flux-activity-ink-label: #2563EB;
+
+  /* 网关标识色板的浅色极性回落（与上方 :root 六档一一对应，档位语义不得错位）。
+     设计意图(Why)：深色系亮色在浅底上会塌到 4.5:1 以下（实测 warm-paper --panel #EEEDE8
+     上原亮蓝仅 4.41:1），因此浅色皮肤整组切换为加深色；逐档已对照
+     jade-white / warm-paper / ayu-light 的 --sidebar / --panel / --card 核算 ≥ AA 4.5:1。 */
+  --flux-gw-tint-1: #1D4ED8;
+  --flux-gw-tint-2: #047857;
+  --flux-gw-tint-3: #92400E;
+  --flux-gw-tint-4: #7C3AED;
+  --flux-gw-tint-5: #0E7490;
+  --flux-gw-tint-6: #BE185D;
 }
 
 /* jadePulse 与 flux-pulse 已删除：原存量模板消费者（左舵与 StatusBar）已全部迁移/清理，

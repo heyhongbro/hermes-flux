@@ -309,7 +309,17 @@ test('M1.3 UI RailEntityRow: 非紧凑行来源微标固定在 Row 2 左侧，�
   const titleIdx = row2BadgeHtml.indexOf('Remote Session');
   const badgeIdx = row2BadgeHtml.indexOf('data-gateway-badge="Home"');
   const subtitleIdx = row2BadgeHtml.indexOf('last snippet');
-  assert.ok(titleIdx < badgeIdx && badgeIdx < subtitleIdx, 'badge 必须位于 Row 1 标题之后、Row 2 subtitle 之前');
+  assert.ok(titleIdx < subtitleIdx && subtitleIdx < badgeIdx, 'badge 必须位于 Row 2 subtitle 之后（贴行尾右缘）');
+  assert.ok(row2BadgeHtml.includes('@Home'), '网关徽标采用 @网关名 形式');
+  assert.ok(
+    /style="color:var\(--flux-gw-tint-\d\)"/.test(row2BadgeHtml),
+    '网关徽标颜色必须引用 --flux-gw-tint-N 语义变量（禁止字面色）',
+  );
+  assert.equal(
+    row2BadgeHtml.includes('border-border-subtle'),
+    false,
+    '网关徽标不再使用灰胶囊描边（已改为纯文字 @ 形式）',
+  );
 
   const compactHtml = renderToStaticMarkup(
     React.createElement(RailEntityRow, {

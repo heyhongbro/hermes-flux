@@ -19,6 +19,7 @@
 
 import * as React from 'react';
 import { Check, RotateCcw, WifiOff } from 'lucide-react';
+import { deriveGatewayTintIndex } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../utils/botAvatar.js';
 import { Button } from './primitives/Button.js';
@@ -146,17 +147,47 @@ export interface RailEntityRowProps {
   dataAttributes?: Record<string, string>;
 }
 
-/** 统一实体来源短标签微标：桌面侧栏与移动端实体行共用同一发丝线微标样式。 */
+/**
+ * 网关标识六档色的消费面（静态字面量，禁止模板拼接）。
+ *
+ * 【设计意图 (Why)】`var(--flux-gw-tint-${n})` 动态拼接会让 ghost-token 门禁把变量名
+ *   截断成 `var(--flux-gw-tint-` 而无法核对"引用面 ⊆ 定义面"，只能报偏差登记；
+ *   写成六个完整字面量后门禁可逐个解析，引用面与 styles.css 定义面一一对应可审计。
+ * 【约束与规则 (Rules)】下标必须与 core 的 deriveGatewayTintIndex 返回值 +1 对齐；
+ *   色值真值唯一面在 styles.css 的 --flux-gw-tint-1..6，本数组只准引用、不准定义色值。
+ */
+const GATEWAY_TINT_COLORS = [
+  'var(--flux-gw-tint-1)',
+  'var(--flux-gw-tint-2)',
+  'var(--flux-gw-tint-3)',
+  'var(--flux-gw-tint-4)',
+  'var(--flux-gw-tint-5)',
+  'var(--flux-gw-tint-6)',
+] as const;
+
+/**
+ * 统一实体来源短标签微标：桌面侧栏与移动端实体行共用。
+ *
+ * 【设计意图 (Why)】多网关混排下网关标识从"副标题左侧灰胶囊"改为"行尾 `@网关名` 彩色纯文字"：
+ *   灰胶囊与副标题同为次级灰、且挤占副标题空间，视觉噪音大；纯文字 @ 形式更轻，
+ *   颜色即网关身份（档位由 deriveGatewayTintIndex 确定性派生，一网关一色）。
+ * 【约束与规则 (Rules)】
+ *   1. 色值只准经 GATEWAY_TINT_COLORS 引用 var(--flux-gw-tint-N)，禁止字面色（换肤门禁）；
+ *   2. `data-gateway-badge` 属性必须保留——测试与探针按它定位徽标；
+ *   3. 离线仍用 WifiOff 图标 + 行级 opacity-60 表达，禁止拼接 "(离线)" 文案。
+ */
 export function EntityGatewayBadgePill({ badge }: { badge: RailEntityGatewayBadge }): React.ReactElement {
+  const tintIndex = deriveGatewayTintIndex(badge.label);
   return (
     <span
       data-gateway-badge={badge.label}
-      className="inline-flex max-w-16 shrink-0 items-center gap-1 rounded-inner border border-border-subtle px-1 font-code text-micro text-muted-foreground"
+      className="inline-flex max-w-16 shrink-0 items-center gap-1 font-code text-micro"
+      style={{ color: GATEWAY_TINT_COLORS[tintIndex] }}
     >
       {badge.offline ? (
         <WifiOff size={10} strokeWidth={2} className="shrink-0 text-muted-foreground" aria-hidden="true" />
       ) : null}
-      <span className="truncate">{badge.label}</span>
+      <span className="truncate">@{badge.label}</span>
     </span>
   );
 }
@@ -230,7 +261,6 @@ export function RailEntityRow({
           <span className="flex min-w-0 items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-1">
               <span className="truncate text-body font-medium text-foreground">{title}</span>
-              {compact && badgePill ? badgePill : null}
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-1">
               <ActivityIndicator
@@ -249,16 +279,29 @@ export function RailEntityRow({
               ) : (
                 <RowTime timestamp={timestamp} fallback={timeFallback} />
               )}
+              {/* compact 行无 Row 2，网关徽标回落到 Row 1 行尾（时间右侧），与非紧凑行"徽标贴右缘"语义一致。 */}
+              {compact && badgePill ? (
+                hoverAction ? (
+                  <span className="group-hover:invisible group-focus-within:invisible">{badgePill}</span>
+                ) : (
+                  badgePill
+                )
+              ) : null}
             </span>
           </span>
           {!compact && (badgePill || subtitle) && (
             <span className="flex min-w-0 items-center gap-1">
-              {badgePill}
               {subtitle ? (
                 <span className="min-w-0 flex-1 truncate text-aux font-normal text-muted-foreground/90">
                   {subtitle}
                 </span>
               ) : null}
+              {/* 徽标贴 Row 2 右缘，与 Row 1 时间右对齐；hover 出"完成/恢复"按钮时与时间同隐藏，避免叠压。 */}
+              {hoverAction ? (
+                <span className="group-hover:invisible group-focus-within:invisible">{badgePill}</span>
+              ) : (
+                badgePill
+              )}
             </span>
           )}
         </span>
