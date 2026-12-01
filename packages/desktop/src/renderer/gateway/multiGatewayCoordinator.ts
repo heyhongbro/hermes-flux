@@ -803,6 +803,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly onSlotSocketClosed?: (gatewayId: string, closedGeneration: number) => void;
   readonly clientCapabilities?: ClientCapabilitiesParams;
   readonly isLegacyClientConnected?: () => boolean;
+  readonly onRetireLegacyClient?: () => void;
   readonly onPrimaryClientChange?: (client: HermesGatewayClient | null) => void;
   readonly onMultiGatewayConnected?: (gatewayId: string, isFirstOnline: boolean) => void;
   readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
@@ -897,6 +898,9 @@ export function createDesktopMultiGatewayWiring(deps: {
       }
       coordinatorRef?.syncPoolToState();
       if (isMultiGatewayConfigured()) {
+        if (summary.onlineCount > 0) {
+          deps.onRetireLegacyClient?.();
+        }
         deps.onPrimaryClientChange?.(runtime.getClient());
       }
       for (const gwId of newlyConnectedIds) {
@@ -981,6 +985,7 @@ export function createDesktopMultiGatewayWiring(deps: {
         st.profilesPhase = 'ready';
         st.sessionsPhase = 'ready';
         coordinator.syncPoolToState();
+        deps.onRetireLegacyClient?.();
         deps.onPrimaryClientChange?.(runtime.getClient());
         deps.render();
       } else {
@@ -1021,9 +1026,12 @@ export function createDesktopMultiGatewayWiring(deps: {
       st.sessionsPhase = 'ready';
     } else if (connectTargets.length > 0 && options?.connectIds && options.connectIds.length > 0) {
       await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
+      deps.onRetireLegacyClient?.();
+      deps.onPrimaryClientChange?.(runtime.getClient());
     }
     coordinator.syncPoolToState();
     if (configured.length >= 2) {
+      deps.onRetireLegacyClient?.();
       deps.onPrimaryClientChange?.(runtime.getClient());
     }
     deps.render();

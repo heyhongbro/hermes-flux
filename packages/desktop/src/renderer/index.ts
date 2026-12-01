@@ -485,6 +485,7 @@ const multiGateway = createDesktopMultiGatewayWiring({
   getFallbackHandleRegistry: () => defaultSessionHandleRegistry,
   getFallbackLiveStreamRegistry: () => liveStreamRegistry,
   isLegacyClientConnected: () => Boolean(legacyGatewayClient && legacyGatewayClient.getFsm().getState() === 'CONNECTED'),
+  onRetireLegacyClient: () => { gatewayEventDispatcher.retireLegacyClient(); },
   onPrimaryClientChange: (c) => { gatewayClient = c; },
   onMultiGatewayConnected: (_gwId, isFirstOnline) => {
     void foregroundSyncCoordinator.syncOnConnected('connected');
@@ -876,6 +877,7 @@ const groupPollerManager = turnExecutionService.getGroupPollerManager();
 const gatewayEventDispatcher = createGatewayEventDispatcher({
   getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   setGatewayClient: (client) => { gatewayClient = client; legacyGatewayClient = client; },
+  onLegacyClientRetired: () => { legacyGatewayClient = null; },
   getCurrentTicket: () => currentTicket ?? undefined, setCurrentTicket: (ticket) => { currentTicket = ticket ?? null; },
   getDesktopApi: () => desktopApi, getEffectiveUrl: (url) => getEffectiveUrl(url ?? state.gatewayUrl),
   testConnection: (url, user, pass) => testConnection(url, user, pass), completeEntityTurn,

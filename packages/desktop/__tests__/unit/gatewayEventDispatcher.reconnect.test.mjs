@@ -722,3 +722,124 @@ test('GatewayEventDispatcher 多网关帧路由：handleGatewayEvent / projects.
     dispatcher.disconnect();
   }
 });
+
+test('D6: gatewayEventDispatcher - retireLegacyClient 退役旧单网关 WS 且不污染多网关在线状态与焦点句柄', async () => {
+  const origWs = globalThis.WebSocket;
+  const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const createdSockets = [];
+  class FakeSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      createdSockets.push(this);
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+    send(raw) {
+      this.sent.push(JSON.parse(raw));
+      const msg = JSON.parse(raw);
+      if (msg.method === 'ping') {
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { pong: true } }) }));
+      }
+    }
+    close() {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+  globalThis.WebSocket = FakeSocket;
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  let dispatcher;
+  try {
+    let activeClient = null;
+    let legacyClient = null;
+    let retiredCallbacks = 0;
+    let statusDisconnectedCalls = 0;
+    const { deps, state } = createMockDispatcherDeps({
+      state: {
+        gatewayUrl: 'http://127.0.0.1:8080',
+        activeSessionId: 'sess-1',
+        sessions: [{ id: 'sess-1', title: 'S1', preview: '', timestamp: 1 }],
+        messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: '10:00' }],
+      },
+    });
+    deps.getGatewayClient = () => activeClient;
+    deps.setGatewayClient = (client) => { activeClient = client; legacyClient = client; };
+    deps.onLegacyClientRetired = () => { retiredCallbacks += 1; legacyClient = null; };
+    deps.onStatusDisconnected = () => { statusDisconnectedCalls += 1; };
+    deps.testConnection = async () => ({ ok: true, latency: 1, ticket: 'tk-1' });
+
+    dispatcher = createGatewayEventDispatcher(deps);
+    await dispatcher.connect();
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    assert.ok(legacyClient, 'legacy client should be connected');
+    assert.equal(legacyClient.getFsm().getState(), 'CONNECTED');
+    state.activeLiveSessionId = 'live-1';
+
+    // Simulate multi-gateway primary slot repointing gatewayClient before retireLegacyClient runs
+    const slotClientStub = { disconnect() {} };
+    activeClient = slotClientStub;
+    statusDisconnectedCalls = 0;
+    const prevEpoch = dispatcher.getConnectionEpoch();
+
+    dispatcher.retireLegacyClient();
+
+    assert.equal(dispatcher.getConnectionEpoch(), prevEpoch + 1);
+    assert.equal(legacyClient, null, 'legacyGatewayClient must be cleared');
+    assert.equal(retiredCallbacks, 1);
+    assert.equal(activeClient, slotClientStub, 'repointed primary slot client must stay intact');
+    assert.equal(createdSockets[0].readyState, 3, 'legacy socket must be closed');
+    assert.equal(state.gatewayConnected, true, 'retiring legacy must not mark UI offline');
+    assert.equal(state.activeLiveSessionId, 'live-1', 'retiring legacy must not clear activeLiveSessionId');
+    assert.equal(state.messages.length, 1, 'retiring legacy must not wipe messages');
+    assert.equal(statusDisconnectedCalls, 0, 'retiring legacy must not fire onStatusDisconnected');
+
+    // Second call when no legacy client and not in-flight is a safe no-op
+    dispatcher.retireLegacyClient();
+    assert.equal(dispatcher.getConnectionEpoch(), prevEpoch + 1);
+
+    // Verify connect() & disconnect() also clean up ownedLegacyClient when gatewayClient was repointed externally
+    let stubDisconnects = 0;
+    activeClient = null;
+    await dispatcher.connect();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    const repointedSock = createdSockets.at(-1);
+    activeClient = { disconnect() { stubDisconnects += 1; } };
+    await dispatcher.connect();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    assert.equal(stubDisconnects, 1);
+    assert.equal(repointedSock.readyState, 3, 'connect() must also close superseded ownedLegacyClient');
+
+    const disconnectSock = createdSockets.at(-1);
+    activeClient = { disconnect() { stubDisconnects += 1; } };
+    dispatcher.disconnect();
+    assert.equal(stubDisconnects, 2);
+    assert.equal(disconnectSock.readyState, 3, 'disconnect() must also close repointed ownedLegacyClient');
+
+    // Also verify case where gatewayClient still points to legacy (not yet repointed)
+    activeClient = null;
+    await dispatcher.connect();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    assert.ok(legacyClient);
+    assert.equal(activeClient, legacyClient);
+    dispatcher.retireLegacyClient();
+    assert.equal(legacyClient, null);
+    assert.equal(activeClient, null);
+  } finally {
+    dispatcher?.disconnect();
+    globalThis.WebSocket = origWs;
+    if (origLsDesc) Object.defineProperty(globalThis, 'localStorage', origLsDesc);
+    else delete globalThis.localStorage;
+  }
+});

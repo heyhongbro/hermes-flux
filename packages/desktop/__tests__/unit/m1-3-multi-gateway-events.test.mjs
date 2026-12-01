@@ -1035,3 +1035,89 @@ test('M1.3 services & controllers gateway propagation (group, profile, sync, org
     ['grp', 'room-1', 'gw-b'],
   ]);
 });
+
+test('M1.3 syncConfiguredGateways: 单网关运行中新增第二台网关时退役 legacy 连接，避免默认网关 slot 事件被吞', async () => {
+  const origWs = globalThis.WebSocket;
+  const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const sockets = [];
+  const ls = createMemoryStorage({
+    hermes_flux_gateway_url: 'http://127.0.0.1:8642',
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+  globalThis.WebSocket = class extends MockSocket {
+    constructor(url) {
+      super(url);
+      sockets.push(this);
+      queueMicrotask(() => this.open());
+    }
+  };
+
+  let wiring;
+  try {
+    const state = createInitialState({ platform: 'android' });
+    state.gatewayUrl = 'http://127.0.0.1:8642';
+    let legacyConnected = true;
+    let retireCalls = 0;
+    const forwarded = [];
+
+    wiring = createDesktopMultiGatewayWiring({
+      getState: () => state,
+      getDesktopApi: () => ({
+        authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 1, ticket: 'tk' }),
+      }),
+      isLegacyClientConnected: () => legacyConnected,
+      onRetireLegacyClient: () => {
+        retireCalls += 1;
+        legacyConnected = false;
+      },
+      onForwardSlotEvent: (params, gw) => forwarded.push({ gw, params }),
+      render: () => {},
+    });
+
+    const configs = [
+      { id: '__default__', name: 'gw1', url: 'http://127.0.0.1:8642', enabled: true, routeKind: 'direct' },
+      { id: 'gw-2', name: 'gw2', url: 'http://127.0.0.1:8643', enabled: true, routeKind: 'direct' },
+    ];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(configs));
+
+    await wiring.syncConfiguredGateways({
+      configs,
+      connectIds: ['__default__', 'gw-2'],
+    });
+    await flushMicrotasks();
+
+    assert.ok(retireCalls >= 1, '新增第二台网关时必须通知退役旧单网关连接');
+    assert.equal(legacyConnected, false);
+
+    const sock1 = sockets.find((s) => s.url.includes('8642'));
+    assert.ok(sock1);
+    sock1.onmessage?.({
+      data: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'event',
+        params: { type: 'message.delta', session_id: 'live-1', payload: { text: 'OK' } },
+      }),
+    });
+    assert.deepEqual(
+      forwarded.filter((e) => e.gw === '__default__').map((e) => e.params.type),
+      ['message.delta'],
+      '退役旧单网关后，默认网关 slot 事件必须正常转发而不得被吞',
+    );
+
+    // Cover bootstrap() and single-gateway explicit connectIds retiring legacy when onRetireLegacyClient is wired
+    retireCalls = 0;
+    await wiring.bootstrap();
+    assert.ok(retireCalls >= 1, 'bootstrap 多网关也应触发 onRetireLegacyClient');
+
+    retireCalls = 0;
+    const singleCfg = [{ id: '__default__', name: 'gw1', url: 'http://127.0.0.1:8642', enabled: true, routeKind: 'direct' }];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
+    await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
+    assert.ok(retireCalls >= 1, '单网关显式 connectIds 也应触发 onRetireLegacyClient');
+  } finally {
+    wiring?.runtime.dispose();
+    globalThis.WebSocket = origWs;
+    if (origLsDesc) Object.defineProperty(globalThis, 'localStorage', origLsDesc);
+    else delete globalThis.localStorage;
+  }
+});

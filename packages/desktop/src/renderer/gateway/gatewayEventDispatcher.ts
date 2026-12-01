@@ -80,6 +80,7 @@ export interface GatewayEventDispatcherDeps {
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly setGatewayClient: (client: HermesGatewayClient | null) => void;
+  readonly onLegacyClientRetired?: () => void;
   readonly getCurrentTicket: () => string | undefined;
   readonly setCurrentTicket: (ticket: string | undefined) => void;
   readonly getDesktopApi: () => HermesDesktopBridge | undefined;
@@ -187,6 +188,7 @@ export interface GatewayEventDispatcherDeps {
 export interface GatewayEventDispatcher {
   connect(targetUrl?: string): Promise<void>;
   disconnect(): void;
+  retireLegacyClient(): void;
   wakeOrRetry(reason: string): Promise<ProbeOrWakeResult>;
   retryNow(): Promise<void>;
   markNetworkOffline(): void;
@@ -217,6 +219,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
   let coldStartRetryAttempt = 0;
   let inFlightAuthEpoch = 0;
   let inFlightAuthStartedAt = 0;
+  let ownedLegacyClient: HermesGatewayClient | null = null;
   let dynamicOnConnectedSync: GatewayEventDispatcherDeps['onConnectedSync'];
   let dynamicOnResumeAliveSync: GatewayEventDispatcherDeps['onResumeAliveSync'];
 
@@ -1042,6 +1045,10 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
       oldClient.disconnect();
       deps.setGatewayClient(null);
     }
+    if (ownedLegacyClient && ownedLegacyClient !== oldClient) {
+      ownedLegacyClient.disconnect();
+    }
+    ownedLegacyClient = null;
 
     const state = deps.getState();
     state.activeLiveSessionId = '';
@@ -1252,6 +1259,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
         timeoutMs: 25000,
       });
 
+      ownedLegacyClient = client;
       deps.setGatewayClient(client);
       deps.onGatewayClientCreated?.(client);
 
@@ -1361,59 +1369,55 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
       client.disconnect();
       deps.setGatewayClient(null);
     }
+    if (ownedLegacyClient && ownedLegacyClient !== client) {
+      ownedLegacyClient.disconnect();
+    }
+    ownedLegacyClient = null;
     deps.getTokenCoalescer().clear();
     deps.clearToolPatchQueue?.();
     deps.disarmTurnWatchdog();
     deps.stopAllGroupPollers();
     deps.getActivityTransitionTracker().clearAll();
     deps.clearTransitionRefreshTimer();
-    deps.setActiveStreamingContext({
-      activeStreamingMessageId: null,
-      activeStreamingStoredSessionId: null,
-      activeStreamingLiveId: null,
-      activeStreamingBotName: null,
-    });
-    deps.getActiveRunningSessionIds().clear();
-    deps.getUnreadSessionIds().clear();
-    deps.getActiveRunningBotNames().clear();
-    deps.getUnreadBotNames().clear();
-    deps.getActiveRunningGroupRoomIds().clear();
-    deps.getUnreadGroupRoomIds().clear();
-    deps.getSessionHandleRegistry().clear?.();
-    deps.clearSessionsRefreshTimer();
-    deps.onGatewayDisconnect?.();
+    deps.setActiveStreamingContext({ activeStreamingMessageId: null, activeStreamingStoredSessionId: null, activeStreamingLiveId: null, activeStreamingBotName: null });
+    deps.getActiveRunningSessionIds().clear(); deps.getUnreadSessionIds().clear();
+    deps.getActiveRunningBotNames().clear(); deps.getUnreadBotNames().clear();
+    deps.getActiveRunningGroupRoomIds().clear(); deps.getUnreadGroupRoomIds().clear();
+    deps.getSessionHandleRegistry().clear?.(); deps.clearSessionsRefreshTimer(); deps.onGatewayDisconnect?.();
 
     const state = deps.getState();
-    state.manualDisconnected = true;
-    state.gatewayConnected = false;
-    state.gatewayConnecting = false;
-    state.connectionReconnectAttempt = 0;
-    state.connectionPhase = deps.getEffectiveUrl(state.gatewayUrl) ? 'offline' : 'unconfigured';
-    state.gatewayLatencyMs = 0;
+    Object.assign(state, {
+      manualDisconnected: true, gatewayConnected: false, gatewayConnecting: false, connectionReconnectAttempt: 0,
+      connectionPhase: deps.getEffectiveUrl(state.gatewayUrl) ? 'offline' : 'unconfigured',
+      gatewayLatencyMs: 0, sessions: [], archivedSessions: [], doneSessionsLoaded: false,
+      doneLoading: false, doneError: '', orgFolders: [], orgAssignments: {}, orgDoneRooms: {},
+      settingsProjects: { status: 'idle' }, messages: [], rollbackArmed: null, activeSessionId: '',
+      activeLiveSessionId: '', pendingSessionIds: [], isStreaming: false, modelMenuOpen: false,
+      sessionListError: '', dockNotice: '', learningState: { status: 'idle' }, learningDetail: { status: 'idle' },
+    });
     state.messagesPhase = 'ready';
-    state.sessions = [];
-    state.archivedSessions = [];
-    state.doneSessionsLoaded = false;
-    state.doneLoading = false;
-    state.doneError = '';
-    state.orgFolders = [];
-    state.orgAssignments = {};
-    state.orgDoneRooms = {};
-    state.settingsProjects = { status: 'idle' };
-    state.messages = [];
-    state.rollbackArmed = null;
-    state.activeSessionId = '';
-    state.activeLiveSessionId = '';
-    state.pendingSessionIds = [];
-    state.isStreaming = false;
-    state.modelMenuOpen = false;
-    state.sessionListError = '';
-    state.dockNotice = '';
-    state.learningState = { status: 'idle' };
-    state.learningDetail = { status: 'idle' };
     deps.onActiveFocusChanged?.();
     deps.onStatusDisconnected?.(state.activeFocus?.gatewayId || state.activeGatewayId);
     deps.render();
+  }
+
+  /** 多网关接管时安全退役旧单网关 WS，避免与主分片并发双连并误吞分片下行流。 */
+  function retireLegacyClient(): void {
+    const legacy = ownedLegacyClient;
+    if (!legacy && inFlightAuthEpoch === 0 && !coldStartRetryTimer) return;
+    connectionEpoch += 1;
+    inFlightAuthEpoch = 0;
+    inFlightAuthStartedAt = 0;
+    clearColdStartRetryTimer();
+    if (legacy) {
+      ownedLegacyClient = null;
+      legacy.disconnect();
+      if (deps.getGatewayClient() === legacy) {
+        deps.setGatewayClient(null);
+      } else {
+        deps.onLegacyClientRetired?.();
+      }
+    }
   }
 
   async function wakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
@@ -1479,14 +1483,8 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
   }
 
   return {
-    connect,
-    disconnect,
-    wakeOrRetry,
-    retryNow,
-    markNetworkOffline,
-    setSyncHooks,
-    resumeReconnectStreaming,
-    finishReconnectStreaming,
+    connect, disconnect, retireLegacyClient, wakeOrRetry, retryNow, markNetworkOffline, setSyncHooks,
+    resumeReconnectStreaming, finishReconnectStreaming,
     attachLiveTurnFromResume: liveCoord.attachLiveTurnFromResume,
     reconcileActiveTurnFromResume: liveCoord.reconcileActiveTurnFromResume,
     syncFocusedStreamingProjection: liveCoord.syncFocusedStreamingProjection,
