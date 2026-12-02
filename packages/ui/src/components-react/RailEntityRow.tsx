@@ -223,6 +223,20 @@ export function RailEntityRow({
 }: RailEntityRowProps): React.ReactElement {
   const isOffline = Boolean(gatewayBadge?.offline);
   const badgePill = gatewayBadge ? <EntityGatewayBadgePill badge={gatewayBadge} /> : null;
+  // Why: 行尾只留一个信息——有活动状态时状态独占右缘、时间让位，避免"状态在时间左边"的挤叠。
+  //       会话、群聊与 Bot 行（含主工位卡）统一遵守，已读行仍显示时间。
+  const hideTimeForActivity = Boolean(activityState) && (activityState !== 'read' || activityTransition === 'just-completed');
+  const activityIndicator = (
+    <ActivityIndicator
+      state={activityState}
+      waitingReason={waitingReason}
+      transition={activityTransition}
+      transitionToken={activityTransitionToken}
+      placement="inline"
+      entityKind={entityKind}
+      variant={activityVariant}
+    />
+  );
 
   const mainButton = (
     <button
@@ -263,23 +277,19 @@ export function RailEntityRow({
               <span className="truncate text-body font-medium text-foreground">{title}</span>
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              <ActivityIndicator
-                state={activityState}
-                waitingReason={waitingReason}
-                transition={activityTransition}
-                transitionToken={activityTransitionToken}
-                placement="inline"
-                entityKind={entityKind}
-                variant={activityVariant}
-              />
-              {hoverAction ? (
+              {hideTimeForActivity && hoverAction ? (
+                <span className="group-hover:invisible group-focus-within:invisible">{activityIndicator}</span>
+              ) : (
+                activityIndicator
+              )}
+              {hideTimeForActivity ? null : hoverAction ? (
                 <span className="group-hover:invisible group-focus-within:invisible">
                   <RowTime timestamp={timestamp} fallback={timeFallback} />
                 </span>
               ) : (
                 <RowTime timestamp={timestamp} fallback={timeFallback} />
               )}
-              {/* compact 行无 Row 2，网关徽标回落到 Row 1 行尾（时间右侧），与非紧凑行"徽标贴右缘"语义一致。 */}
+              {/* compact 行无 Row 2，网关徽标回落到 Row 1 行尾（时间/状态右侧），与非紧凑行"徽标贴右缘"语义一致。 */}
               {compact && badgePill ? (
                 hoverAction ? (
                   <span className="group-hover:invisible group-focus-within:invisible">{badgePill}</span>

@@ -380,10 +380,12 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     const sessRead = document.querySelector('.session-item[data-id="s-read"]');
 
     const botCardRun = document.querySelector('.rail-primary-agent-card[data-primary-bot="arch-wang"] .activity-pulse-indicator');
+    const botRunRow = document.querySelector('.rail-primary-agent-card[data-primary-bot="arch-wang"]');
     const stationBotRunBtn = document.querySelector('#flux-station-rail [data-station-profile="arch-wang"]');
     const stationBotRun = stationBotRunBtn ? stationBotRunBtn.querySelector('.activity-pulse-indicator') : null;
     const stationBotUnread = document.querySelector('#flux-station-rail [data-station-profile="fe-zhang"] .activity-unread-badge');
     const groupRowRun = document.querySelector('.rail-group-item[data-room-id="g-running"] .activity-pulse-indicator');
+    const groupRunRow = document.querySelector('.rail-group-item[data-room-id="g-running"]');
     const groupRowRead = document.querySelector('.rail-group-item[data-room-id="g-read"]');
 
     const firstStream = sessRunStreams[0] || null;
@@ -400,8 +402,12 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
 
     const botBtnRect = stationBotRunBtn ? stationBotRunBtn.getBoundingClientRect() : null;
     const botDotRect = stationBotRun ? stationBotRun.getBoundingClientRect() : null;
-    const timeEl = sessRow ? sessRow.querySelector('time') : null;
-    const timeRight = timeEl ? timeEl.getBoundingClientRect().right : 0;
+    const runStatusEl = sessRow ? sessRow.querySelector('.activity-pulse-indicator') : null;
+    const runStatusRight = runStatusEl ? runStatusEl.getBoundingClientRect().right : 0;
+    const runHasTime = Boolean(sessRow && sessRow.querySelector('time'));
+    const readTimeEl = sessRead ? sessRead.querySelector('time') : null;
+    const readTimeRight = readTimeEl ? readTimeEl.getBoundingClientRect().right : 0;
+    const readRowRight = sessRead ? sessRead.getBoundingClientRect().right : 0;
     const rowRight = sessRow ? sessRow.getBoundingClientRect().right : 0;
     const harmonicDurations = [...sessRunStreams, sessRunGlint].filter(Boolean).map((el) => getComputedStyle(el).animationDuration);
 
@@ -433,7 +439,11 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
       histUnreadTransition: sessHistUnread ? sessHistUnread.getAttribute('data-transition') : null,
       histUnreadDoneRingAnim: csDoneRing ? csDoneRing.animationName : null,
       botCornerInside: Boolean(botBtnRect && botDotRect && botDotRect.right <= botBtnRect.right + 1 && botDotRect.top >= botBtnRect.top - 1),
-      timeRightGap: Math.round(rowRight - timeRight),
+      runStatusRightGap: Math.round(rowRight - runStatusRight),
+      runHasTime,
+      readTimeRightGap: Math.round(readRowRight - readTimeRight),
+      botRunHasTime: Boolean(botRunRow && botRunRow.querySelector('time')),
+      groupRunHasTime: Boolean(groupRunRow && groupRunRow.querySelector('time')),
       runningText: sessRun ? sessRun.textContent : '',
       unreadText: sessHistUnread ? sessHistUnread.textContent : '',
       botText: botCardRun ? botCardRun.textContent : '',
@@ -456,7 +466,11 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   assert.equal(lightMetrics.histUnreadTransition, 'none', '超过窗口的历史未读必须回落 none');
   assert.equal(lightMetrics.histUnreadDoneRingAnim, 'none', '历史未读不得重播完成环动画');
   assert.equal(lightMetrics.botCornerInside, true, '微轨 Bot 角标必须落在按钮边界内');
-  assert.ok(lightMetrics.timeRightGap <= 16, `时间必须紧贴行右缘，当前差 ${lightMetrics.timeRightGap}px`);
+  assert.ok(lightMetrics.runStatusRightGap <= 16, `执行中状态必须紧贴行右缘独占行尾，当前差 ${lightMetrics.runStatusRightGap}px`);
+  assert.equal(lightMetrics.runHasTime, false, '有活动状态的会话不得再显示时间');
+  assert.ok(lightMetrics.readTimeRightGap <= 16, `已读会话时间必须紧贴行右缘，当前差 ${lightMetrics.readTimeRightGap}px`);
+  assert.equal(lightMetrics.botRunHasTime, false, '有活动状态的 Bot 行不得再显示时间');
+  assert.equal(lightMetrics.groupRunHasTime, false, '有活动状态的群聊行不得再显示时间');
   assert.equal(lightMetrics.runningText, '执行中');
   assert.equal(lightMetrics.botText, '思考中');
   assert.equal(lightMetrics.groupText, '协作中');

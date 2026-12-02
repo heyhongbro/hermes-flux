@@ -590,3 +590,54 @@ test('桌面左轨扁平顶级组织、行内 hover 完成/恢复胶囊（Bot �
   const hiddenDoneHtml = renderLeftRailHtml({ ...orgInput, showDoneSection: false });
   assert.equal(hiddenDoneHtml.includes('data-section="done"'), false);
 });
+
+test('会话、群聊与 Bot 行有活动状态时让出时间：状态独占标题行右缘，已读行仍显示时间', () => {
+  setLocale('zh-CN');
+  const html = renderLeftRailHtml({
+    layout: 'grouped',
+    activeSessionId: '',
+    sessions: SESSIONS,
+    profileName: 'default',
+    profiles: PROFILES,
+    groups: GROUPS,
+    searchQuery: '',
+    collapsed: false,
+    isBotsGroupExpanded: true,
+    isGroupsGroupExpanded: true,
+    isSessionsGroupExpanded: true,
+  });
+
+  const rowOf = (marker) => {
+    const start = html.indexOf(marker);
+    assert.ok(start > -1, `必须渲染 ${marker} 对应的行`);
+    return html.slice(start, html.indexOf('</button>', start));
+  };
+
+  const runningRow = rowOf('data-id="s-wang"');
+  assert.ok(runningRow.includes('activity-pulse-indicator'), '运行中会话必须渲染执行状态');
+  assert.ok(runningRow.includes('执行中'));
+  assert.equal(runningRow.includes('<time'), false, '运行中会话不得再显示时间');
+
+  const unreadRow = rowOf('data-id="s-orphan"');
+  assert.ok(unreadRow.includes('activity-unread-badge'), '未读完成会话必须渲染已完成状态');
+  assert.ok(unreadRow.includes('已完成'));
+  assert.equal(unreadRow.includes('<time'), false, '未读完成会话不得再显示时间');
+
+  const readRow = rowOf('data-id="s-default"');
+  assert.equal(readRow.includes('flux-cloud-indicator'), false, '已读会话不得渲染活动状态');
+  assert.ok(readRow.includes('<time'), '已读会话必须保留时间');
+
+  const runningBotRow = rowOf('data-profile="arch-wang"');
+  assert.ok(runningBotRow.includes('activity-pulse-indicator'), '运行中 Bot 行必须渲染状态');
+  assert.equal(runningBotRow.includes('<time'), false, '运行中 Bot 行不得再显示时间');
+
+  const readBotRow = rowOf('data-profile="default"');
+  assert.ok(readBotRow.includes('<time'), '已读 Bot 行必须保留时间');
+
+  const runningGroupRow = rowOf('data-room-id="room-1"');
+  assert.ok(runningGroupRow.includes('activity-pulse-indicator'), '运行中群聊行必须渲染状态');
+  assert.equal(runningGroupRow.includes('<time'), false, '运行中群聊行不得再显示时间');
+
+  const readGroupRow = rowOf('data-room-id="room-2"');
+  assert.ok(readGroupRow.includes('<time'), '已读群聊行必须保留时间');
+});

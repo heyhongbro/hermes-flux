@@ -808,6 +808,37 @@ test('CompactTraceCapsule 折叠态常驻流式锚点并切分普通工具与子
   assert.ok(mrHtml.includes('data-mobile-trace="a3"'));
 });
 
+test('MobileEntityRow 有活动状态时让出时间：状态独占行尾，已读行仍显示时间', () => {
+  const renderRow = (extra) =>
+    renderToStaticMarkup(
+      React.createElement(MobileEntityRow, {
+        kind: 'session',
+        entityId: 's-time',
+        title: '移动会话',
+        subtitle: '摘要',
+        timeText: '10:00',
+        avatarHtml: '<span>A</span>',
+        isActive: false,
+        activityState: 'read',
+        activityTransition: 'none',
+        onSelect: () => {},
+        ...extra,
+      }),
+    );
+
+  const running = renderRow({ activityState: 'running', activityTransition: 'start' });
+  assert.match(running, /data-status="running"/, '运行中行必须渲染状态');
+  assert.equal(running.includes('m-entity-row__time'), false, '运行中行不得再显示时间');
+
+  const unread = renderRow({ activityState: 'unread', activityTransition: 'none' });
+  assert.match(unread, /data-status="unread"/, '未读完成行必须渲染状态');
+  assert.equal(unread.includes('m-entity-row__time'), false, '未读完成行不得再显示时间');
+
+  const read = renderRow({});
+  assert.doesNotMatch(read, /data-status=/, '已读行不得渲染活动状态');
+  assert.ok(read.includes('m-entity-row__time'), '已读行必须保留时间');
+});
+
 test('MobileEntityRow 长按定时、位移取消、右键触发与卸载清理', () => {
   const prevSetTimeout = globalThis.setTimeout;
   const prevClearTimeout = globalThis.clearTimeout;

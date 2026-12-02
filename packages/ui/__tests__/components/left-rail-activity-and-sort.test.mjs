@@ -109,12 +109,12 @@ test('三态指示器在微轨与主工位卡上精准映射', async (t) => {
     assert.equal(liBadge.includes('activity-unread-badge'), false, '已读严禁已完成指示器');
   });
 
-  await t.test('主工位卡展示当前 Agent 的名称、最新摘要、时间与运行态', () => {
+  await t.test('主工位卡展示当前 Agent 的名称、最新摘要与运行态，运行态时时间让位', () => {
     const markup = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang' });
     const card = between(markup, 'rail-primary-agent-card', 'rail-groups-accordion-trigger');
     assert.ok(card.includes('架构老王'), '必须展示当前 Agent 名称');
     assert.ok(card.includes('已完成 SQLite WAL 锁模型复查'), '必须展示最新消息摘要');
-    assert.ok(card.includes('<time'), '必须展示最后活跃时间');
+    assert.equal(card.includes('<time'), false, '运行态主工位卡不得再显示时间');
     assert.ok(card.includes('activity-pulse-indicator'), '必须呈现该 Agent 的运行态');
     assert.ok(card.includes('data-primary-bot="arch-wang"'), '必须带主工位点击契约');
   });

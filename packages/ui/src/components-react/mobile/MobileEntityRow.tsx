@@ -8,7 +8,8 @@
  *
  * 【约束与规则 (Rules)】
  *   - 无底部分割线、静息态纯平无背景框与发光边；
- *   - 右侧状态动画固定复用 `ActivityIndicator variant="prolate-lattice"`，运行态紧随状态文案。
+ *   - 右侧状态动画固定复用 `ActivityIndicator variant="prolate-lattice"`，运行态紧随状态文案；
+ *   - 有活动状态时状态独占行尾，时间让位，避免“状态在时间左边”的挤叠。
  */
 
 import * as React from 'react';
@@ -59,6 +60,8 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
 }: MobileEntityRowProps): React.ReactElement {
   const isOffline = Boolean(gatewayOffline || gatewayBadge?.offline);
   const badgePill = gatewayBadge ? <EntityGatewayBadgePill badge={gatewayBadge} /> : null;
+  // Why: 有活动状态时状态独占行尾，时间让位；已读行仍保留时间，与桌面 RailEntityRow 会话行同构。
+  const hasActivityState = Boolean(activityState) && (activityState !== 'read' || activityTransition === 'just-completed');
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPosRef = React.useRef<{ x: number; y: number } | null>(null);
   const longPressedRef = React.useRef(false);
@@ -144,7 +147,7 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
               variant="prolate-lattice"
               className="m-entity-row__indicator"
             />
-            {timeText ? <time className="m-entity-row__time">{timeText}</time> : null}
+            {timeText && !hasActivityState ? <time className="m-entity-row__time">{timeText}</time> : null}
           </span>
         </span>
         {(badgePill || subtitle) ? (

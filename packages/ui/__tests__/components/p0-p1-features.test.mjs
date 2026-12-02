@@ -445,7 +445,7 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
     assert.ok(railHtml.includes('rail-primary-agent-card'), '抽屉第一行必须渲染当前选中的核心 Agent 大卡片');
     assert.ok(railHtml.includes('赫尔墨斯'), '必须展示当前智能体显示名称');
     assert.ok(railHtml.includes('已为您重构完架构模块'), '必须联动展示智能体名下最新一条真实对话记录');
-    assert.ok(railHtml.includes('10分钟前'), '必须展示最新消息相对时间戳');
+    assert.equal(railHtml.includes('10分钟前'), false, '运行态主工位卡必须让出时间，不得再显示相对时间戳');
     assert.ok(railHtml.includes('activity-pulse-indicator'), '运行中智能体必须包含运行态指示器');
     assert.ok(railHtml.includes('activity-unread-badge'), '未读智能体必须包含未读指示器');
   });
