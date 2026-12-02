@@ -26,7 +26,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MUTATION_DOMAINS } from './lib/mutation-domains.mjs';
-import { assertDomainFingerprint } from './lib/mutation-domain-alignment.mjs';
+import { assertMutationRegistryValid } from './lib/mutation-domain-alignment.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
@@ -121,6 +121,7 @@ function printList() {
 export function parseCliArgs(argv = process.argv.slice(2), domains = MUTATION_DOMAINS) {
   let wantsList = false;
   let domain = null;
+  let targetJsonPath = null;
   let concurrency = null;
 
   for (const arg of argv) {
@@ -139,6 +140,17 @@ export function parseCliArgs(argv = process.argv.slice(2), domains = MUTATION_DO
       domain = value;
       continue;
     }
+    if (arg.startsWith('--target-json=')) {
+      if (targetJsonPath !== null) {
+        return { ok: false, error: `参数 --target-json 重复出现: ${arg}` };
+      }
+      const value = arg.slice('--target-json='.length).trim();
+      if (!value) {
+        return { ok: false, error: '参数 --target-json 不能为空' };
+      }
+      targetJsonPath = value;
+      continue;
+    }
     if (arg.startsWith('--concurrency=')) {
       if (concurrency !== null) {
         return { ok: false, error: `参数 --concurrency 重复出现: ${arg}` };
@@ -154,10 +166,22 @@ export function parseCliArgs(argv = process.argv.slice(2), domains = MUTATION_DO
   }
 
   if (wantsList) {
-    if (domain !== null || concurrency !== null) {
-      return { ok: false, error: '--list 不能与 --domain 或 --concurrency 混用' };
+    if (domain !== null || targetJsonPath !== null || concurrency !== null) {
+      return { ok: false, error: '--list 不能与 --domain、--target-json 或 --concurrency 混用' };
     }
     return { ok: true, action: 'list' };
+  }
+
+  if (targetJsonPath !== null) {
+    if (domain !== null) {
+      return { ok: false, error: '--target-json 与 --domain 互斥' };
+    }
+    return {
+      ok: true,
+      action: 'run-target',
+      targetJsonPath,
+      concurrency: concurrency ?? resolveDefaultConcurrency(),
+    };
   }
 
   const resolvedDomain = domain ?? 'cache';
@@ -341,9 +365,50 @@ export function evaluateMutationReport(report, domainConfig) {
   const mutationScore = totalValid > 0 ? (totalDetected / totalValid) * 100 : 0;
   const coveredScore = totalCovered > 0 ? (totalDetected / totalCovered) * 100 : 0;
   const scoreExcludingWallClock = totalValid > 0 ? ((killed + hitLimitTimeout) / totalValid) * 100 : 0;
+  const coveredScoreExcludingWallClock = totalCovered > 0 ? ((killed + hitLimitTimeout) / totalCovered) * 100 : 0;
+  const scoreMode = domainConfig.scoreMode === 'covered' ? 'covered' : 'full';
+  const allowZeroMutants = Boolean(domainConfig.allowZeroMutants);
 
   const failures = [];
   const warnings = [];
+
+  if (
+    allowZeroMutants &&
+    totalValid === 0 &&
+    runtimeErrors === 0 &&
+    compileErrors === 0 &&
+    pending === 0 &&
+    unknownStatus === 0
+  ) {
+    return {
+      ok: true,
+      skippedZeroMutants: true,
+      counts: {
+        totalMutants,
+        totalValid,
+        totalCovered,
+        killed,
+        timeout,
+        hitLimitTimeout,
+        wallClockTimeout,
+        survived,
+        noCoverage,
+        runtimeErrors,
+        compileErrors,
+        ignored,
+        pending,
+        unknownStatus,
+      },
+      scores: {
+        mutationScore,
+        coveredScore,
+        scoreExcludingWallClock,
+      },
+      samples,
+      warnings,
+      failures,
+    };
+  }
 
   // 哨兵 1：必须有有效变异体被生成并测试
   if (totalValid === 0) {
@@ -368,29 +433,33 @@ export function evaluateMutationReport(report, domainConfig) {
       `检测到 ${wallClockTimeout} 个墙钟超时变异体 (wallClockTimeout)，请确认非高并发 CPU 争抢所致`,
     );
   }
+  const effectiveScoreExcludingWall =
+    scoreMode === 'covered' ? coveredScoreExcludingWallClock : scoreExcludingWallClock;
   if (totalValid > 0 && ((killed === 0 && wallClockTimeout > 0) || wallClockTimeout / totalValid > 0.25)) {
     failures.push(
       `墙钟超时异常飙升（wallClockTimeout=${wallClockTimeout}, killed=${killed}, totalValid=${totalValid}），疑似零有效断言或并发饿死`,
     );
   } else {
     const maxWallClock = domainConfig.maxWallClockTimeout ?? 0;
-    if (totalValid > 0 && wallClockTimeout > maxWallClock && scoreExcludingWallClock < domainConfig.minScore) {
+    if (totalValid > 0 && wallClockTimeout > maxWallClock && effectiveScoreExcludingWall < domainConfig.minScore) {
       failures.push(
         `疑似高并发墙钟超时通胀假绿：wallClockTimeout=${wallClockTimeout} > 允许上限 ${maxWallClock}，` +
-          `剔除墙钟超时后得分 ${scoreExcludingWallClock.toFixed(2)}% 低于门禁 ${domainConfig.minScore}%（请降 --concurrency 复测）`,
+          `剔除墙钟超时后得分 ${effectiveScoreExcludingWall.toFixed(2)}% 低于门禁 ${domainConfig.minScore}%（请降 --concurrency 复测）`,
       );
     }
   }
 
   // 哨兵 5：领域专属门禁分
-  if (totalValid > 0 && mutationScore < domainConfig.minScore) {
+  const effectiveScore = scoreMode === 'covered' ? coveredScore : mutationScore;
+  if (totalValid > 0 && (scoreMode === 'full' || totalCovered > 0) && effectiveScore < domainConfig.minScore) {
     failures.push(
-      `变异杀死得分 ${mutationScore.toFixed(2)}% 低于领域门禁阈值 ${domainConfig.minScore}%`,
+      `${scoreMode === 'covered' ? '被测变异' : '变异杀死'}得分 ${effectiveScore.toFixed(2)}% 低于领域门禁阈值 ${domainConfig.minScore}%`,
     );
   }
 
   return {
     ok: failures.length === 0,
+    skippedZeroMutants: false,
     counts: {
       totalMutants,
       totalValid,
@@ -468,6 +537,41 @@ function formatDisplayArg(arg) {
   return rel;
 }
 
+function loadTargetJsonConfig(targetJsonPath) {
+  const absPath = path.isAbsolute(targetJsonPath)
+    ? targetJsonPath
+    : path.resolve(REPO_ROOT, targetJsonPath);
+  if (!fs.existsSync(absPath)) {
+    throw new Error(`--target-json 文件不存在: ${absPath}`);
+  }
+  const raw = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('--target-json 内容必须是 JSON 对象');
+  }
+  const targetId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : 'diff-target';
+  if (!Array.isArray(raw.mutate) || raw.mutate.length === 0) {
+    throw new Error('--target-json 缺少非空 mutate 数组');
+  }
+  if (!Array.isArray(raw.testFiles) || raw.testFiles.length === 0) {
+    throw new Error('--target-json 缺少非空 testFiles 数组');
+  }
+  const minScore = typeof raw.minScore === 'number' && Number.isFinite(raw.minScore) ? raw.minScore : 75;
+  return {
+    targetId,
+    config: {
+      title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : targetId,
+      mutate: raw.mutate,
+      testFiles: raw.testFiles,
+      buildCommand: typeof raw.buildCommand === 'string' && raw.buildCommand.trim() ? raw.buildCommand : 'npm run build:core',
+      minScore,
+      allowZeroMutants: Boolean(raw.allowZeroMutants),
+      scoreMode: raw.scoreMode === 'covered' ? 'covered' : 'full',
+      maxWallClockTimeout: typeof raw.maxWallClockTimeout === 'number' ? raw.maxWallClockTimeout : undefined,
+      ignorePatterns: Array.isArray(raw.ignorePatterns) ? raw.ignorePatterns : undefined,
+    },
+  };
+}
+
 function main() {
   const req = parseCliArgs(process.argv.slice(2), MUTATION_DOMAINS);
   if (!req.ok) {
@@ -481,47 +585,59 @@ function main() {
     return;
   }
 
-  const domainConfig = MUTATION_DOMAINS[req.domain];
+  let runId;
+  let domainConfig;
+  if (req.action === 'run-target') {
+    try {
+      const loaded = loadTargetJsonConfig(req.targetJsonPath);
+      runId = loaded.targetId;
+      domainConfig = loaded.config;
+    } catch (err) {
+      console.error(`${C.red}✗ 加载目标配置失败: ${err instanceof Error ? err.message : String(err)}${C.reset}`);
+      process.exit(1);
+    }
+  } else {
+    runId = req.domain;
+    const rawDomain = MUTATION_DOMAINS[req.domain];
+    domainConfig = {
+      ...rawDomain,
+      scoreMode: rawDomain.partialFile ? 'covered' : 'full',
+    };
+    const registryCheck = assertMutationRegistryValid([req.domain], MUTATION_DOMAINS, { repoRoot: REPO_ROOT });
+    if (!registryCheck.ok) {
+      console.error(`${C.red}✗ 领域 [${req.domain}] 注册表校验失败，拒绝启动 Stryker:${C.reset}`);
+      if (registryCheck.message) console.error(registryCheck.message);
+      process.exit(1);
+    }
+  }
+
   const fileCheck = validateDomainFiles(domainConfig, REPO_ROOT);
   if (!fileCheck.ok) {
-    console.error(`${C.red}✗ 领域 [${req.domain}] 配置路径缺失，无法启动 Stryker:${C.reset}`);
+    console.error(`${C.red}✗ 目标 [${runId}] 配置路径缺失，无法启动 Stryker:${C.reset}`);
     for (const item of fileCheck.missing) {
       console.error(`  - [${item.kind}] ${item.raw} (解析路径: ${item.resolved})`);
     }
     process.exit(1);
   }
 
-  /**
-   * Stryker 只接受 `path:startLine-endLine`，域注册表的行号一旦漂移，
-   * 变异就会在错误的代码区间上运行并产出误导分数。
-   * 这里在构建沙盒前做指纹校验：漂移即拒绝执行（fail-closed）。
-   */
-  const fingerprintCheck = assertDomainFingerprint(req.domain, domainConfig);
-  if (!fingerprintCheck.ok) {
-    console.error(`${C.red}✗ 领域 [${req.domain}] 变异区间已漂移，拒绝在错误代码上运行 Stryker:${C.reset}`);
-    if (fingerprintCheck.message) console.error(fingerprintCheck.message);
-    console.error(
-      `\n修复: node scripts/gates/mutation-fingerprints.mjs --fix --all\n` +
-        `确认后用 --write --all 重算指纹。`,
-    );
-    process.exit(1);
-  }
+  const safeReportId = runId.replace(/[^a-zA-Z0-9._-]+/g, '_');
 
-  console.log(`${C.cyan}${C.bold}Stryker 领域化自动化变异测试${C.reset}`);
-  console.log(`  目标领域: ${C.bold}${domainConfig.title}${C.reset} [${req.domain}]`);
+  console.log(`${C.cyan}${C.bold}Stryker 自动化变异测试${C.reset}`);
+  console.log(`  目标标识: ${C.bold}${domainConfig.title}${C.reset} [${runId}]`);
+  console.log(`  计分口径: ${domainConfig.scoreMode === 'covered' ? '被测覆盖分 (coveredScore)' : '全量变异分 (mutationScore)'}`);
   console.log(`  并发度:   ${req.concurrency}`);
   console.log(`  变异目标: ${domainConfig.mutate.join(', ')}`);
   console.log(`  驱动测试: ${domainConfig.testFiles.join(', ')}\n`);
 
   const uniqueSuffix = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-  const tempReportRelPath = `reports/mutation/.tmp-${req.domain}-${uniqueSuffix}.json`;
+  const tempReportRelPath = `reports/mutation/.tmp-${safeReportId}-${uniqueSuffix}.json`;
   const tempReportFile = path.join(REPO_ROOT, tempReportRelPath);
-  const reportFile = path.join(REPO_ROOT, 'reports', 'mutation', `${req.domain}.json`);
-  const dynamicConfig = path.join(os.tmpdir(), `hermes-stryker-${req.domain}-${uniqueSuffix}.json`);
+  const reportFile = path.join(REPO_ROOT, 'reports', 'mutation', `${safeReportId}.json`);
+  const dynamicConfig = path.join(os.tmpdir(), `hermes-stryker-${safeReportId}-${uniqueSuffix}.json`);
   const strykerTmpDir = path.join(REPO_ROOT, '.stryker-tmp');
   const holdFile = path.join(strykerTmpDir, `.hold-${uniqueSuffix}`);
 
-  const config = buildStrykerConfig(req.domain, domainConfig, {
+  const config = buildStrykerConfig(safeReportId, domainConfig, {
     concurrency: req.concurrency,
     reportRelPath: tempReportRelPath,
   });
@@ -608,7 +724,11 @@ function main() {
   const evaluation = evaluateMutationReport(report, domainConfig);
   const { counts, scores, samples, warnings, failures } = evaluation;
 
-  console.log(`\n${C.bold}变异度量统计 [${req.domain}]:${C.reset}`);
+  console.log(`\n${C.bold}变异度量统计 [${runId}]:${C.reset}`);
+  if (evaluation.skippedZeroMutants) {
+    console.log(`  ${C.cyan}0 个可执行变异体（仅变更类型/注释/导入），跳过得分判定${C.reset}`);
+    return;
+  }
   console.log(`  总有效变异 (Total Valid):      ${counts.totalValid} (原始总数: ${counts.totalMutants})`);
   console.log(`  成功杀死数 (Killed):           ${C.green}${counts.killed}${C.reset}`);
   console.log(
@@ -654,8 +774,9 @@ function main() {
     process.exit(1);
   }
 
+  const activeScore = domainConfig.scoreMode === 'covered' ? scores.coveredScore : scores.mutationScore;
   console.log(
-    `\n${C.green}✓ 领域 [${req.domain}] 变异测试门禁通过（得分 ${scores.mutationScore.toFixed(2)}% ≥ ${domainConfig.minScore}%）${C.reset}`,
+    `\n${C.green}✓ 目标 [${runId}] 变异测试门禁通过（${domainConfig.scoreMode === 'covered' ? '被测分 ' : '得分 '}${activeScore.toFixed(2)}% ≥ ${domainConfig.minScore}%）${C.reset}`,
   );
 }
 

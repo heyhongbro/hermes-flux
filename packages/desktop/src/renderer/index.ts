@@ -487,8 +487,8 @@ const multiGateway = createDesktopMultiGatewayWiring({
   isLegacyClientConnected: () => Boolean(legacyGatewayClient && legacyGatewayClient.getFsm().getState() === 'CONNECTED'),
   onRetireLegacyClient: () => { gatewayEventDispatcher.retireLegacyClient(); },
   onPrimaryClientChange: (c) => { gatewayClient = c; },
-  onMultiGatewayConnected: (_gwId, isFirstOnline) => {
-    void foregroundSyncCoordinator.syncOnConnected('connected');
+  onMultiGatewayConnected: (_gwId, isFirstOnline, trigger) => {
+    void foregroundSyncCoordinator.syncOnConnected(trigger);
     if (isFirstOnline && !state.activeSessionId) {
       void applyColdStartFocus();
     }

@@ -84,6 +84,7 @@ export type MultiGatewayCoordState = Pick<
 > & {
   gatewayUrl?: string;
   activeSessionId?: string;
+  activeLiveSessionId?: string;
   sessionCwds?: AppState['sessionCwds'];
   profilesPhase?: AppState['profilesPhase'];
   sessionsPhase?: AppState['sessionsPhase'];
@@ -805,7 +806,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly isLegacyClientConnected?: () => boolean;
   readonly onRetireLegacyClient?: () => void;
   readonly onPrimaryClientChange?: (client: HermesGatewayClient | null) => void;
-  readonly onMultiGatewayConnected?: (gatewayId: string, isFirstOnline: boolean) => void;
+  readonly onMultiGatewayConnected?: (gatewayId: string, isFirstOnline: boolean, trigger: 'connected' | 'reconnected') => void;
   readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
   readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
 }): {
@@ -827,6 +828,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   let legacyMigrationInFlight: Promise<void> | null = null;
   let orphanGcDone = false;
   const prevConnected = new Map<string, boolean>();
+  const everConnected = new Set<string>();
   const openConnectionSettings =
     deps.onManageGateways ??
     (() => {
@@ -884,16 +886,26 @@ export function createDesktopMultiGatewayWiring(deps: {
       const wasAnyOnline = Array.from(prevConnected.values()).some(Boolean);
       const newlyConnectedIds: string[] = [];
       const newlyDisconnectedIds: string[] = [];
+      const reconnectedIds = new Set<string>();
       for (const slot of summary.slots) {
         const wasConnected = prevConnected.get(slot.gatewayId) ?? false;
         prevConnected.set(slot.gatewayId, slot.connected);
         if (!wasConnected && slot.connected) {
+          if (everConnected.has(slot.gatewayId)) {
+            reconnectedIds.add(slot.gatewayId);
+          }
+          everConnected.add(slot.gatewayId);
           newlyConnectedIds.push(slot.gatewayId);
         } else if (wasConnected && !slot.connected) {
           newlyDisconnectedIds.push(slot.gatewayId);
         }
       }
       for (const gwId of newlyDisconnectedIds) {
+        coordinatorRef?.getHandleRegistry(gwId).clear?.();
+        const curState = deps.getState();
+        if (resolveFocusedGatewayId(curState) === gwId && curState.activeLiveSessionId) {
+          curState.activeLiveSessionId = '';
+        }
         deps.onMultiGatewayDisconnected?.(gwId);
       }
       coordinatorRef?.syncPoolToState();
@@ -910,7 +922,11 @@ export function createDesktopMultiGatewayWiring(deps: {
         const focusedGw = resolveFocusedGatewayId(deps.getState());
         const focusedBecameOnline = Boolean(focusedGw && newlyConnectedIds.includes(focusedGw));
         if (!wasAnyOnline || focusedBecameOnline) {
-          deps.onMultiGatewayConnected?.(newlyConnectedIds[0], !wasAnyOnline);
+          const targetGw = focusedBecameOnline && focusedGw ? focusedGw : newlyConnectedIds[0];
+          const isReconnected = focusedBecameOnline && focusedGw
+            ? reconnectedIds.has(focusedGw)
+            : newlyConnectedIds.some((id) => reconnectedIds.has(id));
+          deps.onMultiGatewayConnected?.(targetGw, !wasAnyOnline, isReconnected ? 'reconnected' : 'connected');
         }
       }
       deps.render();
@@ -1040,7 +1056,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   async function wakeAllSlots(reason = 'focus'): Promise<ProbeOrWakeResult> {
     const before = runtime.getHealthSummary();
     const wakeFn = (runtime as { wakeSlot?: (id: string, wakeReason?: string) => Promise<ProbeOrWakeResult> }).wakeSlot;
-    await Promise.allSettled(
+    const settled = await Promise.allSettled(
       before.slots.map((s) => {
         const slot = runtime.getSlot?.(s.gatewayId);
         if (
@@ -1060,6 +1076,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     deps.render();
     const after = runtime.getHealthSummary();
     const hadOffline = before.slots.some((s) => !s.connected);
+    const anyReconnecting = settled.some((r) => r.status === 'fulfilled' && r.value === 'reconnecting');
     mgwLog.debug('wakeAllSlots settled', {
       reason,
       beforeOnline: before.onlineCount,
@@ -1067,7 +1084,7 @@ export function createDesktopMultiGatewayWiring(deps: {
       totalCount: after.totalCount,
     });
     if (after.onlineCount === 0) return 'disconnected';
-    if (hadOffline && after.onlineCount < after.totalCount) return 'reconnecting';
+    if ((hadOffline || anyReconnecting) && after.onlineCount < after.totalCount) return 'reconnecting';
     return 'alive';
   }
 
