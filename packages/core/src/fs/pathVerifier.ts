@@ -138,11 +138,7 @@ export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): Di
         const meta = new Map<string, number | undefined>();
         for (const node of res.nodes) {
           if (!node.isDirectory && node.name) {
-            const mtime =
-              typeof node.modifiedAt === 'number' && Number.isFinite(node.modifiedAt) && node.modifiedAt > 0
-                ? node.modifiedAt
-                : undefined;
-            meta.set(node.name, mtime);
+            meta.set(node.name, node.modifiedAt);
           }
         }
         if (dirFileCache.size >= MAX_DIR_CACHE_ENTRIES) {
@@ -212,7 +208,7 @@ export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): Di
       const binding = resolveCandidateBinding(raw, scope.cwd);
       if (!binding) continue;
       const mtime = existingByDir.get(binding.parentDir)?.get(binding.fileName);
-      if (typeof mtime === 'number' && Number.isFinite(mtime) && mtime > 0) {
+      if (mtime !== undefined) {
         result[raw] = mtime;
         result[binding.normalizedPath] = mtime;
       }

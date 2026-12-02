@@ -332,11 +332,9 @@ export function resolvePreviewDocumentPath(
 }
 
 function resolvePathInherentContainerRoot(normDocDir: string): string {
-  if (!normDocDir) return '';
   const winMatch = /^([A-Za-z]:\/)(.*)$/.exec(normDocDir);
   const isWin = Boolean(winMatch);
-  const prefix = winMatch ? winMatch[1] : normDocDir.startsWith('/') ? '/' : '';
-  if (!prefix) return '';
+  const prefix = winMatch ? winMatch[1] : '/';
   const rest = winMatch ? winMatch[2] : normDocDir.slice(1);
   const segments = rest.split('/').filter(Boolean);
   const minContainerIdx = isWin ? 0 : 1;

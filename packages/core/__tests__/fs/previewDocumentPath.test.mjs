@@ -424,7 +424,7 @@ test('resolveDocumentPreviewWorkspaceRoot: P1 -> P2 -> 容器感知 P4 收敛（
     '/opt/data',
   );
 
-  // P4b 路径自含容器收敛：无需 profileDefaultCwd 即可收敛到 /opt/data/profiles/newmediaboy
+  // P4b 路径自含容器收敛：无需 profileDefaultCwd 即可收敛到 profiles/skills 容器成员根
   assert.equal(
     resolveDocumentPreviewWorkspaceRoot({
       docPath: '/opt/data/profiles/newmediaboy/skills/creative/wechat-cover-studio/scripts/out/lesson02.html',
@@ -435,6 +435,13 @@ test('resolveDocumentPreviewWorkspaceRoot: P1 -> P2 -> 容器感知 P4 收敛（
   );
   assert.equal(
     resolveDocumentPreviewWorkspaceRoot({
+      docPath: '/opt/data/skills/wechat-cover/scripts/out/lesson02.html',
+      sessionWorkspaceRoot: '/opt/other',
+    }),
+    '/opt/data/skills/wechat-cover',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
       docPath: 'C:/work/projects/alpha/docs/page.html',
       sessionWorkspaceRoot: 'D:/other',
     }),
@@ -442,9 +449,43 @@ test('resolveDocumentPreviewWorkspaceRoot: P1 -> P2 -> 容器感知 P4 收敛（
   );
   assert.equal(
     resolveDocumentPreviewWorkspaceRoot({
+      docPath: 'C:/myproj/skills/sub.html',
+      sessionWorkspaceRoot: 'D:/other',
+    }),
+    'C:/myproj/skills',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: 'C:/Windows/profiles/bot/sub/page.html',
+    }),
+    'C:/Windows/profiles/bot/sub',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
       docPath: '/etc/profiles/bot/sub/page.html',
     }),
     '/etc/profiles/bot/sub',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: '/opt/data/sub/index.html',
+      sessionWorkspaceRoot: '/other',
+    }),
+    '/opt/data/sub',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: '/profiles/bot/sub/index.html',
+      sessionWorkspaceRoot: '/other',
+    }),
+    '/profiles/bot/sub',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: '/prefix/C:/skills/my-skill/page.html',
+      sessionWorkspaceRoot: '/other',
+    }),
+    '/prefix/C:/skills/my-skill',
   );
 
   // 禁止 P3 父目录猜测：P1/P2/P4/P4b 均不包含时退回 Mode B（文档自身目录），根作用域与敏感根一律拒绝

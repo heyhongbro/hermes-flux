@@ -587,3 +587,162 @@ test('extractMessageDeliverables: 透传并合并 gatewayId（含去重升级与
   assert.equal(shared?.gatewayId, 'gw-beta');
 });
 
+test('deliverables: 覆盖 pushDeliverable 合并升级、时间戳边界、isAutoClickableProseFilePath 与消息边界', () => {
+  // 1. pushDeliverable 时间戳不降级、仅更大值升级、timestampLabel 保留先入值
+  const mergedNoDowngrade = extractTurnDeliverables([
+    { id: 'm1', role: 'assistant', rawTimestamp: 1700000500000, content: 'MEDIA:/out/ts.png' },
+    { id: 'm2', role: 'assistant', rawTimestamp: 1700000400000, content: 'MEDIA:/out/ts.png' },
+    { id: 'm3', role: 'assistant', rawTimestamp: 0, content: 'MEDIA:/out/ts.png' },
+  ]);
+  assert.equal(mergedNoDowngrade[0]?.modifiedAt, 1700000500000);
+
+  const mergedLabelPreserve = extractTurnDeliverables([
+    { id: 'l1', role: 'assistant', timestamp: '10:00', content: 'MEDIA:/out/lbl.png' },
+    { id: 'l2', role: 'assistant', timestamp: '10:05', content: 'MEDIA:/out/lbl.png' },
+  ]);
+  assert.equal(mergedLabelPreserve[0]?.timestampLabel, '10:00');
+
+  const mergedLabelBackfill = extractTurnDeliverables([
+    { id: 'lb1', role: 'assistant', content: 'MEDIA:/out/lbl-fb.png' },
+    { id: 'lb2', role: 'assistant', timestamp: '11:20', content: 'MEDIA:/out/lbl-fb.png' },
+  ]);
+  assert.equal(mergedLabelBackfill[0]?.timestampLabel, '11:20');
+
+  const mergedLabelUpgrade = extractSessionDeliverables([
+    { id: 's1', role: 'assistant', rawTimestamp: 1700000200000, content: 'MEDIA:/out/sess.png' },
+    { id: 's2', role: 'assistant', rawTimestamp: 1700000600000, content: 'MEDIA:/out/sess.png' },
+    { id: 's3', role: 'assistant', timestamp: '12:30', content: 'MEDIA:/out/sess-lbl.png' },
+  ]);
+  assert.equal(mergedLabelUpgrade.find((d) => d.path === '/out/sess.png')?.modifiedAt, 1700000600000);
+  assert.equal(mergedLabelUpgrade.find((d) => d.path === '/out/sess-lbl.png')?.timestampLabel, '12:30');
+
+  // 2. normalizeEpochMs 1e11 边界、非正时间戳、空白 timestamp、fileModifiedTimes 归一化键回退
+  const boundary1e11 = extractMessageDeliverables({
+    id: 'b1',
+    role: 'assistant',
+    rawTimestamp: 1e11,
+    content: 'MEDIA:/out/b1.png',
+  });
+  assert.equal(boundary1e11[0]?.modifiedAt, 1e14);
+
+  const boundary1e11Plus = extractMessageDeliverables({
+    id: 'b2',
+    role: 'assistant',
+    rawTimestamp: 1e11 + 1,
+    content: 'MEDIA:/out/b2.png',
+  });
+  assert.equal(boundary1e11Plus[0]?.modifiedAt, 1e11 + 1);
+
+  const invalidTs = extractMessageDeliverables({
+    id: 'inv1',
+    role: 'assistant',
+    rawTimestamp: 0,
+    timestamp: '   ',
+    content: 'MEDIA:/out/inv1.png',
+  });
+  assert.equal(invalidTs[0]?.modifiedAt, undefined);
+  assert.equal(invalidTs[0]?.timestampLabel, undefined);
+
+  const epochNegIso = extractMessageDeliverables({
+    id: 'inv2',
+    role: 'assistant',
+    timestamp: '1969-12-31T00:00:00.000Z',
+    content: 'MEDIA:/out/inv2.png',
+  });
+  assert.equal(epochNegIso[0]?.modifiedAt, undefined);
+  assert.equal(epochNegIso[0]?.timestampLabel, '1969-12-31T00:00:00.000Z');
+
+  const paddedTs = extractMessageDeliverables({
+    id: 'pad',
+    role: 'assistant',
+    timestamp: ' 1700000333 ',
+    content: 'MEDIA:/out/pad.png',
+  });
+  assert.equal(paddedTs[0]?.modifiedAt, 1700000333000);
+
+  const labelPaddedTs = extractMessageDeliverables({
+    id: 'pad-label',
+    role: 'assistant',
+    timestamp: ' 14:35 ',
+    content: 'MEDIA:/out/pad-label.png',
+  });
+  assert.equal(labelPaddedTs[0]?.timestampLabel, '14:35');
+
+  const rawFallbackTs = extractMessageDeliverables({
+    id: 'raw-fb',
+    role: 'assistant',
+    rawTimestamp: 0,
+    timestamp: 1700000444,
+    content: 'MEDIA:/out/raw-fb.png',
+  });
+  assert.equal(rawFallbackTs[0]?.modifiedAt, 1700000444000);
+
+  // 非白名单 shell 工具名不得把输出路径视为已执行命令实证
+  const unverifiedNonShell = extractUnverifiedCandidatePaths([
+    {
+      id: 'm-shell-edge',
+      role: 'assistant',
+      content: '/opt/out/from-non-shell.pdf',
+      toolCalls: [
+        { id: 't-pre', name: 'my_terminal', args: 'cp a /opt/out/from-non-shell.pdf', output: 'ok' },
+        { id: 't-suf', name: 'terminal_v2', args: 'cp a /opt/out/from-non-shell.pdf', output: 'ok' },
+      ],
+    },
+  ]);
+  assert.deepEqual(unverifiedNonShell, ['/opt/out/from-non-shell.pdf']);
+
+  assert.equal(isAutoClickableProseFilePath('/sub/chart.png'), true);
+  for (const okPath of [
+    '/out/a.jpeg',
+    '/out/b.htm',
+    '/out/c.md',
+    '/out/d.mdx',
+    '/out/e.doc',
+    '/out/f.xls',
+    '/out/g.ppt',
+  ]) {
+    assert.equal(isAutoClickableProseFilePath(okPath), true, `${okPath} must be clickable`);
+  }
+
+  const keyFallback = extractMessageDeliverables(
+    { id: 'kf', role: 'assistant', content: 'MEDIA:./out/key-fb.png' },
+    { fileModifiedTimes: { 'out/key-fb.png': 1700000777000 } },
+  );
+  assert.equal(keyFallback[0]?.modifiedAt, 1700000777000);
+
+  // 3. toolCalls 非 MEDIA 与 plain content 跳过
+  const noMedia = extractMessageDeliverables({
+    id: 'nm',
+    role: 'assistant',
+    content: 'just plain response',
+    toolCalls: [
+      { id: 't1', name: 'run_command', output: 'done without media' },
+      { id: 't2', name: 'read_file', output: 12345 },
+    ],
+  });
+  assert.deepEqual(noMedia, []);
+
+  // 4. isAutoClickableProseFilePath 协议/斜杠/.env/后缀全覆盖
+  for (const blocked of [
+    '',
+    '/opt/out/dir/',
+    'https://cdn.example.com/a.png',
+    'http://cdn.example.com/a.png',
+    'mailto:user@example.com/a.pdf',
+    'tel:10086/a.png',
+    'vbscript:msgbox/a.png',
+    'data:image/png;base64,AAAA',
+    'blob:https://app/id.png',
+    '#anchor/a.png',
+    'docs/rel.png',
+    './docs/rel.png',
+    '/opt/app/.env.production/a.png',
+    '/opt/app/chart.png.bak',
+    '/opt/app/not_ext',
+  ]) {
+    assert.equal(isAutoClickableProseFilePath(blocked), false, `${blocked} must be blocked`);
+  }
+  assert.equal(isAutoClickableProseFilePath('/opt/app/.env.example/report.pdf'), true);
+  assert.equal(isAutoClickableProseFilePath('/opt/app/UPPER.PNG'), true);
+});
+

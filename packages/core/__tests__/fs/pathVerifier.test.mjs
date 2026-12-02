@@ -152,21 +152,46 @@ test('createDirectoryPathVerifier: 远端 gateway_api 实证放行，缺失桥�
   });
   assert.deepEqual(await errBridge.verifyPathsExist(['/opt/out/a.png']), []);
 
-  // 4. resolvePathsModifiedAt: 空列表、有效 mtime、无 mtime 与排除路径
+  // 4. resolvePathsModifiedAt: 空列表、null/undefined、无效路径、非正数/非法 mtime 与相对路径双向键
   const mtimeVerifier = createDirectoryPathVerifier({
     getPlatformBridge: () => ({
-      async listDirectory() {
+      async listDirectory(dirPath) {
+        if (dirPath === '/opt/ws/rel') {
+          return [{ name: 'rel.png', path: '/opt/ws/rel/rel.png', isDirectory: false, modifiedAt: 1700000999000 }];
+        }
         return [
           { name: 'with-time.png', path: '/opt/out/with-time.png', isDirectory: false, modifiedAt: 1700000888000 },
+          { name: 'zero-time.png', path: '/opt/out/zero-time.png', isDirectory: false, modifiedAt: 0 },
+          { name: 'neg-time.png', path: '/opt/out/neg-time.png', isDirectory: false, modifiedAt: -10 },
+          { name: 'nan-time.png', path: '/opt/out/nan-time.png', isDirectory: false, modifiedAt: Number.NaN },
+          { name: 'str-time.png', path: '/opt/out/str-time.png', isDirectory: false, modifiedAt: '1700000111' },
           { name: 'no-time.png', path: '/opt/out/no-time.png', isDirectory: false },
+          { name: 'dir-time', path: '/opt/out/dir-time', isDirectory: true, modifiedAt: 1700000777000 },
         ];
       },
     }),
   });
   assert.deepEqual(await mtimeVerifier.resolvePathsModifiedAt([]), {});
+  assert.deepEqual(await mtimeVerifier.resolvePathsModifiedAt(null), {});
+  assert.deepEqual(await mtimeVerifier.resolvePathsModifiedAt(undefined), {});
   assert.deepEqual(await mtimeVerifier.resolvePathsModifiedAt(['/etc/hosts']), {});
   assert.deepEqual(
-    await mtimeVerifier.resolvePathsModifiedAt(['/opt/out/with-time.png', '/opt/out/no-time.png', '/opt/out/missing.png']),
-    { '/opt/out/with-time.png': 1700000888000 },
+    await mtimeVerifier.resolvePathsModifiedAt([
+      '/opt/out/with-time.png',
+      '/opt/out/zero-time.png',
+      '/opt/out/neg-time.png',
+      '/opt/out/nan-time.png',
+      '/opt/out/str-time.png',
+      '/opt/out/no-time.png',
+      '/opt/out/missing.png',
+      '/etc/passwd',
+      'rel/rel.png',
+    ], { cwd: '/opt/ws' }),
+    {
+      '/opt/out/with-time.png': 1700000888000,
+      'rel/rel.png': 1700000999000,
+      '/opt/ws/rel/rel.png': 1700000999000,
+    },
   );
+  assert.deepEqual(await noBridge.resolvePathsModifiedAt(['/opt/out/a.png']), {});
 });

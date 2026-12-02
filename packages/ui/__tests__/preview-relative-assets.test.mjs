@@ -1212,3 +1212,66 @@ test('renderMarkdownCore: 无 documentBasePath 时不得用 workspaceRoot/__sess
   );
   assert.ok(html.includes('md-inline-image--pending'));
 });
+
+test('handleMarkdownPreviewClick: 图片进灯箱、非图片走 onOpenFile，均阻止默认与冒泡并返回布尔值', () => {
+  const lightboxCalls = [];
+  const openFileCalls = [];
+  const makeLink = (filePath) => ({
+    closest(sel) {
+      if (sel === 'a[data-preview-file]') return this;
+      return null;
+    },
+    getAttribute(attr) {
+      return attr === 'data-preview-file' ? filePath : null;
+    },
+  });
+
+  // 1. 图片链接：触发 onOpenMediaLightbox，不触发 onOpenFile，阻止默认和冒泡，返回 true
+  let prevented = 0;
+  let stopped = 0;
+  const imgRes = handleMarkdownPreviewClick(
+    {
+      target: makeLink('/ws/out/shot.png'),
+      preventDefault() { prevented += 1; },
+      stopPropagation() { stopped += 1; },
+    },
+    null,
+    {
+      onOpenMediaLightbox: (items, idx) => lightboxCalls.push({ items, idx }),
+      onOpenFile: (p) => openFileCalls.push(p),
+    },
+  );
+  assert.equal(imgRes, true);
+  assert.equal(prevented, 1);
+  assert.equal(stopped, 1);
+  assert.equal(openFileCalls.length, 0);
+  assert.deepEqual(lightboxCalls[0], {
+    items: [{ id: 'ref-/ws/out/shot.png', src: '/ws/out/shot.png', path: '/ws/out/shot.png', name: 'shot.png', alt: 'shot.png' }],
+    idx: 0,
+  });
+
+  // 2. 文档链接：无 onOpenFile 返回 false；有 onOpenFile 时调用并阻止默认和冒泡，返回 true
+  assert.equal(
+    handleMarkdownPreviewClick(
+      { target: makeLink('/ws/out/doc.md'), preventDefault() {}, stopPropagation() {} },
+      null,
+      {},
+    ),
+    false,
+  );
+  let docPrevented = 0;
+  let docStopped = 0;
+  const docRes = handleMarkdownPreviewClick(
+    {
+      target: makeLink('/ws/out/doc.md'),
+      preventDefault() { docPrevented += 1; },
+      stopPropagation() { docStopped += 1; },
+    },
+    null,
+    { onOpenFile: (p) => openFileCalls.push(p) },
+  );
+  assert.equal(docRes, true);
+  assert.equal(docPrevented, 1);
+  assert.equal(docStopped, 1);
+  assert.deepEqual(openFileCalls, ['/ws/out/doc.md']);
+});

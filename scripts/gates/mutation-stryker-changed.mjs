@@ -207,6 +207,17 @@ function countWordHits(text, symbol) {
   return m ? m.length : 0;
 }
 
+function normalizeStemForMatch(filePath) {
+  return path
+    .basename(filePath)
+    .replace(/\.(test|spec)\.(mjs|js|ts|tsx)$/i, '')
+    .replace(/\.(ts|tsx|mjs|cjs|js)$/i, '')
+    .toLowerCase()
+    .replace(/[-_.]/g, '');
+}
+
+const DESKTOP_DIST_REF_RE = /dist\/((?:main|preload|renderer)\/[A-Za-z0-9_./-]+)\.(mjs|cjs|js)/g;
+
 /**
  * 为未登记域的生产源码自动发现关联单元测试与构建命令。
  * 无法安全定位关联测试时返回 `null`，由外层记入 `unmappedSourceFiles`。
@@ -223,21 +234,49 @@ export function discoverUnitTestsForSource(rawFile, repoRoot = REPO_ROOT, opts =
     return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
   };
 
+  const srcExists = (rel) => {
+    if (opts.readText) {
+      return Boolean(opts.readText(rel));
+    }
+    return fs.existsSync(path.join(repoRoot, rel));
+  };
+
   if (file.startsWith('packages/desktop/src/') && file.endsWith('.ts')) {
     const relFromDesktop = file.slice('packages/desktop/'.length);
     const compiledRel = relFromDesktop.replace(/^src\//, 'dist/').replace(/\.ts$/, '.mjs');
     const candidates = listTests('packages/desktop/__tests__/unit');
+    const sourceStem = normalizeStemForMatch(file);
     const matched = [];
     for (const testRel of candidates) {
       const content = tryRead(testRel);
       if (content && content.includes(compiledRel)) {
-        matched.push(testRel);
+        const testStem = normalizeStemForMatch(testRel);
+        const priority = testStem === sourceStem ? 0 : testStem.startsWith(sourceStem) ? 1 : 2;
+        matched.push({ testRel, content, priority });
       }
     }
     if (matched.length === 0) return null;
+    matched.sort((a, b) => a.priority - b.priority || a.testRel.localeCompare(b.testRel));
+    const selected = matched.slice(0, MAX_DISCOVERED_TESTS);
+    const buildArgs = [relFromDesktop];
+    for (const item of selected) {
+      let m;
+      DESKTOP_DIST_REF_RE.lastIndex = 0;
+      while ((m = DESKTOP_DIST_REF_RE.exec(item.content)) !== null) {
+        const subPath = m[1];
+        const ext = m[2];
+        const candSrc = `src/${subPath}.ts`;
+        const candRepoSrc = `packages/desktop/${candSrc}`;
+        if (!srcExists(candRepoSrc)) continue;
+        const token = ext === 'mjs' ? candSrc : `${candSrc}=dist/${subPath}.${ext}`;
+        if (!buildArgs.includes(token)) {
+          buildArgs.push(token);
+        }
+      }
+    }
     return {
-      testFiles: matched.slice(0, MAX_DISCOVERED_TESTS),
-      buildCommand: `node scripts/gates/build-desktop-unit.mjs ${relFromDesktop}`,
+      testFiles: selected.map((item) => item.testRel),
+      buildCommand: `node scripts/gates/build-desktop-unit.mjs ${buildArgs.join(' ')}`,
       minScore: 75,
       source: 'auto-desktop',
     };

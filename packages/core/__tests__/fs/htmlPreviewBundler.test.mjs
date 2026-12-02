@@ -441,12 +441,50 @@ test('htmlPreviewBundler: 并发拉取严格守住 maxAssets/maxTotalBytes 上�
   assert.ok(missingRelRes.html.includes('data-preview-failed-src="../img/img1.png"'));
   assert.deepEqual(missingRelRes.failedRefs, ['../img/img1.png']);
 
-  // icon 拉取失败清空 href 并不保留原始相对路径
-  const missingIconRes = await buildInlinedHtmlPreview('<link rel="icon" href="./missing-icon.png">', {
-    documentPath: '/repo/index.html',
-    workspaceRoot: '/repo',
-    assetFetcher: concurrentFetcher,
-  });
+  // icon 拉取失败清空 href 并不保留原始相对路径；外链 https icon 原样放行不清空
+  const missingIconRes = await buildInlinedHtmlPreview(
+    '<link rel="icon" href="./missing-icon.png"><link rel="icon" href="https://cdn.example.com/favicon.ico">',
+    {
+      documentPath: '/repo/index.html',
+      workspaceRoot: '/repo',
+      assetFetcher: concurrentFetcher,
+    },
+  );
   assert.ok(missingIconRes.html.includes('<link rel="icon" href="">'));
+  assert.ok(missingIconRes.html.includes('<link rel="icon" href="https://cdn.example.com/favicon.ico">'));
   assert.deepEqual(missingIconRes.failedRefs, ['./missing-icon.png']);
+
+  // srcset 全部成功时严禁标记 data-preview-blocked；全部被拦截清空时必须标记 data-preview-blocked="true"
+  const okSrcsetRes = await buildInlinedHtmlPreview(
+    '<img src="./a.png" srcset="./a.png 1x, ./b.png 2x">',
+    {
+      documentPath: '/repo/index.html',
+      workspaceRoot: '/repo',
+      assetFetcher: concurrentFetcher,
+    },
+  );
+  assert.equal(okSrcsetRes.html.includes('data-preview-blocked'), false);
+
+  const emptySrcsetRes = await buildInlinedHtmlPreview(
+    '<img srcset="../.env 1x, ./missing-a.png 2x">',
+    {
+      documentPath: '/repo/index.html',
+      workspaceRoot: '/repo',
+      assetFetcher: concurrentFetcher,
+    },
+  );
+  assert.ok(emptySrcsetRes.html.includes('srcset=""'));
+  assert.ok(emptySrcsetRes.html.includes('data-preview-blocked="true"'));
+
+  // 已有 data-preview-blocked / data-preview-failed-src 时不重复追加同名属性
+  const preAnnotatedRes = await buildInlinedHtmlPreview(
+    '<img src="./missing-img.png" data-preview-blocked="true" data-preview-failed-src="old.png">',
+    {
+      documentPath: '/repo/index.html',
+      workspaceRoot: '/repo',
+      assetFetcher: concurrentFetcher,
+    },
+  );
+  assert.equal(preAnnotatedRes.html.match(/data-preview-blocked=/g)?.length, 1);
+  assert.equal(preAnnotatedRes.html.match(/data-preview-failed-src=/g)?.length, 1);
 });

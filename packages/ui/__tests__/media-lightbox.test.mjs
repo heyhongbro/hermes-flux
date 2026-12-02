@@ -441,6 +441,24 @@ test('MediaLightbox 交互控制：放大、缩小、重置、前后切换、下
   // 点关闭按钮
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'lightbox-close')[0].props.onClick();
   assert.equal(closed, 1);
+
+  // 分享按钮 aria-label 与 title 必须使用 i18n 文案而非空串
+  const shared = [];
+  const shareDriver = createReactHookDriver();
+  const shareView = shareDriver.mount(() =>
+    React.createElement(MediaLightbox, {
+      items,
+      initialIndex: 0,
+      onClose: () => {},
+      onShare: (it) => shared.push(it.id),
+    }),
+  );
+  const shareBtn = findAll(shareView.tree, (n) => n.props?.['data-testid'] === 'lightbox-share')[0];
+  assert.ok(shareBtn && typeof shareBtn.props['aria-label'] === 'string' && shareBtn.props['aria-label'].length > 0);
+  assert.equal(shareBtn.props.title, shareBtn.props['aria-label']);
+  shareBtn.props.onClick();
+  assert.deepEqual(shared, ['1']);
+  shareView.unmount();
   view.unmount();
 });
 

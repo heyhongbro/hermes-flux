@@ -556,6 +556,49 @@ test('discoverUnitTestsForSource: 自动发现 desktop/core/ui 关联单测并�
   );
 });
 
+test('discoverUnitTestsForSource: desktop 同名测试优先排序并提取 .mjs/.cjs/.js 协同构建依赖', () => {
+  const files = new Map([
+    ['packages/desktop/src/renderer/bootstrap/appBootstrap.ts', 'export const boot = 1;'],
+    ['packages/desktop/src/main/gatewayCookiePool.ts', 'export const pool = 1;'],
+    ['packages/desktop/src/main/ipc.ts', 'export const ipc = 1;'],
+    ['packages/desktop/src/preload/index.ts', 'export const preload = 1;'],
+    [
+      'packages/desktop/__tests__/unit/aaa-broad.test.mjs',
+      [
+        "import '../../dist/renderer/bootstrap/appBootstrap.mjs';",
+        "import '../../dist/main/gatewayCookiePool.mjs';",
+        "import '../../dist/main/ipc.cjs';",
+        "req('../../dist/preload/index.js');",
+      ].join('\n'),
+    ],
+    [
+      'packages/desktop/__tests__/unit/appBootstrap.test.mjs',
+      "import '../../dist/renderer/bootstrap/appBootstrap.mjs';\n",
+    ],
+    ...Array.from({ length: 6 }, (_, i) => [
+      `packages/desktop/__tests__/unit/bbb-extra-${i}.test.mjs`,
+      "import '../../dist/renderer/bootstrap/appBootstrap.mjs';\n",
+    ]),
+  ]);
+  const opts = {
+    readText: (rel) => files.get(rel) ?? '',
+    listTests: (dirRel) => [...files.keys()].filter((k) => k.startsWith(dirRel)).sort(),
+  };
+
+  const result = discoverUnitTestsForSource(
+    'packages/desktop/src/renderer/bootstrap/appBootstrap.ts',
+    REPO_ROOT,
+    opts,
+  );
+  assert.ok(result);
+  assert.equal(result.testFiles[0], 'packages/desktop/__tests__/unit/appBootstrap.test.mjs');
+  assert.equal(result.testFiles.length, 6);
+  assert.equal(
+    result.buildCommand,
+    'node scripts/gates/build-desktop-unit.mjs src/renderer/bootstrap/appBootstrap.ts src/main/gatewayCookiePool.ts src/main/ipc.ts=dist/main/ipc.cjs src/preload/index.ts=dist/preload/index.js',
+  );
+});
+
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
 
 test('planIncrementalMutationTargets: 覆盖已登记增量 diff、未登记自动发现、仅改测试守卫与无测试源码上报', () => {

@@ -817,3 +817,167 @@ test('createMediaResolver: 网关解析优先级与 scopeAnchor 缓存维度边�
   );
   assert.equal(await noUrlResolver.resolveMediaUrl('/no-url/pic.png', { gatewayId: 'gw-missing' }), null);
 });
+
+test('createSessionDeliverableCoordinator: 透传时间戳、过滤外链协议、限制重试次数与保留已合并 fileModifiedTimes', async () => {
+  const probedDirs = [];
+  let returnMtime = false;
+  let updates = 0;
+
+  const state = baseState({
+    activeSessionId: 'sess-deliv-meta',
+    sessionCwds: { 'sess-deliv-meta': '/opt/ws' },
+    messages: [
+      {
+        id: 'm1',
+        role: 'assistant',
+        rawTimestamp: 1700000200000,
+        content: [
+          'MEDIA:http://cdn.example.com/a.png',
+          'MEDIA:https://cdn.example.com/b.png',
+          'MEDIA:data:image/png;base64,AAAA',
+          'MEDIA:/opt/ws/out/blob:inside.png',
+          'MEDIA:/opt/ws/out/first.png',
+        ].join('\n'),
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        timestamp: '15:40',
+        content: 'MEDIA:/opt/ws/out/label.png',
+      },
+    ],
+  });
+
+  let listCalls = 0;
+  const origWarn = console.warn;
+  console.warn = () => {};
+  const coord = createSessionDeliverableCoordinator({
+    getState: () => state,
+    getDesktopApi: () => ({
+      async listDirectory(dirPath) {
+        probedDirs.push(dirPath);
+        listCalls += 1;
+        if (listCalls === 1) throw new Error('transient error');
+        if (dirPath === '/opt/ws/another') {
+          return [{ name: 'third.png', path: `${dirPath}/third.png`, isDirectory: false, modifiedAt: 1700000666000 }];
+        }
+        return [
+          { name: 'first.png', path: `${dirPath}/first.png`, isDirectory: false, modifiedAt: 1700000555000 },
+          { name: 'label.png', path: `${dirPath}/label.png`, isDirectory: false, modifiedAt: 0 },
+        ];
+      },
+    }),
+    onVerifiedPathsUpdated: () => {
+      updates += 1;
+    },
+  });
+
+  try {
+    // 1. 透传 rawTimestamp / timestamp
+    const initialItems = coord.getSessionDeliverables();
+    assert.equal(initialItems.find((d) => d.path === '/opt/ws/out/first.png')?.modifiedAt, 1700000200000);
+    assert.equal(initialItems.find((d) => d.path === '/opt/ws/out/label.png')?.timestampLabel, '15:40');
+
+    // 2. 第 1 次失败（不缓存空结果），第 2 次重试拿到 mtime（过滤外链后只扫 /opt/ws/out）
+    coord.scheduleVerification();
+    await flushMicrotasks();
+    assert.deepEqual(probedDirs, ['/opt/ws/out']);
+    assert.equal(updates, 0);
+
+    coord.scheduleVerification();
+    await flushMicrotasks();
+    assert.equal(probedDirs.length, 2);
+    assert.equal(updates, 1);
+    assert.equal(coord.getSessionDeliverables().find((d) => d.path === '/opt/ws/out/first.png')?.modifiedAt, 1700000555000);
+
+    // 3. 第 3 次调度：msgCount 变化，first.png 已有 fileModifiedTimes（含非规范别名命中 fileModifiedTimes[k]）且 label.png 已达 2 次重试上限；新文件进入 another 目录合并保留旧 fileModifiedTimes
+    state.messages.push({ id: 'm3', role: 'assistant', content: 'MEDIA:/opt/ws/another/third.png\nMEDIA:/opt/ws//out/first.png' });
+    coord.scheduleVerification();
+    await flushMicrotasks();
+    assert.deepEqual(probedDirs, ['/opt/ws/out', '/opt/ws/out', '/opt/ws/another']);
+    assert.equal(coord.getSessionDeliverables().find((d) => d.path === '/opt/ws/out/first.png')?.modifiedAt, 1700000555000);
+    assert.equal(coord.getSessionDeliverables().find((d) => d.path === '/opt/ws/another/third.png')?.modifiedAt, 1700000666000);
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test('createSessionDeliverableCoordinator: blob:/data: 仅在前缀跳过，已知 fileModifiedTimes[k] 的别名不再重复探测、切会话重置且跨目录保留旧 mtime', async () => {
+  const probedDirs = [];
+  const state = baseState({
+    activeSessionId: 'sess-alias-dedup',
+    sessionCwds: { 'sess-alias-dedup': '/opt/ws', 'sess-next': '/opt/ws' },
+    messages: [
+      { id: 'm1', role: 'assistant', rawTimestamp: 1700000100000, content: 'MEDIA:C:\\ws\\dir\\win.png\nMEDIA:/opt/ws/dir/blob:local.png' },
+    ],
+  });
+  const coord = createSessionDeliverableCoordinator({
+    getState: () => state,
+    getDesktopApi: () => ({
+      async listDirectory(dirPath) {
+        probedDirs.push(dirPath);
+        if (dirPath === '/opt/ws/dir2') {
+          return [{ name: 'b.png', path: `${dirPath}/b.png`, isDirectory: false, modifiedAt: 1700000999000 }];
+        }
+        if (dirPath === 'C:/ws/dir') {
+          return [{ name: 'win.png', path: 'C:/ws/dir/win.png', isDirectory: false, modifiedAt: 1700000777000 }];
+        }
+        if (dirPath === '/opt/ws/next') {
+          return [{ name: 'n.png', path: '/opt/ws/next/n.png', isDirectory: false, modifiedAt: 1700000555000 }];
+        }
+        return [{ name: 'blob:local.png', path: `${dirPath}/blob:local.png`, isDirectory: false, modifiedAt: 1700000888000 }];
+      },
+    }),
+    onVerifiedPathsUpdated: () => {},
+  });
+  coord.scheduleVerification();
+  await flushMicrotasks();
+  assert.deepEqual(probedDirs, ['/opt/ws/dir', 'C:/ws/dir']);
+
+  // 触发第二次同消息（不增减 messages.length）：C:\ws\dir\win.png 的 p !== k，fileModifiedTimes[k] 已存在而 fileModifiedTimes[p] 为空；同时新增 dir2/b.png 确保合并 nextTimes 时保留旧 mtime
+  state.messages.push({ id: 'm2', role: 'assistant', content: 'MEDIA:/opt/ws/dir2/b.png' });
+  coord.scheduleVerification();
+  await flushMicrotasks();
+  assert.deepEqual(probedDirs, ['/opt/ws/dir', 'C:/ws/dir', '/opt/ws/dir2']);
+  const delivs = coord.getSessionDeliverables();
+  assert.equal(delivs.find((d) => d.path === '/opt/ws/dir/blob:local.png')?.modifiedAt, 1700000888000);
+  assert.equal(delivs.find((d) => d.path === '/opt/ws/dir2/b.png')?.modifiedAt, 1700000999000);
+
+  // 切到只有 1 条消息（长度=1，先重设 messages=[1] 再切回 1 条消息但不同作用域）必须重置 probedMsgCount / prevDelivScope / cachedDeliverables
+  state.messages = [{ id: 'm-s1', role: 'assistant', content: 'MEDIA:/opt/ws/next/n.png' }];
+  state.activeFocus = { type: 'session', sessionId: 'sess-next' };
+  state.activeSessionId = 'sess-next';
+  const beforeSwitchLen = probedDirs.length;
+  coord.scheduleVerification();
+  await flushMicrotasks();
+  assert.equal(probedDirs.length, beforeSwitchLen + 1);
+  assert.equal(coord.getSessionDeliverables()[0]?.path, '/opt/ws/next/n.png');
+  // 同作用域仅 1 条消息后再清到无缓存空消息
+  state.messages = [{ id: 'm-s2', role: 'assistant', content: 'plain' }];
+  state.activeFocus = { type: 'session', sessionId: 'sess-alias-dedup' };
+  state.activeSessionId = 'sess-alias-dedup';
+  assert.deepEqual(coord.getSessionDeliverables(), []);
+
+  // clear() 必须将 probedMsgCount 重置为 -1（而非 +1）并清空 prevDelivScope / cachedDeliverables：
+  // 先探测 1 条失败消息两次耗尽配额（2 次上限），clear() 后保持 messages.length === 1 仍能立即重探
+  let probeHitsAfterClear = 0;
+  const clearCoord = createSessionDeliverableCoordinator({
+    getState: () => state,
+    getDesktopApi: () => ({
+      async listDirectory(dirPath) {
+        if (dirPath === '/opt/ws/clear') probeHitsAfterClear += 1;
+        return [];
+      },
+    }),
+    onVerifiedPathsUpdated: () => {},
+  });
+  state.messages = [{ id: 'm-clr', role: 'assistant', content: 'MEDIA:/opt/ws/clear/miss.png' }];
+  clearCoord.scheduleVerification();
+  await flushMicrotasks();
+  assert.equal(probeHitsAfterClear, 1, 'verifier 目录缓存命中期间不重扫磁盘');
+  assert.equal(clearCoord.getSessionDeliverables()[0]?.path, '/opt/ws/clear/miss.png');
+  clearCoord.clear();
+  clearCoord.scheduleVerification();
+  await flushMicrotasks();
+  assert.equal(probeHitsAfterClear, 2, 'clear() 清空缓存并重置 probedMsgCount=-1 后即使长度同为 1 也应重新探测');
+});
