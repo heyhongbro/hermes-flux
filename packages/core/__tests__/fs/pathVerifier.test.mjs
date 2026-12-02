@@ -151,4 +151,22 @@ test('createDirectoryPathVerifier: 远端 gateway_api 实证放行，缺失桥�
     }),
   });
   assert.deepEqual(await errBridge.verifyPathsExist(['/opt/out/a.png']), []);
+
+  // 4. resolvePathsModifiedAt: 空列表、有效 mtime、无 mtime 与排除路径
+  const mtimeVerifier = createDirectoryPathVerifier({
+    getPlatformBridge: () => ({
+      async listDirectory() {
+        return [
+          { name: 'with-time.png', path: '/opt/out/with-time.png', isDirectory: false, modifiedAt: 1700000888000 },
+          { name: 'no-time.png', path: '/opt/out/no-time.png', isDirectory: false },
+        ];
+      },
+    }),
+  });
+  assert.deepEqual(await mtimeVerifier.resolvePathsModifiedAt([]), {});
+  assert.deepEqual(await mtimeVerifier.resolvePathsModifiedAt(['/etc/hosts']), {});
+  assert.deepEqual(
+    await mtimeVerifier.resolvePathsModifiedAt(['/opt/out/with-time.png', '/opt/out/no-time.png', '/opt/out/missing.png']),
+    { '/opt/out/with-time.png': 1700000888000 },
+  );
 });

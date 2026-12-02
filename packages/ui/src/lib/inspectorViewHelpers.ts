@@ -51,6 +51,8 @@ export interface OpenFilePreviewProjection {
   unresolvedBaseWarning?: string;
   /** 路径多义时可供用户手动选择的真实绝对路径候选 */
   unresolvedCandidates?: string[];
+  /** Tier 2 内联打包未能拉取的相对资源条数 */
+  failedAssetCount?: number;
 }
 
 export interface OpenFileOrigin {
@@ -354,8 +356,16 @@ export function renderInspectorFileContent(
     const frameSourceAttr = file.preview?.frameUrl
       ? `src="${escapeInspectorHtml(file.preview.frameUrl)}"`
       : `srcdoc="${escapeInspectorHtml(file.preview?.inlinedHtml ?? file.content)}"`;
+    const failedCount = !file.preview?.frameUrl ? (file.preview?.failedAssetCount ?? 0) : 0;
+    const partialBanner =
+      failedCount > 0
+        ? `<div class="inspector-preview-partial-banner" data-testid="inspector-preview-partial-banner" style="padding: 6px 12px; font-size: var(--fs-caption); color: var(--muted-foreground); background: var(--primary-subtle);">${escapeInspectorHtml(
+            t('inspector.previewPartialAssets', { count: String(failedCount) }),
+          )}</div>`
+        : '';
     return `
       <div style="flex: 1; display: flex; flex-direction: column; background: var(--card); border-radius: var(--radius-panel); overflow: hidden;">
+        ${partialBanner}
         <!-- iframe 内是待预览的用户 HTML 文档，其文档根必须为不透明白纸底 -->
         <!-- gate-theme-allow: 白色属于被预览的用户文档底色，不属于应用主题面 -->
         <iframe ${frameSourceAttr} sandbox="allow-scripts" style="flex: 1; border: none; width: 100%; height: 100%; background: #ffffff;"></iframe>
@@ -602,28 +612,114 @@ export function renderInspectorFileTreePane(opts: FileTreePaneRenderOptions): st
   `;
 }
 
+export type ArtifactsCategoryFilter = 'all' | 'image' | 'doc' | 'video';
+export type ArtifactsViewMode = 'list' | 'grid';
+
 export interface ArtifactsPaneRenderOptions {
   deliverables: readonly DeliverableListRowVM[];
   activeFilePath: string;
   filterQuery: string;
+  categoryFilter?: ArtifactsCategoryFilter;
+  viewMode?: ArtifactsViewMode;
+  selectMode?: boolean;
+  selectedPaths?: readonly string[];
+}
+
+export function matchesArtifactCategory(
+  kind: DeliverableListRowVM['kind'],
+  category: ArtifactsCategoryFilter,
+): boolean {
+  if (category === 'all') return true;
+  if (category === 'image') return kind === 'image';
+  if (category === 'video') return kind === 'video';
+  return kind !== 'image' && kind !== 'video';
+}
+
+export function filterDeliverableRows(
+  deliverables: readonly DeliverableListRowVM[],
+  filterQuery: string,
+  categoryFilter: ArtifactsCategoryFilter = 'all',
+): DeliverableListRowVM[] {
+  const needle = (filterQuery || '').trim().toLowerCase();
+  return deliverables.filter((item) => {
+    if (!matchesArtifactCategory(item.kind, categoryFilter)) return false;
+    if (!needle) return true;
+    return (
+      item.name.toLowerCase().includes(needle) ||
+      item.path.toLowerCase().includes(needle) ||
+      item.extLabel.toLowerCase().includes(needle)
+    );
+  });
+}
+
+function renderArtifactRowVisual(item: DeliverableListRowVM): string {
+  const escapedPath = escapeInspectorHtml(item.path);
+  if (item.kind === 'image') {
+    const fallbackIcon = renderFileTypeIcon(item.path, 'inspector-artifact-thumb-fallback');
+    if (item.previewUrl && /^(?:data:image\/|https?:\/\/|blob:)/i.test(item.previewUrl)) {
+      return `<span class="inspector-artifact-thumb" data-artifact-thumb-path="${escapedPath}"><img src="${escapeInspectorHtml(
+        item.previewUrl,
+      )}" alt="" loading="lazy" /></span>`;
+    }
+    return `<span class="inspector-artifact-thumb" data-artifact-thumb-path="${escapedPath}">${fallbackIcon}</span>`;
+  }
+  const toneClass =
+    item.kind === 'html'
+      ? 'inspector-artifact-thumb--html'
+      : item.kind === 'video'
+        ? 'inspector-artifact-thumb--video'
+        : item.kind === 'markdown' || item.kind === 'document'
+          ? 'inspector-artifact-thumb--doc'
+          : 'inspector-artifact-thumb--code';
+  return `<span class="inspector-artifact-thumb ${toneClass}">${renderFileTypeIcon(
+    item.path,
+    'inspector-artifact-thumb-icon',
+  )}</span>`;
 }
 
 /**
  * 渲染桌面端同窗左侧「本会话成果物列表」分栏。
- * 【规则】严格仅展示纯文件名 + 图标 + 短格式徽标，完整路径仅作 title 提示，逻辑与移动端 100% 一致。
+ * 【规则】支持分类筛选、列表/网格切换、多选批量下载与缩略图槽位；完整路径仅作 title 提示。
  */
 export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): string {
   const normActive = normalizeWorkspacePath(opts.activeFilePath);
   const query = opts.filterQuery || '';
-  const needle = query.trim().toLowerCase();
-  const visible = needle
-    ? opts.deliverables.filter(
-        (item) =>
-          item.name.toLowerCase().includes(needle) ||
-          item.path.toLowerCase().includes(needle) ||
-          item.extLabel.toLowerCase().includes(needle),
-      )
-    : opts.deliverables;
+  const category: ArtifactsCategoryFilter = opts.categoryFilter ?? 'all';
+  const viewMode: ArtifactsViewMode = opts.viewMode ?? 'list';
+  const selectMode = Boolean(opts.selectMode);
+  const selectedNormSet = new Set((opts.selectedPaths ?? []).map((p) => normalizeWorkspacePath(p)));
+  const visible = filterDeliverableRows(opts.deliverables, query, category);
+
+  const countAll = opts.deliverables.length;
+  const countImg = opts.deliverables.filter((d) => d.kind === 'image').length;
+  const countDoc = opts.deliverables.filter((d) => d.kind !== 'image' && d.kind !== 'video').length;
+  const countVid = opts.deliverables.filter((d) => d.kind === 'video').length;
+
+  const categories: Array<{ id: ArtifactsCategoryFilter; label: string; count: number }> = [
+    { id: 'all', label: t('inspector.artifactsCatAll'), count: countAll },
+    { id: 'image', label: t('inspector.artifactsCatImage'), count: countImg },
+    { id: 'doc', label: t('inspector.artifactsCatDoc'), count: countDoc },
+    { id: 'video', label: t('inspector.artifactsCatVideo'), count: countVid },
+  ];
+
+  const chipsHtml =
+    opts.deliverables.length > 0
+      ? `<div class="inspector-artifact-chips" role="tablist" aria-label="${escapeInspectorHtml(
+          t('inspector.artifactsTitle'),
+        )}">
+          ${categories
+            .map(
+              (c) => `<button type="button" class="inspector-artifact-chip ${
+                category === c.id ? 'active' : ''
+              }" data-artifact-category="${c.id}" aria-selected="${
+                category === c.id ? 'true' : 'false'
+              }"><span>${escapeInspectorHtml(c.label)}</span>${
+                c.count > 0 ? `<span class="inspector-artifact-chip-num">${c.count}</span>` : ''
+              }</button>`,
+            )
+            .join('')}
+        </div>`
+      : '';
 
   let listHtml = '';
   if (opts.deliverables.length === 0) {
@@ -640,27 +736,109 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
       .map((item) => {
         const normPath = normalizeWorkspacePath(item.path);
         const isActive = Boolean(normActive) && (normActive === normPath || opts.activeFilePath === item.path);
-        const icon = renderFileTypeIcon(item.path, 'inspector-tree-file-icon');
+        const isSelected = selectedNormSet.has(normPath) || (opts.selectedPaths ?? []).includes(item.path);
+        const visual = renderArtifactRowVisual(item);
+        const timeMeta = item.timeLabel
+          ? `<span class="inspector-artifact-time" data-testid="desktop-artifact-time">${escapeInspectorHtml(
+              item.timeLabel,
+            )}</span>`
+          : '';
+        const extMeta = item.extLabel
+          ? `<span class="inspector-artifact-ext">${escapeInspectorHtml(item.extLabel)}</span>`
+          : '';
+        const checkHtml = selectMode
+          ? `<span class="inspector-artifact-check ${isSelected ? 'checked' : ''}" aria-hidden="true">${
+              isSelected
+                ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
+                : ''
+            }</span>`
+          : `<span class="inspector-artifact-dl-btn" data-artifact-download="${escapeInspectorHtml(
+              item.path,
+            )}" role="button" tabindex="0" title="${escapeInspectorHtml(
+              t('conversation.deliverableDownload'),
+            )}" aria-label="${escapeInspectorHtml(
+              t('conversation.deliverableDownload'),
+            )}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>`;
+
+        if (viewMode === 'grid') {
+          return `
+            <button
+              type="button"
+              class="inspector-artifact-grid-card ${isActive ? 'active' : ''} ${isSelected ? 'selected' : ''}"
+              data-testid="desktop-artifact-row"
+              data-artifact-file="${escapeInspectorHtml(item.path)}"
+              data-artifact-kind="${escapeInspectorHtml(item.kind)}"
+              data-selected="${isSelected ? 'true' : 'false'}"
+              title="${escapeInspectorHtml(item.path)}"
+            >
+              <div class="inspector-artifact-grid-media">
+                ${visual}
+                ${checkHtml}
+              </div>
+              <div class="inspector-artifact-grid-meta">
+                <span class="inspector-artifact-name">${escapeInspectorHtml(item.name)}</span>
+                <span class="inspector-artifact-sub">${extMeta}${timeMeta}</span>
+              </div>
+            </button>
+          `;
+        }
+
         return `
           <button
             type="button"
-            class="inspector-tree-row inspector-tree-file inspector-artifact-row ${isActive ? 'active' : ''}"
+            class="inspector-tree-row inspector-tree-file inspector-artifact-row ${isActive ? 'active' : ''} ${
+              isSelected ? 'selected' : ''
+            }"
             data-testid="desktop-artifact-row"
             data-artifact-file="${escapeInspectorHtml(item.path)}"
             data-artifact-kind="${escapeInspectorHtml(item.kind)}"
+            data-selected="${isSelected ? 'true' : 'false'}"
             title="${escapeInspectorHtml(item.path)}"
           >
-            ${icon}
-            <span class="inspector-tree-label">${escapeInspectorHtml(item.name)}</span>
-            <span class="inspector-artifact-ext">${escapeInspectorHtml(item.extLabel)}</span>
+            ${visual}
+            <span class="inspector-artifact-row-main">
+              <span class="inspector-artifact-name">${escapeInspectorHtml(item.name)}</span>
+              <span class="inspector-artifact-sub">${extMeta}${timeMeta}</span>
+            </span>
+            ${checkHtml}
           </button>
         `;
       })
       .join('');
   }
 
+  const selectedCount = visible.filter(
+    (item) =>
+      selectedNormSet.has(normalizeWorkspacePath(item.path)) || (opts.selectedPaths ?? []).includes(item.path),
+  ).length;
+  const allVisibleSelected = visible.length > 0 && selectedCount === visible.length;
+  const batchBarHtml = selectMode
+    ? `<div class="inspector-artifacts-batch-bar" data-testid="desktop-artifacts-batch-bar">
+         <button type="button" id="btn-artifacts-select-all" class="inspector-artifacts-batch-link">
+           ${escapeInspectorHtml(
+             allVisibleSelected ? t('inspector.artifactsClearSelect') : t('inspector.artifactsSelectAll'),
+           )}
+         </button>
+         <span class="inspector-artifacts-batch-count">${escapeInspectorHtml(
+           t('inspector.artifactsSelectedCount', { count: String(selectedCount) }),
+         )}</span>
+         <button type="button" id="btn-artifacts-batch-download" class="inspector-artifacts-batch-btn" ${
+           selectedCount === 0 ? 'disabled' : ''
+         }>
+           ${escapeInspectorHtml(t('inspector.artifactsBatchDownload', { count: String(selectedCount) }))}
+         </button>
+       </div>`
+    : '';
+
+  const listClass =
+    viewMode === 'grid'
+      ? 'inspector-tree-list inspector-artifacts-grid'
+      : 'inspector-tree-list inspector-artifacts-list';
+
   return `
-    <div class="inspector-file-tree-pane inspector-artifacts-pane" data-testid="desktop-artifacts-pane">
+    <div class="inspector-file-tree-pane inspector-artifacts-pane" data-testid="desktop-artifacts-pane" data-view-mode="${viewMode}" data-select-mode="${
+      selectMode ? 'true' : 'false'
+    }">
       <div class="inspector-tree-header">
         <div class="inspector-tree-title" title="${escapeInspectorHtml(t('inspector.artifactsTitle'))}">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; opacity: 0.75;"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
@@ -668,6 +846,22 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
         </div>
         <div class="inspector-tree-actions">
           <span class="inspector-artifact-count">${opts.deliverables.length}</span>
+          <button type="button" id="btn-artifacts-select-mode" data-testid="desktop-artifacts-select-toggle" class="icon-btn ${
+            selectMode ? 'active' : ''
+          }" title="${escapeInspectorHtml(t('inspector.artifactsSelectMode'))}" aria-pressed="${
+            selectMode ? 'true' : 'false'
+          }">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          </button>
+          <button type="button" id="btn-artifacts-view-mode" data-testid="desktop-artifacts-view-toggle" class="icon-btn" title="${escapeInspectorHtml(
+            viewMode === 'list' ? t('inspector.artifactsViewGrid') : t('inspector.artifactsViewList'),
+          )}">
+            ${
+              viewMode === 'list'
+                ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>'
+                : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>'
+            }
+          </button>
           <button type="button" id="btn-file-tree-toggle" class="icon-btn" title="${t('inspector.fileTreeCollapse')}">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           </button>
@@ -681,9 +875,13 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
         </div>
       </div>
 
-      <div class="inspector-tree-list" role="list" data-testid="desktop-artifacts-list" aria-label="${escapeInspectorHtml(t('inspector.artifactsTitle'))}">
+      ${chipsHtml}
+
+      <div class="${listClass}" role="list" data-testid="desktop-artifacts-list" aria-label="${escapeInspectorHtml(t('inspector.artifactsTitle'))}">
         ${listHtml}
       </div>
+
+      ${batchBarHtml}
     </div>
   `;
 }

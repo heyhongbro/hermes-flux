@@ -1326,6 +1326,15 @@ html[data-rail-resizing="right"] .status-pod-window {
   border: 1px solid var(--border-subtle);
 }
 
+.inspector-artifact-time {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
 .inspector-artifact-ext {
   flex-shrink: 0;
   font-family: var(--font-mono);
@@ -1335,6 +1344,287 @@ html[data-rail-resizing="right"] .status-pod-window {
   border-radius: var(--radius-inner);
   background: var(--background);
   border: 1px solid var(--border-subtle);
+}
+
+.inspector-artifact-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.inspector-artifact-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.inspector-artifact-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  color: var(--muted-foreground);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.inspector-artifact-chip:hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+
+.inspector-artifact-chip.active {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.inspector-artifact-chip-num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.inspector-artifacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 6px 8px;
+}
+
+.inspector-artifact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.inspector-artifact-row.selected {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.inspector-artifact-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--foreground) 6%, var(--card));
+  color: var(--muted-foreground);
+}
+
+.inspector-artifact-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.inspector-artifact-thumb--html {
+  background: color-mix(in srgb, var(--info, var(--primary)) 14%, transparent);
+  color: var(--info, var(--primary));
+}
+
+.inspector-artifact-thumb--doc {
+  background: color-mix(in srgb, var(--success, var(--accent)) 14%, transparent);
+  color: var(--success, var(--accent));
+}
+
+.inspector-artifact-thumb--video {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.inspector-artifact-thumb--code {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+
+.inspector-artifact-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inspector-artifact-name {
+  font-size: var(--fs-aux);
+  font-weight: 500;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.inspector-artifact-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-artifact-dl-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.inspector-artifact-row:hover .inspector-artifact-dl-btn,
+.inspector-artifact-grid-card:hover .inspector-artifact-dl-btn,
+.inspector-artifact-dl-btn:focus-visible {
+  opacity: 1;
+}
+
+.inspector-artifact-dl-btn:hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+
+.inspector-artifact-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--primary-foreground, #ffffff);
+}
+
+.inspector-artifact-check.checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.inspector-artifacts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 10px 10px;
+}
+
+.inspector-artifact-grid-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+  border-radius: 8px;
+  background: var(--card);
+  overflow: hidden;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.inspector-artifact-grid-card:hover {
+  border-color: var(--border-strong);
+  background: var(--card-hover);
+}
+
+.inspector-artifact-grid-card.active,
+.inspector-artifact-grid-card.selected {
+  border-color: var(--primary);
+}
+
+.inspector-artifact-grid-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--foreground) 4%, var(--card));
+}
+
+.inspector-artifact-grid-media .inspector-artifact-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.inspector-artifact-grid-media .inspector-artifact-dl-btn,
+.inspector-artifact-grid-media .inspector-artifact-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+}
+
+.inspector-artifact-grid-media .inspector-artifact-check.checked {
+  background: var(--primary);
+}
+
+.inspector-artifact-grid-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+}
+
+.inspector-artifacts-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--card);
+  margin-top: auto;
+}
+
+.inspector-artifacts-batch-link {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.inspector-artifacts-batch-count {
+  font-size: var(--fs-caption);
+  color: var(--muted-foreground);
+  margin-right: auto;
+}
+
+.inspector-artifacts-batch-btn {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground, #ffffff);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.inspector-artifacts-batch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .inspector-tree-retry-btn {

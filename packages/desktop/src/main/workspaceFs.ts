@@ -120,19 +120,27 @@ export function listWorkspaceDirectory(
       const absChild = path.join(safeDir, dirent.name);
       let isDirectory = dirent.isDirectory();
       let size: number | undefined;
+      let modifiedAt: number | undefined;
 
       if (dirent.isSymbolicLink()) {
         try {
           const linkStat = fs.statSync(absChild);
           isDirectory = linkStat.isDirectory();
-          if (!isDirectory) size = linkStat.size;
+          if (!isDirectory) {
+            size = linkStat.size;
+            const rawMtime = linkStat.mtimeMs || linkStat.birthtimeMs || linkStat.ctimeMs;
+            if (Number.isFinite(rawMtime) && rawMtime > 0) modifiedAt = Math.round(rawMtime);
+          }
         } catch (err) {
           console.warn('[workspaceFs] broken symlink skipped:', absChild, err);
           continue;
         }
       } else if (!isDirectory) {
         try {
-          size = fs.statSync(absChild).size;
+          const fileStat = fs.statSync(absChild);
+          size = fileStat.size;
+          const rawMtime = fileStat.mtimeMs || fileStat.birthtimeMs || fileStat.ctimeMs;
+          if (Number.isFinite(rawMtime) && rawMtime > 0) modifiedAt = Math.round(rawMtime);
         } catch (err) {
           console.warn('[workspaceFs] stat file size failed:', absChild, err);
         }
@@ -143,6 +151,7 @@ export function listWorkspaceDirectory(
         path: toPosixPath(absChild),
         isDirectory,
         ...(size !== undefined ? { size } : {}),
+        ...(modifiedAt !== undefined ? { modifiedAt } : {}),
       });
     }
 

@@ -617,11 +617,11 @@
     },
     {
       "id": "INV-DELIV-01",
-      "topic": "Deliverable extraction deduplicates idempotently and excludes non-assistant turns",
+      "topic": "MEDIA-only deliverable extraction deduplicates idempotently and excludes non-assistant turns",
       "source": "packages/core/src/session/deliverables.ts",
       "symbol": "extractTurnDeliverables",
       "test": "packages/core/__tests__/formal/deliverables-formal.test.mjs",
-      "failure": "Duplicate cards render or user message attachments leak into agent deliverables"
+      "failure": "Duplicate cards render, non-MEDIA prose/tool files enter deliverables list, or user message attachments leak into agent deliverables"
     },
     {
       "id": "INV-DELIV-02",
@@ -633,19 +633,19 @@
     },
     {
       "id": "INV-DELIV-03",
-      "topic": "Read-only tools and dangerous URIs are blocked from deliverables",
+      "topic": "Dangerous URIs and system paths are blocked from MEDIA deliverables and auto-clickable prose paths",
       "source": "packages/core/src/session/deliverables.ts",
       "symbol": "extractSessionDeliverables",
       "test": "packages/core/__tests__/formal/deliverables-formal.test.mjs",
-      "failure": "Read-only paths like /etc/hosts or javascript:/data:text/html URIs enter deliverables"
+      "failure": "System paths like /etc/hosts or javascript:/data:text/html URIs enter deliverables or auto-clickable prose refs"
     },
     {
       "id": "INV-DELIV-04",
-      "topic": "Read/write separation and non-circular dual-lock path existence verification",
+      "topic": "Non-circular physical mtime/existence verification and inline card deduplication",
       "source": "packages/core/src/fs/pathVerifier.ts",
       "symbol": "createDirectoryPathVerifier",
       "test": "packages/core/__tests__/formal/deliverables-formal.test.mjs",
-      "failure": "Unread/phantom paths enter deliverables or inline cards duplicate turn-end deliverable cards"
+      "failure": "Session cache spoofs physical existence/mtime or inline cards duplicate turn-end deliverable cards"
     },
     {
       "id": "INV-TURN-02",

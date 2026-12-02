@@ -67,6 +67,8 @@ export interface DeliverableMessageInput {
   gatewayId?: string;
   role: 'user' | 'assistant' | 'system';
   content?: string;
+  rawTimestamp?: number;
+  timestamp?: number | string;
   toolCalls?: readonly DeliverableToolInput[];
   attachments?: readonly DeliverableAttachmentInput[];
 }
@@ -76,6 +78,8 @@ export interface DeliverableExtractionOptions {
   verifiedExistingPaths?: ReadonlySet<string> | readonly string[];
   /** 来自 SubagentStore (`subagent.*.files_written`) 的显式写入路径 */
   subagentWrittenPaths?: readonly string[];
+  /** 文件物理修改/创建时间映射（rawPath 或归一化键 → 毫秒时间戳），优先于消息时间 */
+  fileModifiedTimes?: Readonly<Record<string, number>>;
 }
 
 export interface DeliverableItem {
@@ -88,11 +92,12 @@ export interface DeliverableItem {
   gatewayId?: string;
   messageId: string;
   source: DeliverableSource;
+  modifiedAt?: number;
+  timestampLabel?: string;
 }
 
 const READ_ONLY_TOOL_RE = /^(read|read_file|view|cat|grep|ripgrep|rg|search|search_files|find|find_files|glob|list|list_files|list_directory|ls|stat|head|tail)$/i;
 const SHELL_EXEC_TOOL_RE = /^(terminal|execute_code|shell|bash|sh|zsh|powershell|pwsh|cmd|python|run_command)$/i;
-const OUTPUT_TOOL_RE = /(write|edit|patch|create|save|export|render|generate|image|draw|plot|chart|diagram|screenshot|browser_screenshot|video|media|send_file|artifact|upload|apply)/i;
 
 const READ_ONLY_SHELL_CMD_RE = /^(cat|head|tail|less|more|grep|egrep|fgrep|rg|ripgrep|ls|ll|la|dir|stat|file|wc|find|fd|pwd|which|type|diff)\b/i;
 const SHELL_WRITE_HINT_RE = /(?:^|[^0-9-])>>?\s*\S|\b(?:tee|cp|mv|rm|touch|mkdir|python3?|node|ruby|perl|ffmpeg|convert|magick|playwright|curl\s+-[^\n]*[oO]|wget|sed\s+-i)\b/i;
@@ -168,6 +173,7 @@ const DOCUMENT_EXTS = new Set([
   'odp',
 ]);
 const LINKABLE_FILE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|mp4|webm|mov|m4v|ogv|html?|mdx?|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|json|ya?ml|xml|ts|tsx|js|jsx|mjs|py|css|scss|sql|sh|go|rs|java|kt|swift)$/i;
+export const AUTO_CLICKABLE_PROSE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|mp4|webm|mov|m4v|ogv|mp3|wav|ogg|m4a|flac|html?|mdx?|pdf|docx?|xlsx?|pptx?|csv|tsv|rtf|epub|zip|tar|gz|tgz)$/i;
 
 function extractExtension(target: string): string {
   const clean = target.split(/[?#]/)[0].trim();
@@ -409,50 +415,6 @@ function stripFenceBlocks(text: string): string {
   return visible.join('\n');
 }
 
-function extractMarkdownLinkTargets(text: string): {
-  images: Array<{ alt: string; path: string }>;
-  links: Array<{ label: string; path: string }>;
-} {
-  const images: Array<{ alt: string; path: string }> = [];
-  const links: Array<{ label: string; path: string }> = [];
-  const outsideFence = stripFenceBlocks(text);
-
-  const mdImageRe = /!\[([^\]]*)\]\(([^)\s]+(?:\s+["'][^"']*["'])?)\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = mdImageRe.exec(outsideFence)) !== null) {
-    const rawTarget = match[2].replace(/\s+["'][^"']*["']$/, '').trim();
-    const target = normalizeCandidateTarget(rawTarget);
-    if (target && looksLikePathOrMediaUrl(target)) {
-      images.push({ alt: match[1].trim(), path: target });
-    }
-  }
-
-  const mdLinkRe = /(!?)\[([^\]]+)\]\(([^)\s]+(?:\s+["'][^"']*["'])?)\)/g;
-  while ((match = mdLinkRe.exec(outsideFence)) !== null) {
-    if (match[1] === '!') continue;
-    const rawTarget = match[3].replace(/\s+["'][^"']*["']$/, '').trim();
-    const target = normalizeCandidateTarget(rawTarget);
-    const lower = target.toLowerCase();
-    // 网页链接在气泡正文中保留普通超链语义，仅收集工作区/本地生成文件路径，避免把外部网页参考链接混入成果物
-    if (
-      !target ||
-      lower.startsWith('http://') ||
-      lower.startsWith('https://') ||
-      lower.startsWith('mailto:') ||
-      lower.startsWith('tel:') ||
-      lower.startsWith('#') ||
-      lower.startsWith('data:')
-    ) {
-      continue;
-    }
-    if (looksLikePathOrMediaUrl(target)) {
-      links.push({ label: match[2].trim(), path: target });
-    }
-  }
-
-  return { images, links };
-}
-
 function pushDeliverable(
   items: DeliverableItem[],
   seen: Map<string, number>,
@@ -466,11 +428,21 @@ function pushDeliverable(
     const existing = items[existingIdx];
     const nextPreview = !existing.previewUrl && entry.previewUrl ? entry.previewUrl : undefined;
     const nextGw = !existing.gatewayId && entry.gatewayId ? entry.gatewayId : undefined;
-    if (nextPreview || nextGw) {
+    const nextModifiedAt =
+      typeof entry.modifiedAt === 'number' &&
+      Number.isFinite(entry.modifiedAt) &&
+      entry.modifiedAt > 0 &&
+      (!existing.modifiedAt || entry.modifiedAt > existing.modifiedAt)
+        ? entry.modifiedAt
+        : undefined;
+    const nextTimeLabel = !existing.timestampLabel && entry.timestampLabel ? entry.timestampLabel : undefined;
+    if (nextPreview || nextGw || nextModifiedAt || nextTimeLabel) {
       items[existingIdx] = {
         ...existing,
         ...(nextPreview ? { previewUrl: nextPreview } : {}),
         ...(nextGw ? { gatewayId: nextGw } : {}),
+        ...(nextModifiedAt ? { modifiedAt: nextModifiedAt } : {}),
+        ...(nextTimeLabel ? { timestampLabel: nextTimeLabel } : {}),
       };
     }
     return;
@@ -678,9 +650,91 @@ function toNormalizedKeySet(paths?: ReadonlySet<string> | readonly string[]): Se
   return out;
 }
 
+function normalizeEpochMs(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return raw > 1e11 ? Math.round(raw) : Math.round(raw * 1000);
+  }
+  return undefined;
+}
+
+function resolveDeliverableTimestamp(
+  targetPath: string,
+  message: DeliverableMessageInput,
+  options?: DeliverableExtractionOptions,
+): { modifiedAt?: number; timestampLabel?: string } {
+  const mtimeMap = options?.fileModifiedTimes;
+  if (mtimeMap) {
+    const key = normalizeDeliverableKey(targetPath);
+    const direct = normalizeEpochMs(mtimeMap[targetPath]) ?? (key ? normalizeEpochMs(mtimeMap[key]) : undefined);
+    if (direct !== undefined) {
+      return { modifiedAt: direct };
+    }
+  }
+  const msgRawTs = normalizeEpochMs(message.rawTimestamp);
+  if (msgRawTs !== undefined) {
+    return { modifiedAt: msgRawTs };
+  }
+  if (typeof message.timestamp === 'number') {
+    const tsNum = normalizeEpochMs(message.timestamp);
+    if (tsNum !== undefined) return { modifiedAt: tsNum };
+  } else if (typeof message.timestamp === 'string' && message.timestamp.trim()) {
+    const trimmed = message.timestamp.trim();
+    const num = Number(trimmed);
+    const numMs = normalizeEpochMs(num);
+    if (numMs !== undefined) return { modifiedAt: numMs };
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return { modifiedAt: Math.round(parsed) };
+    }
+    return { timestampLabel: trimmed };
+  }
+  return {};
+}
+
 /**
- * 提取单条助手消息中包含的强证据成果物（图片、视频、HTML、Markdown、文档与文件）。
- * 不含只依靠正文反引号出现、尚待回合交叉印证或目录实证核验的候选路径。
+ * 判断正文或行内代码中出现的路径是否属于「可自动点开预览的媒体/文档绝对路径」
+ * （不包含源码/配置后缀，也不包含系统目录、占位路径、`.env` 或危险协议）。
+ */
+export function isAutoClickableProseFilePath(raw: string): boolean {
+  const candidate = normalizeCandidateTarget(raw || '');
+  if (!candidate) return false;
+  const lower = candidate.toLowerCase();
+  if (
+    lower.startsWith('http://') ||
+    lower.startsWith('https://') ||
+    lower.startsWith('mailto:') ||
+    lower.startsWith('tel:') ||
+    lower.startsWith('javascript:') ||
+    lower.startsWith('vbscript:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('blob:') ||
+    candidate.startsWith('#')
+  ) {
+    return false;
+  }
+  const clean = candidate.split(/[?#]/)[0].replace(/\\/g, '/');
+  if (!clean || clean.endsWith('/')) return false;
+  const isAbsOrHome = clean.startsWith('/') || clean.startsWith('~/') || /^[a-zA-Z]:\//.test(clean);
+  if (!isAbsOrHome) return false;
+  if (clean.startsWith('/')) {
+    const segs = clean.split('/').filter(Boolean);
+    if (segs.length < 2) return false;
+  }
+  const hasEnvSecret = clean
+    .split('/')
+    .filter(Boolean)
+    .some((seg) => {
+      const s = seg.toLowerCase();
+      return s === '.env' || (s.startsWith('.env.') && s !== '.env.example');
+    });
+  if (hasEnvSecret) return false;
+  if (isExcludedSystemOrPlaceholderPath(clean)) return false;
+  return AUTO_CLICKABLE_PROSE_EXT_RE.test(clean);
+}
+
+/**
+ * 提取单条助手消息中包含的 `MEDIA:<path>` 成果物。
+ * 【规则】仅 `MEDIA:` 指令进入成果物清单与卡片体系；普通正文路径与写工具源码/配置不进入清单。
  */
 export function extractMessageDeliverables(
   message: DeliverableMessageInput,
@@ -692,154 +746,37 @@ export function extractMessageDeliverables(
   const seen = new Map<string, number>();
   const msgGwProps = message.gatewayId ? { gatewayId: message.gatewayId } : {};
 
-  // 1. 工具调用直接产物（tool.complete.image_path、inline_diff、写/生成工具路径、以及工具输出里的 MEDIA: 指令）
+  const recordMediaPath = (rawPath: string): void => {
+    if (isExcludedSystemOrPlaceholderPath(rawPath)) return;
+    const tsProps = resolveDeliverableTimestamp(rawPath, message, options);
+    pushDeliverable(items, seen, {
+      kind: classifyDeliverableKind(rawPath),
+      path: rawPath,
+      name: extractBasename(rawPath) || rawPath,
+      ...msgGwProps,
+      ...tsProps,
+      messageId: message.id,
+      source: 'media_tag',
+    });
+  };
+
+  // 1. 工具输出里的 `MEDIA:` 指令
   for (const tc of message.toolCalls ?? []) {
     if (!tc) continue;
-    const toolName = (tc.name || '').trim();
-
-    if (typeof tc.imagePath === 'string' && tc.imagePath.trim()) {
-      const target = normalizeCandidateTarget(tc.imagePath);
-      if (target) {
-        pushDeliverable(items, seen, {
-          kind: classifyDeliverableKind(target),
-          path: target,
-          name: extractBasename(target) || target,
-          ...msgGwProps,
-          messageId: message.id,
-          source: 'tool_image',
-        });
-      }
-    }
-
-    const isReadOnly = READ_ONLY_TOOL_RE.test(toolName);
-    const isShell = SHELL_EXEC_TOOL_RE.test(toolName);
-    const hasInlineDiff = typeof tc.inlineDiff === 'string' && tc.inlineDiff.trim().length > 0;
-    const isOutputTool = !isReadOnly && (OUTPUT_TOOL_RE.test(toolName) || hasInlineDiff);
-
-    const structuredPaths: string[] = [];
-    if (isOutputTool) {
-      collectPathsFromStructured(parseJsonSafe(tc.rawArgs ?? tc.args), WRITE_TOOL_PATH_FIELDS, structuredPaths);
-      collectPathsFromStructured(parseJsonSafe(tc.output), WRITE_TOOL_PATH_FIELDS, structuredPaths);
-    } else if (isShell) {
-      collectPathsFromStructured(parseJsonSafe(tc.output), STRUCTURED_OUTPUT_FIELDS, structuredPaths);
-    }
-
-    for (const p of structuredPaths) {
-      pushDeliverable(items, seen, {
-        kind: classifyDeliverableKind(p),
-        path: p,
-        name: extractBasename(p) || p,
-        ...msgGwProps,
-        messageId: message.id,
-        source: 'tool_write',
-      });
-    }
-
     if (typeof tc.output === 'string' && tc.output.includes('MEDIA:')) {
       const { mediaPaths } = stripMediaTags(tc.output);
       for (const p of mediaPaths) {
-        pushDeliverable(items, seen, {
-          kind: classifyDeliverableKind(p),
-          path: p,
-          name: extractBasename(p) || p,
-          ...msgGwProps,
-          messageId: message.id,
-          source: 'media_tag',
-        });
+        recordMediaPath(p);
       }
     }
   }
 
-  // 2. 助手正文中显式携带的多模态附件分片（例如图像生成回传的 image_url / data_url）
-  for (const att of message.attachments ?? []) {
-    if (!att) continue;
-    const rawTarget = (att.path || att.previewUrl || att.name || '').trim();
-    const target = normalizeCandidateTarget(rawTarget);
-    if (!target) continue;
-    const previewUrl = att.previewUrl && isSafeDeliverablePath(att.previewUrl) ? att.previewUrl : undefined;
-    pushDeliverable(items, seen, {
-      kind: classifyDeliverableKind(att.name || target, att.mime ?? (att.type === 'image' ? 'image/png' : undefined)),
-      path: target,
-      name: att.name || extractBasename(target) || 'asset',
-      ...(att.mime ? { mime: att.mime } : {}),
-      ...(previewUrl ? { previewUrl } : {}),
-      ...msgGwProps,
-      messageId: message.id,
-      source: 'content_part',
-    });
-  }
-
-  // 3. 助手正文里的 `MEDIA:<path>` 与 Markdown 图片/文档链接
+  // 2. 助手正文里的 `MEDIA:<path>` 指令
   const content = message.content || '';
-  if (content) {
-    if (content.includes('MEDIA:')) {
-      const { mediaPaths } = stripMediaTags(content);
-      for (const p of mediaPaths) {
-        pushDeliverable(items, seen, {
-          kind: classifyDeliverableKind(p),
-          path: p,
-          name: extractBasename(p) || p,
-          ...msgGwProps,
-          messageId: message.id,
-          source: 'media_tag',
-        });
-      }
-    }
-
-    if (content.includes('](')) {
-      const { images, links } = extractMarkdownLinkTargets(content);
-      for (const img of images) {
-        const lowerImg = img.path.toLowerCase();
-        const isDirectUrl =
-          lowerImg.startsWith('http://') ||
-          lowerImg.startsWith('https://') ||
-          lowerImg.startsWith('data:image/') ||
-          lowerImg.startsWith('blob:');
-        if (!isDirectUrl && classifyDeliverableKind(img.path) !== 'image') {
-          continue;
-        }
-        pushDeliverable(items, seen, {
-          kind: 'image',
-          path: img.path,
-          name: extractBasename(img.path) || img.alt || 'image',
-          ...(isDirectUrl ? { previewUrl: img.path } : {}),
-          ...msgGwProps,
-          messageId: message.id,
-          source: 'markdown_image',
-        });
-      }
-      for (const lnk of links) {
-        pushDeliverable(items, seen, {
-          kind: classifyDeliverableKind(lnk.path),
-          path: lnk.path,
-          name: extractBasename(lnk.path) || lnk.label || lnk.path,
-          ...msgGwProps,
-          messageId: message.id,
-          source: 'markdown_link',
-        });
-      }
-    }
-  }
-
-  // 4. Tier B 可选双锁（单消息视角：若传入已核验存在集合且不在只读集合中）
-  const verifiedKeys = options?.verifiedExistingPaths
-    ? toNormalizedKeySet(options.verifiedExistingPaths)
-    : undefined;
-  if (verifiedKeys && verifiedKeys.size > 0) {
-    const readOnlyKeys = collectReadOnlyToolPaths([message]);
-    for (const candidate of extractCandidateMentionPaths([message])) {
-      const key = normalizeDeliverableKey(candidate);
-      if (!key || seen.has(key) || readOnlyKeys.has(key)) continue;
-      if (verifiedKeys.has(key)) {
-        pushDeliverable(items, seen, {
-          kind: classifyDeliverableKind(candidate),
-          path: candidate,
-          name: extractBasename(candidate) || candidate,
-          ...msgGwProps,
-          messageId: message.id,
-          source: 'verified_mention',
-        });
-      }
+  if (content && content.includes('MEDIA:')) {
+    const { mediaPaths } = stripMediaTags(content);
+    for (const p of mediaPaths) {
+      recordMediaPath(p);
     }
   }
 
@@ -847,7 +784,7 @@ export function extractMessageDeliverables(
 }
 
 /**
- * 提取单个助手回合的成果物列表：Tier A 强证据 + Tier B 双锁核验（同回合脚本印证 / 父目录物理存在）。
+ * 提取单个助手回合的 `MEDIA:` 成果物列表（按首次出现顺序确定性去重）。
  */
 export function extractTurnDeliverables(
   messages: readonly DeliverableMessageInput[],
@@ -857,7 +794,7 @@ export function extractTurnDeliverables(
   const seen = new Map<string, number>();
 
   for (const msg of messages) {
-    const perMsg = extractMessageDeliverables(msg);
+    const perMsg = extractMessageDeliverables(msg, options);
     for (const item of perMsg) {
       pushDeliverable(combined, seen, {
         kind: item.kind,
@@ -866,67 +803,11 @@ export function extractTurnDeliverables(
         ...(item.mime ? { mime: item.mime } : {}),
         ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
         ...(item.gatewayId ? { gatewayId: item.gatewayId } : {}),
+        ...(item.modifiedAt ? { modifiedAt: item.modifiedAt } : {}),
+        ...(item.timestampLabel ? { timestampLabel: item.timestampLabel } : {}),
         messageId: item.messageId,
         source: item.source,
       });
-    }
-  }
-
-  // Tier A 补充：子代理显式写入文件（subagent.*.files_written）
-  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
-  const anchorMsg = assistantMsgs[assistantMsgs.length - 1] ?? messages[0];
-  const anchorMsgId = anchorMsg?.id || 'subagent';
-  if (assistantMsgs.length > 0 && options?.subagentWrittenPaths?.length) {
-    for (const rawWritten of options.subagentWrittenPaths) {
-      const target = normalizeCandidateTarget(rawWritten);
-      if (!target) continue;
-      pushDeliverable(combined, seen, {
-        kind: classifyDeliverableKind(target),
-        path: target,
-        name: extractBasename(target) || target,
-        ...(anchorMsg?.gatewayId ? { gatewayId: anchorMsg.gatewayId } : {}),
-        messageId: anchorMsgId,
-        source: 'subagent_write',
-      });
-    }
-  }
-
-  // Tier B：正文候选路径的双锁核验（排除只读工具与示例代码）
-  const corpus = collectTurnCorroborationCorpus(messages);
-  const verifiedKeys = toNormalizedKeySet(options?.verifiedExistingPaths);
-  if (corpus.length === 0 && verifiedKeys.size === 0) {
-    return combined;
-  }
-  const readOnlyKeys = collectReadOnlyToolPaths(messages);
-
-  for (const msg of messages) {
-    if (!msg || msg.role !== 'assistant' || !msg.content) continue;
-    for (const candidate of extractCandidateMentionPaths([msg])) {
-      const key = normalizeDeliverableKey(candidate);
-      if (!key || seen.has(key) || readOnlyKeys.has(key)) continue;
-
-      if (isPathMentionedInCorpus(candidate, corpus)) {
-        pushDeliverable(combined, seen, {
-          kind: classifyDeliverableKind(candidate),
-          path: candidate,
-          name: extractBasename(candidate) || candidate,
-          ...(msg.gatewayId ? { gatewayId: msg.gatewayId } : {}),
-          messageId: msg.id,
-          source: 'turn_corroborated',
-        });
-        continue;
-      }
-
-      if (verifiedKeys.has(key)) {
-        pushDeliverable(combined, seen, {
-          kind: classifyDeliverableKind(candidate),
-          path: candidate,
-          name: extractBasename(candidate) || candidate,
-          ...(msg.gatewayId ? { gatewayId: msg.gatewayId } : {}),
-          messageId: msg.id,
-          source: 'verified_mention',
-        });
-      }
     }
   }
 
@@ -982,19 +863,11 @@ export function extractSessionDeliverables(
   const result: DeliverableItem[] = [];
   const seen = new Map<string, number>();
 
-  // 按回合切片分别计算 Tier A + 锁1/锁2，保证与 extractTurnDeliverables 严格守恒
   const turns = splitMessagesByAssistantTurn(messages);
-  const readOnlyKeys = collectReadOnlyToolPaths(messages);
-  const verifiedKeys = toNormalizedKeySet(options?.verifiedExistingPaths);
-
   for (let i = turns.length - 1; i >= 0; i--) {
-    const turnItems = extractTurnDeliverables(turns[i], {
-      verifiedExistingPaths: verifiedKeys,
-    });
+    const turnItems = extractTurnDeliverables(turns[i], options);
     for (let j = turnItems.length - 1; j >= 0; j--) {
       const item = turnItems[j];
-      const key = normalizeDeliverableKey(item.path);
-      if (item.source === 'verified_mention' && readOnlyKeys.has(key)) continue;
       pushDeliverable(result, seen, {
         kind: item.kind,
         path: item.path,
@@ -1002,27 +875,10 @@ export function extractSessionDeliverables(
         ...(item.mime ? { mime: item.mime } : {}),
         ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
         ...(item.gatewayId ? { gatewayId: item.gatewayId } : {}),
+        ...(item.modifiedAt ? { modifiedAt: item.modifiedAt } : {}),
+        ...(item.timestampLabel ? { timestampLabel: item.timestampLabel } : {}),
         messageId: item.messageId,
         source: item.source,
-      });
-    }
-  }
-
-  // 会话级子代理写入清单（兜底并去重合并）
-  if (options?.subagentWrittenPaths?.length) {
-    const fallbackAssistant = messages.filter((m) => m.role === 'assistant').at(-1);
-    const fallbackMsgId = fallbackAssistant?.id || 'subagent';
-    for (let j = options.subagentWrittenPaths.length - 1; j >= 0; j--) {
-      const rawWritten = options.subagentWrittenPaths[j];
-      const target = normalizeCandidateTarget(rawWritten);
-      if (!target) continue;
-      pushDeliverable(result, seen, {
-        kind: classifyDeliverableKind(target),
-        path: target,
-        name: extractBasename(target) || target,
-        ...(fallbackAssistant?.gatewayId ? { gatewayId: fallbackAssistant.gatewayId } : {}),
-        messageId: fallbackMsgId,
-        source: 'subagent_write',
       });
     }
   }

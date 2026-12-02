@@ -25,7 +25,6 @@ import {
   detectPreviewAssetMime,
   encodeUtf8ToBase64,
   extractSessionDeliverables,
-  extractUnverifiedCandidatePaths,
   joinWorkspacePath,
   matchUniqueKnownAbsolutePath,
   normalizeDeliverableKey,
@@ -262,6 +261,8 @@ function toDeliverableInputs(messages: readonly MessageViewModel[]): Deliverable
     ...(m.gatewayId ? { gatewayId: m.gatewayId } : {}),
     role: m.role,
     content: m.content,
+    ...(m.rawTimestamp !== undefined ? { rawTimestamp: m.rawTimestamp } : {}),
+    ...(m.timestamp !== undefined ? { timestamp: m.timestamp } : {}),
     toolCalls: m.toolCalls?.map((tc) => ({
       id: tc.id,
       name: tc.name,
@@ -364,11 +365,11 @@ export function createSessionDeliverableCoordinator(
   });
 
   let activeScopeKey = '';
-  let verifiedSet = new Set<string>();
-  let verifiedPaths: readonly string[] = [];
+  const verifiedPaths: readonly string[] = [];
+  let fileModifiedTimes: Record<string, number> = {};
   let probedMsgCount = -1;
   let probedCwd = '';
-  let probedKeys = new Set<string>();
+  let probedMetaAttempts = new Map<string, number>();
 
   let cachedSubagentIn: readonly string[] | undefined;
   let cachedSubagentOut: readonly string[] = [];
@@ -376,8 +377,7 @@ export function createSessionDeliverableCoordinator(
   let prevDelivScope = '';
   let prevDelivSigs: readonly string[] = [];
   let prevDelivContents: readonly string[] = [];
-  let prevDelivVerified: readonly string[] = [];
-  let prevDelivSubagent: readonly string[] = [];
+  let prevDelivModifiedTimes: Record<string, number> = fileModifiedTimes;
   let cachedDeliverables: DeliverableItem[] = [];
 
   function computeScopeKey(state: AppState): string {
@@ -395,11 +395,10 @@ export function createSessionDeliverableCoordinator(
     const scopeKey = computeScopeKey(state);
     if (scopeKey !== activeScopeKey) {
       activeScopeKey = scopeKey;
-      verifiedSet = new Set<string>();
-      verifiedPaths = [];
+      fileModifiedTimes = {};
       probedMsgCount = -1;
       probedCwd = '';
-      probedKeys = new Set<string>();
+      probedMetaAttempts = new Map<string, number>();
     }
     return scopeKey;
   }
@@ -437,24 +436,20 @@ export function createSessionDeliverableCoordinator(
     const messages = filterMessagesForActiveGateway(state, activeGw);
     const nextSigs = messages.map(computeMessageMutationSignature);
     const nextContents = messages.map((m) => m.content);
-    const subWritten = getSubagentWrittenPaths();
     const unchanged =
       scopeKey === prevDelivScope &&
       nextSigs.length === prevDelivSigs.length &&
       nextSigs.every((s, i) => s === prevDelivSigs[i]) &&
       nextContents.every((c, i) => c === prevDelivContents[i]) &&
-      verifiedPaths === prevDelivVerified &&
-      subWritten === prevDelivSubagent;
+      fileModifiedTimes === prevDelivModifiedTimes;
     if (unchanged) return cachedDeliverables;
 
     prevDelivScope = scopeKey;
     prevDelivSigs = nextSigs;
     prevDelivContents = nextContents;
-    prevDelivVerified = verifiedPaths;
-    prevDelivSubagent = subWritten;
+    prevDelivModifiedTimes = fileModifiedTimes;
     cachedDeliverables = extractSessionDeliverables(toDeliverableInputs(messages), {
-      verifiedExistingPaths: verifiedPaths,
-      subagentWrittenPaths: subWritten,
+      fileModifiedTimes,
     });
     return cachedDeliverables;
   }
@@ -473,48 +468,51 @@ export function createSessionDeliverableCoordinator(
     if (messages.length !== probedMsgCount || cwd !== probedCwd) {
       probedMsgCount = messages.length;
       probedCwd = cwd;
-      probedKeys = new Set<string>();
+      probedMetaAttempts = new Map<string, number>();
     }
 
-    const subWritten = getSubagentWrittenPaths();
-    const candidates = extractUnverifiedCandidatePaths(toDeliverableInputs(messages), {
-      verifiedExistingPaths: verifiedPaths,
-      subagentWrittenPaths: subWritten,
-    }).filter((p) => {
-      const k = normalizeDeliverableKey(p);
-      return Boolean(k) && !probedKeys.has(k);
-    });
+    const mediaItems = extractSessionDeliverables(toDeliverableInputs(messages));
+    const candidates = mediaItems
+      .map((item) => item.path)
+      .filter((p) => {
+        if (/^(?:https?:\/\/|data:|blob:|hermes-(?:media|preview):\/\/)/i.test(p)) return false;
+        const k = normalizeDeliverableKey(p);
+        if (!k) return false;
+        if (fileModifiedTimes[p] || fileModifiedTimes[k]) return false;
+        return (probedMetaAttempts.get(k) ?? 0) < 2;
+      });
 
     if (candidates.length === 0) return;
     for (const p of candidates) {
       const k = normalizeDeliverableKey(p);
-      if (k) probedKeys.add(k);
+      if (k) probedMetaAttempts.set(k, (probedMetaAttempts.get(k) ?? 0) + 1);
     }
 
     const gw = deps.getGatewayUrlForGateway?.(activeGw) || state.gatewayUrl;
     const profile = resolveScopedMediaProfile(state, activeGw);
 
     void verifier
-      .verifyPathsExist(candidates, { gatewayUrl: gw, profile, cwd: cwd || undefined })
-      .then((foundPaths) => {
-        if (foundPaths.length === 0) return;
+      .resolvePathsModifiedAt(candidates, { gatewayUrl: gw, profile, cwd: cwd || undefined })
+      .then((foundTimes) => {
+        const entries = Object.entries(foundTimes);
+        if (entries.length === 0) return;
         const latestState = deps.getState();
         if (computeScopeKey(latestState) !== scopeKey) return;
 
         let changed = false;
-        for (const p of foundPaths) {
-          const key = normalizeDeliverableKey(p);
-          if (key && !verifiedSet.has(key)) {
-            verifiedSet.add(key);
+        const nextTimes: Record<string, number> = { ...fileModifiedTimes };
+        for (const [k, mtime] of entries) {
+          if (typeof mtime === 'number' && Number.isFinite(mtime) && mtime > 0 && nextTimes[k] !== mtime) {
+            nextTimes[k] = mtime;
             changed = true;
           }
         }
         if (changed) {
-          verifiedPaths = Array.from(verifiedSet);
+          fileModifiedTimes = nextTimes;
           deps.onVerifiedPathsUpdated();
         }
       })
-      // gate-degrade: 物理存在性探测异常只记录日志并降级为空，不影响主会话流
+      // gate-degrade: 物理时间元数据探测异常只记录日志并降级为空，不影响主会话流
       .catch((err) => {
         console.warn('[deliverableCoordinator] path verification failed:', err);
       });
@@ -522,12 +520,12 @@ export function createSessionDeliverableCoordinator(
 
   function clear(): void {
     verifier.clear();
-    verifiedSet = new Set<string>();
-    verifiedPaths = [];
+    fileModifiedTimes = {};
     probedMsgCount = -1;
     probedCwd = '';
-    probedKeys = new Set<string>();
+    probedMetaAttempts = new Map<string, number>();
     prevDelivScope = '';
+    prevDelivModifiedTimes = fileModifiedTimes;
     cachedDeliverables = [];
   }
 

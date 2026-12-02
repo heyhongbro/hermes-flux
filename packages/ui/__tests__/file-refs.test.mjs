@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectTouchedFiles, isTouchedFileRef, normalizeFileRef } from '../dist/lib/fileRefs.js';
+import { handleMarkdownPreviewClick } from '../dist/lib/markdownDomHydrator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -203,5 +204,49 @@ test('File references - 只有会话真实读写过的文件才可点击', async
     assert.ok(xssAndRaw.includes('<span class="conv-inline-deliverable__name">release-timeline.png</span>'), '唯一纯文件名引用也应原地渲染卡片');
     assert.equal(xssAndRaw.includes('data-deliverable-kind="image" data-deliverable-path="/workspace/demo-project/drafts/img/release-timeline.png" data-deliverable-name="release-timeline.png" data-preview-file='), false, '图片成果物卡片不挂 data-preview-file，确保点击专走灯箱');
     assert.equal(xssAndRaw.includes(`href="\`${htmlPath}\`"`), false, 'HTML 属性内部路径不得被裸路径扫描篡改');
+  });
+
+  await t.test('14. 正文媒体/文档绝对路径自动转为带图标轻量可点击引用，但不变成厚重卡片', async () => {
+    const renderMarkdown = await loadMarkdown();
+    const png1 = '/opt/data/profiles/newmediaboy/skills/creative/wechat-cover-studio/scripts/out/lesson02-combo.png';
+    const jpg1 = '/opt/xxx/xx.jpg';
+    const html = renderMarkdown(
+      [
+        `产物 1：${png1}, 结尾。`,
+        `产物 2：\`${jpg1}\``,
+        '已知配置：/opt/app/covers-lesson02.json',
+        '配置：`/opt/app/config.yaml`',
+        '```text',
+        png1,
+        '```',
+      ].join('\n'),
+      { knownFiles: ['/opt/app/covers-lesson02.json'] },
+    );
+    assert.equal(html.includes('data-deliverable-card="true"'), false, '普通正文路径不得变成成果物厚重卡片');
+    assert.ok(html.includes(`data-preview-file="${png1}"`), '裸 PNG 绝对路径必须自动可点击');
+    assert.ok(html.includes(`data-preview-file="${jpg1}"`), '反引号 JPG 绝对路径必须自动可点击');
+    assert.ok(html.includes('data-preview-file="/opt/app/covers-lesson02.json"'), '裸 knownFiles 路径必须自动可点击');
+    assert.ok(html.includes('md-file-ref--linked'), '必须带上可点击文件引用样式');
+    assert.equal(html.includes('data-preview-file="/opt/app/config.yaml"'), false, '未读写的 yaml 配置路径保持不可点击');
+
+    // code[data-preview-file] 点击分发：图片走灯箱，文档走 onOpenFile
+    const openedDocs = [];
+    const openedImgs = [];
+    const makeCodeNode = (p) => ({
+      closest: (sel) => (sel === 'code[data-preview-file]' ? { getAttribute: (k) => (k === 'data-preview-file' ? p : null) } : null),
+    });
+    handleMarkdownPreviewClick(
+      { target: makeCodeNode(png1), preventDefault() {}, stopPropagation() {} },
+      null,
+      { onOpenMediaLightbox: (items, idx) => openedImgs.push({ items, idx }), onOpenFile: (p) => openedDocs.push(p) },
+    );
+    handleMarkdownPreviewClick(
+      { target: makeCodeNode('/opt/data/out/report.html'), preventDefault() {}, stopPropagation() {} },
+      null,
+      { onOpenMediaLightbox: (items, idx) => openedImgs.push({ items, idx }), onOpenFile: (p) => openedDocs.push(p) },
+    );
+    assert.equal(openedImgs.length, 1);
+    assert.equal(openedImgs[0].items[0].path, png1);
+    assert.deepEqual(openedDocs, ['/opt/data/out/report.html']);
   });
 });

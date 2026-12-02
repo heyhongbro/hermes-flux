@@ -16,6 +16,7 @@ import DOMPurify from 'dompurify';
 import {
   classifyDeliverableKind,
   hasPreviewEnvSecretSegment,
+  isAutoClickableProseFilePath,
   isPreviewSystemSensitivePath,
   isVideoExtension,
   normalizeWorkspacePath,
@@ -43,7 +44,7 @@ let activeWorkspaceRoot = '';
 let activeResolvedAssetUrls: Readonly<Record<string, string>> | undefined;
 
 function fileRefLinked(ref: string): boolean {
-  return isTouchedFileRef(ref, activeKnownFiles);
+  return isTouchedFileRef(ref, activeKnownFiles) || isAutoClickableProseFilePath(ref);
 }
 
 function matchDeliverableTarget(ref: string): string | null {
@@ -616,6 +617,56 @@ function wrapBareDeliverablePaths(md: string, deliverableFiles: readonly string[
 }
 
 /**
+ * 将正文中未被反引号/链接包裹、但命中已知读写文件或自动可点媒体/文档绝对路径的裸路径包成 inline code，
+ * 交给 `codespan` 渲染为带小类型图标的轻量可点击文件引用（不变成厚重卡片）。
+ */
+function wrapBareClickableFilePaths(md: string, knownFiles: readonly string[]): string {
+  if (!md) return md;
+  const bareRe = /(^|[\s(>\[{"'：:，,;；、])((?:~\/|[A-Za-z]:[/\\]|\/|[A-Za-z0-9._-]+[/\\])[^\s`"'<>|()\[\]{},;，。；：、]+)/g;
+  const protectedRe = /(``+[^`\r\n]*``+|`[^`\r\n]+`|!?\[[^\]]*\]\([^)\r\n]*\)|<[^>\r\n]+>|(?:https?|ftp|blob|mailto|tel|javascript|vbscript|data):[^\s`"'<>()]+)/gi;
+
+  const replaceSegment = (seg: string): string =>
+    seg.replace(bareRe, (full, prefix: string, rawPath: string) => {
+      const cleaned = rawPath.replace(/[.,;:!?)'"`]+$/, '');
+      const suffix = rawPath.slice(cleaned.length);
+      if (!cleaned) return full;
+      const shouldLink =
+        isAutoClickableProseFilePath(cleaned) ||
+        (knownFiles.length > 0 && isTouchedFileRef(cleaned, knownFiles));
+      if (!shouldLink) return full;
+      return `${prefix}\`${cleaned}\`${suffix}`;
+    });
+
+  const lines = md.split('\n');
+  let inFence = false;
+  const out = lines.map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+
+    let result = '';
+    let lastIdx = 0;
+    let match: RegExpExecArray | null;
+    protectedRe.lastIndex = 0;
+    while ((match = protectedRe.exec(line)) !== null) {
+      if (match.index > lastIdx) {
+        result += replaceSegment(line.slice(lastIdx, match.index));
+      }
+      result += match[0];
+      lastIdx = protectedRe.lastIndex;
+    }
+    if (lastIdx < line.length) {
+      result += replaceSegment(line.slice(lastIdx));
+    }
+    return result;
+  });
+
+  return out.join('\n');
+}
+
+/**
  * 清洗解析结果。
  * 【设计意图 (Why)】marked 允许内联 HTML，直接注入 innerHTML 存在 XSS 风险。
  * 【约束与规则 (Rules)】浏览器内必须清洗；Node（无 DOM）环境返回原 HTML，
@@ -798,7 +849,8 @@ export function renderMarkdownCore(md: string, options?: RenderMarkdownOptions):
 
   const strippedMd = stripMediaTags(md).cleanText;
   if (!strippedMd) return '';
-  const prelinkedMd = deliverableFiles.length > 0 ? wrapBareDeliverablePaths(strippedMd, deliverableFiles) : strippedMd;
+  const withBareDeliverables = deliverableFiles.length > 0 ? wrapBareDeliverablePaths(strippedMd, deliverableFiles) : strippedMd;
+  const prelinkedMd = wrapBareClickableFilePaths(withBareDeliverables, knownFiles);
   const normalized = convertTsvTables(healStreamingMarkdown(prelinkedMd));
   const previousKnownFiles = activeKnownFiles;
   const previousDeliverableFiles = activeDeliverableFiles;

@@ -152,12 +152,26 @@ test('M1.3 remaining branch closure: coordinator, mediaResolver, services, turnE
   mState.gatewayUrl = 'http://fb:8642';
   mState.activeGatewayId = 'gw-fb';
   mState.activeFocus = { type: 'session', sessionId: 's1' };
-  mState.messages = [{ id: 'md1', role: 'assistant', content: 'Created file `src/app.ts`', timestamp: '10:00' }];
+  mState.messages = [{ id: 'md1', role: 'assistant', content: 'MEDIA:https://cdn.example.com/a.png\nMEDIA:/out/chart.png', timestamp: '10:00' }];
   const proxyUrls = [];
-  const proxyMock = { async httpProxy(req) { if (req.path.startsWith('/api/files')) proxyUrls.push(req.baseUrl); return { status: 200, body: '{}' }; } };
-  createSessionDeliverableCoordinator({
-    getState: () => mState, getGatewayUrlForGateway: () => '', getDesktopApi: () => proxyMock, onVerifiedPathsUpdated: () => {},
-  }).scheduleVerification();
+  let verifiedUpdates = 0;
+  const proxyMock = {
+    async httpProxy(req) {
+      if (req.path.startsWith('/api/files')) {
+        proxyUrls.push(req.baseUrl);
+        return { entries: [{ name: 'chart.png', path: '/out/chart.png', isDirectory: false, mtime: 1700000900 }] };
+      }
+      return { status: 200, body: '{}' };
+    },
+  };
+  const coord1 = createSessionDeliverableCoordinator({
+    getState: () => mState, getGatewayUrlForGateway: () => '', getDesktopApi: () => proxyMock, onVerifiedPathsUpdated: () => { verifiedUpdates += 1; },
+  });
+  coord1.scheduleVerification();
+  await flushMicrotasks();
+  await flushMicrotasks();
+  assert.equal(verifiedUpdates, 1);
+  assert.equal(coord1.getSessionDeliverables()[0]?.modifiedAt, 1700000900000);
   mState.activeGatewayId = '';
   mState.activeFocus = { type: 'session', sessionId: 's2' };
   createSessionDeliverableCoordinator({

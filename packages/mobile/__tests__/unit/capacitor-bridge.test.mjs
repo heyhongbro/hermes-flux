@@ -765,10 +765,11 @@ test('hapticSelection 与 saveFile remoteUrl 下载导出契约', async () => {
       sourcePath: '/cache/src.bin',
     });
     assert.equal(resMockSource.success, true);
-    assert.equal(resMockSource.filePath, 'file:///docs/src.bin');
+    assert.equal(resMockSource.filePath, 'file:///docs/HermesFlux/src.bin');
     assert.deepEqual(readCalls, [{ path: '/cache/src.bin' }]);
+    assert.equal(writeCalls[0]?.path, 'HermesFlux/src.bin');
     assert.equal(writeCalls[0]?.data, 'SGk=');
-    assert.equal(shareCalls[0]?.url, 'file:///docs/src.bin');
+    assert.equal(shareCalls.length, 0, 'saveFile 下载不得再误弹系统分享面板');
 
     // 注入 FileReader Mock：覆盖 httpProxy 字节流 MIME 回退(.mp4)、>50MB 413 守卫、text/html 放行与 saveFile(blob:)
     const origFileReader = globalThis.FileReader;
@@ -867,7 +868,7 @@ test('hapticSelection 与 saveFile remoteUrl 下载导出契约', async () => {
         isBase64: false,
       });
       assert.equal(blobSaved.success, true);
-      assert.equal(writeCalls.at(-1)?.path, 'clip.mp4');
+      assert.equal(writeCalls.at(-1)?.path, 'HermesFlux/clip.mp4');
       assert.equal(writeCalls.at(-1)?.data, Buffer.from([1, 2, 3, 4]).toString('base64'));
     } finally {
       globalThis.FileReader = origFileReader;
@@ -1308,4 +1309,113 @@ test('setGatewaySecret / getGatewaySecret / deleteGatewaySecret 移动端沙箱�
   assert.equal(await edgeBridge.deleteGatewaySecret?.('not-in-store'), false);
   storePayload = '{"del-fail":"secret"}';
   assert.equal(await edgeBridge.deleteGatewaySecret?.('del-fail'), false);
+});
+
+test('Mobile PAL 批量下载 (saveFilesBatch)、单/多文件原生分享 (shareFiles) 与文件名清理去重', async () => {
+  const {
+    createCapacitorPlatformBridge,
+    sanitizeSaveFileName,
+    dedupeBatchFileNames,
+  } = await import('../../dist/capacitor-bridge.mjs');
+
+  assert.equal(sanitizeSaveFileName('C:\\tmp\\中文报告?.pdf'), '中文报告_.pdf');
+  assert.equal(sanitizeSaveFileName('...'), 'download.txt');
+  assert.deepEqual(dedupeBatchFileNames(['a.png', 'a.png', 'A.PNG', 'b']), [
+    'a.png',
+    'a-2.png',
+    'A-3.PNG',
+    'b',
+  ]);
+
+  const written = [];
+  const sharedPayloads = [];
+  let failWriteOn = '';
+  let shareMode = 'ok';
+  const batchBridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    filesystem: {
+      readFile: async () => ({ data: 'SGk=' }),
+      writeFile: async (opts) => {
+        if (failWriteOn && opts.path.includes(failWriteOn)) {
+          throw new Error('disk denied');
+        }
+        written.push(opts);
+        return { uri: `file:///sandbox/${opts.directory}/${opts.path}` };
+      },
+    },
+    share: {
+      share: async (opts) => {
+        sharedPayloads.push(opts);
+        if (shareMode === 'cancel') throw new Error('Share canceled');
+        if (shareMode === 'error') throw new Error('Activity failed');
+        return {};
+      },
+    },
+  });
+
+  // 空列表守卫
+  const emptyBatch = await batchBridge.saveFilesBatch({ items: [] });
+  assert.equal(emptyBatch.success, false);
+  const emptyShare = await batchBridge.shareFiles({ items: [] });
+  assert.equal(emptyShare.success, false);
+
+  // saveFilesBatch：重名去重、部分失败容错、绝不触发 Share.share
+  failWriteOn = 'bad.txt';
+  const partialBatch = await batchBridge.saveFilesBatch({
+    items: [
+      { fileName: 'chart.png', content: 'data:image/png;base64,AA==' },
+      { fileName: 'chart.png', content: 'data:image/png;base64,BB==' },
+      { fileName: 'bad.txt', content: 'will fail' },
+    ],
+  });
+  assert.equal(partialBatch.success, true);
+  assert.equal(partialBatch.savedCount, 2);
+  assert.equal(partialBatch.failedCount, 1);
+  assert.equal(written.length, 2);
+  assert.equal(written[0]?.path, 'HermesFlux/chart.png');
+  assert.equal(written[1]?.path, 'HermesFlux/chart-2.png');
+  assert.equal(sharedPayloads.length, 0);
+
+  // shareFiles：多文件批量写入 Cache 并传入 Share.share({ files })，不传 url 避免重复附件
+  failWriteOn = '';
+  const shareOk = await batchBridge.shareFiles({
+    title: '分享 2 项',
+    dialogTitle: '选择应用',
+    items: [
+      { fileName: 'a.png', content: 'data:image/png;base64,AA==' },
+      { fileName: 'b.md', content: '# Hi' },
+    ],
+  });
+  assert.equal(shareOk.success, true);
+  assert.equal(shareOk.sharedCount, 2);
+  assert.equal(sharedPayloads[0]?.files?.length, 2);
+  assert.equal(sharedPayloads[0]?.url, undefined);
+
+  // shareFiles：用户取消 vs 原生报错
+  shareMode = 'cancel';
+  const shareCanceled = await batchBridge.shareFiles({ items: [{ fileName: 'a.txt', content: 'x' }] });
+  assert.deepEqual(shareCanceled, { success: false, canceled: true });
+
+  shareMode = 'error';
+  const shareErr = await batchBridge.shareFiles({ items: [{ fileName: 'a.txt', content: 'x' }] });
+  assert.equal(shareErr.success, false);
+  assert.equal(shareErr.error, 'Activity failed');
+
+  // shareFiles：所有项均失败时直接返回错误且不调用 Share.share；saveFilesBatch 远端 HTTP 失败不打开外部浏览器
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 502, arrayBuffer: async () => new ArrayBuffer(0) });
+  try {
+    const remoteBatchFail = await batchBridge.saveFilesBatch({
+      items: [{ fileName: 'r.bin', content: '', remoteUrl: 'https://gw.example/r.bin' }],
+    });
+    assert.equal(remoteBatchFail.success, false);
+    assert.equal(remoteBatchFail.failedCount, 1);
+
+    const shareAllFail = await batchBridge.shareFiles({
+      items: [{ fileName: 'r.bin', content: '', remoteUrl: 'https://gw.example/r.bin' }],
+    });
+    assert.equal(shareAllFail.success, false);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

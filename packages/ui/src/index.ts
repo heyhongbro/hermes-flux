@@ -83,6 +83,12 @@ export * from './tokens/conversationOrgPrefs.js';
 export * from './lib/safeStorage.js';
 export * from './components/InputDock/InputDock.js';
 export * from './components/InspectionPod/InspectionPod.js';
+export {
+  filterDeliverableRows,
+  matchesArtifactCategory,
+  type ArtifactsCategoryFilter,
+  type ArtifactsViewMode,
+} from './lib/inspectorViewHelpers.js';
 export * from './components/StatusBar/StatusBar.js';
 export * from './components/MiddlePod/WorkerDelegationCard.js';
 export * from './components/MiddlePod/BtwCapsule.js';

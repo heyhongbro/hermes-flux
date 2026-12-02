@@ -248,7 +248,7 @@ test('createSessionKnownFilesResolver: 按消息内容与工具引用记忆，�
     {
       id: 'm1',
       role: 'assistant',
-      content: '查看 ![图](/out/diagram.png) 与 [/out/report.html](/out/report.html)',
+      content: '查看 MEDIA:/out/diagram.png 与 MEDIA:/out/report.html',
       toolCalls: toolCallsA,
     },
   ];
@@ -275,7 +275,7 @@ test('createSessionKnownFilesResolver: 按消息内容与工具引用记忆，�
   messages = [
     {
       ...messages[0],
-      content: '已写入 [/out/report.html](/out/report.html)\nMEDIA:/out/clip.mp4',
+      content: '已写入 MEDIA:/out/report.html\nMEDIA:/out/clip.mp4',
       attachments: [{ id: 'att-1', name: 'snap.png', path: '/out/snap.png', previewUrl: 'data:image/png;base64,AA==' }],
     },
   ];
@@ -284,7 +284,7 @@ test('createSessionKnownFilesResolver: 按消息内容与工具引用记忆，�
   assert.ok(third.includes('/repo/src/only-tool.ts'));
   assert.ok(third.includes('/out/report.html'));
   assert.ok(third.includes('/out/clip.mp4'));
-  assert.ok(third.includes('/out/snap.png'));
+  assert.equal(third.includes('/out/snap.png'), false);
 
   // 增加多条消息且首条不含 toolCalls、次条含 toolCalls（杀灭 every->some 与 ?? 变异体）
   messages = [
@@ -318,7 +318,7 @@ test('createSessionDeliverableCoordinator: 聚合子代理写入、批量父目�
       {
         id: 'm1',
         role: 'assistant',
-        content: '产物见 `/opt/out/timeline.png` 与 `/opt/out/phantom.png`',
+        content: 'MEDIA:/opt/out/timeline.png\nMEDIA:/opt/out/phantom.png',
         toolCalls: [{ id: 't1', name: 'write_file', args: JSON.stringify({ path: '/opt/out/main.html' }) }],
       },
     ],
@@ -330,7 +330,7 @@ test('createSessionDeliverableCoordinator: 聚合子代理写入、批量父目�
       async listDirectory(dirPath) {
         listCalls.push(dirPath);
         if (dirPath === '/opt/out') {
-          return [{ name: 'timeline.png', path: '/opt/out/timeline.png', isDirectory: false }];
+          return [{ name: 'timeline.png', path: '/opt/out/timeline.png', isDirectory: false, modifiedAt: 1700000000000 }];
         }
         return [];
       },
@@ -341,26 +341,25 @@ test('createSessionDeliverableCoordinator: 聚合子代理写入、批量父目�
     },
   });
 
-  // 未验证前：强证据 + 子代理写已入围，phantom 与未印证 timeline 暂不入围
+  // 仅 MEDIA: 协议入围清单；非 MEDIA 的 write_file / 子代理写不进清单
   const before = coordinator.getSessionDeliverables();
   assert.deepEqual(
     before.map((d) => d.path).sort(),
-    ['/opt/out/main.html', '/opt/out/subagent-report.md'],
+    ['/opt/out/phantom.png', '/opt/out/timeline.png'],
   );
 
-  // 触发物理存在性核验：仅发起 1 次 /opt/out 列举，证实 timeline.png 并丢弃 phantom.png
+  // 触发物理时间元数据核验：仅发起 1 次 /opt/out 列举，填充 timeline.png 的 modifiedAt
   coordinator.scheduleVerification();
   await new Promise((r) => setTimeout(r, 30));
 
   assert.deepEqual(listCalls, ['/opt/out']);
-  assert.deepEqual(coordinator.getVerifiedPaths(), ['/opt/out/timeline.png']);
   assert.equal(updateSignals, 1);
 
   const after = coordinator.getSessionDeliverables();
-  assert.ok(after.some((d) => d.path === '/opt/out/timeline.png' && d.source === 'verified_mention'));
-  assert.equal(after.some((d) => d.path === '/opt/out/phantom.png'), false);
+  assert.equal(after.find((d) => d.path === '/opt/out/timeline.png')?.modifiedAt, 1700000000000);
+  assert.equal(after.find((d) => d.path === '/opt/out/phantom.png')?.modifiedAt, undefined);
 
-  // 切换会话作用域后已验证集合立刻隔离重置
+  // 切换会话作用域后元数据立刻隔离重置
   state.activeSessionId = 'sess-deliv-2';
   state.messages = [];
   subagentPaths = [];
@@ -399,10 +398,10 @@ test('mediaResolver & deliverables: wss:// 网关归一代理、toolCalls 原地
     activeSessionId: 's-mut',
     isStreaming: false,
     sessions: [{ id: 's-mut', cwd: '' }],
-    messages: [{ id: 'm1', role: 'assistant', content: '参考 rel/chart.png', toolCalls: [] }],
+    messages: [{ id: 'm1', role: 'assistant', content: 'MEDIA:rel/chart.png', toolCalls: [] }],
   };
   const knownFiles = createSessionKnownFilesResolver(() => stateMut.messages);
-  assert.deepEqual(knownFiles(), []);
+  assert.deepEqual(knownFiles(), ['rel/chart.png']);
 
   const listDirs = [];
   let updated = 0;
@@ -411,7 +410,7 @@ test('mediaResolver & deliverables: wss:// 网关归一代理、toolCalls 原地
     getDesktopApi: () => ({
       async listDirectory(dirPath) {
         listDirs.push(dirPath);
-        if (dirPath === '/opt/ws/rel') return [{ name: 'chart.png', path: '/opt/ws/rel/chart.png', isDirectory: false }];
+        if (dirPath === '/opt/ws/rel') return [{ name: 'chart.png', path: '/opt/ws/rel/chart.png', isDirectory: false, modifiedAt: 1700000000000 }];
         return [];
       },
     }),
@@ -419,17 +418,15 @@ test('mediaResolver & deliverables: wss:// 网关归一代理、toolCalls 原地
       updated += 1;
     },
   });
-  assert.deepEqual(mutCoord.getSessionDeliverables(), []);
+  assert.equal(mutCoord.getSessionDeliverables().length, 1);
 
   // 就地修改 toolCalls 数组与字段，不更换 toolCalls 引用
   stateMut.messages[0].toolCalls.push({ id: 't-mut', name: 'edit_patch', args: JSON.stringify({ path: '/out/mut.ts' }), status: 'running' });
   assert.ok(knownFiles().includes('/out/mut.ts'), 'toolCalls.push 原地修改必须使 knownFiles 重算');
-  assert.ok(mutCoord.getSessionDeliverables().some((d) => d.path === '/out/mut.ts'), 'getSessionDeliverables 不得被就地 push 缓存毒化');
 
-  stateMut.messages[0].toolCalls[0].name = 'custom_tool';
-  stateMut.messages[0].toolCalls[0].args = JSON.stringify({ path: '/out/by-diff.ts' });
-  stateMut.messages[0].toolCalls[0].inlineDiff = '@@ -1 +1 @@\n-a\n+b';
-  assert.ok(mutCoord.getSessionDeliverables().some((d) => d.path === '/out/by-diff.ts'), 'toolCall.inlineDiff 原地写入必须使缓存失效并入围成果物');
+  stateMut.messages[0].content = 'MEDIA:rel/chart.png\nMEDIA:/out/mut.png';
+  assert.ok(mutCoord.getSessionDeliverables().some((d) => d.path === '/out/mut.png'), 'getSessionDeliverables 不得被缓存毒化');
+  stateMut.messages[0].content = 'MEDIA:rel/chart.png';
 
   // 初次在 !cwd 下调用 scheduleVerification 不应永久锁死相对路径，cwd 到位后应自动补探
   mutCoord.scheduleVerification();
@@ -440,7 +437,7 @@ test('mediaResolver & deliverables: wss:// 网关归一代理、toolCalls 原地
   mutCoord.scheduleVerification();
   await new Promise((r) => setTimeout(r, 25));
   assert.deepEqual(listDirs, ['rel', '/opt/ws/rel']);
-  assert.ok(mutCoord.getVerifiedPaths().includes('rel/chart.png'));
+  assert.equal(mutCoord.getSessionDeliverables().find((d) => d.path === 'rel/chart.png')?.modifiedAt, 1700000000000);
   assert.equal(updated, 1);
 });
 
@@ -661,11 +658,9 @@ test('knownFiles & deliverableCoordinator: 缓存一致性、流式/缺失桥拦
   assert.notEqual(known(), k0, 'attachment previewUrl 变化必须失效缓存');
   const k1 = known();
   verifiedRef = ['/out/v2.md'];
-  assert.ok(known().includes('/out/v2.md'));
   assert.notEqual(known(), k1);
   const k2 = known();
   subagentRef = ['/out/s2.md'];
-  assert.ok(known().includes('/out/s2.md'));
   assert.notEqual(known(), k2);
 
   // 仅改动第二条消息（等长 content、toolCall args/output/inlineDiff/imagePath/status、以及数组截断）
@@ -724,7 +719,7 @@ test('knownFiles & deliverableCoordinator: 缓存一致性、流式/缺失桥拦
                     resolveRace = r;
                   });
                 }
-                return [{ name: 'found.md', path: `${dir}/found.md`, isDirectory: false }];
+                return [{ name: 'found.md', path: `${dir}/found.md`, isDirectory: false, modifiedAt: 1700000000000 }];
               },
             }
           : undefined,
@@ -742,7 +737,7 @@ test('knownFiles & deliverableCoordinator: 缓存一致性、流式/缺失桥拦
     assert.equal(listCalls.length, 0);
 
     // isStreaming / !bridge 拦截
-    state.messages = [{ id: 'm1', role: 'assistant', content: '见 sub/found.md' }];
+    state.messages = [{ id: 'm1', role: 'assistant', content: 'MEDIA:sub/found.md' }];
     state.isStreaming = true;
     coord.scheduleVerification();
     state.isStreaming = false;
@@ -752,29 +747,13 @@ test('knownFiles & deliverableCoordinator: 缓存一致性、流式/缺失桥拦
     await flushMicrotasks();
     assert.equal(listCalls.length, 0);
 
-    // getSubagentWrittenPaths: undefined -> 非空 -> 新数组同元素复用 -> 不同长度/元素重算 -> 回归空
+    // MEDIA-only 规则：非 MEDIA 的 subagentWrittenPaths 不进入成果物清单
     coordSubagent = ['/out/sub1.md'];
     const d1 = coord.getSessionDeliverables();
     assert.equal(coord.getSessionDeliverables(), d1, '同引用下 getSessionDeliverables 必须复用缓存对象');
-    coordSubagent = ['/out/sub1.md']; // 新引用但元素全等
-    assert.equal(coord.getSessionDeliverables(), d1, '相同元素的子代理新数组应复用 cachedSubagentOut 与缓存结果');
-    coordSubagent = ['/out/sub1.md', '/out/sub2.md'];
-    const d2 = coord.getSessionDeliverables();
-    assert.notEqual(d2, d1);
-    assert.ok(d2.some((d) => d.path === '/out/sub2.md'));
-    coordSubagent = ['/out/sub1.md', '/out/sub3.md'];
-    const d2b = coord.getSessionDeliverables();
-    assert.notEqual(d2b, d2);
-    assert.ok(d2b.some((d) => d.path === '/out/sub3.md'));
-    coordSubagent = ['/out/sub1.md'];
-    const d2c = coord.getSessionDeliverables();
-    assert.notEqual(d2c, d2b);
-    assert.equal(d2c.some((d) => d.path === '/out/sub3.md'), false);
+    assert.deepEqual(coord.getSubagentWrittenPaths(), ['/out/sub1.md']);
+    assert.equal(d1.some((d) => d.path === '/out/sub1.md'), false);
     coordSubagent = [];
-    const d3 = coord.getSessionDeliverables();
-    assert.notEqual(d3, d2c);
-    assert.equal(d3.some((d) => d.path === '/out/sub1.md'), false);
-    assert.equal(coord.getSessionDeliverables(), d3);
 
     // 2 条消息下 getSessionDeliverables 等长正文/次条 toolCall/数组截断缓存失效
     state.messages = [
@@ -808,7 +787,7 @@ test('knownFiles & deliverableCoordinator: 缓存一致性、流式/缺失桥拦
     assert.equal(listCalls.length, 0);
 
     // onVerifiedPathsUpdated 抛错走 .catch 警告而不产生未处理拒绝
-    state.messages = [{ id: 'm1', role: 'assistant', content: '查看 sub/found.md' }];
+    state.messages = [{ id: 'm1', role: 'assistant', content: 'MEDIA:sub/found.md' }];
     listMode = 'normal';
     throwOnUpdate = true;
     coord.scheduleVerification();
@@ -852,13 +831,13 @@ test('knownFiles & deliverableCoordinator: 缓存一致性、流式/缺失桥拦
     coord.scheduleVerification();
     await flushMicrotasks();
     assert.equal(updates, 1);
-    assert.deepEqual(coord.getVerifiedPaths(), ['sub/found.md']);
+    assert.equal(coord.getSessionDeliverables()[0]?.modifiedAt, 1700000000000);
     const listAfterHit = listCalls.length;
     coord.scheduleVerification();
     await flushMicrotasks();
     assert.equal(listCalls.length, listAfterHit, '已探测候选同会话不重复发起 listDirectory');
 
-    state.messages = [...state.messages, { id: 'm2', role: 'assistant', content: '再次提及 sub/found.md' }];
+    state.messages = [...state.messages, { id: 'm2', role: 'assistant', content: 'MEDIA:sub/found.md' }];
     coord.scheduleVerification();
     await flushMicrotasks();
     assert.equal(updates, 1, '全部已收录路径不再触发 onVerifiedPathsUpdated');
@@ -885,7 +864,7 @@ test('deliverableCoordinator: scheduleVerification 隔离 probedMsgCount/probedC
     activeSessionId: 's-iso',
     isStreaming: false,
     sessions: [{ id: 's-iso', cwd: '' }],
-    messages: [{ id: 'm1', role: 'assistant', content: '见 sub/missing.md' }],
+    messages: [{ id: 'm1', role: 'assistant', content: 'MEDIA:sub/missing.md' }],
   };
   const isoCoord = createSessionDeliverableCoordinator({
     getState: () => isoState,
@@ -904,29 +883,33 @@ test('deliverableCoordinator: scheduleVerification 隔离 probedMsgCount/probedC
 
   isoCoord.scheduleVerification();
   await flushMicrotasks();
-  assert.equal(probeDirs.length, 1);
+  assert.equal(probeDirs.length, 2);
 
-  isoState.sessions[0].cwd = '/ws-a';
   isoCoord.scheduleVerification();
   await flushMicrotasks();
   assert.equal(probeDirs.length, 2);
 
-  isoState.messages = [...isoState.messages, { id: 'm2', role: 'assistant', content: '再见 sub/missing.md' }];
+  isoState.sessions[0].cwd = '/ws-a';
   isoCoord.scheduleVerification();
   await flushMicrotasks();
   assert.equal(probeDirs.length, 3);
+
+  isoState.messages = [...isoState.messages, { id: 'm2', role: 'assistant', content: 'MEDIA:sub/missing.md' }];
+  isoCoord.scheduleVerification();
+  await flushMicrotasks();
+  assert.equal(probeDirs.length, 4);
 
   isoState.sessions[0].cwd = '';
   isoState.messages = [isoState.messages[0]];
   isoCoord.clear();
   isoCoord.scheduleVerification();
   await flushMicrotasks();
-  assert.equal(probeDirs.length, 4);
+  assert.equal(probeDirs.length, 5);
 
   isoState.profileName = 'p-next';
   isoCoord.scheduleVerification();
   await flushMicrotasks();
-  assert.equal(probeDirs.length, 5);
+  assert.equal(probeDirs.length, 6);
 
   let getStateCount = 0;
   const gwRequests = [];
@@ -936,7 +919,7 @@ test('deliverableCoordinator: scheduleVerification 隔离 probedMsgCount/probedC
     activeSessionId: 's-gw',
     isStreaming: false,
     sessions: [{ id: 's-gw', cwd: '/ws-gw' }],
-    messages: [{ id: 'm1', role: 'assistant', content: '见 sub/remote.md' }],
+    messages: [{ id: 'm1', role: 'assistant', content: 'MEDIA:sub/remote.md' }],
   };
   const gwCoord = createSessionDeliverableCoordinator({
     getState: () => {

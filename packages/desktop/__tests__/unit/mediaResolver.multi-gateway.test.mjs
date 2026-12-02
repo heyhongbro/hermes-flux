@@ -580,9 +580,8 @@ test('createSessionDeliverableCoordinator: 多网关消息过滤与成果物 gat
   const message = (id, gatewayId, path) => ({
     id,
     role: 'assistant',
-    content: `写入 \`${path}\``,
+    content: `MEDIA:${path}`,
     ...(gatewayId ? { gatewayId } : {}),
-    toolCalls: [{ id: `t-${id}`, name: 'write_file', args: JSON.stringify({ path }) }],
   });
   const buildCoordinator = (state) => createSessionDeliverableCoordinator({
     getState: () => state,
@@ -678,7 +677,7 @@ test('createSessionDeliverableCoordinator: 核验批次去重与幂等通知', a
       {
         id: 'm-verify',
         role: 'assistant',
-        content: '产物见 `/opt/ws/out/timeline.png`',
+        content: 'MEDIA:/opt/ws/out/timeline.png',
       },
     ],
   });
@@ -688,7 +687,7 @@ test('createSessionDeliverableCoordinator: 核验批次去重与幂等通知', a
       async listDirectory(dirPath) {
         listCalls.push(dirPath);
         if (dirPath === '/opt/ws/out') {
-          return [{ name: 'timeline.png', path: '/opt/ws/out/timeline.png', isDirectory: false }];
+          return [{ name: 'timeline.png', path: '/opt/ws/out/timeline.png', isDirectory: false, modifiedAt: 1700000000000 }];
         }
         return [];
       },
@@ -701,7 +700,7 @@ test('createSessionDeliverableCoordinator: 核验批次去重与幂等通知', a
   coordinator.scheduleVerification();
   await flushMicrotasks();
   assert.deepEqual(listCalls, ['/opt/ws/out'], '同一父目录只允许一次目录列举');
-  assert.deepEqual(coordinator.getVerifiedPaths(), ['/opt/ws/out/timeline.png']);
+  assert.equal(coordinator.getSessionDeliverables()[0]?.modifiedAt, 1700000000000);
   assert.equal(updates, 1, '首次核验到新路径必须通知一次');
 
   // 再次调度：probedKeys 去重，不得重复列举
@@ -715,7 +714,7 @@ test('createSessionDeliverableCoordinator: 核验批次去重与幂等通知', a
   coordinator.scheduleVerification();
   await flushMicrotasks();
   assert.equal(updates, 1, '重复核验到同一路径时绝不允许再次通知宿主');
-  assert.deepEqual(coordinator.getVerifiedPaths(), ['/opt/ws/out/timeline.png'], '已验证集合必须保持幂等');
+  assert.equal(coordinator.getSessionDeliverables()[0]?.modifiedAt, 1700000000000, '已验证时间元数据必须保持幂等');
 });
 
 test('createSessionDeliverableCoordinator: 初始已核验 / 子代理集合必须为空数组引用，不得残留占位值', () => {

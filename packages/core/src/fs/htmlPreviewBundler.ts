@@ -326,7 +326,7 @@ async function resolveDataUriOrKeep(
   rawRef: string,
   session: BundlerSessionState,
   documentPath: string,
-): Promise<{ dataUrl?: string; handled: boolean; blocked?: boolean }> {
+): Promise<{ dataUrl?: string; handled: boolean; blocked?: boolean; failed?: boolean }> {
   const resolved = resolvePreviewResourceRef(rawRef, {
     documentPath,
     workspaceRoot: session.workspaceRoot,
@@ -341,7 +341,7 @@ async function resolveDataUriOrKeep(
   const asset = await session.fetchRaw(resolved.resolvedPath);
   if (!asset.ok || !asset.dataUrl) {
     session.failedRefs.add(rawRef);
-    return { handled: true };
+    return { handled: true, failed: true };
   }
   const frag = resolved.suffix && resolved.suffix.startsWith('#') ? resolved.suffix : '';
   return { handled: true, dataUrl: `${asset.dataUrl}${frag}` };
@@ -362,7 +362,7 @@ async function rewriteSrcsetAttr(
       if (resolved.dataUrl) {
         return `${resolved.dataUrl}${descriptor}`;
       }
-      if (resolved.blocked) {
+      if (resolved.blocked || resolved.failed) {
         return '';
       }
       return part;
@@ -431,7 +431,7 @@ async function rewriteHtmlFragment(
           hrefAttr.value = iconRes.dataUrl;
           return `<${tagName}${serializeHtmlAttrs(attrs)}${selfClose}>`;
         }
-        if (iconRes.blocked) {
+        if (iconRes.blocked || iconRes.failed) {
           hrefAttr.value = '';
           return `<${tagName}${serializeHtmlAttrs(attrs)}${selfClose}>`;
         }
@@ -441,6 +441,8 @@ async function rewriteHtmlFragment(
 
     // 2. 其他标签（含 <a> 以外的媒体/embed/object/image/feImage/use 以及 style="url(...)"）
     let changed = false;
+    let markBlocked = false;
+    let failedSrcValue = '';
     for (const attr of attrs) {
       if (attr.value === null) continue;
       if (attr.lowerName === 'style' && /url\s*\(/i.test(attr.value)) {
@@ -462,6 +464,7 @@ async function rewriteHtmlFragment(
         const nextSrcset = await rewriteSrcsetAttr(attr.value, session, documentPath);
         if (nextSrcset !== attr.value) {
           attr.value = nextSrcset;
+          if (!nextSrcset) markBlocked = true;
           changed = true;
         }
         continue;
@@ -475,10 +478,21 @@ async function rewriteHtmlFragment(
       if (resolved.dataUrl) {
         attr.value = resolved.dataUrl;
         changed = true;
-      } else if (resolved.blocked) {
-        // Pitfall: URL_ATTRS covers href / poster / xlink:href / src 等多种可执行或外链载体，被安全拦截时必须全部清空而非只清空 src
+      } else if (resolved.blocked || resolved.failed) {
+        // Pitfall: URL_ATTRS covers href / poster / xlink:href / src 等多种可执行或外链载体，被安全拦截或拉取失败时必须全部清空，避免 srcdoc 残留原始相对路径显示破碎图标
+        if (resolved.failed && !failedSrcValue && attr.value) failedSrcValue = attr.value;
         attr.value = '';
+        markBlocked = true;
         changed = true;
+      }
+    }
+
+    if (markBlocked) {
+      if (!attrs.some((a) => a.lowerName === 'data-preview-blocked')) {
+        attrs.push({ name: 'data-preview-blocked', lowerName: 'data-preview-blocked', value: 'true', quote: '"', raw: '' });
+      }
+      if (failedSrcValue && !attrs.some((a) => a.lowerName === 'data-preview-failed-src')) {
+        attrs.push({ name: 'data-preview-failed-src', lowerName: 'data-preview-failed-src', value: failedSrcValue, quote: '"', raw: '' });
       }
     }
 

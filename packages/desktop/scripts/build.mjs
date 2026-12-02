@@ -401,6 +401,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/services/fileViewerService.ts', 'dist/renderer/services/fileViewerService.mjs'),
     nodeModuleTask('src/renderer/services/fileViewerScope.ts', 'dist/renderer/services/fileViewerScope.mjs'),
     nodeModuleTask('src/renderer/services/fileViewerTransfer.ts', 'dist/renderer/services/fileViewerTransfer.mjs'),
+    nodeModuleTask('src/renderer/services/artifactsPaneController.ts', 'dist/renderer/services/artifactsPaneController.mjs'),
     nodeModuleTask('src/renderer/services/turnSideAgentHelper.ts', 'dist/renderer/services/turnSideAgentHelper.mjs'),
     nodeModuleTask('src/renderer/services/previewAssetCoordinator.ts', 'dist/renderer/services/previewAssetCoordinator.mjs'),
     nodeModuleTask('src/renderer/services/mediaScope.ts', 'dist/renderer/services/mediaScope.mjs'),

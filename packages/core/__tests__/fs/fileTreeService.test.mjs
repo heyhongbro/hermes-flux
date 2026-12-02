@@ -518,3 +518,26 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
     console.warn = savedWarn;
   }
 });
+
+test('parseGatewayFilesPayload & entriesToFileTreeNodes: 解析 modifiedAt（秒/毫秒/ISO/非法字符串）', () => {
+  const parsed = parseGatewayFilesPayload(
+    {
+      entries: [
+        { name: 'sec.png', isDirectory: false, mtime: 1700000100 },
+        { name: 'ms.png', isDirectory: false, mtimeMs: 1700000200000 },
+        { name: 'iso.png', isDirectory: false, modified_at: '2026-12-02T06:00:00.000Z' },
+        { name: 'strnum.png', isDirectory: false, updatedAt: '1700000300' },
+        { name: 'bad.png', isDirectory: false, mtime: 'not-a-date', modified: -5 },
+      ],
+    },
+    '/opt/data/out',
+  );
+  assert.ok(parsed);
+  const nodes = entriesToFileTreeNodes(parsed);
+  const byName = new Map(nodes.map((n) => [n.name, n]));
+  assert.equal(byName.get('sec.png')?.modifiedAt, 1700000100000);
+  assert.equal(byName.get('ms.png')?.modifiedAt, 1700000200000);
+  assert.equal(byName.get('iso.png')?.modifiedAt, Date.parse('2026-12-02T06:00:00.000Z'));
+  assert.equal(byName.get('strnum.png')?.modifiedAt, 1700000300000);
+  assert.equal(byName.get('bad.png')?.modifiedAt, undefined);
+});

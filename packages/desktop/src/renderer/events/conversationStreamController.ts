@@ -713,6 +713,9 @@ export function createConversationStreamController(
 
         const linkEl = (e.target as HTMLElement).closest<HTMLElement>('.tool-file-link, [data-preview-file], [data-preview-url]');
         if (linkEl) {
+          if (e.defaultPrevented) {
+            return;
+          }
           if (linkEl.closest('[data-testid="turn-deliverable-file"], .conv-inline-deliverable')) {
             return;
           }

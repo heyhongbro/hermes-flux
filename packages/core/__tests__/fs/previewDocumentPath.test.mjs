@@ -424,7 +424,30 @@ test('resolveDocumentPreviewWorkspaceRoot: P1 -> P2 -> 容器感知 P4 收敛（
     '/opt/data',
   );
 
-  // 禁止 P3 父目录猜测：P1/P2/P4 均不包含时退回 Mode B（文档自身目录），根作用域与敏感根一律拒绝
+  // P4b 路径自含容器收敛：无需 profileDefaultCwd 即可收敛到 /opt/data/profiles/newmediaboy
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: '/opt/data/profiles/newmediaboy/skills/creative/wechat-cover-studio/scripts/out/lesson02.html',
+      sessionWorkspaceRoot: '/opt/data/projects/mp-langchao',
+      projectRoots: ['/opt/data/projects/mp-langchao'],
+    }),
+    '/opt/data/profiles/newmediaboy',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: 'C:/work/projects/alpha/docs/page.html',
+      sessionWorkspaceRoot: 'D:/other',
+    }),
+    'C:/work/projects/alpha',
+  );
+  assert.equal(
+    resolveDocumentPreviewWorkspaceRoot({
+      docPath: '/etc/profiles/bot/sub/page.html',
+    }),
+    '/etc/profiles/bot/sub',
+  );
+
+  // 禁止 P3 父目录猜测：P1/P2/P4/P4b 均不包含时退回 Mode B（文档自身目录），根作用域与敏感根一律拒绝
   assert.equal(
     resolveDocumentPreviewWorkspaceRoot({
       docPath: '/opt/isolated/drafts/post.html',

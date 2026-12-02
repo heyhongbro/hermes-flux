@@ -229,6 +229,9 @@ export function ConversationMessageList({
           onOpenFile={snapshot.onOpenFile}
           workspaceRoot={snapshot.workspaceRoot}
           onOpenMediaLightbox={openLightbox}
+          onDownloadMediaItem={snapshot.onDownloadMediaItem}
+          onDownloadDeliverables={snapshot.onDownloadDeliverables}
+          onShareDeliverables={snapshot.onShareDeliverables}
         />
       ))}
       {!snapshot.onOpenMediaLightbox && localLightbox && typeof document !== 'undefined' && document.body
@@ -238,6 +241,7 @@ export function ConversationMessageList({
               initialIndex={localLightbox.initialIndex}
               onClose={() => setLocalLightbox(null)}
               onDownload={snapshot.onDownloadMediaItem}
+              onShare={snapshot.onShareMediaItem}
               resolveMediaUrl={snapshot.resolveMediaUrl}
             />,
             document.body,

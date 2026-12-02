@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
-import { detectFileLanguage, renderFileTab } from '../dist/lib/inspectorViewHelpers.js';
-import { buildDeliverableListItems } from '../dist/lib/deliverableViewModel.js';
+import { detectFileLanguage, renderFileTab, renderInspectorFileContent } from '../dist/lib/inspectorViewHelpers.js';
+import { buildDeliverableListItems, formatDeliverableTime } from '../dist/lib/deliverableViewModel.js';
 import { t, setLocale } from '../dist/i18n/index.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -404,12 +404,57 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(artHtml.includes('data-tab="artifacts"'), '竖栏必须提供 data-tab="artifacts" 成果物入口');
     assert.ok(artHtml.includes('data-testid="desktop-artifacts-badge"') && artHtml.includes('>2<'), '竖栏成果物按钮必须渲染数量角标');
     assert.ok(artHtml.includes('data-testid="desktop-artifacts-pane"'), '选中 artifacts 时左侧应渲染成果物列表分栏');
-    assert.ok(artHtml.includes('<span class="inspector-tree-label">release-report.html</span>'));
-    assert.ok(artHtml.includes('<span class="inspector-tree-label">release-timeline.png</span>'));
-    assert.equal(artHtml.includes('<span class="inspector-tree-label">/workspace/'), false, '桌面端成果物侧边栏仅展示纯文件名');
+    assert.ok(artHtml.includes('<span class="inspector-artifact-name">release-report.html</span>'));
+    assert.ok(artHtml.includes('<span class="inspector-artifact-name">release-timeline.png</span>'));
+    assert.equal(artHtml.includes('<span class="inspector-artifact-name">/workspace/'), false, '桌面端成果物侧边栏仅展示纯文件名');
     assert.ok(artHtml.includes('title="/workspace/demo-project/drafts/img/release-timeline.png"'));
     assert.ok(artHtml.includes('<span class="inspector-artifact-ext">PNG</span>'));
+    assert.ok(artHtml.includes('data-artifact-thumb-path="/workspace/demo-project/drafts/img/release-timeline.png"'));
+    assert.ok(artHtml.includes('data-testid="desktop-artifacts-select-toggle"'));
+    assert.ok(artHtml.includes('data-testid="desktop-artifacts-view-toggle"'));
     assert.equal(/border:\s*1px\s+solid\s+var\(--border/.test(artHtml), false, '成果物面板不得残留内联 1px 边框样式');
+
+    const gridBatchHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: items,
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'image',
+      artifactsViewMode: 'grid',
+      artifactsSelectMode: true,
+      artifactsSelectedPaths: ['/workspace/demo-project/drafts/img/release-timeline.png'],
+    });
+    assert.ok(gridBatchHtml.includes('data-view-mode="grid"'));
+    assert.ok(gridBatchHtml.includes('data-testid="desktop-artifacts-batch-bar"'));
+    assert.ok(gridBatchHtml.includes('release-timeline.png'));
+    assert.equal(gridBatchHtml.includes('release-report.html'), false, '分类筛选为图片时应隐藏文档条目');
+
+    const docZeroSelHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: items,
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'doc',
+      artifactsViewMode: 'grid',
+      artifactsSelectMode: true,
+      artifactsSelectedPaths: [],
+    });
+    assert.ok(docZeroSelHtml.includes('release-report.html'));
+    assert.ok(docZeroSelHtml.includes('disabled'));
+
+    const videoEmptyHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: items,
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'video',
+      artifactsViewMode: 'list',
+      artifactsSelectMode: false,
+    });
+    assert.ok(videoEmptyHtml.includes('data-testid="desktop-artifacts-list"'));
 
     const filteredHtml = renderInspectionPod({
       collapsed: false,
@@ -419,5 +464,46 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       artifactsFilterQuery: 'timeline',
     });
     assert.ok(filteredHtml.includes('release-timeline.png') && !filteredHtml.includes('release-report.html'));
+
+    // 成果物编辑/创建时间格式化与展示，以及 Tier 2 部分资源失败提示条
+    const nowRef = new Date(2026, 11, 2, 15, 0, 0);
+    const sameYearTs = new Date(2026, 11, 2, 14, 35, 0).getTime();
+    const prevYearTs = new Date(2025, 0, 5, 9, 8, 0).getTime();
+    assert.equal(formatDeliverableTime(sameYearTs, undefined, nowRef), '12-02 14:35');
+    assert.equal(formatDeliverableTime(prevYearTs, undefined, nowRef), '2025-01-05 09:08');
+    assert.equal(formatDeliverableTime(undefined, '14:10', nowRef), '14:10');
+
+    const timedItems = buildDeliverableListItems(
+      [
+        {
+          id: 'd-time',
+          kind: 'image',
+          path: '/out/chart.png',
+          name: 'chart.png',
+          messageId: 'm1',
+          source: 'media_tag',
+          modifiedAt: sameYearTs,
+        },
+      ],
+      nowRef,
+    );
+    const timedHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: timedItems,
+      artifactsFilterQuery: '',
+    });
+    assert.ok(timedHtml.includes('data-testid="desktop-artifact-time">12-02 14:35</span>'));
+
+    const partialHtml = renderInspectorFileContent(
+      {
+        path: '/opt/data/profiles/newmediaboy/skills/x/out/lesson02.html',
+        content: '<html><body></body></html>',
+        preview: { inlinedHtml: '<html><body><img src="" data-preview-blocked="true"></body></html>', failedAssetCount: 2 },
+      },
+      { viewMode: 'rendered', showLineNumbers: false, wordWrap: false, searchQuery: '' },
+    );
+    assert.ok(partialHtml.includes('data-testid="inspector-preview-partial-banner"'));
   });
 });

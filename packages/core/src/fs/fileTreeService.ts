@@ -26,6 +26,7 @@ export interface FileTreeNode {
   path: string;
   isDirectory: boolean;
   size?: number;
+  modifiedAt?: number;
   children?: FileTreeNode[];
   childrenLoaded?: boolean;
 }
@@ -224,6 +225,9 @@ export function entriesToFileTreeNodes(entries: readonly WorkspaceDirEntry[]): F
       path: normPath,
       isDirectory: Boolean(entry.isDirectory),
       ...(typeof entry.size === 'number' ? { size: entry.size } : {}),
+      ...(typeof entry.modifiedAt === 'number' && Number.isFinite(entry.modifiedAt) && entry.modifiedAt > 0
+        ? { modifiedAt: entry.modifiedAt }
+        : {}),
       ...(entry.isDirectory ? { childrenLoaded: false } : {}),
     });
   }
@@ -407,6 +411,42 @@ export function collectAncestorDirectoryPaths(filePath: string, rootPath = ''): 
   return ancestors;
 }
 
+const MODIFIED_AT_FIELDS = [
+  'mtimeMs',
+  'mtime_ms',
+  'mtime',
+  'modifiedAt',
+  'modified_at',
+  'modified',
+  'updatedAt',
+  'updated_at',
+  'ctimeMs',
+  'ctime_ms',
+  'ctime',
+  'createdAt',
+  'created_at',
+] as const;
+
+function parseEntryModifiedAt(rec: Record<string, unknown>): number | undefined {
+  for (const field of MODIFIED_AT_FIELDS) {
+    const val = rec[field];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return val > 1e11 ? Math.round(val) : Math.round(val * 1000);
+    }
+    if (typeof val === 'string' && val.trim()) {
+      const num = Number(val);
+      if (Number.isFinite(num) && num > 0) {
+        return num > 1e11 ? Math.round(num) : Math.round(num * 1000);
+      }
+      const parsed = Date.parse(val);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.round(parsed);
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * 解析远程网关 HTTP `/api/files` 返回载荷并拦截 SPA HTML 回退劫持。
  */
@@ -492,11 +532,13 @@ export function parseGatewayFilesPayload(
         : typeof rec.byteSize === 'number' && Number.isFinite(rec.byteSize) && rec.byteSize >= 0
           ? rec.byteSize
           : undefined;
+    const modifiedAt = parseEntryModifiedAt(rec);
     entries.push({
       name: cleanName,
       path: normPath,
       isDirectory: isDir,
       ...(size !== undefined ? { size } : {}),
+      ...(modifiedAt !== undefined ? { modifiedAt } : {}),
     });
   }
 

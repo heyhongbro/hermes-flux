@@ -22,8 +22,35 @@ export interface DeliverableListRowVM {
   /** 兼容移动端 MobileInspectorArtifactItem 的类型标识 */
   type: string;
   size: string;
+  modifiedAt?: number;
+  timeLabel?: string;
   previewUrl?: string;
   gatewayId?: string;
+}
+
+/**
+ * 格式化成果物编辑/创建时间（同一年份显示 `MM-DD HH:mm`，跨年显示 `YYYY-MM-DD HH:mm`）。
+ */
+export function formatDeliverableTime(
+  modifiedAt?: number,
+  fallbackLabel?: string,
+  now: Date = new Date(),
+): string {
+  if (typeof modifiedAt === 'number' && Number.isFinite(modifiedAt) && modifiedAt > 0) {
+    const ms = modifiedAt > 1e11 ? modifiedAt : modifiedAt * 1000;
+    const date = new Date(ms);
+    if (Number.isFinite(date.getTime())) {
+      const mm = String(date.getMonth() + 1).padStart(2, '0');
+      const dd = String(date.getDate()).padStart(2, '0');
+      const hh = String(date.getHours()).padStart(2, '0');
+      const min = String(date.getMinutes()).padStart(2, '0');
+      if (date.getFullYear() === now.getFullYear()) {
+        return `${mm}-${dd} ${hh}:${min}`;
+      }
+      return `${date.getFullYear()}-${mm}-${dd} ${hh}:${min}`;
+    }
+  }
+  return (fallbackLabel || '').trim();
 }
 
 /**
@@ -73,10 +100,14 @@ export function resolveDeliverableDisplayName(pathOrName: string, fallback = 'fi
 /**
  * 将核心领域 `DeliverableItem[]` 映射为桌面与移动端共用的统一成果物行模型。
  */
-export function buildDeliverableListItems(items: readonly DeliverableItem[]): DeliverableListRowVM[] {
+export function buildDeliverableListItems(
+  items: readonly DeliverableItem[],
+  now: Date = new Date(),
+): DeliverableListRowVM[] {
   return items.map((item) => {
     const displayName = resolveDeliverableDisplayName(item.path, item.name || 'file');
     const extLabel = formatDeliverableExtLabel(displayName, item.kind);
+    const timeLabel = formatDeliverableTime(item.modifiedAt, item.timestampLabel, now);
     return {
       id: item.id,
       name: displayName,
@@ -85,6 +116,8 @@ export function buildDeliverableListItems(items: readonly DeliverableItem[]): De
       extLabel,
       type: extLabel,
       size: '',
+      ...(item.modifiedAt !== undefined ? { modifiedAt: item.modifiedAt } : {}),
+      ...(timeLabel ? { timeLabel } : {}),
       ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
       ...(item.gatewayId ? { gatewayId: item.gatewayId } : {}),
     };

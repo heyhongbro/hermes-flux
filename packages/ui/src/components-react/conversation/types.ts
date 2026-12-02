@@ -54,6 +54,7 @@ export interface ConversationMessageVM {
   thoughtDurationMs?: number;
   durationMs?: number;
   timestamp?: string;
+  rawTimestamp?: number;
   status?: MessageStatus;
   isStreaming?: boolean;
   toolCalls?: ConversationToolVM[];
@@ -147,6 +148,12 @@ export interface ConversationSnapshot {
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
   /** 下载灯箱中预览的媒体图片 */
   onDownloadMediaItem?: (item: MediaLightboxItem) => void;
+  /** 分享灯箱中预览的媒体图片 */
+  onShareMediaItem?: (item: MediaLightboxItem) => void;
+  /** 批量/单个下载成果物 */
+  onDownloadDeliverables?: (items: readonly { id: string; path: string; name?: string; previewUrl?: string; gatewayId?: string }[]) => void;
+  /** 批量/单个分享成果物 */
+  onShareDeliverables?: (items: readonly { id: string; path: string; name?: string; previewUrl?: string; gatewayId?: string }[]) => void;
 }
 
 export interface ConversationActions {

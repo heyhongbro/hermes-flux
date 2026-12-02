@@ -74,10 +74,10 @@ so uncovered logic can be computed systematically.
 
 | ID | Topic | Source Anchor | Property Test | Failure Mode |
 |---|---|---|---|---|
-| `INV-DELIV-01` | Deliverable extraction deduplicates idempotently and excludes non-assistant turns | `packages/core/src/session/deliverables.ts` → `extractTurnDeliverables` | `deliverables-formal.test.mjs` | Duplicate cards render or user message attachments leak into agent deliverables |
+| `INV-DELIV-01` | MEDIA-only deliverable extraction deduplicates idempotently and excludes non-assistant turns | `packages/core/src/session/deliverables.ts` → `extractTurnDeliverables` | `deliverables-formal.test.mjs` | Duplicate cards render, non-MEDIA prose/tool files enter deliverables list, or user message attachments leak into agent deliverables |
 | `INV-DELIV-02` | MEDIA tag stripping leaves fenced code blocks untouched | `packages/core/src/session/deliverables.ts` → `stripMediaTags` | `deliverables-formal.test.mjs` | Raw MEDIA:/path directives stay visible or fenced code examples are stripped |
-| `INV-DELIV-03` | Read-only tools and dangerous URIs are blocked from deliverables | `packages/core/src/session/deliverables.ts` → `extractSessionDeliverables` | `deliverables-formal.test.mjs` | Read-only paths like /etc/hosts or javascript:/data:text/html URIs enter deliverables |
-| `INV-DELIV-04` | Read/write separation and non-circular dual-lock path existence verification | `packages/core/src/fs/pathVerifier.ts` → `createDirectoryPathVerifier` | `deliverables-formal.test.mjs` | Unread/phantom paths enter deliverables or inline cards duplicate turn-end deliverable cards |
+| `INV-DELIV-03` | Dangerous URIs and system paths are blocked from MEDIA deliverables and auto-clickable prose paths | `packages/core/src/session/deliverables.ts` → `extractSessionDeliverables` | `deliverables-formal.test.mjs` | System paths like /etc/hosts or javascript:/data:text/html URIs enter deliverables or auto-clickable prose refs |
+| `INV-DELIV-04` | Non-circular physical mtime/existence verification and inline card deduplication | `packages/core/src/fs/pathVerifier.ts` → `createDirectoryPathVerifier` | `deliverables-formal.test.mjs` | Session cache spoofs physical existence/mtime or inline cards duplicate turn-end deliverable cards |
 
 ### FS (8)
 

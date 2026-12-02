@@ -4,7 +4,15 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
-import type { IPlatformBridge, SystemInfo, GatewayAuthResult, WorkspaceDirEntry } from '@hermes-flux/core';
+import type {
+  IPlatformBridge,
+  SystemInfo,
+  GatewayAuthResult,
+  WorkspaceDirEntry,
+  SaveFileItemOptions,
+  SaveFilesBatchResult,
+  ShareFilesResult,
+} from '@hermes-flux/core';
 
 export type { SystemInfo, GatewayAuthResult };
 
@@ -60,13 +68,9 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     profile?: string;
     sessionId?: string;
   }) => Promise<string | null>;
-  saveFile: (options: {
-    fileName: string;
-    content: string;
-    isBase64?: boolean;
-    sourcePath?: string;
-    remoteUrl?: string;
-  }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  saveFile: (options: SaveFileItemOptions) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  saveFilesBatch?: (options: { items: SaveFileItemOptions[]; title?: string }) => Promise<SaveFilesBatchResult>;
+  shareFiles?: (options: { items: SaveFileItemOptions[]; title?: string; dialogTitle?: string }) => Promise<ShareFilesResult>;
   clipboardWrite: (text: string) => Promise<boolean>;
   clipboardRead: () => Promise<string>;
   /**
@@ -146,6 +150,7 @@ const bridge: HermesDesktopBridge = {
   revokePreviewSession: (token) => ipcRenderer.invoke('preview:revoke-session', token),
   resolveMediaStreamUrl: (options) => ipcRenderer.invoke('media:resolve-stream-url', options),
   saveFile: (options) => ipcRenderer.invoke('fs:save-file', options),
+  saveFilesBatch: (options) => ipcRenderer.invoke('fs:save-files-batch', options),
   clipboardWrite: (text: string) => ipcRenderer.invoke('clipboard:write-text', text),
   clipboardRead: () => ipcRenderer.invoke('clipboard:read-text'),
   appendLog: (record) => {

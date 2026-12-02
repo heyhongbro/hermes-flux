@@ -489,12 +489,13 @@ export function createPreviewAssetCoordinator(
 
       const currentTarget = findCurrentTarget();
       if (!currentTarget) return;
-      if (bundled.inlinedCount > 0 || bundled.html !== entryContent) {
+      if (bundled.inlinedCount > 0 || bundled.failedRefs.length > 0 || bundled.html !== entryContent) {
         currentTarget.preview = {
           ...currentTarget.preview,
           frameUrl: undefined,
           previewToken: undefined,
           inlinedHtml: bundled.html,
+          failedAssetCount: bundled.failedRefs.length || undefined,
           workspaceRoot: workspaceRoot || undefined,
           revision: rev,
         };

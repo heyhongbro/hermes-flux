@@ -147,6 +147,9 @@ export interface MobileShellCoordinatorDeps {
   openWorkspaceFile?: (filePath: string) => Promise<void> | void;
   downloadFile?: (filePath?: string) => Promise<void> | void;
   downloadMediaItem?: (item: MediaLightboxItem) => Promise<void> | void;
+  downloadBatch?: (items: readonly { src?: string; path?: string; name?: string }[]) => Promise<void> | void;
+  shareFile?: (filePath?: string) => Promise<void> | void;
+  shareItems?: (items: readonly { src?: string; path?: string; name?: string }[]) => Promise<void> | void;
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
   getVerifiedDeliverablePaths?: () => readonly string[];
   getSubagentWrittenPaths?: () => readonly string[];
@@ -410,6 +413,8 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
             ...(m.gatewayId ? { gatewayId: m.gatewayId } : {}),
             role: m.role,
             content: m.content,
+            ...(m.rawTimestamp !== undefined ? { rawTimestamp: m.rawTimestamp } : {}),
+            ...(m.timestamp !== undefined ? { timestamp: m.timestamp } : {}),
             toolCalls: m.toolCalls?.map((tc) => ({
               id: tc.id,
               name: tc.name,
@@ -1153,6 +1158,26 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       const matched = state.openFiles.find((f) => f.tabKey === tabKey);
       void deps.downloadFile?.(matched?.tabKey || inspectorReaderItem.filePath);
     },
+    onShareInspectorFile: deps.shareFile
+      ? () => {
+          const targetPath = inspectorReaderItem?.filePath;
+          if (!targetPath) return;
+          const state = deps.getState();
+          const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId || '';
+          const matched = state.openFiles.find((f) => f.tabKey === buildOpenFileTabKey(focusedGw, targetPath));
+          void deps.shareFile?.(matched?.tabKey || targetPath);
+        }
+      : undefined,
+    onDownloadArtifacts: deps.downloadBatch
+      ? (items) => {
+          void deps.downloadBatch?.(items.map((a) => ({ path: a.path, src: a.previewUrl || a.path, name: a.name })));
+        }
+      : undefined,
+    onShareArtifacts: deps.shareItems
+      ? (items) => {
+          void deps.shareItems?.(items.map((a) => ({ path: a.path, src: a.previewUrl || a.path, name: a.name })));
+        }
+      : undefined,
     onOpenMediaLightbox: (items, initialIndex) => {
       openMediaLightbox(items, initialIndex);
     },
@@ -1172,6 +1197,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       const matched = state.openFiles.find((f) => f.tabKey === tabKey);
       void deps.downloadFile?.(matched?.tabKey || target);
     },
+    onShareMediaItem: deps.shareItems ? (item) => { void deps.shareItems?.([item]); } : undefined,
     resolveMediaUrl: deps.resolveMediaUrl,
     onEnsureLearning: (profile) => {
       void deps.loadLearningGraph?.({ profile: resolveActiveLearningProfile(profile), force: false });

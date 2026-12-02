@@ -428,4 +428,25 @@ test('htmlPreviewBundler: 并发拉取严格守住 maxAssets/maxTotalBytes 上�
   assert.equal(blockedCss.includes('url("file:///'), false);
   assert.ok(blockedCss.includes('/* blocked @import: file:///etc/passwd */'));
   assert.ok(blockedCss.includes('url("")'));
+
+  // Tier 2 资产拉取失败时绝不残留原始相对 src="../img/img1.png"
+  const missingRelRes = await buildInlinedHtmlPreview('<img src="../img/img1.png" alt="cover">', {
+    documentPath: '/opt/data/profiles/newmediaboy/skills/creative/wechat-cover-studio/scripts/out/lesson02.html',
+    workspaceRoot: '/opt/data/profiles/newmediaboy',
+    assetFetcher: concurrentFetcher,
+  });
+  assert.equal(missingRelRes.html.includes(' src="../img/img1.png"'), false, 'Tier 2 拉取失败不得残留原始相对 src');
+  assert.ok(missingRelRes.html.includes('src=""'));
+  assert.ok(missingRelRes.html.includes('data-preview-blocked="true"'));
+  assert.ok(missingRelRes.html.includes('data-preview-failed-src="../img/img1.png"'));
+  assert.deepEqual(missingRelRes.failedRefs, ['../img/img1.png']);
+
+  // icon 拉取失败清空 href 并不保留原始相对路径
+  const missingIconRes = await buildInlinedHtmlPreview('<link rel="icon" href="./missing-icon.png">', {
+    documentPath: '/repo/index.html',
+    workspaceRoot: '/repo',
+    assetFetcher: concurrentFetcher,
+  });
+  assert.ok(missingIconRes.html.includes('<link rel="icon" href="">'));
+  assert.deepEqual(missingIconRes.failedRefs, ['./missing-icon.png']);
 });

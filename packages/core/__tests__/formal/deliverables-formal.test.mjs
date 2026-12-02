@@ -114,7 +114,7 @@ test('INV-DELIV-02: stripMediaTags 剥离收敛且绝不误伤围栏代码块', 
   );
 });
 
-test('INV-DELIV-03: 只读工具与危险协议绝不渗入成果物且分类单调确定', () => {
+test('INV-DELIV-03: 系统路径、危险协议与非 MEDIA 工具路径绝不渗入成果物且分类单调确定', () => {
   fc.assert(
     fc.property(safePathArb, (safePath) => {
       const msg = {
@@ -123,14 +123,15 @@ test('INV-DELIV-03: 只读工具与危险协议绝不渗入成果物且分类单
         content: [
           '![xss](javascript:alert(1))',
           '![html](data:text/html;base64,PHNjcmlwdD4=)',
-          '[anchor](#section-1)',
-          '[web](https://example.com/guide)',
-          `[doc](${safePath})`,
+          'MEDIA:/etc/hosts',
+          'MEDIA:/path/to/fake.png',
+          'MEDIA:javascript:alert(1)',
+          `MEDIA:${safePath}`,
         ].join('\n'),
         toolCalls: [
           { name: 'terminal', args: 'cat /etc/hosts', output: '{"output":"127.0.0.1 localhost"}' },
           { name: 'read_file', args: JSON.stringify({ path: '/etc/passwd' }), output: 'root:x:0:0' },
-          { name: 'search_files', args: JSON.stringify({ path: '/opt/app/secret.ts' }), output: '{}' },
+          { name: 'write_file', args: JSON.stringify({ path: '/opt/app/secret.ts' }), output: '{}' },
         ],
       };
 
@@ -142,10 +143,12 @@ test('INV-DELIV-03: 只读工具与危险协议绝不渗入成果物且分类单
         assert.notEqual(item.path, '/etc/hosts');
         assert.notEqual(item.path, '/etc/passwd');
         assert.notEqual(item.path, '/opt/app/secret.ts');
+        assert.notEqual(item.path, '/path/to/fake.png');
+        assert.equal(item.source, 'media_tag');
       }
       assert.ok(
         extracted.some((item) => normalizeDeliverableKey(item.path) === normalizeDeliverableKey(safePath)),
-        '合法 Markdown 文件链接必须被保留',
+        '合法 MEDIA 路径必须被保留',
       );
       assert.equal(classifyDeliverableKind(safePath), classifyDeliverableKind(safePath));
     }),
@@ -153,7 +156,7 @@ test('INV-DELIV-03: 只读工具与危险协议绝不渗入成果物且分类单
   );
 });
 
-test('deliverables iOS 15 兼容与连续 MEDIA/非图过滤回归守卫', () => {
+test('deliverables iOS 15 兼容与连续 MEDIA 过滤回归守卫', () => {
   const deliverablesSrc = fs.readFileSync(
     path.resolve(import.meta.dirname, '../../src/session/deliverables.ts'),
     'utf8',
@@ -163,15 +166,9 @@ test('deliverables iOS 15 兼容与连续 MEDIA/非图过滤回归守卫', () =>
   const multiMedia = stripMediaTags('已完成 MEDIA:/out/one.png MEDIA:/out/two.mp4 生成');
   assert.deepEqual(multiMedia.mediaPaths, ['/out/one.png', '/out/two.mp4']);
   assert.equal(multiMedia.cleanText.includes('MEDIA:'), false);
-
-  const nonImg = extractSessionDeliverables([
-    { id: 'm-sec', role: 'assistant', content: '![bad](/secret/config.json)\n![ok](charts/out.png)' },
-  ]);
-  assert.equal(nonImg.some((d) => d.path === '/secret/config.json'), false, '非图片后缀不得伪装成 Markdown 图片成果物');
-  assert.equal(nonImg.some((d) => d.path === 'charts/out.png'), true);
 });
 
-test('INV-DELIV-04: 读写分离、Shell 互证、禁 session_cache 与原地去重集合不交守恒', async () => {
+test('INV-DELIV-04: 非循环物理 mtime 探测、禁 session_cache 与原地去重集合不交守恒', async () => {
   const safeAbsArb = fc
     .tuple(
       fc.constantFrom('/opt/data/drafts', '/workspace/out'),
@@ -181,28 +178,33 @@ test('INV-DELIV-04: 读写分离、Shell 互证、禁 session_cache 与原地去
     .map(([dir, name, ext]) => `${dir}/${name}.${ext}`);
 
   fc.assert(
-    fc.property(safeAbsArb, safeAbsArb, safeAbsArb, (roPath, shellPath, fencedPath) => {
+    fc.property(safeAbsArb, safeAbsArb, safeAbsArb, (roPath, mediaPath, fencedPath) => {
       fc.pre(
-        normalizeDeliverableKey(roPath) !== normalizeDeliverableKey(shellPath) &&
-          normalizeDeliverableKey(fencedPath) !== normalizeDeliverableKey(shellPath) &&
+        normalizeDeliverableKey(roPath) !== normalizeDeliverableKey(mediaPath) &&
+          normalizeDeliverableKey(fencedPath) !== normalizeDeliverableKey(mediaPath) &&
           normalizeDeliverableKey(fencedPath) !== normalizeDeliverableKey(roPath),
       );
       const msgs = [
         {
           id: 'm-inv4',
           role: 'assistant',
-          content: `读了 \`${roPath}\`，写了 ${shellPath}\n\`\`\`txt\n${fencedPath}\n\`\`\``,
+          rawTimestamp: 1700000000000,
+          content: `读了 \`${roPath}\`，并引用 \`${mediaPath}\`\nMEDIA:${mediaPath}\n\`\`\`txt\nMEDIA:${fencedPath}\n\`\`\``,
           toolCalls: [
             { id: 'r-1', name: 'read_file', args: JSON.stringify({ path: roPath }) },
-            { id: 'sh-1', name: 'terminal', args: JSON.stringify({ command: 'python3 gen.py' }), output: `done ${shellPath}` },
+            { id: 'w-1', name: 'write_file', args: JSON.stringify({ path: '/opt/app/config.json' }) },
           ],
         },
       ];
-      const extracted = extractTurnDeliverables(msgs, { verifiedExistingPaths: [roPath, fencedPath] });
+      const extracted = extractTurnDeliverables(msgs, {
+        fileModifiedTimes: { [mediaPath]: 1700000555000 },
+      });
       const extractedKeys = new Set(extracted.map((d) => normalizeDeliverableKey(d.path)));
-      assert.equal(extractedKeys.has(normalizeDeliverableKey(roPath)), false, '只读文件即使命中 verifiedExistingPaths 也不得泄漏进成果物');
-      assert.equal(extractedKeys.has(normalizeDeliverableKey(shellPath)), true, '同回合 Shell 提及输出必须被准确收录');
-      assert.equal(extractedKeys.has(normalizeDeliverableKey(fencedPath)), false, '代码块内假路径不得进入候选集');
+      assert.equal(extractedKeys.has(normalizeDeliverableKey(roPath)), false, '非 MEDIA 只读文件不得进入成果物');
+      assert.equal(extractedKeys.has('/opt/app/config.json'), false, '写工具配置文件不得进入成果物');
+      assert.equal(extractedKeys.has(normalizeDeliverableKey(mediaPath)), true, 'MEDIA 产物必须被收录');
+      assert.equal(extractedKeys.has(normalizeDeliverableKey(fencedPath)), false, '代码块内 MEDIA 不得进入成果物');
+      assert.equal(extracted[0]?.modifiedAt, 1700000555000, 'fileModifiedTimes 必须优先于 rawTimestamp');
 
       const inlineKeys = findInlineReferencedDeliverableKeys(msgs[0].content, extracted);
       const remaining = extracted.filter((d) => !inlineKeys.has(normalizeDeliverableKey(d.path)));
@@ -211,12 +213,12 @@ test('INV-DELIV-04: 读写分离、Shell 互证、禁 session_cache 与原地去
         false,
         '正文原地去重后剩余列表不得与 inlineKeys 交叠',
       );
-      assert.equal(extractUnverifiedCandidatePaths(msgs).includes(shellPath), false);
     }),
     { numRuns: 150 },
   );
 
-  // 非循环自证：缺少真实物理 fs 桥接时绝不放行任何候选路径
+  // 非循环自证：缺少真实物理 fs 桥接时绝不放行任何候选路径或 mtime
   const nonCircular = createDirectoryPathVerifier({ getPlatformBridge: () => null });
   assert.deepEqual(await nonCircular.verifyPathsExist(['/opt/data/drafts/phantom.png']), []);
+  assert.deepEqual(await nonCircular.resolvePathsModifiedAt(['/opt/data/drafts/phantom.png']), {});
 });

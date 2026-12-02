@@ -27,6 +27,7 @@ export interface WorkspaceDirEntry {
   path: string;
   isDirectory: boolean;
   size?: number;
+  modifiedAt?: number;
 }
 
 export interface GatewayAuthResult {
@@ -73,6 +74,32 @@ export type PreviewSessionRegistrationResult =
   | (PreviewSessionRegistration & { ok?: true })
   | PreviewSessionRegistrationRejection
   | null;
+
+export interface SaveFileItemOptions {
+  fileName: string;
+  content: string;
+  isBase64?: boolean;
+  sourcePath?: string;
+  remoteUrl?: string;
+}
+
+export interface SaveFilesBatchResult {
+  success: boolean;
+  canceled?: boolean;
+  savedCount: number;
+  failedCount: number;
+  directory?: string;
+  filePaths?: string[];
+  errors?: string[];
+  error?: string;
+}
+
+export interface ShareFilesResult {
+  success: boolean;
+  canceled?: boolean;
+  sharedCount?: number;
+  error?: string;
+}
 
 export interface IPlatformBridge {
   getSystemInfo(): Promise<SystemInfo>;
@@ -123,13 +150,9 @@ export interface IPlatformBridge {
   }): Promise<string | null>;
   registerPreviewSession?(options: RegisterPreviewSessionOptions): Promise<PreviewSessionRegistrationResult>;
   revokePreviewSession?(token: string): Promise<void>;
-  saveFile?(options: {
-    fileName: string;
-    content: string;
-    isBase64?: boolean;
-    sourcePath?: string;
-    remoteUrl?: string;
-  }): Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  saveFile?(options: SaveFileItemOptions): Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  saveFilesBatch?(options: { items: SaveFileItemOptions[]; title?: string }): Promise<SaveFilesBatchResult>;
+  shareFiles?(options: { items: SaveFileItemOptions[]; title?: string; dialogTitle?: string }): Promise<ShareFilesResult>;
   showSaveDialog?(options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null>;
   showOpenDialog?(options: { title?: string; properties?: string[]; filters?: { name: string; extensions: string[] }[] }): Promise<string[] | null>;
 
