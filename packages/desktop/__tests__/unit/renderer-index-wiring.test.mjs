@@ -82,6 +82,16 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
   assert.match(source, /onQueuedSubmitRace: \(sid, gw\) => \{ if \(isFocusedGatewaySession\(state, sid, gw\)\) return messageLoadingService\.refreshActiveSession\(\{ forceRefreshAfterReconnect: true, checkLiveTurn: true \}\); \}/);
   assert.match(source, /getTurnStartedSessionId: \(\) => turnStartedSessionId/);
   assert.match(source, /onEnterStage: \(\) => \{ void messageLoadingService\.refreshActiveSession\(\{ checkLiveTurn: true \}\); \}/);
+  assert.match(
+    source,
+    /onMultiGatewayConnected:\s*\([^)]*trigger\)\s*=>\s*\{[\s\S]{0,120}?foregroundSyncCoordinator\.syncOnConnected\(trigger\)/,
+    'onMultiGatewayConnected 必须透传 trigger 给 foregroundSyncCoordinator.syncOnConnected(trigger)',
+  );
+  assert.doesNotMatch(
+    source,
+    /onMultiGatewayConnected:[\s\S]{0,80}?syncOnConnected\('connected'\)/,
+    '禁止在 onMultiGatewayConnected 中写死 connected 而吞掉重连信号',
+  );
   assert.match(source, /resetActiveStreamingState:[\s\S]*?turnExecutionService\.disarmTurnWatchdog\(\)/);
 
   const req = createRequire(import.meta.url);

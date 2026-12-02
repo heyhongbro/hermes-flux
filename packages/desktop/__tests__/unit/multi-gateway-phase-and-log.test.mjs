@@ -95,6 +95,7 @@ test('MultiGateway connectionPhase 收敛、首次连上触发 sync 与焦点切
   state.connectionPhase = 'connecting';
   state.gatewayConnecting = true;
   state.activeGatewayId = 'gw-a';
+  state.activeLiveSessionId = 'live-a';
   state.activeFocus = { type: 'session', sessionId: 's-a', gatewayId: 'gw-a' };
 
   const wiring = createDesktopMultiGatewayWiring({
@@ -108,8 +109,8 @@ test('MultiGateway connectionPhase 收敛、首次连上触发 sync 与焦点切
           : { ok: false, latency: 2, message: '401 Unauthorized' };
       },
     }),
-    onMultiGatewayConnected: (gwId, isFirstOnline) => {
-      connectedCallbacks.push({ gwId, isFirstOnline });
+    onMultiGatewayConnected: (gwId, isFirstOnline, trigger) => {
+      connectedCallbacks.push({ gwId, isFirstOnline, trigger });
     },
     render: () => {},
   });
@@ -129,7 +130,10 @@ test('MultiGateway connectionPhase 收敛、首次连上触发 sync 与焦点切
     assert.equal(state.gatewayConnected, true);
     assert.equal(state.connectionPhase, 'connected');
     assert.equal(state.gatewayConnecting, false);
-    assert.deepEqual(connectedCallbacks, [{ gwId: 'gw-a', isFirstOnline: true }]);
+    assert.deepEqual(connectedCallbacks, [{ gwId: 'gw-a', isFirstOnline: true, trigger: 'connected' }]);
+
+    wiring.coordinator.getHandleRegistry('gw-a').register({ storedId: 's-a', liveId: 'live-a' });
+    wiring.coordinator.getHandleRegistry('gw-b').register({ storedId: 's-b', liveId: 'live-b' });
 
     // 3. gw-b 若正在 CONNECTING，切换焦点到 gw-b 反映 connecting；wakeAllSlots('focus') 不得销毁在途 socket
     const sockCountBeforeWake = sockets.length;
@@ -162,6 +166,28 @@ test('MultiGateway connectionPhase 收敛、首次连上触发 sync 与焦点切
     wiring.coordinator.refreshActiveOfflineState();
     assert.equal(state.connectionPhase, 'connected');
     assert.equal(state.connectionAuthError, false);
+
+    // 6. gw-a 断线只清理 gw-a 句柄与聚焦 activeLiveSessionId；重连后触发 'reconnected'
+    assert.equal(wiring.coordinator.getHandleRegistry('gw-b').getRegisteredLiveId('s-b'), null, '步骤 5 gw-b 断线应已清理 gw-b 句柄');
+    wiring.coordinator.getHandleRegistry('gw-b').register({ storedId: 's-b', liveId: 'live-b' });
+    state.activeLiveSessionId = 'live-a';
+    wiring.coordinator.disconnectGateway('gw-a');
+    assert.equal(state.activeLiveSessionId, '', '聚焦 gw-a 断线必须清零 activeLiveSessionId');
+    assert.equal(wiring.coordinator.getHandleRegistry('gw-a').getRegisteredLiveId('s-a'), null);
+    assert.equal(wiring.coordinator.getHandleRegistry('gw-b').getRegisteredLiveId('s-b'), 'live-b');
+
+    // 切焦点到 offline 的 gw-b 后由 gw-a 作为首个上线/重连非聚焦槽触发（覆盖 !focusedBecameOnline 分支）
+    state.activeFocus = { type: 'session', sessionId: 's-b', gatewayId: 'gw-b' };
+    state.activeGatewayId = 'gw-b';
+    state.activeLiveSessionId = 'live-b';
+    const reconnectP = wiring.runtime.connectGateway('gw-a');
+    await flushMicrotasks();
+    const sockA2 = sockets.filter((s) => s.url.includes('9119')).at(-1);
+    sockA2.openNow();
+    await flushMicrotasks();
+    await reconnectP;
+    assert.deepEqual(connectedCallbacks.at(-1), { gwId: 'gw-a', isFirstOnline: true, trigger: 'reconnected' });
+    assert.equal(state.activeLiveSessionId, 'live-b', '非聚焦槽断线/重连不得误清当前焦点 activeLiveSessionId');
   } finally {
     wiring.runtime.dispose();
     if (prevWs === undefined) delete globalThis.WebSocket;

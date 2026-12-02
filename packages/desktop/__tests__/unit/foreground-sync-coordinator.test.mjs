@@ -77,7 +77,7 @@ function createHarness(overrides = {}) {
       calls.push('fetchProjects');
     },
     refreshActiveSession: async (opts) => {
-      calls.push(['refreshActiveSession', Boolean(opts?.forceRefreshAfterReconnect)]);
+      calls.push(['refreshActiveSession', Boolean(opts?.forceRefreshAfterReconnect), Boolean(opts?.checkLiveTurn)]);
       if (overrides.onRefreshActiveSession) await overrides.onRefreshActiveSession(opts);
     },
     refreshGroupRoomLog: async (roomId) => {
@@ -131,13 +131,24 @@ test('createForegroundSyncCoordinator: connected/reconnected 与静默/慢速 re
   assert.equal(h.state.connectionPhase, 'connected');
   assert.deepEqual(h.phases, [], '快路径不得额外闪烁 syncing/synced');
 
-  // 2. 3000ms 节流期内忽略重复唤醒；force: true 必须放行
+  // 2. 3000ms 节流期内忽略重复唤醒；force: true 或真实 onAppPause 后必须放行且均带 checkLiveTurn: true
   const callsBeforeThrottle = h.calls.length;
   h.setNow(11_000);
   await h.coordinator.syncOnResumeAlive();
   assert.equal(h.calls.length, callsBeforeThrottle, '节流窗口内不得重复发请求');
   await h.coordinator.syncOnResumeAlive({ force: true });
   assert.ok(h.calls.length > callsBeforeThrottle, 'force: true 必须绕过节流');
+  assert.deepEqual(
+    h.calls.filter((c) => Array.isArray(c) && c[0] === 'refreshActiveSession').at(-1),
+    ['refreshActiveSession', false, true],
+    'resume-alive 必须携带 checkLiveTurn: true',
+  );
+
+  const callsBeforePause = h.calls.length;
+  h.setNow(11_500);
+  h.coordinator.onAppPause();
+  await h.coordinator.syncOnResumeAlive();
+  assert.ok(h.calls.length > callsBeforePause, 'onAppPause 后切回前台即使在 3000ms 内也不得被节流吞掉');
 
   // 3. 慢速 resume-alive (>40ms) 触发 syncing -> synced -> connected
   const slow = createDeferred();
@@ -162,7 +173,13 @@ test('createForegroundSyncCoordinator: connected/reconnected 与静默/慢速 re
   assert.ok(hConn.phases.includes('synced'));
   assert.deepEqual(
     hConn.calls.find((c) => Array.isArray(c) && c[0] === 'refreshActiveSession'),
-    ['refreshActiveSession', true],
+    ['refreshActiveSession', true, true],
+  );
+  await hConn.coordinator.syncOnConnected('connected');
+  assert.deepEqual(
+    hConn.calls.filter((c) => Array.isArray(c) && c[0] === 'refreshActiveSession').at(-1),
+    ['refreshActiveSession', false, true],
+    'connected 路径也必须携带 checkLiveTurn: true',
   );
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(hConn.state.connectionPhase, 'connected');
@@ -190,7 +207,7 @@ test('createForegroundSyncCoordinator: 单飞队列按触发权重升级且 onAp
 
   const refreshCalls = h.calls.filter((c) => Array.isArray(c) && c[0] === 'refreshActiveSession');
   assert.equal(refreshCalls.length, 2, '合并在飞队列后应多补跑一轮高权重触发');
-  assert.deepEqual(refreshCalls[1], ['refreshActiveSession', true], '高权重 reconnected 不得被后到的 resume-alive 降级覆盖');
+  assert.deepEqual(refreshCalls[1], ['refreshActiveSession', true, true], '高权重 reconnected 不得被后到的 resume-alive 降级覆盖');
 
   // onAppPause 清理 synced 定时器
   h.coordinator.onAppPause();
