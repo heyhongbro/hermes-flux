@@ -40,6 +40,7 @@ import {
 } from '@hermes-flux/core';
 import { createFileViewerTransferHelper, type DeliverableTransferItem } from './fileViewerTransfer.js';
 import { createArtifactsPaneController } from './artifactsPaneController.js';
+import { bindInspectorTreeResizeHandle } from '../bootstrap/appBootstrap.js';
 import {
   resolveDeliverableDisplayName,
   type InspectorTab,
@@ -1288,6 +1289,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     if (treeFilterInput) {
       treeFilterInput.oninput = () => setFileTreeFilter(treeFilterInput.value);
     }
+    bindInspectorTreeResizeHandle();
 
     const artifactsFilterInput = document.getElementById('inspector-artifacts-filter-input') as HTMLInputElement | null;
     if (artifactsFilterInput) {

@@ -74,12 +74,22 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
 
     assert.ok(html.includes('class="inspector-floating-window"'), '必须包在四边框悬浮窗容器中');
     assert.ok(html.includes('class="inspector-file-tree-pane"'), '默认渲染左侧文件树面板');
+    assert.ok(html.includes('class="inspector-tree-resize-handle"') && html.includes('data-inspector-tree-handle="true"'), '展开左侧树时必须渲染拖拽调宽分隔条');
     assert.ok(html.includes('data-tree-dir="/repo/src"'), '目录节点必须挂载 data-tree-dir');
     assert.ok(html.includes('data-tree-dir="/repo/docs"') && html.includes('aria-expanded="false"'), '未展开目录必须显示关闭态且不渲染子项');
     assert.equal(html.includes('data-tree-file="/repo/docs/guide.md"'), false);
     assert.ok(html.includes('data-tree-file="/repo/src/app.ts"'), '已展开目录的子文件必须可见');
     assert.ok(html.includes('data-tree-file="/repo/src/app.ts"') && html.includes('inspector-tree-file active'), '当前激活文件必须高亮');
     assert.ok(html.includes('vertical-tab-item active-tab'), '展开态常驻竖栏按钮必须激活高亮');
+
+    // 成果物清单页签展开时同样必须渲染拖拽调宽分隔条
+    const artifactsPaneHtml = renderInspectionPod({
+      collapsed: false,
+      activeTab: 'artifacts',
+      gatewayConnected: true,
+      deliverables: [],
+    });
+    assert.ok(artifactsPaneHtml.includes('class="inspector-tree-resize-handle"') && artifactsPaneHtml.includes('data-inspector-tree-handle="true"'));
 
     // 过滤状态自动展开并支持关键字无匹配态
     const filtered = renderInspectionPod({
@@ -99,7 +109,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     });
     assert.ok(noMatch.includes('未找到匹配的文件'));
 
-    // 折叠左侧树后必须展示右侧标签栏展开入口
+    // 折叠左侧树后必须展示右侧标签栏展开入口，且不渲染分隔条
     const collapsedTreeHtml = renderInspectionPod({
       collapsed: false,
       gatewayConnected: true,
@@ -107,6 +117,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       fileTreeCollapsed: true,
     });
     assert.equal(collapsedTreeHtml.includes('class="inspector-file-tree-pane"'), false);
+    assert.equal(collapsedTreeHtml.includes('data-inspector-tree-handle="true"'), false);
     assert.ok(collapsedTreeHtml.includes('id="btn-file-tree-expand"'));
   });
 

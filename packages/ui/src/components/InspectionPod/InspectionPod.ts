@@ -189,9 +189,14 @@ export function renderInspectionPod(props: InspectionPodProps): string {
          </button>`
       : '';
 
+    const treeResizeHandleHtml = !treeCollapsed
+      ? `<div class="inspector-tree-resize-handle" data-inspector-tree-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>`
+      : '';
+
     innerFilesHtml = `
         <div class="inspector-floating-window">
           ${treePaneHtml}
+          ${treeResizeHandleHtml}
 
           <div class="inspector-work-pane">
             <!-- Row 1: File Tabs Bar + Window Controls -->

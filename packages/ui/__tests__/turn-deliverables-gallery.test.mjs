@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { TurnDeliverables } from '../dist/components-react/conversation/TurnDeliverables.js';
 import { MediaLightbox } from '../dist/components-react/conversation/MediaLightbox.js';
@@ -150,4 +153,17 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   tdItems = [];
   minView.rerender();
   minView.unmount();
+});
+
+test('conversation.css: 成果物画廊使用容器查询按宽度自适应 2/3/4/5 列且不再写死 660px', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const css = fs.readFileSync(path.resolve(here, '../src/styles/conversation.css'), 'utf8');
+  assert.ok(css.includes('container-name: deliverables;'), '必须定义 deliverables 容器查询作用域');
+  assert.ok(css.includes('@container deliverables (min-width: 520px)'), '缺少 520px 3列断点');
+  assert.ok(css.includes('@container deliverables (min-width: 700px)'), '缺少 700px 4列断点');
+  assert.ok(css.includes('@container deliverables (min-width: 940px)'), '缺少 940px 5列断点');
+  assert.ok(css.includes('--deliverables-cols: 4;'), '缺少 4 列自适应变量');
+  assert.ok(css.includes('--deliverables-cols: 5;'), '缺少 5 列自适应变量');
+  const imagesBlock = /\.conv-deliverables__images\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.equal(/max-width:\s*660px/.test(imagesBlock), false, '.conv-deliverables__images 不得再写死 660px');
 });

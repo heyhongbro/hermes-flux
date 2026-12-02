@@ -13,6 +13,10 @@ import {
   resolveRightRailSpec,
   restoreRailWidths,
   bindRailResizeEvents,
+  bindInspectorTreeResizeHandle,
+  clampInspectorTreeWidth,
+  INSPECTOR_TREE_WIDTH,
+  INSPECTOR_TREE_STORAGE_KEY,
   isConversationDemoMode,
   injectConversationDemo,
   createAppBootstrap,
@@ -337,5 +341,159 @@ test('AppBootstrap: setupGlobalEventListeners 统一接管焦点/可见性/网�
     globalThis.window = savedWin;
     if (savedNavDesc) Object.defineProperty(globalThis, 'navigator', savedNavDesc);
     else delete globalThis.navigator;
+  }
+});
+
+test('AppBootstrap: INSPECTOR_TREE_WIDTH 夹取、restoreRailWidths 恢复与 bindInspectorTreeResizeHandle 拖拽/键盘/双击调宽', () => {
+  assert.deepEqual(INSPECTOR_TREE_WIDTH, { min: 200, max: 520, defaultValue: 280 });
+  assert.equal(clampInspectorTreeWidth(null), 280);
+  assert.equal(clampInspectorTreeWidth('90'), 200);
+  assert.equal(clampInspectorTreeWidth('999'), 520);
+  assert.equal(clampInspectorTreeWidth('400', 340), 340);
+
+  const savedDoc = globalThis.document;
+  const savedWin = globalThis.window;
+  const savedLS = globalThis.localStorage;
+  const savedGCS = globalThis.getComputedStyle;
+  const savedRAF = globalThis.requestAnimationFrame;
+  const savedCAF = globalThis.cancelAnimationFrame;
+
+  const props = new Map();
+  const attrs = new Map();
+  const store = new Map([[INSPECTOR_TREE_STORAGE_KEY, '360']]);
+  const winListeners = new Map();
+  let containerWidth = 700;
+  let capturedId = null;
+  let releasedId = null;
+
+  const handle = {
+    closest: (sel) =>
+      sel === '.inspector-floating-window'
+        ? { getBoundingClientRect: () => ({ width: containerWidth }) }
+        : null,
+    setPointerCapture: (id) => { capturedId = id; },
+    releasePointerCapture: (id) => { releasedId = id; },
+    ondblclick: null,
+    onkeydown: null,
+    onpointerdown: null,
+  };
+
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+  };
+  globalThis.document = {
+    documentElement: {
+      style: { setProperty: (k, v) => { props.set(k, v); } },
+      setAttribute: (k, v) => { attrs.set(k, v); },
+      removeAttribute: (k) => { attrs.delete(k); },
+    },
+    querySelector: (sel) => (sel === '[data-inspector-tree-handle="true"]' ? handle : null),
+  };
+  globalThis.window = {
+    innerWidth: 1440,
+    addEventListener: (t, fn) => {
+      if (!winListeners.has(t)) winListeners.set(t, []);
+      winListeners.get(t).push(fn);
+    },
+    removeEventListener: (t, fn) => {
+      const arr = winListeners.get(t);
+      if (arr) {
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      }
+    },
+  };
+  globalThis.getComputedStyle = () => ({
+    getPropertyValue: (k) => props.get(k) || '',
+  });
+  globalThis.requestAnimationFrame = (cb) => { cb(0); return 1; };
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const restored = restoreRailWidths();
+    assert.deepEqual(restored, { left: LEFT_RAIL_WIDTH.defaultValue, right: RIGHT_RAIL_WIDTH.defaultValue });
+    assert.equal(props.get('--inspector-tree-w'), '360px');
+
+    bindInspectorTreeResizeHandle();
+    assert.equal(typeof handle.onpointerdown, 'function');
+
+    // 非主键忽略
+    handle.onpointerdown({ button: 2, preventDefault() {}, stopPropagation() {} });
+    assert.equal(attrs.get('data-rail-resizing'), undefined);
+
+    // 主键拖拽，受容器 65% 上限（700 * 0.65 = 455）夹取
+    handle.onpointerdown({
+      button: 0,
+      clientX: 300,
+      pointerId: 7,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.equal(capturedId, 7);
+    assert.equal(attrs.get('data-rail-resizing'), 'inspector-tree');
+    for (const fn of winListeners.get('pointermove') || []) {
+      fn({ clientX: 600 });
+    }
+    assert.equal(props.get('--inspector-tree-w'), '455px');
+    for (const fn of [...(winListeners.get('pointerup') || [])]) {
+      fn({ pointerId: 7 });
+    }
+    assert.equal(releasedId, 7);
+    assert.equal(store.get(INSPECTOR_TREE_STORAGE_KEY), '455');
+    assert.equal(attrs.get('data-rail-resizing'), undefined);
+
+    // 键盘微调 ArrowLeft / ArrowRight / Home
+    let prevented = 0;
+    handle.onkeydown({ key: 'ArrowLeft', preventDefault() { prevented += 1; } });
+    assert.equal(props.get('--inspector-tree-w'), '439px');
+    handle.onkeydown({ key: 'ArrowRight', preventDefault() { prevented += 1; } });
+    assert.equal(props.get('--inspector-tree-w'), '455px');
+    handle.onkeydown({ key: 'Home', preventDefault() { prevented += 1; } });
+    assert.equal(props.get('--inspector-tree-w'), '280px');
+    assert.equal(prevented, 3);
+
+    // 双击复位
+    props.set('--inspector-tree-w', '400px');
+    handle.ondblclick({ stopPropagation() {} });
+    assert.equal(props.get('--inspector-tree-w'), '280px');
+    assert.equal(store.get(INSPECTOR_TREE_STORAGE_KEY), '280');
+
+    // 无 querySelector / 未命中句柄 / 无 closest / 捕获抛错 / 未决 RAF 取消分支全覆盖
+    globalThis.document.querySelector = undefined;
+    bindInspectorTreeResizeHandle();
+    globalThis.document.querySelector = () => null;
+    bindInspectorTreeResizeHandle();
+
+    let cancelledRaf = 0;
+    const bareHandle = {
+      setPointerCapture: () => { throw new Error('no capture'); },
+      releasePointerCapture: () => { throw new Error('no release'); },
+      ondblclick: null,
+      onkeydown: null,
+      onpointerdown: null,
+    };
+    globalThis.document.querySelector = () => bareHandle;
+    globalThis.requestAnimationFrame = () => 99;
+    globalThis.cancelAnimationFrame = (id) => { cancelledRaf = id; };
+    bindInspectorTreeResizeHandle();
+    bareHandle.onkeydown({ key: 'Enter', preventDefault() {} });
+    bareHandle.onpointerdown({ button: 0, clientX: 100, pointerId: 1, preventDefault() {}, stopPropagation() {} });
+    for (const fn of winListeners.get('pointermove') || []) {
+      fn({ clientX: 250 });
+      fn({ clientX: 400 });
+    }
+    for (const fn of [...(winListeners.get('pointercancel') || [])]) {
+      fn({ pointerId: 1 });
+    }
+    assert.equal(cancelledRaf, 99);
+    assert.equal(store.get(INSPECTOR_TREE_STORAGE_KEY), '520');
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.window = savedWin;
+    globalThis.localStorage = savedLS;
+    globalThis.getComputedStyle = savedGCS;
+    globalThis.requestAnimationFrame = savedRAF;
+    globalThis.cancelAnimationFrame = savedCAF;
   }
 });
