@@ -761,24 +761,62 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
             )}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>`;
 
         if (viewMode === 'grid') {
+          const escapedName = escapeInspectorHtml(item.name);
+          const escapedTitle = escapeInspectorHtml(item.path);
+          const baseAttrs = `type="button" data-testid="desktop-artifact-row" data-artifact-file="${escapeInspectorHtml(
+            item.path,
+          )}" data-artifact-kind="${escapeInspectorHtml(item.kind)}" data-selected="${
+            isSelected ? 'true' : 'false'
+          }" title="${escapedTitle}" aria-label="${escapedName}"`;
+
+          if (item.kind === 'image') {
+            return `
+            <button
+              ${baseAttrs}
+              class="inspector-artifact-grid-card inspector-artifact-grid-card--media ${isActive ? 'active' : ''} ${
+                isSelected ? 'selected' : ''
+              }"
+            >
+              <span class="inspector-artifact-grid-media">${visual}</span>
+              <span class="inspector-artifact-grid-scrim"><span class="inspector-artifact-grid-caption">${escapedName}</span></span>
+              ${checkHtml}
+            </button>
+          `;
+          }
+
+          if (item.kind === 'video') {
+            const extPill = item.extLabel
+              ? `<span class="inspector-artifact-grid-ext-pill">${escapeInspectorHtml(item.extLabel)}</span>`
+              : '';
+            return `
+            <button
+              ${baseAttrs}
+              class="inspector-artifact-grid-card inspector-artifact-grid-card--media inspector-artifact-grid-card--video ${
+                isActive ? 'active' : ''
+              } ${isSelected ? 'selected' : ''}"
+            >
+              <span class="inspector-artifact-grid-media inspector-artifact-grid-media--video">
+                <span class="inspector-artifact-grid-play" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+                ${extPill}
+              </span>
+              <span class="inspector-artifact-grid-scrim"><span class="inspector-artifact-grid-caption">${escapedName}</span></span>
+              ${checkHtml}
+            </button>
+          `;
+          }
+
           return `
             <button
-              type="button"
-              class="inspector-artifact-grid-card ${isActive ? 'active' : ''} ${isSelected ? 'selected' : ''}"
-              data-testid="desktop-artifact-row"
-              data-artifact-file="${escapeInspectorHtml(item.path)}"
-              data-artifact-kind="${escapeInspectorHtml(item.kind)}"
-              data-selected="${isSelected ? 'true' : 'false'}"
-              title="${escapeInspectorHtml(item.path)}"
+              ${baseAttrs}
+              class="inspector-artifact-grid-card inspector-artifact-grid-card--doc ${isActive ? 'active' : ''} ${
+                isSelected ? 'selected' : ''
+              }"
             >
-              <div class="inspector-artifact-grid-media">
+              <span class="inspector-artifact-grid-doc-body">
                 ${visual}
-                ${checkHtml}
-              </div>
-              <div class="inspector-artifact-grid-meta">
-                <span class="inspector-artifact-name">${escapeInspectorHtml(item.name)}</span>
-                <span class="inspector-artifact-sub">${extMeta}${timeMeta}</span>
-              </div>
+                <span class="inspector-artifact-grid-doc-name">${escapedName}</span>
+              </span>
+              ${checkHtml}
             </button>
           `;
         }

@@ -438,6 +438,9 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     });
     assert.ok(gridBatchHtml.includes('data-view-mode="grid"'));
     assert.ok(gridBatchHtml.includes('data-testid="desktop-artifacts-batch-bar"'));
+    assert.ok(gridBatchHtml.includes('inspector-artifact-grid-card--media'));
+    assert.ok(gridBatchHtml.includes('inspector-artifact-grid-scrim'));
+    assert.equal(gridBatchHtml.includes('inspector-artifact-time'), false, '网格视图应为纯净缩略图，不渲染时间元数据');
     assert.ok(gridBatchHtml.includes('release-timeline.png'));
     assert.equal(gridBatchHtml.includes('release-report.html'), false, '分类筛选为图片时应隐藏文档条目');
 
@@ -452,8 +455,33 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       artifactsSelectMode: true,
       artifactsSelectedPaths: [],
     });
+    assert.ok(docZeroSelHtml.includes('inspector-artifact-grid-card--doc'));
+    assert.ok(docZeroSelHtml.includes('inspector-artifact-grid-doc-name'));
     assert.ok(docZeroSelHtml.includes('release-report.html'));
     assert.ok(docZeroSelHtml.includes('disabled'));
+
+    const videoGridHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: [
+        {
+          id: 'vid-1',
+          kind: 'video',
+          path: '/workspace/demo.mp4',
+          name: 'demo.mp4',
+          extLabel: 'MP4',
+          timeLabel: '12-02 15:40',
+        },
+      ],
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'all',
+      artifactsViewMode: 'grid',
+    });
+    assert.ok(videoGridHtml.includes('inspector-artifact-grid-card--video'));
+    assert.ok(videoGridHtml.includes('inspector-artifact-grid-play'));
+    assert.ok(videoGridHtml.includes('inspector-artifact-grid-ext-pill'));
+    assert.ok(videoGridHtml.includes('MP4'));
 
     const videoEmptyHtml = renderInspectionPod({
       collapsed: false,
