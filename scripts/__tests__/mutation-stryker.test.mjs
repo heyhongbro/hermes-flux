@@ -16,9 +16,13 @@ import {
   validateDomainFiles,
 } from '../gates/mutation-stryker.mjs';
 import {
+  discoverUnitTestsForSource,
+  mergeDesktopBuildCommands,
+  normalizeHunkRanges,
   parseChangedCliArgs,
   parseMutateSpec,
   parseUnifiedDiffHunks,
+  planIncrementalMutationTargets,
   selectAffectedDomains,
 } from '../gates/mutation-stryker-changed.mjs';
 
@@ -408,4 +412,236 @@ test('parseChangedCliArgs: 校验标志、PR_BASE_REF 与 MANUAL_MUTATION_DOMAIN
   ]) {
     assert.equal(parseChangedCliArgs(args, env, { cache: {} }).ok, false);
   }
+});
+
+test('parseCliArgs: 支持 --target-json 且与 --domain / --list 互斥', () => {
+  const targetRun = parseCliArgs(['--target-json=/tmp/t.json', '--concurrency=4']);
+  assert.deepEqual(targetRun, {
+    ok: true,
+    action: 'run-target',
+    targetJsonPath: '/tmp/t.json',
+    concurrency: 4,
+  });
+
+  for (const bad of [
+    ['--target-json='],
+    ['--target-json=/tmp/a.json', '--target-json=/tmp/b.json'],
+    ['--target-json=/tmp/a.json', '--domain=cache'],
+    ['--list', '--target-json=/tmp/a.json'],
+  ]) {
+    assert.equal(parseCliArgs(bad).ok, false, `必须拒绝参数: ${JSON.stringify(bad)}`);
+  }
+});
+
+test('evaluateMutationReport: 支持 allowZeroMutants 与 covered 计分口径', () => {
+  // 1. allowZeroMutants: true 时 0 有效变异体安全放行，但有 CompileError 仍拦截
+  const zeroSkipped = evaluateMutationReport(
+    { files: { 'a.ts': { mutants: [] } } },
+    { minScore: 75, allowZeroMutants: true },
+  );
+  assert.equal(zeroSkipped.ok, true);
+  assert.equal(zeroSkipped.skippedZeroMutants, true);
+
+  const zeroWithCompileErr = evaluateMutationReport(
+    { files: { 'a.ts': { mutants: [{ id: 'c1', status: 'CompileError' }] } } },
+    { minScore: 75, allowZeroMutants: true },
+  );
+  assert.equal(zeroWithCompileErr.ok, false);
+
+  // 2. scoreMode: 'covered' 对 partialFile 域按 coveredScore 判定，全 NoCoverage 仍失败
+  const coveredPass = evaluateMutationReport(
+    {
+      files: {
+        'a.ts': {
+          mutants: [
+            ...Array.from({ length: 8 }, (_, i) => ({ id: `k${i}`, status: 'Killed' })),
+            ...Array.from({ length: 2 }, (_, i) => ({ id: `s${i}`, status: 'Survived' })),
+            ...Array.from({ length: 10 }, (_, i) => ({ id: `n${i}`, status: 'NoCoverage' })),
+          ],
+        },
+      },
+    },
+    { minScore: 80, scoreMode: 'covered' },
+  );
+  assert.equal(coveredPass.ok, true);
+  assert.equal(coveredPass.scores.mutationScore, 40);
+  assert.equal(coveredPass.scores.coveredScore, 80);
+
+  const coveredFailLow = evaluateMutationReport(
+    {
+      files: {
+        'a.ts': {
+          mutants: [
+            { id: 'k1', status: 'Killed' },
+            { id: 's1', status: 'Survived' },
+            { id: 'n1', status: 'NoCoverage' },
+          ],
+        },
+      },
+    },
+    { minScore: 80, scoreMode: 'covered' },
+  );
+  assert.equal(coveredFailLow.ok, false);
+  assert.ok(coveredFailLow.failures.some((f) => f.includes('被测变异得分')));
+
+  const coveredAllNoCov = evaluateMutationReport(
+    { files: { 'a.ts': { mutants: [{ id: 'n1', status: 'NoCoverage' }] } } },
+    { minScore: 80, scoreMode: 'covered' },
+  );
+  assert.equal(coveredAllNoCov.ok, false);
+});
+
+test('normalizeHunkRanges & mergeDesktopBuildCommands: 排序截断合并区间与合并桌面单测构建参数', () => {
+  assert.deepEqual(
+    normalizeHunkRanges([[20, 25], [3, 6], [7, 10], [8, 12], [90, 120]], 30),
+    [[3, 12], [20, 25]],
+  );
+  assert.deepEqual(normalizeHunkRanges([], 30), []);
+  assert.equal(
+    mergeDesktopBuildCommands([
+      'node scripts/gates/build-desktop-unit.mjs src/renderer/a.ts',
+      'node scripts/gates/build-desktop-unit.mjs src/renderer/a.ts src/renderer/b.ts',
+    ]),
+    'node scripts/gates/build-desktop-unit.mjs src/renderer/a.ts src/renderer/b.ts',
+  );
+});
+
+test('discoverUnitTestsForSource: 自动发现 desktop/core/ui 关联单测并跳过入口胶水', () => {
+  const files = new Map([
+    [
+      'packages/desktop/__tests__/unit/demo.test.mjs',
+      "import { x } from '../../dist/renderer/services/demoSvc.mjs';\n",
+    ],
+    [
+      'packages/core/src/math/calc.ts',
+      'export function addValues(a, b) { return a + b; }\n',
+    ],
+    [
+      'packages/core/__tests__/math/calc.test.mjs',
+      'import { addValues } from "../../dist/math/calc.js";\naddValues(1, 2);\n',
+    ],
+    [
+      'packages/ui/src/lib/badge.ts',
+      'export const resolveBadge = () => "ok";\n',
+    ],
+    [
+      'packages/ui/__tests__/badge.test.mjs',
+      'resolveBadge();\n',
+    ],
+  ]);
+  const opts = {
+    readText: (rel) => files.get(rel) ?? '',
+    listTests: (dirRel) => [...files.keys()].filter((k) => k.startsWith(dirRel)),
+  };
+
+  const desk = discoverUnitTestsForSource('packages/desktop/src/renderer/services/demoSvc.ts', REPO_ROOT, opts);
+  assert.deepEqual(desk, {
+    testFiles: ['packages/desktop/__tests__/unit/demo.test.mjs'],
+    buildCommand: 'node scripts/gates/build-desktop-unit.mjs src/renderer/services/demoSvc.ts',
+    minScore: 75,
+    source: 'auto-desktop',
+  });
+
+  const core = discoverUnitTestsForSource('packages/core/src/math/calc.ts', REPO_ROOT, opts);
+  assert.equal(core.source, 'auto-core');
+  assert.deepEqual(core.testFiles, ['packages/core/__tests__/math/calc.test.mjs']);
+
+  const ui = discoverUnitTestsForSource('packages/ui/src/lib/badge.ts', REPO_ROOT, opts);
+  assert.equal(ui.source, 'auto-ui');
+  assert.deepEqual(ui.testFiles, ['packages/ui/__tests__/badge.test.mjs']);
+
+  assert.equal(
+    discoverUnitTestsForSource('packages/mobile/src/capacitor-bridge.ts', REPO_ROOT, opts),
+    null,
+  );
+});
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
+
+test('planIncrementalMutationTargets: 覆盖已登记增量 diff、未登记自动发现、仅改测试守卫与无测试源码上报', () => {
+  const miniDomains = {
+    watchdog: {
+      title: 'Watchdog',
+      partialFile: true,
+      mutate: ['packages/desktop/src/renderer/services/turnExecutionService.ts'],
+      testFiles: ['packages/desktop/__tests__/unit/turnExecutionService.watchdog.test.mjs'],
+      buildCommand: 'node scripts/gates/build-desktop-unit.mjs src/renderer/services/turnExecutionService.ts',
+      minScore: 80,
+    },
+    submit: {
+      title: 'Submit',
+      partialFile: true,
+      mutate: ['packages/desktop/src/renderer/services/turnExecutionService.ts'],
+      testFiles: ['packages/desktop/__tests__/unit/turnExecutionService.submit.test.mjs'],
+      buildCommand: 'node scripts/gates/build-desktop-unit.mjs src/renderer/services/turnExecutionService.ts',
+      minScore: 85,
+    },
+    cache: {
+      title: 'Cache',
+      mutate: ['packages/core/src/cache/cacheMerge.ts'],
+      testFiles: ['packages/core/__tests__/cache/cache-merge.test.mjs'],
+      buildCommand: 'npm run build:core',
+      minScore: 70,
+    },
+  };
+
+  const textMap = new Map([
+    ['packages/desktop/src/renderer/services/turnExecutionService.ts', Array(100).fill('line').join('\n')],
+    ['packages/desktop/src/renderer/services/newSvc.ts', Array(50).fill('line').join('\n')],
+    [
+      'packages/desktop/__tests__/unit/newSvc.test.mjs',
+      "import { run } from '../../dist/renderer/services/newSvc.mjs';\n",
+    ],
+    ['packages/desktop/src/renderer/services/orphanSvc.ts', Array(20).fill('line').join('\n')],
+  ]);
+
+  const plan = planIncrementalMutationTargets(
+    {
+      changedFiles: [
+        'packages/desktop/src/renderer/services/turnExecutionService.ts',
+        'packages/desktop/src/renderer/services/newSvc.ts',
+        'packages/desktop/__tests__/unit/newSvc.test.mjs',
+        'packages/desktop/src/renderer/services/orphanSvc.ts',
+        'packages/core/__tests__/cache/cache-merge.test.mjs',
+        'packages/desktop/src/renderer/index.ts',
+      ],
+      changedRangesByFile: new Map([
+        ['packages/desktop/src/renderer/services/turnExecutionService.ts', [[10, 15], [16, 20]]],
+        ['packages/desktop/src/renderer/services/newSvc.ts', [[5, 8]]],
+      ]),
+    },
+    miniDomains,
+    {
+      readText: (rel) => textMap.get(rel) ?? '',
+      listTests: (dirRel) => [...textMap.keys()].filter((k) => k.startsWith(dirRel)),
+    },
+  );
+
+  // 1. 同文件多域合并 + diff hunk 合并为 :10-20
+  const turnTarget = plan.targets.find((t) =>
+    t.mutate[0].startsWith('packages/desktop/src/renderer/services/turnExecutionService.ts:'),
+  );
+  assert.ok(turnTarget);
+  assert.equal(turnTarget.kind, 'diff');
+  assert.deepEqual(turnTarget.mutate, ['packages/desktop/src/renderer/services/turnExecutionService.ts:10-20']);
+  assert.equal(turnTarget.testFiles.length, 2);
+  assert.equal(turnTarget.minScore, 80);
+  assert.equal(turnTarget.allowZeroMutants, true);
+
+  // 2. 未登记源码自动发现单测
+  const newTarget = plan.targets.find((t) =>
+    t.mutate[0].startsWith('packages/desktop/src/renderer/services/newSvc.ts:'),
+  );
+  assert.ok(newTarget);
+  assert.deepEqual(newTarget.mutate, ['packages/desktop/src/renderer/services/newSvc.ts:5-8']);
+  assert.deepEqual(newTarget.testFiles, ['packages/desktop/__tests__/unit/newSvc.test.mjs']);
+
+  // 3. 仅改测试文件触发 test-only 防删断言守卫
+  const cacheGuard = plan.targets.find((t) => t.id === 'cache');
+  assert.ok(cacheGuard);
+  assert.equal(cacheGuard.kind, 'test-only');
+  assert.equal(cacheGuard.allowZeroMutants, false);
+
+  // 4. 无法定位测试的源码显式进入 unmappedSourceFiles，入口胶水 index.ts 不误报
+  assert.deepEqual(plan.unmappedSourceFiles, ['packages/desktop/src/renderer/services/orphanSvc.ts']);
 });
