@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { attachGatewayWsProxy } from './lib/ws-proxy.mjs';
+import { buildStoreZip } from './lib/zip-store.mjs';
 import {
   assessDistFreshness,
   collectArtifactFingerprint,
@@ -787,6 +788,103 @@ async function start() {
       }
     }
 
+    // 2f. 批量打包下载（本地文件 / 远程网关流 / Data URL / 纯文本 -> 单一 ZIP 附件）
+    if (url.pathname === '/__gw/download-batch') {
+      if (!isLoopbackOrigin(req)) return sendJson({ error: 'Forbidden origin' }, 403);
+      if (req.method !== 'POST') return sendJson({ error: 'Method not allowed' }, 405);
+      const body = await readBody(req);
+      const items = Array.isArray(body?.items) ? body.items : [];
+      if (items.length === 0) {
+        return sendJson({ error: '没有可下载的文件', savedCount: 0, failedCount: 0 }, 400);
+      }
+
+      const entries = [];
+      const errors = [];
+      for (const item of items) {
+        const rawName = String(item?.fileName || 'download');
+        const sourcePath = typeof item?.sourcePath === 'string' ? item.sourcePath.trim() : '';
+        const content = typeof item?.content === 'string' ? item.content : '';
+        const remoteTarget =
+          (typeof item?.remoteUrl === 'string' && item.remoteUrl.trim()) ||
+          (content.startsWith('http://') || content.startsWith('https://') ? content : '');
+
+        try {
+          if (sourcePath) {
+            const resolved = !isEnvSecretPath(sourcePath) ? resolveInsideRoot(sourcePath) : null;
+            if (resolved && !isEnvSecretPath(path.relative(ROOT_REAL, resolved)) && fs.existsSync(resolved)) {
+              const st = fs.statSync(resolved);
+              if (st.isFile()) {
+                entries.push({ name: rawName || path.basename(resolved), data: fs.readFileSync(resolved) });
+                continue;
+              }
+            }
+            if (!remoteTarget && !content) {
+              errors.push(`${rawName}: 无法读取本地源文件`);
+              continue;
+            }
+          }
+
+          if (remoteTarget) {
+            const parsedRemote = new URL(remoteTarget);
+            if (parsedRemote.protocol !== 'http:' && parsedRemote.protocol !== 'https:') {
+              errors.push(`${rawName}: 非法远程下载地址`);
+              continue;
+            }
+            const cookie = getOriginCookie(parsedRemote.origin);
+            const upstreamHeaders = {
+              Origin: parsedRemote.origin,
+              ...(cookie ? { Cookie: cookie } : {}),
+            };
+            let dlRes = await fetch(remoteTarget, { headers: upstreamHeaders });
+            if (dlRes.status === 404 && parsedRemote.pathname.endsWith('/api/fs/download')) {
+              await dlRes.body?.cancel?.();
+              const pathParam = parsedRemote.searchParams.get('path') || '';
+              const fallbackUrl = `${parsedRemote.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
+              dlRes = await fetch(fallbackUrl, { headers: upstreamHeaders });
+            }
+            if (!dlRes.ok) {
+              await dlRes.body?.cancel?.();
+              errors.push(`${rawName}: HTTP ${dlRes.status}`);
+              continue;
+            }
+            const arrayBuffer = await dlRes.arrayBuffer();
+            entries.push({ name: rawName, data: Buffer.from(arrayBuffer) });
+            continue;
+          }
+
+          if (content.startsWith('data:')) {
+            const commaIdx = content.indexOf(',');
+            const b64 = commaIdx >= 0 ? content.slice(commaIdx + 1) : content;
+            entries.push({ name: rawName, data: Buffer.from(b64, 'base64') });
+          } else if (item?.isBase64) {
+            entries.push({ name: rawName, data: Buffer.from(content, 'base64') });
+          } else {
+            entries.push({ name: rawName, data: Buffer.from(content, 'utf8') });
+          }
+        } catch (err) {
+          errors.push(`${rawName}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      if (entries.length === 0) {
+        return sendJson(
+          { error: errors[0] || '批量下载失败', savedCount: 0, failedCount: items.length, errors },
+          502,
+        );
+      }
+
+      const zipBuf = buildStoreZip(entries);
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': String(zipBuf.length),
+        'Content-Disposition': 'attachment; filename="hermes-deliverables.zip"',
+        'X-Batch-Saved-Count': String(entries.length),
+        'X-Batch-Failed-Count': String(errors.length),
+      });
+      res.end(zipBuf);
+      return;
+    }
+
     // 3. 页面入口
     if (url.pathname === '/' || url.pathname === '/index.html') {
       res.writeHead(200, {
@@ -976,6 +1074,48 @@ async function start() {
             triggerHrefDownload(blobUrl, fileName);
             setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
             return { success: true };
+          },
+          saveFilesBatch: async ({ items, title } = {}) => {
+            const list = Array.isArray(items) ? items : [];
+            if (list.length === 0) {
+              return { success: false, savedCount: 0, failedCount: 0, error: '没有可下载的文件' };
+            }
+            try {
+              const r = await fetch('/__gw/download-batch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: list, title }),
+              });
+              if (!r.ok) {
+                const errData = await r.json().catch(() => null);
+                return {
+                  success: false,
+                  savedCount: 0,
+                  failedCount: list.length,
+                  error: (errData && errData.error) || ('HTTP ' + r.status),
+                };
+              }
+              const savedCount = Number(r.headers.get('X-Batch-Saved-Count') || list.length);
+              const failedCount = Number(r.headers.get('X-Batch-Failed-Count') || 0);
+              const blob = await r.blob();
+              const blobUrl = URL.createObjectURL(blob);
+              const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+              const a = document.createElement('a');
+              a.href = blobUrl;
+              a.download = 'hermes-deliverables-' + stamp + '.zip';
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+              return { success: savedCount > 0, savedCount, failedCount };
+            } catch (err) {
+              return {
+                success: false,
+                savedCount: 0,
+                failedCount: list.length,
+                error: err instanceof Error ? err.message : String(err),
+              };
+            }
           },
           clipboardWrite: async (t) => {
             try { await navigator.clipboard.writeText(t); return true; } catch { return false; }

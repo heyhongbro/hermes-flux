@@ -1101,7 +1101,7 @@ test('移动端检查舱成果物自动聚合与正文路径唤起阅读器/灯�
         {
           id: 'ast-deliver',
           role: 'assistant',
-          content: '已输出三张图与网页原型：\nMEDIA:/out/img-1.png\n![img-2](/out/img-2.png)\n[原型](/out/report.html)',
+          content: '已输出三张图与网页原型：\nMEDIA:/out/img-1.png\nMEDIA:/out/img-2.png\nMEDIA:/out/img-3.png\nMEDIA:/out/report.html',
           toolCalls: [
             {
               id: 'tc-img-3',

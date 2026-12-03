@@ -906,7 +906,7 @@ test('M1.3 services & controllers gateway propagation (group, profile, sync, org
   // DeliverableCoordinator uses getGatewayUrlForGateway
   const verifiedUrls = [];
   state.isStreaming = false;
-  state.messages = [{ id: 'm-deliv', role: 'assistant', content: 'Created file `src/app.ts`', timestamp: '10:00' }];
+  state.messages = [{ id: 'm-deliv', role: 'assistant', content: 'MEDIA:/out/app.png', timestamp: '10:00' }];
   state.activeFocus = { type: 'session', sessionId: 'sess-b', gatewayId: 'gw-b' };
   const deliv = createSessionDeliverableCoordinator({
     getState: () => state,

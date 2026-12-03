@@ -518,3 +518,60 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
     console.warn = savedWarn;
   }
 });
+
+test('parseGatewayFilesPayload & entriesToFileTreeNodes: 解析 modifiedAt（秒/毫秒/ISO/非法字符串与边界值）', () => {
+  const parsed = parseGatewayFilesPayload(
+    {
+      entries: [
+        { name: 'sec.png', isDirectory: false, mtime: 1700000100 },
+        { name: 'ms.png', isDirectory: false, mtimeMs: 1700000200000 },
+        { name: 'boundary-sec.png', isDirectory: false, mtime: 1e11 },
+        { name: 'boundary-ms.png', isDirectory: false, mtime: 1e11 + 1 },
+        { name: 'str-sec.png', isDirectory: false, modifiedAt: '100000000000' },
+        { name: 'str-ms.png', isDirectory: false, modifiedAt: '100000000001' },
+        { name: 'iso.png', isDirectory: false, modified_at: '2026-12-02T06:00:00.000Z' },
+        { name: 'epoch-zero.png', isDirectory: false, mtime: '1970-01-01T00:00:00.000Z' },
+        { name: 'strnum.png', isDirectory: false, updatedAt: '1700000300' },
+        { name: 'blank-fallback.png', isDirectory: false, mtime: '   ', created_at: 1700000400 },
+        { name: 'zero-num.png', isDirectory: false, mtimeMs: 0, modified: 0 },
+        { name: 'nan-inf.png', isDirectory: false, mtime: Number.NaN, mtime_ms: Number.POSITIVE_INFINITY },
+        { name: 'bad.png', isDirectory: false, mtime: 'not-a-date', modified: -5, updated_at: '1969-12-31T00:00:00.000Z', createdAt: 'not-valid' },
+      ],
+    },
+    '/opt/data/out',
+  );
+  assert.ok(parsed);
+  const nodes = entriesToFileTreeNodes([
+    ...parsed,
+    { name: 'direct-zero.png', path: '/opt/data/out/direct-zero.png', isDirectory: false, modifiedAt: 0 },
+    { name: 'direct-neg.png', path: '/opt/data/out/direct-neg.png', isDirectory: false, modifiedAt: -5 },
+    { name: 'direct-nan.png', path: '/opt/data/out/direct-nan.png', isDirectory: false, modifiedAt: Number.NaN },
+    { name: 'direct-inf.png', path: '/opt/data/out/direct-inf.png', isDirectory: false, modifiedAt: Number.POSITIVE_INFINITY },
+    { name: 'direct-str.png', path: '/opt/data/out/direct-str.png', isDirectory: false, modifiedAt: '1700000100000' },
+  ]);
+  const byName = new Map(nodes.map((n) => [n.name, n]));
+  assert.equal(byName.get('sec.png')?.modifiedAt, 1700000100000);
+  assert.equal(byName.get('ms.png')?.modifiedAt, 1700000200000);
+  assert.equal(byName.get('boundary-sec.png')?.modifiedAt, 1e14);
+  assert.equal(byName.get('boundary-ms.png')?.modifiedAt, 1e11 + 1);
+  assert.equal(byName.get('str-sec.png')?.modifiedAt, 1e14);
+  assert.equal(byName.get('str-ms.png')?.modifiedAt, 1e11 + 1);
+  assert.equal(byName.get('iso.png')?.modifiedAt, Date.parse('2026-12-02T06:00:00.000Z'));
+  assert.equal(byName.get('epoch-zero.png')?.modifiedAt, undefined);
+  assert.equal(byName.get('strnum.png')?.modifiedAt, 1700000300000);
+  assert.equal(byName.get('blank-fallback.png')?.modifiedAt, 1700000400000);
+  assert.equal(byName.get('zero-num.png')?.modifiedAt, undefined);
+  assert.equal(byName.get('nan-inf.png')?.modifiedAt, undefined);
+  assert.equal(byName.get('bad.png')?.modifiedAt, undefined);
+  assert.equal('modifiedAt' in byName.get('direct-zero.png'), false);
+  assert.equal('modifiedAt' in byName.get('direct-neg.png'), false);
+  assert.equal('modifiedAt' in byName.get('direct-nan.png'), false);
+  assert.equal('modifiedAt' in byName.get('direct-inf.png'), false);
+  assert.equal('modifiedAt' in byName.get('direct-str.png'), false);
+
+  const parsedByName = new Map(parsed.map((p) => [p.name, p]));
+  assert.equal('modifiedAt' in parsedByName.get('zero-num.png'), false);
+  assert.equal('modifiedAt' in parsedByName.get('epoch-zero.png'), false);
+  assert.equal('modifiedAt' in parsedByName.get('nan-inf.png'), false);
+  assert.equal('modifiedAt' in parsedByName.get('bad.png'), false);
+});

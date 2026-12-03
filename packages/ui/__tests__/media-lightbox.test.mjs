@@ -284,11 +284,11 @@ test('TurnDeliverables 回合末渲染 3 张图片画廊、视频与文档卡片
           role: 'assistant',
           content: [
             '已生成三张架构图与一份原型文档：',
-            '![img-1](https://cdn.example.com/a.png)',
-            '![img-2](https://cdn.example.com/b.png)',
-            '![img-3](https://cdn.example.com/c.png)',
-            '[演示视频](https://cdn.example.com/demo.mp4)',
-            '[报告](docs/report.html)',
+            'MEDIA:https://cdn.example.com/a.png',
+            'MEDIA:https://cdn.example.com/b.png',
+            'MEDIA:https://cdn.example.com/c.png',
+            'MEDIA:https://cdn.example.com/demo.mp4',
+            'MEDIA:docs/report.html',
           ].join('\n'),
           toolCalls: [
             {
@@ -327,7 +327,7 @@ test('TurnDeliverables 回合末渲染 3 张图片画廊、视频与文档卡片
     }),
   );
   assert.equal(findAll(vidView.tree, (n) => n.type === 'video').length, 0);
-  findAll(vidView.tree, (n) => n.props?.className === 'conv-deliverable-video__trigger')[0].props.onClick();
+  findAll(vidView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-video__trigger'))[0].props.onClick();
   vidView.rerender();
   const videoNodes = findAll(vidView.tree, (n) => n.type === 'video');
   assert.equal(videoNodes.length, 1, '展开视频卡片后必须挂载原生 video 播放器');
@@ -343,7 +343,7 @@ test('TurnDeliverables 回合末渲染 3 张图片画廊、视频与文档卡片
         {
           id: 'ast-2',
           role: 'assistant',
-          content: '![one](https://cdn.example.com/1.png)\n![two](https://cdn.example.com/2.png)\n[doc](docs/out.md)',
+          content: 'MEDIA:https://cdn.example.com/1.png\nMEDIA:https://cdn.example.com/2.png\nMEDIA:docs/out.md',
         },
       ],
       onOpenFile: (path, url) => openedFiles.push({ path, url }),
@@ -441,6 +441,24 @@ test('MediaLightbox 交互控制：放大、缩小、重置、前后切换、下
   // 点关闭按钮
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'lightbox-close')[0].props.onClick();
   assert.equal(closed, 1);
+
+  // 分享按钮 aria-label 与 title 必须使用 i18n 文案而非空串
+  const shared = [];
+  const shareDriver = createReactHookDriver();
+  const shareView = shareDriver.mount(() =>
+    React.createElement(MediaLightbox, {
+      items,
+      initialIndex: 0,
+      onClose: () => {},
+      onShare: (it) => shared.push(it.id),
+    }),
+  );
+  const shareBtn = findAll(shareView.tree, (n) => n.props?.['data-testid'] === 'lightbox-share')[0];
+  assert.ok(shareBtn && typeof shareBtn.props['aria-label'] === 'string' && shareBtn.props['aria-label'].length > 0);
+  assert.equal(shareBtn.props.title, shareBtn.props['aria-label']);
+  shareBtn.props.onClick();
+  assert.deepEqual(shared, ['1']);
+  shareView.unmount();
   view.unmount();
 });
 
@@ -837,9 +855,9 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
           content: [
             'MEDIA:/out/img-fail.png',
             'MEDIA:/out/vid-fail.mp4',
-            '[页面](/out/app.html)',
-            '[说明](/out/GUIDE.md)',
-            '[文档](/out/spec.pdf)',
+            'MEDIA:/out/app.html',
+            'MEDIA:/out/GUIDE.md',
+            'MEDIA:/out/spec.pdf',
             'MEDIA:/out/archive.bin',
           ].join('\n'),
           toolCalls: [
@@ -868,7 +886,8 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   tdView.rerender();
 
   // 解析失败后，图片立即可重试；视频卡片点击触发按需加载（加载中再点收起/重开不重复发请求），加载态转失败后同样显示 retry 按钮
-  const initialVideoTrigger = findAll(tdView.tree, (n) => n.props?.className === 'conv-deliverable-video__trigger')[0];
+  const isVidTrigger = (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-video__trigger');
+  const initialVideoTrigger = findAll(tdView.tree, isVidTrigger)[0];
   assert.ok(initialVideoTrigger, '视频卡片应存在于成果物列表中');
   initialVideoTrigger.props.onClick();
   tdView.rerender();
@@ -878,16 +897,16 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   );
   // 同帧并发再点击一次（此时 loadingVideos[targetPath] 已置位），以及渲染后折叠重开
   initialVideoTrigger.props.onClick();
-  findAll(tdView.tree, (n) => n.props?.className === 'conv-deliverable-video__trigger')[0].props.onClick();
+  findAll(tdView.tree, isVidTrigger)[0].props.onClick();
   tdView.rerender();
-  findAll(tdView.tree, (n) => n.props?.className === 'conv-deliverable-video__trigger')[0].props.onClick();
+  findAll(tdView.tree, isVidTrigger)[0].props.onClick();
   tdView.rerender();
   await new Promise((r) => setTimeout(r, 15));
   tdView.rerender();
 
   const retryBtns = findAll(tdView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn');
   assert.ok(retryBtns.length >= 3);
-  const openInErrBtns = retryBtns.filter((b) => String(b.props?.children?.props?.children || '').includes('打开') || b.props?.['data-testid'] === 'turn-deliverable-video-open');
+  const openInErrBtns = findAll(tdView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video-open');
   openInErrBtns.forEach((b) => b.props.onClick());
 
   // 切换到 null 返回并测试 resolve -> null 失败分支，随后切换 ok 并点击重试
@@ -940,13 +959,10 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
             'MEDIA:/out/returns-null.png',
             'MEDIA:data:image/png;base64,DIRECT',
             'MEDIA:https://cdn.example.com/v.mp4',
-            '[doc](/out/Report.pdf)',
+            'MEDIA:/out/Report.pdf',
+            'MEDIA:blob:https://app/nodot-doc',
+            'MEDIA:blob:https://app/clip-att.mp4',
           ].join('\n'),
-          attachments: [
-            { id: 'att-dir', name: 'direct.png', previewUrl: 'data:image/png;base64,AA==' },
-            { id: 'att-nodot', name: 'Report', previewUrl: 'blob:https://app/nodot-doc' },
-            { id: 'att-vid-blob', name: 'clip-att.mp4', type: 'video', previewUrl: 'blob:https://app/clip-att' },
-          ],
         },
       ],
       resolveMediaUrl: async () => null,
@@ -954,21 +970,21 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   );
   await new Promise((r) => setTimeout(r, 15));
   nullView.rerender();
-  assert.ok(findAll(nullView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-file-card--failed')).length >= 1);
+  assert.ok(findAll(nullView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-tile--failed')).length >= 1);
 
   // 验证 TurnDeliverables 文件卡与视频卡片精确属性与 event.preventDefault/stopPropagation 调用
   const fileCardNodes = findAll(nullView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-file');
   assert.ok(fileCardNodes.some((n) => n.props?.['data-preview-file'] === '/out/Report.pdf'));
-  const extNodes = findAll(nullView.tree, (n) => n.props?.className === 'conv-deliverable-file__ext').map((n) => n.props?.children);
-  assert.ok(extNodes.includes('PDF'));
-  assert.ok(extNodes.includes('FILE'));
+  const subNodes = findAll(nullView.tree, (n) => n.props?.className === 'conv-deliverable-doc__sub').map((n) => String(n.props?.children || ''));
+  assert.ok(subNodes.some((s) => s.includes('PDF')));
+  assert.ok(subNodes.some((s) => s.includes('FILE')));
 
-  findAll(nullView.tree, (n) => n.props?.className === 'conv-deliverable-video__trigger').forEach((tr) => tr.props.onClick());
+  findAll(nullView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-video__trigger')).forEach((tr) => tr.props.onClick());
   nullView.rerender();
   const directVidPlayers = findAll(nullView.tree, (n) => n.props?.className === 'conv-deliverable-video__player');
   const directVid = directVidPlayers.find((vp) => vp.props?.src === 'https://cdn.example.com/v.mp4');
   assert.ok(directVid, 'https 直连视频必须正常渲染播放节点');
-  assert.ok(directVidPlayers.some((vp) => vp.props?.src === 'blob:https://app/clip-att'), 'blob 附件视频也必须正常渲染播放节点');
+  assert.ok(directVidPlayers.some((vp) => vp.props?.src === 'blob:https://app/clip-att.mp4'), 'blob 视频也必须正常渲染播放节点');
   assert.equal(directVid.props.controls, true);
   assert.equal(directVid.props.playsInline, true);
 
@@ -1002,7 +1018,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
       onOpenFile: (p, pu) => openedFiles.push({ p, pu }),
     }),
   );
-  findAll(noResVidView.tree, (n) => n.props?.className === 'conv-deliverable-video__trigger')[0].props.onClick();
+  findAll(noResVidView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-video__trigger'))[0].props.onClick();
   assert.equal(openedFiles.at(-1)?.p, '/out/nores.mp4');
   noResVidView.unmount();
 
@@ -1181,7 +1197,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
     'verifiedDeliverablePaths 引用变化必须触发 TurnGroup 重渲染',
   );
 
-  // TurnGroup 子代理隔离与唯一纯文件名原地去重（正文 `out.html` 与底部不应重复出现）
+  // TurnGroup 子代理隔离与方案 A：正文轻量无边框引用 + 底部画廊集中展示全部 MEDIA 成果物
   const dedupHtml = renderToStaticMarkup(
     React.createElement(TurnGroup, {
       mode: 'scratchpad',
@@ -1192,14 +1208,15 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
         {
           id: 'a-dedup',
           role: 'assistant',
-          content: '请查看 `out.html`（普通回合不含委派工具）',
+          content: '请查看 `out.html`（普通回合不含委派工具）\nMEDIA:/dir/out.html',
           toolCalls: [{ id: 'tc-w', name: 'write_file', status: 'done', args: JSON.stringify({ path: '/dir/out.html' }) }],
         },
       ],
     }),
   );
-  assert.ok(dedupHtml.includes('data-deliverable-card="true"'), '唯一纯文件名引用应在正文就地成卡');
-  assert.equal(dedupHtml.includes('data-testid="turn-deliverables"'), false, '已被正文纯文件名卡片覆盖的成果物禁止底部重复输出');
+  assert.ok(dedupHtml.includes('md-file-ref--linked'), '正文引用应保持轻量无边框可点击链接');
+  assert.equal(dedupHtml.includes('data-deliverable-card="true"'), false, '正文内不再渲染厚重内联成果物卡片');
+  assert.ok(dedupHtml.includes('data-testid="turn-deliverables"'), 'MEDIA 成果物统一收敛到底部画廊');
   assert.equal(dedupHtml.includes('sub.md'), false, '无 delegation 工具的普通回合严禁混入 subagentWrittenPaths');
 
   // MediaLightbox <img> onError 自动经 resolveMediaUrl 兜底（同源网关直链失败场景）及失败态切换
@@ -1301,7 +1318,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
       messages: tdErrMessages,
     }),
   );
-  const thumbImg = findAll(tdErrView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-image__img')[0];
+  const thumbImg = findAll(tdErrView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0];
   assert.equal(typeof thumbImg?.props?.onError, 'function');
   thumbImg.props.onError();
   await Promise.resolve();
@@ -1323,7 +1340,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   );
   await new Promise((r) => setTimeout(r, 10));
   tdDirectView.rerender();
-  const thumbImg2 = findAll(tdDirectView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-image__img')[0];
+  const thumbImg2 = findAll(tdDirectView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0];
   thumbImg2.props.onError();
   tdDirectView.rerender();
   assert.equal(findAll(tdDirectView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').length >= 1, true);
@@ -1343,11 +1360,11 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
       messages: [],
     }),
   );
-  const rescueImg = findAll(rescueView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-image__img')[0];
+  const rescueImg = findAll(rescueView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0];
   rescueImg.props.onError();
   await flushMicro();
   rescueView.rerender();
-  const updatedRescueImg = findAll(rescueView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-image__img')[0];
+  const updatedRescueImg = findAll(rescueView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0];
   assert.equal(updatedRescueImg?.props?.src, 'data:image/png;base64,RESCUED');
   rescueView.unmount();
 
@@ -1390,7 +1407,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
       messages: [],
     }),
   );
-  findAll(tdRejView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-image__img')[0].props.onError();
+  findAll(tdRejView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0].props.onError();
   await flushMicro();
   tdRejView.rerender();
   assert.equal(findAll(tdRejView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').length >= 1, true);
@@ -1417,7 +1434,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   reconnectView.rerender();
   await flushMicro();
   reconnectView.rerender();
-  const healedImg = findAll(reconnectView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-image__img')[0];
+  const healedImg = findAll(reconnectView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0];
   assert.equal(healedImg?.props?.src, 'data:image/png;base64,AFTERAUTH');
   reconnectView.unmount();
 

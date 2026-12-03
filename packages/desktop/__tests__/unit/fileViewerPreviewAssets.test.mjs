@@ -408,6 +408,25 @@ test('createMediaResolver & MobileShellCoordinator: 音频与原生 SVG 解析 +
     true,
   );
   assert.equal(propsNoRoot.workspaceRoot, undefined);
+  assert.equal(propsNoRoot.artifactsCategoryFilter, 'all');
+  assert.equal(propsNoRoot.artifactsViewMode, 'list');
+  assert.equal(propsNoRoot.artifactsSelectMode, false);
+  assert.deepEqual(propsNoRoot.artifactsSelectedPaths, []);
+
+  const propsWithArtifactsFilter = buildInspectorProps(
+    {
+      ...state,
+      artifactsCategoryFilter: 'image',
+      artifactsViewMode: 'grid',
+      artifactsSelectMode: true,
+      artifactsSelectedPaths: ['/repo/docs/pic.png'],
+    },
+    false,
+  );
+  assert.equal(propsWithArtifactsFilter.artifactsCategoryFilter, 'image');
+  assert.equal(propsWithArtifactsFilter.artifactsViewMode, 'grid');
+  assert.equal(propsWithArtifactsFilter.artifactsSelectMode, true);
+  assert.deepEqual(propsWithArtifactsFilter.artifactsSelectedPaths, ['/repo/docs/pic.png']);
 
   // mediaResolver: audio 缺失/命中、binary/tooLarge/directory 返回 null
   const audioMiss = await resolver.resolveMediaUrl('/repo/missing-audio.mp3');

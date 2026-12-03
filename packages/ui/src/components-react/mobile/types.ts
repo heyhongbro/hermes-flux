@@ -67,6 +67,8 @@ export interface MobileInspectorArtifactItem {
   name: string;
   type: string;
   size: string;
+  modifiedAt?: number;
+  timeLabel?: string;
   preview?: string;
   path?: string;
   kind?: DeliverableKind;
@@ -268,9 +270,13 @@ export interface MobileWorkspaceActions {
   onOpenWorkspaceFile: (filePath: string) => void;
   onOpenArtifactFile?: (filePath: string, previewUrl?: string) => void;
   onDownloadInspectorFile: () => void;
+  onShareInspectorFile?: () => void;
+  onDownloadArtifacts?: (items: readonly MobileInspectorArtifactItem[]) => void;
+  onShareArtifacts?: (items: readonly MobileInspectorArtifactItem[]) => void;
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
   onCloseMediaLightbox?: () => void;
   onDownloadMediaItem?: (item: MediaLightboxItem) => void;
+  onShareMediaItem?: (item: MediaLightboxItem) => void;
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
   onEnsureLearning?: (profile: string) => void;
   onRefreshLearning: (profile?: string) => void;

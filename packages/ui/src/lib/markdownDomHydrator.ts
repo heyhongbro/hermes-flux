@@ -11,8 +11,9 @@
  *      去重异步水合真实媒体 URL，就地回填属性，绝不重刷外层容器以免丢失滚动位置。
  */
 
-import { normalizeDeliverableKey, splitSrcsetCandidates } from '@hermes-flux/core';
+import { isImageExtension, normalizeDeliverableKey, splitSrcsetCandidates } from '@hermes-flux/core';
 import { handleCodeBlockCopyClick } from './codeCopy.js';
+import { resolveDeliverableDisplayName } from './deliverableViewModel.js';
 
 export const DIRECT_HYDRATE_IMAGE_URL_RE = /^(?:data:image\/|https?:\/\/|blob:|hermes-preview:\/\/)/i;
 export const SAFE_HYDRATE_MEDIA_URL_RE =
@@ -118,14 +119,26 @@ export function handleMarkdownPreviewClick(
     }
   }
 
-  const fileLinkEl = elTarget.closest('a[data-preview-file]');
-  if (fileLinkEl && options.onOpenFile) {
+  const fileLinkEl = elTarget.closest('a[data-preview-file]') ?? elTarget.closest('code[data-preview-file]');
+  if (fileLinkEl) {
     const targetPath = fileLinkEl.getAttribute('data-preview-file') || '';
     if (targetPath) {
-      event.preventDefault();
-      event.stopPropagation();
-      options.onOpenFile(targetPath);
-      return true;
+      if (isImageExtension(targetPath) && options.onOpenMediaLightbox) {
+        event.preventDefault();
+        event.stopPropagation();
+        const fileName = resolveDeliverableDisplayName(targetPath);
+        options.onOpenMediaLightbox(
+          [{ id: `ref-${targetPath}`, src: targetPath, path: targetPath, name: fileName, alt: fileName }],
+          0,
+        );
+        return true;
+      }
+      if (options.onOpenFile) {
+        event.preventDefault();
+        event.stopPropagation();
+        options.onOpenFile(targetPath);
+        return true;
+      }
     }
   }
 

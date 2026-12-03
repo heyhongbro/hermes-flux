@@ -37,6 +37,8 @@ import {
   detectPreviewBinaryMimeFromRequestPath,
   type LogRecord,
   type RegisterPreviewSessionOptions,
+  type SaveFileItemOptions,
+  type SaveFilesBatchResult,
 } from '@hermes-flux/core';
 
 /**
@@ -780,17 +782,112 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   // 对于 Base64 Data URL（如图片），必须将其正确解码为 Buffer 真实二进制写入，严禁写成纯文本。
   // 【约束与规则 (Rules)】
   // 支持 canceled 状态回传，避免取消保存被误判为报错。
+  const writeSaveItemToPath = async (
+    options: SaveFileItemOptions,
+    targetFilePath: string,
+  ): Promise<{ success: boolean; filePath?: string; error?: string }> => {
+    const remoteTarget =
+      options.remoteUrl ||
+      (options.content.startsWith('http://') || options.content.startsWith('https://')
+        ? options.content
+        : '');
+
+    if (options.sourcePath) {
+      const safeWsFile = resolveSafeLocalSourceFile(options.sourcePath, process.cwd());
+      const absSource =
+        safeWsFile ||
+        (isSafeReadablePath(options.sourcePath) ? path.resolve(options.sourcePath) : null);
+      if (absSource && fs.existsSync(absSource) && fs.statSync(absSource).isFile()) {
+        fs.copyFileSync(absSource, targetFilePath);
+        return { success: true, filePath: targetFilePath };
+      }
+      if (!remoteTarget && !options.content) {
+        return { success: false, error: '无法读取本地源文件' };
+      }
+    }
+
+    if (remoteTarget) {
+      let parsedRemote: URL;
+      try {
+        parsedRemote = new URL(remoteTarget);
+      // gate-degrade: 非法远程 URL 直接返回错误
+      } catch {
+        return { success: false, error: '非法远程下载地址' };
+      }
+      if (parsedRemote.protocol !== 'http:' && parsedRemote.protocol !== 'https:') {
+        return { success: false, error: '非法远程下载地址' };
+      }
+      const fetchHeaders: Record<string, string> = {
+        Origin: parsedRemote.origin,
+      };
+      const scopedSaveCookies = cookiePool.getForUrl(remoteTarget);
+      if (scopedSaveCookies) {
+        fetchHeaders['Cookie'] = scopedSaveCookies;
+      }
+      const fetchSaveTarget = async (url: string): Promise<Response> => {
+        const resp = await fetch(url, {
+          headers: fetchHeaders,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(60_000),
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          await cancelResponseBody(resp);
+          assertNoProxyRedirect(url, resp);
+        }
+        return resp;
+      };
+      let dlRes = await fetchSaveTarget(remoteTarget);
+      if (dlRes.status === 404 && parsedRemote.pathname.endsWith('/api/fs/download')) {
+        await cancelResponseBody(dlRes);
+        const pathParam = parsedRemote.searchParams.get('path') || '';
+        const fallbackUrl = `${parsedRemote.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
+        dlRes = await fetchSaveTarget(fallbackUrl);
+      }
+      if (!dlRes.ok) {
+        await cancelResponseBody(dlRes);
+        return { success: false, error: `下载远程文件失败 HTTP ${dlRes.status}` };
+      }
+      const arrayBuffer = await dlRes.arrayBuffer();
+      fs.writeFileSync(targetFilePath, Buffer.from(arrayBuffer));
+      return { success: true, filePath: targetFilePath };
+    }
+
+    let dataToWrite: Buffer | string;
+    if (options.content.startsWith('data:')) {
+      const commaIdx = options.content.indexOf(',');
+      const b64 = commaIdx >= 0 ? options.content.slice(commaIdx + 1) : options.content;
+      dataToWrite = Buffer.from(b64, 'base64');
+    } else if (options.isBase64) {
+      dataToWrite = Buffer.from(options.content, 'base64');
+    } else {
+      dataToWrite = options.content;
+    }
+
+    fs.writeFileSync(targetFilePath, dataToWrite);
+    return { success: true, filePath: targetFilePath };
+  };
+
+  const resolveCollisionFreePath = (dir: string, rawFileName: string, usedNames: Set<string>): string => {
+    const base = path.basename(rawFileName || 'download').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') || 'download';
+    const parsed = path.parse(base);
+    let candidate = base;
+    let seq = 1;
+    while (
+      usedNames.has(candidate.toLowerCase()) ||
+      fs.existsSync(path.join(dir, candidate))
+    ) {
+      candidate = `${parsed.name} (${seq})${parsed.ext}`;
+      seq += 1;
+    }
+    usedNames.add(candidate.toLowerCase());
+    return path.join(dir, candidate);
+  };
+
   ipcMain.handle(
     'fs:save-file',
     async (
       _event,
-      options: {
-        fileName: string;
-        content: string;
-        isBase64?: boolean;
-        sourcePath?: string;
-        remoteUrl?: string;
-      },
+      options: SaveFileItemOptions,
     ) => {
       try {
         const defaultName = path.basename(options.fileName) || 'download';
@@ -817,91 +914,66 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
           return { success: false, canceled: true };
         }
 
-        const remoteTarget =
-          options.remoteUrl ||
-          (options.content.startsWith('http://') || options.content.startsWith('https://')
-            ? options.content
-            : '');
-
-        // 1. 本地工作区大文件或二进制文件优先直拷（支持非 process.cwd() 的合法工作区目录，拦截系统目录/.env*；不可读且无替代内容时显式报错）
-        if (options.sourcePath) {
-          const safeWsFile = resolveSafeLocalSourceFile(options.sourcePath, process.cwd());
-          const absSource =
-            safeWsFile ||
-            (isSafeReadablePath(options.sourcePath) ? path.resolve(options.sourcePath) : null);
-          if (absSource && fs.existsSync(absSource) && fs.statSync(absSource).isFile()) {
-            fs.copyFileSync(absSource, result.filePath);
-            return { success: true, filePath: result.filePath };
-          }
-          if (!remoteTarget && !options.content) {
-            return { success: false, error: '无法读取本地源文件' };
-          }
-        }
-
-        // 2. 远程 URL（仅允许 http/https，仅同源发送 Cookie，/api/fs/download 404 时剥离额外查询参数回退 /api/files/download）
-        if (remoteTarget) {
-          let parsedRemote: URL;
-          try {
-            parsedRemote = new URL(remoteTarget);
-          } catch {
-            return { success: false, error: '非法远程下载地址' };
-          }
-          if (parsedRemote.protocol !== 'http:' && parsedRemote.protocol !== 'https:') {
-            return { success: false, error: '非法远程下载地址' };
-          }
-          const fetchHeaders: Record<string, string> = {
-            Origin: parsedRemote.origin,
-          };
-          const scopedSaveCookies = cookiePool.getForUrl(remoteTarget);
-          if (scopedSaveCookies) {
-            fetchHeaders['Cookie'] = scopedSaveCookies;
-          }
-          const fetchSaveTarget = async (url: string): Promise<Response> => {
-            const resp = await fetch(url, {
-              headers: fetchHeaders,
-              redirect: 'manual',
-              signal: AbortSignal.timeout(60_000),
-            });
-            if (resp.status >= 300 && resp.status < 400) {
-              await cancelResponseBody(resp);
-              assertNoProxyRedirect(url, resp);
-            }
-            return resp;
-          };
-          let dlRes = await fetchSaveTarget(remoteTarget);
-          if (dlRes.status === 404 && parsedRemote.pathname.endsWith('/api/fs/download')) {
-            await cancelResponseBody(dlRes);
-            const pathParam = parsedRemote.searchParams.get('path') || '';
-            const fallbackUrl = `${parsedRemote.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
-            dlRes = await fetchSaveTarget(fallbackUrl);
-          }
-          if (!dlRes.ok) {
-            await cancelResponseBody(dlRes);
-            return { success: false, error: `下载远程文件失败 HTTP ${dlRes.status}` };
-          }
-          const arrayBuffer = await dlRes.arrayBuffer();
-          fs.writeFileSync(result.filePath, Buffer.from(arrayBuffer));
-          return { success: true, filePath: result.filePath };
-        }
-
-        let dataToWrite: Buffer | string;
-        if (options.content.startsWith('data:')) {
-          const commaIdx = options.content.indexOf(',');
-          const b64 = commaIdx >= 0 ? options.content.slice(commaIdx + 1) : options.content;
-          dataToWrite = Buffer.from(b64, 'base64');
-        } else if (options.isBase64) {
-          dataToWrite = Buffer.from(options.content, 'base64');
-        } else {
-          dataToWrite = options.content;
-        }
-
-        fs.writeFileSync(result.filePath, dataToWrite);
-        return { success: true, filePath: result.filePath };
+        return await writeSaveItemToPath(options, result.filePath);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         return { success: false, error: message || '保存失败' };
       }
     }
+  );
+
+  ipcMain.handle(
+    'fs:save-files-batch',
+    async (
+      _event,
+      options: { items: SaveFileItemOptions[]; title?: string },
+    ): Promise<SaveFilesBatchResult> => {
+      try {
+        const items = Array.isArray(options?.items) ? options.items : [];
+        if (items.length === 0) {
+          return { success: false, savedCount: 0, failedCount: 0, error: '没有可下载的文件' };
+        }
+        const dirRes = await dialog.showOpenDialog(mainWindow, {
+          title: options.title || '选择保存目录',
+          defaultPath: app.getPath('downloads'),
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (dirRes.canceled || dirRes.filePaths.length === 0) {
+          return { success: false, canceled: true, savedCount: 0, failedCount: 0 };
+        }
+        const targetDir = dirRes.filePaths[0];
+        const usedNames = new Set<string>();
+        const filePaths: string[] = [];
+        const errors: string[] = [];
+
+        for (const item of items) {
+          const targetPath = resolveCollisionFreePath(targetDir, item.fileName, usedNames);
+          try {
+            const res = await writeSaveItemToPath(item, targetPath);
+            if (res.success && res.filePath) {
+              filePaths.push(res.filePath);
+            } else {
+              errors.push(`${path.basename(targetPath)}: ${res.error || '保存失败'}`);
+            }
+          } catch (itemErr: unknown) {
+            const msg = itemErr instanceof Error ? itemErr.message : String(itemErr);
+            errors.push(`${path.basename(targetPath)}: ${msg || '保存失败'}`);
+          }
+        }
+
+        return {
+          success: filePaths.length > 0,
+          savedCount: filePaths.length,
+          failedCount: errors.length,
+          directory: targetDir,
+          filePaths,
+          ...(errors.length > 0 ? { errors, error: errors[0] } : {}),
+        };
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { success: false, savedCount: 0, failedCount: options?.items?.length || 0, error: message || '批量保存失败' };
+      }
+    },
   );
 
   // Local Workspace Directory Listing & Management for File Tree / Project Picker

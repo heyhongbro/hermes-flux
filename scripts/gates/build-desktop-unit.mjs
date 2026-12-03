@@ -17,8 +17,9 @@
  *      `external: ['@hermes-flux/core', '@hermes-flux/ui']`），严禁把 React CJS 依赖打入 ESM。
  *
  * 【约束与规则 (Rules)】
- *   仅接受 `packages/desktop/` 下的 `src/*.ts` 相对路径；产出路径将前缀 `src/` 替换为 `dist/`、
- *   后缀 `.ts` 替换为 `.mjs`，与正式构建产物路径严格一致。
+ *   支持 `src/.../*.ts`（编译为 ESM `dist/.../*.mjs`）以及显式映射
+ *   `src/.../*.ts=dist/.../*.cjs|js`（用于 `dist/main/ipc.cjs`、`dist/main/index.js`、
+ *   `dist/preload/index.js` 等 CJS 产物），与正式构建产物路径严格一致。
  */
 
 import esbuild from 'esbuild';
@@ -36,16 +37,25 @@ async function main() {
     process.exit(1);
   }
 
-  for (const relSrc of targets) {
+  for (const rawArg of targets) {
+    const eqIndex = rawArg.indexOf('=');
+    const relSrc = eqIndex >= 0 ? rawArg.slice(0, eqIndex) : rawArg;
+    const explicitOut = eqIndex >= 0 ? rawArg.slice(eqIndex + 1) : null;
     const normalized = relSrc.replaceAll('\\', '/');
     if (!normalized.startsWith('src/') || !normalized.endsWith('.ts')) {
-      throw new Error(`[build-desktop-unit] 非法路径 "${relSrc}"，必须形如 src/.../*.ts`);
+      throw new Error(`[build-desktop-unit] 非法路径 "${rawArg}"，源码必须形如 src/.../*.ts`);
     }
     const entryPoint = path.join(DESKTOP_ROOT, normalized);
     if (!fs.existsSync(entryPoint)) {
       throw new Error(`[build-desktop-unit] 源文件不存在: ${entryPoint}`);
     }
-    const relOut = normalized.replace(/^src\//, 'dist/').replace(/\.ts$/, '.mjs');
+    const relOut = explicitOut
+      ? explicitOut.replaceAll('\\', '/')
+      : normalized.replace(/^src\//, 'dist/').replace(/\.ts$/, '.mjs');
+    if (!relOut.startsWith('dist/') || !/\.(?:mjs|cjs|js)$/.test(relOut)) {
+      throw new Error(`[build-desktop-unit] 非法输出路径 "${rawArg}"，产物必须形如 dist/.../*.{mjs,cjs,js}`);
+    }
+    const isCjs = relOut.endsWith('.cjs') || relOut.endsWith('.js');
     const outFile = path.join(DESKTOP_ROOT, relOut);
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
 
@@ -55,8 +65,8 @@ async function main() {
       bundle: true,
       platform: 'node',
       target: 'node20',
-      format: 'esm',
-      external: ['@hermes-flux/core', '@hermes-flux/ui'],
+      format: isCjs ? 'cjs' : 'esm',
+      external: isCjs ? ['electron'] : ['@hermes-flux/core', '@hermes-flux/ui'],
       sourcemap: true,
     });
   }

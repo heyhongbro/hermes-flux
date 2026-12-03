@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
-import { detectFileLanguage, renderFileTab } from '../dist/lib/inspectorViewHelpers.js';
-import { buildDeliverableListItems } from '../dist/lib/deliverableViewModel.js';
+import { detectFileLanguage, filterDeliverableRows, renderFileTab, renderInspectorArtifactsPane, renderInspectorFileContent } from '../dist/lib/inspectorViewHelpers.js';
+import { buildDeliverableListItems, formatDeliverableTime } from '../dist/lib/deliverableViewModel.js';
 import { t, setLocale } from '../dist/i18n/index.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -74,12 +74,35 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
 
     assert.ok(html.includes('class="inspector-floating-window"'), '必须包在四边框悬浮窗容器中');
     assert.ok(html.includes('class="inspector-file-tree-pane"'), '默认渲染左侧文件树面板');
+    assert.ok(
+      html.includes(`class="inspector-tree-resize-handle" data-inspector-tree-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"`),
+      '展开左侧树时必须渲染带国际化 title 的拖拽调宽分隔条',
+    );
+    const collapsedNoPlaceholderHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'preview',
+      fileTreeCollapsed: true,
+      openFiles: [{ path: '/repo/src/app.ts', content: 'const x = 1;' }],
+      activeFilePath: '/repo/src/app.ts',
+    });
+    assert.ok(!collapsedNoPlaceholderHtml.includes('data-inspector-tree-handle'));
+    assert.ok(!collapsedNoPlaceholderHtml.includes('Stryker was here!'));
     assert.ok(html.includes('data-tree-dir="/repo/src"'), '目录节点必须挂载 data-tree-dir');
     assert.ok(html.includes('data-tree-dir="/repo/docs"') && html.includes('aria-expanded="false"'), '未展开目录必须显示关闭态且不渲染子项');
     assert.equal(html.includes('data-tree-file="/repo/docs/guide.md"'), false);
     assert.ok(html.includes('data-tree-file="/repo/src/app.ts"'), '已展开目录的子文件必须可见');
     assert.ok(html.includes('data-tree-file="/repo/src/app.ts"') && html.includes('inspector-tree-file active'), '当前激活文件必须高亮');
     assert.ok(html.includes('vertical-tab-item active-tab'), '展开态常驻竖栏按钮必须激活高亮');
+
+    // 成果物清单页签展开时同样必须渲染拖拽调宽分隔条
+    const artifactsPaneHtml = renderInspectionPod({
+      collapsed: false,
+      activeTab: 'artifacts',
+      gatewayConnected: true,
+      deliverables: [],
+    });
+    assert.ok(artifactsPaneHtml.includes('class="inspector-tree-resize-handle"') && artifactsPaneHtml.includes('data-inspector-tree-handle="true"'));
 
     // 过滤状态自动展开并支持关键字无匹配态
     const filtered = renderInspectionPod({
@@ -99,7 +122,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     });
     assert.ok(noMatch.includes('未找到匹配的文件'));
 
-    // 折叠左侧树后必须展示右侧标签栏展开入口
+    // 折叠左侧树后必须展示右侧标签栏展开入口，且不渲染分隔条
     const collapsedTreeHtml = renderInspectionPod({
       collapsed: false,
       gatewayConnected: true,
@@ -107,6 +130,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       fileTreeCollapsed: true,
     });
     assert.equal(collapsedTreeHtml.includes('class="inspector-file-tree-pane"'), false);
+    assert.equal(collapsedTreeHtml.includes('data-inspector-tree-handle="true"'), false);
     assert.ok(collapsedTreeHtml.includes('id="btn-file-tree-expand"'));
   });
 
@@ -404,12 +428,57 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(artHtml.includes('data-tab="artifacts"'), '竖栏必须提供 data-tab="artifacts" 成果物入口');
     assert.ok(artHtml.includes('data-testid="desktop-artifacts-badge"') && artHtml.includes('>2<'), '竖栏成果物按钮必须渲染数量角标');
     assert.ok(artHtml.includes('data-testid="desktop-artifacts-pane"'), '选中 artifacts 时左侧应渲染成果物列表分栏');
-    assert.ok(artHtml.includes('<span class="inspector-tree-label">release-report.html</span>'));
-    assert.ok(artHtml.includes('<span class="inspector-tree-label">release-timeline.png</span>'));
-    assert.equal(artHtml.includes('<span class="inspector-tree-label">/workspace/'), false, '桌面端成果物侧边栏仅展示纯文件名');
+    assert.ok(artHtml.includes('<span class="inspector-artifact-name">release-report.html</span>'));
+    assert.ok(artHtml.includes('<span class="inspector-artifact-name">release-timeline.png</span>'));
+    assert.equal(artHtml.includes('<span class="inspector-artifact-name">/workspace/'), false, '桌面端成果物侧边栏仅展示纯文件名');
     assert.ok(artHtml.includes('title="/workspace/demo-project/drafts/img/release-timeline.png"'));
     assert.ok(artHtml.includes('<span class="inspector-artifact-ext">PNG</span>'));
+    assert.ok(artHtml.includes('data-artifact-thumb-path="/workspace/demo-project/drafts/img/release-timeline.png"'));
+    assert.ok(artHtml.includes('data-testid="desktop-artifacts-select-toggle"'));
+    assert.ok(artHtml.includes('data-testid="desktop-artifacts-view-toggle"'));
     assert.equal(/border:\s*1px\s+solid\s+var\(--border/.test(artHtml), false, '成果物面板不得残留内联 1px 边框样式');
+
+    const gridBatchHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: items,
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'image',
+      artifactsViewMode: 'grid',
+      artifactsSelectMode: true,
+      artifactsSelectedPaths: ['/workspace/demo-project/drafts/img/release-timeline.png'],
+    });
+    assert.ok(gridBatchHtml.includes('data-view-mode="grid"'));
+    assert.ok(gridBatchHtml.includes('data-testid="desktop-artifacts-batch-bar"'));
+    assert.ok(gridBatchHtml.includes('release-timeline.png'));
+    assert.equal(gridBatchHtml.includes('release-report.html'), false, '分类筛选为图片时应隐藏文档条目');
+
+    const docZeroSelHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: items,
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'doc',
+      artifactsViewMode: 'grid',
+      artifactsSelectMode: true,
+      artifactsSelectedPaths: [],
+    });
+    assert.ok(docZeroSelHtml.includes('release-report.html'));
+    assert.ok(docZeroSelHtml.includes('disabled'));
+
+    const videoEmptyHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: items,
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'video',
+      artifactsViewMode: 'list',
+      artifactsSelectMode: false,
+    });
+    assert.ok(videoEmptyHtml.includes('data-testid="desktop-artifacts-list"'));
 
     const filteredHtml = renderInspectionPod({
       collapsed: false,
@@ -419,5 +488,194 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       artifactsFilterQuery: 'timeline',
     });
     assert.ok(filteredHtml.includes('release-timeline.png') && !filteredHtml.includes('release-report.html'));
+
+    // 成果物编辑/创建时间格式化与展示，以及 Tier 2 部分资源失败提示条
+    const nowRef = new Date(2026, 11, 2, 15, 0, 0);
+    const sameYearTs = new Date(2026, 11, 2, 14, 35, 0).getTime();
+    const prevYearTs = new Date(2025, 0, 5, 9, 8, 0).getTime();
+    const secTs = Math.floor(new Date(2026, 5, 1, 8, 5, 0).getTime() / 1000);
+    assert.equal(formatDeliverableTime(sameYearTs, undefined, nowRef), '12-02 14:35');
+    assert.equal(formatDeliverableTime(prevYearTs, undefined, nowRef), '2025-01-05 09:08');
+    assert.equal(formatDeliverableTime(secTs, undefined, nowRef), '06-01 08:05');
+    assert.equal(formatDeliverableTime(1e11, 'fallback', new Date(1973, 2, 3, 10, 0, 0)), formatDeliverableTime(1e11 * 1000, 'fallback', new Date(1973, 2, 3, 10, 0, 0)));
+    assert.equal(formatDeliverableTime(1e11 + 1000, 'fallback', new Date(1973, 2, 3, 10, 0, 0)), formatDeliverableTime(1e11 + 1000, undefined, new Date(1973, 2, 3, 10, 0, 0)));
+    assert.equal(formatDeliverableTime(undefined, '  14:10  ', nowRef), '14:10');
+    assert.equal(formatDeliverableTime(0, '  09:00 ', nowRef), '09:00');
+    assert.equal(formatDeliverableTime(-1, 'fallback', nowRef), 'fallback');
+    assert.equal(formatDeliverableTime(Number.NaN, 'nan-fallback', nowRef), 'nan-fallback');
+    assert.equal(formatDeliverableTime(Number.POSITIVE_INFINITY, 'inf-fallback', nowRef), 'inf-fallback');
+    assert.equal(formatDeliverableTime(1e20, 'overflow-fallback', nowRef), 'overflow-fallback');
+    assert.equal(formatDeliverableTime('123', 'str-fallback', nowRef), 'str-fallback');
+
+    const timedItems = buildDeliverableListItems(
+      [
+        {
+          id: 'd-time',
+          kind: 'image',
+          path: '/out/chart.png',
+          name: 'chart.png',
+          messageId: 'm1',
+          source: 'media_tag',
+          modifiedAt: sameYearTs,
+        },
+        {
+          id: 'd-notime',
+          kind: 'html',
+          path: '/out/no-time.html',
+          name: 'no-time.html',
+          messageId: 'm2',
+          source: 'media_tag',
+        },
+      ],
+      nowRef,
+    );
+    assert.equal(timedItems[0].modifiedAt, sameYearTs);
+    assert.equal('modifiedAt' in timedItems[1], false);
+    assert.equal(timedItems[1].modifiedAt, undefined);
+    const timedHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: timedItems,
+      artifactsFilterQuery: '',
+    });
+    assert.ok(timedHtml.includes('data-testid="desktop-artifact-time">12-02 14:35</span>'));
+
+    const partialHtml = renderInspectorFileContent(
+      {
+        path: '/opt/data/profiles/newmediaboy/skills/x/out/lesson02.html',
+        content: '<html><body></body></html>',
+        preview: { inlinedHtml: '<html><body><img src="" data-preview-blocked="true"></body></html>', failedAssetCount: 2 },
+      },
+      { viewMode: 'rendered', showLineNumbers: false, wordWrap: false, searchQuery: '' },
+    );
+    assert.ok(partialHtml.includes('data-testid="inspector-preview-partial-banner"'));
+    assert.ok(partialHtml.includes(t('inspector.previewPartialAssets', { count: '2' })));
+    const frameOkHtml = renderInspectorFileContent(
+      {
+        path: '/opt/data/lesson02.html',
+        content: '<html></html>',
+        preview: { frameUrl: 'hermes-preview://x/lesson02.html', failedAssetCount: 2 },
+      },
+      { viewMode: 'rendered', showLineNumbers: false, wordWrap: false, searchQuery: '' },
+    );
+    assert.equal(frameOkHtml.includes('data-testid="inspector-preview-partial-banner"'), false);
+    const noFailedBannerHtml = renderInspectorFileContent(
+      {
+        path: '/opt/data/lesson03.html',
+        content: '<html><body>ok</body></html>',
+        preview: { inlinedHtml: '<html><body>ok</body></html>', failedAssetCount: 0 },
+      },
+      { viewMode: 'rendered', showLineNumbers: false, wordWrap: false, searchQuery: '' },
+    );
+    assert.equal(noFailedBannerHtml.includes('Stryker was here!'), false);
+
+    // filterDeliverableRows & renderInspectorArtifactsPane 完整矩阵（全 category、tone、previewUrl 协议、list/grid 图标、batch bar 文案）
+    const mixedRows = buildDeliverableListItems([
+      { id: 'r1', kind: 'image', path: '/w/a.png', name: 'a.png', previewUrl: 'javascript:alert(1)', messageId: 'm1', source: 'media_tag' },
+      { id: 'r2', kind: 'image', path: '/w/b.png', name: 'b.png', previewUrl: 'http://cdn/b.png', messageId: 'm1', source: 'media_tag' },
+      { id: 'r3', kind: 'html', path: '/w/c.html', name: 'c.html', messageId: 'm1', source: 'media_tag' },
+      { id: 'r4', kind: 'video', path: '/w/d.mp4', name: 'd.mp4', messageId: 'm1', source: 'media_tag' },
+      { id: 'r5', kind: 'markdown', path: '/w/e.md', name: 'e.md', messageId: 'm1', source: 'media_tag' },
+      { id: 'r6', kind: 'other', path: '/w/f.ts', name: 'f.ts', messageId: 'm1', source: 'media_tag' },
+      { id: 'r7', kind: 'document', path: '/w/ReportAlpha.pdf', name: 'ReportAlpha.pdf', messageId: 'm1', source: 'media_tag' },
+    ], nowRef);
+    assert.equal(filterDeliverableRows(mixedRows, 'b.png').length, 1);
+    assert.equal(filterDeliverableRows(mixedRows, '', 'all').length, 7);
+    assert.equal(filterDeliverableRows(mixedRows, '', 'image').length, 2);
+    assert.equal(filterDeliverableRows(mixedRows, '', 'video').length, 1);
+    assert.equal(filterDeliverableRows(mixedRows, '', 'doc').length, 4);
+    assert.equal(filterDeliverableRows(mixedRows, '  PDF ', 'doc').map((r) => r.id).join(','), 'r7');
+    assert.equal(filterDeliverableRows(mixedRows, 'reportalpha', 'doc').map((r) => r.id).join(','), 'r7');
+    assert.equal(filterDeliverableRows(mixedRows, '/w/f.ts', 'doc').map((r) => r.id).join(','), 'r6');
+    assert.equal(filterDeliverableRows(mixedRows, 'b.png', 'image').map((r) => r.id).join(','), 'r2');
+
+    const emptyPane = renderInspectorArtifactsPane({
+      deliverables: [],
+      activeFilePath: '',
+      filterQuery: '',
+    });
+    assert.ok(emptyPane.includes('data-testid="desktop-artifacts-empty"'));
+    assert.equal(emptyPane.includes('inspector-artifact-chips'), false);
+
+    const listPane = renderInspectorArtifactsPane({
+      deliverables: mixedRows,
+      activeFilePath: 'C:\\w\\e.md'.replace('C:', ''),
+      filterQuery: '',
+      categoryFilter: 'all',
+      viewMode: 'list',
+      selectMode: false,
+      selectedPaths: ['/w/a.png'],
+    });
+    assert.ok(listPane.includes('inspector-artifacts-list'));
+    assert.ok(listPane.includes(`title="${t('inspector.artifactsViewGrid')}"`));
+    assert.ok(listPane.includes('inspector-artifact-thumb--html'));
+    assert.ok(listPane.includes('inspector-artifact-thumb--video'));
+    assert.ok(listPane.includes('inspector-artifact-thumb--doc'));
+    assert.ok(listPane.includes('inspector-artifact-thumb--code'));
+    assert.ok(listPane.includes('inspector-artifact-thumb-fallback'));
+    assert.ok(listPane.includes('inspector-artifact-thumb-icon'));
+    assert.ok(listPane.includes('src="http://cdn/b.png"'));
+    assert.equal(listPane.includes('javascript:alert(1)'), false);
+    assert.ok(listPane.includes('inspector-artifact-chip active" data-artifact-category="all" aria-selected="true"'));
+    assert.ok(listPane.includes('class="inspector-artifact-chip " data-artifact-category="image" aria-selected="false"'));
+    assert.ok(listPane.includes(`>${t('inspector.artifactsCatAll')}</span><span class="inspector-artifact-chip-num">7</span>`));
+    assert.ok(listPane.includes(`>${t('inspector.artifactsCatImage')}</span><span class="inspector-artifact-chip-num">2</span>`));
+    assert.ok(listPane.includes(`>${t('inspector.artifactsCatDoc')}</span><span class="inspector-artifact-chip-num">4</span>`));
+    assert.ok(listPane.includes(`>${t('inspector.artifactsCatVideo')}</span><span class="inspector-artifact-chip-num">1</span>`));
+
+    // Only-image deliverables -> doc/video counts = 0 -> no badge span or placeholder text
+    const imgOnlyPane = renderInspectorArtifactsPane({
+      deliverables: mixedRows.slice(0, 1),
+      activeFilePath: '',
+      filterQuery: '',
+    });
+    assert.equal(imgOnlyPane.includes(`>${t('inspector.artifactsCatDoc')}</span><span`), false);
+    assert.equal(imgOnlyPane.includes('Stryker was here!'), false);
+
+    // Grid active row + unselected check span in selectMode
+    const gridActivePane = renderInspectorArtifactsPane({
+      deliverables: mixedRows,
+      activeFilePath: '/w/c.html',
+      filterQuery: '',
+      categoryFilter: 'doc',
+      viewMode: 'grid',
+      selectMode: true,
+      selectedPaths: ['/w/e.md'],
+    });
+    assert.ok(gridActivePane.includes('inspector-artifact-grid-card active '));
+    assert.ok(gridActivePane.includes('inspector-artifact-grid-card  selected'));
+    assert.ok(gridActivePane.includes('class="inspector-artifact-check "'));
+    assert.ok(gridActivePane.includes(t('inspector.artifactsSelectAll')));
+    assert.equal(gridActivePane.includes('Stryker was here!'), false);
+
+    const fullSelectedGridPane = renderInspectorArtifactsPane({
+      deliverables: mixedRows,
+      activeFilePath: '/w/b.png',
+      filterQuery: 'z-no-match',
+      categoryFilter: 'doc',
+      viewMode: 'grid',
+      selectMode: true,
+      selectedPaths: ['/w/c.html'],
+    });
+    assert.ok(fullSelectedGridPane.includes('inspector-artifacts-grid'));
+    assert.ok(fullSelectedGridPane.includes(`title="${t('inspector.artifactsViewList')}"`));
+    assert.ok(fullSelectedGridPane.includes(t('inspector.artifactsNoMatch')));
+    assert.ok(fullSelectedGridPane.includes('disabled'));
+
+    const allSelPane = renderInspectorArtifactsPane({
+      deliverables: mixedRows,
+      activeFilePath: '',
+      filterQuery: '',
+      categoryFilter: 'video',
+      viewMode: 'list',
+      selectMode: true,
+      selectedPaths: ['/w/d.mp4'],
+    });
+    assert.ok(allSelPane.includes(t('inspector.artifactsClearSelect')));
+    assert.ok(allSelPane.includes(t('inspector.artifactsSelectedCount', { count: '1' })));
+    assert.ok(allSelPane.includes(t('inspector.artifactsBatchDownload', { count: '1' })));
+    assert.ok(allSelPane.includes('inspector-artifact-check checked'));
+    assert.equal(allSelPane.includes('id="btn-artifacts-batch-download" class="inspector-artifacts-batch-btn" disabled'), false);
   });
 });

@@ -102,7 +102,28 @@ test('workspaceFs: 符号链接、stat 失败与 readdir 异常降级全分支�
         return { isDirectory: () => true, size: 0 };
       }
       if (s.endsWith('sym-file')) {
-        return { isDirectory: () => false, size: 77 };
+        return { isDirectory: () => false, size: 77, mtimeMs: 1700000100123.6 };
+      }
+      if (s.endsWith('sym-birth')) {
+        return { isDirectory: () => false, size: 12, mtimeMs: 0, birthtimeMs: 1700000200000, ctimeMs: 1700000300000 };
+      }
+      if (s.endsWith('sym-ctime')) {
+        return { isDirectory: () => false, size: 13, mtimeMs: 0, birthtimeMs: 0, ctimeMs: 1700000300000 };
+      }
+      if (s.endsWith('sym-zero')) {
+        return { isDirectory: () => false, size: 14, mtimeMs: 0, birthtimeMs: 0, ctimeMs: 0 };
+      }
+      if (s.endsWith('reg-mtime.ts')) {
+        return { isDirectory: () => false, size: 21, mtimeMs: 1700000400456.7 };
+      }
+      if (s.endsWith('reg-birth.ts')) {
+        return { isDirectory: () => false, size: 22, mtimeMs: 0, birthtimeMs: 1700000500000, ctimeMs: 1700000600000 };
+      }
+      if (s.endsWith('reg-ctime.ts')) {
+        return { isDirectory: () => false, size: 23, mtimeMs: 0, birthtimeMs: 0, ctimeMs: 1700000600000 };
+      }
+      if (s.endsWith('reg-zero.ts')) {
+        return { isDirectory: () => false, size: 24, mtimeMs: 0, birthtimeMs: 0, ctimeMs: 0 };
       }
       if (s.endsWith('sym-broken') || s.endsWith('unreadable.ts')) {
         throw new Error('EPERM');
@@ -117,6 +138,13 @@ test('workspaceFs: 符号链接、stat 失败与 readdir 异常降级全分支�
       return [
         { name: 'sym-dir', isDirectory: () => false, isSymbolicLink: () => true },
         { name: 'sym-file', isDirectory: () => false, isSymbolicLink: () => true },
+        { name: 'sym-birth', isDirectory: () => false, isSymbolicLink: () => true },
+        { name: 'sym-ctime', isDirectory: () => false, isSymbolicLink: () => true },
+        { name: 'sym-zero', isDirectory: () => false, isSymbolicLink: () => true },
+        { name: 'reg-mtime.ts', isDirectory: () => false, isSymbolicLink: () => false },
+        { name: 'reg-birth.ts', isDirectory: () => false, isSymbolicLink: () => false },
+        { name: 'reg-ctime.ts', isDirectory: () => false, isSymbolicLink: () => false },
+        { name: 'reg-zero.ts', isDirectory: () => false, isSymbolicLink: () => false },
         { name: 'sym-broken', isDirectory: () => false, isSymbolicLink: () => true },
         { name: 'unreadable.ts', isDirectory: () => false, isSymbolicLink: () => false },
         { name: 'dup.ts', isDirectory: () => false, isSymbolicLink: () => false },
@@ -126,10 +154,20 @@ test('workspaceFs: 符号链接、stat 失败与 readdir 异常降级全分支�
 
     const entries = listWorkspaceDirectory(fakeRoot, { cwd: os.tmpdir() });
     assert.ok(Array.isArray(entries));
-    assert.equal(entries.some((e) => e.name === 'sym-dir' && e.isDirectory === true), true);
-    assert.equal(entries.some((e) => e.name === 'sym-file' && e.size === 77), true);
+    const byName = new Map(entries.map((e) => [e.name, e]));
+    assert.equal(byName.get('sym-dir')?.isDirectory, true);
+    assert.equal(byName.get('sym-file')?.size, 77);
+    assert.equal(byName.get('sym-file')?.modifiedAt, 1700000100124);
+    assert.equal(byName.get('sym-birth')?.modifiedAt, 1700000200000);
+    assert.equal(byName.get('sym-ctime')?.modifiedAt, 1700000300000);
+    assert.equal('modifiedAt' in byName.get('sym-zero'), false);
+    assert.equal(byName.get('reg-mtime.ts')?.modifiedAt, 1700000400457);
+    assert.equal(byName.get('reg-birth.ts')?.modifiedAt, 1700000500000);
+    assert.equal(byName.get('reg-ctime.ts')?.modifiedAt, 1700000600000);
+    assert.equal('modifiedAt' in byName.get('reg-zero.ts'), false);
     assert.equal(entries.some((e) => e.name === 'sym-broken'), false);
-    assert.equal(entries.some((e) => e.name === 'unreadable.ts' && e.size === undefined), true);
+    assert.equal(byName.get('unreadable.ts')?.size, undefined);
+    assert.equal('modifiedAt' in byName.get('unreadable.ts'), false);
 
     mode = 'throw';
     assert.equal(listWorkspaceDirectory(fakeRoot, { cwd: os.tmpdir() }), null);

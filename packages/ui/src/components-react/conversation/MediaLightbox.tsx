@@ -19,7 +19,7 @@
  */
 
 import * as React from 'react';
-import { ChevronLeft, ChevronRight, Download, Minus, Plus, RotateCcw, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 
 export interface MediaLightboxItem {
@@ -35,6 +35,7 @@ export interface MediaLightboxProps {
   initialIndex: number;
   onClose: () => void;
   onDownload?: (item: MediaLightboxItem) => void;
+  onShare?: (item: MediaLightboxItem) => void;
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
 }
 
@@ -132,6 +133,7 @@ export function MediaLightbox({
   initialIndex,
   onClose,
   onDownload,
+  onShare,
   resolveMediaUrl,
 }: MediaLightboxProps): React.ReactElement | null {
   const safeInitial = items.length > 0 ? Math.max(0, Math.min(items.length - 1, initialIndex)) : 0;
@@ -453,6 +455,18 @@ export function MediaLightbox({
           ) : null}
         </div>
         <div className="flux-lightbox__actions">
+          {onShare ? (
+            <button
+              type="button"
+              className="flux-lightbox__icon-btn"
+              data-testid="lightbox-share"
+              aria-label={t('conversation.lightboxShare')}
+              title={t('conversation.lightboxShare')}
+              onClick={() => onShare(currentItem)}
+            >
+              <Share2 size={16} aria-hidden="true" />
+            </button>
+          ) : null}
           {onDownload ? (
             <button
               type="button"

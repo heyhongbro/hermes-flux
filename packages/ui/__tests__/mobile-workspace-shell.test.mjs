@@ -5504,7 +5504,7 @@ test('移动端体验修复 Regression：容器 icon 后置、首屏无持续选
     }),
   );
   assert.equal((artifactsMarkup.match(/data-testid="mobile-artifact-card"/g) || []).length, 2);
-  assert.ok(artifactsMarkup.includes('chart.png') && artifactsMarkup.includes('PNG'));
+  assert.ok(artifactsMarkup.includes('chart.png'));
   assert.ok(artifactsMarkup.includes('demo.html') && artifactsMarkup.includes('HTML'));
   assert.equal(artifactsMarkup.includes('>/out/chart.png<'), false, '移动端成果物卡不得在可见区重复渲染完整目录路径');
 

@@ -39,6 +39,7 @@ const PREVIEW_CONTAINER_DIR_NAMES = new Set([
   'repo',
   'profiles',
   'bots',
+  'skills',
   'sites',
   'apps',
 ]);
@@ -330,11 +331,30 @@ export function resolvePreviewDocumentPath(
   return resolveCandidateStep5(raw, norm, options, true);
 }
 
+function resolvePathInherentContainerRoot(normDocDir: string): string {
+  const winMatch = /^([A-Za-z]:\/)(.*)$/.exec(normDocDir);
+  const isWin = Boolean(winMatch);
+  const prefix = winMatch ? winMatch[1] : '/';
+  const rest = winMatch ? winMatch[2] : normDocDir;
+  const segments = rest.split('/').filter(Boolean);
+  const minContainerIdx = isWin ? 0 : 1;
+  for (let idx = minContainerIdx; idx + 1 < segments.length; idx += 1) {
+    if (!PREVIEW_CONTAINER_DIR_NAMES.has(segments[idx].toLowerCase())) continue;
+    const candidate = `${prefix}${segments.slice(0, idx + 2).join('/')}`;
+    const valid = normalizeValidBaseDir(candidate);
+    if (valid) {
+      return valid;
+    }
+  }
+  return '';
+}
+
 /**
- * 为已消解为物理绝对路径的预览文档确定有效工作区根作用域（严格按 P1 -> P2 -> 容器感知 P4 顺序，不做 P3 父目录外推）：
+ * 为已消解为物理绝对路径的预览文档确定有效工作区根作用域（严格按 P1 -> P2 -> 容器感知 P4 -> P4b 路径自含容器顺序，不做 P3 父目录外推）：
  *   P1: `sessionWorkspaceRoot` 包含文档目录；
  *   P2: `projectRoots` 中包含文档目录的最长（最具体）项目根目录；
  *   P4: `profileDefaultCwd`（`/api/fs/default-cwd?profile=...`）包含文档目录时按容器规则收敛；
+ *   P4b: 文档路径自身包含已知容器目录（如 `<prefix>/profiles/<bot>`、`<prefix>/skills/<skill>`）时收敛到该容器成员根；
  *   其余回落 Mode B（锁定到文档自身目录；根作用域入口返回空串）。
  */
 export function resolveDocumentPreviewWorkspaceRoot(
@@ -391,6 +411,10 @@ export function resolveDocumentPreviewWorkspaceRoot(
     }
     return p4Base;
   }
+
+  // P4b: 路径自含已知容器根收敛（无需等待 /api/fs/default-cwd）
+  const p4bRoot = resolvePathInherentContainerRoot(normDocDir);
+  if (p4bRoot) return p4bRoot;
 
   return resolveEffectivePreviewScopeRoot(normDoc, input.sessionWorkspaceRoot);
 }

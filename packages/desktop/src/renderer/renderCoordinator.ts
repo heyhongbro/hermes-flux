@@ -139,6 +139,9 @@ export interface RenderCoordinatorDeps {
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
   onOpenFile?: (filePath: string, previewUrl?: string) => void;
   onDownloadMediaItem?: (item: MediaLightboxItem) => void;
+  onShareMediaItem?: (item: MediaLightboxItem) => void;
+  onDownloadDeliverables?: (items: readonly { id: string; path: string; name?: string; previewUrl?: string; gatewayId?: string }[]) => void;
+  onShareDeliverables?: (items: readonly { id: string; path: string; name?: string; previewUrl?: string; gatewayId?: string }[]) => void;
 
   // 标题栏操作
   getTitlebarSnapshot: () => TitlebarSnapshot;
@@ -556,6 +559,9 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       resolveMediaUrl: deps.resolveMediaUrl,
       onOpenFile: deps.onOpenFile,
       onDownloadMediaItem: deps.onDownloadMediaItem,
+      onDownloadDeliverables: deps.onDownloadDeliverables,
+      onShareMediaItem: mobileActive ? deps.onShareMediaItem : undefined,
+      onShareDeliverables: mobileActive ? deps.onShareDeliverables : undefined,
       onOpenMediaLightbox: mobileActive
         ? (items, initialIndex) => mobileShellCoordinator?.openMediaLightbox(items, initialIndex)
         : (items, initialIndex) => openMediaLightbox(items, initialIndex),
@@ -586,6 +592,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           thoughtDurationMs: m.thoughtDurationMs,
           durationMs: m.durationMs,
           timestamp: m.timestamp,
+          rawTimestamp: m.rawTimestamp,
           status: streaming && isLast ? 'streaming' : undefined,
           isStreaming: streaming && isLast,
           displayKind,

@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ConversationStage, groupTurns } from '../dist/components-react/conversation/index.js';
+import { ConversationStage, TurnGroup, groupTurns } from '../dist/components-react/conversation/index.js';
 
 const base = {
   mode: 'scratchpad',
@@ -174,5 +174,99 @@ test('display_kind：时间线文案按 displayMetadata 分派', async (t) => {
     );
     assert.ok(!html.includes('conv-annot-toggle'), '没有详情就不该给空展开按钮');
   });
+});
+
+test('TurnGroup: toolCalls MEDIA 交付提取、readOnly/user 门控、knownFiles 合并与 memo 比较', () => {
+  // 1. 首条消息普通文本 + 第二条含 toolCalls.output MEDIA:，knownFiles 未传 -> 仍触发合并渲染交付槽位
+  const toolHtml = renderToStaticMarkup(
+    React.createElement(TurnGroup, {
+      mode: 'scratchpad',
+      connection: 'connected',
+      isLastTurn: true,
+      isStreaming: false,
+      knownFiles: undefined,
+      messages: [
+        {
+          id: 'tg-plain-0',
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'tc0', name: 'read', status: 'completed', output: 'plain text only' }],
+        },
+        {
+          id: 'tg-tool-1',
+          role: 'assistant',
+          content: 'done /out/shot.png',
+          toolCalls: [
+            { id: 'tc1', name: 'stat', status: 'completed', output: 123 },
+            { id: 'tc2', name: 'bash', status: 'completed', output: 'MEDIA:/out/shot.png' },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.ok(toolHtml.includes('data-testid="turn-deliverables"'));
+  assert.ok(toolHtml.includes('data-preview-file="/out/shot.png"'));
+
+  // 2. readOnly=true 与 role='user' 含 MEDIA: 不得渲染隐式交付槽位
+  const roHtml = renderToStaticMarkup(
+    React.createElement(TurnGroup, {
+      mode: 'scratchpad',
+      connection: 'connected',
+      isLastTurn: true,
+      isStreaming: false,
+      readOnly: true,
+      messages: [{ id: 'tg-ro', role: 'assistant', content: 'MEDIA:/out/secret.png' }],
+    }),
+  );
+  assert.equal(roHtml.includes('data-testid="turn-deliverables"'), false);
+  const userHtml = renderToStaticMarkup(
+    React.createElement(TurnGroup, {
+      mode: 'scratchpad',
+      connection: 'connected',
+      isLastTurn: true,
+      isStreaming: false,
+      messages: [{ id: 'tg-u', role: 'user', content: 'MEDIA:/out/u.png' }],
+    }),
+  );
+  assert.equal(userHtml.includes('data-testid="turn-deliverables"'), false);
+
+  // 3. 已有 knownFiles + 新增 deliverableFiles 自动去重合并，正文两个文件都能点开
+  const mergedHtml = renderToStaticMarkup(
+    React.createElement(TurnGroup, {
+      mode: 'scratchpad',
+      connection: 'connected',
+      isLastTurn: true,
+      isStreaming: false,
+      knownFiles: ['src/existing.ts'],
+      messages: [
+        {
+          id: 'tg-merge',
+          role: 'assistant',
+          content: 'See src/existing.ts and MEDIA:/out/new.md',
+        },
+      ],
+    }),
+  );
+  assert.ok(mergedHtml.includes('data-preview-file="src/existing.ts"'));
+  assert.ok(mergedHtml.includes('data-testid="turn-deliverables"'));
+
+  // 4. TurnGroup.compare 对 onDownloadDeliverables / onShareDeliverables 引用敏感
+  const msgs = [{ id: 'm1', role: 'assistant', content: 'hi' }];
+  const fn1 = () => {};
+  const fn2 = () => {};
+  const propsBase = {
+    mode: 'scratchpad',
+    connection: 'connected',
+    isLastTurn: true,
+    isStreaming: false,
+    messages: msgs,
+    onDownloadDeliverables: fn1,
+    onShareDeliverables: fn1,
+  };
+  assert.equal(TurnGroup.compare(propsBase, { ...propsBase }), true);
+  assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onOpenMediaLightbox: fn2 }), false);
+  assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onDownloadMediaItem: fn2 }), false);
+  assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onDownloadDeliverables: fn2 }), false);
+  assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onShareDeliverables: fn2 }), false);
 });
 

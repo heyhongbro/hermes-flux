@@ -2150,6 +2150,302 @@
   color: var(--destructive);
 }
 
+.m-artifacts-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+.m-artifacts-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m-artifacts-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+}
+
+.m-artifacts-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.m-artifacts-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.m-artifacts-chip.is-active {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 38%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.m-artifacts-chip__num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  opacity: 0.78;
+}
+
+.m-artifacts-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: var(--fs-caption);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.m-artifacts-select-btn.is-active {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.m-artifacts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-artifacts-section__title {
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  padding-left: 2px;
+}
+
+.m-artifacts-img-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m-artifact-img-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.m-artifact-img-tile.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+.m-artifact-img-tile__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.m-artifact-img-tile__fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+
+.m-artifact-img-tile__scrim {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 12px 6px 5px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--background) 85%, transparent), transparent);
+  text-align: left;
+  pointer-events: none;
+}
+
+.m-artifact-img-tile__name {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-artifact-img-tile .m-artifact-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--background) 65%, transparent);
+}
+
+.m-artifacts-doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-artifact-doc-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-panel);
+  background: var(--card);
+  padding-right: 6px;
+}
+
+.m-artifact-doc-wrap.is-selected {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+
+.m-artifact-doc-card {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+}
+
+.m-artifact-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  color: var(--primary);
+}
+
+.m-artifact-badge--html {
+  background: color-mix(in srgb, var(--info, var(--primary)) 15%, transparent);
+  color: var(--info, var(--primary));
+}
+
+.m-artifact-badge--doc {
+  background: color-mix(in srgb, var(--success, var(--accent)) 15%, transparent);
+  color: var(--success, var(--accent));
+}
+
+.m-artifact-badge--video {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.m-artifact-doc__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.m-artifact-doc__action {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  color: var(--muted-foreground);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.m-artifact-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--foreground) 32%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--primary-foreground);
+}
+
+.m-artifact-check.is-checked {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.m-artifacts-batch-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border-subtle));
+}
+
+.m-artifacts-batch-link {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.m-artifacts-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.m-artifacts-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.m-artifacts-batch-btn--primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.m-artifacts-batch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .m-inspector__reader {
   position: absolute;
   inset: 0;

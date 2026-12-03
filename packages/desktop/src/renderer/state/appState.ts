@@ -240,6 +240,10 @@ export interface AppState {
   fileTreeExpandedPaths: string[];
   fileTreeFilterQuery: string;
   artifactsFilterQuery: string;
+  artifactsCategoryFilter: 'all' | 'image' | 'doc' | 'video';
+  artifactsViewMode: 'list' | 'grid';
+  artifactsSelectMode: boolean;
+  artifactsSelectedPaths: string[];
   fileTreeCollapsed: boolean;
   fileTreeLoadedCwd: string;
   attachments: InputAttachmentItem[];
@@ -435,6 +439,10 @@ export function createInitialState(params: InitialStateParams): AppState {
     fileTreeExpandedPaths: [],
     fileTreeFilterQuery: '',
     artifactsFilterQuery: '',
+    artifactsCategoryFilter: 'all',
+    artifactsViewMode: 'list',
+    artifactsSelectMode: false,
+    artifactsSelectedPaths: [],
     fileTreeCollapsed: false,
     fileTreeLoadedCwd: '',
     sessionCwds: {},

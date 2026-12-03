@@ -18,8 +18,6 @@
 import * as React from 'react';
 import {
   extractTurnDeliverables,
-  findInlineReferencedDeliverableKeys,
-  normalizeDeliverableKey,
   type DeliverableItem,
   type DeliverableMessageInput,
 } from '@hermes-flux/core';
@@ -60,6 +58,9 @@ export interface TurnGroupProps {
   onOpenFile?: (filePath: string, previewUrl?: string) => void;
   workspaceRoot?: string;
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
+  onDownloadMediaItem?: (item: MediaLightboxItem) => void;
+  onDownloadDeliverables?: (items: readonly DeliverableItem[]) => void;
+  onShareDeliverables?: (items: readonly DeliverableItem[]) => void;
 }
 
 const areEqual = (prev: TurnGroupProps, next: TurnGroupProps): boolean => {
@@ -75,7 +76,10 @@ const areEqual = (prev: TurnGroupProps, next: TurnGroupProps): boolean => {
     prev.resolveMediaUrl !== next.resolveMediaUrl ||
     prev.onOpenFile !== next.onOpenFile ||
     prev.workspaceRoot !== next.workspaceRoot ||
-    prev.onOpenMediaLightbox !== next.onOpenMediaLightbox
+    prev.onOpenMediaLightbox !== next.onOpenMediaLightbox ||
+    prev.onDownloadMediaItem !== next.onDownloadMediaItem ||
+    prev.onDownloadDeliverables !== next.onDownloadDeliverables ||
+    prev.onShareDeliverables !== next.onShareDeliverables
   ) {
     return false;
   }
@@ -160,6 +164,8 @@ function toDeliverableInputs(messages: readonly ConversationMessageVM[]): Delive
     id: m.id,
     role: m.role,
     content: m.content,
+    rawTimestamp: m.rawTimestamp,
+    timestamp: m.timestamp,
     toolCalls: m.toolCalls?.map((tc) => ({
       id: tc.id,
       name: tc.name,
@@ -198,6 +204,9 @@ export const TurnGroup = React.memo(function TurnGroup({
   onOpenFile,
   workspaceRoot,
   onOpenMediaLightbox,
+  onDownloadMediaItem,
+  onDownloadDeliverables,
+  onShareDeliverables,
 }: TurnGroupProps): React.ReactElement {
   const renderedRows = React.useMemo<ConsolidatedMobileTurnRow[]>(() => {
     if (compactTrace) {
@@ -218,28 +227,26 @@ export const TurnGroup = React.memo(function TurnGroup({
 
   const turnDeliverables = React.useMemo(() => {
     if (!isAssistantTurn || readOnly) return EMPTY_DELIVERABLES;
-    const mayNeedDeliverableScan =
-      Boolean(verifiedDeliverablePaths?.length) ||
-      Boolean(subagentWrittenPaths?.length && hasDelegationTool) ||
-      messages.some((m) =>
-        Boolean(
-          m.toolCalls?.length ||
-            m.attachments?.length ||
-            (m.content && (m.content.includes('MEDIA:') || m.content.includes(']('))),
-        ),
-      );
+    const mayNeedDeliverableScan = messages.some(
+      (m) =>
+        (m.content && m.content.includes('MEDIA:')) ||
+        m.toolCalls?.some((tc) => typeof tc.output === 'string' && tc.output.includes('MEDIA:')),
+    );
     if (!mayNeedDeliverableScan) return EMPTY_DELIVERABLES;
     const inputs = toDeliverableInputs(messages);
-    return extractTurnDeliverables(inputs, {
-      verifiedExistingPaths: verifiedDeliverablePaths,
-      subagentWrittenPaths: hasDelegationTool ? subagentWrittenPaths : undefined,
-    });
-  }, [isAssistantTurn, readOnly, messages, verifiedDeliverablePaths, hasDelegationTool, subagentWrittenPaths]);
+    return extractTurnDeliverables(inputs);
+  }, [isAssistantTurn, readOnly, messages]);
 
   const deliverableFiles = React.useMemo(
     () => (turnDeliverables.length === 0 ? EMPTY_STRINGS : turnDeliverables.map((d) => d.path)),
     [turnDeliverables],
   );
+
+  const effectiveKnownFiles = React.useMemo(() => {
+    if (deliverableFiles.length === 0) return knownFiles;
+    if (!knownFiles || knownFiles.length === 0) return deliverableFiles;
+    return Array.from(new Set([...knownFiles, ...deliverableFiles]));
+  }, [knownFiles, deliverableFiles]);
 
   const turnImages = React.useMemo<MediaLightboxItem[]>(
     () =>
@@ -257,30 +264,20 @@ export const TurnGroup = React.memo(function TurnGroup({
     [turnDeliverables],
   );
 
-  const unmentionedDeliverables = React.useMemo(() => {
-    if (turnDeliverables.length === 0) return EMPTY_DELIVERABLES;
-    const inlineKeys = new Set<string>();
-    for (const msg of messages) {
-      if (msg.role === 'assistant' && msg.content) {
-        for (const k of findInlineReferencedDeliverableKeys(msg.content, turnDeliverables)) {
-          inlineKeys.add(k);
-        }
-      }
-    }
-    return turnDeliverables.filter((d) => !inlineKeys.has(normalizeDeliverableKey(d.path)));
-  }, [messages, turnDeliverables]);
-
   const implicitDeliverablesSlot =
-    isAssistantTurn && !readOnly && unmentionedDeliverables.length > 0 ? (
+    isAssistantTurn && !readOnly && turnDeliverables.length > 0 ? (
       <TurnDeliverables
         messages={messages}
-        deliverables={unmentionedDeliverables}
+        deliverables={turnDeliverables}
         allTurnImages={turnImages}
         isStreaming={isStreaming}
         connection={connection}
         resolveMediaUrl={resolveMediaUrl}
         onOpenFile={onOpenFile}
         onOpenMediaLightbox={onOpenMediaLightbox}
+        onDownloadMediaItem={onDownloadMediaItem}
+        onDownloadDeliverables={onDownloadDeliverables}
+        onShareDeliverables={onShareDeliverables}
       />
     ) : null;
 
@@ -300,8 +297,8 @@ export const TurnGroup = React.memo(function TurnGroup({
           mode={mode}
           locale={locale}
           isStreaming={isStreaming && index === lastIndex}
-          knownFiles={knownFiles}
-          deliverableFiles={deliverableFiles}
+          knownFiles={effectiveKnownFiles}
+          deliverableFiles={EMPTY_STRINGS}
           turnImages={turnImages}
           beforeFooterSlot={index === lastIndex ? implicitDeliverablesSlot : undefined}
           readOnly={readOnly}

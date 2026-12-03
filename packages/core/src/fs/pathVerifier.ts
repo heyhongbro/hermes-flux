@@ -37,6 +37,7 @@ export interface DirectoryPathVerifierDeps {
 
 export interface DirectoryPathVerifier {
   verifyPathsExist(candidatePaths: readonly string[], scope?: PathVerifierScope): Promise<string[]>;
+  resolvePathsModifiedAt(candidatePaths: readonly string[], scope?: PathVerifierScope): Promise<Record<string, number>>;
   clear(): void;
 }
 
@@ -100,13 +101,13 @@ export function groupPathsByParentDir(paths: readonly string[], cwd?: string): M
  * 创建带并发去重与有界 LRU 目录缓存的路径实证核验器。
  */
 export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): DirectoryPathVerifier {
-  const dirFileCache = new Map<string, ReadonlySet<string>>();
-  const inflight = new Map<string, Promise<ReadonlySet<string>>>();
+  const dirFileCache = new Map<string, ReadonlyMap<string, number | undefined>>();
+  const inflight = new Map<string, Promise<ReadonlyMap<string, number | undefined>>>();
 
-  async function listVerifiedFilenamesInDir(
+  async function listVerifiedFileMetaInDir(
     parentDir: string,
     scope: PathVerifierScope,
-  ): Promise<ReadonlySet<string>> {
+  ): Promise<ReadonlyMap<string, number | undefined>> {
     const gw = (scope.gatewayUrl || '').trim();
     const profile = (scope.profile || '').trim();
     const cacheKey = `${gw}|${profile}|${parentDir}`;
@@ -121,10 +122,10 @@ export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): Di
     const pending = inflight.get(cacheKey);
     if (pending) return pending;
 
-    const task = (async (): Promise<ReadonlySet<string>> => {
+    const task = (async (): Promise<ReadonlyMap<string, number | undefined>> => {
       try {
         const bridge = deps.getPlatformBridge();
-        if (!bridge) return new Set<string>();
+        if (!bridge) return new Map<string, number | undefined>();
         // 【防循环自证】严禁传入 fallbackPaths 与 completePath，只接纳物理存储层实证
         const res = await resolveWorkspaceDirectory(parentDir, {
           platformBridge: bridge,
@@ -132,23 +133,23 @@ export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): Di
           profile: profile || undefined,
         });
         if ('error' in res || (res.source !== 'local_fs' && res.source !== 'gateway_api')) {
-          return new Set<string>();
+          return new Map<string, number | undefined>();
         }
-        const names = new Set<string>();
+        const meta = new Map<string, number | undefined>();
         for (const node of res.nodes) {
           if (!node.isDirectory && node.name) {
-            names.add(node.name);
+            meta.set(node.name, node.modifiedAt);
           }
         }
         if (dirFileCache.size >= MAX_DIR_CACHE_ENTRIES) {
           const oldest = dirFileCache.keys().next().value;
           if (oldest) dirFileCache.delete(oldest);
         }
-        dirFileCache.set(cacheKey, names);
-        return names;
+        dirFileCache.set(cacheKey, meta);
+        return meta;
       // gate-degrade: 单次目录实证失败属于外设/权限正常边界，降级为空集不阻断主流程
       } catch {
-        return new Set<string>();
+        return new Map<string, number | undefined>();
       } finally {
         inflight.delete(cacheKey);
       }
@@ -168,22 +169,51 @@ export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): Di
 
     const dirEntries = await Promise.all(
       Array.from(grouped.keys()).map(async (parentDir) => {
-        const existingNames = await listVerifiedFilenamesInDir(parentDir, scope);
-        return [parentDir, existingNames] as const;
+        const existingMeta = await listVerifiedFileMetaInDir(parentDir, scope);
+        return [parentDir, existingMeta] as const;
       }),
     );
-    const existingByDir = new Map<string, ReadonlySet<string>>(dirEntries);
+    const existingByDir = new Map<string, ReadonlyMap<string, number | undefined>>(dirEntries);
 
     const verified: string[] = [];
     for (const raw of candidatePaths) {
       const binding = resolveCandidateBinding(raw, scope.cwd);
       if (!binding) continue;
-      const names = existingByDir.get(binding.parentDir);
-      if (names?.has(binding.fileName)) {
+      const meta = existingByDir.get(binding.parentDir);
+      if (meta?.has(binding.fileName)) {
         verified.push(raw);
       }
     }
     return verified;
+  }
+
+  async function resolvePathsModifiedAt(
+    candidatePaths: readonly string[],
+    scope: PathVerifierScope = {},
+  ): Promise<Record<string, number>> {
+    if (!candidatePaths || candidatePaths.length === 0) return {};
+    const grouped = groupPathsByParentDir(candidatePaths, scope.cwd);
+    if (grouped.size === 0) return {};
+
+    const dirEntries = await Promise.all(
+      Array.from(grouped.keys()).map(async (parentDir) => {
+        const existingMeta = await listVerifiedFileMetaInDir(parentDir, scope);
+        return [parentDir, existingMeta] as const;
+      }),
+    );
+    const existingByDir = new Map<string, ReadonlyMap<string, number | undefined>>(dirEntries);
+
+    const result: Record<string, number> = {};
+    for (const raw of candidatePaths) {
+      const binding = resolveCandidateBinding(raw, scope.cwd);
+      if (!binding) continue;
+      const mtime = existingByDir.get(binding.parentDir)?.get(binding.fileName);
+      if (mtime !== undefined) {
+        result[raw] = mtime;
+        result[binding.normalizedPath] = mtime;
+      }
+    }
+    return result;
   }
 
   function clear(): void {
@@ -192,6 +222,7 @@ export function createDirectoryPathVerifier(deps: DirectoryPathVerifierDeps): Di
 
   return {
     verifyPathsExist,
+    resolvePathsModifiedAt,
     clear,
   };
 }

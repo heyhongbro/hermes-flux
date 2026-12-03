@@ -15,6 +15,7 @@
 
 import * as React from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Code,
@@ -29,9 +30,11 @@ import {
   FolderOpen,
   Globe,
   Image as ImageIcon,
+  ListChecks,
   PanelRightClose,
   RotateCw,
   Search,
+  Share2,
   Sparkles,
   Users,
 } from 'lucide-react';
@@ -93,6 +96,9 @@ export interface MobileInspectorScreenProps {
   onOpenWorkspaceFile: (filePath: string) => void;
   onOpenArtifactFile?: (filePath: string, previewUrl?: string) => void;
   onDownloadInspectorFile: () => void;
+  onShareInspectorFile?: () => void;
+  onDownloadArtifacts?: (items: readonly MobileInspectorArtifactItem[]) => void;
+  onShareArtifacts?: (items: readonly MobileInspectorArtifactItem[]) => void;
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
   onEnsureLearning?: (profile: string) => void;
   onRefreshLearning: (profile?: string) => void;
@@ -108,7 +114,7 @@ export function MobileInspectorScreen({
   activeTab,
   readerOpen,
   readerItem,
-  artifacts,
+  artifacts = [],
   gitDiffs,
   openFiles,
   fileTreeState,
@@ -134,6 +140,9 @@ export function MobileInspectorScreen({
   onOpenWorkspaceFile,
   onOpenArtifactFile,
   onDownloadInspectorFile,
+  onShareInspectorFile,
+  onDownloadArtifacts,
+  onShareArtifacts,
   onOpenMediaLightbox,
   onEnsureLearning,
   onRefreshLearning,
@@ -144,10 +153,48 @@ export function MobileInspectorScreen({
   onNotify,
 }: MobileInspectorScreenProps): React.ReactElement {
   const [readerViewMode, setReaderViewMode] = React.useState<'rendered' | 'raw'>('rendered');
+  const [artifactCategory, setArtifactCategory] = React.useState<'all' | 'image' | 'doc' | 'video'>('all');
+  const [artifactSelectMode, setArtifactSelectMode] = React.useState(false);
+  const [selectedArtifactIds, setSelectedArtifactIds] = React.useState<Record<string, boolean>>({});
+  const [artifactThumbUrls, setArtifactThumbUrls] = React.useState<Record<string, string>>({});
   const readerItemKey = `${readerItem?.kind ?? ''}:${readerItem?.filePath ?? ''}:${readerItem?.title ?? ''}`;
   React.useEffect(() => {
     setReaderViewMode('rendered');
   }, [readerItemKey]);
+
+  React.useEffect(() => {
+    if (artifacts.length === 0) {
+      setArtifactSelectMode(false);
+      setSelectedArtifactIds({});
+    }
+  }, [artifacts.length]);
+
+  React.useEffect(() => {
+    if (activeTab !== 'artifacts' || !resolveMediaUrl) return;
+    const pendingImages = artifacts.filter(
+      (a) =>
+        a.kind === 'image' &&
+        Boolean(a.path) &&
+        !artifactThumbUrls[a.path!] &&
+        !(a.previewUrl && /^(?:data:image\/|https?:\/\/|blob:)/i.test(a.previewUrl)),
+    );
+    if (pendingImages.length === 0) return;
+    let cancelled = false;
+    for (const imgArt of pendingImages) {
+      const targetPath = imgArt.path!;
+      void resolveMediaUrl(targetPath)
+        .then((resolved) => {
+          if (cancelled || !resolved || !/^(?:data:image\/|https?:\/\/|blob:)/i.test(resolved)) return;
+          setArtifactThumbUrls((prev) => (prev[targetPath] === resolved ? prev : { ...prev, [targetPath]: resolved }));
+        })
+        .catch(() => {
+          // gate-degrade: 缩略图加载失败保留占位图标，不影响列表与灯箱打开
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, artifacts, resolveMediaUrl, artifactThumbUrls]);
 
   const isGroup = activeFocus.type === 'group';
   const tabs: Array<{ id: MobileInspectorTab; label: string }> = [
@@ -336,75 +383,309 @@ export function MobileInspectorScreen({
       if (artifacts.length === 0) {
         return <div className="m-inspector__empty">{t('mobile.inspector.emptyArtifacts')}</div>;
       }
+
+      const matchesCat = (art: MobileInspectorArtifactItem): boolean => {
+        if (artifactCategory === 'all') return true;
+        if (artifactCategory === 'image') return art.kind === 'image';
+        if (artifactCategory === 'video') return art.kind === 'video';
+        return art.kind !== 'image' && art.kind !== 'video';
+      };
+
+      const visibleArtifacts = artifacts.filter(matchesCat);
+      const imageArtifacts = visibleArtifacts.filter((a) => a.kind === 'image');
+      const otherArtifacts = visibleArtifacts.filter((a) => a.kind !== 'image');
+
+      const catChips: Array<{ id: 'all' | 'image' | 'doc' | 'video'; label: string; count: number }> = [
+        { id: 'all', label: t('inspector.artifactsCatAll'), count: artifacts.length },
+        { id: 'image', label: t('inspector.artifactsCatImage'), count: artifacts.filter((a) => a.kind === 'image').length },
+        { id: 'doc', label: t('inspector.artifactsCatDoc'), count: artifacts.filter((a) => a.kind !== 'image' && a.kind !== 'video').length },
+        { id: 'video', label: t('inspector.artifactsCatVideo'), count: artifacts.filter((a) => a.kind === 'video').length },
+      ];
+
+      const toggleArtifactSelected = (id: string): void => {
+        setSelectedArtifactIds((prev) => ({ ...prev, [id]: !prev[id] }));
+      };
+
+      const selectedList = visibleArtifacts.filter((a) => Boolean(selectedArtifactIds[a.id]));
+      const allVisibleSelected = visibleArtifacts.length > 0 && selectedList.length === visibleArtifacts.length;
+
+      const openArtifact = (art: MobileInspectorArtifactItem): void => {
+        const targetPath = art.path || art.name;
+        const displayName = resolveDeliverableDisplayName(art.path || art.name, art.name);
+        const kind = art.kind;
+        const metaParts = [art.type, art.timeLabel, art.size].filter(Boolean);
+        if (kind === 'image' && onOpenMediaLightbox && (art.previewUrl || art.path)) {
+          const imageArts = artifacts
+            .filter((a) => a.kind === 'image' && Boolean(a.previewUrl || a.path))
+            .map((a) => ({
+              id: a.id,
+              src: (a.path && artifactThumbUrls[a.path]) || a.previewUrl || a.path || a.name,
+              path: a.path,
+              name: resolveDeliverableDisplayName(a.path || a.name, a.name),
+            }));
+          const clickedIdx = imageArts.findIndex((i) => i.id === art.id);
+          onOpenMediaLightbox(imageArts, Math.max(0, clickedIdx));
+          return;
+        }
+        if (art.path) {
+          if (onOpenArtifactFile) {
+            onOpenArtifactFile(art.path, art.previewUrl);
+          } else {
+            onOpenWorkspaceFile(art.path);
+          }
+          return;
+        }
+        onOpenItem({
+          kind: 'artifacts',
+          title: displayName,
+          subtitle: metaParts.join(' · '),
+          content: art.preview || '',
+          filePath: targetPath,
+          isImage: kind === 'image' || isImageExtension(targetPath),
+          isVideo: kind === 'video' || isVideoExtension(targetPath),
+          canDownload: true,
+        });
+      };
+
       return (
-        <div className="m-inspector__cards" data-testid="mobile-artifacts-list">
-          {artifacts.map((art) => {
-            const targetPath = art.path || art.name;
-            const displayName = resolveDeliverableDisplayName(art.path || art.name, art.name);
-            const kind = art.kind;
-            const ArtifactIcon =
-              kind === 'image'
-                ? ImageIcon
-                : kind === 'video'
-                  ? Film
-                  : kind === 'html'
-                    ? Globe
-                    : kind === 'markdown' || kind === 'document'
-                      ? FileText
-                      : Sparkles;
-            const metaParts = [art.type, art.size].filter(Boolean);
-            return (
+        <div className="m-artifacts-pane" data-testid="mobile-artifacts-list" data-select-mode={artifactSelectMode ? 'true' : 'false'}>
+          <div className="m-artifacts-toolbar m-no-swipe">
+            <div className="m-artifacts-chips" role="tablist">
+              {catChips.map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={artifactCategory === chip.id}
+                  className={`m-artifacts-chip ${artifactCategory === chip.id ? 'is-active' : ''}`}
+                  onClick={() => setArtifactCategory(chip.id)}
+                >
+                  <span>{chip.label}</span>
+                  {chip.count > 0 ? <span className="m-artifacts-chip__num">{chip.count}</span> : null}
+                </button>
+              ))}
+            </div>
+            {onDownloadArtifacts || onShareArtifacts ? (
               <button
-                key={art.id}
                 type="button"
-                className="m-inspector-card"
-                data-testid="mobile-artifact-card"
-                title={targetPath}
+                className={`m-artifacts-select-btn ${artifactSelectMode ? 'is-active' : ''}`}
+                data-testid="mobile-artifacts-select-toggle"
+                aria-pressed={artifactSelectMode}
                 onClick={() => {
-                  if (kind === 'image' && onOpenMediaLightbox && (art.previewUrl || art.path)) {
-                    const imageArts = artifacts
-                      .filter((a) => a.kind === 'image' && Boolean(a.previewUrl || a.path))
-                      .map((a) => ({
-                        id: a.id,
-                        src: a.previewUrl || a.path || a.name,
-                        path: a.path,
-                        name: resolveDeliverableDisplayName(a.path || a.name, a.name),
-                      }));
-                    const clickedIdx = imageArts.findIndex((i) => i.id === art.id);
-                    onOpenMediaLightbox(imageArts, Math.max(0, clickedIdx));
-                    return;
-                  }
-                  if (art.path) {
-                    if (onOpenArtifactFile) {
-                      onOpenArtifactFile(art.path, art.previewUrl);
-                    } else {
-                      onOpenWorkspaceFile(art.path);
-                    }
-                    return;
-                  }
-                  onOpenItem({
-                    kind: 'artifacts',
-                    title: displayName,
-                    subtitle: metaParts.join(' · '),
-                    content: art.preview || '',
-                    filePath: targetPath,
-                    isImage: kind === 'image' || isImageExtension(targetPath),
-                    isVideo: kind === 'video' || isVideoExtension(targetPath),
-                    canDownload: true,
+                  setArtifactSelectMode((prev) => {
+                    if (prev) setSelectedArtifactIds({});
+                    return !prev;
                   });
                 }}
               >
-                <ArtifactIcon size={16} className="m-inspector-card__icon" aria-hidden="true" />
-                <span className="m-inspector-card__body">
-                  <span className="m-inspector-card__title">{displayName}</span>
-                  {metaParts.length > 0 ? (
-                    <span className="m-inspector-card__meta">{metaParts.join(' · ')}</span>
-                  ) : null}
-                </span>
-                <ChevronRight size={15} className="m-inspector-card__chevron" aria-hidden="true" />
+                <ListChecks size={14} aria-hidden="true" />
+                <span>{artifactSelectMode ? t('conversation.deliverableSelectDone') : t('conversation.deliverableSelect')}</span>
               </button>
-            );
-          })}
+            ) : null}
+          </div>
+
+          {visibleArtifacts.length === 0 ? (
+            <div className="m-inspector__empty">{t('inspector.artifactsNoMatch')}</div>
+          ) : (
+            <>
+              {imageArtifacts.length > 0 ? (
+                <div className="m-artifacts-section">
+                  {otherArtifacts.length > 0 ? (
+                    <div className="m-artifacts-section__title">{t('mobile.inspector.artifactsImagesHeading')}</div>
+                  ) : null}
+                  <div className="m-artifacts-img-grid">
+                    {imageArtifacts.map((art) => {
+                      const targetPath = art.path || art.name;
+                      const displayName = resolveDeliverableDisplayName(art.path || art.name, art.name);
+                      const thumbSrc =
+                        (art.path && artifactThumbUrls[art.path]) ||
+                        (art.previewUrl && /^(?:data:image\/|https?:\/\/|blob:)/i.test(art.previewUrl) ? art.previewUrl : '');
+                      const isSelected = Boolean(selectedArtifactIds[art.id]);
+                      return (
+                        <button
+                          key={art.id}
+                          type="button"
+                          className={`m-artifact-img-tile ${isSelected ? 'is-selected' : ''}`}
+                          data-testid="mobile-artifact-card"
+                          data-selected={isSelected ? 'true' : 'false'}
+                          title={targetPath}
+                          onClick={() => {
+                            if (artifactSelectMode) {
+                              toggleArtifactSelected(art.id);
+                              return;
+                            }
+                            openArtifact(art);
+                          }}
+                        >
+                          {thumbSrc ? (
+                            <img className="m-artifact-img-tile__img" src={thumbSrc} alt={displayName} loading="lazy" />
+                          ) : (
+                            <span className="m-artifact-img-tile__fallback" aria-hidden="true">
+                              <ImageIcon size={20} />
+                            </span>
+                          )}
+                          <span className="m-artifact-img-tile__scrim">
+                            <span className="m-artifact-img-tile__name">{displayName}</span>
+                          </span>
+                          {artifactSelectMode ? (
+                            <span className={`m-artifact-check ${isSelected ? 'is-checked' : ''}`} aria-hidden="true">
+                              {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {otherArtifacts.length > 0 ? (
+                <div className="m-artifacts-section">
+                  {imageArtifacts.length > 0 ? (
+                    <div className="m-artifacts-section__title">{t('mobile.inspector.artifactsDocsHeading')}</div>
+                  ) : null}
+                  <div className="m-artifacts-doc-list">
+                    {otherArtifacts.map((art) => {
+                      const targetPath = art.path || art.name;
+                      const displayName = resolveDeliverableDisplayName(art.path || art.name, art.name);
+                      const kind = art.kind;
+                      const ArtifactIcon =
+                        kind === 'video'
+                          ? Film
+                          : kind === 'html'
+                            ? Globe
+                            : kind === 'markdown' || kind === 'document'
+                              ? FileText
+                              : Sparkles;
+                      const badgeTone =
+                        kind === 'html'
+                          ? 'html'
+                          : kind === 'video'
+                            ? 'video'
+                            : kind === 'markdown' || kind === 'document'
+                              ? 'doc'
+                              : 'code';
+                      const metaParts = [art.type, art.timeLabel, art.size].filter(Boolean);
+                      const isSelected = Boolean(selectedArtifactIds[art.id]);
+                      return (
+                        <div
+                          key={art.id}
+                          className={`m-artifact-doc-wrap ${isSelected ? 'is-selected' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className="m-inspector-card m-artifact-doc-card"
+                            data-testid="mobile-artifact-card"
+                            data-selected={isSelected ? 'true' : 'false'}
+                            title={targetPath}
+                            onClick={() => {
+                              if (artifactSelectMode) {
+                                toggleArtifactSelected(art.id);
+                                return;
+                              }
+                              openArtifact(art);
+                            }}
+                          >
+                            <span className={`m-artifact-badge m-artifact-badge--${badgeTone}`}>
+                              <ArtifactIcon size={17} aria-hidden="true" />
+                            </span>
+                            <span className="m-inspector-card__body">
+                              <span className="m-inspector-card__title">{displayName}</span>
+                              {metaParts.length > 0 ? (
+                                <span className="m-inspector-card__meta">{metaParts.join(' · ')}</span>
+                              ) : null}
+                            </span>
+                            {artifactSelectMode ? (
+                              <span className={`m-artifact-check ${isSelected ? 'is-checked' : ''}`} aria-hidden="true">
+                                {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
+                              </span>
+                            ) : null}
+                          </button>
+                          {!artifactSelectMode && (onDownloadArtifacts || onShareArtifacts) ? (
+                            <div className="m-artifact-doc__actions">
+                              {onDownloadArtifacts ? (
+                                <button
+                                  type="button"
+                                  className="m-artifact-doc__action"
+                                  aria-label={t('mobile.inspector.downloadFile')}
+                                  onClick={() => onDownloadArtifacts([art])}
+                                >
+                                  <Download size={15} aria-hidden="true" />
+                                </button>
+                              ) : null}
+                              {onShareArtifacts ? (
+                                <button
+                                  type="button"
+                                  className="m-artifact-doc__action"
+                                  aria-label={t('mobile.inspector.shareFile')}
+                                  onClick={() => onShareArtifacts([art])}
+                                >
+                                  <Share2 size={15} aria-hidden="true" />
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
+
+          {artifactSelectMode ? (
+            <div className="m-artifacts-batch-bar m-no-swipe" data-testid="mobile-artifacts-batch-bar">
+              <button
+                type="button"
+                className="m-artifacts-batch-link"
+                data-testid="mobile-artifacts-select-all"
+                onClick={() => {
+                  if (allVisibleSelected) {
+                    setSelectedArtifactIds({});
+                  } else {
+                    const next: Record<string, boolean> = {};
+                    for (const a of visibleArtifacts) next[a.id] = true;
+                    setSelectedArtifactIds(next);
+                  }
+                }}
+              >
+                {allVisibleSelected ? t('conversation.deliverableClearSelection') : t('conversation.deliverableSelectAll')}
+              </button>
+              <div className="m-artifacts-batch-actions">
+                {onDownloadArtifacts ? (
+                  <button
+                    type="button"
+                    className="m-artifacts-batch-btn m-artifacts-batch-btn--primary"
+                    data-testid="mobile-artifacts-batch-download"
+                    disabled={selectedList.length === 0}
+                    onClick={() => {
+                      onDownloadArtifacts(selectedList);
+                      setArtifactSelectMode(false);
+                      setSelectedArtifactIds({});
+                    }}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    <span>{t('mobile.inspector.batchDownload', { count: String(selectedList.length) })}</span>
+                  </button>
+                ) : null}
+                {onShareArtifacts ? (
+                  <button
+                    type="button"
+                    className="m-artifacts-batch-btn"
+                    data-testid="mobile-artifacts-batch-share"
+                    disabled={selectedList.length === 0}
+                    onClick={() => {
+                      onShareArtifacts(selectedList);
+                    }}
+                  >
+                    <Share2 size={14} aria-hidden="true" />
+                    <span>{t('mobile.inspector.batchShare', { count: String(selectedList.length) })}</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       );
     }
@@ -688,8 +969,14 @@ export function MobileInspectorScreen({
       const iframeProps = item.preview?.frameUrl
         ? { src: item.preview.frameUrl }
         : { srcDoc: item.preview?.inlinedHtml ?? item.content };
+      const failedCount = !item.preview?.frameUrl ? (item.preview?.failedAssetCount ?? 0) : 0;
       return (
         <div className="m-inspector__reader-html-wrap m-no-swipe" data-gesture-ignore="pan-x">
+          {failedCount > 0 ? (
+            <div className="m-inspector__reader-partial-banner" data-testid="mobile-preview-partial-banner">
+              {t('inspector.previewPartialAssets', { count: String(failedCount) })}
+            </div>
+          ) : null}
           <iframe
             className="m-inspector__reader-iframe"
             data-testid="mobile-inspector-html-frame"
@@ -824,15 +1111,28 @@ export function MobileInspectorScreen({
                     </button>
                   ) : null}
                   {readerItem.canDownload ? (
-                    <button
-                      type="button"
-                      className="m-float-circle-btn"
-                      data-testid="mobile-inspector-download"
-                      aria-label={t('mobile.inspector.downloadFile')}
-                      onClick={onDownloadInspectorFile}
-                    >
-                      <Download size={16} />
-                    </button>
+                    <>
+                      {onShareInspectorFile ? (
+                        <button
+                          type="button"
+                          className="m-float-circle-btn"
+                          data-testid="mobile-inspector-share"
+                          aria-label={t('mobile.inspector.shareFile')}
+                          onClick={onShareInspectorFile}
+                        >
+                          <Share2 size={16} />
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="m-float-circle-btn"
+                        data-testid="mobile-inspector-download"
+                        aria-label={t('mobile.inspector.downloadFile')}
+                        onClick={onDownloadInspectorFile}
+                      >
+                        <Download size={16} />
+                      </button>
+                    </>
                   ) : null}
                   {!readerItem.isLoading && (!readerItem.isImage || isRawSvgText) && !readerItem.isVideo && !isReaderAudio && !readerItem.isBinary && !readerItem.isTooLarge ? (
                     <button

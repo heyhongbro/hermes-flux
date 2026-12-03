@@ -17,6 +17,7 @@ import {
   extractSessionDeliverables,
   extractUnverifiedCandidatePaths,
   findInlineReferencedDeliverableKeys,
+  isAutoClickableProseFilePath,
 } from '../../dist/session/deliverables.js';
 
 test('classifyDeliverableKind & normalizeDeliverableKey: MIME / 扩展名 / DataURL 与路径键归一化', () => {
@@ -123,7 +124,7 @@ test('stripMediaTags: 剥离真实 MEDIA 指令、忽略畸形值与完整保留
   assert.equal(stripped.cleanText.includes('demo.mp4'), false);
 });
 
-test('extractMessageDeliverables: 工具产物（含嵌套数组与深度限制）、tc.output MEDIA 与附件边界守卫', () => {
+test('extractMessageDeliverables: 仅 MEDIA: 进入成果物清单，写工具/附件/Markdown 链接不进清单', () => {
   const ok2048 = `/out/${'a'.repeat(2039)}.png`;
   const longPath = `/out/${'a'.repeat(2040)}.png`;
 
@@ -131,205 +132,43 @@ test('extractMessageDeliverables: 工具产物（含嵌套数组与深度限制�
     id: 'm-ast',
     role: 'assistant',
     content: [
-      '![ok](https://cdn.example.com/arch.png "arch title")',
-      '![ok2](https://cdn.example.com/arch2.png \'single title\')',
-      '![angled](<https://cdn.example.com/angled.png>)',
-      '![mdRel](/out/rel-img.png)',
-      '![mdData](data:image/png;base64,DDDD)',
-      '![mdBlob](blob:https://app/md-blob-1)',
-      '![mdHttp](http://cdn.example.com/plain.jpg)',
-      '![mdNotImg](/repo/not-an-image.ts)',
-      '![bad](javascript:alert(1))',
-      '![bad2](data:text/html;base64,PGgxPg==)',
-      `![ok2048](${ok2048})`,
-      `![tooLong](${longPath})`,
-      '![ctrl31](/out/bad\x1f.png)',
-      '![del](/out/bad\x7f.png)',
-      '[httpPdf](http://x.com/a.pdf) [httpsPdf](https://x.com/a.pdf) [mailPdf](mailto:u@x.com/a.pdf) [telPdf](tel:123/a.pdf) [hashPdf](#dir/a.pdf) [dataOnly](data:image/png;base64,ONLYLINK==)',
-      '[anchor](#section) [mail](mailto:hi@a.com) [tel](tel:10086) [dir](/out/folder/)',
-      '[blob图](blob:https://app/b1)',
+      'MEDIA:/out/direct-chart.png',
+      `MEDIA:${ok2048}`,
+      `MEDIA:${longPath}`,
+      'MEDIA:/out/bad\x1f.png',
+      'MEDIA:/etc/hosts',
+      'MEDIA:/path/to/demo.png',
+      'MEDIA:javascript:alert(1)',
+      '![ok](https://cdn.example.com/arch.png)',
       '[文档](/out/spec.pdf)',
-      '[specTitle](/out/spec-title.pdf   "my title")',
-      '[specSingle](/out/spec-single.md  \'single\')',
-      '[   trimmedLabel   ](/out/trimmed-label-doc.pdf)',
-      '[源码](/repo/index.ts)',
-      '[未知后缀](/repo/unknown.xyz)',
-      '[无后缀](plain_token)',
+      '/opt/data/profiles/newmediaboy/skills/creative/wechat-cover-studio/scripts/out/lesson02-combo.png',
       '```md',
-      '![ignoredInFence](/fake/code-shot.png)',
-      '[ignoredLink](/fake/in-fence.html)',
+      'MEDIA:/fake/in-fence.png',
       '```',
     ].join('\n'),
     toolCalls: [
       null,
-      // 空工具名、只读工具、未知非产出工具与无输出 shell 绝不可误认作成果物
-      { id: 't-empty-name', name: '', imagePath: '   ' },
       { id: 't-read', name: 'read_file', args: '{"path":"/secret/key.txt"}', output: '/secret/key.txt' },
-      { id: 't-read-prefix', name: 'read_file_write', args: '{"path":"/out/helper-gen.png"}' },
-      { id: 't-nonout', name: 'fetch_status', args: '{"path":"/out/unknown-tool-ignored.png"}' },
       { id: 't-term', name: 'terminal', args: 'cat /etc/hosts', output: 'MEDIA:/out/from-term.mp4\n/not/a/deliverable.png' },
-      { id: 't-ps', name: 'powershell', output: JSON.stringify({ image_path: '/out/shell-shot.png', path: '/out/ignored-shell-path.png' }) },
-      // write/generate 工具：含合法 JSON（深层嵌套 + PATH_ARRAY_FIELDS 数组与对象）与畸形 JSON
-      {
-        id: 't-bad-json',
-        name: 'write_file',
-        args: 'plain-not-json',
-        output: '[not-json',
-      },
-      {
-        id: 't-prim',
-        name: 'write_file',
-        rawArgs: 123,
-      },
-      {
-        id: 't-struct',
-        name: 'generate_report',
-        imagePath: '  < `/out/tool-img.png` >  ',
-        rawArgs: {
-          path: '<only-open.png',
-          output_path: '  "\'\'/out/multi-quote.html\'\'"  ',
-          file_path: 'C:\\win\\sub\\pic.png?v=1#h',
-          images: ['/out/batch-1.png', ['/out/nested-in-array.png', { output_path: '/out/deep-arr-obj.html' }], { path: '/out/obj-in-arr.webp' }],
-          artifacts: [
-            null,
-            {
-              artifacts: [
-                {
-                  artifacts: [
-                    {
-                      output_path: '/out/depth3.html',
-                      artifacts: [{ output_path: '/out/too-deep.png' }],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-          files: ['/out/with space.png', '<   >', '/out/dir///', 'plain_not_path', '/out/x.png>', 'D:\\shots\\trail.png/'],
-          primitives: 42,
-        },
-        output: '  ' + JSON.stringify({
-          files_modified: ['/out/final.md'],
-          artifacts: [{ resolved_path: '/out/deck.pptx' }],
-        }) + '  ',
-      },
-      {
-        id: 't-json-arr',
-        name: 'patch_file',
-        args: '  [{"resolved_path": "/out/patched.md"}]  ',
-      },
+      { id: 't-write', name: 'write_file', args: JSON.stringify({ path: '/opt/data/projects/mp-langchao/covers-lesson02.json' }) },
+      { id: 't-img', name: 'generate_image', imagePath: '/out/tool-img.png', args: '{}' },
     ],
     attachments: [
-      null,
-      { id: 'att-empty', name: '' },
-      { id: 'att-inline', name: '', type: 'image', previewUrl: 'data:image/png;base64,INLINE==' },
-      { id: 'att-img-nomime', name: '', type: 'image', path: '/out/shot.jpeg' },
-      { id: 'att-type-img', name: 'unnamed-photo', type: 'image', previewUrl: 'blob:https://app/img-blob-only' },
-      { id: 'att-type-file', name: 'unnamed-doc', type: 'file', previewUrl: 'blob:https://app/file-blob-only' },
-      { id: 'att-dup-1', name: 'dup.png', path: '/out/dup-keep.png', previewUrl: 'data:image/png;base64,KEEP1' },
-      { id: 'att-dup-2', name: 'dup.png', path: '/out/dup-keep.png', previewUrl: 'data:image/png;base64,SECOND2' },
-      { id: 'att-unsafe', name: 'snap.png', path: '/out/snap.png', previewUrl: 'javascript:alert(1)', mime: 'image/webp' },
-      { id: 'att-chart-first', name: 'chart.jpg', path: '/out/chart.jpg' },
-      { id: 'att-chart-upgrade', name: 'chart.jpg', path: '/out/chart.jpg', previewUrl: 'data:image/jpeg;base64,UPGRADED==' },
+      { id: 'att-img', name: 'att.png', type: 'image', path: '/out/att-img.png' },
     ],
   });
 
   const paths = items.map((d) => d.path);
-  assert.ok(paths.includes('/out/from-term.mp4'));
-  assert.ok(paths.includes('/out/shell-shot.png'));
-  assert.ok(paths.includes('/out/tool-img.png'));
-  assert.ok(paths.includes('<only-open.png'), '仅有左尖括号时不得误裁剪首尾字符');
-  assert.ok(paths.includes('/out/multi-quote.html'));
-  assert.ok(paths.includes('C:\\win\\sub\\pic.png?v=1#h'));
-  assert.ok(paths.includes('/out/helper-gen.png'), '仅完全匹配 READ_ONLY_TOOL_RE 时才跳过，带后缀的非只读名不跳过');
-  assert.ok(paths.includes('/out/batch-1.png'));
-  assert.ok(paths.includes('/out/nested-in-array.png'));
-  assert.ok(paths.includes('/out/deep-arr-obj.html'));
-  assert.ok(paths.includes('/out/obj-in-arr.webp'));
-  assert.ok(paths.includes('/out/depth3.html'));
-  assert.ok(paths.includes('/out/final.md'));
-  assert.ok(paths.includes('/out/deck.pptx'));
-  assert.ok(paths.includes('/out/patched.md'));
-  assert.ok(paths.includes('https://cdn.example.com/arch.png'));
-  assert.ok(paths.includes('https://cdn.example.com/arch2.png'));
-  assert.ok(paths.includes('https://cdn.example.com/angled.png'));
-  assert.ok(paths.includes('/out/rel-img.png'));
-  assert.ok(paths.includes('data:image/png;base64,DDDD'));
-  assert.ok(paths.includes('blob:https://app/md-blob-1'));
-  assert.ok(paths.includes('http://cdn.example.com/plain.jpg'));
-  assert.ok(paths.includes(ok2048), '恰好 2048 字符路径必须允许');
-  assert.ok(paths.includes('/out/with space.png'), '空格 charCode 32 必须允许');
-  assert.ok(paths.includes('blob:https://app/b1'));
-  assert.ok(paths.includes('/out/spec.pdf'));
-  assert.ok(paths.includes('/out/spec-title.pdf'));
-  assert.ok(paths.includes('/out/spec-single.md'));
-  assert.ok(paths.includes('/out/trimmed-label-doc.pdf'));
-  assert.ok(paths.includes('/repo/index.ts'));
-  assert.ok(paths.includes('/out/snap.png'));
-  assert.ok(paths.includes('/out/chart.jpg'));
-  assert.ok(paths.includes('/out/shot.jpeg'));
-
-  // 危险/围栏/超深/只读/未知工具/非图片 Markdown img/外链/非法字符不得误入产物
-  assert.equal(paths.includes('/out/ignored-shell-path.png'), false);
-  assert.equal(paths.includes('/out/unknown-tool-ignored.png'), false);
-  assert.equal(paths.includes('/out/x.png>'), false);
-  assert.equal(paths.includes('/out/dir///'), false);
-  assert.equal(paths.includes('plain_not_path'), false);
-  assert.equal(paths.includes('/repo/not-an-image.ts'), false, 'Markdown ![]() 指向非图片文件不得误收入成果物');
-  assert.equal(paths.includes('/fake/in-fence.html'), false);
-  assert.equal(paths.includes('/repo/unknown.xyz'), false);
-  assert.equal(paths.includes('plain_token'), false);
-  assert.equal(paths.includes('/secret/key.txt'), false);
-  assert.equal(paths.includes('/fake/code-shot.png'), false);
-  assert.equal(paths.includes('/out/too-deep.png'), false);
-  assert.equal(paths.includes(longPath), false);
-  assert.equal(paths.includes('#section'), false);
-  assert.equal(paths.includes('/out/folder/'), false);
-  assert.equal(paths.includes('http://x.com/a.pdf'), false);
-  assert.equal(paths.includes('https://x.com/a.pdf'), false);
-  assert.equal(paths.includes('mailto:u@x.com/a.pdf'), false);
-  assert.equal(paths.includes('tel:123/a.pdf'), false);
-  assert.equal(paths.includes('#dir/a.pdf'), false);
-  assert.equal(paths.includes('data:image/png;base64,ONLYLINK=='), false);
-
-  const archItem = items.find((d) => d.path === 'https://cdn.example.com/arch.png');
-  assert.equal(archItem?.name, 'arch.png');
-  assert.equal(archItem?.kind, 'image');
-  assert.equal(archItem?.previewUrl, 'https://cdn.example.com/arch.png');
-  assert.equal(archItem?.source, 'markdown_image');
-  assert.equal(archItem?.messageId, 'm-ast');
-  assert.ok(archItem?.id.startsWith('deliv-'));
-  assert.equal(items.find((d) => d.path === 'http://cdn.example.com/plain.jpg')?.previewUrl, 'http://cdn.example.com/plain.jpg');
-  assert.equal(items.find((d) => d.path === 'data:image/png;base64,DDDD')?.previewUrl, 'data:image/png;base64,DDDD');
-  assert.equal(items.find((d) => d.path === 'blob:https://app/md-blob-1')?.previewUrl, 'blob:https://app/md-blob-1');
-  assert.equal(items.find((d) => d.path === '/out/rel-img.png')?.previewUrl, undefined);
-
-  assert.equal(items.find((d) => d.path === '/out/tool-img.png')?.source, 'tool_image');
-  assert.equal(items.find((d) => d.path === 'C:\\win\\sub\\pic.png?v=1#h')?.name, 'pic.png');
-  assert.equal(items.find((d) => d.path === 'C:\\win\\sub\\pic.png?v=1#h')?.source, 'tool_write');
-  assert.equal(items.find((d) => d.path === '/out/from-term.mp4')?.source, 'media_tag');
-  assert.equal(items.find((d) => d.path === '/out/trimmed-label-doc.pdf')?.source, 'markdown_link');
-  assert.equal(items.find((d) => d.path === '/out/trimmed-label-doc.pdf')?.name, 'trimmed-label-doc.pdf');
-
-  const inlineAtt = items.find((d) => d.path === 'data:image/png;base64,INLINE==');
-  assert.equal(inlineAtt?.name, 'media');
-  assert.equal(inlineAtt?.kind, 'image');
-  assert.equal(inlineAtt?.source, 'content_part');
-
-  assert.equal(items.find((d) => d.path === 'blob:https://app/img-blob-only')?.kind, 'image');
-  assert.equal(items.find((d) => d.path === 'blob:https://app/file-blob-only')?.kind, 'file');
-  assert.equal(items.find((d) => d.path === '/out/dup-keep.png')?.previewUrl, 'data:image/png;base64,KEEP1');
-
-  const jpegAtt = items.find((d) => d.path === '/out/shot.jpeg');
-  assert.equal(jpegAtt?.name, 'shot.jpeg');
-  assert.equal(jpegAtt?.kind, 'image');
-
-  const unsafeAtt = items.find((d) => d.path === '/out/snap.png');
-  assert.equal(unsafeAtt?.previewUrl, undefined, '不安全的 attachment previewUrl 必须被剥离');
-  assert.equal(unsafeAtt?.mime, 'image/webp');
-  assert.equal(unsafeAtt?.kind, 'image');
-  const upgradedChart = items.find((d) => d.path === '/out/chart.jpg');
-  assert.equal(upgradedChart?.previewUrl, 'data:image/jpeg;base64,UPGRADED==', '后出现的 previewUrl 必须补全已有去重项');
+  assert.deepEqual(paths, ['/out/from-term.mp4', '/out/direct-chart.png', ok2048]);
+  assert.ok(items.every((d) => d.source === 'media_tag'));
+  assert.equal(paths.includes('/opt/data/projects/mp-langchao/covers-lesson02.json'), false, '写工具配置文件不得进清单');
+  assert.equal(paths.includes('/out/tool-img.png'), false, '非 MEDIA: 工具生图不得进清单');
+  assert.equal(paths.includes('/out/att-img.png'), false, '非 MEDIA: 附件不得进清单');
+  assert.equal(paths.includes('/out/spec.pdf'), false, 'Markdown 链接不得进清单');
+  assert.equal(paths.includes('/etc/hosts'), false, '系统目录 MEDIA 不得进清单');
+  assert.equal(paths.includes('/path/to/demo.png'), false, '占位路径 MEDIA 不得进清单');
+  assert.equal(paths.includes('/fake/in-fence.png'), false, '围栏代码块内 MEDIA 不得进清单');
+  assert.equal(paths.includes(longPath), false, '超长路径不得进清单');
 
   // content 缺省 undefined 时安全跳过
   assert.deepEqual(extractMessageDeliverables({ id: 'm-nocontent', role: 'assistant' }), []);
@@ -341,153 +180,114 @@ test('extractMessageDeliverables: 工具产物（含嵌套数组与深度限制�
   );
   const turnItems = extractTurnDeliverables([
     { id: 'u1', role: 'user', content: 'MEDIA:/out/user.png' },
-    {
-      id: 'a1',
-      role: 'assistant',
-      content: 'MEDIA:/out/a.png',
-      attachments: [{ id: 'at1', name: 'att.png', path: '/out/att.png', mime: 'image/png', previewUrl: 'data:image/png;base64,T1' }],
-    },
+    { id: 'a1', role: 'assistant', content: 'MEDIA:/out/a.png' },
     { id: 'a2', role: 'assistant', content: 'MEDIA:/out/a.png\nMEDIA:/out/b.html' },
   ]);
-  assert.deepEqual(turnItems.map((d) => d.path), ['/out/att.png', '/out/a.png', '/out/b.html']);
-  assert.equal(turnItems.find((d) => d.path === '/out/att.png')?.mime, 'image/png');
-  assert.equal(turnItems.find((d) => d.path === '/out/att.png')?.previewUrl, 'data:image/png;base64,T1');
+  assert.deepEqual(turnItems.map((d) => d.path), ['/out/a.png', '/out/b.html']);
 
-  // extractSessionDeliverables 最新消息产出排在最前、保留 mime/previewUrl 并全局去重
+  // extractSessionDeliverables 最新消息产出排在最前并全局去重
   const sessionItems = extractSessionDeliverables([
-    {
-      id: 'a1',
-      role: 'assistant',
-      content: 'MEDIA:/out/first.png\nMEDIA:/out/shared.png',
-      attachments: [{ id: 's-at', name: 'first-att.png', path: '/out/first-att.png', mime: 'image/png', previewUrl: 'data:image/png;base64,S1' }],
-    },
+    { id: 'a1', role: 'assistant', content: 'MEDIA:/out/first.png\nMEDIA:/out/shared.png' },
     { id: 'a2', role: 'assistant', content: 'MEDIA:/out/latest.html\nMEDIA:/out/shared.png' },
   ]);
   const sessionOut = sessionItems.map((d) => d.path);
-  assert.equal(sessionOut.length, 4);
+  assert.equal(sessionOut.length, 3);
   assert.ok(sessionOut.indexOf('/out/latest.html') < sessionOut.indexOf('/out/first.png'));
   assert.ok(sessionOut.indexOf('/out/shared.png') < sessionOut.indexOf('/out/first.png'));
-  assert.equal(sessionItems.find((d) => d.path === '/out/first-att.png')?.mime, 'image/png');
-  assert.equal(sessionItems.find((d) => d.path === '/out/first-att.png')?.previewUrl, 'data:image/png;base64,S1');
 });
 
-test('extractTurnDeliverables / findInlineReferencedDeliverableKeys: Tier A inlineDiff + 子代理写入 + Tier B 双锁与读写隔离', () => {
+test('extractTurnDeliverables / findInlineReferencedDeliverableKeys: MEDIA 去重与时间解析优先级', () => {
   const htmlPath = '/workspace/demo-project/drafts/release-report.html';
-  const mdPath = '/workspace/demo-project/drafts/summary-post.md';
   const pngPath = '/workspace/demo-project/drafts/img/release-timeline.png';
-  const silentImg = '/workspace/demo-project/drafts/img/silent.png';
 
   const turnMessages = [
     {
       id: 'm-1',
       role: 'assistant',
+      rawTimestamp: 1700000100000,
+      timestamp: '14:00',
       content: [
         `- 报告：\`${htmlPath}\``,
-        `- 摘要：${mdPath}`,
-        `- 信息图：\`${pngPath}\``,
-        '```sh',
-        'cat /etc/hosts',
-        '```',
-        '参考配置文件 `/etc/hosts` 与 `/opt/data/readonly/secret.md` 以及 `/opt/data/missing/phantom.png`。',
+        `MEDIA:${htmlPath}`,
+        `MEDIA:${pngPath}`,
+        'MEDIA:/out/fallback-label.png',
       ].join('\n'),
-      toolCalls: [
-        {
-          id: 'tc-read',
-          name: 'read_file',
-          args: JSON.stringify({ path: '/opt/data/readonly/secret.md' }),
-        },
-        {
-          id: 'tc-cat',
-          name: 'terminal',
-          args: JSON.stringify({ command: 'cat /etc/hosts' }),
-          output: '/opt/data/readonly/secret.md',
-        },
-        {
-          id: 'tc-write-html',
-          name: 'write_file',
-          args: JSON.stringify({ path: htmlPath }),
-        },
-        {
-          id: 'tc-diff-md',
-          name: 'patch',
-          args: JSON.stringify({ path: mdPath }),
-          inlineDiff: '@@ -1 +1 @@\n-old\n+new',
-        },
-        {
-          id: 'tc-gen-img',
-          name: 'execute_code',
-          args: JSON.stringify({ command: 'python3 render_timeline.py' }),
-          output: `Saved timeline figure to ${pngPath}`,
-        },
-        {
-          id: 'tc-silent',
-          name: 'generate_image',
-          imagePath: silentImg,
-          args: '{}',
-        },
-      ],
     },
   ];
 
   const turnDeliverables = extractTurnDeliverables(turnMessages, {
-    verifiedExistingPaths: ['/opt/data/readonly/secret.md', '/etc/hosts', '/opt/data/verified/extra.pdf'],
-    subagentWrittenPaths: ['/opt/data/subagent/summary.md'],
+    fileModifiedTimes: {
+      [htmlPath]: 1700000999000,
+    },
   });
   const byPath = new Map(turnDeliverables.map((d) => [d.path, d]));
+  assert.equal(byPath.get(htmlPath)?.modifiedAt, 1700000999000, '物理 fileModifiedTimes 优先于消息时间戳');
+  assert.equal(byPath.get(pngPath)?.modifiedAt, 1700000100000, '无物理 mtime 时回退消息 rawTimestamp');
 
-  assert.equal(byPath.get(htmlPath)?.source, 'tool_write');
-  assert.equal(byPath.get(mdPath)?.source, 'tool_write', '带 inlineDiff 的写入工具必须提取');
-  assert.equal(byPath.get(pngPath)?.source, 'turn_corroborated', '同回合非只读脚本输出提及 png 必须 Lock 1 放行');
-  assert.equal(byPath.get(silentImg)?.source, 'tool_image');
-  assert.equal(byPath.get('/opt/data/subagent/summary.md')?.source, 'subagent_write');
-  assert.equal(byPath.has('/opt/data/readonly/secret.md'), false, 'read_file 读过的文件绝不可升格为成果物');
-  assert.equal(byPath.has('/etc/hosts'), false, 'OS 系统路径绝不可进入成果物');
-  assert.equal(byPath.has('/opt/data/missing/phantom.png'), false, '未经双锁印证的幻觉路径不可进入');
-
-  // Lock 2: verified_mention 仅在助手明确提及 + verifiedExistingPaths 包含 + 不在只读集合时放行
-  const lock2Msgs = [
-    {
-      id: 'm-lock2',
-      role: 'assistant',
-      content: '额外导出 `/opt/data/verified/extra.pdf` 与 `/opt/data/readonly/secret.md`。\n```txt\n/opt/data/fenced/only.md\n```',
-      toolCalls: [{ id: 'r1', name: 'read_file', args: '{"path":"/opt/data/readonly/secret.md"}' }],
-    },
-  ];
-  const lock2Unverified = extractUnverifiedCandidatePaths(lock2Msgs);
-  assert.deepEqual(lock2Unverified, ['/opt/data/verified/extra.pdf']);
-  const lock2Items = extractTurnDeliverables(lock2Msgs, {
-    verifiedExistingPaths: ['/opt/data/verified/extra.pdf', '/opt/data/readonly/secret.md'],
+  const strLabelItems = extractMessageDeliverables({
+    id: 'm-str-ts',
+    role: 'assistant',
+    timestamp: '14:35',
+    content: 'MEDIA:/out/str-ts.png',
   });
-  assert.deepEqual(lock2Items.map((d) => ({ path: d.path, source: d.source })), [
-    { path: '/opt/data/verified/extra.pdf', source: 'verified_mention' },
+  assert.equal(strLabelItems[0]?.modifiedAt, undefined);
+  assert.equal(strLabelItems[0]?.timestampLabel, '14:35');
+
+  const isoItems = extractMessageDeliverables({
+    id: 'm-iso-ts',
+    role: 'assistant',
+    timestamp: '2026-12-02T06:35:00.000Z',
+    content: 'MEDIA:/out/iso-ts.png',
+  });
+  assert.equal(isoItems[0]?.modifiedAt, Date.parse('2026-12-02T06:35:00.000Z'));
+
+  const numSecItems = extractMessageDeliverables({
+    id: 'm-num-sec',
+    role: 'assistant',
+    timestamp: 1700000200,
+    content: 'MEDIA:/out/num-sec.png',
+  });
+  assert.equal(numSecItems[0]?.modifiedAt, 1700000200000);
+
+  const strSecItems = extractMessageDeliverables({
+    id: 'm-str-sec',
+    role: 'assistant',
+    timestamp: '1700000300',
+    content: 'MEDIA:/out/str-sec.png',
+  });
+  assert.equal(strSecItems[0]?.modifiedAt, 1700000300000);
+
+  // 去重合并时升级 modifiedAt
+  const mergedTime = extractTurnDeliverables([
+    { id: 'm-t1', role: 'assistant', content: 'MEDIA:/out/merge.png' },
+    { id: 'm-t2', role: 'assistant', rawTimestamp: 1700000400000, content: 'MEDIA:/out/merge.png' },
   ]);
+  assert.equal(mergedTime[0]?.modifiedAt, 1700000400000);
 
   // 正文原地引用去重键识别
   const inlineKeys = findInlineReferencedDeliverableKeys(turnMessages[0].content, turnDeliverables);
   assert.equal(inlineKeys.has(normalizeDeliverableKey(htmlPath)), true);
-  assert.equal(inlineKeys.has(normalizeDeliverableKey(mdPath)), true, '裸路径同样必须命中原地去重');
-  assert.equal(inlineKeys.has(normalizeDeliverableKey(pngPath)), true);
-  assert.equal(inlineKeys.has(normalizeDeliverableKey(silentImg)), false, '未在正文出现的 silentImg 保留在末尾展示');
+  assert.equal(inlineKeys.has(normalizeDeliverableKey(pngPath)), false, '仅出现在 MEDIA: 的条目保留在底部卡片');
+});
 
-  // 无空格逗号分隔裸路径拆分，以及唯一 basename 原地引用去重键对齐
-  const commaAndBase = extractTurnDeliverables(
-    [
-      {
-        id: 'm-comma',
-        role: 'assistant',
-        content: '产物列表：/out/first.html,/out/second.md',
-        toolCalls: [
-          { id: 'w-1', name: 'write_file', args: JSON.stringify({ path: '/out/first.html' }) },
-          { id: 'w-2', name: 'write_file', args: JSON.stringify({ path: '/out/second.md' }) },
-        ],
-      },
-    ],
-    { verifiedExistingPaths: ['/out/first.html', '/out/second.md'] },
+test('isAutoClickableProseFilePath: 媒体与成品文档绝对路径放行，源码/配置/系统/危险路径拦截', () => {
+  assert.equal(
+    isAutoClickableProseFilePath('/opt/data/profiles/newmediaboy/skills/creative/wechat-cover-studio/scripts/out/lesson02-combo.png'),
+    true,
   );
-  assert.equal(commaAndBase.length, 2);
-  const commaKeys = findInlineReferencedDeliverableKeys('见 `first.html` 与 /out/first.html,/out/second.md', commaAndBase);
-  assert.equal(commaKeys.has('/out/first.html'), true, '唯一 basename 反引号引用必须命中去重键');
-  assert.equal(commaKeys.has('/out/second.md'), true, '无空格英文逗号分隔的裸路径必须拆开识别');
+  assert.equal(isAutoClickableProseFilePath('/opt/xxx/xx.jpg'), true);
+  assert.equal(isAutoClickableProseFilePath('~/docs/report.pdf'), true);
+  assert.equal(isAutoClickableProseFilePath('C:\\out\\report.html'), true);
+
+  assert.equal(isAutoClickableProseFilePath('/opt/app/config.yaml'), false);
+  assert.equal(isAutoClickableProseFilePath('/opt/app/main.py'), false);
+  assert.equal(isAutoClickableProseFilePath('/opt/app/covers-lesson02.json'), false);
+  assert.equal(isAutoClickableProseFilePath('/etc/hosts.png'), false);
+  assert.equal(isAutoClickableProseFilePath('/path/to/demo.png'), false);
+  assert.equal(isAutoClickableProseFilePath('/opt/app/.env/secret.png'), false);
+  assert.equal(isAutoClickableProseFilePath('relative/chart.png'), false);
+  assert.equal(isAutoClickableProseFilePath('/single.png'), false);
+  assert.equal(isAutoClickableProseFilePath('javascript:alert(1)//a.png'), false);
 });
 
 test('classifyDeliverableKind & stripMediaTags: 补充大小写 MIME、文档扩展名与 CRLF/尖括号边界', () => {
@@ -785,5 +585,182 @@ test('extractMessageDeliverables: 透传并合并 gatewayId（含去重升级与
   ]);
   const shared = mergedSession.find((d) => d.path === '/out/shared.html');
   assert.equal(shared?.gatewayId, 'gw-beta');
+});
+
+test('deliverables: 覆盖 pushDeliverable 合并升级、时间戳边界、isAutoClickableProseFilePath 与消息边界', () => {
+  // 1. pushDeliverable 时间戳不降级、仅更大值升级、timestampLabel 保留先入值
+  const mergedNoDowngrade = extractTurnDeliverables([
+    { id: 'm1', role: 'assistant', rawTimestamp: 1700000500000, content: 'MEDIA:/out/ts.png' },
+    { id: 'm2', role: 'assistant', rawTimestamp: 1700000400000, content: 'MEDIA:/out/ts.png' },
+    { id: 'm3', role: 'assistant', rawTimestamp: 0, content: 'MEDIA:/out/ts.png' },
+  ]);
+  assert.equal(mergedNoDowngrade[0]?.modifiedAt, 1700000500000);
+
+  const mergedLabelPreserve = extractTurnDeliverables([
+    { id: 'l1', role: 'assistant', timestamp: '10:00', content: 'MEDIA:/out/lbl.png' },
+    { id: 'l2', role: 'assistant', timestamp: '10:05', content: 'MEDIA:/out/lbl.png' },
+  ]);
+  assert.equal(mergedLabelPreserve[0]?.timestampLabel, '10:00');
+
+  const mergedLabelBackfill = extractTurnDeliverables([
+    { id: 'lb1', role: 'assistant', content: 'MEDIA:/out/lbl-fb.png' },
+    { id: 'lb2', role: 'assistant', timestamp: '11:20', content: 'MEDIA:/out/lbl-fb.png' },
+  ]);
+  assert.equal(mergedLabelBackfill[0]?.timestampLabel, '11:20');
+
+  const mergedLabelUpgrade = extractSessionDeliverables([
+    { id: 's1', role: 'assistant', rawTimestamp: 1700000200000, content: 'MEDIA:/out/sess.png' },
+    { id: 's2', role: 'assistant', rawTimestamp: 1700000600000, content: 'MEDIA:/out/sess.png' },
+    { id: 's3', role: 'assistant', timestamp: '12:30', content: 'MEDIA:/out/sess-lbl.png' },
+  ]);
+  assert.equal(mergedLabelUpgrade.find((d) => d.path === '/out/sess.png')?.modifiedAt, 1700000600000);
+  assert.equal(mergedLabelUpgrade.find((d) => d.path === '/out/sess-lbl.png')?.timestampLabel, '12:30');
+
+  // 2. normalizeEpochMs 1e11 边界、非正时间戳、空白 timestamp、fileModifiedTimes 归一化键回退
+  const boundary1e11 = extractMessageDeliverables({
+    id: 'b1',
+    role: 'assistant',
+    rawTimestamp: 1e11,
+    content: 'MEDIA:/out/b1.png',
+  });
+  assert.equal(boundary1e11[0]?.modifiedAt, 1e14);
+  assert.equal(boundary1e11[0]?.name, 'b1.png');
+
+  const boundary1e11Plus = extractMessageDeliverables({
+    id: 'b2',
+    role: 'assistant',
+    rawTimestamp: 1e11 + 1,
+    content: 'MEDIA:/out/b2.png',
+  });
+  assert.equal(boundary1e11Plus[0]?.modifiedAt, 1e11 + 1);
+
+  const invalidTs = extractMessageDeliverables({
+    id: 'inv1',
+    role: 'assistant',
+    rawTimestamp: 0,
+    timestamp: '   ',
+    content: 'MEDIA:/out/inv1.png',
+  });
+  assert.equal(invalidTs[0]?.modifiedAt, undefined);
+  assert.equal(invalidTs[0]?.timestampLabel, undefined);
+
+  const epochNegIso = extractMessageDeliverables({
+    id: 'inv2',
+    role: 'assistant',
+    timestamp: '1969-12-31T00:00:00.000Z',
+    content: 'MEDIA:/out/inv2.png',
+  });
+  assert.equal(epochNegIso[0]?.modifiedAt, undefined);
+  assert.equal(epochNegIso[0]?.timestampLabel, '1969-12-31T00:00:00.000Z');
+
+  const zeroNumTs = extractMessageDeliverables({
+    id: 'zero-num-ts',
+    role: 'assistant',
+    timestamp: 0,
+    content: 'MEDIA:/out/zero-num.png',
+  });
+  assert.equal('modifiedAt' in zeroNumTs[0], false);
+
+  const epochZeroIso = extractMessageDeliverables({
+    id: 'epoch-zero-iso',
+    role: 'assistant',
+    timestamp: '1970-01-01T00:00:00.000Z',
+    content: 'MEDIA:/out/epoch-zero.png',
+  });
+  assert.equal(epochZeroIso[0]?.modifiedAt, undefined);
+  assert.equal(epochZeroIso[0]?.timestampLabel, '1970-01-01T00:00:00.000Z');
+
+  const paddedTs = extractMessageDeliverables({
+    id: 'pad',
+    role: 'assistant',
+    timestamp: ' 1700000333 ',
+    content: 'MEDIA:/out/pad.png',
+  });
+  assert.equal(paddedTs[0]?.modifiedAt, 1700000333000);
+
+  const labelPaddedTs = extractMessageDeliverables({
+    id: 'pad-label',
+    role: 'assistant',
+    timestamp: ' 14:35 ',
+    content: 'MEDIA:/out/pad-label.png',
+  });
+  assert.equal(labelPaddedTs[0]?.timestampLabel, '14:35');
+
+  const rawFallbackTs = extractMessageDeliverables({
+    id: 'raw-fb',
+    role: 'assistant',
+    rawTimestamp: 0,
+    timestamp: 1700000444,
+    content: 'MEDIA:/out/raw-fb.png',
+  });
+  assert.equal(rawFallbackTs[0]?.modifiedAt, 1700000444000);
+
+  // 非白名单 shell 工具名不得把输出路径视为已执行命令实证
+  const unverifiedNonShell = extractUnverifiedCandidatePaths([
+    {
+      id: 'm-shell-edge',
+      role: 'assistant',
+      content: '/opt/out/from-non-shell.pdf',
+      toolCalls: [
+        { id: 't-pre', name: 'my_terminal', args: 'cp a /opt/out/from-non-shell.pdf', output: 'ok' },
+        { id: 't-suf', name: 'terminal_v2', args: 'cp a /opt/out/from-non-shell.pdf', output: 'ok' },
+      ],
+    },
+  ]);
+  assert.deepEqual(unverifiedNonShell, ['/opt/out/from-non-shell.pdf']);
+
+  assert.equal(isAutoClickableProseFilePath('/sub/chart.png'), true);
+  for (const okPath of [
+    '/out/a.jpeg',
+    '/out/b.htm',
+    '/out/c.md',
+    '/out/d.mdx',
+    '/out/e.doc',
+    '/out/f.xls',
+    '/out/g.ppt',
+  ]) {
+    assert.equal(isAutoClickableProseFilePath(okPath), true, `${okPath} must be clickable`);
+  }
+
+  const keyFallback = extractMessageDeliverables(
+    { id: 'kf', role: 'assistant', content: 'MEDIA:./out/key-fb.png' },
+    { fileModifiedTimes: { 'out/key-fb.png': 1700000777000 } },
+  );
+  assert.equal(keyFallback[0]?.modifiedAt, 1700000777000);
+
+  // 3. toolCalls 非 MEDIA 与 plain content 跳过
+  const noMedia = extractMessageDeliverables({
+    id: 'nm',
+    role: 'assistant',
+    content: 'just plain response',
+    toolCalls: [
+      { id: 't1', name: 'run_command', output: 'done without media' },
+      { id: 't2', name: 'read_file', output: 12345 },
+    ],
+  });
+  assert.deepEqual(noMedia, []);
+
+  // 4. isAutoClickableProseFilePath 协议/斜杠/.env/后缀全覆盖
+  for (const blocked of [
+    '',
+    '/opt/out/dir/',
+    'https://cdn.example.com/a.png',
+    'http://cdn.example.com/a.png',
+    'mailto:user@example.com/a.pdf',
+    'tel:10086/a.png',
+    'vbscript:msgbox/a.png',
+    'data:image/png;base64,AAAA',
+    'blob:https://app/id.png',
+    '#anchor/a.png',
+    'docs/rel.png',
+    './docs/rel.png',
+    '/opt/app/.env.production/a.png',
+    '/opt/app/chart.png.bak',
+    '/opt/app/not_ext',
+  ]) {
+    assert.equal(isAutoClickableProseFilePath(blocked), false, `${blocked} must be blocked`);
+  }
+  assert.equal(isAutoClickableProseFilePath('/opt/app/.env.example/report.pdf'), true);
+  assert.equal(isAutoClickableProseFilePath('/opt/app/UPPER.PNG'), true);
 });
 

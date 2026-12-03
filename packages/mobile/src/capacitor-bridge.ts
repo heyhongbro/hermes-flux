@@ -37,6 +37,9 @@ import { Network } from '@capacitor/network';
 import {
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
+  type SaveFileItemOptions,
+  type SaveFilesBatchResult,
+  type ShareFilesResult,
 } from '@hermes-flux/core';
 
 export type PlatformType = 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
@@ -167,13 +170,9 @@ export interface HermesMobileBridge {
   openExternal(url: string, content?: string): Promise<void>;
   openFileDialog(): Promise<string[] | null>;
   readFile(filePath: string): Promise<string | null>;
-  saveFile(options: {
-    fileName: string;
-    content: string;
-    isBase64?: boolean;
-    sourcePath?: string;
-    remoteUrl?: string;
-  }): Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  saveFile(options: SaveFileItemOptions): Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+  saveFilesBatch?(options: { items: SaveFileItemOptions[]; title?: string }): Promise<SaveFilesBatchResult>;
+  shareFiles?(options: { items: SaveFileItemOptions[]; title?: string; dialogTitle?: string }): Promise<ShareFilesResult>;
   clipboardWrite(text: string): Promise<boolean>;
   clipboardRead(): Promise<string>;
   syncStatusBarAppearance?(appearance: 'dark' | 'light'): Promise<void>;
@@ -286,6 +285,32 @@ export function resolveVisualViewportKeyboardHeight(
   return occluded >= 60 ? occluded : 0;
 }
 
+/** 清理文件名中的非法路径字符，保留中英文与扩展名。 */
+export function sanitizeSaveFileName(rawName: string): string {
+  const base = (rawName || '').split(/[\\/]/).pop()?.trim() || '';
+  const cleaned = base.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '');
+  return cleaned || 'download.txt';
+}
+
+/** 为批量导出/分享生成不重名的安全文件名列表。 */
+export function dedupeBatchFileNames(rawNames: readonly string[]): string[] {
+  const used = new Set<string>();
+  return rawNames.map((rawName) => {
+    const safe = sanitizeSaveFileName(rawName);
+    const dotIdx = safe.lastIndexOf('.');
+    const stem = dotIdx > 0 ? safe.slice(0, dotIdx) : safe;
+    const ext = dotIdx > 0 ? safe.slice(dotIdx) : '';
+    let candidate = safe;
+    let seq = 2;
+    while (used.has(candidate.toLowerCase())) {
+      candidate = `${stem}-${seq}${ext}`;
+      seq += 1;
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
+  });
+}
+
 export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginOverrides): HermesMobileBridge {
   const capApp = overrides?.app ?? App;
   const capBrowser = overrides?.browser ?? Browser;
@@ -357,6 +382,80 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       encoding: Encoding.UTF8,
       recursive: true,
     });
+  };
+
+  const resolveMobileFileWriteData = async (
+    options: SaveFileItemOptions,
+    allowExternalFallback: boolean,
+  ): Promise<{ writeData: string; isRawBase64: boolean; externalRedirect?: string; error?: string }> => {
+    let writeData = options.content || '';
+    let isRawBase64 = Boolean(options.isBase64);
+
+    if (options.remoteUrl) {
+      let isSafeHttp = false;
+      try {
+        const parsedUrl = new URL(options.remoteUrl);
+        isSafeHttp = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+      // gate-degrade: 非法 URL 语法按不安全协议直接拒绝
+      } catch {
+        isSafeHttp = false;
+      }
+      if (!isSafeHttp) {
+        return { writeData: '', isRawBase64: false, error: 'Unsupported download URL protocol' };
+      }
+      try {
+        let resp = await fetch(options.remoteUrl);
+        if (resp.status === 404) {
+          const parsedUrl = new URL(options.remoteUrl);
+          if (parsedUrl.pathname.endsWith('/api/fs/download')) {
+            const pathParam = parsedUrl.searchParams.get('path') || '';
+            const fallbackUrl = `${parsedUrl.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
+            resp = await fetch(fallbackUrl);
+          }
+        }
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let i = 0; i < buf.length; i += chunkSize) {
+          binary += String.fromCharCode(...buf.subarray(i, i + chunkSize));
+        }
+        writeData = btoa(binary);
+        isRawBase64 = true;
+      } catch (fetchErr) {
+        if (allowExternalFallback) {
+          // gate-degrade: 远端二进制拉取受鉴权/跨域阻断时回落外部浏览器下载页
+          console.warn('[Mobile PAL] 远端下载流读取失败，转交外部浏览器下载:', describeError(fetchErr, 'unknown'));
+          await bridge.openExternal(options.remoteUrl);
+          return { writeData: '', isRawBase64: false, externalRedirect: options.remoteUrl };
+        }
+        return { writeData: '', isRawBase64: false, error: describeError(fetchErr, 'Download failed') };
+      }
+    } else if (!writeData && options.sourcePath) {
+      const readRes = await filesystemApi.readFile({ path: options.sourcePath });
+      writeData = String(readRes.data);
+      isRawBase64 = true;
+    } else if (writeData.startsWith('blob:')) {
+      const resp = await fetch(writeData);
+      const blob = await resp.blob();
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const commaIdx = dataUrl.indexOf(',');
+      writeData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      isRawBase64 = true;
+    } else if (writeData.startsWith('data:')) {
+      const commaIdx = writeData.indexOf(',');
+      writeData = commaIdx >= 0 ? writeData.slice(commaIdx + 1) : writeData;
+      isRawBase64 = true;
+    }
+
+    return { writeData, isRawBase64 };
   };
 
   const bridge: HermesMobileBridge = {
@@ -746,94 +845,130 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       }
     },
 
-    // 9. 文件下载保存 (支持远端 HTTP/HTTPS 流、本地源路径与内存内容落地 Documents 并唤起系统分享面板)
-    async saveFile(options: {
-      fileName: string;
-      content: string;
-      isBase64?: boolean;
-      sourcePath?: string;
-      remoteUrl?: string;
-    }): Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }> {
+    // 9. 文件下载保存 (仅写入本地 Documents/HermesFlux/，不再误弹系统分享面板)
+    async saveFile(
+      options: SaveFileItemOptions,
+    ): Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }> {
       try {
-        const safeName = (options.fileName || 'download.txt').replace(/[^a-zA-Z0-9._-]/g, '_');
-        let writeData = options.content;
-        let isRawBase64 = Boolean(options.isBase64);
-
-        if (options.remoteUrl) {
-          let isSafeHttp = false;
-          try {
-            const parsedUrl = new URL(options.remoteUrl);
-            isSafeHttp = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
-          // gate-degrade: 非法 URL 语法按不安全协议直接拒绝
-          } catch {
-            isSafeHttp = false;
-          }
-          if (!isSafeHttp) {
-            return { success: false, error: 'Unsupported download URL protocol' };
-          }
-          try {
-            const resp = await fetch(options.remoteUrl);
-            if (!resp.ok) {
-              throw new Error(`HTTP ${resp.status}`);
-            }
-            const buf = new Uint8Array(await resp.arrayBuffer());
-            let binary = '';
-            const chunkSize = 0x8000;
-            for (let i = 0; i < buf.length; i += chunkSize) {
-              binary += String.fromCharCode(...buf.subarray(i, i + chunkSize));
-            }
-            writeData = btoa(binary);
-            isRawBase64 = true;
-          } catch (fetchErr) {
-            // gate-degrade: 远端二进制拉取受鉴权/跨域阻断时回落外部浏览器下载页
-            console.warn('[Mobile PAL] 远端下载流读取失败，转交外部浏览器下载:', describeError(fetchErr, 'unknown'));
-            await bridge.openExternal(options.remoteUrl);
-            return { success: true, filePath: options.remoteUrl };
-          }
-        } else if (!options.content && options.sourcePath) {
-          const readRes = await filesystemApi.readFile({ path: options.sourcePath });
-          writeData = String(readRes.data);
-          isRawBase64 = true;
-        } else if (options.content.startsWith('blob:')) {
-          const resp = await fetch(options.content);
-          const blob = await resp.blob();
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || ''));
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-          const commaIdx = dataUrl.indexOf(',');
-          writeData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-          isRawBase64 = true;
-        } else if (options.content.startsWith('data:')) {
-          const commaIdx = options.content.indexOf(',');
-          writeData = commaIdx >= 0 ? options.content.slice(commaIdx + 1) : options.content;
-          isRawBase64 = true;
+        const safeName = sanitizeSaveFileName(options.fileName);
+        const resolved = await resolveMobileFileWriteData(options, true);
+        if (resolved.externalRedirect) {
+          return { success: true, filePath: resolved.externalRedirect };
+        }
+        if (resolved.error !== undefined) {
+          return { success: false, error: resolved.error };
         }
 
         const saved = await filesystemApi.writeFile({
-          path: safeName,
-          data: writeData,
+          path: `HermesFlux/${safeName}`,
+          data: resolved.writeData,
           directory: Directory.Documents,
-          encoding: isRawBase64 ? undefined : Encoding.UTF8,
+          encoding: resolved.isRawBase64 ? undefined : Encoding.UTF8,
           recursive: true,
         });
-
-        // 调起系统分享
-        try {
-          await shareApi.share({
-            title: `导出文件: ${safeName}`,
-            url: saved.uri,
-          });
-        } catch (err) {
-          // gate-degrade: 用户主动取消分享不算失败；文件已落盘，成功语义必须保留
-          console.warn('[Mobile PAL] 系统分享面板被取消或不可用，文件已保存:', describeError(err, 'unknown'));
-        }
 
         return { success: true, filePath: saved.uri };
       } catch (err) {
         return { success: false, error: describeError(err, '保存失败') };
+      }
+    },
+
+    // 9b. 批量下载保存到 Documents/HermesFlux/
+    async saveFilesBatch(options: { items: SaveFileItemOptions[]; title?: string }): Promise<SaveFilesBatchResult> {
+      const items = Array.isArray(options?.items) ? options.items : [];
+      if (items.length === 0) {
+        return { success: false, savedCount: 0, failedCount: 0, error: 'No files to save' };
+      }
+      const uniqueNames = dedupeBatchFileNames(items.map((it) => it.fileName));
+      const filePaths: string[] = [];
+      const errors: string[] = [];
+
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        const targetName = uniqueNames[i];
+        try {
+          const resolved = await resolveMobileFileWriteData(item, false);
+          if (resolved.error !== undefined) {
+            errors.push(`${targetName}: ${resolved.error}`);
+            continue;
+          }
+          const saved = await filesystemApi.writeFile({
+            path: `HermesFlux/${targetName}`,
+            data: resolved.writeData,
+            directory: Directory.Documents,
+            encoding: resolved.isRawBase64 ? undefined : Encoding.UTF8,
+            recursive: true,
+          });
+          filePaths.push(saved.uri);
+        } catch (err) {
+          errors.push(`${targetName}: ${describeError(err, '保存失败')}`);
+        }
+      }
+
+      return {
+        success: filePaths.length > 0,
+        savedCount: filePaths.length,
+        failedCount: errors.length,
+        directory: 'Documents/HermesFlux',
+        filePaths,
+        ...(errors.length > 0 ? { errors, error: errors[0] } : {}),
+      };
+    },
+
+    // 9c. 原生单文件与多文件批量分享（先写入 Cache 再调用 Share.share({ files })）
+    async shareFiles(options: {
+      items: SaveFileItemOptions[];
+      title?: string;
+      dialogTitle?: string;
+    }): Promise<ShareFilesResult> {
+      const items = Array.isArray(options?.items) ? options.items : [];
+      if (items.length === 0) {
+        return { success: false, error: 'No files to share' };
+      }
+      const uniqueNames = dedupeBatchFileNames(items.map((it) => it.fileName));
+      const batchDir = `share/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const uris: string[] = [];
+      const errors: string[] = [];
+
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        const targetName = uniqueNames[i];
+        try {
+          const resolved = await resolveMobileFileWriteData(item, false);
+          if (resolved.error !== undefined) {
+            errors.push(`${targetName}: ${resolved.error}`);
+            continue;
+          }
+          const staged = await filesystemApi.writeFile({
+            path: `${batchDir}/${targetName}`,
+            data: resolved.writeData,
+            directory: Directory.Cache,
+            encoding: resolved.isRawBase64 ? undefined : Encoding.UTF8,
+            recursive: true,
+          });
+          uris.push(staged.uri);
+        } catch (err) {
+          errors.push(`${targetName}: ${describeError(err, '分享准备失败')}`);
+        }
+      }
+
+      if (uris.length === 0) {
+        return { success: false, error: errors[0] || 'No files available to share' };
+      }
+
+      try {
+        await shareApi.share({
+          title: options.title || uniqueNames[0],
+          files: uris,
+          ...(options.dialogTitle ? { dialogTitle: options.dialogTitle } : {}),
+        });
+        return { success: true, sharedCount: uris.length };
+      } catch (err) {
+        const msg = describeError(err, 'Share failed');
+        if (/cancel|abort|dismiss/i.test(msg)) {
+          return { success: false, canceled: true };
+        }
+        return { success: false, error: msg };
       }
     },
 

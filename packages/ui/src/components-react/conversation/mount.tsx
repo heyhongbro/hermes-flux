@@ -174,6 +174,7 @@ export interface DesktopLightboxSnapshot {
   initialIndex: number;
   onClose: () => void;
   onDownload?: (item: MediaLightboxItem) => void;
+  onShare?: (item: MediaLightboxItem) => void;
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
 }
 
@@ -199,6 +200,7 @@ export function mountMediaLightbox(
         initialIndex={snap.initialIndex}
         onClose={snap.onClose}
         onDownload={snap.onDownload}
+        onShare={snap.onShare}
         resolveMediaUrl={snap.resolveMediaUrl}
       />,
     );

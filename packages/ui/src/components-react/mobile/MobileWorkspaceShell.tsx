@@ -474,6 +474,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             onOpenWorkspaceFile={actions.onOpenWorkspaceFile}
             onOpenArtifactFile={actions.onOpenArtifactFile}
             onDownloadInspectorFile={actions.onDownloadInspectorFile}
+            onShareInspectorFile={actions.onShareInspectorFile}
+            onDownloadArtifacts={actions.onDownloadArtifacts}
+            onShareArtifacts={actions.onShareArtifacts}
             onOpenMediaLightbox={actions.onOpenMediaLightbox}
             onEnsureLearning={actions.onEnsureLearning}
             onRefreshLearning={actions.onRefreshLearning}
@@ -592,6 +595,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           initialIndex={snapshot.mediaLightbox.initialIndex}
           onClose={() => actions.onCloseMediaLightbox?.()}
           onDownload={actions.onDownloadMediaItem}
+          onShare={actions.onShareMediaItem}
           resolveMediaUrl={actions.resolveMediaUrl}
         />
       ) : null}

@@ -20,6 +20,8 @@ import {
   renderInspectorArtifactsPane,
   renderInspectorFileContent,
   renderInspectorFileTreePane,
+  type ArtifactsCategoryFilter,
+  type ArtifactsViewMode,
   type FileViewMode,
   type InspectorTab,
   type OpenFileItem,
@@ -56,6 +58,10 @@ export interface InspectionPodProps {
   // Session deliverables sidebar
   deliverables?: readonly DeliverableListRowVM[];
   artifactsFilterQuery?: string;
+  artifactsCategoryFilter?: ArtifactsCategoryFilter;
+  artifactsViewMode?: ArtifactsViewMode;
+  artifactsSelectMode?: boolean;
+  artifactsSelectedPaths?: readonly string[];
   // Extensible functional tabs (kept for backward prop compatibility; future features added one by one)
   previewFile?: OpenFileItem;
   artifacts?: Array<{ id: string; name: string; type: string; size: string; preview?: string }>;
@@ -157,6 +163,10 @@ export function renderInspectionPod(props: InspectionPodProps): string {
             deliverables,
             activeFilePath: currentFile?.path || props.activeFilePath || '',
             filterQuery: props.artifactsFilterQuery || '',
+            categoryFilter: props.artifactsCategoryFilter,
+            viewMode: props.artifactsViewMode,
+            selectMode: props.artifactsSelectMode,
+            selectedPaths: props.artifactsSelectedPaths,
           })
         : renderInspectorFileTreePane({
             fileTreeState,
@@ -179,9 +189,14 @@ export function renderInspectionPod(props: InspectionPodProps): string {
          </button>`
       : '';
 
+    const treeResizeHandleHtml = !treeCollapsed
+      ? `<div class="inspector-tree-resize-handle" data-inspector-tree-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>`
+      : '';
+
     innerFilesHtml = `
         <div class="inspector-floating-window">
           ${treePaneHtml}
+          ${treeResizeHandleHtml}
 
           <div class="inspector-work-pane">
             <!-- Row 1: File Tabs Bar + Window Controls -->

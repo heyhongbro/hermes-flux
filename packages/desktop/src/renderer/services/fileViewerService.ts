@@ -27,6 +27,7 @@ import {
   normalizeWorkspacePath,
   normalizeDeliverableKey,
   reduceRightPodMode,
+  resolveDocumentPreviewWorkspaceRoot,
   resolveFileContent,
   resolvePreviewAsset,
   resolvePreviewDocumentPath,
@@ -37,7 +38,9 @@ import {
   type IRpcCaller,
   type RightPodMode,
 } from '@hermes-flux/core';
-import { createFileViewerTransferHelper } from './fileViewerTransfer.js';
+import { createFileViewerTransferHelper, type DeliverableTransferItem } from './fileViewerTransfer.js';
+import { createArtifactsPaneController } from './artifactsPaneController.js';
+import { bindInspectorTreeResizeHandle } from '../bootstrap/appBootstrap.js';
 import {
   resolveDeliverableDisplayName,
   type InspectorTab,
@@ -79,6 +82,7 @@ export interface FileViewerServiceDeps {
   resolveMediaUrl?: (pathOrUrl: string, scope?: MediaScopeContext) => Promise<string | null>;
   safeCopyText: (text: string) => Promise<boolean>;
   t: (key: I18nKey) => string;
+  showToast?: (message: string, durationMs?: number) => void;
   onBackFromFiles?: () => void;
   onInspectorStateChange?: () => void;
   onMobileOpenFile?: (filePath: string, previewUrl?: string) => Promise<boolean>;
@@ -106,7 +110,10 @@ export interface FileViewerService {
   copyFileContent(): Promise<void>;
   copyFilePath(): Promise<void>;
   downloadFile(targetPath?: string): Promise<void>;
-  downloadMedia(item: { src: string; path?: string; name?: string }): Promise<void>;
+  downloadMedia(item: DeliverableTransferItem): Promise<void>;
+  downloadBatch(items: readonly DeliverableTransferItem[]): Promise<void>;
+  shareFile(targetPath?: string): Promise<void>;
+  shareItems(items: readonly DeliverableTransferItem[]): Promise<void>;
   closeInspector(): void;
   toggleInspectorFullscreen(): void;
   switchInspectorTab(tab: InspectorTab): void;
@@ -239,6 +246,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
   function syncConversationScope(): void {
     const state = getState();
+    artifactsPaneController.resetSelection();
     const res = scopeStore.syncConversationScope(state);
     if (res.activeOpenFileToPrepare) {
       const targetKey = res.activeOpenFileToPrepare.tabKey || res.activeOpenFileToPrepare.path;
@@ -845,6 +853,28 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
         (Boolean(knownNode) || !state.gatewayConnected));
     const effectiveSource = isLocalTreeHit ? ('local_fs' as const) : resolved.source;
 
+    const extLower = (target.split(/[?#]/)[0].split('.').pop() || '').toLowerCase();
+    const isRichPreviewDoc =
+      extLower === 'md' || extLower === 'markdown' || extLower === 'html' || extLower === 'htm' || extLower === 'svg';
+    const projectRoots = Array.isArray(state.projects)
+      ? state.projects
+          .filter(
+            (p) =>
+              !p.archived &&
+              p.path &&
+              (!capturedOrigin.gatewayId || (state.gatewayCount ?? 1) < 2 || !p.gatewayId || p.gatewayId === capturedOrigin.gatewayId),
+          )
+          .map((p) => p.path as string)
+      : [];
+    const initialScopeRoot = isRichPreviewDoc
+      ? resolveDocumentPreviewWorkspaceRoot({
+          docPath: target,
+          sessionWorkspaceRoot: workspaceRoot,
+          projectRoots,
+        })
+      : '';
+    const initialPreview = initialScopeRoot ? { workspaceRoot: initialScopeRoot } : undefined;
+
     if (!activeNow) {
       if (insertedLoadingPlaceholder) {
         scopeStore.removeStrayFromActiveState(getState(), tabKey, target);
@@ -861,6 +891,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
         isLoading: false,
         byteSize: resolved.byteSize,
         source: effectiveSource,
+        ...(initialPreview ? { preview: initialPreview } : {}),
       };
       const stashedArtifact: AppState['artifacts'][number] = {
         id: `art-${Date.now()}`,
@@ -905,6 +936,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
         isLoading: false,
         byteSize: resolved.byteSize,
         source: effectiveSource,
+        ...(initialPreview ? { preview: initialPreview } : {}),
       };
       state.openFiles.push(existingOpenFile);
     } else {
@@ -917,6 +949,12 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       existingOpenFile.isLoading = false;
       existingOpenFile.byteSize = resolved.byteSize;
       existingOpenFile.source = effectiveSource;
+      if (initialPreview) {
+        existingOpenFile.preview = {
+          ...existingOpenFile.preview,
+          workspaceRoot: initialPreview.workspaceRoot,
+        };
+      }
     }
 
     // 4. 挂载到 state.artifacts（按 gatewayId + name 隔离去重）
@@ -1129,10 +1167,56 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     resolveOriginGatewayUrl,
     readEffectiveProfile,
     t,
+    showToast: deps.showToast,
   });
   const downloadFile = (targetPath?: string) => transferHelper.downloadFile(targetPath);
-  const downloadMedia = (item: { src: string; path?: string; name?: string; gatewayId?: string }) =>
+  const downloadMedia = (item: DeliverableTransferItem) =>
     transferHelper.downloadMedia(item);
+  const downloadBatch = (items: readonly DeliverableTransferItem[]) =>
+    transferHelper.downloadBatch(items);
+  const shareFile = (targetPath?: string) => transferHelper.shareFile(targetPath);
+  const shareItems = (items: readonly DeliverableTransferItem[]) =>
+    transferHelper.shareItems(items);
+
+  const artifactsPaneController = createArtifactsPaneController({
+    getState,
+    render,
+    getSessionDeliverables: deps.getSessionDeliverables,
+    resolveMediaUrl: deps.resolveMediaUrl,
+    downloadBatch,
+    onOpenArtifact: (filePath, kind) => {
+      const matchedDeliv = (deps.getSessionDeliverables?.() ?? []).find((d) => d.path === filePath);
+      const matchedArt = getState().artifacts.find((a) => a.name === filePath);
+      const explicitOrigin: Partial<OpenFileOrigin> | undefined =
+        matchedDeliv?.gatewayId || matchedArt?.gatewayId
+          ? {
+              gatewayId: matchedDeliv?.gatewayId || matchedArt?.gatewayId,
+              ...(matchedArt?.sessionId ? { sessionId: matchedArt.sessionId } : {}),
+            }
+          : undefined;
+      if (kind === 'image' && deps.onOpenMediaLightbox) {
+        const allImages = (deps.getSessionDeliverables?.() ?? [])
+          .filter((d) => d.kind === 'image')
+          .map((d) => ({
+            id: d.id,
+            src: d.previewUrl || d.path,
+            path: d.path,
+            name: resolveDeliverableDisplayName(d.path, d.name),
+            alt: resolveDeliverableDisplayName(d.path, d.name),
+          }));
+        const fallbackName = resolveDeliverableDisplayName(filePath);
+        const list: MediaLightboxItem[] =
+          allImages.length > 0
+            ? allImages
+            : [{ id: `art-img-${filePath}`, src: filePath, path: filePath, name: fallbackName, alt: fallbackName }];
+        const key = normalizeDeliverableKey(filePath);
+        const idx = list.findIndex((it) => normalizeDeliverableKey(it.path || it.src) === key);
+        deps.onOpenMediaLightbox(list, Math.max(0, idx));
+        return;
+      }
+      void handleOpenFilePreview(filePath, undefined, explicitOrigin ? { origin: explicitOrigin } : undefined);
+    },
+  });
 
   function closeInspector(): void {
     const state = getState();
@@ -1205,6 +1289,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     if (treeFilterInput) {
       treeFilterInput.oninput = () => setFileTreeFilter(treeFilterInput.value);
     }
+    bindInspectorTreeResizeHandle();
 
     const artifactsFilterInput = document.getElementById('inspector-artifacts-filter-input') as HTMLInputElement | null;
     if (artifactsFilterInput) {
@@ -1220,43 +1305,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       };
     });
 
-    document.querySelectorAll<HTMLElement>('[data-artifact-file]').forEach((artEl) => {
-      artEl.onclick = () => {
-        const filePath = artEl.dataset.artifactFile || '';
-        const kind = artEl.dataset.artifactKind || '';
-        if (!filePath) return;
-        const matchedDeliv = (deps.getSessionDeliverables?.() ?? []).find((d) => d.path === filePath);
-        const matchedArt = getState().artifacts.find((a) => a.name === filePath);
-        const explicitOrigin: Partial<OpenFileOrigin> | undefined =
-          matchedDeliv?.gatewayId || matchedArt?.gatewayId
-            ? {
-                gatewayId: matchedDeliv?.gatewayId || matchedArt?.gatewayId,
-                ...(matchedArt?.sessionId ? { sessionId: matchedArt.sessionId } : {}),
-              }
-            : undefined;
-        if (kind === 'image' && deps.onOpenMediaLightbox) {
-          const allImages = (deps.getSessionDeliverables?.() ?? [])
-            .filter((d) => d.kind === 'image')
-            .map((d) => ({
-              id: d.id,
-              src: d.previewUrl || d.path,
-              path: d.path,
-              name: resolveDeliverableDisplayName(d.path, d.name),
-              alt: resolveDeliverableDisplayName(d.path, d.name),
-            }));
-          const fallbackName = resolveDeliverableDisplayName(filePath);
-          const list: MediaLightboxItem[] =
-            allImages.length > 0
-              ? allImages
-              : [{ id: `art-img-${filePath}`, src: filePath, path: filePath, name: fallbackName, alt: fallbackName }];
-          const key = normalizeDeliverableKey(filePath);
-          const idx = list.findIndex((it) => normalizeDeliverableKey(it.path || it.src) === key);
-          deps.onOpenMediaLightbox(list, Math.max(0, idx));
-          return;
-        }
-        void handleOpenFilePreview(filePath, undefined, explicitOrigin ? { origin: explicitOrigin } : undefined);
-      };
-    });
+    artifactsPaneController.bindEvents();
 
     document.querySelectorAll<HTMLElement>('[data-tree-dir]').forEach((dirEl) => {
       dirEl.onclick = () => {
@@ -1392,6 +1441,9 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     copyFilePath,
     downloadFile,
     downloadMedia,
+    downloadBatch,
+    shareFile,
+    shareItems,
     closeInspector,
     toggleInspectorFullscreen,
     switchInspectorTab,
