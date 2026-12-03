@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_UPDATE_ORIGIN,
   UPDATE_MANIFEST_SCHEMA_VERSION,
   UPDATE_PLATFORM_KEYS,
   collectPendingReleases,
@@ -31,6 +32,7 @@ test('parseSemver & isValidSemver handle valid, prerelease, build metadata and i
     prerelease: ['beta', 1],
   });
   assert.equal(isValidSemver('0.1.0'), true);
+  assert.equal(DEFAULT_UPDATE_ORIGIN, 'https://www.hermesflux.com');
   assert.equal(parseSemver('01.2.3'), null);
   assert.equal(parseSemver('1.2'), null);
   assert.equal(parseSemver(''), null);

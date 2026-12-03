@@ -68,7 +68,7 @@ async function main() {
   const repo = String(process.env.GITHUB_REPOSITORY || DEFAULT_RELEASE_REPO).trim();
   const stagingDir = path.resolve(process.env.RELEASE_STAGING_DIR || 'dist-release/staging');
   const outDir = path.resolve(process.env.RELEASE_META_DIR || 'dist-release/meta');
-  const updateOrigin = String(process.env.FLUX_UPDATE_ORIGIN || '').trim();
+  const updateOrigin = String(process.env.FLUX_UPDATE_ORIGIN || 'https://www.hermesflux.com').trim();
   const minSupportedVersion = String(process.env.FLUX_MIN_SUPPORTED_VERSION || '0.1.0').trim();
   const notesFile = String(process.env.RELEASE_NOTES_FILE || '').trim();
 

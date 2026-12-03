@@ -18,7 +18,7 @@ import {
 import { createSecretStore } from './secretStore';
 import { createStateBackupStore, type BackupSnapshotInput } from './stateBackupStore';
 import { createAppUpdater, type AppUpdateState, type ElectronAutoUpdaterLike } from './appUpdater';
-import { isTrustedDownloadUrl, type UpdateLocale } from '@hermes-flux/core';
+import { DEFAULT_UPDATE_ORIGIN, isTrustedDownloadUrl, type UpdateLocale } from '@hermes-flux/core';
 import {
   createWorkspaceDirectory,
   listWorkspaceDirectory,
@@ -183,7 +183,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
       }
       lazyUpdater = createAppUpdater({
         currentVersion: app.getVersion(),
-        updateOrigin: process.env.FLUX_UPDATE_ORIGIN,
+        updateOrigin: process.env.FLUX_UPDATE_ORIGIN || DEFAULT_UPDATE_ORIGIN,
         autoUpdater: nativeAutoUpdater,
         openExternal: (url) => shell.openExternal(url),
         prepareForQuit: options?.onPrepareForQuit,
@@ -208,7 +208,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   ipcMain.handle('update:install', () => getUpdater().quitAndInstall());
   ipcMain.removeHandler('update:open-url');
   ipcMain.handle('update:open-url', (_event, url: string) => {
-    const allowedOrigin = process.env.FLUX_UPDATE_ORIGIN ? [process.env.FLUX_UPDATE_ORIGIN] : [];
+    const allowedOrigin = [process.env.FLUX_UPDATE_ORIGIN || DEFAULT_UPDATE_ORIGIN];
     if (typeof url === 'string' && isTrustedDownloadUrl(url, allowedOrigin)) {
       return shell.openExternal(url);
     }

@@ -319,7 +319,7 @@ jobs:
       - name: Publish atomic GitHub Release and trigger website deploy hook
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FLUX_UPDATE_ORIGIN: ${{ vars.FLUX_UPDATE_ORIGIN || '' }}
+          FLUX_UPDATE_ORIGIN: ${{ vars.FLUX_UPDATE_ORIGIN || 'https://www.hermesflux.com' }}
           FLUX_MIN_SUPPORTED_VERSION: ${{ vars.FLUX_MIN_SUPPORTED_VERSION || '0.1.0' }}
           WEBSITE_DEPLOY_HOOK: ${{ secrets.WEBSITE_DEPLOY_HOOK || '' }}
         run: node scripts/release/publish-github-release.mjs

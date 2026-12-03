@@ -21,6 +21,7 @@ import type {
 
 export const UPDATE_MANIFEST_SCHEMA_VERSION = 1;
 export const DEFAULT_TRUSTED_RELEASE_REPO = 'heyhongbro/hermes-flux';
+export const DEFAULT_UPDATE_ORIGIN = 'https://www.hermesflux.com';
 export const DEFAULT_GITHUB_DOWNLOAD_PREFIX = `https://github.com/${DEFAULT_TRUSTED_RELEASE_REPO}/releases/`;
 export const TRUSTED_GITHUB_ASSET_HOSTS = [
   'objects.githubusercontent.com',
