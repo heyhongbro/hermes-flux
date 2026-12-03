@@ -113,8 +113,8 @@ jobs:
       - name: Gate 0a · CI workflow 可移植性
         run: npm run gates:ci
 
-      # 变异域行号指纹：Stryker 只接受 path:startLine-endLine，行号漂移会静默测错代码
-      - name: Gate 0e · 变异域行号指纹
+      # 变异域注册表完整性校验：禁止硬编码行号并检查配置路径存在性（增量范围由 Git Diff 动态计算）
+      - name: Gate 0e · 变异域配置完整性（禁硬编码行号）
         run: npm run mutation:fingerprints
 
       # 测试目标由 Node 自己枚举，绕开 ubuntu/windows shell globstar 语义差异
@@ -178,7 +178,7 @@ jobs:
         run: npm run test:perf
 
   pr-mutation:
-    name: Gate 5 · PR 变更域 Stryker 变异测试
+    name: Gate 5 · PR 增量 Diff Stryker 变异测试
     needs: scope
     if: needs.scope.outputs.scope == 'full' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mutation_domain != ''))
     runs-on: ubuntu-latest
@@ -199,7 +199,7 @@ jobs:
       - name: Verify workspace links
         run: node scripts/gates/verify-workspace-links.mjs
 
-      - name: Gate 5 · PR 变更域 Stryker 变异测试
+      - name: Gate 5 · PR 增量 Diff Stryker 变异测试
         env:
           PR_BASE_REF: ${{ github.base_ref }}
           MANUAL_MUTATION_DOMAIN: ${{ inputs.mutation_domain }}

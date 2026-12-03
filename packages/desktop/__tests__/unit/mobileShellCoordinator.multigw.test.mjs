@@ -294,3 +294,44 @@ test('multideviceHooks: tabKey 命中必须优先于路径兜底，且预期 tab
     'right',
   );
 });
+
+test('MobileShellCoordinator: deliverables 时间戳透传与 share/downloadActions 全分支', async () => {
+  const sharedFiles = [];
+  const sharedBatches = [];
+  const dlBatches = [];
+  const h = createHarness({
+    openWorkspaceFile: async () => {},
+    downloadBatch: async (items) => dlBatches.push(items),
+    shareFile: async (p) => sharedFiles.push(p),
+    shareItems: async (items) => sharedBatches.push(items),
+    state: {
+      activeFocus: { type: 'session', sessionId: 's-1', gatewayId: 'gw-b' },
+      activeGatewayId: 'gw-b',
+      messages: [
+        { id: 'm1', role: 'assistant', rawTimestamp: 1700000123000, content: 'MEDIA:/out/ts.png' },
+        { id: 'm2', role: 'assistant', timestamp: '12:34', content: 'MEDIA:/out/label.png' },
+      ],
+      openFiles: [{ tabKey: 'gw-b::/out/doc.md', path: '/out/doc.md', content: 'x', source: 'gateway_api' }],
+    },
+  });
+
+  const snapTs = h.coordinator.buildSnapshot();
+  assert.equal(snapTs.artifacts.find((a) => a.path === '/out/ts.png')?.modifiedAt, 1700000123000);
+  assert.equal(snapTs.artifacts.find((a) => a.path === '/out/label.png')?.timeLabel, '12:34');
+
+  const acts = h.coordinator.getActions();
+  // Empty inspectorReaderItem -> no-op
+  acts.onShareInspectorFile?.();
+  assert.equal(sharedFiles.length, 0);
+  acts.onSelectPane('inspector');
+  acts.onSelectInspectorTab('files');
+  await acts.onOpenWorkspaceFile('/out/doc.md');
+  acts.onShareInspectorFile?.();
+  assert.deepEqual(sharedFiles, ['gw-b::/out/doc.md']);
+
+  acts.onDownloadArtifacts?.([{ path: '/a', previewUrl: 'https://cdn/a', name: 'a' }, { path: '/b', name: 'b' }]);
+  assert.deepEqual(dlBatches, [[{ path: '/a', src: 'https://cdn/a', name: 'a' }, { path: '/b', src: '/b', name: 'b' }]]);
+  acts.onShareArtifacts?.([{ path: '/a', previewUrl: 'https://cdn/a', name: 'a' }, { path: '/b', name: 'b' }]);
+  acts.onShareMediaItem?.({ src: 'https://cdn/m.png', path: '/m.png', name: 'm.png' });
+  assert.equal(sharedBatches.length, 2);
+});

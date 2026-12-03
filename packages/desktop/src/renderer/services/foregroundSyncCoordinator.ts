@@ -49,7 +49,7 @@ export interface ForegroundSyncDeps {
   fetchProjects: () => Promise<void>;
   onReadyEnsureDoneSessions?: () => void;
   refreshConversationOrgIfStale?: () => void;
-  refreshActiveSession: (opts?: { forceRefreshAfterReconnect?: boolean }) => Promise<void>;
+  refreshActiveSession: (opts?: { forceRefreshAfterReconnect?: boolean; checkLiveTurn?: boolean }) => Promise<void>;
   refreshGroupRoomLog: (roomId: string) => Promise<unknown>;
   refreshGroupState?: (roomId: string) => Promise<unknown> | void;
   ensureGroupPollerRunning?: (roomId: string) => void;
@@ -158,7 +158,10 @@ export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): Foreg
     } else if (state.activeFocus.type === 'bot' && !state.activeSessionId) {
       conversationTask = deps.openBotChat(state.activeFocus.botName, state.activeFocus.gatewayId);
     } else if (state.activeSessionId) {
-      conversationTask = deps.refreshActiveSession({ forceRefreshAfterReconnect: forceReconnect });
+      conversationTask = deps.refreshActiveSession({
+        forceRefreshAfterReconnect: forceReconnect,
+        checkLiveTurn: true,
+      });
     }
 
     const view = deps.getActiveViewContext();
@@ -279,6 +282,7 @@ export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): Foreg
   const onAppPause = (): void => {
     clearQuietTimer();
     clearSyncedTimer();
+    lastResumeSyncAt = -Infinity;
   };
 
   const dispose = (): void => {

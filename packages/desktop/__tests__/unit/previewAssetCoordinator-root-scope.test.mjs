@@ -222,3 +222,54 @@ test('fileViewerService: handleOpenFilePreview 在入口处先做路径消解（
   await delivSvc.handleOpenFilePreview('/report.html');
   assert.equal(delivState.activeFilePath, '/opt/data/out/report.html');
 });
+
+test('previewAssetCoordinator: 纯 failedRefs/纯内联/无变化 HTML 分支与 failedAssetCount 更新语义', async () => {
+  const makeHarness = (html) => {
+    let renderCalls = 0;
+    const state = {
+      openFiles: [{ id: 'f1', path: '/repo/page.html', content: html, source: 'local_fs' }],
+      activeFocus: { type: 'session', sessionId: 's1' },
+      activeSessionId: 's1',
+      activeFilePath: '/repo/page.html',
+      sessionCwds: { s1: '/repo' },
+      fileTreeState: { status: 'ready', rootPath: '/repo', source: 'local_fs', nodes: [] },
+      gatewayUrl: '',
+      profileName: 'default',
+      messages: [],
+    };
+    const coord = createPreviewAssetCoordinator({
+      getState: () => state,
+      render: () => {
+        renderCalls += 1;
+      },
+      getDesktopApi: () => ({
+        registerPreviewSession: async () => null,
+        readFile: async (p) => (p === '/repo/ok.png' ? 'data:image/png;base64,UE5H' : null),
+      }),
+      getGatewayClient: () => null,
+    });
+    return { state, coord, getRenderCalls: () => renderCalls };
+  };
+
+  // Case A: 无资产引用 -> html 不变、inlinedCount=0、failedRefs=0，绝不覆写 preview 且不触发 render
+  const noopCase = makeHarness('<html><body>plain</body></html>');
+  await noopCase.coord.prepareOpenFilePreview('/repo/page.html');
+  assert.equal(noopCase.state.openFiles[0].preview?.inlinedHtml, undefined);
+  assert.equal(noopCase.getRenderCalls(), 0);
+
+  // Case B: CSS url 拉取失败 -> html 与原文完全相同且 inlinedCount=0，但 failedRefs.length=1 必须写入 failedAssetCount=1
+  const cssFailHtml = '<html><head><style>.x{background:url("./missing.png")}</style></head><body></body></html>';
+  const failOnlyCase = makeHarness(cssFailHtml);
+  await failOnlyCase.coord.prepareOpenFilePreview('/repo/page.html');
+  assert.equal(failOnlyCase.state.openFiles[0].preview?.inlinedHtml, cssFailHtml);
+  assert.equal(failOnlyCase.state.openFiles[0].preview?.failedAssetCount, 1);
+  assert.equal(failOnlyCase.getRenderCalls(), 1);
+
+  // Case C: 全部内联成功 -> failedAssetCount 为 undefined 且更新 inlinedHtml
+  const okHtml = '<html><head><style>.x{background:url("./ok.png")}</style></head><body></body></html>';
+  const okCase = makeHarness(okHtml);
+  await okCase.coord.prepareOpenFilePreview('/repo/page.html');
+  assert.ok(okCase.state.openFiles[0].preview?.inlinedHtml?.includes('data:image/png;base64,UE5H'));
+  assert.equal(okCase.state.openFiles[0].preview?.failedAssetCount, undefined);
+  assert.equal(okCase.getRenderCalls(), 1);
+});

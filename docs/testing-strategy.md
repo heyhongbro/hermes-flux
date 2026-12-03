@@ -37,21 +37,26 @@ Global coverage averages hide unverified new code behind well-tested legacy modu
 
 Coverage answers "did this line execute?"; mutation testing answers "would a bug on this line fail a test?". `scripts/gates/mutation-check.mjs` verifies anchor uniqueness strictly (must match exactly once) so refactored anchors fail loudly rather than skipping silently.
 
-### 1.2.1 Why Mutation Ranges Carry Fingerprints
+### 1.2.1 Zero-Line-Number Registry & Git-Diff Incremental Mutation
 
-Stryker's `mutate` config only accepts `path` or `path:startLine-endLine`, so every mutation domain pins literal line numbers. Any insertion above a pinned range shifts the real target without failing anything: Stryker keeps running and reports a plausible score for the wrong code.
+`scripts/gates/lib/mutation-domains.mjs` deliberately stores **whole-file paths only** (no hardcoded `:startLine-endLine` slices and no brittle line-number fingerprint JSON). Any insertion or refactoring elsewhere in a file never breaks unrelated PRs with line-drift errors.
 
-`scripts/gates/lib/mutation-domain-fingerprints.json` records, per range, a content hash plus the first and last anchor lines. Enforcement is deliberately layered:
+Incremental scoping happens dynamically at PR time:
 
 | Gate | Command | Scope |
 |---|---|---|
-| Gate 0-4 (`gates` job, ubuntu + windows) | `npm run mutation:fingerprints` (`Gate 0e`) | All registered domains, before any build |
-| Gate 5 (`pr-mutation` job) | `mutation-stryker-changed.mjs` | **Full registry, before domain selection** |
-| Single domain | `mutation-stryker.mjs --domain=<name>` | The selected domain, before sandbox setup |
+| Gate 0-4 (`gates` job, ubuntu + windows) | `npm run mutation:fingerprints` (`Gate 0e`) | Validates whole-file registry integrity (forbids `:start-end` line ranges and verifies all file paths exist) |
+| Gate 5 (`pr-mutation` job) | `mutation-stryker-changed.mjs --ci` | Parses `git diff --unified=0` hunks into exact `file:hunkStart-hunkEnd` targets; auto-discovers unit tests for unregistered source files; runs `test-only` domain guard when only tests change |
+| Single domain | `mutation-stryker.mjs --domain=<name>` | Runs the registered domain (uses `coveredScore` for `partialFile: true` domains and `mutationScore` for full-file domains) |
 
-Gate 5 must validate the whole registry *before* `selectAffectedDomains` runs. Validating only the selected domains is bypassable: inserting lines above a pinned range makes the diff hunks miss the stale line numbers, the selection returns zero domains, and the run exits green without ever comparing hashes. Both entrypoints therefore fail closed on any drift or missing fingerprint file — including `--dry-run` and zero-hit diffs.
+Both Gate 0e and Gate 5 fail closed if any hardcoded line range or missing file path is introduced into `MUTATION_DOMAINS`. When a PR touches only TypeScript types, comments, or imports (`allowZeroMutants: true` on diff targets), 0 valid mutants skips scoring cleanly, whereas `test-only` changes never allow zero mutants.
 
-`npm run mutation:fingerprints -- --fix --all` re-anchors the ranges whose first and last anchors are still unique; a changed hash means the pinned logic itself changed, so its mutation score must be re-verified rather than waved through. Never edit the fingerprint file by hand to silence a drift.
+Gate 5 applies a two-tier policy (`scripts/gates/lib/mutation-tiers.mjs`) automatically by architecture path so newly added core files are protected without manual registry edits:
+
+| Tier | Scope | Diff `minScore` | Excluded Mutators |
+|---|---|---:|---|
+| **Tier 1 (Core)** | `packages/core/src/**`, `scripts/signing/**`, `packages/(desktop\|mobile)/scripts/*-signing-config.mjs`, `packages/desktop/src/main/**`, `packages/desktop/src/renderer/(gateway\|stream\|viewport)/**`, and non-`tier2` `MUTATION_DOMAINS` | `≥ 80%` (preserves higher domain thresholds) | `StringLiteral`, `Regex` |
+| **Tier 2 (UI / Glue)** | Remaining `packages/ui/src/**`, `packages/desktop/src/**`, `packages/mobile/src/**`, and `tier: 'tier2'` domains | `≥ 60%` (`.tsx` views `≥ 55%`) | `StringLiteral`, `Regex`, `OptionalChaining` |
 
 ### 1.3 Scan Scope Hygiene
 

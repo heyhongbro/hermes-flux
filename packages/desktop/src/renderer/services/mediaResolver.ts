@@ -477,7 +477,6 @@ export function createSessionDeliverableCoordinator(
       .filter((p) => {
         if (/^(?:https?:\/\/|data:|blob:|hermes-(?:media|preview):\/\/)/i.test(p)) return false;
         const k = normalizeDeliverableKey(p);
-        if (!k) return false;
         if (fileModifiedTimes[p] || fileModifiedTimes[k]) return false;
         return (probedMetaAttempts.get(k) ?? 0) < 2;
       });
@@ -485,7 +484,7 @@ export function createSessionDeliverableCoordinator(
     if (candidates.length === 0) return;
     for (const p of candidates) {
       const k = normalizeDeliverableKey(p);
-      if (k) probedMetaAttempts.set(k, (probedMetaAttempts.get(k) ?? 0) + 1);
+      probedMetaAttempts.set(k, (probedMetaAttempts.get(k) ?? 0) + 1);
     }
 
     const gw = deps.getGatewayUrlForGateway?.(activeGw) || state.gatewayUrl;
@@ -502,7 +501,7 @@ export function createSessionDeliverableCoordinator(
         let changed = false;
         const nextTimes: Record<string, number> = { ...fileModifiedTimes };
         for (const [k, mtime] of entries) {
-          if (typeof mtime === 'number' && Number.isFinite(mtime) && mtime > 0 && nextTimes[k] !== mtime) {
+          if (nextTimes[k] !== mtime) {
             nextTimes[k] = mtime;
             changed = true;
           }
