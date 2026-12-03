@@ -91,6 +91,22 @@ test('validateDomainRegistryEntry: 拦截硬编码行号、缺失文件、非法
     ['missing-mutate-file', 'missing-test-file', 'invalid-min-score', 'invalid-config'],
   );
   assert.match(formatRegistryValidationReport(missingFiles.problems), /missing-mutate-file/);
+
+  const badTierAndExcludes = validateDomainRegistryEntry(
+    'demo',
+    {
+      mutate: ['packages/demo/src/sample.ts'],
+      testFiles: ['packages/demo/__tests__/sample.test.mjs'],
+      buildCommand: 'npm run build:core',
+      minScore: 80,
+      tier: 'tier3',
+      excludedMutations: ['StringLiteral', 123, ''],
+    },
+    tmpDir,
+  );
+  assert.equal(badTierAndExcludes.ok, false);
+  assert.equal(badTierAndExcludes.problems.length, 2);
+  assert.ok(badTierAndExcludes.problems.every((p) => p.reason === 'invalid-config'));
 });
 
 test('validateMutationRegistry: 真实 MUTATION_DOMAINS 零硬编码行号且全部路径存在', () => {
