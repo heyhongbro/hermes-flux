@@ -451,6 +451,9 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     });
     assert.ok(gridBatchHtml.includes('data-view-mode="grid"'));
     assert.ok(gridBatchHtml.includes('data-testid="desktop-artifacts-batch-bar"'));
+    assert.ok(gridBatchHtml.includes('inspector-artifact-grid-card--media'));
+    assert.ok(gridBatchHtml.includes('inspector-artifact-grid-scrim'));
+    assert.equal(gridBatchHtml.includes('inspector-artifact-time'), false, '网格视图应为纯净缩略图，不渲染时间元数据');
     assert.ok(gridBatchHtml.includes('release-timeline.png'));
     assert.equal(gridBatchHtml.includes('release-report.html'), false, '分类筛选为图片时应隐藏文档条目');
 
@@ -465,8 +468,33 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       artifactsSelectMode: true,
       artifactsSelectedPaths: [],
     });
+    assert.ok(docZeroSelHtml.includes('inspector-artifact-grid-card--doc'));
+    assert.ok(docZeroSelHtml.includes('inspector-artifact-grid-doc-name'));
     assert.ok(docZeroSelHtml.includes('release-report.html'));
     assert.ok(docZeroSelHtml.includes('disabled'));
+
+    const videoGridHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: [
+        {
+          id: 'vid-1',
+          kind: 'video',
+          path: '/workspace/demo.mp4',
+          name: 'demo.mp4',
+          extLabel: 'MP4',
+          timeLabel: '12-02 15:40',
+        },
+      ],
+      artifactsFilterQuery: '',
+      artifactsCategoryFilter: 'all',
+      artifactsViewMode: 'grid',
+    });
+    assert.ok(videoGridHtml.includes('inspector-artifact-grid-card--video'));
+    assert.ok(videoGridHtml.includes('inspector-artifact-grid-play'));
+    assert.ok(videoGridHtml.includes('inspector-artifact-grid-ext-pill'));
+    assert.ok(videoGridHtml.includes('MP4'));
 
     const videoEmptyHtml = renderInspectionPod({
       collapsed: false,
@@ -643,8 +671,8 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       selectMode: true,
       selectedPaths: ['/w/e.md'],
     });
-    assert.ok(gridActivePane.includes('inspector-artifact-grid-card active '));
-    assert.ok(gridActivePane.includes('inspector-artifact-grid-card  selected'));
+    assert.ok(gridActivePane.includes('inspector-artifact-grid-card inspector-artifact-grid-card--doc active '));
+    assert.ok(gridActivePane.includes('inspector-artifact-grid-card inspector-artifact-grid-card--doc  selected'));
     assert.ok(gridActivePane.includes('class="inspector-artifact-check "'));
     assert.ok(gridActivePane.includes(t('inspector.artifactsSelectAll')));
     assert.equal(gridActivePane.includes('Stryker was here!'), false);
@@ -677,5 +705,28 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(allSelPane.includes(t('inspector.artifactsBatchDownload', { count: '1' })));
     assert.ok(allSelPane.includes('inspector-artifact-check checked'));
     assert.equal(allSelPane.includes('id="btn-artifacts-batch-download" class="inspector-artifacts-batch-btn" disabled'), false);
+
+    // Grid video/image cards: cover active, selected, and empty extLabel branches
+    const videoGridPane = renderInspectorArtifactsPane({
+      deliverables: [
+        { kind: 'image', path: '/w/img-active.png', name: 'img-active.png', previewUrl: 'data:image/png;base64,AA==' },
+        { kind: 'video', path: '/w/vid-active.mp4', name: 'vid-active.mp4', extLabel: 'MP4' },
+        { kind: 'video', path: '/w/vid-no-ext', name: 'vid-no-ext', extLabel: '' },
+      ],
+      activeFilePath: '/w/vid-active.mp4',
+      filterQuery: '',
+      categoryFilter: 'all',
+      viewMode: 'grid',
+      selectMode: true,
+      selectedPaths: ['/w/img-active.png', '/w/vid-active.mp4'],
+    });
+    assert.ok(videoGridPane.includes('inspector-artifact-grid-card inspector-artifact-grid-card--media  selected'));
+    assert.ok(
+      videoGridPane.includes(
+        'inspector-artifact-grid-card inspector-artifact-grid-card--media inspector-artifact-grid-card--video active selected',
+      ),
+    );
+    assert.ok(videoGridPane.includes('<span class="inspector-artifact-grid-ext-pill">MP4</span>'));
+    assert.ok(videoGridPane.includes('data-artifact-file="/w/vid-no-ext"'));
   });
 });

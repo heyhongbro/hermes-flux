@@ -509,6 +509,7 @@ export function MobileInspectorScreen({
                           data-testid="mobile-artifact-card"
                           data-selected={isSelected ? 'true' : 'false'}
                           title={targetPath}
+                          aria-label={displayName}
                           onClick={() => {
                             if (artifactSelectMode) {
                               toggleArtifactSelected(art.id);
@@ -524,9 +525,6 @@ export function MobileInspectorScreen({
                               <ImageIcon size={20} />
                             </span>
                           )}
-                          <span className="m-artifact-img-tile__scrim">
-                            <span className="m-artifact-img-tile__name">{displayName}</span>
-                          </span>
                           {artifactSelectMode ? (
                             <span className={`m-artifact-check ${isSelected ? 'is-checked' : ''}`} aria-hidden="true">
                               {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}

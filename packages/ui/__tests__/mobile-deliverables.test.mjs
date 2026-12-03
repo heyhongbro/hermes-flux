@@ -121,6 +121,10 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
   view.rerender();
   assert.ok(findAll(view.tree, (n) => n.type === 'img' && n.props?.src === 'data:image/png;base64,AA==').length === 1);
+  // 移动端相册宫格为纯净缩略图：无常驻底部遮罩文字，保留 aria-label
+  const imgTile = findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-artifact-img-tile'))[0];
+  assert.equal(imgTile.props?.['aria-label'], 'pic.png');
+  assert.equal(findAll(imgTile, (n) => n.props?.className === 'm-artifact-img-tile__scrim').length, 0);
   assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifact-badge m-artifact-badge--doc').length, 1);
   assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifact-badge m-artifact-badge--video').length, 1);
   assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifact-badge m-artifact-badge--html').length, 1);
