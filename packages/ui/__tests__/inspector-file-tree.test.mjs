@@ -705,5 +705,28 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(allSelPane.includes(t('inspector.artifactsBatchDownload', { count: '1' })));
     assert.ok(allSelPane.includes('inspector-artifact-check checked'));
     assert.equal(allSelPane.includes('id="btn-artifacts-batch-download" class="inspector-artifacts-batch-btn" disabled'), false);
+
+    // Grid video/image cards: cover active, selected, and empty extLabel branches
+    const videoGridPane = renderInspectorArtifactsPane({
+      deliverables: [
+        { kind: 'image', path: '/w/img-active.png', name: 'img-active.png', previewUrl: 'data:image/png;base64,AA==' },
+        { kind: 'video', path: '/w/vid-active.mp4', name: 'vid-active.mp4', extLabel: 'MP4' },
+        { kind: 'video', path: '/w/vid-no-ext', name: 'vid-no-ext', extLabel: '' },
+      ],
+      activeFilePath: '/w/vid-active.mp4',
+      filterQuery: '',
+      categoryFilter: 'all',
+      viewMode: 'grid',
+      selectMode: true,
+      selectedPaths: ['/w/img-active.png', '/w/vid-active.mp4'],
+    });
+    assert.ok(videoGridPane.includes('inspector-artifact-grid-card inspector-artifact-grid-card--media  selected'));
+    assert.ok(
+      videoGridPane.includes(
+        'inspector-artifact-grid-card inspector-artifact-grid-card--media inspector-artifact-grid-card--video active selected',
+      ),
+    );
+    assert.ok(videoGridPane.includes('<span class="inspector-artifact-grid-ext-pill">MP4</span>'));
+    assert.ok(videoGridPane.includes('data-artifact-file="/w/vid-no-ext"'));
   });
 });
