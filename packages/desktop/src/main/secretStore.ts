@@ -26,9 +26,17 @@ export interface SecretStoreDeps {
   renameFile?(src: string, dest: string): void;
 }
 
+export type SecretReadResult =
+  | { readonly status: 'ok'; readonly value: string }
+  | { readonly status: 'missing' }
+  | { readonly status: 'unavailable' }
+  | { readonly status: 'decrypt-failed' };
+
 export interface SecretStore {
   setSecret(key: string, value: string): Promise<boolean>;
   getSecret(key: string): Promise<string | null>;
+  getSecretWithStatus(key: string): Promise<SecretReadResult>;
+  getFailedDecryptKeys(): string[];
   deleteSecret(key: string): Promise<boolean>;
   hasSecret(key: string): Promise<boolean>;
   listSecretKeys(): Promise<string[]>;
@@ -90,6 +98,7 @@ function writeEncryptedMapAtomic(
 /** 创建基于 Electron `safeStorage` 的分键安全存储实例（串行写队列 + 原子替换）。 */
 export function createSecretStore(deps: SecretStoreDeps): SecretStore {
   const memoryFallback = new Map<string, string>();
+  const failedDecryptKeys = new Set<string>();
   const renameFn = deps.renameFile ?? ((src: string, dest: string) => fs.renameSync(src, dest));
   let writeQueue: Promise<unknown> = Promise.resolve();
 
@@ -99,11 +108,37 @@ export function createSecretStore(deps: SecretStoreDeps): SecretStore {
     return next;
   };
 
+  const readSecretStatus = async (key: string): Promise<SecretReadResult> => {
+    const normalizedKey = (key || '').trim();
+    if (!normalizedKey) return { status: 'missing' };
+    const inMemory = memoryFallback.get(normalizedKey);
+    if (inMemory !== undefined) {
+      return { status: 'ok', value: inMemory };
+    }
+    if (!deps.isEncryptionAvailable()) {
+      return { status: 'unavailable' };
+    }
+    const existing = readEncryptedMap(deps.filePath);
+    const encoded = existing[normalizedKey];
+    if (!encoded) return { status: 'missing' };
+    try {
+      const plain = deps.decryptString(Buffer.from(encoded, 'base64'));
+      failedDecryptKeys.delete(normalizedKey);
+      memoryFallback.set(normalizedKey, plain);
+      return { status: 'ok', value: plain };
+      // gate-degrade: 单条密文解密失败（如签名主体变更或 Keychain 拒解密）时标记状态而非崩溃
+    } catch {
+      failedDecryptKeys.add(normalizedKey);
+      return { status: 'decrypt-failed' };
+    }
+  };
+
   return {
     async setSecret(key: string, value: string): Promise<boolean> {
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
       if (!deps.isEncryptionAvailable()) {
+        failedDecryptKeys.delete(normalizedKey);
         memoryFallback.set(normalizedKey, value);
         return true;
       }
@@ -112,6 +147,7 @@ export function createSecretStore(deps: SecretStoreDeps): SecretStore {
           const existing = readEncryptedMap(deps.filePath);
           existing[normalizedKey] = deps.encryptString(value).toString('base64');
           writeEncryptedMapAtomic(deps.filePath, existing, renameFn);
+          failedDecryptKeys.delete(normalizedKey);
           memoryFallback.set(normalizedKey, value);
           return true;
         // gate-degrade: 密钥环写入或原子落盘失败返回 false，阻止上层删除遗留明文
@@ -122,31 +158,22 @@ export function createSecretStore(deps: SecretStoreDeps): SecretStore {
     },
 
     async getSecret(key: string): Promise<string | null> {
-      const normalizedKey = (key || '').trim();
-      if (!normalizedKey) return null;
-      const inMemory = memoryFallback.get(normalizedKey);
-      if (inMemory !== undefined) {
-        return inMemory;
-      }
-      if (!deps.isEncryptionAvailable()) {
-        return null;
-      }
-      const existing = readEncryptedMap(deps.filePath);
-      const encoded = existing[normalizedKey];
-      if (!encoded) return null;
-      try {
-        const plain = deps.decryptString(Buffer.from(encoded, 'base64'));
-        memoryFallback.set(normalizedKey, plain);
-        return plain;
-      // gate-degrade: 单条密文解密失败（系统密钥轮换或条目损坏）时视同缺失而非阻断读写
-      } catch {
-        return null;
-      }
+      const result = await readSecretStatus(key);
+      return result.status === 'ok' ? result.value : null;
+    },
+
+    getSecretWithStatus(key: string): Promise<SecretReadResult> {
+      return readSecretStatus(key);
+    },
+
+    getFailedDecryptKeys(): string[] {
+      return Array.from(failedDecryptKeys);
     },
 
     async deleteSecret(key: string): Promise<boolean> {
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
+      failedDecryptKeys.delete(normalizedKey);
       if (!deps.isEncryptionAvailable()) {
         return memoryFallback.delete(normalizedKey);
       }

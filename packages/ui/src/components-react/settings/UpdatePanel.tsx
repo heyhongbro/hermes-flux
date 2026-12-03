@@ -1,0 +1,172 @@
+import React from 'react';
+import { t } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
+import { Surface } from '../primitives/Surface.js';
+import type { AppUpdateSnapshot, SettingsActions } from './settingsModel.js';
+
+export interface UpdatePanelProps {
+  update?: AppUpdateSnapshot;
+  actions?: Pick<
+    SettingsActions,
+    | 'onCheckForUpdates'
+    | 'onDownloadUpdate'
+    | 'onInstallUpdate'
+    | 'onOpenUpdateUrl'
+    | 'onCopyAltStoreSource'
+  >;
+}
+
+/**
+ * 跨端更新检查与跨版本更新日志展示面板（桌面 About 与移动端关于页共享）。
+ */
+export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactElement {
+  const status = update?.status ?? 'idle';
+  const isChecking = status === 'checking';
+  const isDownloading = status === 'downloading';
+  const isIosSideload = update?.platformKey === 'ios-ipa';
+
+  const statusText = (() => {
+    switch (status) {
+      case 'checking':
+        return t('settings.updateChecking');
+      case 'up-to-date':
+        return t('settings.updateUpToDate');
+      case 'available':
+        return t('settings.updateAvailable', { version: update?.latestVersion || '' });
+      case 'downloading':
+        return t('settings.updateDownloading', { percent: String(update?.downloadPercent ?? 0) });
+      case 'downloaded':
+        return t('settings.updateAvailable', { version: update?.latestVersion || '' });
+      case 'error':
+        return t('settings.updateError', { message: update?.errorMessage || '' });
+      default:
+        return '';
+    }
+  })();
+
+  const altStoreDeepLink = update?.altStoreSourceUrl
+    ? `altstore://source?url=${encodeURIComponent(update.altStoreSourceUrl)}`
+    : '';
+
+  return (
+    <Surface
+      level="flat"
+      padding="loose"
+      bordered={false}
+      specular={false}
+      className="flex flex-col gap-3"
+      data-testid="settings-update-panel"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col gap-1">
+          <span className="text-body font-semibold text-foreground">{t('settings.updateTitle')}</span>
+          {statusText ? (
+            <span
+              className="text-caption text-muted-foreground"
+              data-testid="settings-update-status"
+            >
+              {statusText}
+            </span>
+          ) : null}
+        </div>
+        {actions?.onCheckForUpdates ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={isChecking || isDownloading}
+            onClick={() => actions.onCheckForUpdates?.()}
+            data-testid="settings-update-check-btn"
+          >
+            {isChecking ? t('settings.updateChecking') : t('settings.updateCheckBtn')}
+          </Button>
+        ) : null}
+      </div>
+
+      {update?.forceUpdate ? (
+        <div
+          className="rounded-card border border-destructive/40 bg-destructive/10 px-3 py-2 text-caption text-destructive"
+          data-testid="settings-update-force-banner"
+        >
+          {t('settings.updateForceNotice')}
+        </div>
+      ) : null}
+
+      {update?.combinedNotesMarkdown ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-caption font-medium text-secondary-foreground">
+            {t('settings.updateReleaseNotes')}
+          </span>
+          <pre
+            className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-card border border-border/60 bg-background/50 p-3 font-code text-caption leading-relaxed text-foreground"
+            data-testid="settings-update-notes"
+          >
+            {update.combinedNotesMarkdown}
+          </pre>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {status === 'available' && update?.canAutoInstall && actions?.onDownloadUpdate ? (
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => actions.onDownloadUpdate?.()}
+            data-testid="settings-update-download-btn"
+          >
+            {t('settings.updateDownloadBtn')}
+          </Button>
+        ) : null}
+
+        {status === 'available' && !update?.canAutoInstall && update?.downloadUrl && actions?.onOpenUpdateUrl ? (
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => actions.onOpenUpdateUrl?.(update.downloadUrl!)}
+            data-testid="settings-update-open-url-btn"
+          >
+            {t('settings.updateOpenDownloadBtn')}
+          </Button>
+        ) : null}
+
+        {status === 'downloaded' && actions?.onInstallUpdate ? (
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => actions.onInstallUpdate?.()}
+            data-testid="settings-update-install-btn"
+          >
+            {t('settings.updateInstallBtn')}
+          </Button>
+        ) : null}
+
+        {isIosSideload && altStoreDeepLink && actions?.onOpenUpdateUrl ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => actions.onOpenUpdateUrl?.(altStoreDeepLink)}
+            data-testid="settings-update-altstore-btn"
+          >
+            {t('settings.updateAltStoreBtn')}
+          </Button>
+        ) : null}
+
+        {isIosSideload && update?.altStoreSourceUrl && actions?.onCopyAltStoreSource ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => actions.onCopyAltStoreSource?.(update.altStoreSourceUrl!)}
+            data-testid="settings-update-copy-source-btn"
+          >
+            {t('settings.updateCopySourceBtn')}
+          </Button>
+        ) : null}
+      </div>
+    </Surface>
+  );
+}

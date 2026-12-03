@@ -16,6 +16,9 @@ import {
   validateGatewayProxyTarget,
 } from './gatewayCookiePool';
 import { createSecretStore } from './secretStore';
+import { createStateBackupStore, type BackupSnapshotInput } from './stateBackupStore';
+import { createAppUpdater, type AppUpdateState, type ElectronAutoUpdaterLike } from './appUpdater';
+import { isTrustedDownloadUrl, type UpdateLocale } from '@hermes-flux/core';
 import {
   createWorkspaceDirectory,
   listWorkspaceDirectory,
@@ -108,7 +111,11 @@ interface PreviewControllerSlot {
 let activeMediaSlot: MediaControllerSlot | undefined;
 let activePreviewSlot: PreviewControllerSlot | undefined;
 
-export function registerIpcHandlers(mainWindow: BrowserWindow): void {
+export interface RegisterIpcOptions {
+  onPrepareForQuit?: () => void;
+}
+
+export function registerIpcHandlers(mainWindow: BrowserWindow, options?: RegisterIpcOptions): void {
   const cookiePool = new GatewayCookiePool();
 
   let lazySecretStore: ReturnType<typeof createSecretStore> | null = null;
@@ -132,6 +139,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle('secret:get', (_event, key: string) =>
     getSecretStore().getSecret(key),
   );
+  ipcMain.removeHandler('secret:get-status');
+  ipcMain.handle('secret:get-status', (_event, key: string) =>
+    getSecretStore().getSecretWithStatus(key),
+  );
   ipcMain.removeHandler('secret:delete');
   ipcMain.handle('secret:delete', (_event, key: string) =>
     getSecretStore().deleteSecret(key),
@@ -144,6 +155,65 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle('secret:list', () =>
     getSecretStore().listSecretKeys(),
   );
+  let lazyStateBackupStore: ReturnType<typeof createStateBackupStore> | null = null;
+  const getStateBackupStore = () => {
+    if (!lazyStateBackupStore) {
+      lazyStateBackupStore = createStateBackupStore({
+        backupDir: path.join(app.getPath('userData'), 'backups'),
+      });
+    }
+    return lazyStateBackupStore;
+  };
+  ipcMain.removeHandler('state:backup-snapshot');
+  ipcMain.handle('state:backup-snapshot', (_event, snapshot: BackupSnapshotInput) =>
+    getStateBackupStore().saveSnapshot(snapshot),
+  );
+
+  let lazyUpdater: ReturnType<typeof createAppUpdater> | null = null;
+  const getUpdater = () => {
+    if (!lazyUpdater) {
+      let nativeAutoUpdater: ElectronAutoUpdaterLike | null = null;
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const mod = require('electron-updater') as { autoUpdater?: ElectronAutoUpdaterLike };
+        nativeAutoUpdater = mod?.autoUpdater ?? null;
+        // gate-degrade: 未安装或开发环境缺失 electron-updater 时降级为清单检查 + 官网外链下载
+      } catch {
+        nativeAutoUpdater = null;
+      }
+      lazyUpdater = createAppUpdater({
+        currentVersion: app.getVersion(),
+        updateOrigin: process.env.FLUX_UPDATE_ORIGIN,
+        autoUpdater: nativeAutoUpdater,
+        openExternal: (url) => shell.openExternal(url),
+        prepareForQuit: options?.onPrepareForQuit,
+        onStateChange: (nextState: AppUpdateState) => {
+          if (!mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('update:state-changed', nextState);
+          }
+        },
+      });
+    }
+    return lazyUpdater;
+  };
+  ipcMain.removeHandler('update:get-state');
+  ipcMain.handle('update:get-state', () => getUpdater().getState());
+  ipcMain.removeHandler('update:check');
+  ipcMain.handle('update:check', (_event, opts?: { locale?: UpdateLocale }) =>
+    getUpdater().checkForUpdates(opts),
+  );
+  ipcMain.removeHandler('update:download');
+  ipcMain.handle('update:download', () => getUpdater().downloadUpdate());
+  ipcMain.removeHandler('update:install');
+  ipcMain.handle('update:install', () => getUpdater().quitAndInstall());
+  ipcMain.removeHandler('update:open-url');
+  ipcMain.handle('update:open-url', (_event, url: string) => {
+    const allowedOrigin = process.env.FLUX_UPDATE_ORIGIN ? [process.env.FLUX_UPDATE_ORIGIN] : [];
+    if (typeof url === 'string' && isTrustedDownloadUrl(url, allowedOrigin)) {
+      return shell.openExternal(url);
+    }
+    return false;
+  });
   ipcMain.removeHandler('gateway:clear-cookie');
   ipcMain.handle('gateway:clear-cookie', (_event, originOrUrl: string) => {
     const normalized = normalizeGatewayBaseUrl(typeof originOrUrl === 'string' ? originOrUrl : '');

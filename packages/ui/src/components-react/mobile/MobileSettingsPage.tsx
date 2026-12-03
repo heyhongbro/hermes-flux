@@ -42,6 +42,7 @@ import {
 import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
+import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from '../settings/GatewaySettingsPanel.js';
 import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
@@ -702,6 +703,9 @@ export function MobileSettingsPage({
             <span className="m-settings-kv-row__val">{snapshot.gateway.latencyMs} ms</span>
           </div>
         ) : null}
+      </div>
+      <div className="mt-3">
+        <UpdatePanel update={snapshot.appUpdate} actions={settingsActions} />
       </div>
     </section>
   );

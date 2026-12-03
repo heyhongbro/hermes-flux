@@ -770,6 +770,12 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     // 6. 外部链接调用 (Browser 插件在系统 Chrome Custom Tabs 或 SFSafariViewController 内安全展示)
     async openExternal(url: string, content?: string): Promise<void> {
       if (!url || typeof url !== 'string') return;
+      if (url.startsWith('altstore://') || url.startsWith('sidestore://')) {
+        if (typeof window !== 'undefined') {
+          window.location.href = url;
+        }
+        return;
+      }
       if (url.startsWith('http://') || url.startsWith('https://')) {
         try {
           await capBrowser.open({ url });

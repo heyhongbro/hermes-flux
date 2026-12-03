@@ -78,6 +78,8 @@ export * from './session/liveStreamSync.js';
 export * from './session/sessionStatusStore.js';
 export * from './rpc/serverRequestRouter.js';
 export * from './interactive/index.js';
+export * from './update/index.js';
+export * from './persistence/index.js';
 export type {
   AttachedImageResult,
   FileAttachResult,

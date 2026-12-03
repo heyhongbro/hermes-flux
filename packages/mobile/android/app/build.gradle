@@ -1,5 +1,29 @@
 apply plugin: 'com.android.application'
 
+import groovy.json.JsonSlurper
+
+def resolveMonorepoAppVersion() {
+    def rootPkgFile = rootProject.file('../../../../package.json')
+    def fallbackPkgFile = rootProject.file('../../package.json')
+    def targetFile = rootPkgFile.exists() ? rootPkgFile : fallbackPkgFile
+    if (!targetFile.exists()) {
+        return [name: '0.1.0', code: 1]
+    }
+    def parsed = new JsonSlurper().parse(targetFile)
+    def rawVersion = (parsed?.version ?: '0.1.0').toString().trim().replaceFirst(/^v/, '')
+    def m = (rawVersion =~ /^(\d+)\.(\d+)\.(\d+)/)
+    if (!m.find()) {
+        return [name: rawVersion, code: 1]
+    }
+    def major = m.group(1) as int
+    def minor = m.group(2) as int
+    def patch = m.group(3) as int
+    def computedCode = (major * 10000) + (minor * 100) + patch
+    return [name: rawVersion, code: Math.max(1, computedCode)]
+}
+
+def resolvedAppVersion = resolveMonorepoAppVersion()
+
 def keystoreProps = new Properties()
 def keystorePropsFile = rootProject.file('keystore.properties')
 if (keystorePropsFile.exists()) {
@@ -23,8 +47,8 @@ android {
         applicationId "com.hermesflux.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode resolvedAppVersion.code
+        versionName resolvedAppVersion.name
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

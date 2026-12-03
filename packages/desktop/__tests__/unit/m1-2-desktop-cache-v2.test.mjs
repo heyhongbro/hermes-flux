@@ -372,3 +372,121 @@ test('M1.2: desktopCacheBridge IndexWriteQueue 按网关分桶并发且持久化
 
   assert.equal(DEFAULT_CACHE_GATEWAY_ID, '__default__');
 });
+
+test('M1.2: DesktopCacheStore VersionError 降级删库重建、瞬态失败清空 dbPromise 与 onversionchange', async () => {
+  const savedIdb = globalThis.indexedDB;
+  const savedKeyRange = globalThis.IDBKeyRange;
+  const hadIdb = 'indexedDB' in globalThis;
+  const hadKeyRange = 'IDBKeyRange' in globalThis;
+
+  try {
+    globalThis.IDBKeyRange = { bound: (lower, upper) => ({ lower, upper }) };
+
+    let currentVersion = 99;
+    let deletedCount = 0;
+    let transientFailOnce = true;
+    let closedCount = 0;
+    const rowsMap = new Map();
+
+    const makeWorkingDb = () => ({
+      objectStoreNames: { contains: () => true },
+      deleteObjectStore() {},
+      createObjectStore() {
+        return {};
+      },
+      onversionchange: null,
+      close() {
+        closedCount += 1;
+      },
+      transaction(_name, _mode) {
+        const tx = { oncomplete: null, onerror: null, onabort: null };
+        tx.objectStore = () => ({
+          put(row) {
+            rowsMap.set(row.orderKey, row);
+          },
+          openCursor(_range, _dir) {
+            const req = { result: null, onsuccess: null, onerror: null };
+            queueMicrotask(() => req.onsuccess?.());
+            return req;
+          },
+        });
+        queueMicrotask(() => tx.oncomplete?.());
+        return tx;
+      },
+    });
+
+    globalThis.indexedDB = {
+      open(_name, version) {
+        const req = {
+          result: makeWorkingDb(),
+          error: null,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => {
+          if (currentVersion > version) {
+            req.error = Object.assign(new Error('higher version exists'), { name: 'VersionError' });
+            req.onerror?.();
+            return;
+          }
+          if (transientFailOnce) {
+            transientFailOnce = false;
+            req.error = Object.assign(new Error('transient open error'), { name: 'UnknownError' });
+            req.onerror?.();
+            return;
+          }
+          if (version > currentVersion) {
+            currentVersion = version;
+            req.onupgradeneeded?.();
+          }
+          req.onsuccess?.();
+        });
+        return req;
+      },
+      deleteDatabase() {
+        deletedCount += 1;
+        currentVersion = 0;
+        const req = { onsuccess: null, onerror: null, onblocked: null };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    };
+
+    const store = new DesktopCacheStore();
+    // 1. 遇到 VersionError 自动 deleteDatabase -> 重试 -> 再遇一次瞬态失败清理 dbPromise
+    await assert.rejects(
+      () =>
+        store.putMessages([
+          { gatewayId: 'gw', profile: 'p', channel: 'session', channelId: 's1', orderKey: 1, id: 'row-1', role: 'user', content: 'hi' },
+        ]),
+      /transient open error/,
+    );
+    assert.equal(deletedCount, 1);
+
+    // 2. dbPromise 已被清空，下次调用应直接恢复成功而非永久卡死
+    await store.putMessages([
+      { gatewayId: 'gw', profile: 'p', channel: 'session', channelId: 's1', orderKey: 2, id: 'row-2', role: 'user', content: 'ok' },
+    ]);
+    assert.equal(rowsMap.has(2), true);
+
+    // 3. 触发 onversionchange 自动关闭旧连接并清空缓存 promise
+    const db = await store['openDb']();
+    db.onversionchange?.();
+    assert.equal(closedCount, 1);
+
+    // 4. 覆盖 onblocked 分支
+    globalThis.indexedDB.open = () => {
+      const req = { onblocked: null };
+      queueMicrotask(() => req.onblocked?.());
+      return req;
+    };
+    await assert.rejects(() => store.listMessages({ gatewayId: 'gw', profile: 'p', channel: 'session', channelId: 's1', limit: 10 }), /blocked/);
+  } finally {
+    if (hadIdb) globalThis.indexedDB = savedIdb;
+    else delete globalThis.indexedDB;
+    if (hadKeyRange) globalThis.IDBKeyRange = savedKeyRange;
+    else delete globalThis.IDBKeyRange;
+  }
+});

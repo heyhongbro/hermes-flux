@@ -266,6 +266,8 @@ async function buildAll() {
     nodeModuleTask('src/main/gatewayCookiePool.ts', 'dist/main/gatewayCookiePool.mjs', null),
     nodeModuleTask('src/main/debugPortPolicy.ts', 'dist/main/debugPortPolicy.mjs', null),
     nodeModuleTask('src/main/secretStore.ts', 'dist/main/secretStore.mjs', null),
+    nodeModuleTask('src/main/stateBackupStore.ts', 'dist/main/stateBackupStore.mjs', null),
+    nodeModuleTask('src/main/appUpdater.ts', 'dist/main/appUpdater.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/workspaceFs.ts', 'dist/main/workspaceFs.mjs', null),
     nodeModuleTask('src/main/mediaStreamProtocol.ts', 'dist/main/mediaStreamProtocol.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/previewProtocol.ts', 'dist/main/previewProtocol.mjs', ['@hermes-flux/core']),

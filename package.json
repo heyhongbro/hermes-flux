@@ -27,6 +27,7 @@
     "package:mobile:android:release": "npm --workspace=@hermes-flux/mobile run build:android:release",
     "package:mobile:ios": "npm --workspace=@hermes-flux/mobile run build:ios",
     "package:mobile:ios:release": "npm --workspace=@hermes-flux/mobile run build:ios:release",
+    "package:mobile:ios:sideload": "npm --workspace=@hermes-flux/mobile run build:ios:sideload",
     "pretest": "npm run build",
     "test": "node scripts/gates/census-check.mjs",
     "census": "node scripts/gates/census-check.mjs",

@@ -478,6 +478,7 @@ export function buildWindowsElectronBuilderArgs({
   targetMode = 'zip',
   signingStatus,
   requireSigning = false,
+  publishUrl = '',
 }) {
   const args = ['--win'];
   if (targetMode === 'nsis') {
@@ -485,7 +486,12 @@ export function buildWindowsElectronBuilderArgs({
   } else if (targetMode === 'portable') {
     args.push('portable');
   }
-  args.push('--x64', `-c.directories.output=${outputDir}`);
+  args.push('--x64', '--publish', 'never', `-c.directories.output=${outputDir}`);
+
+  const trimmedPublishUrl = typeof publishUrl === 'string' ? publishUrl.trim() : '';
+  if (trimmedPublishUrl) {
+    args.push(`-c.publish.url=${trimmedPublishUrl}`);
+  }
 
   if (targetMode === 'dir' || targetMode === 'zip') {
     args.push('--dir');
@@ -523,6 +529,7 @@ export function buildMacElectronBuilderArgs({
   arch = '',
   signingStatus,
   requireSigning = false,
+  publishUrl = '',
 }) {
   const args = ['--mac'];
   if (arch === 'x64') args.push('--x64');
@@ -533,7 +540,12 @@ export function buildMacElectronBuilderArgs({
     args.push('--dir');
   }
 
-  args.push(`-c.directories.output=${outputDir}`);
+  args.push('--publish', 'never', `-c.directories.output=${outputDir}`);
+
+  const trimmedPublishUrl = typeof publishUrl === 'string' ? publishUrl.trim() : '';
+  if (trimmedPublishUrl) {
+    args.push(`-c.publish.url=${trimmedPublishUrl}`);
+  }
 
   if (requireSigning) {
     args.push('-c.forceCodeSigning=true');

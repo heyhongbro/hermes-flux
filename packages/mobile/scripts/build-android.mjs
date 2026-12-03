@@ -15,6 +15,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const mobileRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(mobileRoot, '../..');
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const appVersion = String(rootPkg.version || '0.1.0').trim();
 const argv = process.argv.slice(2);
 const { isDryRun } = parseAndroidBuildArgs(argv);
 const dryRunAndroidDirArg = isDryRun
@@ -92,9 +94,9 @@ const generatedReleaseApk = path.join(androidDir, 'app/build/outputs/apk/release
 const generatedDebugApk = path.join(androidDir, 'app/build/outputs/apk/debug/app-debug.apk');
 const mobileReleaseDir = path.join(mobileRoot, 'release');
 const rootReleaseDir = path.join(repoRoot, 'release');
-const finalReleaseApk = path.join(mobileReleaseDir, 'Hermes-Flux-0.1.0-release.apk');
-const finalDebugApk = path.join(mobileReleaseDir, 'Hermes-Flux-0.1.0-debug.apk');
-const finalRootAndroidApk = path.join(rootReleaseDir, 'Hermes-Flux-0.1.0-android.apk');
+const finalReleaseApk = path.join(mobileReleaseDir, `Hermes-Flux-${appVersion}-release.apk`);
+const finalDebugApk = path.join(mobileReleaseDir, `Hermes-Flux-${appVersion}-debug.apk`);
+const finalRootAndroidApk = path.join(rootReleaseDir, `Hermes-Flux-${appVersion}-android.apk`);
 
 fs.mkdirSync(mobileReleaseDir, { recursive: true });
 fs.mkdirSync(rootReleaseDir, { recursive: true });

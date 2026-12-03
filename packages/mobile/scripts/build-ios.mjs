@@ -19,13 +19,31 @@ const __dirname = path.dirname(__filename);
 const mobileRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(mobileRoot, '../..');
 const iosDir = path.join(mobileRoot, 'ios');
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const appVersion = String(rootPkg.version || '0.1.0').trim().replace(/^v/, '');
+const versionMatch = /^(\d+)\.(\d+)\.(\d+)/.exec(appVersion);
+const iosBuildNumber = versionMatch
+  ? String(
+      Math.max(
+        1,
+        Number.parseInt(versionMatch[1], 10) * 10000 +
+          Number.parseInt(versionMatch[2], 10) * 100 +
+          Number.parseInt(versionMatch[3], 10),
+      ),
+    )
+  : '1';
 
 const argv = process.argv.slice(2);
-const { isDryRun, exportMethodOverride } = parseIosBuildArgs(argv);
+const { isDryRun, isSideload, exportMethodOverride } = parseIosBuildArgs(argv);
 
 const env = { ...process.env };
 const signingRequired = isIosSigningRequired({ argv, env });
-const signingStatus = resolveIosSigningStatus({ iosDir, env, exportMethodOverride });
+const signingStatus = resolveIosSigningStatus({
+  iosDir,
+  env,
+  exportMethodOverride,
+  sideload: isSideload,
+});
 const readiness = assertIosSigningReady({ status: signingStatus, required: signingRequired });
 
 console.log('[Hermes Flux Mobile iOS Builder]');
@@ -43,7 +61,7 @@ if (signingStatus.mode === 'unsigned') {
   console.warn('====================================================================\n');
 } else {
   console.log(
-    `  [ios:build] Signing ready: mode=${signingStatus.mode}, method=${signingStatus.exportMethod}, team=${signingStatus.teamId}`,
+    `  [ios:build] Signing ready: mode=${signingStatus.mode}, method=${signingStatus.exportMethod}, team=${signingStatus.teamId ?? 'none'}`,
   );
   if (signingStatus.installWarning) {
     console.warn(`  ! [ios:build] 提示: ${signingStatus.installWarning}`);
@@ -130,6 +148,8 @@ try {
     exportPath,
     exportOptionsPath: tempExportOptionsPath,
     status: signingStatus,
+    version: appVersion,
+    buildNumber: iosBuildNumber,
     authenticationKeyPath: authKeyPath,
     authenticationKeyId: String(env.APPLE_API_KEY_ID || '').trim(),
     authenticationKeyIssuerId: String(env.APPLE_API_ISSUER || '').trim(),
@@ -141,54 +161,90 @@ try {
     throw new Error(`xcodebuild archive failed (status=${archiveRes.status})`);
   }
 
-  const plistContent = renderIosExportOptionsPlist({
-    bundleId: 'com.hermesflux.app',
-    teamId: signingStatus.teamId,
-    signingStyle: signingStatus.signingStyle,
-    exportMethod: signingStatus.exportMethod,
-    provisioningProfileSpecifier: signingStatus.provisioningProfileSpecifier || '',
-    codeSignIdentity: signingStatus.codeSignIdentity || '',
-  });
-  fs.writeFileSync(tempExportOptionsPath, plistContent, 'utf8');
-
-  console.log(`  4. Exporting signed IPA (${signingStatus.exportMethod})...`);
-  const exportRes = spawnSync('xcodebuild', exportArgs, { cwd: iosDir, stdio: 'inherit', env });
-  if (exportRes.error || exportRes.status !== 0) {
-    throw new Error(`xcodebuild -exportArchive failed (status=${exportRes.status})`);
-  }
-
-  const ipaFiles = fs.existsSync(exportPath)
-    ? fs.readdirSync(exportPath).filter((name) => name.toLowerCase().endsWith('.ipa'))
-    : [];
-  if (ipaFiles.length === 0) {
-    throw new Error(`xcodebuild -exportArchive succeeded but no .ipa was found in ${exportPath}`);
-  }
-
-  const generatedIpa = path.join(exportPath, ipaFiles[0]);
   const mobileReleaseDir = path.join(mobileRoot, 'release');
   const rootReleaseDir = path.join(repoRoot, 'release');
-  const finalMobileIpa = path.join(mobileReleaseDir, 'Hermes-Flux-0.1.0-ios.ipa');
-  const finalRootIpa = path.join(rootReleaseDir, 'Hermes-Flux-0.1.0-ios.ipa');
   fs.mkdirSync(mobileReleaseDir, { recursive: true });
   fs.mkdirSync(rootReleaseDir, { recursive: true });
-  fs.copyFileSync(generatedIpa, finalMobileIpa);
-  fs.copyFileSync(generatedIpa, finalRootIpa);
 
-  const archivedApp = path.join(archivePath, 'Products/Applications/App.app');
-  if (fs.existsSync(archivedApp)) {
-    console.log('  5. Verifying iOS bundle signature via codesign...');
-    const csRes = spawnSync('codesign', ['-dv', '--verbose=2', archivedApp], { stdio: 'inherit' });
-    if (csRes.error || csRes.status !== 0) {
-      throw new Error(`codesign verification failed on ${archivedApp}`);
+  if (signingStatus.mode === 'sideload-unsigned') {
+    const archivedApp = path.join(archivePath, 'Products/Applications/App.app');
+    if (!fs.existsSync(archivedApp)) {
+      throw new Error(`xcodebuild archive succeeded but App.app was not found at ${archivedApp}`);
     }
-  }
+    const payloadRoot = path.join(buildRoot, 'sideload-payload');
+    const payloadDir = path.join(payloadRoot, 'Payload');
+    const payloadApp = path.join(payloadDir, 'App.app');
+    fs.rmSync(payloadRoot, { recursive: true, force: true });
+    fs.mkdirSync(payloadDir, { recursive: true });
+    fs.cpSync(archivedApp, payloadApp, { recursive: true });
+    fs.rmSync(path.join(payloadApp, '_CodeSignature'), { recursive: true, force: true });
 
-  const ipaSizeMb = (fs.statSync(finalMobileIpa).size / 1024 / 1024).toFixed(2);
-  console.log('\n======================================================');
-  console.log('✔ Hermes Flux Mobile iOS IPA build ready!');
-  console.log(`  Release IPA: ${finalMobileIpa} (${ipaSizeMb} MB)`);
-  console.log(`  Review  IPA: ${finalRootIpa} (${ipaSizeMb} MB)`);
-  console.log('======================================================\n');
+    const ipaName = `Hermes-Flux-${appVersion}-ios-unsigned.ipa`;
+    const finalMobileIpa = path.join(mobileReleaseDir, ipaName);
+    const finalRootIpa = path.join(rootReleaseDir, ipaName);
+    fs.rmSync(finalMobileIpa, { force: true });
+    console.log('  4. Packing unsigned sideload IPA (Payload/App.app)...');
+    const zipRes = spawnSync('zip', ['-qry', finalMobileIpa, 'Payload'], {
+      cwd: payloadRoot,
+      stdio: 'inherit',
+    });
+    if (zipRes.error || zipRes.status !== 0) {
+      throw new Error(`zip failed creating sideload IPA (status=${zipRes.status})`);
+    }
+    fs.copyFileSync(finalMobileIpa, finalRootIpa);
+    const ipaSizeMb = (fs.statSync(finalMobileIpa).size / 1024 / 1024).toFixed(2);
+    console.log('\n======================================================');
+    console.log('✔ Hermes Flux Mobile iOS Sideload IPA build ready!');
+    console.log(`  Sideload IPA: ${finalMobileIpa} (${ipaSizeMb} MB)`);
+    console.log(`  Review   IPA: ${finalRootIpa} (${ipaSizeMb} MB)`);
+    console.log('======================================================\n');
+  } else {
+    const plistContent = renderIosExportOptionsPlist({
+      bundleId: 'com.hermesflux.app',
+      teamId: signingStatus.teamId,
+      signingStyle: signingStatus.signingStyle,
+      exportMethod: signingStatus.exportMethod,
+      provisioningProfileSpecifier: signingStatus.provisioningProfileSpecifier || '',
+      codeSignIdentity: signingStatus.codeSignIdentity || '',
+    });
+    fs.writeFileSync(tempExportOptionsPath, plistContent, 'utf8');
+
+    console.log(`  4. Exporting signed IPA (${signingStatus.exportMethod})...`);
+    const exportRes = spawnSync('xcodebuild', exportArgs, { cwd: iosDir, stdio: 'inherit', env });
+    if (exportRes.error || exportRes.status !== 0) {
+      throw new Error(`xcodebuild -exportArchive failed (status=${exportRes.status})`);
+    }
+
+    const ipaFiles = fs.existsSync(exportPath)
+      ? fs.readdirSync(exportPath).filter((name) => name.toLowerCase().endsWith('.ipa'))
+      : [];
+    if (ipaFiles.length === 0) {
+      throw new Error(`xcodebuild -exportArchive succeeded but no .ipa was found in ${exportPath}`);
+    }
+
+    const generatedIpa = path.join(exportPath, ipaFiles[0]);
+    const ipaName = `Hermes-Flux-${appVersion}-ios.ipa`;
+    const finalMobileIpa = path.join(mobileReleaseDir, ipaName);
+    const finalRootIpa = path.join(rootReleaseDir, ipaName);
+    fs.copyFileSync(generatedIpa, finalMobileIpa);
+    fs.copyFileSync(generatedIpa, finalRootIpa);
+
+    const archivedApp = path.join(archivePath, 'Products/Applications/App.app');
+    if (fs.existsSync(archivedApp)) {
+      console.log('  5. Verifying iOS bundle signature via codesign...');
+      const csRes = spawnSync('codesign', ['-dv', '--verbose=2', archivedApp], { stdio: 'inherit' });
+      if (csRes.error || csRes.status !== 0) {
+        throw new Error(`codesign verification failed on ${archivedApp}`);
+      }
+    }
+
+    const ipaSizeMb = (fs.statSync(finalMobileIpa).size / 1024 / 1024).toFixed(2);
+    console.log('\n======================================================');
+    console.log('✔ Hermes Flux Mobile iOS IPA build ready!');
+    console.log(`  Release IPA: ${finalMobileIpa} (${ipaSizeMb} MB)`);
+    console.log(`  Review  IPA: ${finalRootIpa} (${ipaSizeMb} MB)`);
+    console.log('======================================================\n');
+  }
 } finally {
   if (tempAuthKeyPath && fs.existsSync(tempAuthKeyPath)) {
     fs.rmSync(tempAuthKeyPath, { force: true });

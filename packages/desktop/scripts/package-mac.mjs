@@ -164,6 +164,7 @@ function main() {
     arch,
     signingStatus,
     requireSigning: signingRequired,
+    publishUrl: String(env.FLUX_UPDATE_FEED_URL || '').trim(),
   });
 
   const electronBuilderCliCandidates = [

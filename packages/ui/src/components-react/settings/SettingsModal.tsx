@@ -26,6 +26,7 @@ import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ProvidersAdminPanel } from './ProvidersAdminPanel.js';
 import { BotManagerView } from './BotManagerView.js';
+import { UpdatePanel } from './UpdatePanel.js';
 import { CreateProjectDialog } from './CreateProjectDialog.js';
 import {
   SETTINGS_SECTIONS,
@@ -573,7 +574,13 @@ function ProvidersPanel({
   );
 }
 
-function AboutPanel({ snapshot }: { snapshot: SettingsSnapshot }): React.ReactElement {
+function AboutPanel({
+  snapshot,
+  actions,
+}: {
+  snapshot: SettingsSnapshot;
+  actions: SettingsActions;
+}): React.ReactElement {
   return (
     <div className="flex flex-col gap-3">
       <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3" data-settings-anchor="about-version">
@@ -591,6 +598,7 @@ function AboutPanel({ snapshot }: { snapshot: SettingsSnapshot }): React.ReactEl
           <span data-settings-anchor="about-protocol">{t('settings.aboutProtocol')}</span>
         </div>
       </Surface>
+      <UpdatePanel update={snapshot.appUpdate} actions={actions} />
     </div>
   );
 }
@@ -630,7 +638,7 @@ function renderPanel(
     case 'agents':
       return wrapGatewayScope(<BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />, true);
     case 'about':
-      return <AboutPanel snapshot={snapshot} />;
+      return <AboutPanel snapshot={snapshot} actions={actions} />;
     default:
       return <GeneralSettingsPanel snapshot={snapshot} actions={actions} />;
   }

@@ -239,7 +239,12 @@ export class DesktopCacheStore implements ICacheStore {
 
   private openDb(): Promise<IDBDatabase> {
     if (this.dbPromise) return this.dbPromise;
-    this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    this.dbPromise = this.openDbOnce(true);
+    return this.dbPromise;
+  }
+
+  private openDbOnce(allowDowngradeReset: boolean): Promise<IDBDatabase> {
+    return new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -250,10 +255,39 @@ export class DesktopCacheStore implements ICacheStore {
           keyPath: [...MESSAGE_KEY_PATH],
         });
       };
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => resolve(request.result);
+      request.onblocked = () => {
+        this.dbPromise = null;
+        reject(new Error('IndexedDB open blocked'));
+      };
+      request.onerror = () => {
+        const err = request.error;
+        this.dbPromise = null;
+        if (allowDowngradeReset && err?.name === 'VersionError') {
+          this.deleteDb()
+            .then(() => this.openDbOnce(false))
+            .then(resolve, reject);
+          return;
+        }
+        reject(err);
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          this.dbPromise = null;
+        };
+        resolve(db);
+      };
     });
-    return this.dbPromise;
+  }
+
+  private deleteDb(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase(DB_NAME);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
   }
 
   /** 通道全量范围。四元组前缀保证不会跨到相邻通道。 */

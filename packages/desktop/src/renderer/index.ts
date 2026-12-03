@@ -5,6 +5,7 @@
  */
 
 import type { IRpcCaller } from '@hermes-flux/core';
+import { runStorageMigrations } from '@hermes-flux/core';
 import {
   applyRestoredCacheSnapshotToState,
   persistMessagesToCache as bridgePersistMessagesToCache,
@@ -1469,6 +1470,13 @@ const injectConversationDemo = () => appBootstrap.injectConversationDemo();
 const refreshProfilesFromServer = () => fetchProfiles({ refresh: true });
 
 async function init(): Promise<void> {
+  if (typeof localStorage !== 'undefined') {
+    runStorageMigrations(localStorage, {
+      onBackupSnapshot: (snapshot) => {
+        void desktopApi?.backupStateSnapshot?.(snapshot);
+      },
+    });
+  }
   const restoredLeft = clampLeftRailWidth(localStorage.getItem('hermes_flux_rail_w_left') || localStorage.getItem('hermes_aura_rail_w_left'));
   document.documentElement.style.setProperty('--rail-w-left', `${restoredLeft}px`);
   localStorage.setItem('hermes_flux_rail_w_left', String(restoredLeft));

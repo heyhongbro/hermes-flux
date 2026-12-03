@@ -442,6 +442,7 @@ export interface SettingsSnapshot {
   appVersion?: string;
   platform: string;
   busy: boolean;
+  appUpdate?: AppUpdateSnapshot;
   /**
    * Agent 状态指示器的位置变体。
    *
@@ -449,6 +450,31 @@ export interface SettingsSnapshot {
    *   外观面板据此渲染二选一控件；切换回调见 `SettingsActions.onPresenceLayoutChange`。
    */
   presenceLayout: 'stage' | 'dock';
+}
+
+export type AppUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error';
+
+export interface AppUpdateSnapshot {
+  status: AppUpdateStatus;
+  currentVersion: string;
+  platformKey: string;
+  canAutoInstall: boolean;
+  latestVersion?: string;
+  minSupportedVersion?: string;
+  forceUpdate?: boolean;
+  downloadPercent?: number;
+  combinedNotesMarkdown?: string;
+  downloadUrl?: string;
+  altStoreSourceUrl?: string;
+  checkedAt?: string;
+  errorMessage?: string;
 }
 
 /** 连接表单草稿：只存在于组件内部，提交时才回到壳层。 */
@@ -789,4 +815,9 @@ export interface SettingsActions {
   onLoadLearningDetail?: (id: string, profile?: string) => void;
   onEditLearningNode?: (id: string, content: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onDeleteLearningNode?: (id: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
+  onCheckForUpdates?: () => void;
+  onDownloadUpdate?: () => void;
+  onInstallUpdate?: () => void;
+  onOpenUpdateUrl?: (url: string) => void;
+  onCopyAltStoreSource?: (url: string) => void;
 }

@@ -150,8 +150,28 @@ export function resolveIosSigningStatus({
   fileExists = fs.existsSync,
   readFile = fs.readFileSync,
   exportMethodOverride = '',
+  sideload = false,
   homedir = os.homedir(),
 } = {}) {
+  const effectiveSideload = Boolean(sideload) || isTruthyFlag(env?.IOS_SIDELOAD);
+  if (effectiveSideload) {
+    return {
+      mode: 'sideload-unsigned',
+      source: 'sideload',
+      signingStyle: 'none',
+      exportMethod: 'sideload',
+      teamIdPresent: false,
+      teamId: null,
+      hasAppStoreConnectApiKey: false,
+      codeSignIdentityPresent: false,
+      codeSignIdentity: null,
+      provisioningProfilePresent: false,
+      provisioningProfileSpecifier: null,
+      missingFields: [],
+      installWarning:
+        '当前为自签/侧载无签名 IPA 模式：用户需通过 AltStore / SideStore / Sideloadly 或 TrollStore 安装到真机。',
+    };
+  }
   const propsPath = iosDir ? path.join(iosDir, 'signing.local.xcconfig') : '';
   const hasXcconfig = Boolean(propsPath && fileExists(propsPath));
   const xcconfig = hasXcconfig ? parseXcconfig(readFile(propsPath, 'utf8')) : {};
@@ -261,11 +281,13 @@ export function resolveIosSigningStatus({
  */
 export function parseIosBuildArgs(argv = []) {
   const isDryRun = Array.isArray(argv) && argv.includes('--dry-run');
+  const isSideload = Array.isArray(argv) && argv.includes('--sideload');
   const exportMethodArg = Array.isArray(argv)
     ? argv.find((a) => typeof a === 'string' && a.startsWith('--export-method='))
     : undefined;
   return {
     isDryRun,
+    isSideload,
     exportMethodOverride: exportMethodArg ? exportMethodArg.slice('--export-method='.length) : '',
   };
 }
@@ -363,6 +385,8 @@ export function buildIosXcodebuildArgs({
   exportPath,
   exportOptionsPath,
   status,
+  version = '',
+  buildNumber = '',
   authenticationKeyPath = '',
   authenticationKeyId = '',
   authenticationKeyIssuerId = '',
@@ -392,6 +416,25 @@ export function buildIosXcodebuildArgs({
     archivePath,
     'archive',
   ];
+
+  const trimmedVersion = typeof version === 'string' ? version.trim() : '';
+  if (trimmedVersion) {
+    archiveArgs.push(`MARKETING_VERSION=${trimmedVersion}`);
+  }
+  const trimmedBuildNumber = typeof buildNumber === 'string' ? buildNumber.trim() : '';
+  if (trimmedBuildNumber) {
+    archiveArgs.push(`CURRENT_PROJECT_VERSION=${trimmedBuildNumber}`);
+  }
+
+  if (status?.mode === 'sideload-unsigned') {
+    archiveArgs.push(
+      'CODE_SIGNING_ALLOWED=NO',
+      'CODE_SIGNING_REQUIRED=NO',
+      'CODE_SIGN_IDENTITY=',
+      'CODE_SIGN_ENTITLEMENTS=',
+    );
+    return { archiveArgs, exportArgs: [] };
+  }
 
   if (status?.mode === 'unsigned') {
     archiveArgs.push('CODE_SIGNING_ALLOWED=NO');

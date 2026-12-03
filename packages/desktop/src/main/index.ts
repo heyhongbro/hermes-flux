@@ -183,7 +183,14 @@ if (!gotTheLock) {
     mainWindow = win;
 
     // Register IPC channels
-    registerIpcHandlers(win);
+    registerIpcHandlers(win, {
+      onPrepareForQuit: () => {
+        if (trayManager) {
+          trayManager.destroy();
+          trayManager = null;
+        }
+      },
+    });
 
     // 全局注册系统休眠/恢复/解锁监听，驱动渲染层第一时间探测半开长连接
     registerPowerEvents(powerMonitor, () => mainWindow);

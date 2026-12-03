@@ -866,6 +866,8 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
     '--win',
     'nsis',
     '--x64',
+    '--publish',
+    'never',
     '-c.directories.output=/out/win',
     '-c.forceCodeSigning=true',
     '-c.win.azureSignOptions.endpoint=https://eus.codesigning.azure.net/',
@@ -883,12 +885,16 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
       certificateSubjectName: 'Hermes Flux',
     },
     requireSigning: false,
+    publishUrl: 'https://flux.example.com/updates/stable',
   });
   assert.deepEqual(winPortableStoreArgs, [
     '--win',
     'portable',
     '--x64',
+    '--publish',
+    'never',
     '-c.directories.output=/out/win-p',
+    '-c.publish.url=https://flux.example.com/updates/stable',
     '-c.win.signtoolOptions.certificateSha1=SHA1HASH',
     '-c.win.signtoolOptions.certificateSubjectName=Hermes Flux',
   ]);
@@ -897,27 +903,27 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
     outputDir: '/out/win-z',
     signingStatus: { mode: 'unsigned' },
   });
-  assert.deepEqual(winZipArgs, ['--win', '--x64', '-c.directories.output=/out/win-z', '--dir']);
+  assert.deepEqual(winZipArgs, ['--win', '--x64', '--publish', 'never', '-c.directories.output=/out/win-z', '--dir']);
 
   const winStorePartial = buildWindowsElectronBuilderArgs({
     outputDir: '/out/win-s',
     targetMode: 'dir',
     signingStatus: { mode: 'cert-store', certificateSha1: '', certificateSubjectName: '' },
   });
-  assert.deepEqual(winStorePartial, ['--win', '--x64', '-c.directories.output=/out/win-s', '--dir']);
+  assert.deepEqual(winStorePartial, ['--win', '--x64', '--publish', 'never', '-c.directories.output=/out/win-s', '--dir']);
 
   const winAzureNullOpts = buildWindowsElectronBuilderArgs({
     outputDir: '/out/win-az-null',
     signingStatus: { mode: 'azure-trusted-signing', azureOptions: null },
   });
-  assert.deepEqual(winAzureNullOpts, ['--win', '--x64', '-c.directories.output=/out/win-az-null', '--dir']);
+  assert.deepEqual(winAzureNullOpts, ['--win', '--x64', '--publish', 'never', '-c.directories.output=/out/win-az-null', '--dir']);
 
   const winPfxIgnoreStore = buildWindowsElectronBuilderArgs({
     outputDir: '/out/win-pfx-ign',
     targetMode: 'nsis',
     signingStatus: { mode: 'pfx-file', certificateSha1: 'IGN', certificateSubjectName: 'IGN' },
   });
-  assert.deepEqual(winPfxIgnoreStore, ['--win', 'nsis', '--x64', '-c.directories.output=/out/win-pfx-ign']);
+  assert.deepEqual(winPfxIgnoreStore, ['--win', 'nsis', '--x64', '--publish', 'never', '-c.directories.output=/out/win-pfx-ign']);
 
   // 4. macOS electron-builder 参数拼装（动态控制 notarize 与 identity=null）
   const macNotarizedArgs = buildMacElectronBuilderArgs({
@@ -925,11 +931,15 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
     arch: 'universal',
     signingStatus: { mode: 'signed-and-notarized' },
     requireSigning: true,
+    publishUrl: 'https://flux.example.com/updates/stable',
   });
   assert.deepEqual(macNotarizedArgs, [
     '--mac',
     '--universal',
+    '--publish',
+    'never',
     '-c.directories.output=/out/mac',
+    '-c.publish.url=https://flux.example.com/updates/stable',
     '-c.forceCodeSigning=true',
     '-c.mac.notarize=true',
   ]);
@@ -945,6 +955,8 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
     '--mac',
     '--arm64',
     '--dir',
+    '--publish',
+    'never',
     '-c.directories.output=/out/mac-dir',
     '-c.mac.notarize=false',
     '-c.mac.identity=null',
@@ -958,6 +970,8 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
   assert.deepEqual(macX64SignedOnlyArgs, [
     '--mac',
     '--x64',
+    '--publish',
+    'never',
     '-c.directories.output=/out/mac-x64',
     '-c.mac.notarize=false',
   ]);
@@ -966,5 +980,5 @@ test('Desktop 严格签名门禁、CLI 解析、env 转发、Authenticode 核验
     outputDir: '/out/mac-noarch',
     signingStatus: { mode: 'signed-only' },
   });
-  assert.deepEqual(macDefaultArchArgs, ['--mac', '-c.directories.output=/out/mac-noarch', '-c.mac.notarize=false']);
+  assert.deepEqual(macDefaultArchArgs, ['--mac', '--publish', 'never', '-c.directories.output=/out/mac-noarch', '-c.mac.notarize=false']);
 });

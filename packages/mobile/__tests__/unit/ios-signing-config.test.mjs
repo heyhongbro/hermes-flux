@@ -100,13 +100,19 @@ test('iOS Release 签名状态探测、严格门禁与零私钥泄露', () => {
   assert.equal(typeof defaultCall.mode, 'string');
   assert.equal(typeof defaultCall.exportMethod, 'string');
 
-  assert.deepEqual(parseIosBuildArgs(), { isDryRun: false, exportMethodOverride: '' });
-  assert.deepEqual(parseIosBuildArgs([]), { isDryRun: false, exportMethodOverride: '' });
+  assert.deepEqual(parseIosBuildArgs(), { isDryRun: false, isSideload: false, exportMethodOverride: '' });
+  assert.deepEqual(parseIosBuildArgs([]), { isDryRun: false, isSideload: false, exportMethodOverride: '' });
   assert.deepEqual(parseIosBuildArgs(['--dry-run', '--export-method=ad-hoc']), {
     isDryRun: true,
+    isSideload: false,
     exportMethodOverride: 'ad-hoc',
   });
-  assert.deepEqual(parseIosBuildArgs(null), { isDryRun: false, exportMethodOverride: '' });
+  assert.deepEqual(parseIosBuildArgs(['--sideload', '--dry-run']), {
+    isDryRun: true,
+    isSideload: true,
+    exportMethodOverride: '',
+  });
+  assert.deepEqual(parseIosBuildArgs(null), { isDryRun: false, isSideload: false, exportMethodOverride: '' });
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ios-signing-'));
   try {
@@ -685,4 +691,52 @@ test('iOS ExportOptions.plist XML 转义与 xcodebuild 安全参数构造', () =
     assert.equal(partialArgs.archiveArgs.includes('-authenticationKeyPath'), false);
     assert.equal(partialArgs.exportArgs.includes('-authenticationKeyPath'), false);
   }
+
+  // Sideload 无签名 IPA 模式（CLI 参数与环境变量）
+  const sideloadStatus = resolveIosSigningStatus({ iosDir: '/unused', env: {}, sideload: true });
+  assert.equal(sideloadStatus.mode, 'sideload-unsigned');
+  assert.equal(sideloadStatus.source, 'sideload');
+  assert.equal(sideloadStatus.exportMethod, 'sideload');
+  assert.equal(sideloadStatus.signingStyle, 'none');
+  assert.deepEqual(sideloadStatus.missingFields, []);
+  assert.match(sideloadStatus.installWarning || '', /AltStore/);
+  assert.deepEqual(assertIosSigningReady({ status: sideloadStatus, required: true }), {
+    ok: true,
+    mode: 'sideload-unsigned',
+  });
+
+  const sideloadEnvStatus = resolveIosSigningStatus({ iosDir: '/unused', env: { IOS_SIDELOAD: 'true' } });
+  assert.equal(sideloadEnvStatus.mode, 'sideload-unsigned');
+
+  const sideloadArgs = buildIosXcodebuildArgs({
+    projectPath: '/ios/App.xcodeproj',
+    archivePath: '/out/App.xcarchive',
+    exportPath: '/out/ipa',
+    exportOptionsPath: '/tmp/ExportOptions.plist',
+    status: sideloadStatus,
+    version: '0.2.0',
+    buildNumber: '200',
+  });
+  assert.deepEqual(sideloadArgs, {
+    archiveArgs: [
+      '-project',
+      '/ios/App.xcodeproj',
+      '-scheme',
+      'App',
+      '-configuration',
+      'Release',
+      '-destination',
+      'generic/platform=iOS',
+      '-archivePath',
+      '/out/App.xcarchive',
+      'archive',
+      'MARKETING_VERSION=0.2.0',
+      'CURRENT_PROJECT_VERSION=200',
+      'CODE_SIGNING_ALLOWED=NO',
+      'CODE_SIGNING_REQUIRED=NO',
+      'CODE_SIGN_IDENTITY=',
+      'CODE_SIGN_ENTITLEMENTS=',
+    ],
+    exportArgs: [],
+  });
 });

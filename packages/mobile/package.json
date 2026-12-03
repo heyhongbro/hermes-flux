@@ -12,7 +12,8 @@
     "build:android": "node scripts/build-android.mjs",
     "build:android:release": "node scripts/build-android.mjs --require-signing",
     "build:ios": "node scripts/build-ios.mjs",
-    "build:ios:release": "node scripts/build-ios.mjs --require-signing"
+    "build:ios:release": "node scripts/build-ios.mjs --require-signing",
+    "build:ios:sideload": "node scripts/build-ios.mjs --sideload"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",

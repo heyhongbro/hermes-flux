@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void load() {
+        registerPlugin(ApkUpdaterPlugin.class);
         try {
             wsProxyServer = new GatewayWsProxyServer();
             wsProxyPort = wsProxyServer.start();

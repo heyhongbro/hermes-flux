@@ -5,6 +5,9 @@ node_modules/
 # Builds & Binaries
 dist/
 release/
+# Release pipeline scripts are source code, not build artifacts
+!scripts/release/
+!scripts/release/**
 build/
 # electron-builder build resources (brand icons) are source assets, not build output
 !packages/desktop/build/

@@ -22,6 +22,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(rootDir, '../..');
+const desktopPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const appVersion = String(desktopPkg.version || rootPkg.version || '0.1.0').trim();
 
 process.env.ELECTRON_MIRROR = process.env.ELECTRON_MIRROR || 'https://npmmirror.com/mirrors/electron/';
 process.env.ELECTRON_BUILDER_BINARIES_MIRROR =
@@ -98,7 +101,8 @@ if (buildRes.error || buildRes.status !== 0) {
 
 console.log('[Hermes Flux Windows Packager] Invoking electron-builder for win-x64...');
 
-let outputDir = path.join(rootDir, 'release/app-win');
+const baseOutputDir = targetMode === 'portable' ? 'release/app-win-portable' : 'release/app-win';
+let outputDir = path.join(rootDir, baseOutputDir);
 try {
   if (fs.existsSync(outputDir)) {
     fs.rmSync(outputDir, { recursive: true, force: true });
@@ -107,7 +111,7 @@ try {
   // ignore lock cleanup errors; rotated dir handles Windows EBUSY below
 }
 if (fs.existsSync(outputDir)) {
-  outputDir = path.join(rootDir, `release/app-win-${Date.now()}`);
+  outputDir = path.join(rootDir, `${baseOutputDir}-${Date.now()}`);
 }
 
 const builderArgs = buildWindowsElectronBuilderArgs({
@@ -115,6 +119,7 @@ const builderArgs = buildWindowsElectronBuilderArgs({
   targetMode,
   signingStatus,
   requireSigning: signingRequired,
+  publishUrl: String(env.FLUX_UPDATE_FEED_URL || '').trim(),
 });
 
 const electronBuilderCliCandidates = [
@@ -192,7 +197,7 @@ if (process.platform === 'win32' && signingStatus.mode !== 'unsigned') {
 // 3. Generate portable zip archive from win-unpacked for default zip mode
 if (targetMode === 'zip' && fs.existsSync(unpackedDir)) {
   console.log('\n[Hermes Flux Windows Packager] Compressing win-unpacked into portable green package...');
-  const zipOutput = path.join(rootDir, 'release/Hermes-Flux-0.1.0-win-x64-portable.zip');
+  const zipOutput = path.join(rootDir, `release/Hermes-Flux-${appVersion}-win-x64-portable.zip`);
   const zipScript = path.join(rootDir, 'scripts/make-zip.py');
 
   try {
@@ -209,7 +214,7 @@ if (fs.existsSync(mainExe)) {
   console.log(`  1. Unpacked Binary: ${mainExe}`);
 }
 if (targetMode === 'zip') {
-  console.log(`  2. Portable Green Zip: ${path.join(rootDir, 'release/Hermes-Flux-0.1.0-win-x64-portable.zip')}`);
+  console.log(`  2. Portable Green Zip: ${path.join(rootDir, `release/Hermes-Flux-${appVersion}-win-x64-portable.zip`)}`);
 } else {
   console.log(`  2. Output Directory: ${outputDir}`);
 }

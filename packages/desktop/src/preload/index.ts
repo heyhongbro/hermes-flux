@@ -103,12 +103,32 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   setGatewaySecret: (key: string, value: string) => Promise<boolean>;
   /** 安全密钥库：按网关 origin 键解密读取口令 */
   getGatewaySecret: (key: string) => Promise<string | null>;
+  /** 安全密钥库：读取口令并区分 missing / unavailable / decrypt-failed 状态 */
+  getGatewaySecretStatus?: (
+    key: string,
+  ) => Promise<
+    | { status: 'ok'; value: string }
+    | { status: 'missing' | 'unavailable' | 'decrypt-failed' }
+  >;
   /** 安全密钥库：按网关 origin 键删除口令 */
   deleteGatewaySecret: (key: string) => Promise<boolean>;
   /** 安全密钥库：检查指定键是否存在（不触发解密） */
   hasGatewaySecret?: (key: string) => Promise<boolean>;
   /** 安全密钥库：列举当前已存储的所有凭据键 */
   listGatewaySecretKeys?: () => Promise<string[]>;
+  /** 迁移前用户状态原子备份 */
+  backupStateSnapshot?: (snapshot: {
+    schemaVersion: number;
+    createdAt: string;
+    entries: Record<string, string>;
+  }) => Promise<boolean>;
+  /** 桌面端应用更新状态与控制 */
+  getUpdateState?: () => Promise<unknown>;
+  checkForUpdates?: (opts?: { locale?: 'zh' | 'en' }) => Promise<unknown>;
+  downloadUpdate?: () => Promise<unknown>;
+  installUpdate?: () => Promise<boolean>;
+  openUpdateUrl?: (url: string) => Promise<void | boolean>;
+  onUpdateStateChange?: (listener: (state: unknown) => void) => () => void;
   /** 清理指定网关 origin 的主进程会话 Cookie */
   clearGatewayCookie?: (originOrUrl: string) => Promise<boolean>;
 }
@@ -164,9 +184,21 @@ const bridge: HermesDesktopBridge = {
   getLogDir: () => ipcRenderer.invoke('log:get-dir'),
   setGatewaySecret: (key: string, value: string) => ipcRenderer.invoke('secret:set', key, value),
   getGatewaySecret: (key: string) => ipcRenderer.invoke('secret:get', key),
+  getGatewaySecretStatus: (key: string) => ipcRenderer.invoke('secret:get-status', key),
   deleteGatewaySecret: (key: string) => ipcRenderer.invoke('secret:delete', key),
   hasGatewaySecret: (key: string) => ipcRenderer.invoke('secret:has', key),
   listGatewaySecretKeys: () => ipcRenderer.invoke('secret:list'),
+  backupStateSnapshot: (snapshot) => ipcRenderer.invoke('state:backup-snapshot', snapshot),
+  getUpdateState: () => ipcRenderer.invoke('update:get-state'),
+  checkForUpdates: (opts) => ipcRenderer.invoke('update:check', opts),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openUpdateUrl: (url) => ipcRenderer.invoke('update:open-url', url),
+  onUpdateStateChange: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: unknown) => listener(state);
+    ipcRenderer.on('update:state-changed', handler);
+    return () => ipcRenderer.removeListener('update:state-changed', handler);
+  },
   clearGatewayCookie: (originOrUrl: string) => ipcRenderer.invoke('gateway:clear-cookie', originOrUrl),
 };
 

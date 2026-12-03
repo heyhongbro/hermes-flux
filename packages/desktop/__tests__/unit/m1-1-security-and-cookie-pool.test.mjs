@@ -273,6 +273,16 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     fs.writeFileSync(filePath, '{"broken-key": 123, "bad-cipher": "aGVsbG8="}', 'utf8');
     const storeCorruptEntry = createSecretStore({ filePath, ...fakeCrypto });
     assert.equal(await storeCorruptEntry.getSecret('bad-cipher'), null);
+    assert.deepEqual(await storeCorruptEntry.getSecretWithStatus('bad-cipher'), { status: 'decrypt-failed' });
+    assert.deepEqual(storeCorruptEntry.getFailedDecryptKeys(), ['bad-cipher']);
+    assert.equal(await storeCorruptEntry.setSecret('bad-cipher', 'recovered'), true);
+    assert.deepEqual(storeCorruptEntry.getFailedDecryptKeys(), []);
+    assert.deepEqual(await storeCorruptEntry.getSecretWithStatus('bad-cipher'), {
+      status: 'ok',
+      value: 'recovered',
+    });
+    assert.deepEqual(await storeCorruptEntry.getSecretWithStatus(''), { status: 'missing' });
+    assert.deepEqual(await storeCorruptEntry.getSecretWithStatus('never-set'), { status: 'missing' });
 
     fs.writeFileSync(filePath, '{not-json', 'utf8');
     const storeBadJson = createSecretStore({ filePath, ...fakeCrypto });
@@ -291,6 +301,7 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
       decryptString: fakeCrypto.decryptString,
     });
     assert.equal(await memStore.getSecret('missing-key'), null);
+    assert.deepEqual(await memStore.getSecretWithStatus('missing-key'), { status: 'unavailable' });
     assert.equal(await memStore.setSecret('gw:mem', 'mem-pass'), true);
     assert.equal(fs.existsSync(memFile), false, '系统密钥库不可用时严禁落盘明文');
     assert.equal(await memStore.getSecret('gw:mem'), 'mem-pass');
