@@ -281,15 +281,37 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   twoDocView.unmount();
 });
 
-test('conversation.css: 成果物画廊使用容器查询按宽度自适应 2/3/4/5 列且不再写死 660px', () => {
+test('conversation.css: 成果物画廊随对话区动态铺满且采用左聚合标题栏与紧凑操作条', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const css = fs.readFileSync(path.resolve(here, '../src/styles/conversation.css'), 'utf8');
   assert.ok(css.includes('container-name: deliverables;'), '必须定义 deliverables 容器查询作用域');
-  assert.ok(css.includes('@container deliverables (min-width: 520px)'), '缺少 520px 3列断点');
-  assert.ok(css.includes('@container deliverables (min-width: 700px)'), '缺少 700px 4列断点');
-  assert.ok(css.includes('@container deliverables (min-width: 940px)'), '缺少 940px 5列断点');
-  assert.ok(css.includes('--deliverables-cols: 4;'), '缺少 4 列自适应变量');
-  assert.ok(css.includes('--deliverables-cols: 5;'), '缺少 5 列自适应变量');
+
+  const headerBlock = /\.conv-deliverables__header\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.match(headerBlock, /justify-content:\s*flex-start;/, '桌面端标题栏应左聚合对齐');
+  assert.equal(/1120px/.test(headerBlock), false, '.conv-deliverables__header 不得再写死 1120px');
+
+  const batchBarBlock = /\.conv-deliverables__batch-bar\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.match(batchBarBlock, /width:\s*fit-content;/, '桌面端多选操作条应紧凑贴合内容');
+  assert.equal(/1120px/.test(batchBarBlock), false, '.conv-deliverables__batch-bar 不得再写死 1120px');
+
+  const mobileBatchBarBlock = /\.m-shell\s+\.conv-deliverables__batch-bar\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.match(mobileBatchBarBlock, /width:\s*100%;/, '移动端多选操作条应保持全宽');
+
   const imagesBlock = /\.conv-deliverables__images\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
   assert.equal(/max-width:\s*660px/.test(imagesBlock), false, '.conv-deliverables__images 不得再写死 660px');
+  assert.equal(/1120px/.test(imagesBlock), false, '.conv-deliverables__images 不得再写死 1120px');
+
+  const multiImagesBlock = /\.conv-deliverables__images\[data-count="multi"\]\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.match(multiImagesBlock, /repeat\(auto-fill,\s*minmax\(min\(100%,\s*192px\),\s*1fr\)\)/, '多图画廊应使用 auto-fill 动态列轨');
+  assert.match(multiImagesBlock, /max-width:\s*100%;/, '多图画廊应铺满对话区宽度');
+
+  const oneImageBlock = /\.conv-deliverables__images\[data-count="1"\]\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.match(oneImageBlock, /380px/, '单图应保留 380px 保护上限');
+  const twoImageBlock = /\.conv-deliverables__images\[data-count="2"\]\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.match(twoImageBlock, /540px/, '双图应保留 540px 保护上限');
+
+  const docsBlock = /\.conv-deliverables__docs\s*\{([\s\S]*?)\}/.exec(css)?.[1] || '';
+  assert.equal(/1120px/.test(docsBlock), false, '.conv-deliverables__docs 不得再写死 1120px');
+  assert.match(docsBlock, /max-width:\s*100%;/, '文档网格应铺满对话区宽度');
+  assert.match(docsBlock, /repeat\(auto-fill,/, '文档网格应使用 auto-fill 动态列轨');
 });

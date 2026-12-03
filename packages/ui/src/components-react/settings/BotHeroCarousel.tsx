@@ -4,7 +4,6 @@ import type { BotDraftState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
-import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Tooltip } from '../primitives/Tooltip.js';
@@ -265,9 +264,9 @@ export function BotHeroCarousel({
                         {title}
                       </span>
                       {bot.isDefault ? (
-                        <Badge variant="default" className="shrink-0 px-2 py-0 text-micro">
+                        <span data-bot-badge="default" className="shrink-0 text-micro font-medium text-muted-foreground">
                           {t('bot.defaultBadge')}
-                        </Badge>
+                        </span>
                       ) : null}
                     </span>
                     <span className="truncate font-code text-micro text-muted-foreground">{subtitle}</span>

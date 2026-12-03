@@ -26,7 +26,6 @@ import { t, type I18nKey } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { AvatarProcessingError, cropAvatarToDataUrl } from '../../utils/cropAvatar.js';
-import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
@@ -578,7 +577,7 @@ export function BotManagerView({
           <BotIcon aria-hidden="true" className="size-7 text-muted-foreground" />
           <p className="text-body font-semibold text-foreground">{t('bot.emptyRoster')}</p>
           <p className="max-w-96 text-caption text-muted-foreground">{t('bot.emptyRosterHint')}</p>
-          <Button type="button" disabled>
+          <Button type="button" size="sm" disabled>
             {t('bot.createFirst')}
           </Button>
         </div>
@@ -632,7 +631,7 @@ export function BotManagerView({
                 <div className="flex justify-end gap-2">
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     disabled={locked}
                     onClick={actions.onDismissBotConfirm}
@@ -744,9 +743,9 @@ export function BotManagerView({
                       <div className="flex min-w-0 items-center gap-2">
                         <h4 className="truncate text-section font-semibold text-foreground">{identityTitle}</h4>
                         {draft.isDefault ? (
-                          <Badge variant="default" className="shrink-0 px-2 py-0 text-micro">
+                          <span data-bot-badge="default" className="shrink-0 text-micro font-medium text-muted-foreground">
                             {t('bot.defaultBadge')}
-                          </Badge>
+                          </span>
                         ) : null}
                       </div>
                       <div className="flex flex-wrap items-center gap-2" data-settings-anchor="bot-id">
@@ -1104,8 +1103,7 @@ export function BotManagerView({
                       enabledSkillsCount,
                       <Button
                         type="button"
-                        variant="outline"
-                        size="xs"
+                        size="sm"
                         data-bot-install-skill="true"
                         disabled={locked || !actions.onInstallSkill}
                         onClick={() => setSkillHubOpen(true)}
@@ -1164,8 +1162,7 @@ export function BotManagerView({
                       enabledMcpCount,
                       <Button
                         type="button"
-                        variant="outline"
-                        size="xs"
+                        size="sm"
                         data-bot-add-mcp="true"
                         disabled={locked || !actions.onAddMcpServer}
                         onClick={() => setMcpAddOpen(true)}
@@ -1311,7 +1308,7 @@ export function BotManagerView({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         disabled={!dirty || locked}
                         tabIndex={dirty || showSaving ? undefined : -1}
                         onClick={() => actions.onResetBotDraft(activeId)}
@@ -1320,7 +1317,7 @@ export function BotManagerView({
                       </Button>
                       <Button
                         type="button"
-                        size="xs"
+                        size="sm"
                         disabled={!dirty || locked}
                         tabIndex={dirty || showSaving ? undefined : -1}
                         onClick={() => {

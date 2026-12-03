@@ -493,7 +493,7 @@ export function AddProviderDialog({
                     </Button>
                   ) : null}
                   <Button
-                    variant="secondary"
+                    variant="outline"
                     type="button"
                     className="shrink-0 whitespace-nowrap"
                     disabled={disabled || form.probePending || !draft.baseUrl.trim()}

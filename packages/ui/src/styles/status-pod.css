@@ -1175,8 +1175,23 @@
 
 .status-row-list::-webkit-scrollbar-thumb,
 .subagent-stream-canvas::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: transparent;
   border-radius: var(--radius-pill);
+}
+
+.status-row-list[data-flux-scrolling]::-webkit-scrollbar-thumb,
+.subagent-stream-canvas[data-flux-scrolling]::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent);
+}
+
+.status-row-list[data-flux-scrolling]::-webkit-scrollbar-thumb:hover,
+.subagent-stream-canvas[data-flux-scrolling]::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted-foreground) 44%, transparent);
+}
+
+.status-row-list::-webkit-scrollbar-thumb:active,
+.subagent-stream-canvas::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--muted-foreground) 52%, transparent);
 }
 
 .status-row-list::-webkit-scrollbar-button,
@@ -1184,10 +1199,16 @@
   display: none;
 }
 
-@supports not selector(::-webkit-scrollbar) {
+@supports (-moz-appearance: none) {
   .status-row-list,
   .subagent-stream-canvas {
     scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .status-row-list[data-flux-scrolling],
+  .subagent-stream-canvas[data-flux-scrolling] {
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent) transparent;
   }
 }
 

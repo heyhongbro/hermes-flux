@@ -35,10 +35,10 @@ export type TitlebarConnectionStatus = 'connected' | 'partial' | 'reconnecting' 
 const COLD_START_BACKOFF_MS: readonly number[] = [1000, 2000, 4000, 8000, 15000];
 
 const AUTH_ERROR_PATTERN =
-  /\b40[13]\b|unauthorized|invalid credentials|invalid password|auth failed|authentication|认证失败|密码错误|用户名或密码|安全拦截/i;
+  /\b40[13]\b|unauthorized|forbidden|invalid credentials|invalid password|missing (?:username|password|credentials)|auth(?:entication)? failed|authentication|认证失败|鉴权失败|密码错误|用户名或密码|用户名与密码|缺少用户名|缺少密码|必须输入用户名|安全拦截|未下发\s*WebSocket\s*凭证|未下发会话\s*Cookie/i;
 
 const CONFIG_ERROR_PATTERN =
-  /invalid url|请先填写网关地址|地址格式|url 格式/i;
+  /invalid url|请先填写网关地址|未配置网关地址|网关地址无效|地址格式|url 格式/i;
 
 /**
  * 判定网关认证/连接失败属于不可自动重试的凭据错误、配置错误还是可恢复的瞬态网络故障。
@@ -216,7 +216,7 @@ export function resolveAggregateConnectionMeta(
       return {
         phase: 'offline',
         gatewayConnecting: false,
-        reconnectAttempt: focused.reconnectAttempt ?? 0,
+        reconnectAttempt: 0,
         authError: true,
       };
     }
@@ -249,8 +249,8 @@ export function resolveAggregateConnectionMeta(
   } else if (slots.some((s) => s.phase === 'connecting')) {
     phase = 'connecting';
   }
-  const reconnectAttempt = slots.reduce((max, s) => Math.max(max, s.reconnectAttempt ?? 0), 0);
   const authError = slots.every((s) => Boolean(s.authError));
+  const reconnectAttempt = authError ? 0 : slots.reduce((max, s) => Math.max(max, s.reconnectAttempt ?? 0), 0);
   return {
     phase: authError ? 'offline' : phase,
     gatewayConnecting: !authError && (phase === 'connecting' || phase === 'reconnecting'),

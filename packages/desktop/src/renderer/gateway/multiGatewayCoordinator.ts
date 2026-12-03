@@ -92,6 +92,7 @@ export type MultiGatewayCoordState = Pick<
   gatewayConnecting?: boolean;
   connectionReconnectAttempt?: number;
   connectionAuthError?: boolean;
+  connectionReason?: string;
 };
 
 const mgwLog = createLogger('gateway');
@@ -287,10 +288,12 @@ export function createMultiGatewayCoordinator(
     state: MultiGatewayCoordState,
     health: GatewayPoolHealthSummary,
   ): void {
-    if (health.totalCount < 2 && !hadMultiGatewayState) {
+    const hasAuthError = health.slots.some((s) => Boolean(s.authError));
+    if (health.totalCount < 2 && !hadMultiGatewayState && !hasAuthError) {
       return;
     }
     const prevPhase = state.connectionPhase;
+    const focusedGwId = resolveFocusedGatewayId(state);
     const meta = resolveAggregateConnectionMeta({
       slots: health.slots.map((s) => ({
         gatewayId: s.gatewayId,
@@ -300,13 +303,23 @@ export function createMultiGatewayCoordinator(
         authError: s.authError,
         reconnectAttempt: s.reconnectAttempt,
       })),
-      focusedGatewayId: resolveFocusedGatewayId(state),
+      focusedGatewayId: focusedGwId,
       currentPhase: prevPhase,
     });
+    const focusedSlot = focusedGwId ? health.slots.find((s) => s.gatewayId === focusedGwId) : undefined;
+    const nextReason =
+      meta.phase === 'connected' || meta.phase === 'syncing' || meta.phase === 'synced'
+        ? ''
+        : focusedSlot
+          ? focusedSlot.reason || ''
+          : (health.slots.find((s) => s.authError && s.reason)?.reason ??
+            health.slots.find((s) => !s.connected && s.reason)?.reason ??
+            '');
     state.connectionPhase = meta.phase;
     state.gatewayConnecting = meta.gatewayConnecting;
     state.connectionReconnectAttempt = meta.reconnectAttempt;
     state.connectionAuthError = meta.authError;
+    state.connectionReason = nextReason;
     if (prevPhase !== meta.phase) {
       mgwLog.info('multi-gateway connectionPhase changed', {
         from: prevPhase ?? 'unset',

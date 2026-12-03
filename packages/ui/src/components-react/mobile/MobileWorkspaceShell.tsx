@@ -397,6 +397,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             connectionPhase={snapshot.connectionPhase}
             connectionReconnectAttempt={snapshot.connectionReconnectAttempt}
             connectionAuthError={snapshot.connectionAuthError}
+            connectionReason={snapshot.connectionReason}
             onRetryConnect={actions.onRetryConnect}
             activeFocus={snapshot.activeFocus}
             activeBotDisplayName={snapshot.activeBotDisplayName}
@@ -608,6 +609,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             phase={snapshot.connectionPhase}
             attempt={snapshot.connectionReconnectAttempt}
             isAuthError={snapshot.connectionAuthError}
+            reason={snapshot.connectionReason}
             layout="floating"
             onRetry={actions.onRetryConnect}
             onOpenSettings={() => actions.onOpenSettingsSubpage('gateway')}

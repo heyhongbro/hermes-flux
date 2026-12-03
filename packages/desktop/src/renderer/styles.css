@@ -139,6 +139,7 @@
   --flux-gw-tint-4: #C084FC;
   --flux-gw-tint-5: #22D3EE;
   --flux-gw-tint-6: #F472B6;
+  --flux-sb-alpha: 0%;
 
   /* 4pt 空间阶梯与半透明交互叠加态（对标 OpenChamber） */
   --space-0: 0px;
@@ -2220,22 +2221,20 @@ html[data-rail-resizing] webview {
 }
 
 /* Scrollbar Customization */
-/* 左轨区域（微轨与抽屉）滚动条剥离：纯净视觉，仍保持平滑滚轮交互 */
+/* 左轨外框与 52px 微轨隐藏滚动条；会话列表区改走全局滑动显影淡出滚动条 */
 #flux-left-rail,
 .flux-left-rail,
-#flux-left-rail *,
-.flux-left-rail * {
-  scrollbar-width: none !important;
-  -ms-overflow-style: none !important;
+.station-agents-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 #flux-left-rail::-webkit-scrollbar,
 .flux-left-rail::-webkit-scrollbar,
-#flux-left-rail ::-webkit-scrollbar,
-.flux-left-rail ::-webkit-scrollbar {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
+.station-agents-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar {
@@ -2247,13 +2246,35 @@ html[data-rail-resizing] webview {
   background: transparent;
 }
 
+::-webkit-scrollbar-button {
+  display: none;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+  background: transparent;
   border-radius: var(--radius-pill);
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted-foreground) 42%, transparent);
+[data-flux-scrolling]::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent);
+}
+
+[data-flux-scrolling]::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted-foreground) 44%, transparent);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--muted-foreground) 52%, transparent);
+}
+
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-color: transparent transparent;
+  }
+
+  [data-flux-scrolling] {
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent) transparent;
+  }
 }
 
 /* Context Menu & Confirm Modal Pure-Matte Rules */

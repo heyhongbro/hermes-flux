@@ -191,15 +191,16 @@ export function createSettingsGatewayController(
   async function ensureSeedPrimaryConfig(configs: GatewayInstanceConfig[]): Promise<GatewayInstanceConfig[]> {
     if (configs.length > 0) return configs;
     const state = deps.getState();
-    const url = state.gatewayUrl.trim();
+    const url = (state.gatewayUrl || '').trim();
     if (!url) return configs;
+    const username = (state.username || '').trim();
     const primary: GatewayInstanceConfig = {
       id: DEFAULT_CACHE_GATEWAY_ID,
       name: deriveGatewayShortLabel('', url),
       url,
       enabled: true,
       routeKind: 'direct',
-      ...(state.username.trim() ? { username: state.username.trim() } : {}),
+      ...(username ? { username } : {}),
     };
     if (state.password) {
       const saved = await saveGatewayPassword(primary, state.password, deps.getDesktopApi?.());
@@ -218,8 +219,25 @@ export function createSettingsGatewayController(
     getItems: () => {
       const state = deps.getState();
       const configs = deps.getGatewayConfigs();
+      const cleanLegacyUrl = (state.gatewayUrl || '').trim();
+      const cleanLegacyUser = (state.username || '').trim();
+      const effectiveConfigs: readonly GatewayInstanceConfig[] =
+        configs.length > 0
+          ? configs
+          : cleanLegacyUrl
+            ? [
+                {
+                  id: DEFAULT_CACHE_GATEWAY_ID,
+                  name: deriveGatewayShortLabel('', cleanLegacyUrl),
+                  url: cleanLegacyUrl,
+                  enabled: true,
+                  routeKind: 'direct',
+                  ...(cleanLegacyUser ? { username: cleanLegacyUser } : {}),
+                },
+              ]
+            : [];
       return buildSettingsGatewayItems({
-        configs,
+        configs: effectiveConfigs,
         state,
         health: deps.getHealthSummary?.() ?? state.gatewayHealthSummary,
         profileNamesByGateway,
@@ -293,7 +311,7 @@ export function createSettingsGatewayController(
         if (!cleanUrl) {
           return { ok: false, message: deps.t('gateway.urlRequired') };
         }
-        const configs = deps.getGatewayConfigs();
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
         const existing = configs.find((c) => c.id === gatewayId);
         if (!existing) {
           return { ok: false, message: deps.t('settings.loadFailed') };
@@ -380,9 +398,12 @@ export function createSettingsGatewayController(
       },
 
       onToggleGatewayEnabled: async (gatewayId: string, enabled: boolean) => {
-        const configs = deps.getGatewayConfigs();
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
         const nextConfigs = setGatewayEnabled(configs, gatewayId, enabled);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
+        if (nextConfigs.length <= 1 && !enabled) {
+          deps.disconnect();
+        }
         await deps.syncConfiguredGateways?.({
           configs: nextConfigs,
           connectIds: enabled ? [gatewayId] : [],
@@ -421,7 +442,7 @@ export function createSettingsGatewayController(
               credentialRef: existing?.credentialRef,
             },
             deps.getDesktopApi?.(),
-            '',
+            deps.getState().password || '',
           );
         }
         return await deps.testConnection(cleanUrl, draft.username, password);

@@ -479,7 +479,7 @@ export function McpAddDialog({
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-5 pt-3">
-          <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={onClose}>
+          <Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={onClose}>
             {t('settings.cancel')}
           </Button>
           {draft.mode === 'custom' || selectedPreset ? (

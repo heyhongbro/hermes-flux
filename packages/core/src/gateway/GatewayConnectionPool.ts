@@ -325,6 +325,7 @@ export class GatewayConnectionPool {
           slot.connected = false;
           slot.authError = Boolean(auth.authError);
           slot.phase = 'offline';
+          slot.reconnectAttempt = 0;
           slot.reason = auth.message || 'Authentication failed';
           poolLog.warn('gateway slot auth rejected', {
             gatewayId,
@@ -549,6 +550,12 @@ export class GatewayConnectionPool {
                 if (!auth.ok) {
                   slot.authError = Boolean(auth.authError);
                   slot.reason = auth.message || 'Authentication failed';
+                  if (slot.authError) {
+                    slot.connected = false;
+                    slot.phase = 'offline';
+                    slot.reconnectAttempt = 0;
+                    slot.client.disconnect();
+                  }
                   this.emitHealth();
                   return null;
                 }
@@ -620,7 +627,7 @@ export class GatewayConnectionPool {
         slot.hasConnectedOnce = true;
       }
       slot.connected = isConnected;
-      slot.reconnectAttempt = isConnected ? 0 : client.getReconnectAttempt();
+      slot.reconnectAttempt = isConnected || slot.authError ? 0 : client.getReconnectAttempt();
       slot.phase = resolveConnectionPhase({
         hasGatewayUrl: Boolean(slot.config.url.trim()),
         manualDisconnected: slot.manualDisconnected,

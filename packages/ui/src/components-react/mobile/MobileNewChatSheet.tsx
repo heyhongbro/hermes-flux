@@ -16,11 +16,15 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Folder, Users, X } from 
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import type { LeftRailProfile, LeftRailProject } from '../leftRailModel.js';
+import { EntityGatewayBadgePill } from '../RailEntityRow.js';
 import {
   filterProfilesForGateway,
   filterProjectsForGateway,
+  hasAnyConnectedGateway,
+  isMultiGatewayProfiles,
+  makeNewChatProfileKey,
   resolveActiveNewChatProjects,
-  resolveInitialGatewayId,
+  resolveNewChatProfileGatewayMeta,
   type NewChatGatewayOption,
 } from '../newChatModel.js';
 import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
@@ -53,8 +57,8 @@ export interface MobileNewChatSheetProps {
   attachments: InputAttachmentItem[];
   onClose: () => void;
   onSetStep: (step: MobileNewChatStep) => void;
-  onSelectBot: (botName: string) => void;
-  onSetGroupMembers: (members: string[]) => void;
+  onSelectBot: (botName: string, gatewayId?: string) => void;
+  onSetGroupMembers: (members: string[], gatewayId?: string) => void;
   onSetGroupName: (name: string) => void;
   onSelectProject?: (projectId?: string) => void;
   onSelectGateway?: (gatewayId: string) => void;
@@ -130,30 +134,18 @@ export function MobileNewChatSheet({
 
   if (!open) return null;
 
-  const isMultiGateway = gateways.length >= 2;
-  const effectiveGatewayId = isMultiGateway
-    ? resolveInitialGatewayId(gateways, selectedGatewayId)
-    : '';
-  const activeGateway = isMultiGateway
-    ? gateways.find((g) => g.id === effectiveGatewayId)
-    : undefined;
-  const effectiveGatewayConnected = activeGateway ? activeGateway.connected : gatewayConnected;
-  const scopedProfiles = filterProfilesForGateway(
-    allProfiles,
-    isMultiGateway ? effectiveGatewayId : undefined,
-  );
-  const scopedProjects = filterProjectsForGateway(
-    projects,
-    isMultiGateway ? effectiveGatewayId : undefined,
-  );
-
-  const activeProjects = resolveActiveNewChatProjects(scopedProjects);
-  const selectedProject = activeProjects.find((p) => p.id === selectedProjectId);
+  const isMultiGateway = isMultiGatewayProfiles(gateways, allProfiles);
+  const targetGwTrimmed = (selectedGatewayId || '').trim();
 
   const activeProfile =
-    scopedProfiles.find((p) => p.name.toLowerCase() === targetBot.toLowerCase()) ||
-    scopedProfiles.find((p) => p.isDefault) ||
-    scopedProfiles[0] || {
+    (isMultiGateway && targetGwTrimmed
+      ? allProfiles.find(
+          (p) => p.name.toLowerCase() === targetBot.toLowerCase() && (p.gatewayId || '') === targetGwTrimmed,
+        )
+      : undefined) ||
+    allProfiles.find((p) => p.name.toLowerCase() === targetBot.toLowerCase()) ||
+    allProfiles.find((p) => p.isDefault) ||
+    allProfiles[0] || {
       name: targetBot || 'default',
       displayName: targetBot || t('rail.defaultAssistant'),
       avatar: '',
@@ -161,6 +153,32 @@ export function MobileNewChatSheet({
     };
 
   const isGroupMode = targetKind === 'group' && groupMembers.length >= 2;
+  const activeGatewayId = isGroupMode ? targetGwTrimmed : (activeProfile.gatewayId || targetGwTrimmed);
+  const activeGateway = activeGatewayId ? gateways.find((g) => g.id === activeGatewayId) : undefined;
+  const activeGatewayLabel = (
+    (isGroupMode ? undefined : activeProfile.gatewayLabel) ||
+    activeGateway?.label ||
+    activeGatewayId ||
+    ''
+  ).trim() || undefined;
+  const effectiveGatewayConnected = activeGateway
+    ? activeGateway.connected
+    : isGroupMode
+      ? hasAnyConnectedGateway(gateways, gatewayConnected)
+      : activeProfile.gatewayOffline
+        ? false
+        : gatewayConnected;
+
+  const groupScopedProfiles =
+    isMultiGateway && activeGatewayId ? filterProfilesForGateway(allProfiles, activeGatewayId) : allProfiles;
+  const scopedProjects = filterProjectsForGateway(
+    projects,
+    isMultiGateway && activeGatewayId ? activeGatewayId : undefined,
+  );
+
+  const activeProjects = resolveActiveNewChatProjects(scopedProjects);
+  const selectedProject = activeProjects.find((p) => p.id === selectedProjectId);
+
   const resolvedGroupName = groupName.trim() || t('mobile.newChat.groupDefaultName');
   const heroTitle = isGroupMode ? resolvedGroupName : activeProfile.displayName || activeProfile.name;
   const heroDesc = isGroupMode
@@ -168,46 +186,34 @@ export function MobileNewChatSheet({
     : (activeProfile.description || '').trim() || t('mobile.newChat.noDescription');
 
   const smallAvatarHtml = isGroupMode
-    ? renderGroupCollageAvatar(groupMembers, scopedProfiles, 24)
+    ? renderGroupCollageAvatar(groupMembers, groupScopedProfiles, 24, activeGatewayId || undefined)
     : renderBotAvatar(activeProfile.name, activeProfile.displayName, activeProfile.avatar, 24, 'circle');
 
   const heroAvatarHtml = isGroupMode
-    ? renderGroupCollageAvatar(groupMembers, scopedProfiles, 78)
+    ? renderGroupCollageAvatar(groupMembers, groupScopedProfiles, 78, activeGatewayId || undefined)
     : renderBotAvatar(activeProfile.name, activeProfile.displayName, activeProfile.avatar, 78, 'circle');
 
-  const renderGatewaySelectRow = (testId: string): React.ReactNode => {
-    if (!isMultiGateway) return null;
-    return (
-      <label className="m-settings-field" style={{ paddingInline: '16px', marginBottom: '6px' }}>
-        <span className="m-settings-field__label">{t('mobile.newChat.gatewayLabel')}</span>
-        <select
-          className="m-matte-input"
-          data-testid={testId}
-          aria-label={t('mobile.newChat.gatewayLabel')}
-          value={effectiveGatewayId}
-          onChange={(e) => {
-            setPickerOpen(false);
-            setProjectPickerOpen(false);
-            onSelectGateway?.(e.target.value);
-          }}
-        >
-          {gateways.map((gw) => (
-            <option key={gw.id} value={gw.id}>
-              {gw.connected ? gw.label : `${gw.label} (${t('settings.gatewayDisconnected')})`}
-            </option>
-          ))}
-        </select>
-      </label>
-    );
-  };
+  const lockedGroupGatewayId = isMultiGateway && groupMembers.length > 0 ? targetGwTrimmed : '';
+  const lockedGroupGateway = lockedGroupGatewayId
+    ? gateways.find((g) => g.id === lockedGroupGatewayId)
+    : undefined;
+  const lockedGroupGatewayLabel =
+    lockedGroupGateway?.label ||
+    (lockedGroupGatewayId
+      ? allProfiles.find((p) => p.gatewayId === lockedGroupGatewayId)?.gatewayLabel || lockedGroupGatewayId
+      : '');
 
-  const toggleMember = (name: string): void => {
-    const exists = groupMembers.includes(name);
-    if (exists) {
-      onSetGroupMembers(groupMembers.filter((m) => m !== name));
-    } else {
-      onSetGroupMembers([...groupMembers, name]);
+  const toggleMember = (profile: LeftRailProfile): void => {
+    const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+    const rowGw = meta.gatewayId || '';
+    if (groupMembers.length === 0) {
+      onSetGroupMembers([profile.name], rowGw);
+      return;
     }
+    if (isMultiGateway && lockedGroupGatewayId && rowGw !== lockedGroupGatewayId) return;
+    const exists = groupMembers.includes(profile.name);
+    const next = exists ? groupMembers.filter((m) => m !== profile.name) : [...groupMembers, profile.name];
+    onSetGroupMembers(next, next.length === 0 ? '' : lockedGroupGatewayId);
   };
 
   return (
@@ -241,6 +247,12 @@ export function MobileNewChatSheet({
                   dangerouslySetInnerHTML={{ __html: smallAvatarHtml }}
                 />
                 <span className="m-target-pill__name">{heroTitle}</span>
+                {isMultiGateway && activeGatewayLabel ? (
+                  <EntityGatewayBadgePill
+                    badge={{ label: activeGatewayLabel, offline: !effectiveGatewayConnected }}
+                    className="max-w-24"
+                  />
+                ) : null}
                 <ChevronDown size={14} className="m-target-pill__caret" aria-hidden="true" />
               </button>
 
@@ -258,17 +270,23 @@ export function MobileNewChatSheet({
               <div className="m-target-dropdown" role="menu">
                 <div className="m-target-dropdown__title">{t('mobile.newChat.switchTarget')}</div>
                 <div className="m-target-dropdown__list">
-                  {scopedProfiles.map((profile) => {
-                    const selected = !isGroupMode && profile.name === activeProfile.name;
+                  {allProfiles.map((profile) => {
+                    const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+                    const selected =
+                      !isGroupMode &&
+                      profile.name === activeProfile.name &&
+                      (!isMultiGateway || (meta.gatewayId || '') === (activeProfile.gatewayId || ''));
                     return (
                       <button
-                        key={profile.name}
+                        key={makeNewChatProfileKey(profile)}
                         type="button"
                         role="menuitem"
                         className="m-target-dropdown__item"
                         data-selected={selected ? 'true' : 'false'}
+                        data-gateway-id={meta.gatewayId}
+                        disabled={!meta.connected}
                         onClick={() => {
-                          onSelectBot(profile.name);
+                          onSelectBot(profile.name, meta.gatewayId);
                           setPickerOpen(false);
                         }}
                       >
@@ -280,6 +298,12 @@ export function MobileNewChatSheet({
                           }}
                         />
                         <span className="m-target-dropdown__name">{profile.displayName || profile.name}</span>
+                        {isMultiGateway && meta.gatewayLabel ? (
+                          <EntityGatewayBadgePill
+                            badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
+                            className="max-w-28"
+                          />
+                        ) : null}
                         {selected ? <Check size={15} className="m-sheet-option__check" /> : null}
                       </button>
                     );
@@ -291,8 +315,8 @@ export function MobileNewChatSheet({
                   data-testid="mobile-newchat-start-group"
                   onClick={() => {
                     setPickerOpen(false);
-                    if (groupMembers.length === 0) {
-                      const seed = scopedProfiles.slice(0, 2).map((p) => p.name);
+                    if (!isMultiGateway && groupMembers.length === 0) {
+                      const seed = allProfiles.slice(0, 2).map((p) => p.name);
                       onSetGroupMembers(seed);
                     }
                     onSetStep('group-members');
@@ -305,7 +329,6 @@ export function MobileNewChatSheet({
               </div>
             ) : null}
 
-            {renderGatewaySelectRow('mobile-new-chat-gateway-select')}
             {!effectiveGatewayConnected ? (
               <div
                 data-testid="mobile-new-chat-offline-hint"
@@ -323,6 +346,12 @@ export function MobileNewChatSheet({
                 dangerouslySetInnerHTML={{ __html: heroAvatarHtml }}
               />
               <h2 className="m-newchat__hero-title">{heroTitle}</h2>
+              {isMultiGateway && activeGatewayLabel ? (
+                <EntityGatewayBadgePill
+                  badge={{ label: activeGatewayLabel, offline: !effectiveGatewayConnected }}
+                  className="max-w-36"
+                />
+              ) : null}
               <p className="m-newchat__hero-desc">{heroDesc}</p>
               {stats ? (
                 <div className="m-newchat__hero-stats">
@@ -457,7 +486,6 @@ export function MobileNewChatSheet({
             </header>
 
             <div className="m-newchat__group-body">
-              {renderGatewaySelectRow('mobile-new-chat-group-gateway-select')}
               <input
                 type="text"
                 className="m-matte-input"
@@ -465,18 +493,30 @@ export function MobileNewChatSheet({
                 placeholder={t('mobile.newChat.groupNamePlaceholder')}
                 onChange={(e) => onSetGroupName(e.target.value)}
               />
-              <p className="m-newchat__hint">{t('mobile.newChat.pickMembersHint')}</p>
+              <p className="m-newchat__hint" data-testid={isMultiGateway && lockedGroupGatewayId ? 'mobile-new-chat-group-gw-hint' : undefined}>
+                {isMultiGateway && lockedGroupGatewayId
+                  ? t('mobile.newChat.groupSameGatewayHint', { gateway: lockedGroupGatewayLabel })
+                  : t('mobile.newChat.pickMembersHint')}
+              </p>
 
               <div className="m-newchat__member-list">
-                {scopedProfiles.map((profile) => {
-                  const picked = groupMembers.includes(profile.name);
+                {allProfiles.map((profile) => {
+                  const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+                  const rowGw = meta.gatewayId || '';
+                  const picked =
+                    groupMembers.includes(profile.name) &&
+                    (!isMultiGateway || !lockedGroupGatewayId || rowGw === lockedGroupGatewayId);
+                  const lockedOut = isMultiGateway && Boolean(lockedGroupGatewayId) && rowGw !== lockedGroupGatewayId;
                   return (
                     <button
-                      key={profile.name}
+                      key={makeNewChatProfileKey(profile)}
                       type="button"
                       className="m-member-pick-row"
                       data-picked={picked ? 'true' : 'false'}
-                      onClick={() => toggleMember(profile.name)}
+                      data-gateway-id={meta.gatewayId}
+                      data-locked={lockedOut ? 'true' : undefined}
+                      disabled={!meta.connected || lockedOut}
+                      onClick={() => toggleMember(profile)}
                     >
                       <span
                         className="m-entity-row__avatar"
@@ -486,7 +526,15 @@ export function MobileNewChatSheet({
                         }}
                       />
                       <span className="m-member-pick-row__info">
-                        <span className="m-member-pick-row__name">{profile.displayName || profile.name}</span>
+                        <span className="m-member-pick-row__name-line">
+                          <span className="m-member-pick-row__name">{profile.displayName || profile.name}</span>
+                          {isMultiGateway && meta.gatewayLabel ? (
+                            <EntityGatewayBadgePill
+                              badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
+                              className="max-w-28"
+                            />
+                          ) : null}
+                        </span>
                         {profile.description ? (
                           <span className="m-member-pick-row__desc">{profile.description}</span>
                         ) : null}

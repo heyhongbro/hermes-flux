@@ -209,6 +209,26 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     message: 'gateway.urlRequired',
   });
 
+  // Legacy single-gateway (storedConfigs empty, state.gatewayUrl set) -> getItems() synthesizes 1 item & test/toggle/update work
+  const seededItems = controller.getItems();
+  assert.equal(seededItems.length, 1);
+  assert.equal(seededItems[0].url, 'http://127.0.0.1:18642');
+  const legacyTestRes = await controller.actions.onTestGatewayInstance({
+    id: seededItems[0].id,
+    name: seededItems[0].name,
+    url: seededItems[0].url,
+    username: seededItems[0].username || '',
+    password: '',
+    profileName: seededItems[0].profileName,
+  });
+  assert.equal(legacyTestRes.ok, true);
+  assert.ok(legacyTestRes.message.endsWith('|stored-pw'));
+  await controller.actions.onToggleGatewayEnabled(seededItems[0].id, false);
+  assert.ok(connCalls.includes('legacy-disconnect'));
+  await controller.actions.onToggleGatewayEnabled(seededItems[0].id, true);
+  storedConfigs = [];
+  secretOps.length = 0;
+
   // Add second gateway while storedConfigs is empty -> seeds primary + adds Beta -> syncs multi-gw
   const addBeta = await controller.actions.onAddGateway({
     name: 'Beta',

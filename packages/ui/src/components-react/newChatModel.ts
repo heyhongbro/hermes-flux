@@ -158,6 +158,56 @@ export function filterProjectsForGateway<T extends { gatewayId?: string }>(
   return projects.filter((p) => !p.gatewayId || p.gatewayId === gw);
 }
 
+export interface NewChatProfileGatewayMeta {
+  readonly gatewayId?: string;
+  readonly gatewayLabel?: string;
+  readonly connected: boolean;
+}
+
+/** 生成跨网关去重复合键（不同实例允许同名 BOT，如 default）。 */
+export function makeNewChatProfileKey(
+  profile: Pick<LeftRailProfile, 'name' | 'gatewayId'>,
+): string {
+  return `${(profile.gatewayId || '').trim()}::${profile.name.toLowerCase()}`;
+}
+
+/** 判断新建会话上下文是否处于多网关实例模式。 */
+export function isMultiGatewayProfiles(
+  gateways?: readonly NewChatGatewayOption[],
+  profiles?: readonly LeftRailProfile[],
+): boolean {
+  if ((gateways?.length ?? 0) >= 2) return true;
+  if (!profiles || profiles.length === 0) return false;
+  const ids = new Set<string>();
+  for (const profile of profiles) {
+    const gw = (profile.gatewayId || '').trim();
+    if (gw) ids.add(gw);
+    if (ids.size >= 2) return true;
+  }
+  return false;
+}
+
+/** 解析单个 BOT 行在多网关平铺列表中的所属实例名与在线状态。 */
+export function resolveNewChatProfileGatewayMeta(
+  profile: LeftRailProfile,
+  gateways: readonly NewChatGatewayOption[],
+  fallbackConnected: boolean,
+): NewChatProfileGatewayMeta {
+  const gwId = (profile.gatewayId || '').trim() || undefined;
+  const gw = gwId ? gateways.find((item) => item.id === gwId) : undefined;
+  const gatewayLabel = (profile.gatewayLabel || gw?.label || gwId || '').trim() || undefined;
+  const connected = gw ? gw.connected : profile.gatewayOffline ? false : fallbackConnected;
+  return { gatewayId: gwId, gatewayLabel, connected };
+}
+
+/** 判断是否存在至少一台在线网关实例。 */
+export function hasAnyConnectedGateway(
+  gateways: readonly NewChatGatewayOption[],
+  fallbackConnected: boolean,
+): boolean {
+  return gateways.length > 0 ? gateways.some((item) => item.connected) : fallbackConnected;
+}
+
 export type NewChatBuildOutcome =
   | { ok: true; payload: NewChatSubmitPayload }
   | { ok: false; reason: 'need-two-members' };

@@ -1544,6 +1544,12 @@
   white-space: nowrap;
 }
 
+.m-target-dropdown__item:disabled,
+.m-member-pick-row:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .m-target-dropdown__group-btn {
   margin-top: 4px;
   background: var(--card);
@@ -1651,9 +1657,20 @@
   gap: 2px;
 }
 
+.m-member-pick-row__name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .m-member-pick-row__name {
   font-size: var(--fs-body);
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m-member-pick-row__desc {

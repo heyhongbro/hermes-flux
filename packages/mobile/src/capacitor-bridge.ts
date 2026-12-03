@@ -68,6 +68,7 @@ export interface GatewayAuthResult {
   ticket?: string;
   version?: string;
   installId?: string;
+  authError?: boolean;
 }
 
 /**
@@ -545,7 +546,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     }): Promise<GatewayAuthResult> {
       let baseUrl = (options.url || '').trim();
       if (!baseUrl) {
-        return { ok: false, message: '请先填写网关地址', latency: 0 };
+        return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
       }
       if (baseUrl.startsWith('ws://')) baseUrl = baseUrl.replace('ws://', 'http://');
       if (baseUrl.startsWith('wss://')) baseUrl = baseUrl.replace('wss://', 'https://');
@@ -581,6 +582,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         if (!options.username || !options.password) {
           return {
             ok: false,
+            authError: true,
             message: '该网关开启了安全拦截，必须输入用户名与密码',
             latency,
           };
@@ -601,8 +603,8 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           }),
         });
 
-        if (loginRes.status === 401) {
-          return { ok: false, message: '认证失败: 用户名或密码错误 (HTTP 401)', latency };
+        if (loginRes.status === 401 || loginRes.status === 403) {
+          return { ok: false, authError: true, message: `认证失败: 用户名或密码错误 (HTTP ${loginRes.status})`, latency };
         }
         if (!loginRes.ok) {
           return { ok: false, message: `登录接口异常 HTTP ${loginRes.status}`, latency };
@@ -620,6 +622,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         if (!ticketRes.ok) {
           return {
             ok: false,
+            ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
             message: `获取 WebSocket 凭证失败 HTTP ${ticketRes.status}`,
             latency,
           };
@@ -635,6 +638,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         if (!ticket) {
           return {
             ok: false,
+            authError: true,
             message: '认证接口未下发 WebSocket 凭证 (ticket 为空)',
             latency,
           };

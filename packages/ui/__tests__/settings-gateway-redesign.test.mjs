@@ -686,17 +686,42 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
   await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
   view.rerender();
 
-  // Single-gateway mode (<2 items) -> add cancel & single test/connect
+  // Single-gateway mode (1 item) -> renders unified gateway-list with 1 item & disabled remove button
   gateways = [gateways[0]];
   view.rerender();
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-list').length, 1);
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-gateway-id'] === 'gw-a').length, 1);
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-edit-btn-gw-a').length, 1);
+  const singleRemoveBtn = findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0];
+  assert.equal(singleRemoveBtn.props.disabled, true);
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
   view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-cancel')[0].props.onClick();
+  view.rerender();
+
+  // Unconfigured (0 items) -> falls back to initial connection form
+  gateways = [];
   view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-test-btn')[0].props.onClick();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn')[0].props.onClick();
   assert.ok(log.some(([k, d]) => k === 'onTestGateway' && d.profileName === 'default'));
   assert.ok(log.some(([k, d]) => k === 'onConnectGateway' && d.profileName === 'default'));
+
+  // MobileSettingsPage gateway subpage with 1 gateway renders unified gateway-list
+  const mobileSingleView = driver.mount(() =>
+    React.createElement(MobileSettingsPage, {
+      open: true,
+      subpage: 'gateway',
+      appearancePref: 'dark',
+      snapshot: makeBaseSnapshot({ gateways: [{ id: 'gw-m1', name: 'Local', url: 'http://127.0.0.1:18642', username: 'u', profileName: 'default', enabled: true, status: 'connected', latencyMs: 5, isDefault: true }] }),
+      onClose: () => {},
+      onSelectSubpage: () => {},
+      onSetAppearancePreference: () => {},
+      settingsActions: makeBaseActions(),
+    }),
+  );
+  assert.equal(findAll(mobileSingleView.tree, (n) => n.props?.['data-testid'] === 'gateway-list').length, 1);
+  assert.equal(findAll(mobileSingleView.tree, (n) => n.props?.['data-gateway-id'] === 'gw-m1').length, 1);
 });
 
 test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + MobileSettingsPage multi-gateway flows', async () => {
@@ -733,20 +758,23 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   assert.equal(built.ok, true);
   if (built.ok) assert.equal(built.payload.gatewayId, 'gw-b');
 
-  // NewChatDialog multi-gateway selection & fallback
+  // NewChatDialog flat multi-gateway list (no dropdown) & same-gateway group lock
   const driver = createReactHookDriver();
-  let dialogGateways = gateways;
   const submitted = [];
+  const multiProfiles = [
+    ...profiles,
+    { name: 'beta-2', displayName: 'Beta 2', gatewayId: 'gw-b', gatewayLabel: 'Beta' },
+  ];
   const dialog = driver.mount(() =>
     React.createElement(NewChatDialog, {
       snapshot: {
         isOpen: true,
         initialMode: 'solo',
-        profiles,
+        profiles: multiProfiles,
         projects,
         selectedProfile: 'beta-bot',
         gatewayConnected: true,
-        gateways: dialogGateways,
+        gateways,
         defaultGatewayId: 'gw-b',
       },
       actions: {
@@ -756,29 +784,49 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
       },
     }),
   );
-  const gwSelect = dialog.findComponents((c) => c.props?.['data-testid'] === 'new-chat-gateway-select')[0];
-  assert.ok(gwSelect);
-  gwSelect.props.onChange('gw-a');
-  dialog.rerender();
-  assert.equal(findAll(dialog.tree, (n) => n.props?.['data-testid'] === 'new-chat-offline-hint').length > 0, true);
-  dialogGateways = [{ id: 'gw-only', label: 'Only', connected: true }, { id: 'gw-b', label: 'Beta', connected: true }];
-  dialog.rerender();
+  assert.equal(dialog.findComponents((c) => c.props?.['data-testid'] === 'new-chat-gateway-select').length, 0);
+  const alphaRow = findAll(dialog.tree, (n) => n.props?.['data-new-chat-bot'] === 'alpha-bot')[0];
+  const betaRow = findAll(dialog.tree, (n) => n.props?.['data-new-chat-bot'] === 'beta-bot')[0];
+  assert.ok(alphaRow && betaRow, 'both gateways BOTs must appear flat');
+  assert.equal(alphaRow.props.disabled, true, 'offline gateway BOT must be disabled');
+  assert.equal(betaRow.props.disabled, false, 'online gateway BOT must be clickable');
+  await betaRow.props.onClick();
+  assert.equal(submitted.at(-1)?.agent, 'beta-bot');
+  assert.equal(submitted.at(-1)?.gatewayId, 'gw-b');
 
-  // MobileNewChatSheet multi-gateway select
-  const mobGatewayChanges = [];
+  // Group mode: no gateway dropdown, first pick locks gateway & disables other gateway BOTs
+  findAll(dialog.tree, (n) => n.props?.['data-testid'] === 'new-chat-start-group')[0].props.onClick();
+  dialog.rerender();
+  assert.equal(dialog.findComponents((c) => c.props?.['data-testid'] === 'new-chat-group-gateway-select').length, 0);
+  const betaMember1 = findAll(dialog.tree, (n) => n.props?.['data-new-chat-member'] === 'beta-bot')[0];
+  betaMember1.props.onClick();
+  dialog.rerender();
+  assert.equal(findAll(dialog.tree, (n) => n.props?.['data-testid'] === 'new-chat-group-gw-hint').length, 1);
+  assert.equal(findAll(dialog.tree, (n) => n.props?.['data-new-chat-member'] === 'alpha-bot')[0].props.disabled, true);
+  // Deselecting unlocks
+  findAll(dialog.tree, (n) => n.props?.['data-new-chat-member'] === 'beta-bot')[0].props.onClick();
+  dialog.rerender();
+  assert.equal(findAll(dialog.tree, (n) => n.props?.['data-testid'] === 'new-chat-group-gw-hint').length, 0);
+
+  // MobileNewChatSheet flat multi-gateway list (no <select> dropdown)
+  const mobBotChanges = [];
+  const mobGroupChanges = [];
+  let mobStep = 'compose';
+  let mobGroupMembers = [];
+  let mobSelectedGw = 'gw-b';
   const sheet = driver.mount(() =>
     React.createElement(MobileNewChatSheet, {
       open: true,
-      step: 'compose',
+      step: mobStep,
       targetKind: 'bot',
-      targetBot: 'alpha-bot',
-      groupMembers: [],
+      targetBot: 'beta-bot',
+      groupMembers: mobGroupMembers,
       groupName: '',
-      selectedProjectId: 'p-a',
-      selectedGatewayId: 'gw-a',
+      selectedProjectId: 'p-b',
+      selectedGatewayId: mobSelectedGw,
       gateways,
       gatewayConnected: true,
-      allProfiles: profiles,
+      allProfiles: multiProfiles,
       projects,
       selectedModel: 'gpt-4o',
       availableModels: ['gpt-4o'],
@@ -786,22 +834,37 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
       attachments: [],
       stats: { pluginsCount: 0, mcpCount: 0, skillsCount: 0 },
       onClose: () => {},
-      onSetStep: () => {},
-      onSelectBot: () => {},
-      onSetGroupMembers: () => {},
+      onSetStep: (s) => { mobStep = s; },
+      onSelectBot: (b, gw) => mobBotChanges.push([b, gw]),
+      onSetGroupMembers: (m, gw) => { mobGroupMembers = m; mobSelectedGw = gw ?? mobSelectedGw; mobGroupChanges.push([m, gw]); },
       onSetGroupName: () => {},
       onSelectProject: () => {},
-      onSelectGateway: (gwId) => mobGatewayChanges.push(gwId),
+      onSelectGateway: () => {},
       onSubmitFirstMessage: () => {},
       onSelectModel: () => {},
       onOpenAttachmentPicker: () => {},
       onRemoveAttachment: () => {},
     }),
   );
-  const mobGwSelect = findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-gateway-select')[0];
-  assert.ok(mobGwSelect);
-  mobGwSelect.props.onChange({ target: { value: 'gw-b' } });
-  assert.deepEqual(mobGatewayChanges, ['gw-b']);
+  assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-gateway-select').length, 0);
+  // Open target dropdown
+  findAll(sheet.tree, (n) => n.props?.className === 'm-target-pill')[0].props.onClick();
+  sheet.rerender();
+  const dropItems = findAll(sheet.tree, (n) => n.props?.className === 'm-target-dropdown__item');
+  assert.equal(dropItems.length, 3, 'all profiles across gateways appear flat in mobile dropdown');
+  dropItems[1].props.onClick();
+  assert.deepEqual(mobBotChanges[0], ['beta-bot', 'gw-b']);
+  // Switch to Step 2 group-members & verify same-gateway locking
+  mobStep = 'group-members';
+  sheet.rerender();
+  assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gateway-select').length, 0);
+  const memberRows = findAll(sheet.tree, (n) => n.props?.className === 'm-member-pick-row');
+  assert.equal(memberRows.length, 3);
+  memberRows[1].props.onClick();
+  sheet.rerender();
+  assert.deepEqual(mobGroupChanges[0], [['beta-bot'], 'gw-b']);
+  assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gw-hint').length, 1);
+  assert.equal(findAll(sheet.tree, (n) => n.props?.className === 'm-member-pick-row')[0].props.disabled, true);
 
   // MobileBotHubScreen multi-gateway roster filter
   const hubHtml = renderToStaticMarkup(
@@ -870,8 +933,8 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
       },
     }),
   );
-  const projectForm = findAll(mPageOfflineSingle.tree, (n) => n.type === 'form')[0];
-  await projectForm?.props.onSubmit({ preventDefault: () => {} });
+  const openCreateBtn = findAll(mPageOfflineSingle.tree, (n) => n.props?.['data-testid'] === 'mobile-projects-open-create-btn')[0];
+  assert.equal(openCreateBtn?.props.disabled, true);
   assert.equal(createCalls.length, 0);
   assert.ok(mPage.tree);
 });

@@ -12,6 +12,7 @@ export interface GatewayAuthResponse {
   message: string;
   latency: number;
   ticket?: string;
+  authError?: boolean;
 }
 
 export function buildGatewayWsUrl(

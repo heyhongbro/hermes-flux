@@ -519,19 +519,56 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
     }),
   };
 
-  // 测试 MobileSettingsPage 项目 subpage：展示 boardSlug/additionalFolders、重命名与确认文案
-  const mobileView = driverDesktop.mount(() =>
-    React.createElement(MobileSettingsPage, {
-      open: true,
-      subpage: 'projects',
-      appearancePref: 'dark',
-      snapshot: baseSnap,
-      onClose: () => {},
-      onSelectSubpage: () => {},
-      onSetAppearancePreference: () => {},
-      settingsActions: baseActions,
-    }),
-  );
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevMutationObserver = globalThis.MutationObserver;
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+  };
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  const makeStubNode = () => ({
+    style: { setProperty() {}, removeProperty() {} },
+    classList: { add() {}, remove() {} },
+    contains: () => false,
+    getAttribute: () => null,
+    setAttribute() {},
+    removeAttribute() {},
+    appendChild() {},
+    removeChild() {},
+    insertAdjacentElement() {},
+    dispatchEvent() { return true; },
+    remove() {},
+  });
+  globalThis.document = {
+    body: makeStubNode(),
+    head: makeStubNode(),
+    documentElement: makeStubNode(),
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => makeStubNode(),
+    createTextNode: () => ({}),
+  };
+  try {
+    // 测试 MobileSettingsPage 项目 subpage：展示 boardSlug/additionalFolders、重命名与确认文案
+    const mobileView = driverDesktop.mount(() =>
+      React.createElement(MobileSettingsPage, {
+        open: true,
+        subpage: 'projects',
+        appearancePref: 'dark',
+        snapshot: baseSnap,
+        onClose: () => {},
+        onSelectSubpage: () => {},
+        onSetAppearancePreference: () => {},
+        settingsActions: baseActions,
+      }),
+    );
   await flush();
   mobileView.rerender();
 
@@ -539,6 +576,13 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
   assert.ok(projectsPanel);
   assert.ok(projectsPanel.props.className.includes('flux-settings'));
   assert.ok(projectsPanel.props.className.includes('m-settings-embedded-panel'));
+  // 默认只展示项目列表与「新建项目」按钮，不直接展开文件树
+  assert.equal(findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'project-directory-picker').length, 0);
+  findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'mobile-projects-open-create-btn')[0].props.onClick();
+  mobileView.rerender();
+  await flush();
+  mobileView.rerender();
+  assert.ok(findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'create-project-dialog').length === 1);
   assert.ok(findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'project-directory-picker').length === 1);
   // 点击目录行应自动填充 projectNameDraft 与 projectPathDraft
   findAll(mobileView.tree, (n) => n.props?.['data-dir-select'] === '/opt/data/flux')[0].props.onClick();
@@ -583,7 +627,8 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
       actions: desktopActions,
     }),
   );
-  assert.ok(modalHtml.includes('data-testid="project-directory-picker"'));
+  assert.equal(modalHtml.includes('data-testid="project-directory-picker"'), false);
+  assert.ok(modalHtml.includes('data-testid="settings-project-open-create-btn"'));
   assert.ok(modalHtml.includes('flux-kanban'));
 
   const desktopDriver = createReactHookDriver();
@@ -595,6 +640,12 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
   );
   await flush();
   desktopView.rerender();
+  assert.equal(findAll(desktopView.tree, (n) => n.props?.['data-testid'] === 'project-directory-picker').length, 0);
+  findAll(desktopView.tree, (n) => n.props?.['data-testid'] === 'settings-project-open-create-btn')[0].props.onClick();
+  desktopView.rerender();
+  await flush();
+  desktopView.rerender();
+  assert.ok(findAll(desktopView.tree, (n) => n.props?.['data-testid'] === 'create-project-dialog').length === 1);
   assert.ok(findAll(desktopView.tree, (n) => n.props?.['data-testid'] === 'project-directory-picker').length === 1);
   findAll(desktopView.tree, (n) => n.props?.['data-dir-select'] === '/opt/data/flux')[0].props.onClick();
   desktopView.rerender();
@@ -618,4 +669,9 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
   desktopView.rerender();
   assert.ok(findAll(desktopView.tree, (n) => n.props?.['data-testid'] === 'settings-project-delete-confirm').length === 1);
   desktopView.unmount();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.MutationObserver = prevMutationObserver;
+  }
 });

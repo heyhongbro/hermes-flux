@@ -175,6 +175,7 @@ export const zhConversation = {
   'newChat.groupProjectDefaultNote': '仅创建后自动放入「{name}」；群聊成员各自保持默认工作目录',
   'newChat.gatewayLabel': '网关',
   'newChat.gatewayOfflineHint': '所选网关当前离线，请重连或切换其他在线网关',
+  'newChat.groupSameGatewayHint': '同群成员需来自同一实例（@{gateway}），取消已选可切换',
 };
 
 export const enConversation = {
@@ -344,4 +345,5 @@ export const enConversation = {
   'newChat.groupProjectDefaultNote': 'Places the room into "{name}"; group members keep their own workspace roots',
   'newChat.gatewayLabel': 'Gateway',
   'newChat.gatewayOfflineHint': 'Selected gateway is offline; reconnect or choose another online gateway',
+  'newChat.groupSameGatewayHint': 'Group members must share one instance (@{gateway}); deselect all to switch',
 };

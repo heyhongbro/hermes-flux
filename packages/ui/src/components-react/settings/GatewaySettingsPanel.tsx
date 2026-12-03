@@ -146,7 +146,7 @@ function GatewayInstanceEditor({
       {editor.error ? <p className="text-caption text-destructive">{editor.error}</p> : null}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={busy} data-testid="gateway-form-cancel" onClick={onCancel}>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} data-testid="gateway-form-cancel" onClick={onCancel}>
           {t('settings.gatewayCancelBtn')}
         </Button>
         <Button type="button" variant="outline" size="sm" disabled={busy} data-testid="gateway-form-test" onClick={onTest}>
@@ -175,7 +175,7 @@ export function GatewaySettingsPanel({
   gateway: GatewayFormBinding;
 }): React.ReactElement {
   const gateways = snapshot.gateways ?? [];
-  const isMultiGateway = gateways.length >= 2;
+  const hasGatewayList = gateways.length >= 1;
 
   const [editor, setEditor] = React.useState<InstanceEditorState | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = React.useState<string | null>(null);
@@ -314,7 +314,7 @@ export function GatewaySettingsPanel({
     );
   }
 
-  if (isMultiGateway) {
+  if (hasGatewayList) {
     const {
       onAddGateway,
       onToggleGatewayEnabled,
@@ -327,8 +327,8 @@ export function GatewaySettingsPanel({
         <div className="flex items-center justify-between gap-3">
           <span className="text-caption text-muted-foreground">{t('settings.sectionGatewayDesc')}</span>
           {onAddGateway ? (
-            <Button type="button" size="sm" variant="outline" data-testid="gateway-add-btn" onClick={openAddEditor}>
-              <Plus size={13} aria-hidden="true" />
+            <Button type="button" size="sm" data-testid="gateway-add-btn" onClick={openAddEditor}>
+              <Plus size={12} aria-hidden="true" />
               {t('settings.gatewayAddBtn')}
             </Button>
           ) : null}
@@ -413,8 +413,9 @@ export function GatewaySettingsPanel({
                         variant="ghost"
                         size="icon-xs"
                         aria-label={t('settings.gatewayRemoveBtn')}
+                        title={gateways.length <= 1 ? t('settings.gatewayRemoveLastHint') : t('settings.gatewayRemoveBtn')}
                         data-testid={`gateway-remove-btn-${item.id}`}
-                        disabled={removingId === item.id}
+                        disabled={removingId === item.id || gateways.length <= 1}
                         onClick={() => setConfirmRemoveId(confirming ? null : item.id)}
                       >
                         <Trash2 size={13} aria-hidden="true" />
@@ -434,8 +435,8 @@ export function GatewaySettingsPanel({
                     <div className="flex items-center gap-2">
                       <Button
                         type="button"
-                        variant="outline"
-                        size="sm"
+                        variant="ghost"
+                        size="xs"
                         disabled={removingId === item.id}
                         onClick={() => setConfirmRemoveId(null)}
                       >
@@ -444,7 +445,7 @@ export function GatewaySettingsPanel({
                       <Button
                         type="button"
                         variant="destructive"
-                        size="sm"
+                        size="xs"
                         disabled={removingId === item.id}
                         data-testid={`gateway-remove-confirm-btn-${item.id}`}
                         onClick={() => {
@@ -488,7 +489,7 @@ export function GatewaySettingsPanel({
         </div>
         <div className="flex items-center gap-2">
           {actions.onAddGateway ? (
-            <Button variant="outline" size="sm" type="button" data-testid="gateway-add-btn" onClick={openAddEditor}>
+            <Button size="sm" type="button" data-testid="gateway-add-btn" onClick={openAddEditor}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.gatewayAddBtn')}
             </Button>
@@ -552,6 +553,7 @@ export function GatewaySettingsPanel({
       <div className="flex items-center justify-end gap-2">
         <Button
           variant="outline"
+          size="sm"
           type="button"
           data-testid="gateway-test-btn"
           disabled={snapshot.busy}
@@ -564,6 +566,7 @@ export function GatewaySettingsPanel({
           {t('settings.testConnection')}
         </Button>
         <Button
+          size="sm"
           type="button"
           data-testid="gateway-connect-btn"
           disabled={snapshot.busy}

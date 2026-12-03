@@ -481,7 +481,9 @@ async function start() {
         );
         return sendJson({ ok: true, ticket, latency: Date.now() - startAt, message: `认证就绪 · Gateway ${body.url || body.baseUrl || GW_BASE || '未配置'}` });
       } catch (e) {
-        return sendJson({ ok: false, message: e.message, latency: Date.now() - startAt });
+        const msg = e instanceof Error ? e.message : String(e);
+        const isAuthOrConfig = /40[13]|安全拦截|用户名|密码|认证失败|Cookie|ticket|请先填写网关地址/i.test(msg);
+        return sendJson({ ok: false, ...(isAuthOrConfig ? { authError: true } : {}), message: msg, latency: Date.now() - startAt });
       }
     }
 

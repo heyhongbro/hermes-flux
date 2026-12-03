@@ -7,6 +7,10 @@ export {
   remapPathPrefix,
   type ProjectDirectoryPickerProps,
 } from './ProjectDirectoryPicker.js';
+export {
+  CreateProjectDialog,
+  type CreateProjectDialogProps,
+} from './CreateProjectDialog.js';
 export { BotManagerView } from './BotManagerView.js';
 export { McpAddDialog, type McpAddDialogProps } from './McpAddDialog.js';
 export {

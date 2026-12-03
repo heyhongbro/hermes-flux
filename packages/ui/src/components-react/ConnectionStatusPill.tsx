@@ -30,6 +30,7 @@ export interface ConnectionStatusPillProps {
   readonly phase: GatewayConnectionPhase;
   readonly attempt?: number;
   readonly isAuthError?: boolean;
+  readonly reason?: string;
   readonly layout: ConnectionPillLayout;
   readonly compact?: boolean;
   readonly onRetry?: () => void;
@@ -41,6 +42,7 @@ interface VisiblePillSnapshot {
   readonly phase: Exclude<GatewayConnectionPhase, 'connected' | 'unconfigured'>;
   readonly attempt: number;
   readonly isAuthError: boolean;
+  readonly reason?: string;
 }
 
 const PILL_MOTION_OPTIONS: UseMotionPresenceOptions = {
@@ -74,7 +76,9 @@ function resolveStatusLabel(snapshot: VisiblePillSnapshot): string {
     case 'synced':
       return t('conn.synced');
     case 'offline':
-      return snapshot.isAuthError ? t('conn.authError') : t('conn.offline');
+      return snapshot.isAuthError
+        ? snapshot.reason?.trim() || t('conn.authError')
+        : t('conn.offline');
   }
 }
 
@@ -82,6 +86,7 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
   phase,
   attempt = 0,
   isAuthError = false,
+  reason,
   layout,
   compact = false,
   onRetry,
@@ -93,10 +98,11 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
     phase: isVisible ? phase : 'connecting',
     attempt,
     isAuthError,
+    reason,
   });
 
   if (isVisible) {
-    lastVisibleRef.current = { phase, attempt, isAuthError };
+    lastVisibleRef.current = { phase, attempt, isAuthError, reason };
   }
 
   const { isMounted, motionProps } = useMotionPresence(
@@ -175,7 +181,7 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
           <span className="conn-pill__dot conn-pill__dot--static" />
         )}
       </span>
-      <span className="conn-pill__label">{label}</span>
+      <span className="conn-pill__label" title={label}>{label}</span>
       {showSettingsAction ? (
         <button
           type="button"

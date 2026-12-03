@@ -176,8 +176,8 @@ test('Composer dock - 输入舱语义与几何', async (t) => {
     );
     assert.match(
       css,
-      /@supports not selector\(::-webkit-scrollbar\)[\s\S]*?\.composer-popper__list[\s\S]*?scrollbar-width:\s*thin/,
-      '非 WebKit 引擎需在 @supports 守卫内提供标准细滚动条兜底',
+      /@supports \(-moz-appearance:\s*none\)[\s\S]*?\.composer-popper__list[\s\S]*?scrollbar-width:\s*thin/,
+      'Firefox 需在 @supports (-moz-appearance: none) 守卫内提供标准细滚动条兜底',
     );
   });
 

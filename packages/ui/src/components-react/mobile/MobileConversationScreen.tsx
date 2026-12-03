@@ -38,6 +38,7 @@ export interface MobileConversationScreenProps {
   connectionPhase?: GatewayConnectionPhase;
   connectionReconnectAttempt?: number;
   connectionAuthError?: boolean;
+  connectionReason?: string;
   onRetryConnect?: () => void;
   activeFocus: LeftRailActiveFocus;
   activeBotDisplayName: string;
@@ -94,6 +95,7 @@ export function MobileConversationScreen({
   connectionPhase,
   connectionReconnectAttempt,
   connectionAuthError,
+  connectionReason,
   onRetryConnect,
   activeFocus,
   activeBotDisplayName,
@@ -227,6 +229,7 @@ export function MobileConversationScreen({
             phase={connectionPhase}
             attempt={connectionReconnectAttempt}
             isAuthError={connectionAuthError}
+            reason={connectionReason}
             layout="stage"
             compact={compactPresence}
             onRetry={onRetryConnect}

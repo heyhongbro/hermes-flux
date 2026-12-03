@@ -344,12 +344,12 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
       {profilesLoading ? <>
         {/* 与真实结构同形：首卡在滚动区外，其余在 flex-1 滚动区内，骨架不得让布局跳动。 */}
         <Skeleton slot="agent" className={STATION_SKELETON_CLASS} />
-        <div className="station-agents-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 scrollbar-none">
+        <div className="station-agents-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 scrollbar-none" style={{ scrollbarWidth: 'none' }}>
           <Skeleton slot="agent" className={STATION_SKELETON_CLASS} />
           <Skeleton slot="agent" className={STATION_SKELETON_CLASS} />
         </div>
       </> : model.isMultiGateway ? (
-        <div className="station-agents-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 scrollbar-none">
+        <div className="station-agents-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 scrollbar-none" style={{ scrollbarWidth: 'none' }}>
           {model.allAgents.map((agent) => <AgentStationItem
             key={`${agent.gatewayId || ''}::${agent.name}`}
             agent={agent}
@@ -372,7 +372,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
           )}
           onContextMenu={(event) => openBotMenu(event, 'default', model.defaultAgent.gatewayId)}
         />
-        <div className="station-agents-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 scrollbar-none">
+        <div className="station-agents-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto py-1 scrollbar-none" style={{ scrollbarWidth: 'none' }}>
           {model.otherAgents.map((agent) => <AgentStationItem
             key={agent.name}
             agent={agent}
@@ -450,7 +450,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
           />}
       </div>
 
-      <div id="session-list-container" className="session-scroll-area min-h-0 flex-1 overflow-y-auto px-2 pb-3 mr-[var(--geo-resize-handle)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      <div id="session-list-container" className="session-scroll-area scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3 mr-[var(--geo-resize-handle)]"
         onContextMenu={(event) => {
           if (!props.onOpenRailMenu) return;
           if (

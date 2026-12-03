@@ -28,6 +28,7 @@ import {
 import {
   mountFileTypeSprite,
   mountGlobalTooltip,
+  mountAutoHideScrollbars,
   warmUpHighlighting,
   applyFontPreferences,
   setLocale,
@@ -659,6 +660,7 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
     if (typeof document !== 'undefined') {
       mountFileTypeSprite();
       mountGlobalTooltip();
+      mountAutoHideScrollbars();
       applyFontPreferences(fontPreferences);
       setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN');
       warmUpHighlighting();

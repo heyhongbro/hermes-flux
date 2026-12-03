@@ -21,6 +21,7 @@ import * as React from 'react';
 import { Check, RotateCcw, WifiOff } from 'lucide-react';
 import { deriveGatewayTintIndex } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
+import { cn } from '../lib/utils.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../utils/botAvatar.js';
 import { Button } from './primitives/Button.js';
 import { Input } from './primitives/Input.js';
@@ -172,17 +173,23 @@ const GATEWAY_TINT_COLORS = [
  *   灰胶囊与副标题同为次级灰、且挤占副标题空间，视觉噪音大；纯文字 @ 形式更轻，
  *   颜色即网关身份（档位由 deriveGatewayTintIndex 确定性派生，一网关一色）。
  * 【约束与规则 (Rules)】
- *   1. 色值只准经 GATEWAY_TINT_COLORS 引用 var(--flux-gw-tint-N)，再以 color-mix 混 60% --muted-foreground 降饱和；禁止字面色（换肤门禁）；
+ *   1. 色值只准经 GATEWAY_TINT_COLORS 引用 var(--flux-gw-tint-N)，再以 color-mix 混 80% --muted-foreground 降饱和；禁止字面色（换肤门禁）；
  *   2. `data-gateway-badge` 属性必须保留——测试与探针按它定位徽标；
  *   3. 离线仍用 WifiOff 图标 + 行级 opacity-60 表达，禁止拼接 "(离线)" 文案。
  */
-export function EntityGatewayBadgePill({ badge }: { badge: RailEntityGatewayBadge }): React.ReactElement {
+export function EntityGatewayBadgePill({
+  badge,
+  className,
+}: {
+  badge: RailEntityGatewayBadge;
+  className?: string;
+}): React.ReactElement {
   const tintIndex = deriveGatewayTintIndex(badge.label);
   return (
     <span
       data-gateway-badge={badge.label}
-      className="inline-flex max-w-16 shrink-0 items-center gap-1 font-code text-micro"
-      style={{ color: `color-mix(in srgb, ${GATEWAY_TINT_COLORS[tintIndex]} 40%, var(--muted-foreground))` }}
+      className={cn('inline-flex max-w-16 shrink-0 items-center gap-1 font-code text-micro', className)}
+      style={{ color: `color-mix(in srgb, ${GATEWAY_TINT_COLORS[tintIndex]} 20%, var(--muted-foreground))` }}
     >
       {badge.offline ? (
         <WifiOff size={10} strokeWidth={2} className="shrink-0 text-muted-foreground" aria-hidden="true" />

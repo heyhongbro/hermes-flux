@@ -26,6 +26,7 @@ import {
   Palette,
   Pencil,
   Plug,
+  Plus,
   RefreshCw,
   SlidersHorizontal,
   Trash2,
@@ -41,7 +42,7 @@ import {
 import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
-import { ProjectDirectoryPicker, remapPathPrefix } from '../settings/ProjectDirectoryPicker.js';
+import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from '../settings/GatewaySettingsPanel.js';
 import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
 import {
@@ -132,8 +133,7 @@ export function MobileSettingsPage({
   const [urlDraft, setUrlDraft] = React.useState(snapshot.gateway.url);
   const [userDraft, setUserDraft] = React.useState(snapshot.gateway.username);
   const [passDraft, setPassDraft] = React.useState('');
-  const [projectNameDraft, setProjectNameDraft] = React.useState('');
-  const [projectPathDraft, setProjectPathDraft] = React.useState('');
+  const [createProjectOpen, setCreateProjectOpen] = React.useState(false);
   const [projectError, setProjectError] = React.useState<string | null>(null);
   const [projectBusy, setProjectBusy] = React.useState(false);
   const [editingProjectId, setEditingProjectId] = React.useState<string | null>(null);
@@ -395,34 +395,6 @@ export function MobileSettingsPage({
     </>
   );
 
-  const handleCreateProject = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (!settingsActions.onCreateProject || projectBusy || !selectedGwConnected) {
-      return;
-    }
-    const cleanName = projectNameDraft.trim();
-    const cleanPath = projectPathDraft.trim();
-    if (!cleanName || !cleanPath) {
-      setProjectError(t('settings.projectsValidationEmpty'));
-      return;
-    }
-    setProjectBusy(true);
-    setProjectError(null);
-    try {
-      const result = await settingsActions.onCreateProject({ name: cleanName, path: cleanPath });
-      if (result.ok) {
-        setProjectNameDraft('');
-        setProjectPathDraft('');
-      } else {
-        setProjectError(result.message || t('settings.loadFailed'));
-      }
-    } catch (error) {
-      setProjectError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setProjectBusy(false);
-    }
-  };
-
   const handleRenameProject = async (projectId: string): Promise<void> => {
     if (!settingsActions.onUpdateProject || projectBusy || snapshot.gateway.status !== 'connected') {
       return;
@@ -491,17 +463,31 @@ export function MobileSettingsPage({
         <section className="m-settings-group">
           <div className="m-settings-group__header">
             <h2 className="m-settings-group__title">{t('mobile.settings.projectsGroup')}</h2>
-            {settingsActions.onRefreshProjects ? (
-              <button
-                type="button"
-                className="m-bot-action-pill"
-                disabled={snapshot.busy || !isConnected}
-                onClick={settingsActions.onRefreshProjects}
-              >
-                <RefreshCw size={14} aria-hidden="true" />
-                <span>{t('mobile.settings.refreshBtn')}</span>
-              </button>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {settingsActions.onRefreshProjects ? (
+                <button
+                  type="button"
+                  className="m-bot-action-pill"
+                  disabled={snapshot.busy || !isConnected}
+                  onClick={settingsActions.onRefreshProjects}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  <span>{t('mobile.settings.refreshBtn')}</span>
+                </button>
+              ) : null}
+              {settingsActions.onCreateProject ? (
+                <button
+                  type="button"
+                  className="m-bot-action-pill"
+                  disabled={snapshot.busy || !isConnected}
+                  data-testid="mobile-projects-open-create-btn"
+                  onClick={() => setCreateProjectOpen(true)}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>{t('settings.projectsCreateTitle')}</span>
+                </button>
+              ) : null}
+            </div>
           </div>
 
           {!isConnected ? (
@@ -666,71 +652,17 @@ export function MobileSettingsPage({
         </section>
 
         {settingsActions.onCreateProject ? (
-          <section className="m-settings-group">
-            <h2 className="m-settings-group__title">{t('mobile.settings.projectsAddTitle')}</h2>
-            <form className="m-settings-card m-settings-card--form" onSubmit={(e) => void handleCreateProject(e)}>
-              <label className="m-settings-field">
-                <span className="m-settings-field__label">{t('mobile.settings.projectsName')}</span>
-                <input
-                  type="text"
-                  className="m-matte-input"
-                  value={projectNameDraft}
-                  disabled={projectBusy || !isConnected}
-                  placeholder={t('settings.projectsNamePlaceholder')}
-                  onChange={(e) => {
-                    setProjectNameDraft(e.target.value);
-                    setProjectError(null);
-                  }}
-                />
-              </label>
-              <label className="m-settings-field">
-                <span className="m-settings-field__label">{t('mobile.settings.projectsPath')}</span>
-                <input
-                  type="text"
-                  className="m-matte-input"
-                  value={projectPathDraft}
-                  disabled={projectBusy || !isConnected}
-                  placeholder={t('settings.projectsPathPlaceholder')}
-                  onChange={(e) => {
-                    setProjectPathDraft(e.target.value);
-                    setProjectError(null);
-                  }}
-                />
-              </label>
-              <ProjectDirectoryPicker
-                variant="mobile"
-                value={projectPathDraft}
-                disabled={projectBusy}
-                isConnected={isConnected}
-                onBrowse={settingsActions.onBrowseProjectDirectory}
-                onCreateDirectory={settingsActions.onCreateProjectDirectory}
-                onRenameDirectory={settingsActions.onRenameProjectDirectory}
-                onSelectPath={(selectedPath, folderName) => {
-                  setProjectPathDraft(selectedPath);
-                  setProjectError(null);
-                  if (!projectNameDraft.trim() && folderName) {
-                    setProjectNameDraft(folderName);
-                  }
-                }}
-                onPathRenamed={(oldPath, newPath) => {
-                  setProjectPathDraft((prev) => remapPathPrefix(prev, oldPath, newPath));
-                }}
-              />
-              {projectError ? (
-                <div className="m-settings-test-msg" data-ok="false">
-                  {projectError}
-                </div>
-              ) : null}
-              <button
-                type="submit"
-                className="m-primary-btn"
-                disabled={projectBusy || !isConnected}
-                data-testid="mobile-projects-add-submit"
-              >
-                {projectBusy ? t('settings.projectsCreating') : t('mobile.settings.projectsAddBtn')}
-              </button>
-            </form>
-          </section>
+          <CreateProjectDialog
+            open={createProjectOpen}
+            variant="mobile"
+            isConnected={isConnected}
+            submitTestId="mobile-projects-add-submit"
+            onClose={() => setCreateProjectOpen(false)}
+            onCreateProject={settingsActions.onCreateProject}
+            onBrowseProjectDirectory={settingsActions.onBrowseProjectDirectory}
+            onCreateProjectDirectory={settingsActions.onCreateProjectDirectory}
+            onRenameProjectDirectory={settingsActions.onRenameProjectDirectory}
+          />
         ) : null}
       </div>
     );

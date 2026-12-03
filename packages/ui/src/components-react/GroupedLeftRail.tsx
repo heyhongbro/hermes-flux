@@ -459,7 +459,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
 
           <div
             id="session-list-container"
-            className="session-scroll-area scrollbar-none min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+            className="session-scroll-area scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3"
             onContextMenu={(event) => {
               if (!props.onOpenRailMenu) return;
               if (

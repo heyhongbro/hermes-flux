@@ -1156,13 +1156,13 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
       ]);
     };
 
-    const scheduleColdStartRetry = (reasonMsg: string): void => {
+    const scheduleColdStartRetry = (reasonMsg: string, explicitAuthError?: boolean): void => {
       const kind = classifyConnectionError(reasonMsg);
       state.gatewayConnecting = false;
       state.gatewayConnected = false;
       state.connectionReason = reasonMsg;
-      if (kind === 'auth' || kind === 'config') {
-        state.connectionAuthError = kind === 'auth';
+      if (explicitAuthError || kind === 'auth' || kind === 'config') {
+        state.connectionAuthError = true;
         coldStartRetryAttempt = 0;
         state.connectionReconnectAttempt = 0;
         state.connectionPhase = 'offline';
@@ -1212,7 +1212,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
         state.profilesPhase = 'ready';
         state.sessionsPhase = 'ready';
         state.messagesPhase = 'ready';
-        scheduleColdStartRetry(test.message);
+        scheduleColdStartRetry(test.message, test.authError);
         void deps.applyColdStartFocus();
         deps.render();
         return;
@@ -1241,11 +1241,13 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
               deps.setCurrentTicket(refreshed.ticket);
               return;
             }
-            if (classifyConnectionError(refreshed.message) === 'auth') {
+            const refreshedKind = classifyConnectionError(refreshed.message);
+            if (refreshed.authError || refreshedKind === 'auth' || refreshedKind === 'config') {
               state.connectionAuthError = true;
               state.connectionReason = refreshed.message;
               state.gatewayConnected = false;
               state.gatewayConnecting = false;
+              state.connectionReconnectAttempt = 0;
               state.connectionPhase = 'offline';
               client.disconnect();
               deps.render();

@@ -569,3 +569,106 @@ test('NewChatDialog 清除自定义文件夹绑定：点击 X 后提交载荷显
   assert.equal(submitted.length, 1);
   assert.equal(submitted[0].containerId, '', '解绑后提交必须显式携带 containerId: ""');
 });
+
+test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲突并各自携带 gatewayId 与实例微标', async () => {
+  setLocale('zh-CN');
+  const submitted = [];
+  const multiProfiles = [
+    { name: 'default', displayName: '大总管', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+    { name: 'default', displayName: '大总管', gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
+    { name: 'arch', displayName: '架构师', gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
+  ];
+  const multiGateways = [
+    { id: 'gw-1', label: 'NodeA', connected: true },
+    { id: 'gw-2', label: 'NodeB', connected: true },
+  ];
+  const html = renderToStaticMarkup(
+    React.createElement(NewChatDialog, {
+      snapshot: {
+        isOpen: true,
+        initialMode: 'solo',
+        profiles: multiProfiles,
+        projects: [],
+        selectedProfile: 'default',
+        gatewayConnected: true,
+        gateways: multiGateways,
+      },
+      actions: { onClose: () => {}, onSubmit: () => {} },
+    }),
+  );
+  assert.equal(html.includes('new-chat-gateway-select'), false);
+  assert.ok(html.includes('@NodeA'));
+  assert.ok(html.includes('@NodeB'));
+
+  const states = [];
+  const refs = [];
+  const memos = [];
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const renderOnce = (elProps) => {
+    let sIdx = 0;
+    let rIdx = 0;
+    let mIdx = 0;
+    const prevH = internals.H;
+    internals.H = {
+      useState: (init) => {
+        const i = sIdx++;
+        if (i >= states.length) states.push(typeof init === 'function' ? init() : init);
+        return [states[i], (v) => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
+      },
+      useRef: (init) => {
+        const i = rIdx++;
+        if (i >= refs.length) refs.push({ current: init });
+        return refs[i];
+      },
+      useMemo: (f, d) => {
+        const i = mIdx++;
+        if (i >= memos.length) memos.push({ val: f(), deps: d });
+        return memos[i].val;
+      },
+      useEffect() {},
+      useCallback: (f) => f,
+    };
+    try {
+      let node = NewChatDialog(elProps);
+      if (node && typeof node.type === 'function') {
+        node = node.type(node.props);
+      }
+      return node;
+    } finally {
+      internals.H = prevH;
+    }
+  };
+  const collectElements = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((c) => collectElements(c, pred, out)); return out; }
+    if (pred(node)) out.push(node);
+    if (node.props?.children) collectElements(node.props.children, pred, out);
+    return out;
+  };
+  const tree = renderOnce({
+    snapshot: {
+      isOpen: true,
+      initialMode: 'solo',
+      profiles: multiProfiles,
+      projects: [],
+      selectedProfile: 'default',
+      gatewayConnected: true,
+      gateways: multiGateways,
+    },
+    actions: {
+      onClose: () => {},
+      onSubmit: async (payload) => {
+        submitted.push(payload);
+        return { ok: true };
+      },
+    },
+  });
+  const nodeBBot = collectElements(
+    tree,
+    (n) => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-2',
+  )[0];
+  assert.ok(nodeBBot);
+  await nodeBBot.props.onClick();
+  assert.equal(submitted[0].agent, 'default');
+  assert.equal(submitted[0].gatewayId, 'gw-2');
+});

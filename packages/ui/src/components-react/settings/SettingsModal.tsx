@@ -26,7 +26,7 @@ import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ProvidersAdminPanel } from './ProvidersAdminPanel.js';
 import { BotManagerView } from './BotManagerView.js';
-import { ProjectDirectoryPicker, remapPathPrefix } from './ProjectDirectoryPicker.js';
+import { CreateProjectDialog } from './CreateProjectDialog.js';
 import {
   SETTINGS_SECTIONS,
   SETTINGS_SEARCH_ENTRIES,
@@ -248,9 +248,7 @@ export function ProjectsPanel({
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
 }): React.ReactElement {
-  const [nameDraft, setNameDraft] = React.useState('');
-  const [pathDraft, setPathDraft] = React.useState('');
-  const [creating, setCreating] = React.useState(false);
+  const [createOpen, setCreateOpen] = React.useState(false);
   const [editingProjectId, setEditingProjectId] = React.useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = React.useState('');
   const [savingProjectId, setSavingProjectId] = React.useState<string | null>(null);
@@ -260,32 +258,6 @@ export function ProjectsPanel({
 
   const isConnected = isSelectedSettingsGatewayConnected(snapshot);
   const projectsState = snapshot.projects ?? { status: 'ready' as const, data: [] };
-
-  const handleCreate = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (!actions.onCreateProject || creating || !isConnected) return;
-    const cleanName = nameDraft.trim();
-    const cleanPath = pathDraft.trim();
-    if (!cleanName || !cleanPath) {
-      setFormError(t('settings.projectsValidationEmpty'));
-      return;
-    }
-    setCreating(true);
-    setFormError(null);
-    try {
-      const result = await actions.onCreateProject({ name: cleanName, path: cleanPath });
-      if (result.ok) {
-        setNameDraft('');
-        setPathDraft('');
-      } else {
-        setFormError(result.message || t('settings.loadFailed'));
-      }
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setCreating(false);
-    }
-  };
 
   const handleRename = async (projectId: string): Promise<void> => {
     if (!actions.onUpdateProject || savingProjectId || !isConnected) return;
@@ -336,17 +308,33 @@ export function ProjectsPanel({
           title={t('settings.sectionProjects')}
           hint={t('settings.projectsEmptyDesc')}
           action={
-            actions.onRefreshProjects ? (
-              <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                disabled={snapshot.busy || !isConnected}
-                onClick={actions.onRefreshProjects}
-              >
-                <RefreshCw aria-hidden="true" size={12} />
-                {t('settings.refresh')}
-              </Button>
+            actions.onRefreshProjects || actions.onCreateProject ? (
+              <div className="flex items-center gap-2">
+                {actions.onRefreshProjects ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    disabled={snapshot.busy || !isConnected}
+                    onClick={actions.onRefreshProjects}
+                  >
+                    <RefreshCw aria-hidden="true" size={12} />
+                    {t('settings.refresh')}
+                  </Button>
+                ) : null}
+                {actions.onCreateProject ? (
+                  <Button
+                    size="sm"
+                    type="button"
+                    disabled={snapshot.busy || !isConnected}
+                    data-testid="settings-project-open-create-btn"
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    <Plus aria-hidden="true" size={12} />
+                    {t('settings.projectsCreateTitle')}
+                  </Button>
+                ) : null}
+              </div>
             ) : null
           }
         />
@@ -423,16 +411,6 @@ export function ProjectsPanel({
                         <div className="flex shrink-0 items-center gap-2">
                           <Button
                             type="button"
-                            size="xs"
-                            disabled={!isConnected || savingProjectId === proj.id || !editingProjectName.trim()}
-                            data-testid="settings-project-rename-confirm"
-                            onClick={() => void handleRename(proj.id)}
-                          >
-                            <Check aria-hidden="true" className="size-3" />
-                            {t('common.confirm')}
-                          </Button>
-                          <Button
-                            type="button"
                             variant="ghost"
                             size="xs"
                             disabled={savingProjectId === proj.id}
@@ -441,18 +419,19 @@ export function ProjectsPanel({
                             <X aria-hidden="true" className="size-3" />
                             {t('common.cancel')}
                           </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            disabled={!isConnected || savingProjectId === proj.id || !editingProjectName.trim()}
+                            data-testid="settings-project-rename-confirm"
+                            onClick={() => void handleRename(proj.id)}
+                          >
+                            <Check aria-hidden="true" className="size-3" />
+                            {t('common.confirm')}
+                          </Button>
                         </div>
                       ) : confirmDeleteId === proj.id ? (
                         <div className="flex shrink-0 items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="xs"
-                            disabled={!isConnected || deletingId === proj.id}
-                            onClick={() => void handleDelete(proj.id)}
-                          >
-                            {t('common.confirm')}
-                          </Button>
                           <Button
                             type="button"
                             variant="ghost"
@@ -461,6 +440,15 @@ export function ProjectsPanel({
                             onClick={() => setConfirmDeleteId(null)}
                           >
                             {t('common.cancel')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="xs"
+                            disabled={!isConnected || deletingId === proj.id}
+                            onClick={() => void handleDelete(proj.id)}
+                          >
+                            {t('common.confirm')}
                           </Button>
                         </div>
                       ) : (
@@ -550,63 +538,16 @@ export function ProjectsPanel({
       </SettingSection>
 
       {actions.onCreateProject ? (
-        <SettingSection>
-          <SettingsSectionHeading title={t('settings.projectsCreateTitle')} />
-          <form onSubmit={(e) => void handleCreate(e)} className="flex flex-col gap-3">
-            <SettingTwoColumn>
-              <SettingField label={t('settings.projectsNameLabel')} htmlFor="settings-project-name">
-                <Input
-                  id="settings-project-name"
-                  size="sm"
-                  disabled={!isConnected || creating}
-                  value={nameDraft}
-                  placeholder={t('settings.projectsNamePlaceholder')}
-                  onChange={(e) => setNameDraft(e.currentTarget.value)}
-                />
-              </SettingField>
-              <SettingField label={t('settings.projectsPathLabel')} htmlFor="settings-project-path">
-                <Input
-                  id="settings-project-path"
-                  size="sm"
-                  disabled={!isConnected || creating}
-                  value={pathDraft}
-                  placeholder={t('settings.projectsPathPlaceholder')}
-                  onChange={(e) => setPathDraft(e.currentTarget.value)}
-                />
-              </SettingField>
-            </SettingTwoColumn>
-            <ProjectDirectoryPicker
-              variant="desktop"
-              value={pathDraft}
-              disabled={creating}
-              isConnected={isConnected}
-              onBrowse={actions.onBrowseProjectDirectory}
-              onCreateDirectory={actions.onCreateProjectDirectory}
-              onRenameDirectory={actions.onRenameProjectDirectory}
-              onSelectPath={(selectedPath, folderName) => {
-                setPathDraft(selectedPath);
-                setFormError(null);
-                if (!nameDraft.trim() && folderName) {
-                  setNameDraft(folderName);
-                }
-              }}
-              onPathRenamed={(oldPath, newPath) => {
-                setPathDraft((prev) => remapPathPrefix(prev, oldPath, newPath));
-              }}
-            />
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                size="sm"
-                disabled={!isConnected || creating || !nameDraft.trim() || !pathDraft.trim()}
-                data-testid="settings-project-add-btn"
-              >
-                <Plus aria-hidden="true" size={12} />
-                {creating ? t('settings.projectsCreating') : t('settings.projectsCreateBtn')}
-              </Button>
-            </div>
-          </form>
-        </SettingSection>
+        <CreateProjectDialog
+          open={createOpen}
+          variant="desktop"
+          isConnected={isConnected}
+          onClose={() => setCreateOpen(false)}
+          onCreateProject={actions.onCreateProject}
+          onBrowseProjectDirectory={actions.onBrowseProjectDirectory}
+          onCreateProjectDirectory={actions.onCreateProjectDirectory}
+          onRenameProjectDirectory={actions.onRenameProjectDirectory}
+        />
       ) : null}
     </div>
   );

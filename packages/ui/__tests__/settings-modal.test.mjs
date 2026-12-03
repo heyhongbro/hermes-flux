@@ -632,8 +632,14 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
   assert.ok(orphanTabs[1].includes('tabIndex="-1"') || orphanTabs[1].includes('tabindex="-1"'));
 
   const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  assert.equal(stripComments(readSettingsSource('BotHeroCarousel.tsx')).includes('leading-tight'), false, 'Badge 禁止覆写 leading-tight 非整数行高');
-  assert.equal(stripComments(readSettingsSource('BotManagerView.tsx')).includes('ActivityIndicator'), false, 'BotManagerView 不得再消费 ActivityIndicator');
+  const cleanCarousel = stripComments(readSettingsSource('BotHeroCarousel.tsx'));
+  const cleanManager = stripComments(readSettingsSource('BotManagerView.tsx'));
+  assert.equal(cleanCarousel.includes('leading-tight'), false, '禁止覆写 leading-tight 非整数行高');
+  assert.equal(cleanCarousel.includes('<Badge'), false, 'BOT 列表默认标识只显示纯文字，不再套 Badge 边框');
+  assert.equal(cleanManager.includes('<Badge'), false, 'BOT 详情头默认标识只显示纯文字，不再套 Badge 边框');
+  assert.ok(cleanCarousel.includes('data-bot-badge="default"'), 'BOT 列表必须保留 data-bot-badge="default" 纯文字微标');
+  assert.ok(cleanManager.includes('data-bot-badge="default"'), 'BOT 详情头必须保留 data-bot-badge="default" 纯文字微标');
+  assert.equal(cleanManager.includes('ActivityIndicator'), false, 'BotManagerView 不得再消费 ActivityIndicator');
 });
 
 test('BOT 左右栏头像对齐：activeDetail 缺头像时回落花名册头像，clear 墓碑仍清零两边显示', () => {

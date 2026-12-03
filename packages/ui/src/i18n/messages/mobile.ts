@@ -60,6 +60,7 @@ export const zhMobile = {
   'mobile.newChat.groupDefaultName': '多智能体研讨室',
   'mobile.newChat.gatewayLabel': '网关',
   'mobile.newChat.gatewayOfflineHint': '所选网关当前离线，请切换在线网关或前往设置重连',
+  'mobile.newChat.groupSameGatewayHint': '同群成员需来自同一实例（@{gateway}），取消已选可切换',
 
   'mobile.stage.placeholder': '输入消息或命令...',
   'mobile.stage.placeholderGroup': '向群聊发送消息 (@成员 提及)...',
@@ -324,6 +325,7 @@ export const enMobile = {
   'mobile.newChat.groupDefaultName': 'Multi-Agent Room',
   'mobile.newChat.gatewayLabel': 'Gateway',
   'mobile.newChat.gatewayOfflineHint': 'Selected gateway is offline; choose another gateway or reconnect in Settings',
+  'mobile.newChat.groupSameGatewayHint': 'Group members must share one instance (@{gateway}); deselect all to switch',
 
   'mobile.stage.placeholder': 'Message or /command...',
   'mobile.stage.placeholderGroup': 'Message group (@member)...',

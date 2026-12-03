@@ -119,6 +119,7 @@ export interface MobileWorkspaceSnapshot {
   connectionPhase?: GatewayConnectionPhase;
   connectionReconnectAttempt?: number;
   connectionAuthError?: boolean;
+  connectionReason?: string;
   homeModel: MobileHomeModel;
   homeTab: MobileHomeTab;
   allProfiles: LeftRailProfile[];
@@ -234,8 +235,8 @@ export interface MobileWorkspaceActions {
   onOpenNewChat: () => void;
   onCloseNewChat: () => void;
   onSetNewChatStep: (step: MobileNewChatStep) => void;
-  onSelectNewChatBot: (botName: string) => void;
-  onSetNewChatGroupMembers: (members: string[]) => void;
+  onSelectNewChatBot: (botName: string, gatewayId?: string) => void;
+  onSetNewChatGroupMembers: (members: string[], gatewayId?: string) => void;
   onSetNewChatGroupName: (name: string) => void;
   onSelectNewChatProject?: (projectId?: string) => void;
   onSelectNewChatGateway?: (gatewayId: string) => void;

@@ -618,7 +618,7 @@ export function ModelPickerDialog({
         ) : null}
 
         <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-5 pt-3">
-          <Button variant="secondary" size="sm" type="button" onClick={onClose}>
+          <Button variant="ghost" size="sm" type="button" onClick={onClose}>
             {t('settings.close')}
           </Button>
           {confirmPending ? (

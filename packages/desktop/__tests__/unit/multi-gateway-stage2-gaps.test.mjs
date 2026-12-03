@@ -753,10 +753,15 @@ test('mobileShellCoordinator multi-gateway newChat selector, settings gateway sw
   mountedActions.onSelectNewChatGateway('gw-a');
   mountedActions.onSelectNewChatGateway('');
   mountedActions.onSelectNewChatGateway('gw-b');
-  mountedActions.onSelectNewChatBot('beta-bot');
+  mountedActions.onSelectNewChatBot('beta-bot', 'gw-b');
   mountedActions.onSubmitNewChatMessage('hello beta');
   await flushMicrotasks();
   assert.ok(calls.some(([k, o]) => k === 'createNewSession' && o?.gatewayId === 'gw-b'));
+
+  // Flat group member selection passes target gatewayId directly
+  mountedActions.onOpenNewChat();
+  mountedActions.onSetNewChatGroupMembers(['beta-bot', 'beta-2'], 'gw-b');
+  assert.equal(mountedReadSnapshot().newChatGatewayId, 'gw-b');
 
   // Settings gateway change while settings subpage === 'projects' & homeTab === 'bots'
   mountedActions.onOpenSettingsSubpage('projects');

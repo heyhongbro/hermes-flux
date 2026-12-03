@@ -19,6 +19,7 @@
  */
 
 import {
+  classifyConnectionError,
   GatewayConnectionPool,
   aggregateMultiGatewaySnapshots,
   buildSlotDefaultWsUrl,
@@ -99,7 +100,7 @@ const EMPTY_SLICE: SlotSnapshotData = {
 
 function detectAuthFailureFlag(res: { message?: string; authError?: boolean }): boolean {
   if (typeof res.authError === 'boolean') return res.authError;
-  return /auth|unauthori|password|credential|401/i.test(res.message || '');
+  return classifyConnectionError(res.message) !== 'transient';
 }
 
 /** 构建面向 Desktop Renderer 的多网关连接池与聚合视图运行时。 */

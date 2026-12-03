@@ -183,19 +183,21 @@
 }
 
 /*
- * OpenChamber 风格扁平微透着色按钮（Flat Tinted Buttons）。
- * 设计意图(Why)：替代刺眼的高对比纯色实心块，用 12%~16% 主题微透底 + 22% 微距描边 +
- *   可读主题色文字呈现轻盈极客质感；文字通过 color-mix 向 --foreground 收敛，确保深浅主题皆可读。
+ * 主按钮与危险动作按钮样式：
+ * 设计意图(Why)：`btn-tint-primary` 使用实心 `--primary` / `--primary-foreground` 承担页面与弹窗主 CTA，
+ *   配合 `hover`/`active` 混色反馈确保高辨识度；`btn-tint-destructive` 保留 12% 微透红底 + 22% 描边，
+ *   让破坏性动作在深浅主题下保持克制且可读。
  */
 @utility btn-tint-primary {
-  background-color: color-mix(in srgb, var(--primary) 14%, transparent);
-  color: color-mix(in srgb, var(--primary) 50%, var(--foreground));
-  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border: 1px solid transparent;
+  font-weight: 500;
   &:hover {
-    background-color: color-mix(in srgb, var(--primary) 22%, transparent);
+    background-color: color-mix(in srgb, var(--primary) 88%, var(--background));
   }
   &:active {
-    background-color: color-mix(in srgb, var(--primary) 30%, transparent);
+    background-color: color-mix(in srgb, var(--primary) 78%, var(--background));
   }
 }
 
@@ -446,21 +448,17 @@
 }
 
 /*
- * 悬停才轻现的 5px 透明微滚动条（scrollbar-thin）。
+ * 滑动显影、静默淡出的 6px 透明微滚动条（scrollbar-thin）。
  *
- * 设计意图(Why)：数百个技能、长篇 SOUL.md 或展开态微轨必须支持独立滚动，但 Chromium 原生
- *   灰白滚动条极丑且破坏极客精密美学。改用透明轨道 + 悬停才显影的 5px 圆角微滑块，全皮肤自适应。
- * 约束与规则(Rules)：色值必须走 `color-mix(in srgb, var(--foreground) ...)`，禁止裸色字面量；
- *   严禁叠加 `scroll-behavior: smooth`。
+ * 设计意图(Why)：数百个技能、长篇 SOUL.md、设置页与会话列表必须支持独立滚动，
+ *   默认保持透明零视觉噪音，仅在用户实际滚动时（[data-flux-scrolling]）由
+ *   --flux-sb-alpha 驱动显影并在停止后平滑淡出。
+ * 约束与规则(Rules)：色值必须走 `color-mix(in srgb, var(--muted-foreground) ...)`，
+ *   禁止裸色字面量；严禁叠加 `scroll-behavior: smooth`；scrollbar-width/scrollbar-color
+ *   仅放进 `@supports (-moz-appearance: none)`（Firefox 专属），严禁使用
+ *   `@supports not selector(::-webkit-scrollbar)`（Chromium 中该条件恒为真，会屏蔽 ::-webkit-scrollbar）。
  */
 @utility scrollbar-thin {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-
-  &:hover {
-    scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
-  }
-
   &::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -470,17 +468,44 @@
     background: transparent;
   }
 
+  &::-webkit-scrollbar-button {
+    display: none;
+  }
+
   &::-webkit-scrollbar-thumb {
     background: transparent;
     border-radius: 9999px;
   }
 
-  &:hover::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--foreground) 18%, transparent);
+  &[data-flux-scrolling]::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent);
   }
 
-  &::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--foreground) 32%, transparent);
+  &[data-flux-scrolling]::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--muted-foreground) 44%, transparent);
+  }
+
+  &::-webkit-scrollbar-thumb:active {
+    background: color-mix(in srgb, var(--muted-foreground) 52%, transparent);
+  }
+}
+
+@supports (-moz-appearance: none) {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .scrollbar-thin[data-flux-scrolling] {
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent) transparent;
+  }
+}
+
+/* Tailwind v4 内置 utilities 仍会为 scrollbar-thin 生成 @layer utilities { .scrollbar-thin { scrollbar-width: thin } }；
+   在非 Firefox 引擎（Chromium/WebKit）中必须用非分层规则将 scrollbar-width 还原为 auto，才能启用 ::-webkit-scrollbar。 */
+@supports not (-moz-appearance: none) {
+  .scrollbar-thin {
+    scrollbar-width: auto;
   }
 }
 

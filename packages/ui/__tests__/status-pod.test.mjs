@@ -524,7 +524,7 @@ test('InspectionPod innerOnly / back-from-files 与 status-pod.css / i18n 静态
   assert.equal(/\b(?:rgba?|hsla?)\s*\(/.test(statusCss), false, 'status-pod.css 严禁任何 rgb/hsl 硬编码色值');
   assert.equal(/@keyframes[\s\S]*infinite/i.test(statusCss), false, '严禁无限重复 keyframes 动画');
   assert.ok(statusCss.includes('::-webkit-scrollbar-button'), '必须隐藏 scrollbar-button');
-  assert.ok(statusCss.includes('@supports not selector(::-webkit-scrollbar)'), '必须声明非 Chromium 退让');
+  assert.ok(statusCss.includes('@supports (-moz-appearance: none)'), '必须声明 Firefox 专属退让');
   assert.ok(statusCss.includes('min-height: 44px;'), '必须覆盖移动端 44px 触控热区');
   assert.ok(/\.sp-env-action[\s\S]*?min-height:\s*44px/m.test(statusCss), 'status-pod.css 须在触控媒体查询为 .sp-env-action 提供 44px 热区');
   assert.equal(/--context-usage-/.test(statusCss), false, '禁止引用未入 skins.ts 的幽灵 --context-usage-* 变量');

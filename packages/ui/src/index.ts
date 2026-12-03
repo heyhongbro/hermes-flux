@@ -101,6 +101,7 @@ export * from './components/TaskModal/NewTaskModal.js';
 export * from './components/Modal/ConfirmModal.js';
 export * from './components/ContextMenu/ContextMenu.js';
 export * from './lib/globalTooltip.js';
+export * from './lib/autoHideScrollbars.js';
 export * from './utils/imagePreprocessor.js';
 export * from './components-react/primitives/index.js';
 export { StatusBar, type StatusBarProps } from './components-react/StatusBar.js';
@@ -129,6 +130,10 @@ export {
   resolveInitialGatewayId,
   filterProfilesForGateway,
   filterProjectsForGateway,
+  makeNewChatProfileKey,
+  isMultiGatewayProfiles,
+  resolveNewChatProfileGatewayMeta,
+  hasAnyConnectedGateway,
   resolveValidProjectId,
   shouldSubmitNewChatComposerKey,
   syncDialogSelectionOnProfiles,
@@ -138,6 +143,7 @@ export {
   createNewChatSubmitGate,
   type NewChatMode,
   type NewChatGatewayOption,
+  type NewChatProfileGatewayMeta,
   type NewChatProjectOption,
   type NewChatDialogSnapshot,
   type NewChatSubmitPayload,

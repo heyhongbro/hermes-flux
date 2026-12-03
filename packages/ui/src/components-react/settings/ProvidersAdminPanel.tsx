@@ -1,4 +1,5 @@
 ﻿import * as React from 'react';
+import { Plus } from 'lucide-react';
 import {
   beginAttachFlow,
   isAttachFlowBusy,
@@ -440,7 +441,6 @@ function ProviderRow({
                 variant="ghost"
                 size="xs"
                 type="button"
-                className="font-normal tracking-normal"
                 aria-haspopup="dialog"
                 disabled={busy || pending || view.models.length === 0}
                 onClick={() => setModelsOpen(true)}
@@ -450,12 +450,12 @@ function ProviderRow({
             </span>
           </Tooltip>
           {isSubscription ? (
-            <Button variant="ghost" size="xs" type="button" className="font-normal tracking-normal text-muted-foreground hover:text-foreground" disabled={busy || pending} onClick={onLogout}>
+            <Button variant="ghost" size="xs" type="button" className="text-muted-foreground hover:text-foreground" disabled={busy || pending} onClick={onLogout}>
               {t('settings.providerLogout')}
             </Button>
           ) : (
             <>
-              <Button variant="ghost" size="xs" type="button" className="font-normal tracking-normal" disabled={busy || pending} onClick={onEdit}>
+              <Button variant="ghost" size="xs" type="button" disabled={busy || pending} onClick={onEdit}>
                 {t('settings.providerEdit')}
               </Button>
               <Tooltip content={t('settings.providerDeleteBlockedShort')} placement="bottom" disabled={!hasActive}>
@@ -464,7 +464,7 @@ function ProviderRow({
                     variant="ghost"
                     size="xs"
                     type="button"
-                    className="font-normal tracking-normal text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground"
                     disabled={busy || pending || hasActive}
                     onClick={onDelete}
                   >
@@ -751,7 +751,8 @@ export function ProvidersAdminPanel({
         <SettingsSectionHeading
           title={t('settings.providersTitle')}
           action={
-            <Button size="sm" type="button" variant="outline" onClick={openAdd}>
+            <Button size="sm" type="button" onClick={openAdd}>
+              <Plus size={12} aria-hidden="true" />
               {t('settings.providerAdd')}
             </Button>
           }

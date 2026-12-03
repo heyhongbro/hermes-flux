@@ -335,6 +335,11 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     render();
   }
 
+  function openDesktopGatewaySettings(): void {
+    deps.getState().settingsSection = 'gateway';
+    openDesktopSettings();
+  }
+
   function syncPresenceReplacementAttr(): void {
     const presenceHost = document.getElementById('react-conv-presence-host');
     if (presenceHost && presenceHost.dataset.mobileSlot !== 'true') {
@@ -377,7 +382,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
       return;
     }
-    const nextKey = `${phase}|${state.connectionReconnectAttempt}|${state.connectionAuthError ? 1 : 0}`;
+    const nextKey = `${phase}|${state.connectionReconnectAttempt}|${state.connectionAuthError ? 1 : 0}|${state.connectionReason || ''}`;
     if (!connectionPillHandle || connectionPillHost !== host) {
       if (connectionPillHandle) connectionPillHandle.unmount();
       connectionPillHost = host;
@@ -388,9 +393,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           phase: current.connectionPhase,
           attempt: current.connectionReconnectAttempt,
           isAuthError: current.connectionAuthError,
+          reason: current.connectionReason,
           layout: 'stage',
           onRetry: deps.onRetryConnect,
-          onOpenSettings: openDesktopSettings,
+          onOpenSettings: openDesktopGatewaySettings,
           onMountedChange: (mounted) => {
             connectionPillMounted = mounted;
             syncPresenceReplacementAttr();

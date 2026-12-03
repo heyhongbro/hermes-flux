@@ -531,6 +531,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       connectionPhase: state.connectionPhase,
       connectionReconnectAttempt: state.connectionReconnectAttempt,
       connectionAuthError: state.connectionAuthError,
+      connectionReason: state.connectionReason,
       homeModel,
       homeTab,
       allProfiles,
@@ -967,13 +968,15 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       }
       deps.render();
     },
-    onSelectNewChatBot: (botName) => {
+    onSelectNewChatBot: (botName, gatewayId) => {
       newChatTargetKind = 'bot';
       newChatTargetBot = botName || 'default';
+      if (gatewayId !== undefined && gatewayId !== newChatGatewayId) { newChatGatewayId = gatewayId; newChatProjectId = undefined; }
       deps.render();
     },
-    onSetNewChatGroupMembers: (members) => {
+    onSetNewChatGroupMembers: (members, gatewayId) => {
       newChatGroupMembers = members;
+      if (gatewayId !== undefined && gatewayId !== newChatGatewayId) { newChatGatewayId = gatewayId; newChatProjectId = undefined; }
       if (members.length >= 2) {
         newChatTargetKind = 'group';
       }

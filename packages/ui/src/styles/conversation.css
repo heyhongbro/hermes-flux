@@ -2650,8 +2650,8 @@ details[open] > summary > .tool-row__expand {
  * 【防范的历史坑 (Pitfall)】Chromium 121+（含 Electron 34）中，只要元素声明了
  *   `scrollbar-width: thin`，引擎就会整体屏蔽 `::-webkit-scrollbar` 伪元素，
  *   退化为丑陋的 Windows 原生细滚动条。因此 Chromium/WebKit 一律只走
- *   `::-webkit-scrollbar`，标准属性仅在 `@supports not selector(::-webkit-scrollbar)`
- *   下作为非 WebKit 引擎（Firefox）兜底。
+ *   `::-webkit-scrollbar`，标准属性仅在 `@supports (-moz-appearance: none)`
+ *   下作为 Firefox 兜底（严禁用 `@supports not selector(::-webkit-scrollbar)`，Chromium 下为真）。
  */
 .composer-popper__list {
   max-height: 280px;
@@ -2679,15 +2679,29 @@ details[open] > summary > .tool-row__expand {
 .model-dropdown__list::-webkit-scrollbar-thumb,
 .model-cascade::-webkit-scrollbar-thumb,
 .composer-dock__textarea::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+  background: transparent;
   border-radius: var(--radius-pill);
 }
 
-.composer-popper__list::-webkit-scrollbar-thumb:hover,
-.model-dropdown__list::-webkit-scrollbar-thumb:hover,
-.model-cascade::-webkit-scrollbar-thumb:hover,
-.composer-dock__textarea::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted-foreground) 42%, transparent);
+.composer-popper__list[data-flux-scrolling]::-webkit-scrollbar-thumb,
+.model-dropdown__list[data-flux-scrolling]::-webkit-scrollbar-thumb,
+.model-cascade[data-flux-scrolling]::-webkit-scrollbar-thumb,
+.composer-dock__textarea[data-flux-scrolling]::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent);
+}
+
+.composer-popper__list[data-flux-scrolling]::-webkit-scrollbar-thumb:hover,
+.model-dropdown__list[data-flux-scrolling]::-webkit-scrollbar-thumb:hover,
+.model-cascade[data-flux-scrolling]::-webkit-scrollbar-thumb:hover,
+.composer-dock__textarea[data-flux-scrolling]::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted-foreground) 44%, transparent);
+}
+
+.composer-popper__list::-webkit-scrollbar-thumb:active,
+.model-dropdown__list::-webkit-scrollbar-thumb:active,
+.model-cascade::-webkit-scrollbar-thumb:active,
+.composer-dock__textarea::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--muted-foreground) 52%, transparent);
 }
 
 .composer-popper__list::-webkit-scrollbar-button,
@@ -2697,13 +2711,20 @@ details[open] > summary > .tool-row__expand {
   display: none;
 }
 
-@supports not selector(::-webkit-scrollbar) {
+@supports (-moz-appearance: none) {
   .composer-popper__list,
   .model-dropdown__list,
   .model-cascade,
   .composer-dock__textarea {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--muted-foreground) 24%, transparent) transparent;
+    scrollbar-color: transparent transparent;
+  }
+
+  .composer-popper__list[data-flux-scrolling],
+  .model-dropdown__list[data-flux-scrolling],
+  .model-cascade[data-flux-scrolling],
+  .composer-dock__textarea[data-flux-scrolling] {
+    scrollbar-color: color-mix(in srgb, var(--muted-foreground) var(--flux-sb-alpha, 0%), transparent) transparent;
   }
 }
 
@@ -12544,10 +12565,11 @@ html[data-page-hidden="true"] .conn-pill *,
 .conv-deliverables__header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
   width: 100%;
-  max-width: min(100%, 1120px);
+  max-width: 100%;
 }
 
 .conv-deliverables__title {
@@ -12564,19 +12586,20 @@ html[data-page-hidden="true"] .conn-pill *,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border: none;
+  padding: 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
   border-radius: 999px;
-  background: transparent;
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
   color: var(--muted-foreground);
   font-family: var(--font-sans);
   font-size: var(--fs-caption);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .conv-deliverables__select-btn:hover,
 .conv-deliverables__select-btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
   background: color-mix(in srgb, var(--primary) 12%, transparent);
   color: var(--primary);
 }
@@ -12584,10 +12607,10 @@ html[data-page-hidden="true"] .conn-pill *,
 .conv-deliverables__batch-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
-  width: 100%;
-  max-width: min(100%, 1120px);
+  width: fit-content;
+  max-width: 100%;
   padding: 6px 10px;
   border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--primary) 8%, var(--card));
@@ -12652,44 +12675,23 @@ html[data-page-hidden="true"] .conn-pill *,
   display: grid;
   gap: 8px;
   width: 100%;
-  max-width: min(100%, 1120px);
-  grid-template-columns: repeat(var(--deliverables-cols, 2), minmax(0, 1fr));
+  max-width: 100%;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr));
 }
 
 .conv-deliverables__images[data-count="1"] {
   grid-template-columns: minmax(0, 1fr);
-  max-width: 380px;
+  max-width: min(100%, 380px);
 }
 
 .conv-deliverables__images[data-count="2"] {
-  --deliverables-cols: 2;
-  max-width: 540px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: min(100%, 540px);
 }
 
-@container deliverables (min-width: 520px) {
-  .conv-deliverables__images[data-count="multi"] {
-    --deliverables-cols: 3;
-  }
-
-  .conv-deliverables__images[data-image-total="3"] {
-    max-width: 720px;
-  }
-}
-
-@container deliverables (min-width: 700px) {
-  .conv-deliverables__images[data-count="multi"]:not([data-image-total="3"]) {
-    --deliverables-cols: 4;
-  }
-
-  .conv-deliverables__images[data-image-total="4"] {
-    max-width: 920px;
-  }
-}
-
-@container deliverables (min-width: 940px) {
-  .conv-deliverables__images[data-count="multi"]:not([data-image-total="3"]):not([data-image-total="4"]) {
-    --deliverables-cols: 5;
-  }
+.conv-deliverables__images[data-count="multi"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr));
+  max-width: 100%;
 }
 
 .conv-deliverable-tile-wrap {
@@ -12877,10 +12879,10 @@ html[data-page-hidden="true"] .conn-pill *,
 
 .conv-deliverables__docs {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
   gap: 8px;
   width: 100%;
-  max-width: min(100%, 1120px);
+  max-width: 100%;
 }
 
 .conv-deliverable-doc-wrap {
@@ -13251,9 +13253,15 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   min-height: 44px;
 }
 
-.m-shell .conv-deliverables__images[data-count="multi"],
-.m-shell .conv-deliverables__images[data-count="multi"]:not([data-image-total="3"]),
-.m-shell .conv-deliverables__images[data-count="multi"]:not([data-image-total="3"]):not([data-image-total="4"]) {
+.m-shell .conv-deliverables__header {
+  justify-content: space-between;
+}
+
+.m-shell .conv-deliverables__batch-bar {
+  width: 100%;
+}
+
+.m-shell .conv-deliverables__images[data-count="multi"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   max-width: 100%;
 }

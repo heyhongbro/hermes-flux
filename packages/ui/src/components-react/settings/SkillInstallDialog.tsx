@@ -293,7 +293,7 @@ export function SkillInstallDialog({
               </>
             ) : null}
           </div>
-          <Button type="button" variant="outline" size="sm" disabled={Boolean(installingId)} onClick={onClose}>
+          <Button type="button" variant="ghost" size="sm" disabled={Boolean(installingId)} onClick={onClose}>
             {t('settings.close')}
           </Button>
         </div>

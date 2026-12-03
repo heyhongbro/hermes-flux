@@ -651,7 +651,7 @@ export function ProjectDirectoryPicker({
               <Button
                 type="button"
                 variant="outline"
-                size={isMobile ? 'icon' : 'sm'}
+                size={isMobile ? 'icon' : 'icon-sm'}
                 disabled={disabled || !isConnected || rootLoading}
                 aria-label={t('settings.dirPickerRefresh')}
                 data-testid="dir-picker-refresh"

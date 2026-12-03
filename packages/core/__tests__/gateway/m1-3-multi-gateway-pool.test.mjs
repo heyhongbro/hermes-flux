@@ -979,6 +979,9 @@ test('M1.3 GatewayConnectionPool auto-reconnect mints fresh ws-ticket via resolv
     slot.client.connect();
     await flushMicrotasks();
     assert.equal(slot.authError, true);
+    assert.equal(slot.phase, 'offline');
+    assert.equal(slot.reconnectAttempt, 0);
+    assert.equal(slot.client.getFsm().getState(), 'DISCONNECTED');
     assert.equal(slot.reason, 'bad secret');
 
     authMode = 'fail-empty';

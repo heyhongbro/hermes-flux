@@ -251,7 +251,21 @@ test('ConnectionStatusPill: 渲染七态相位、双语文案、紧凑模式与�
   assert.match(authErrorEn, /Auth failed/);
   assert.match(authErrorEn, />Settings</);
   assert.doesNotMatch(authErrorEn, />Retry</);
+
   setLocale('zh-CN');
+  const authReasonZh = renderToStaticMarkup(
+    React.createElement(ConnectionStatusPill, {
+      phase: 'offline',
+      isAuthError: true,
+      reason: '该网关开启了安全拦截，必须输入用户名与密码',
+      layout: 'floating',
+      onOpenSettings: () => {},
+      onRetry: () => {},
+    }),
+  );
+  assert.match(authReasonZh, /该网关开启了安全拦截，必须输入用户名与密码/);
+  assert.match(authReasonZh, />设置</);
+  assert.doesNotMatch(authReasonZh, />重试</);
 });
 
 test('ConnectionStatusPill: 零 setInterval 常驻帧泵、退场快照保活与稳定 onMountedChange', () => {

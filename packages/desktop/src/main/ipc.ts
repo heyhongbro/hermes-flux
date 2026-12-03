@@ -330,7 +330,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     async (_event, options: { url: string; username?: string; password?: string }) => {
       const baseUrl = normalizeGatewayBaseUrl(options.url);
       if (!baseUrl) {
-        return { ok: false, message: '请先填写网关地址', latency: 0 };
+        return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
       }
 
       const start = Date.now();
@@ -372,6 +372,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
         if (!options.username || !options.password) {
           return {
             ok: false,
+            authError: true,
             message: '该网关开启了安全拦截，必须输入用户名与密码',
             latency,
           };
@@ -396,10 +397,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
           10_000,
         );
 
-        if (loginRes.status === 401) {
+        if (loginRes.status === 401 || loginRes.status === 403) {
           await cancelResponseBody(loginRes);
           cookiePool.clear(baseUrl);
-          return { ok: false, message: '认证失败: 用户名或密码错误 (HTTP 401)', latency };
+          return { ok: false, authError: true, message: `认证失败: 用户名或密码错误 (HTTP ${loginRes.status})`, latency };
         }
         if (!loginRes.ok) {
           await cancelResponseBody(loginRes);
@@ -430,6 +431,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
           await cancelResponseBody(ticketRes);
           return {
             ok: false,
+            ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
             message: `获取 WebSocket 凭证失败 HTTP ${ticketRes.status}`,
             latency,
           };

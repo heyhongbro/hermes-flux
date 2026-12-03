@@ -14,9 +14,15 @@ test('connectionPhase: classifyConnectionError distinguishes auth, config, and t
   assert.equal(classifyConnectionError('HTTP 401 Unauthorized'), 'auth');
   assert.equal(classifyConnectionError('登录接口异常 HTTP 403'), 'auth');
   assert.equal(classifyConnectionError('认证失败: 用户名或密码错误'), 'auth');
+  assert.equal(classifyConnectionError('该网关开启了安全拦截，必须输入用户名与密码'), 'auth');
+  assert.equal(classifyConnectionError('缺少用户名'), 'auth');
+  assert.equal(classifyConnectionError('缺少密码'), 'auth');
+  assert.equal(classifyConnectionError('missing password'), 'auth');
+  assert.equal(classifyConnectionError('认证接口未下发 WebSocket 凭证 (ticket 为空)'), 'auth');
   assert.equal(classifyConnectionError('invalid password'), 'auth');
 
   assert.equal(classifyConnectionError('请先填写网关地址'), 'config');
+  assert.equal(classifyConnectionError('未配置网关地址'), 'config');
   assert.equal(classifyConnectionError('Invalid URL: bad host'), 'config');
 
   assert.equal(classifyConnectionError(undefined), 'transient');
