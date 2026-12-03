@@ -13,6 +13,9 @@
   "mutate": [
     "packages/core/src/cache/cacheMerge.ts"
   ],
+  "mutator": {
+    "excludedMutations": ["StringLiteral", "Regex"]
+  },
   "buildCommand": "npm run build:core",
   "reporters": ["progress", "clear-text", "json"],
   "tempDirName": ".stryker-tmp",

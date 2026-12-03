@@ -51,6 +51,13 @@ Incremental scoping happens dynamically at PR time:
 
 Both Gate 0e and Gate 5 fail closed if any hardcoded line range or missing file path is introduced into `MUTATION_DOMAINS`. When a PR touches only TypeScript types, comments, or imports (`allowZeroMutants: true` on diff targets), 0 valid mutants skips scoring cleanly, whereas `test-only` changes never allow zero mutants.
 
+Gate 5 applies a two-tier policy (`scripts/gates/lib/mutation-tiers.mjs`) automatically by architecture path so newly added core files are protected without manual registry edits:
+
+| Tier | Scope | Diff `minScore` | Excluded Mutators |
+|---|---|---:|---|
+| **Tier 1 (Core)** | `packages/core/src/**`, `scripts/signing/**`, `packages/(desktop\|mobile)/scripts/*-signing-config.mjs`, `packages/desktop/src/main/**`, `packages/desktop/src/renderer/(gateway\|stream\|viewport)/**`, and non-`tier2` `MUTATION_DOMAINS` | `≥ 80%` (preserves higher domain thresholds) | `StringLiteral`, `Regex` |
+| **Tier 2 (UI / Glue)** | Remaining `packages/ui/src/**`, `packages/desktop/src/**`, `packages/mobile/src/**`, and `tier: 'tier2'` domains | `≥ 60%` (`.tsx` views `≥ 55%`) | `StringLiteral`, `Regex`, `OptionalChaining` |
+
 ### 1.3 Scan Scope Hygiene
 
 A broken rule errors visibly; an incomplete scan scope stays silent. Every static gate rule must verify it actually reaches its target files (`packages/core/src`, `packages/ui/src`, `packages/desktop/src`, `packages/mobile/src`, and `testAware` targets).

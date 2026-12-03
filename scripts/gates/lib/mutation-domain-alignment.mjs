@@ -142,6 +142,28 @@ export function validateDomainRegistryEntry(domain, cfg, repoRoot = REPO_ROOT) {
     });
   }
 
+  if (cfg.tier !== undefined && cfg.tier !== 'tier1' && cfg.tier !== 'tier2') {
+    problems.push({
+      domain,
+      spec: null,
+      reason: 'invalid-config',
+      detail: `tier 必须是 'tier1' 或 'tier2'，当前值: ${String(cfg.tier)}`,
+    });
+  }
+
+  if (
+    cfg.excludedMutations !== undefined &&
+    (!Array.isArray(cfg.excludedMutations) ||
+      cfg.excludedMutations.some((item) => typeof item !== 'string' || !item.trim()))
+  ) {
+    problems.push({
+      domain,
+      spec: null,
+      reason: 'invalid-config',
+      detail: 'excludedMutations 必须是非空字符串数组',
+    });
+  }
+
   return { ok: problems.length === 0, problems };
 }
 

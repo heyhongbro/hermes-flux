@@ -25,6 +25,12 @@ import {
   planIncrementalMutationTargets,
   selectAffectedDomains,
 } from '../gates/mutation-stryker-changed.mjs';
+import {
+  TIER_1_EXCLUDED_MUTATIONS,
+  TIER_2_EXCLUDED_MUTATIONS,
+  isTier1CorePath,
+  resolveMutationPolicy,
+} from '../gates/lib/mutation-tiers.mjs';
 
 test('parseCliArgs: 支持 --domain 后置 --concurrency 且默认按 CPU 核心数自适应并发', () => {
   assert.equal(resolveDefaultConcurrency(1), 2);
@@ -126,9 +132,23 @@ test('buildStrykerConfig: 隔离报告路径、保持 .stryker-tmp 与安全忽�
   assert.equal(cfg.concurrency, 4);
   assert.equal(cfg.jsonReporter.fileName, 'reports/mutation/turnExecutionWatchdog.json');
   assert.deepEqual(cfg.plugins, ['@stryker-mutator/tap-runner']);
+  assert.equal(cfg.mutator, undefined);
   assert.ok(!DEFAULT_IGNORE_PATTERNS.includes('**/dist/**'));
   assert.ok(!DEFAULT_IGNORE_PATTERNS.includes('packages/ui/src/icons/**'));
   assert.ok(cfg.ignorePatterns.includes('!packages/ui/src/icons/brand/brandSpec.ts'));
+
+  const cfgWithExcludes = buildStrykerConfig(
+    'cache',
+    {
+      mutate: ['packages/core/src/cache/cacheMerge.ts'],
+      testFiles: ['packages/core/__tests__/cache/cache-merge.test.mjs'],
+      excludedMutations: ['StringLiteral', 'Regex', 'StringLiteral'],
+    },
+    { concurrency: 2 },
+  );
+  assert.deepEqual(cfgWithExcludes.mutator, {
+    excludedMutations: ['StringLiteral', 'Regex'],
+  });
 });
 
 test('evaluateMutationReport: 对齐官方 8 态公式且堵住 Ignored 绕过与 RuntimeError', () => {
@@ -538,16 +558,24 @@ test('discoverUnitTestsForSource: 自动发现 desktop/core/ui 关联单测并�
   assert.deepEqual(desk, {
     testFiles: ['packages/desktop/__tests__/unit/demo.test.mjs'],
     buildCommand: 'node scripts/gates/build-desktop-unit.mjs src/renderer/services/demoSvc.ts',
-    minScore: 75,
+    tier: 'tier2',
+    minScore: 60,
+    excludedMutations: [...TIER_2_EXCLUDED_MUTATIONS],
     source: 'auto-desktop',
   });
 
   const core = discoverUnitTestsForSource('packages/core/src/math/calc.ts', REPO_ROOT, opts);
   assert.equal(core.source, 'auto-core');
+  assert.equal(core.tier, 'tier1');
+  assert.equal(core.minScore, 80);
+  assert.deepEqual(core.excludedMutations, [...TIER_1_EXCLUDED_MUTATIONS]);
   assert.deepEqual(core.testFiles, ['packages/core/__tests__/math/calc.test.mjs']);
 
   const ui = discoverUnitTestsForSource('packages/ui/src/lib/badge.ts', REPO_ROOT, opts);
   assert.equal(ui.source, 'auto-ui');
+  assert.equal(ui.tier, 'tier2');
+  assert.equal(ui.minScore, 60);
+  assert.deepEqual(ui.excludedMutations, [...TIER_2_EXCLUDED_MUTATIONS]);
   assert.deepEqual(ui.testFiles, ['packages/ui/__tests__/badge.test.mjs']);
 
   assert.equal(
@@ -623,25 +651,103 @@ test('planIncrementalMutationTargets: 覆盖已登记增量 diff、未登记自�
   );
   assert.ok(turnTarget);
   assert.equal(turnTarget.kind, 'diff');
+  assert.equal(turnTarget.tier, 'tier1');
   assert.deepEqual(turnTarget.mutate, ['packages/desktop/src/renderer/services/turnExecutionService.ts:10-20']);
   assert.equal(turnTarget.testFiles.length, 2);
   assert.equal(turnTarget.minScore, 80);
+  assert.deepEqual(turnTarget.excludedMutations, [...TIER_1_EXCLUDED_MUTATIONS]);
   assert.equal(turnTarget.allowZeroMutants, true);
 
-  // 2. 未登记源码自动发现单测
+  // 2. 未登记源码自动发现单测（desktop/renderer/services 归入 Tier 2 60%）
   const newTarget = plan.targets.find((t) =>
     t.mutate[0].startsWith('packages/desktop/src/renderer/services/newSvc.ts:'),
   );
   assert.ok(newTarget);
+  assert.equal(newTarget.tier, 'tier2');
+  assert.equal(newTarget.minScore, 60);
+  assert.deepEqual(newTarget.excludedMutations, [...TIER_2_EXCLUDED_MUTATIONS]);
   assert.deepEqual(newTarget.mutate, ['packages/desktop/src/renderer/services/newSvc.ts:5-8']);
   assert.deepEqual(newTarget.testFiles, ['packages/desktop/__tests__/unit/newSvc.test.mjs']);
 
-  // 3. 仅改测试文件触发 test-only 防删断言守卫
+  // 3. 仅改测试文件触发 test-only 防删断言守卫（保留老域原门槛 70）
   const cacheGuard = plan.targets.find((t) => t.id === 'cache');
   assert.ok(cacheGuard);
   assert.equal(cacheGuard.kind, 'test-only');
+  assert.equal(cacheGuard.tier, 'tier1');
+  assert.equal(cacheGuard.minScore, 70);
+  assert.deepEqual(cacheGuard.excludedMutations, [...TIER_1_EXCLUDED_MUTATIONS]);
   assert.equal(cacheGuard.allowZeroMutants, false);
 
   // 4. 无法定位测试的源码显式进入 unmappedSourceFiles，入口胶水 index.ts 不误报
   assert.deepEqual(plan.unmappedSourceFiles, ['packages/desktop/src/renderer/services/orphanSvc.ts']);
+});
+
+test('isTier1CorePath & resolveMutationPolicy: 自动分级 Tier 1 (80%) 与 Tier 2 (60% / .tsx 55%)', () => {
+  for (const tier1File of [
+    'packages/core/src/session/newEngine.ts',
+    'scripts/signing/check-signing.mjs',
+    'packages/desktop/scripts/desktop-signing-config.mjs',
+    'packages/mobile/scripts/android-signing-config.mjs',
+    'packages/desktop/src/main/ipcHandlers.ts',
+    'packages/desktop/src/renderer/gateway/newGateway.ts',
+    'packages/desktop/src/renderer/stream/newStream.ts',
+    'packages/desktop/src/renderer/viewport/newViewport.ts',
+  ]) {
+    assert.equal(isTier1CorePath(tier1File), true, `应识别为 Tier 1: ${tier1File}`);
+    const policy = resolveMutationPolicy(tier1File, [], { mode: 'diff' });
+    assert.equal(policy.tier, 'tier1');
+    assert.equal(policy.minScore, 80);
+    assert.deepEqual(policy.excludedMutations, [...TIER_1_EXCLUDED_MUTATIONS]);
+  }
+
+  for (const tier2File of [
+    'packages/ui/src/lib/markdown.ts',
+    'packages/desktop/src/renderer/mobile/mobileShellCoordinator.ts',
+    'packages/mobile/src/capacitor-bridge.ts',
+  ]) {
+    assert.equal(isTier1CorePath(tier2File), false, `不应识别为 Tier 1: ${tier2File}`);
+    const policy = resolveMutationPolicy(tier2File, [], { mode: 'diff' });
+    assert.equal(policy.tier, 'tier2');
+    assert.equal(policy.minScore, 60);
+    assert.deepEqual(policy.excludedMutations, [...TIER_2_EXCLUDED_MUTATIONS]);
+  }
+
+  const tsxPolicy = resolveMutationPolicy('packages/ui/src/components-react/Gallery.tsx', [], { mode: 'diff' });
+  assert.equal(tsxPolicy.tier, 'tier2');
+  assert.equal(tsxPolicy.minScore, 55);
+  assert.deepEqual(tsxPolicy.excludedMutations, [...TIER_2_EXCLUDED_MUTATIONS]);
+
+  // 已登记老核心域 (<80%) 在 diff 模式强制抬升至 80%，domain/test-only 模式保留原值
+  const legacyCoreDiff = resolveMutationPolicy(
+    'packages/core/src/cache/cacheMerge.ts',
+    [{ domainName: 'cache', cfg: { minScore: 70 } }],
+    { mode: 'diff' },
+  );
+  assert.equal(legacyCoreDiff.tier, 'tier1');
+  assert.equal(legacyCoreDiff.minScore, 80);
+
+  const legacyCoreDomain = resolveMutationPolicy(
+    'packages/core/src/cache/cacheMerge.ts',
+    [{ domainName: 'cache', cfg: { minScore: 70 } }],
+    { mode: 'domain' },
+  );
+  assert.equal(legacyCoreDomain.minScore, 70);
+
+  // 高阈值域 (>80%) 在 diff 模式保留更高阈值
+  const highCoreDiff = resolveMutationPolicy(
+    'packages/core/src/viewport/sessionScrollMemory.ts',
+    [{ domainName: 'viewport', cfg: { minScore: 90 } }],
+    { mode: 'diff' },
+  );
+  assert.equal(highCoreDiff.minScore, 90);
+
+  // 显式标注 tier: 'tier2' 的视图组件域保留 55% 与 Tier 2 降噪列表
+  const viewDomainDiff = resolveMutationPolicy(
+    'packages/ui/src/components-react/conversation/TurnDeliverables.tsx',
+    [{ domainName: 'mediaLightbox', cfg: { tier: 'tier2', minScore: 55 } }],
+    { mode: 'diff' },
+  );
+  assert.equal(viewDomainDiff.tier, 'tier2');
+  assert.equal(viewDomainDiff.minScore, 55);
+  assert.deepEqual(viewDomainDiff.excludedMutations, [...TIER_2_EXCLUDED_MUTATIONS]);
 });

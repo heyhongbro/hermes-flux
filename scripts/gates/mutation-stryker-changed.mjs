@@ -25,6 +25,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MUTATION_DOMAINS } from './lib/mutation-domains.mjs';
 import { assertMutationRegistryValid } from './lib/mutation-domain-alignment.mjs';
+import { resolveDomainTierPolicy, resolveMutationPolicy } from './lib/mutation-tiers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
@@ -235,10 +236,13 @@ export function discoverUnitTestsForSource(rawFile, repoRoot = REPO_ROOT, opts =
       }
     }
     if (matched.length === 0) return null;
+    const policy = resolveMutationPolicy(file, [], { mode: 'diff' });
     return {
       testFiles: matched.slice(0, MAX_DISCOVERED_TESTS),
       buildCommand: `node scripts/gates/build-desktop-unit.mjs ${relFromDesktop}`,
-      minScore: 75,
+      tier: policy.tier,
+      minScore: policy.minScore,
+      excludedMutations: policy.excludedMutations,
       source: 'auto-desktop',
     };
   }
@@ -261,10 +265,13 @@ export function discoverUnitTestsForSource(rawFile, repoRoot = REPO_ROOT, opts =
     }
     if (scored.length === 0) return null;
     scored.sort((a, b) => b.score - a.score || a.testRel.localeCompare(b.testRel));
+    const policy = resolveMutationPolicy(file, [], { mode: 'diff' });
     return {
       testFiles: scored.slice(0, MAX_DISCOVERED_TESTS).map((s) => s.testRel),
       buildCommand: 'npm run build:core',
-      minScore: 75,
+      tier: policy.tier,
+      minScore: policy.minScore,
+      excludedMutations: policy.excludedMutations,
       source: 'auto-core',
     };
   }
@@ -287,10 +294,13 @@ export function discoverUnitTestsForSource(rawFile, repoRoot = REPO_ROOT, opts =
     }
     if (scored.length === 0) return null;
     scored.sort((a, b) => b.score - a.score || a.testRel.localeCompare(b.testRel));
+    const policy = resolveMutationPolicy(file, [], { mode: 'diff' });
     return {
       testFiles: scored.slice(0, MAX_DISCOVERED_TESTS).map((s) => s.testRel),
       buildCommand: 'npm run build:ui',
-      minScore: 75,
+      tier: policy.tier,
+      minScore: policy.minScore,
+      excludedMutations: policy.excludedMutations,
       source: 'auto-ui',
     };
   }
@@ -421,7 +431,9 @@ export function planIncrementalMutationTargets(
 
     let testFiles = [];
     let buildCommand = '';
-    let minScore = 75;
+    let tier = 'tier2';
+    let minScore = 60;
+    let excludedMutations = [];
     let maxWallClockTimeout;
     let ignorePatterns;
     let sourceTag = '';
@@ -429,11 +441,9 @@ export function planIncrementalMutationTargets(
     if (matchedDomains.length > 0) {
       const testSet = new Set();
       const cmds = [];
-      const minScores = [];
       for (const { cfg } of matchedDomains) {
         for (const t of cfg.testFiles || []) testSet.add(toPosix(t));
         if (cfg.buildCommand) cmds.push(cfg.buildCommand);
-        if (typeof cfg.minScore === 'number') minScores.push(cfg.minScore);
         if (typeof cfg.maxWallClockTimeout === 'number') {
           maxWallClockTimeout = Math.max(maxWallClockTimeout ?? 0, cfg.maxWallClockTimeout);
         }
@@ -447,9 +457,12 @@ export function planIncrementalMutationTargets(
           if (changedSet.has(t)) testSet.add(t);
         }
       }
+      const policy = resolveMutationPolicy(file, matchedDomains, { mode: 'diff' });
       testFiles = [...testSet];
       buildCommand = mergeDesktopBuildCommands(cmds);
-      minScore = minScores.length > 0 ? Math.min(...minScores) : 75;
+      tier = policy.tier;
+      minScore = policy.minScore;
+      excludedMutations = policy.excludedMutations;
       sourceTag = `domain:${matchedDomains.map((d) => d.domainName).join('+')}`;
     } else {
       const discovered = discoverUnitTestsForSource(file, repoRoot, opts);
@@ -457,9 +470,12 @@ export function planIncrementalMutationTargets(
         unmappedSourceFiles.push(file);
         continue;
       }
+      const fallbackPolicy = resolveMutationPolicy(file, [], { mode: 'diff' });
       testFiles = discovered.testFiles;
       buildCommand = discovered.buildCommand;
+      tier = discovered.tier ?? fallbackPolicy.tier;
       minScore = discovered.minScore;
+      excludedMutations = discovered.excludedMutations ?? fallbackPolicy.excludedMutations;
       sourceTag = discovered.source;
     }
 
@@ -478,10 +494,12 @@ export function planIncrementalMutationTargets(
       kind: 'diff',
       domain: id,
       title,
+      tier,
       mutate: mutateSpecs,
       testFiles,
       buildCommand,
       minScore,
+      excludedMutations,
       allowZeroMutants: true,
       scoreMode: 'full',
       ...(maxWallClockTimeout !== undefined ? { maxWallClockTimeout } : {}),
@@ -492,6 +510,8 @@ export function planIncrementalMutationTargets(
       domain: id,
       title,
       kind: 'diff',
+      tier,
+      minScore,
       reasons: [`${sourceTag}`, ...mutateSpecs],
     });
     coveredDiffFiles.add(file);
@@ -508,15 +528,18 @@ export function planIncrementalMutationTargets(
     }
 
     const scoreMode = cfg.partialFile ? 'covered' : 'full';
+    const domainPolicy = resolveDomainTierPolicy(cfg);
     const target = {
       id: domainName,
       kind: 'test-only',
       domain: domainName,
       title: cfg.title || domainName,
+      tier: domainPolicy.tier,
       mutate: [...(cfg.mutate || [])],
       testFiles: [...(cfg.testFiles || [])],
       buildCommand: cfg.buildCommand,
       minScore: cfg.minScore,
+      excludedMutations: domainPolicy.excludedMutations,
       allowZeroMutants: false,
       scoreMode,
       ...(typeof cfg.maxWallClockTimeout === 'number' ? { maxWallClockTimeout: cfg.maxWallClockTimeout } : {}),
@@ -527,6 +550,8 @@ export function planIncrementalMutationTargets(
       domain: domainName,
       title: target.title,
       kind: 'test-only',
+      tier: domainPolicy.tier,
+      minScore: cfg.minScore,
       reasons: changedTests.map((t) => `test:${t}`),
     });
   }
@@ -690,16 +715,19 @@ export function runChangedMutationGate(options = {}) {
 
   if (req.manualDomain) {
     const cfg = domains[req.manualDomain];
+    const manualPolicy = resolveDomainTierPolicy(cfg);
     targets = [
       {
         id: req.manualDomain,
         kind: 'manual',
         domain: req.manualDomain,
         title: cfg?.title || req.manualDomain,
+        tier: manualPolicy.tier,
         mutate: [...(cfg?.mutate || [])],
         testFiles: [...(cfg?.testFiles || [])],
         buildCommand: cfg?.buildCommand,
-        minScore: cfg?.minScore ?? 75,
+        minScore: cfg?.minScore ?? manualPolicy.minScore,
+        excludedMutations: manualPolicy.excludedMutations,
         allowZeroMutants: false,
         scoreMode: cfg?.partialFile ? 'covered' : 'full',
       },
@@ -709,6 +737,8 @@ export function runChangedMutationGate(options = {}) {
         domain: req.manualDomain,
         title: cfg?.title || req.manualDomain,
         kind: 'manual',
+        tier: manualPolicy.tier,
+        minScore: cfg?.minScore ?? manualPolicy.minScore,
         reasons: ['manual:workflow_dispatch'],
       },
     ];
@@ -774,7 +804,8 @@ export function runChangedMutationGate(options = {}) {
   } else {
     log(`  · 规划 ${details.length} 个增量变异目标:`);
     for (const item of details) {
-      log(`    - [${item.domain}] (${item.kind}) ${item.title} -> ${item.reasons.join(', ')}`);
+      const tierBadge = item.tier ? ` [${item.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} ≥${item.minScore}%]` : '';
+      log(`    - [${item.domain}] (${item.kind})${tierBadge} ${item.title} -> ${item.reasons.join(', ')}`);
     }
   }
   if (unmappedSourceFiles.length > 0) {
@@ -845,6 +876,8 @@ export function runChangedMutationGate(options = {}) {
     outcomes.push({
       domain: target.id,
       kind: target.kind,
+      tier: target.tier,
+      minScore: target.minScore,
       reasons: detail ? detail.reasons : target.mutate,
       ok,
       elapsedSec,
@@ -858,10 +891,11 @@ export function runChangedMutationGate(options = {}) {
       '',
       `- 基线：\`${baseLabel}\` · 增量目标 ${outcomes.length} 个 · 失败 ${failedCount} 个`,
       '',
-      '| 目标 | 模式 | 触发原因 / Diff 范围 | 结果 | 耗时 |',
-      '| --- | --- | --- | --- | ---: |',
+      '| 目标 | 分层 | 门槛 | 模式 | 触发原因 / Diff 范围 | 结果 | 耗时 |',
+      '| --- | --- | ---: | --- | --- | --- | ---: |',
       ...outcomes.map(
-        (o) => `| \`${o.domain}\` | ${o.kind} | ${o.reasons.join(', ')} | ${o.ok ? 'PASS' : 'FAIL'} | ${o.elapsedSec}s |`,
+        (o) =>
+          `| \`${o.domain}\` | ${o.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} | ≥${o.minScore}% | ${o.kind} | ${o.reasons.join(', ')} | ${o.ok ? 'PASS' : 'FAIL'} | ${o.elapsedSec}s |`,
       ),
       ...(unmappedSourceFiles.length > 0
         ? ['', `- 未定位单测的源码变更（${unmappedSourceFiles.length} 个）：${unmappedSourceFiles.map((f) => `\`${f}\``).join(', ')}`]
