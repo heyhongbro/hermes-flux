@@ -624,6 +624,7 @@ test('deliverables: 覆盖 pushDeliverable 合并升级、时间戳边界、isAu
     content: 'MEDIA:/out/b1.png',
   });
   assert.equal(boundary1e11[0]?.modifiedAt, 1e14);
+  assert.equal(boundary1e11[0]?.name, 'b1.png');
 
   const boundary1e11Plus = extractMessageDeliverables({
     id: 'b2',
@@ -651,6 +652,23 @@ test('deliverables: 覆盖 pushDeliverable 合并升级、时间戳边界、isAu
   });
   assert.equal(epochNegIso[0]?.modifiedAt, undefined);
   assert.equal(epochNegIso[0]?.timestampLabel, '1969-12-31T00:00:00.000Z');
+
+  const zeroNumTs = extractMessageDeliverables({
+    id: 'zero-num-ts',
+    role: 'assistant',
+    timestamp: 0,
+    content: 'MEDIA:/out/zero-num.png',
+  });
+  assert.equal('modifiedAt' in zeroNumTs[0], false);
+
+  const epochZeroIso = extractMessageDeliverables({
+    id: 'epoch-zero-iso',
+    role: 'assistant',
+    timestamp: '1970-01-01T00:00:00.000Z',
+    content: 'MEDIA:/out/epoch-zero.png',
+  });
+  assert.equal(epochZeroIso[0]?.modifiedAt, undefined);
+  assert.equal(epochZeroIso[0]?.timestampLabel, '1970-01-01T00:00:00.000Z');
 
   const paddedTs = extractMessageDeliverables({
     id: 'pad',

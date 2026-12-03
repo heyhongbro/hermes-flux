@@ -698,22 +698,9 @@ function resolveDeliverableTimestamp(
 export function isAutoClickableProseFilePath(raw: string): boolean {
   const candidate = normalizeCandidateTarget(raw || '');
   if (!candidate) return false;
-  const lower = candidate.toLowerCase();
-  if (
-    lower.startsWith('http://') ||
-    lower.startsWith('https://') ||
-    lower.startsWith('mailto:') ||
-    lower.startsWith('tel:') ||
-    lower.startsWith('javascript:') ||
-    lower.startsWith('vbscript:') ||
-    lower.startsWith('data:') ||
-    lower.startsWith('blob:') ||
-    candidate.startsWith('#')
-  ) {
-    return false;
-  }
   const clean = candidate.split(/[?#]/)[0].replace(/\\/g, '/');
   if (!clean || clean.endsWith('/')) return false;
+  // 仅放行 /、~/ 或盘符绝对路径，天然拦截 http(s)/mailto/tel/javascript/vbscript/data/blob 等协议及 # 锚点
   const isAbsOrHome = clean.startsWith('/') || clean.startsWith('~/') || /^[a-zA-Z]:\//.test(clean);
   if (!isAbsOrHome) return false;
   if (clean.startsWith('/')) {

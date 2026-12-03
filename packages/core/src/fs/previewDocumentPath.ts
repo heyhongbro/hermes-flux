@@ -335,14 +335,14 @@ function resolvePathInherentContainerRoot(normDocDir: string): string {
   const winMatch = /^([A-Za-z]:\/)(.*)$/.exec(normDocDir);
   const isWin = Boolean(winMatch);
   const prefix = winMatch ? winMatch[1] : '/';
-  const rest = winMatch ? winMatch[2] : normDocDir.slice(1);
+  const rest = winMatch ? winMatch[2] : normDocDir;
   const segments = rest.split('/').filter(Boolean);
   const minContainerIdx = isWin ? 0 : 1;
   for (let idx = minContainerIdx; idx + 1 < segments.length; idx += 1) {
     if (!PREVIEW_CONTAINER_DIR_NAMES.has(segments[idx].toLowerCase())) continue;
     const candidate = `${prefix}${segments.slice(0, idx + 2).join('/')}`;
     const valid = normalizeValidBaseDir(candidate);
-    if (valid && isPathWithinScope(valid, normDocDir)) {
+    if (valid) {
       return valid;
     }
   }
