@@ -27,6 +27,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MUTATION_DOMAINS } from './lib/mutation-domains.mjs';
 import { assertMutationRegistryValid } from './lib/mutation-domain-alignment.mjs';
+import { resolveDomainTierPolicy } from './lib/mutation-tiers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
@@ -239,6 +240,9 @@ export function buildStrykerConfig(domain, domainConfig, opts = {}) {
   for (const p of extraIgnore) {
     if (!ignorePatterns.includes(p)) ignorePatterns.push(p);
   }
+  const excludedMutations = Array.isArray(domainConfig.excludedMutations)
+    ? [...new Set(domainConfig.excludedMutations.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim()))]
+    : [];
 
   return {
     /**
@@ -251,6 +255,7 @@ export function buildStrykerConfig(domain, domainConfig, opts = {}) {
       testFiles: domainConfig.testFiles,
     },
     mutate: domainConfig.mutate,
+    ...(excludedMutations.length > 0 ? { mutator: { excludedMutations } } : {}),
     buildCommand: domainConfig.buildCommand || 'npm run build:core',
     reporters: ['progress', 'clear-text', 'json'],
     jsonReporter: {
@@ -564,6 +569,10 @@ function loadTargetJsonConfig(targetJsonPath) {
       testFiles: raw.testFiles,
       buildCommand: typeof raw.buildCommand === 'string' && raw.buildCommand.trim() ? raw.buildCommand : 'npm run build:core',
       minScore,
+      tier: raw.tier === 'tier1' || raw.tier === 'tier2' ? raw.tier : undefined,
+      excludedMutations: Array.isArray(raw.excludedMutations)
+        ? raw.excludedMutations.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim())
+        : undefined,
       allowZeroMutants: Boolean(raw.allowZeroMutants),
       scoreMode: raw.scoreMode === 'covered' ? 'covered' : 'full',
       maxWallClockTimeout: typeof raw.maxWallClockTimeout === 'number' ? raw.maxWallClockTimeout : undefined,
@@ -599,8 +608,11 @@ function main() {
   } else {
     runId = req.domain;
     const rawDomain = MUTATION_DOMAINS[req.domain];
+    const tierPolicy = resolveDomainTierPolicy(rawDomain);
     domainConfig = {
       ...rawDomain,
+      tier: tierPolicy.tier,
+      excludedMutations: tierPolicy.excludedMutations,
       scoreMode: rawDomain.partialFile ? 'covered' : 'full',
     };
     const registryCheck = assertMutationRegistryValid([req.domain], MUTATION_DOMAINS, { repoRoot: REPO_ROOT });
@@ -624,6 +636,12 @@ function main() {
 
   console.log(`${C.cyan}${C.bold}Stryker 自动化变异测试${C.reset}`);
   console.log(`  目标标识: ${C.bold}${domainConfig.title}${C.reset} [${runId}]`);
+  if (domainConfig.tier) {
+    console.log(`  分层级别: ${domainConfig.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} (门禁 ≥${domainConfig.minScore}%)`);
+  }
+  if (Array.isArray(domainConfig.excludedMutations) && domainConfig.excludedMutations.length > 0) {
+    console.log(`  屏蔽变异器: ${domainConfig.excludedMutations.join(', ')}`);
+  }
   console.log(`  计分口径: ${domainConfig.scoreMode === 'covered' ? '被测覆盖分 (coveredScore)' : '全量变异分 (mutationScore)'}`);
   console.log(`  并发度:   ${req.concurrency}`);
   console.log(`  变异目标: ${domainConfig.mutate.join(', ')}`);

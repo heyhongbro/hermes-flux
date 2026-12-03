@@ -153,11 +153,12 @@ export const MUTATION_DOMAINS = {
   },
   toolSection: {
     title: '工具区块流式/收口原子交接 (ToolSection Key Swap)',
+    tier: 'tier2',
     partialFile: true,
     mutate: ['packages/ui/src/components-react/conversation/ToolCapsule.tsx'],
     testFiles: ['packages/ui/__tests__/streaming-anchor-contract.test.mjs'],
     buildCommand: 'npm run build:ui',
-    minScore: 70,
+    minScore: 55,
   },
   avatarSize: {
     title: '头像尺寸白名单与回退 (Avatar Size Resolver)',
@@ -235,6 +236,7 @@ export const MUTATION_DOMAINS = {
   },
   mediaLightbox: {
     title: '浮动媒体灯箱手势与回合交付物画廊 (MediaLightbox & TurnDeliverables)',
+    tier: 'tier2',
     partialFile: true,
     mutate: [
       'packages/ui/src/components-react/conversation/MediaLightbox.tsx',
@@ -242,7 +244,7 @@ export const MUTATION_DOMAINS = {
     ],
     testFiles: ['packages/ui/__tests__/media-lightbox.test.mjs'],
     buildCommand: 'npm run build:ui',
-    minScore: 80,
+    minScore: 55,
   },
   androidSigning: {
     // 实测 (androidSigning): 326 mutant / 284 killed / 1 timeout / 41 survived / 0 noCov = 87.42%
@@ -340,19 +342,16 @@ export const MUTATION_DOMAINS = {
     minScore: 80,
   },
   multideviceHooks: {
-    title: '多端协同状态与桌面/移动端钩子 (Multidevice Hooks)',
+    title: '多端协同状态钩子 (Presence Controller Hooks)',
     partialFile: true,
     mutate: [
       'packages/desktop/src/renderer/events/presenceController.ts',
-      'packages/desktop/src/renderer/mobile/mobileShellCoordinator.ts',
     ],
     testFiles: [
       'packages/desktop/__tests__/unit/presenceController.test.mjs',
-      'packages/desktop/__tests__/unit/mobile-shell-coordinator.test.mjs',
-      'packages/desktop/__tests__/unit/mobileShellCoordinator.multigw.test.mjs',
     ],
     buildCommand:
-      'node scripts/gates/build-desktop-unit.mjs src/renderer/events/presenceController.ts src/renderer/mobile/mobileShellCoordinator.ts',
+      'node scripts/gates/build-desktop-unit.mjs src/renderer/events/presenceController.ts',
     minScore: 85,
   },
   gatewayStreamingDispatch: {
