@@ -146,7 +146,7 @@ export type TurnAction =
       displayText?: string;
       displayKind?: string;
     }
-  | { type: 'turn-completed'; sessionId?: string; finalText?: string }
+  | { type: 'turn-completed'; sessionId?: string; finalText?: string; turnStatus?: 'complete' | 'error' | 'interrupted' }
   | { type: 'turn-failed'; sessionId?: string; message: string }
   | { type: 'append-content'; messageId: string; text: string; turnId?: string; segment?: number; offset?: number }
   | { type: 'append-thought'; messageId: string; text: string }
@@ -897,6 +897,10 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
       const completeAction: TurnAction = { type: 'turn-completed' };
       if (frameSessionId) completeAction.sessionId = frameSessionId;
       if (finalText) completeAction.finalText = finalText;
+      const rawStatus = asText(payload.status).trim().toLowerCase();
+      if (rawStatus === 'complete' || rawStatus === 'error' || rawStatus === 'interrupted') {
+        completeAction.turnStatus = rawStatus;
+      }
       actions.push(completeAction);
       // The turn usually produced the first persisted message of a new session,
       // so the rail must be refreshed at the same moment the composer unlocks.

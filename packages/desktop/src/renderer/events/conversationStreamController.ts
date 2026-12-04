@@ -245,9 +245,7 @@ export function createConversationStreamController(
     await messageActionController.executeCopy(
       btn,
       state.messages,
-      safeCopyText,
-      setTimedDockNotice,
-      t('common.copied')
+      safeCopyText
     );
   }
 

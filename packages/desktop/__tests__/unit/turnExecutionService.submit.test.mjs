@@ -615,6 +615,10 @@ test('TurnExecutionService: 并发提交 queued / steered / redirected 占位撤
       },
     };
     const { deps, state } = createMockTurnDeps({ gatewayClient: raceClient });
+    const interrupted = [];
+    const submitted = [];
+    deps.onSessionInterrupted = (sid, gw) => interrupted.push({ sid, gw });
+    deps.onTurnSubmitted = (sid, gw) => submitted.push({ sid, gw });
     deps.onQueuedSubmitRace = (sid) => raceCallbacks.push(sid);
     state.messages = [];
     state.queuedMessages = [];
@@ -622,11 +626,23 @@ test('TurnExecutionService: 并发提交 queued / steered / redirected 占位撤
     const svc = createTurnExecutionService(deps);
     await svc.sendMessage('desktop prompt');
     assert.equal(state.messages.length, 0, 'queued 竞态必须同时撤下本地用户泡与空助手泡');
-    assert.deepEqual(state.queuedMessages, [{ id: 'adm-race-1', admissionId: 'adm-race-1', text: 'desktop prompt' }]);
+    assert.deepEqual(state.queuedMessages, [
+      {
+        id: 'adm-race-1',
+        admissionId: 'adm-race-1',
+        text: 'desktop prompt',
+        sessionId: 'sess-1',
+        source: 'canonical',
+        controls: ['edit', 'steer', 'cancel'],
+      },
+    ]);
     assert.deepEqual(raceCallbacks, ['sess-1']);
 
     mode = 'steered';
     await svc.sendMessage('steer msg');
+    assert.equal(submitted.length, 2);
+    await svc.interruptTurn();
+    assert.equal(interrupted.length, 1);
     assert.equal(state.messages.filter((m) => m.role === 'user').length, 1, 'steered 竞态保留已绑定 rowId 的用户泡');
     assert.equal(state.messages.filter((m) => m.role === 'assistant').length, 0, 'steered 竞态必须撤下本地空助手占位泡');
     assert.deepEqual(raceCallbacks, ['sess-1', 'sess-1']);

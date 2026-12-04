@@ -101,6 +101,7 @@ Engineering documentation under `docs/`:
 - [Testing Strategy & Gate Architecture](docs/testing-strategy.md)
 - [Formal Invariants Map](docs/invariants.md)
 - [Gateway RPC Contract Index](docs/gateway/README.md)
+- [Canonical Dual-Protocol Roadmap](docs/roadmap.md)
 - [Cross-Platform Release Signing Guide](docs/testing/cross-platform-release-signing.md)
 
 ---

@@ -224,4 +224,49 @@ test('Message Action Bar - 生产模块真实单测与变异不变量检验 (Zer
     );
     assert.equal(failRes.success, false, '输入框不存在时必须返回失败且不抛错');
   });
+
+  await t.test('7. MessageActionController 生产控制器: executeCopy 原地绿色对号反馈、连点去抖且不触发上方通知', async (t2) => {
+    t2.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const controller = new MessageActionController();
+      const notices = [];
+      const attrs = new Map([['data-tooltip', '复制'], ['data-msg-id', 'u1']]);
+      const mockBtn = {
+        innerHTML: '<svg class="orig-copy"></svg>',
+        getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        removeAttribute: (k) => attrs.delete(k),
+        closest: () => null,
+      };
+      const messages = [{ id: 'u1', role: 'user', content: '复制内容' }];
+
+      const ok = await controller.executeCopy(
+        mockBtn,
+        messages,
+        async () => true,
+        (msg) => notices.push(msg),
+        '已复制'
+      );
+      assert.equal(ok, true);
+      assert.equal(notices.length, 0, '复制成功不得触发输入框上方通知');
+      assert.equal(attrs.get('data-copied'), 'true');
+      assert.equal(attrs.has('data-tooltip'), false, '绿色对号期间不得弹出已复制 tooltip');
+      assert.ok(mockBtn.innerHTML.includes('lucide-check'));
+
+      t2.mock.timers.tick(1500);
+      assert.equal(attrs.has('data-copied'), false);
+      assert.equal(attrs.get('data-tooltip'), '复制');
+      assert.equal(mockBtn.innerHTML, '<svg class="orig-copy"></svg>');
+
+      // 复制失败或空内容时返回 false 且不改按钮状态
+      const failed = await controller.executeCopy(mockBtn, messages, async () => false);
+      assert.equal(failed, false);
+      assert.equal(attrs.has('data-copied'), false);
+
+      const empty = await controller.executeCopy(mockBtn, [], async () => true);
+      assert.equal(empty, false);
+    } finally {
+      t2.mock.timers.reset();
+    }
+  });
 });

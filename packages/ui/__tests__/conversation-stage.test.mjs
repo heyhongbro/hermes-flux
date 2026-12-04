@@ -8,7 +8,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ConversationStage, TurnGroup, groupTurns } from '../dist/components-react/conversation/index.js';
+import { ConversationStage, ConversationMessageFooter, TurnGroup, groupTurns } from '../dist/components-react/conversation/index.js';
+import { flashCopyButtonSuccess } from '../dist/lib/messageCopyFeedback.js';
+import { createHookDriver, findAll } from './helpers/reactHookDriver.mjs';
 
 const base = {
   mode: 'scratchpad',
@@ -102,14 +104,21 @@ test('display_kind：model_switch 画时间线标记，不画用户气泡', () =
   assert.ok(!html.includes('id="msg-content-e1"'), '事件行不得使用助手正文锚点');
 });
 
-test('display_kind：steer 仍画用户气泡且展示原话', () => {
+test('display_kind：steer 仍画用户气泡且展示原话与 Steer 微标签', () => {
   const snapshot = {
     ...base,
-    messages: [{ id: 's1', role: 'user', content: '用户自己的话', displayKind: 'steer' }],
+    messages: [
+      { id: 'u-normal', role: 'user', content: '普通提问', displayKind: 'user' },
+      { id: 's1', role: 'user', content: '用户自己的话', displayKind: 'steer' },
+    ],
   };
   const html = renderToStaticMarkup(React.createElement(ConversationStage, { snapshot }));
   assert.ok(html.includes('用户自己的话'), 'steer 必须展示用户原话');
   assert.ok(html.includes('conv-message--user'), 'steer 仍是用户气泡');
+  assert.ok(html.includes('data-testid="msg-steer-badge"'), 'steer 必须渲染 Steer 微标签');
+  assert.ok(html.includes('conv-steer-badge'), 'steer 微标签必须带样式类');
+  assert.ok(html.includes('>Steer<'), 'steer 微标签必须展示 Steer 文案');
+  assert.equal((html.match(/data-testid="msg-steer-badge"/g) || []).length, 1, '普通 user 消息不得渲染 Steer 微标签');
 });
 
 test('display_kind：时间线文案按 displayMetadata 分派', async (t) => {
@@ -268,5 +277,146 @@ test('TurnGroup: toolCalls MEDIA 交付提取、readOnly/user 门控、knownFile
   assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onDownloadMediaItem: fn2 }), false);
   assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onDownloadDeliverables: fn2 }), false);
   assert.equal(TurnGroup.compare(propsBase, { ...propsBase, onShareDeliverables: fn2 }), false);
+});
+
+function createMockCopyBtn(initialHtml = '<svg class="copy"></svg>', initialTooltip = '复制') {
+  const attrs = new Map();
+  if (initialTooltip !== null) {
+    attrs.set('data-tooltip', initialTooltip);
+  }
+  return {
+    innerHTML: initialHtml,
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+    attrs,
+  };
+}
+
+test('flashCopyButtonSuccess: 原地切换绿色对号并在 1.5s 后恢复，期间隐藏 tooltip 且支持连点去抖', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const btn = createMockCopyBtn('<svg class="orig"></svg>', '复制');
+    flashCopyButtonSuccess(btn, 1500);
+    assert.equal(btn.getAttribute('data-copied'), 'true');
+    assert.equal(btn.getAttribute('data-tooltip'), null, '已复制状态不得弹出 data-tooltip 提示框');
+    assert.ok(btn.innerHTML.includes('lucide-check'));
+
+    // 700ms 时再次连点：不得把对号当原图标，且重新计时
+    t.mock.timers.tick(700);
+    flashCopyButtonSuccess(btn, 1500);
+    t.mock.timers.tick(900);
+    assert.equal(btn.getAttribute('data-copied'), 'true', '重置后定时器尚未到期，仍应保持对号');
+
+    t.mock.timers.tick(600);
+    assert.equal(btn.getAttribute('data-copied'), null);
+    assert.equal(btn.getAttribute('data-tooltip'), '复制');
+    assert.equal(btn.innerHTML, '<svg class="orig"></svg>');
+
+    // 无初始 data-tooltip 时：到期后仍不生成 data-tooltip
+    const bareBtn = createMockCopyBtn('<svg class="bare"></svg>', null);
+    flashCopyButtonSuccess(bareBtn, 1500);
+    assert.equal(bareBtn.getAttribute('data-tooltip'), null);
+    t.mock.timers.tick(1500);
+    assert.equal(bareBtn.getAttribute('data-tooltip'), null);
+    assert.equal(bareBtn.innerHTML, '<svg class="bare"></svg>');
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test('ConversationMessageFooter: onCopyMessage 直连回调触发原地绿色对号（同步/异步与失败分支）', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const driver = createHookDriver();
+
+    // 1) compactActions=true + 异步返回 true
+    let asyncResolve;
+    const asyncMount = driver.mount(() =>
+      React.createElement(ConversationMessageFooter, {
+        message: { id: 'm-async', role: 'user', content: 'hello' },
+        mode: 'scratchpad',
+        role: 'user',
+        compactActions: true,
+        onCopyMessage: () =>
+          new Promise((resolve) => {
+            asyncResolve = resolve;
+          }),
+      }),
+    );
+    const compactCopyBtn = findAll(
+      asyncMount.tree,
+      (el) => el.type === 'button' && el.props['data-action'] === 'copy-msg',
+    )[0];
+    const domBtn1 = createMockCopyBtn('<svg class="copy"></svg>', '复制');
+    compactCopyBtn.props.onClick({ currentTarget: domBtn1 });
+    assert.equal(domBtn1.getAttribute('data-copied'), null, '异步尚未 resolve 前不切换');
+    asyncResolve(true);
+    await Promise.resolve();
+    assert.equal(domBtn1.getAttribute('data-copied'), 'true');
+    t.mock.timers.tick(1500);
+    assert.equal(domBtn1.getAttribute('data-copied'), null);
+    asyncMount.unmount();
+
+    // 2) compactActions=false + 同步返回 false 不切对号，返回 undefined/true 切对号
+    const syncFalseMount = driver.mount(() =>
+      React.createElement(ConversationMessageFooter, {
+        message: { id: 'm-sync', role: 'assistant', content: 'world' },
+        mode: 'scratchpad',
+        role: 'assistant',
+        compactActions: false,
+        onCopyMessage: () => false,
+      }),
+    );
+    const desktopCopyBtn = findAll(
+      syncFalseMount.tree,
+      (el) => el.type === 'button' && el.props['data-action'] === 'copy-msg',
+    )[0];
+    const domBtn2 = createMockCopyBtn('<svg class="copy"></svg>', '复制');
+    desktopCopyBtn.props.onClick({ currentTarget: domBtn2 });
+    assert.equal(domBtn2.getAttribute('data-copied'), null);
+    syncFalseMount.unmount();
+
+    const syncOkMount = driver.mount(() =>
+      React.createElement(ConversationMessageFooter, {
+        message: { id: 'm-sync-ok', role: 'assistant', content: 'world' },
+        mode: 'scratchpad',
+        role: 'assistant',
+        compactActions: false,
+        onCopyMessage: () => {},
+      }),
+    );
+    const desktopCopyBtnOk = findAll(
+      syncOkMount.tree,
+      (el) => el.type === 'button' && el.props['data-action'] === 'copy-msg',
+    )[0];
+    desktopCopyBtnOk.props.onClick({ currentTarget: domBtn2 });
+    assert.equal(domBtn2.getAttribute('data-copied'), 'true');
+    t.mock.timers.tick(1500);
+    assert.equal(domBtn2.getAttribute('data-copied'), null);
+    syncOkMount.unmount();
+
+    // 3) 异步返回 false 不切对号
+    const asyncFailMount = driver.mount(() =>
+      React.createElement(ConversationMessageFooter, {
+        message: { id: 'm-async-fail', role: 'user', content: 'fail' },
+        mode: 'scratchpad',
+        role: 'user',
+        compactActions: true,
+        onCopyMessage: async () => false,
+      }),
+    );
+    const failCopyBtn = findAll(
+      asyncFailMount.tree,
+      (el) => el.type === 'button' && el.props['data-action'] === 'copy-msg',
+    )[0];
+    const domBtn3 = createMockCopyBtn('<svg class="copy"></svg>', '复制');
+    failCopyBtn.props.onClick({ currentTarget: domBtn3 });
+    await Promise.resolve();
+    assert.equal(domBtn3.getAttribute('data-copied'), null);
+    asyncFailMount.unmount();
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 

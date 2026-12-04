@@ -67,6 +67,8 @@ import {
   applyLeftRailLayout,
   resolveLeftRailLayout,
   saveLeftRailLayout,
+  resolveFollowUpMode,
+  saveFollowUpMode,
   safeSetItem,
   setLocale,
   messageKeyForVerdict,
@@ -906,6 +908,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       platform: state.platform,
       busy: state.settingsBusy,
       presenceLayout: state.presenceLayout,
+      followUpMode: state.followUpMode,
     };
   }
 
@@ -969,6 +972,12 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         state.presenceLayout = layout === 'dock' ? 'dock' : 'stage';
         deps.writePresenceLayout(state.presenceLayout);
         deps.onPresenceLayoutChanged();
+        deps.render();
+      },
+      onFollowUpModeChange: (mode) => {
+        const nextMode = resolveFollowUpMode(mode);
+        state.followUpMode = nextMode;
+        saveFollowUpMode(nextMode);
         deps.render();
       },
       onLocaleChange: (locale) => {

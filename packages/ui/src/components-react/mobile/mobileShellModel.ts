@@ -139,6 +139,7 @@ export interface MobileHomeModelInput {
   containerCollapsed?: OrgContainerCollapseState;
   hiddenProjectIds?: readonly string[];
   showDoneSection?: boolean;
+  showGatewayBadge?: boolean;
   doneLoading?: boolean;
   doneError?: string;
   profileName: string;
@@ -252,6 +253,7 @@ export interface MobileDoneSectionVM {
 
 export interface MobileHomeModel {
   isMultiGateway: boolean;
+  showGatewayBadge: boolean;
   searchQuery: string;
   isSearching: boolean;
   botsSection: MobileHomeSectionVM<MobileBotRowVM>;
@@ -500,6 +502,7 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
 
   return {
     isMultiGateway,
+    showGatewayBadge: input.showGatewayBadge === true,
     searchQuery: input.searchQuery || '',
     isSearching,
     botsSection: {

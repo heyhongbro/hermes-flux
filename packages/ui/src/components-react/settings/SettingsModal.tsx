@@ -314,7 +314,7 @@ export function ProjectsPanel({
                 {actions.onRefreshProjects ? (
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="xs"
                     type="button"
                     disabled={snapshot.busy || !isConnected}
                     onClick={actions.onRefreshProjects}
@@ -325,7 +325,8 @@ export function ProjectsPanel({
                 ) : null}
                 {actions.onCreateProject ? (
                   <Button
-                    size="sm"
+                    variant="outline"
+                    size="xs"
                     type="button"
                     disabled={snapshot.busy || !isConnected}
                     data-testid="settings-project-open-create-btn"

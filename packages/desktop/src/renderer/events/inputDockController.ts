@@ -42,11 +42,14 @@ import {
   planEnterAction,
   resolveComposerPhase,
   shouldShowQueueButton,
-  applyEnqueueReceipt,
-  planEnqueue,
-  planQueueAction,
-  queuedAfterAction,
+  projectVisibleQueueForDock,
 } from '../queueControl.js';
+import {
+  drainNextLocalQueueItem,
+  executeEnqueueDraft,
+  executeQueueAction,
+  type QueueActionHandlerDeps,
+} from './queueActionHandler.js';
 import { parseMentionToken } from '../mentionToken.js';
 import { dispatchSlashCommand } from './slashCommandRunner.js';
 export { dispatchSlashCommand };
@@ -75,7 +78,17 @@ export interface InputDockControllerDeps {
   readonly switchApproval?: (mode: 'manual' | 'smart' | 'off') => Promise<void>;
   readonly switchReasoning?: (level: AppState['reasoningLevel']) => Promise<void>;
   readonly onModelMenuStateChange?: (open: boolean) => void;
-  readonly getGatewayClient?: () => { call: <TResult = unknown, TParams = unknown>(method: string, params?: TParams) => Promise<TResult> } | null;
+  readonly getGatewayClient?: () => {
+    call: <TResult = unknown, TParams = unknown>(method: string, params?: TParams) => Promise<TResult>;
+    isSessionAuthority?: () => boolean;
+    getSessionAuthority?: () => boolean;
+  } | null;
+  readonly getSessionProtocol?: (sessionId?: string | null) => 'classic' | 'canonical';
+  readonly getGatewaySessionAuthority?: (gatewayId?: string) => boolean;
+  readonly sendBackgroundQueuedMessage?: (sessionId: string, gatewayId: string | undefined, text: string) => Promise<boolean>;
+  readonly isAutoDrainPausedForSession?: (sessionId: string, gatewayId?: string) => boolean;
+  readonly clearAutoDrainPauseForSession?: (sessionId: string, gatewayId?: string) => void;
+  readonly onSteerAccepted?: (input: { sessionId: string; gatewayId?: string; text: string }) => void;
   readonly ensureLiveSessionId?: () => Promise<string | null>;
   readonly createNewSession?: () => Promise<void>;
   readonly sendMessage?: (text: string) => Promise<void>;
@@ -86,6 +99,7 @@ export interface InputDockControllerDeps {
 
 export class InputDockController {
   private isComposing = false;
+  private localQueueSeq = 0;
   private readonly modelCascadeManager: ModelCascadeManager;
 
   constructor(private readonly deps: InputDockControllerDeps) {
@@ -185,159 +199,46 @@ export class InputDockController {
     }
   }
 
+  private buildQueueActionDeps(): QueueActionHandlerDeps {
+    return {
+      ...this.deps,
+      assembleDraftText: (v: string) => this.assembleDraftText(v),
+      syncComposerBadges: () => this.syncComposerBadges(),
+      nextLocalSeq: () => ++this.localQueueSeq,
+    };
+  }
+
   /**
-   * 将当前输入框草稿加入待发送队列（运行中专用）
+   * 将当前输入框草稿加入待发送队列或直接实时引导（运行中专用）
    */
   public async enqueueDraft(): Promise<void> {
     if (this.deps.enqueueDraft) {
       await this.deps.enqueueDraft();
       return;
     }
-
-    const state = this.deps.getState();
-    if (state.attachments.length > 0) {
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(this.deps.t('dock.queueAttachmentsUnsupported'), 4000);
-      }
-      this.deps.requestRender();
-      return;
-    }
-    const gatewayClient = this.deps.getGatewayClient ? this.deps.getGatewayClient() : null;
-    const el = typeof document !== 'undefined' ? (document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null) : null;
-    const fullText = this.assembleDraftText(el?.value ?? '');
-    const draft = planEnqueue({
-      text: fullText,
-      hasGateway: Boolean(gatewayClient),
-      hasLiveSession: true,
-    });
-
-    if (draft.kind === 'skip') return;
-    if (draft.kind === 'fail') {
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(this.deps.t(draft.reasonKey as I18nKey));
-      }
-      this.deps.requestRender();
-      return;
-    }
-
-    if (state.activeFocus.type === 'group') {
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(this.deps.t('dock.cmdNotSupportedInGroup'), 4000);
-      }
-      this.deps.requestRender();
-      return;
-    }
-
-    if (!state.activeSessionId && this.deps.createNewSession) {
-      await this.deps.createNewSession();
-    }
-
-    const liveId = this.deps.ensureLiveSessionId ? await this.deps.ensureLiveSessionId() : null;
-    if (!liveId) {
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(this.deps.t('dock.queueNoLive'));
-      }
-      this.deps.requestRender();
-      return;
-    }
-
-    try {
-      const receipt = await gatewayClient!.call<{
-        admission_id?: string | null;
-        status?: string | null;
-        user_row_id?: number | null;
-      }>('prompt.submit', {
-        session_id: liveId,
-        text: draft.text,
-        queued: true,
-      });
-
-      const outcome = applyEnqueueReceipt(receipt, draft.text);
-      if (outcome.kind === 'failed') {
-        if (this.deps.setTimedDockNotice) {
-          this.deps.setTimedDockNotice(this.deps.t(outcome.reasonKey as I18nKey));
-        }
-        this.deps.requestRender();
-        return;
-      }
-
-      this.deps.commitState({
-        queuedMessages: [...state.queuedMessages, outcome.entry],
-        composerBadges: [],
-      });
-      this.syncComposerBadges();
-      if (el) {
-        el.value = '';
-        el.style.height = '';
-      }
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice('');
-      }
-      this.deps.requestRender();
-    } catch (err) {
-      const errMsg = this.deps.describeRpcError ? this.deps.describeRpcError(err) : String(err);
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(`${this.deps.t('dock.queueFailed')}: ${errMsg}`);
-      }
-      this.deps.requestRender();
-    }
+    await executeEnqueueDraft(this.buildQueueActionDeps());
   }
 
   /**
-   * 队列行的三个动作调度（放回编辑 / 立即发送 / 取消）
+   * 队列行的三个动作调度（放回编辑 / 打断发送 / 取消）
    */
   public async handleQueueAction(action: string, admissionId: string): Promise<void> {
     if (this.deps.handleQueueAction) {
       await this.deps.handleQueueAction(action, admissionId);
       return;
     }
+    await executeQueueAction(this.buildQueueActionDeps(), action, admissionId);
+  }
 
-    const state = this.deps.getState();
-    const entry = state.queuedMessages.find((q) => q.admissionId === admissionId);
-    if (!entry) return;
-    const plan = planQueueAction(action, entry.text);
-    if (plan.kind === 'unknown') return;
-
-    const liveId = this.deps.ensureLiveSessionId ? await this.deps.ensureLiveSessionId() : null;
-    if (!liveId) {
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(this.deps.t('chat.forkNoLive'));
-      }
-      this.deps.requestRender();
-      return;
-    }
-
-    const interactive = this.deps.interactiveService;
-    const rpc = this.deps.getRpcCaller ? this.deps.getRpcCaller() : null;
-    if (!interactive || !rpc) return;
-
-    try {
-      if (plan.kind === 'steer') {
-        await interactive.steerQueued(rpc, liveId, admissionId, state.profileName || undefined);
-      } else {
-        await interactive.cancelQueued(rpc, liveId, admissionId);
-      }
-
-      this.deps.commitState({
-        queuedMessages: queuedAfterAction(state.queuedMessages, admissionId) as typeof state.queuedMessages,
-      });
-
-      if (plan.kind === 'replace' && typeof document !== 'undefined') {
-        const el = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
-        if (el) {
-          el.value = plan.restoreText;
-          el.focus({ preventScroll: true });
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      }
-      this.deps.requestRender();
-    } catch (err) {
-      const errMsg = this.deps.describeRpcError ? this.deps.describeRpcError(err) : String(err);
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(`${this.deps.t('dock.queueActionFailed')}: ${errMsg}`);
-      }
-      this.deps.requestRender();
-    }
+  /**
+   * 回合正常结束时自动弹出当前会话的下一条本地排队消息并发送。
+   */
+  public async drainNextLocalQueuedMessage(
+    sessionId: string,
+    gatewayId?: string,
+    turnStatus?: 'complete' | 'error' | 'interrupted',
+  ): Promise<void> {
+    await drainNextLocalQueueItem(this.buildQueueActionDeps(), sessionId, gatewayId, turnStatus);
   }
 
   /**
@@ -1276,6 +1177,11 @@ export class InputDockController {
   public buildDockHtml(hasDraft: boolean): string {
     const state = this.deps.getState();
     if (!state.gatewayConnected) return '';
+    const queueProj = projectVisibleQueueForDock(state.queuedMessages, {
+      activeFocusType: state.activeFocus.type,
+      activeSessionId: state.activeSessionId,
+      activeGatewayId: state.activeFocus?.gatewayId || state.activeGatewayId,
+    });
     return renderInputDock({
       selectedModel: state.selectedModel,
       models: state.availableModels,
@@ -1295,7 +1201,8 @@ export class InputDockController {
       notice: state.dockNotice,
       attachments: state.attachments,
       badges: state.composerBadges,
-      queuedMessages: state.queuedMessages,
+      queuedMessages: queueProj.items,
+      followUpMode: state.followUpMode,
       slashPopperOpen: state.slashPopperOpen,
       slashItems: state.slashItems,
       mentionPopperOpen: state.mentionPopperOpen,
@@ -1311,6 +1218,11 @@ export class InputDockController {
    */
   public buildDockSnapshot(): RenderInputDockSnapshot {
     const state = this.deps.getState();
+    const queueProj = projectVisibleQueueForDock(state.queuedMessages, {
+      activeFocusType: state.activeFocus.type,
+      activeSessionId: state.activeSessionId,
+      activeGatewayId: state.activeFocus?.gatewayId || state.activeGatewayId,
+    });
     return {
       selectedModel: state.selectedModel,
       currentProvider: state.currentProvider,
@@ -1327,7 +1239,8 @@ export class InputDockController {
       favoriteModelsHash: state.favoriteModels?.join(',') ?? '',
       attachmentsCount: state.attachments?.length ?? 0,
       attachmentsHash: state.attachments?.map((a) => `${a.id}:${a.name}`).join(',') ?? '',
-      queuedHash: state.queuedMessages?.map((q) => `${q.admissionId}:${q.text}`).join('|') ?? '',
+      queuedHash: queueProj.hash,
+      followUpMode: state.followUpMode,
       rollbackArmedHash: state.rollbackArmed
         ? `${state.rollbackArmed.targetId}:${state.rollbackArmed.removedCount}`
         : '',

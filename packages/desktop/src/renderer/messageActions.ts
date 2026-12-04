@@ -18,6 +18,7 @@
  */
 
 import type { MessageViewModel } from '@hermes-flux/ui';
+import { flashCopyButtonSuccess } from '@hermes-flux/ui/copy-feedback';
 
 export interface RollbackResult {
   success: boolean;
@@ -126,20 +127,15 @@ export class MessageActionController {
     btn: HTMLElement,
     messages: readonly MessageViewModel[],
     copyFn: (text: string) => Promise<boolean>,
-    setNotice: (msg: string) => void,
-    onSuccessNoticeText: string
+    _setNotice?: (msg: string) => void,
+    _onSuccessNoticeText = ''
   ): Promise<boolean> {
     const text = resolveCopyContent(btn, messages);
     if (!text) return false;
 
     const ok = await copyFn(text);
     if (ok) {
-      const originalSvg = btn.innerHTML;
-      btn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-      setNotice(onSuccessNoticeText);
-      setTimeout(() => {
-        btn.innerHTML = originalSvg;
-      }, 1500);
+      flashCopyButtonSuccess(btn);
       return true;
     }
     return false;

@@ -20,6 +20,8 @@ export interface ConversationOrgPrefs {
   showDoneSection: boolean;
   /** 向处于「已完成」状态的普通会话或群聊发新消息时，是否自动恢复为进行中 */
   autoReopenOnSend: boolean;
+  /** 多网关模式下是否在会话与 BOT 列表行尾展示所属网关名称（默认关闭） */
+  showGatewayBadge: boolean;
   /** 在会话栏中隐藏文件夹（及其内部会话）的项目 ID 列表；不影响关联该项目但位于其它位置的会话 */
   hiddenProjectIds: string[];
 }
@@ -42,6 +44,7 @@ Object.freeze(EMPTY_HIDDEN_PROJECT_IDS);
 export const DEFAULT_CONVERSATION_ORG_PREFS: Readonly<ConversationOrgPrefs> = Object.freeze({
   showDoneSection: true,
   autoReopenOnSend: true,
+  showGatewayBadge: false,
   hiddenProjectIds: EMPTY_HIDDEN_PROJECT_IDS,
 });
 
@@ -71,6 +74,7 @@ export function resolveConversationOrgPrefs(raw: unknown): ConversationOrgPrefs 
     return {
       showDoneSection: DEFAULT_CONVERSATION_ORG_PREFS.showDoneSection,
       autoReopenOnSend: DEFAULT_CONVERSATION_ORG_PREFS.autoReopenOnSend,
+      showGatewayBadge: DEFAULT_CONVERSATION_ORG_PREFS.showGatewayBadge,
       hiddenProjectIds: [],
     };
   }
@@ -84,6 +88,10 @@ export function resolveConversationOrgPrefs(raw: unknown): ConversationOrgPrefs 
       typeof candidate.autoReopenOnSend === 'boolean'
         ? candidate.autoReopenOnSend
         : DEFAULT_CONVERSATION_ORG_PREFS.autoReopenOnSend,
+    showGatewayBadge:
+      typeof candidate.showGatewayBadge === 'boolean'
+        ? candidate.showGatewayBadge
+        : DEFAULT_CONVERSATION_ORG_PREFS.showGatewayBadge,
     hiddenProjectIds: normalizeHiddenProjectIds(candidate.hiddenProjectIds),
   };
 }

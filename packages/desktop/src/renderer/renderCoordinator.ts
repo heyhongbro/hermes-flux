@@ -21,6 +21,7 @@
 
 import { isProtectedIslandFocus, syncInteractiveTopPillOffset } from './interactiveWiring.js';
 import { isCorruptedSystemErrorDraft } from './persistence/sessionDrafts.js';
+import { projectVisibleQueueForDock } from './queueControl.js';
 import {
   mountTitlebar,
   mountLeftRail,
@@ -1003,6 +1004,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const dockDisabled = !state.gatewayConnected || Boolean(state.activeEntityGatewayOffline);
     const effectiveDockNotice =
       state.dockNotice || (state.activeEntityGatewayOffline ? t('gateway.offlineReadOnlyNotice') : '');
+    const queueProj = projectVisibleQueueForDock(state.queuedMessages, { activeFocusType: state.activeFocus.type, activeSessionId: state.activeSessionId, activeGatewayId: state.activeFocus?.gatewayId || state.activeGatewayId });
     const currentDockSnapshot: RenderInputDockSnapshot = {
       selectedModel: state.selectedModel,
       currentProvider: state.currentProvider,
@@ -1019,7 +1021,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       favoriteModelsHash: state.favoriteModels.join(','),
       attachmentsCount: state.attachments.length,
       attachmentsHash: state.attachments.map((a) => `${a.id}:${a.name}`).join(','),
-      queuedHash: state.queuedMessages.map((q) => `${q.admissionId}:${q.text}`).join('|'),
+      queuedHash: queueProj.hash,
+      followUpMode: state.followUpMode,
       rollbackArmedHash: state.rollbackArmed
         ? `${state.rollbackArmed.targetId}:${state.rollbackArmed.removedCount}`
         : '',
@@ -1142,7 +1145,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
                   modelMenuOpen: state.modelMenuOpen,
                   notice: effectiveDockNotice,
                   attachments: state.attachments,
-                  queuedMessages: state.queuedMessages,
+                  queuedMessages: queueProj.items,
+                  followUpMode: state.followUpMode,
                   slashPopperOpen: state.slashPopperOpen,
                   slashItems: state.slashItems,
                   mentionPopperOpen: state.mentionPopperOpen,
@@ -1198,35 +1202,22 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       const replaceTarget = shellEl ?? inspectEl;
       if (replaceTarget && inspectEl) {
         const targetMode = state.rightPodMode?.kind ?? (state.inspectorCollapsed ? 'closed' : 'files');
-        const isFs = Boolean(state.inspectorFullscreen) && !state.inspectorCollapsed;
-        const deliverablesCount = deps.getSessionDeliverables ? deps.getSessionDeliverables().length : 0;
-        syncInspectorRailChrome(root, state, targetMode, deliverablesCount);
-        setInspectorClassFlag(shellEl, 'inspector-shell-fullscreen', isFs);
-        setInspectorClassFlag(inspectEl, 'inspector-fullscreen', isFs);
-
-        lastInspectorFilesHtml = syncInspectorFilesHost(root, state, targetMode, lastInspectorFilesHtml, deps.getSessionDeliverables);
-
-        if (lastInspectorCollapsed !== state.inspectorCollapsed) {
-          if (!state.inspectorCollapsed) {
-            setInspectorPodModeAttr(inspectEl, targetMode);
-            inspectEl.classList.add('inspector-collapsed');
-            inspectEl.style.display = 'flex';
-            void inspectEl.offsetWidth;
-            const controller = inspectorMotionController || bindInspectorController(inspectEl);
-            inspectEl.classList.remove('inspector-collapsed');
-            void controller.enter();
-          } else {
-            const controller = inspectorMotionController || bindInspectorController(inspectEl);
-            inspectEl.classList.add('inspector-collapsed');
-            void controller.exit();
-          }
-          lastInspectorCollapsed = state.inspectorCollapsed;
-        } else if (!state.inspectorCollapsed) {
-          setInspectorPodModeAttr(inspectEl, targetMode);
-          if (!inspectorMotionController) {
-            bindInspectorController(inspectEl);
-          }
-        }
+    const isFs = Boolean(state.inspectorFullscreen) && !state.inspectorCollapsed; const deliverablesCount = deps.getSessionDeliverables ? deps.getSessionDeliverables().length : 0;
+    syncInspectorRailChrome(root, state, targetMode, deliverablesCount); setInspectorClassFlag(shellEl, 'inspector-shell-fullscreen', isFs); setInspectorClassFlag(inspectEl, 'inspector-fullscreen', isFs);
+    lastInspectorFilesHtml = syncInspectorFilesHost(root, state, targetMode, lastInspectorFilesHtml, deps.getSessionDeliverables);
+    if (lastInspectorCollapsed !== state.inspectorCollapsed) {
+      if (!state.inspectorCollapsed) {
+        setInspectorPodModeAttr(inspectEl, targetMode); inspectEl.classList.add('inspector-collapsed'); inspectEl.style.display = 'flex'; void inspectEl.offsetWidth;
+        const controller = inspectorMotionController || bindInspectorController(inspectEl);
+        inspectEl.classList.remove('inspector-collapsed'); void controller.enter();
+      } else {
+        const controller = inspectorMotionController || bindInspectorController(inspectEl);
+        inspectEl.classList.add('inspector-collapsed'); void controller.exit();
+      }
+      lastInspectorCollapsed = state.inspectorCollapsed;
+    } else if (!state.inspectorCollapsed) {
+      setInspectorPodModeAttr(inspectEl, targetMode); if (!inspectorMotionController) bindInspectorController(inspectEl);
+    }
       }
 
       const existingDock = root.querySelector('.input-dock-container');
@@ -1252,7 +1243,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
             modelMenuOpen: state.modelMenuOpen,
             notice: effectiveDockNotice,
             attachments: state.attachments,
-            queuedMessages: state.queuedMessages,
+            queuedMessages: queueProj.items,
+            followUpMode: state.followUpMode,
             slashPopperOpen: state.slashPopperOpen,
             slashItems: state.slashItems,
             mentionPopperOpen: state.mentionPopperOpen,

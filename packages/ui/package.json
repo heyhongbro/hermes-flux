@@ -7,6 +7,10 @@
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": "./dist/index.js",
+    "./copy-feedback": "./dist/lib/messageCopyFeedback.js"
+  },
   "scripts": {
     "build": "tsc --build",
     "clean": "rm -rf dist"

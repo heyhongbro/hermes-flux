@@ -27,6 +27,7 @@
  */
 
 import { resolveScopedEntityRuntimeKey, type AppState } from '../state/appState.js';
+import { clearQueueForSession } from '../queueControl.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
   type HermesGatewayClient,
@@ -385,6 +386,7 @@ export class SessionOperationService {
     this.deps.unreadSessionIds.delete(scopedKey);
     this.deps.activeRunningSessionIds.delete(scopedKey);
     this.deps.activityTransitionTracker.clear('session', scopedKey);
+    state.queuedMessages = clearQueueForSession(state.queuedMessages, { sessionId: id, gatewayId: targetGw });
     (this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);
     this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);
 

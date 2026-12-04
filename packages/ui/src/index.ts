@@ -28,6 +28,7 @@ export type { LeftRailProject } from './components/LeftRail/types.js';
 export * from './components/MiddlePod/MiddlePod.js';
 export { mountFileTypeSprite, renderFileTypeIcon, resolveFileTypeIcon } from './lib/fileTypeIcons.js';
 export { handleCodeBlockCopyClick } from './lib/codeCopy.js';
+export { flashCopyButtonSuccess, type CopyFeedbackButton } from './lib/messageCopyFeedback.js';
 export {
   handleMarkdownPreviewClick,
   hydrateMarkdownPreviewAssets,
@@ -79,6 +80,7 @@ export {
 } from './tokens/activityIndicator.js';
 export * from './tokens/conversationWidth.js';
 export * from './tokens/leftRailLayout.js';
+export * from './tokens/followUpMode.js';
 export * from './tokens/conversationOrgPrefs.js';
 export * from './lib/safeStorage.js';
 export * from './components/InputDock/InputDock.js';

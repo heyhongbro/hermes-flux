@@ -1540,7 +1540,8 @@ details[open] > summary > .tool-row__expand {
 }
 
 .conv-message:hover > .conv-message__footer,
-.conv-message:focus-within > .conv-message__footer {
+.conv-message:focus-within > .conv-message__footer,
+.conv-message__footer:has(.msg-action-btn[data-copied="true"]) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1657,6 +1658,15 @@ details[open] > summary > .tool-row__expand {
   color: var(--foreground);
   background: color-mix(in srgb, var(--foreground) 5%, transparent);
   opacity: 1;
+}
+
+.msg-action-btn[data-copied="true"] {
+  color: var(--success);
+  opacity: 1;
+}
+
+.msg-action-btn[data-copied="true"]::after {
+  display: none;
 }
 
 .msg-action-btn:active {
@@ -2988,6 +2998,22 @@ details[open] > summary > .tool-row__expand {
 
 .conv-handoff-panel {
   max-height: 240px;
+}
+
+.conv-steer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-family: var(--conv-font-sans);
+  font-size: var(--conv-micro-size);
+  font-weight: 500;
+  line-height: 16px;
+  user-select: none;
 }
 
 @keyframes spin {

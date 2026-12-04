@@ -50,6 +50,7 @@ export function renderLeftRailHtml(snapshot: LeftRailHtmlSnapshot): string {
           containerCollapsed: snapshot.containerCollapsed,
           hiddenProjectIds: snapshot.hiddenProjectIds,
           showDoneSection: snapshot.showDoneSection,
+          showGatewayBadge: snapshot.showGatewayBadge,
           doneLoading: snapshot.doneLoading,
           doneError: snapshot.doneError,
           searchQuery: snapshot.searchQuery,

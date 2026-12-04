@@ -317,6 +317,21 @@ export function MobileSettingsPage({
               <span className="m-toggle-switch__thumb" />
             </button>
           </div>
+          <div className="m-settings-kv-row">
+            <span className="m-settings-kv-row__label">{t('mobile.settings.showGatewayBadge')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={orgPrefs.showGatewayBadge}
+              data-state={orgPrefs.showGatewayBadge ? 'checked' : 'unchecked'}
+              aria-label={t('mobile.settings.showGatewayBadge')}
+              data-testid="mobile-org-show-gateway-badge-switch"
+              className="m-toggle-switch"
+              onClick={() => updateOrgPrefs({ showGatewayBadge: !orgPrefs.showGatewayBadge })}
+            >
+              <span className="m-toggle-switch__thumb" />
+            </button>
+          </div>
         </div>
       </section>
     </>
@@ -704,9 +719,11 @@ export function MobileSettingsPage({
           </div>
         ) : null}
       </div>
-      <div className="mt-3">
-        <UpdatePanel update={snapshot.appUpdate} actions={settingsActions} />
-      </div>
+      {(settingsActions.onCheckForUpdates || (snapshot.appUpdate && snapshot.appUpdate.status !== 'idle')) ? (
+        <div className="mt-3">
+          <UpdatePanel update={snapshot.appUpdate} actions={settingsActions} />
+        </div>
+      ) : null}
     </section>
   );
 

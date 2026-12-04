@@ -56,6 +56,7 @@ export interface GroupedLeftRailModelInput {
   containerCollapsed?: OrgContainerCollapseState;
   hiddenProjectIds?: readonly string[];
   showDoneSection?: boolean;
+  showGatewayBadge?: boolean;
   doneLoading?: boolean;
   doneError?: string;
   searchQuery: string;
@@ -83,6 +84,7 @@ export interface GroupedArchivedSessionVM {
 
 export interface GroupedLeftRailModel {
   isMultiGateway: boolean;
+  showGatewayBadge: boolean;
   searchQuery: string;
   isSearching: boolean;
   botsSection: MobileHomeSectionVM<MobileBotRowVM>;
@@ -122,6 +124,7 @@ export function buildGroupedLeftRailModel(input: GroupedLeftRailModelInput): Gro
     containerCollapsed: input.containerCollapsed,
     hiddenProjectIds: input.hiddenProjectIds,
     showDoneSection: input.showDoneSection,
+    showGatewayBadge: input.showGatewayBadge,
     doneLoading: input.doneLoading,
     doneError: input.doneError,
     profileName: input.profileName,
@@ -180,6 +183,7 @@ export function buildGroupedLeftRailModel(input: GroupedLeftRailModelInput): Gro
 
   return {
     isMultiGateway: home.isMultiGateway,
+    showGatewayBadge: home.showGatewayBadge,
     searchQuery: home.searchQuery,
     isSearching: home.isSearching,
     botsSection: { ...home.botsSection, titleKey: 'rail.sectionBots' },

@@ -414,16 +414,14 @@ function ProviderRow({
               {modelLabel ? (
                 <span className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">{modelLabel}</span>
               ) : null}
-              {modelLabel && scopeLabel ? (
-                <span aria-hidden="true" className="text-caption text-muted-foreground">·</span>
-              ) : null}
               {scopeLabel ? (
                 <Tooltip
                   content={isSubscription ? t('settings.providerBindingHintAll') : t('settings.providerBindingHint')}
                   placement="bottom"
                 >
-                  <span className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">
-                    {scopeLabel}
+                  <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground">
+                    {modelLabel ? <span aria-hidden="true" className="text-caption">·</span> : null}
+                    <span>{scopeLabel}</span>
                   </span>
                 </Tooltip>
               ) : null}
@@ -434,7 +432,7 @@ function ProviderRow({
           </div>
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <Tooltip content={t('settings.providerNoModels')} placement="bottom" disabled={view.models.length > 0}>
             <span className="inline-flex">
               <Button
@@ -751,7 +749,7 @@ export function ProvidersAdminPanel({
         <SettingsSectionHeading
           title={t('settings.providersTitle')}
           action={
-            <Button size="sm" type="button" onClick={openAdd}>
+            <Button variant="outline" size="xs" type="button" onClick={openAdd}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.providerAdd')}
             </Button>

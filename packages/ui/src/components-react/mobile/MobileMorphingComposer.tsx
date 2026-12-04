@@ -250,7 +250,8 @@ export function MobileMorphingComposer({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    // 移动端系统软键盘回车默认用于换行，仅外接硬件键盘 Ctrl/Cmd+Enter 触发发送
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       // IME 输入法组合态禁止误发送
       if (event.nativeEvent.isComposing) return;
       event.preventDefault();
@@ -318,6 +319,7 @@ export function MobileMorphingComposer({
             ref={textareaRef}
             id={inputId}
             rows={1}
+            enterKeyHint="enter"
             className="m-composer__textarea"
             value={text}
             placeholder={placeholder}

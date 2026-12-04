@@ -80,6 +80,7 @@ export interface LeftRailModelInput {
   containerCollapsed?: OrgContainerCollapseState;
   hiddenProjectIds?: readonly string[];
   showDoneSection?: boolean;
+  showGatewayBadge?: boolean;
   doneLoading?: boolean;
   doneError?: string;
   searchQuery: string;
@@ -95,6 +96,7 @@ export interface LeftRailModelInput {
 
 export interface LeftRailModel {
   isMultiGateway: boolean;
+  showGatewayBadge: boolean;
   currentFocus: LeftRailActiveFocus;
   selectedAgent: LeftRailProfile;
   isDefaultHq: boolean;
@@ -361,6 +363,7 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
 
   return {
     isMultiGateway,
+    showGatewayBadge: input.showGatewayBadge === true,
     currentFocus,
     selectedAgent,
     isDefaultHq,

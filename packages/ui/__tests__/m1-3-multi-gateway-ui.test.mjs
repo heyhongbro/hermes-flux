@@ -310,15 +310,25 @@ test('M1.3 UI RailEntityRow: 非紧凑行来源微标固定在 Row 2 左侧，�
   const badgeIdx = row2BadgeHtml.indexOf('data-gateway-badge="Home"');
   const subtitleIdx = row2BadgeHtml.indexOf('last snippet');
   assert.ok(titleIdx < subtitleIdx && subtitleIdx < badgeIdx, 'badge 必须位于 Row 2 subtitle 之后（贴行尾右缘）');
-  assert.ok(row2BadgeHtml.includes('@Home'), '网关徽标采用 @网关名 形式');
-  assert.ok(
-    /style="color:color-mix\(in srgb, var\(--flux-gw-tint-\d\) 20%, var\(--muted-foreground\)\)"/.test(row2BadgeHtml),
-    '网关徽标颜色必须以 20% --flux-gw-tint-N 混入次要灰（禁止字面色）',
-  );
+  assert.equal(row2BadgeHtml.includes('@Home'), false, 'Scheme A 网关徽标不再带 @ 前缀');
+  assert.ok(row2BadgeHtml.includes('>Home<'), '网关徽标展示干净的网关名称');
   assert.equal(
     row2BadgeHtml.includes('border-border-subtle'),
     false,
-    '网关徽标不再使用灰胶囊描边（已改为纯文字 @ 形式）',
+    'Scheme A 网关徽标不再使用灰胶囊描边',
+  );
+
+  const onlineBadgeHtml = renderToStaticMarkup(
+    React.createElement(RailEntityRow, {
+      active: false,
+      title: 'Online Session',
+      subtitle: 'snippet',
+      gatewayBadge: { label: 'Office' },
+    }),
+  );
+  assert.ok(
+    /style="width:6px;height:6px;background-color:var\(--flux-gw-tint-\d\)"/.test(onlineBadgeHtml),
+    'Scheme A 在线网关徽标必须渲染 6px 语义彩点（禁止字面色）',
   );
 
   const compactHtml = renderToStaticMarkup(
@@ -354,7 +364,21 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
   assert.equal(singleHtml.includes('data-station-host-badge='), false);
   assert.equal(singleHtml.includes('data-gateway-badge='), false);
 
-  // Multi gateway dual-rail: allAgents inside scroll container, host monogram at bottom-0 right-0, Tooltip, Row 2 badge
+  // Multi gateway dual-rail (default showGatewayBadge=false): hides data-gateway-badge while keeping station monogram
+  const multiDefaultOffHtml = renderLeftRailHtml({
+    activeSessionId: 'sess-1',
+    activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-b' },
+    sessions: MULTI_SESSIONS,
+    profileName: 'default',
+    profiles: MULTI_PROFILES,
+    groups: MULTI_GROUPS,
+    searchQuery: '',
+    collapsed: false,
+    gatewayCount: 2,
+  });
+  assert.equal(multiDefaultOffHtml.includes('data-gateway-badge='), false, '默认关闭显示网关来源标识');
+
+  // Multi gateway dual-rail (showGatewayBadge=true): allAgents inside scroll container, host monogram, Tooltip, Row 2 badge
   const multiHtml = renderLeftRailHtml({
     activeSessionId: 'sess-1',
     activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-b' },
@@ -365,6 +389,7 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
     searchQuery: '',
     collapsed: false,
     gatewayCount: 2,
+    showGatewayBadge: true,
   });
   const scrollIdx = multiHtml.indexOf('station-agents-scroll');
   assert.ok(multiHtml.indexOf('data-station-profile="default"') > scrollIdx, '多网关取消默认置顶，所有站点卡同入滚动区');
@@ -385,6 +410,7 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
     searchQuery: '',
     collapsed: false,
     gatewayCount: 2,
+    showGatewayBadge: true,
   });
   assert.equal(multiGwAHtml.includes('data-gateway-badge="Office"'), true);
 
@@ -400,6 +426,7 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
     searchQuery: '',
     collapsed: false,
     gatewayCount: 2,
+    showGatewayBadge: true,
   });
   assert.equal(groupedFlatHtml.includes('data-gateway-badge="Office"'), true);
   assert.equal(groupedFlatHtml.includes('data-gateway-badge="Home"'), true);

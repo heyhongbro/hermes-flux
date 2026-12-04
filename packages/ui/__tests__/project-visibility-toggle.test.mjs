@@ -253,6 +253,7 @@ test('conversationOrgPrefs: hiddenProjectIds 默认值、归一化去重、持�
   assert.deepEqual(norm, {
     showDoneSection: false,
     autoReopenOnSend: true,
+    showGatewayBadge: false,
     hiddenProjectIds: ['p-1', 'p-2'],
   });
 

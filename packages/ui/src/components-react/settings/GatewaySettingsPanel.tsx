@@ -327,7 +327,7 @@ export function GatewaySettingsPanel({
         <div className="flex items-center justify-between gap-3">
           <span className="text-caption text-muted-foreground">{t('settings.sectionGatewayDesc')}</span>
           {onAddGateway ? (
-            <Button type="button" size="sm" data-testid="gateway-add-btn" onClick={openAddEditor}>
+            <Button type="button" variant="outline" size="xs" data-testid="gateway-add-btn" onClick={openAddEditor}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.gatewayAddBtn')}
             </Button>
@@ -347,10 +347,10 @@ export function GatewaySettingsPanel({
                 padding="none"
                 bordered={false}
                 specular={false}
-                className="-mx-4 flex flex-col gap-3 px-4 py-3 transition-colors hover:bg-card-hover"
+                className="-mx-4 flex flex-col gap-3 border-b border-border-subtle px-4 py-3 transition-colors last:border-b-0 hover:bg-card-hover"
                 data-gateway-id={item.id}
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`size-2 shrink-0 rounded-full ${meta.dotClass}`} aria-hidden="true" />
@@ -365,7 +365,7 @@ export function GatewaySettingsPanel({
                     {item.error ? <span className="text-caption text-destructive">{item.error}</span> : null}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1">
                     {onToggleGatewayEnabled ? (
                       <Switch
                         checked={item.enabled}
@@ -380,7 +380,7 @@ export function GatewaySettingsPanel({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="xs"
                         disabled={item.status === 'connecting'}
                         data-testid={`gateway-connect-btn-${item.id}`}
                         onClick={() => {
@@ -489,7 +489,7 @@ export function GatewaySettingsPanel({
         </div>
         <div className="flex items-center gap-2">
           {actions.onAddGateway ? (
-            <Button size="sm" type="button" data-testid="gateway-add-btn" onClick={openAddEditor}>
+            <Button variant="outline" size="xs" type="button" data-testid="gateway-add-btn" onClick={openAddEditor}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.gatewayAddBtn')}
             </Button>

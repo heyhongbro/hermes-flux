@@ -361,7 +361,24 @@ test('InputDockController 领域行为测试', async (t) => {
 
     const { deps, getState } = createMockDeps({
       activeSessionId: 'sess-active',
-      queuedMessages: [{ admissionId: 'adm-1', text: 'queued draft' }],
+      queuedMessages: [
+        {
+          id: 'adm-1',
+          admissionId: 'adm-1',
+          text: 'queued draft',
+          sessionId: 'sess-active',
+          source: 'canonical',
+          controls: ['edit', 'steer', 'cancel'],
+        },
+        {
+          id: 'adm-other',
+          admissionId: 'adm-other',
+          text: 'other session draft',
+          sessionId: 'sess-other',
+          source: 'canonical',
+          controls: ['edit', 'steer', 'cancel'],
+        },
+      ],
     });
 
     const extendedDeps = {
@@ -394,12 +411,15 @@ test('InputDockController 领域行为测试', async (t) => {
 
     const ctrl = new InputDockController(extendedDeps);
 
-    // 8.1 队列立即插队 steer
+    // 8.1 队列立即插队 steer（同时验证跨会话条目不可被当前会话操作）
+    await ctrl.handleQueueAction('queue-steer', 'adm-other');
+    assert.equal(steerParams, null, '其他会话的队列项不可被当前会话触发');
     await ctrl.handleQueueAction('queue-steer', 'adm-1');
     assert.ok(steerParams);
     assert.equal(steerParams.sId, 'live-123');
     assert.equal(steerParams.aId, 'adm-1');
-    assert.equal(getState().queuedMessages.length, 0, '动作处理完后该准入从排队队列移除');
+    assert.equal(getState().queuedMessages.length, 1, '仅移除当前会话被操作的那一条');
+    assert.equal(getState().queuedMessages[0].admissionId, 'adm-other');
 
     // 8.2 enqueueDraft 若当前草稿含附件，提示不支持并发入队并保留附件与输入框状态
     const qNotices = [];
@@ -441,6 +461,384 @@ test('InputDockController 领域行为测试', async (t) => {
     });
     await qCtrlEmpty.enqueueDraft();
     assert.equal(qEmptyDeps.getState().attachments.length, 0);
+  });
+
+  await t.test('8b. Steer 模式（默认）直接调 session.steer；Queue 模式走 Classic 本地队列与打断发送', async () => {
+    const rpcCalls = [];
+    const sentMessages = [];
+    const bgSent = [];
+    const notices = [];
+    const steerAccepted = [];
+    let interruptCount = 0;
+    let streamingActive = true;
+    let steerResult = { status: 'queued', text: 'hi' };
+
+    const { deps, getState } = createMockDeps({
+      activeSessionId: 'sess-classic',
+      queuedMessages: [],
+      followUpMode: 'steer',
+    });
+
+    const fakeInput = {
+      id: 'dock-prompt-input',
+      value: '实时引导消息',
+      style: { height: '100px' },
+      focus: () => undefined,
+      dispatchEvent: () => true,
+    };
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+      getElementById: (id) => (id === 'dock-prompt-input' ? fakeInput : null),
+    };
+
+    try {
+      const ctrl = new InputDockController({
+        ...deps,
+        enqueueDraft: undefined,
+        handleQueueAction: undefined,
+        isStreamingActiveForCurrentSession: () => streamingActive,
+        getSessionProtocol: () => 'classic',
+        getGatewaySessionAuthority: () => false,
+        getGatewayClient: () => ({
+          call: async (method, params) => {
+            rpcCalls.push({ method, params });
+            return {};
+          },
+        }),
+        ensureLiveSessionId: async () => 'live-classic',
+        getRpcCaller: () => ({}),
+        interactiveService: {
+          steerSession: async (_rpc, liveId, text, profile) => {
+            rpcCalls.push({ method: 'session.steer', liveId, text, profile });
+            return steerResult;
+          },
+        },
+        interruptTurn: async () => {
+          interruptCount += 1;
+        },
+        sendMessage: async (text) => {
+          sentMessages.push(text);
+        },
+        sendBackgroundQueuedMessage: async (sid, gw, text) => {
+          bgSent.push({ sid, gw, text });
+          return text !== 'bg-fail';
+        },
+        setTimedDockNotice: (msg) => notices.push(msg),
+        onSteerAccepted: (payload) => steerAccepted.push(payload),
+        t: (k) => k,
+      });
+
+      // 0) 默认 followUpMode === 'steer' 时直接走 session.steer，不进入本地队列
+      await ctrl.enqueueDraft();
+      assert.equal(rpcCalls.length, 1);
+      assert.equal(rpcCalls[0].method, 'session.steer');
+      assert.equal(getState().queuedMessages.length, 0);
+      assert.equal(fakeInput.value, '');
+      assert.equal(notices.includes('dock.steerSent'), false);
+      assert.equal(notices[notices.length - 1], '');
+      assert.deepEqual(steerAccepted, [{ sessionId: 'sess-classic', gatewayId: undefined, text: '实时引导消息' }]);
+
+      // Steer 被拒绝时保留草稿并提示，且不触发 onSteerAccepted
+      fakeInput.value = '被拒引导';
+      steerResult = { status: 'rejected', text: '被拒引导' };
+      await ctrl.enqueueDraft();
+      assert.equal(fakeInput.value, '被拒引导');
+      assert.equal(notices.includes('dock.steerFailed'), true);
+      assert.equal(steerAccepted.length, 1);
+
+      // 1) 切到 Queue 模式：Classic 入队不发 prompt.submit
+      getState().followUpMode = 'queue';
+      rpcCalls.length = 0;
+      fakeInput.value = '第一条本地排队';
+      await ctrl.enqueueDraft();
+      assert.equal(rpcCalls.length, 0, 'Classic 入队绝不调远端 RPC');
+      assert.equal(getState().queuedMessages.length, 1);
+      assert.equal(getState().queuedMessages[0].source, 'local');
+      assert.equal(fakeInput.value, '');
+
+      // 2) 放回编辑
+      const q1Id = getState().queuedMessages[0].id;
+      await ctrl.handleQueueAction('queue-replace', q1Id);
+      assert.equal(getState().queuedMessages.length, 0);
+      assert.equal(fakeInput.value, '第一条本地排队');
+
+      // 3) 再入两条：第二条在运行中点 ⚡（直接打断并发送）
+      await ctrl.enqueueDraft();
+      fakeInput.value = '第二条本地排队';
+      await ctrl.enqueueDraft();
+      assert.equal(getState().queuedMessages.length, 2);
+
+      const secondId = getState().queuedMessages[1].id;
+      await ctrl.handleQueueAction('queue-steer', secondId);
+      assert.equal(interruptCount, 1, '运行中点 ⚡ 必须先打断当前回合');
+      assert.deepEqual(sentMessages, ['第二条本地排队'], '打断后立即发送该排队消息');
+      assert.equal(getState().queuedMessages.length, 1);
+
+      // 4) 回合中断时不自动出队；正常完成时自动 FIFO 出队
+      sentMessages.length = 0;
+      await ctrl.drainNextLocalQueuedMessage('sess-classic', undefined, 'interrupted');
+      assert.equal(sentMessages.length, 0);
+      assert.equal(getState().queuedMessages.length, 1);
+
+      streamingActive = false;
+      await ctrl.drainNextLocalQueuedMessage('sess-classic', undefined, 'complete');
+      assert.deepEqual(sentMessages, ['第一条本地排队']);
+      assert.equal(getState().queuedMessages.length, 0);
+
+      // 5) 后台会话出队失败时回退保留到队首
+      fakeInput.value = 'bg-fail';
+      await ctrl.enqueueDraft();
+      getState().activeSessionId = 'sess-other';
+      await ctrl.drainNextLocalQueuedMessage('sess-classic', undefined, 'complete');
+      assert.equal(bgSent.length, 1);
+      assert.equal(getState().queuedMessages.length, 1, '后台发送失败必须保留队列项');
+
+      // 6) 本地取消、空闲发送、聚焦发送异常回退与打断发送异常回退
+      getState().activeSessionId = 'sess-classic';
+      await ctrl.handleQueueAction('queue-cancel', getState().queuedMessages[0].id);
+      assert.equal(getState().queuedMessages.length, 0);
+
+      fakeInput.value = 'idle-send';
+      await ctrl.enqueueDraft();
+      streamingActive = false;
+      sentMessages.length = 0;
+      await ctrl.handleQueueAction('queue-steer', getState().queuedMessages[0].id);
+      assert.deepEqual(sentMessages, ['idle-send']);
+    } finally {
+      if (prevDoc === undefined) {
+        delete globalThis.document;
+      } else {
+        globalThis.document = prevDoc;
+      }
+    }
+  });
+
+  await t.test('8c. Canonical 队列分支与 createQueueLifecycleHelper 全分支覆盖', async () => {
+    const { createQueueLifecycleHelper } = await import('../../dist/renderer/events/queueActionHandler.mjs');
+    const notices = [];
+    const { deps, getState } = createMockDeps({
+      activeSessionId: 'sess-can',
+      followUpMode: 'queue',
+      queuedMessages: [],
+      sessions: [{ id: 'sess-can', title: 'Can', botName: 'arch' }],
+    });
+    let receipt = { status: 'streaming' };
+    let shouldThrowSubmit = false;
+    let shouldThrowAction = false;
+    let liveReady = true;
+    const fakeInput = { id: 'dock-prompt-input', value: 'can-1', style: { height: '66px' }, focus: () => undefined, dispatchEvent: () => true };
+    const prevDoc = globalThis.document;
+    globalThis.document = { getElementById: (id) => (id === 'dock-prompt-input' ? fakeInput : null) };
+    try {
+      const ctrl = new InputDockController({
+        ...deps,
+        enqueueDraft: undefined,
+        handleQueueAction: undefined,
+        isStreamingActiveForCurrentSession: () => true,
+        getSessionProtocol: () => 'canonical',
+        getGatewaySessionAuthority: () => true,
+        getGatewayClient: () => ({
+          call: async () => {
+            if (shouldThrowSubmit) throw new Error('submit-err');
+            return receipt;
+          },
+        }),
+        ensureLiveSessionId: async () => (liveReady ? 'live-can' : null),
+        getRpcCaller: () => ({}),
+        interactiveService: {
+          cancelQueued: async () => { if (shouldThrowAction) throw new Error('cancel-err'); return {}; },
+          steerQueued: async () => { if (shouldThrowAction) throw new Error('steer-err'); return {}; },
+          steerSession: async () => { throw new Error('steer-rpc-err'); },
+        },
+        interruptTurn: async () => { throw new Error('interrupt-err'); },
+        sendMessage: async () => { throw new Error('send-err'); },
+        setTimedDockNotice: (m) => notices.push(m),
+        describeRpcError: (e) => (e instanceof Error ? e.message : String(e)),
+        t: (k) => k,
+      });
+
+      // streaming 回执不入托盘
+      await ctrl.enqueueDraft();
+      assert.equal(getState().queuedMessages.length, 0);
+
+      // failed 回执保留草稿
+      fakeInput.value = 'can-fail';
+      receipt = { status: 'failed' };
+      await ctrl.enqueueDraft();
+      assert.equal(fakeInput.value, 'can-fail');
+
+      // queued 正常入盘 + cancel / replace / 异常
+      receipt = { status: 'queued', admission_id: 'adm-c1' };
+      await ctrl.enqueueDraft();
+      assert.equal(getState().queuedMessages.length, 1);
+      shouldThrowAction = true;
+      await ctrl.handleQueueAction('queue-cancel', 'adm-c1');
+      assert.equal(getState().queuedMessages.length, 1);
+      shouldThrowAction = false;
+      await ctrl.handleQueueAction('queue-replace', 'adm-c1');
+      assert.equal(getState().queuedMessages.length, 0);
+      assert.equal(fakeInput.value, 'can-fail');
+
+      // submit 抛错
+      shouldThrowSubmit = true;
+      await ctrl.enqueueDraft();
+      assert.ok(notices.some((n) => n.includes('submit-err')));
+      shouldThrowSubmit = false;
+
+      // Steer 模式 liveId 缺失与抛错分支
+      getState().followUpMode = 'steer';
+      liveReady = false;
+      await ctrl.enqueueDraft();
+      assert.ok(notices.includes('dock.queueNoLive'));
+      liveReady = true;
+      await ctrl.enqueueDraft();
+      assert.ok(notices.some((n) => n.includes('steer-rpc-err')));
+
+      // drainNextLocalQueuedMessage 聚焦发送失败回退 + interrupt-and-send 失败回退
+      getState().queuedMessages = [{ id: 'l1', admissionId: 'l1', text: 't1', sessionId: 'sess-can', source: 'local', controls: ['edit', 'steer', 'cancel'] }];
+      await ctrl.handleQueueAction('queue-steer', 'l1');
+      assert.equal(getState().queuedMessages.length, 1);
+      await ctrl.drainNextLocalQueuedMessage('sess-can', undefined, 'complete');
+      assert.equal(getState().queuedMessages.length, 1);
+
+      // createQueueLifecycleHelper 覆盖（含 appendSteerMessage 上屏与缓存同步）
+      let renders = 0;
+      let flushed = 0;
+      let winTotal = 0;
+      let scrolled = false;
+      const msgCache = new Map();
+      getState().messages = [
+        { id: 'u-0', role: 'user', content: 'first', timestamp: '10:00' },
+        { id: 'a-0', role: 'assistant', content: 'streaming...', timestamp: '10:00' },
+      ];
+      const helper = createQueueLifecycleHelper({
+        getState,
+        render: () => { renders += 1; },
+        getProtocolForSession: () => 'canonical',
+        resolveFocusedGatewayId: () => 'gw-1',
+        resolveClient: () => ({
+          isSessionAuthority: () => true,
+          call: async (_m, p) => (p.text === 'throw' ? Promise.reject(new Error('bg-err')) : { status: 'streaming' }),
+        }),
+        getLiveId: (sid) => (sid === 'sess-can' ? 'live-can' : null),
+        flushTokens: () => { flushed += 1; },
+        getSessionMessagesCache: () => msgCache,
+        formatTimestamp: () => '15:40',
+        ensureMessageWindow: (n) => { winTotal = n; },
+        setPendingScrollToBottom: (v) => { scrolled = v; },
+      });
+      helper.appendSteerMessage({ sessionId: 'sess-can', gatewayId: 'gw-1', text: '插话提示词' });
+      assert.equal(flushed, 1);
+      assert.equal(winTotal, 3);
+      assert.equal(scrolled, true);
+      assert.equal(getState().messages[1].role, 'user');
+      assert.equal(getState().messages[1].displayKind, 'steer');
+      assert.equal(getState().messages[1].content, '插话提示词');
+      assert.equal(getState().messages[2].id, 'a-0');
+      assert.equal(msgCache.get('gw-1::sess-can')?.length, 3);
+      helper.appendSteerMessage({ sessionId: '', text: '无会话兜底' });
+      helper.pauseAutoDrain('sess-can', 'gw-1');
+      assert.equal(helper.isAutoDrainPaused('sess-can', 'gw-1'), true);
+      helper.clearAutoDrainPause('sess-can', 'gw-1');
+      assert.equal(helper.isAutoDrainPaused('sess-can', 'gw-1'), false);
+      helper.reconcileFromResume('sess-can', 'gw-1', true, { pending: [{ admission_id: 'adm-r1', status: 'queued', text: 'r1' }] });
+      assert.equal(getState().queuedMessages.some((q) => q.id === 'adm-r1'), true);
+      helper.reconcileOnTurnStarted('sess-can', 'gw-1', 'r1');
+      assert.equal(getState().queuedMessages.some((q) => q.id === 'adm-r1'), false);
+      helper.reconcileOnTurnStarted('sess-can', 'gw-1', 'not-found');
+      helper.reconcileFromResume('sess-can', undefined, false, {});
+      helper.pruneRemoteOnDisconnect('gw-1');
+      assert.equal(await helper.sendBackgroundMessage('sess-can', 'gw-1', 'ok'), true);
+      assert.equal(await helper.sendBackgroundMessage('sess-can', 'gw-1', 'throw'), false);
+      assert.equal(await helper.sendBackgroundMessage('sess-missing', 'gw-1', 'ok'), false);
+      getState().sessions = [{ id: 'sess-can', title: 'NoBot' }];
+      const helperFailStatus = createQueueLifecycleHelper({
+        getState,
+        render: () => undefined,
+        getProtocolForSession: () => 'classic',
+        resolveFocusedGatewayId: () => undefined,
+        resolveClient: () => ({ call: async () => ({ status: 'failed' }) }),
+        getLiveId: () => 'live-can',
+      });
+      assert.equal(await helperFailStatus.sendBackgroundMessage('sess-can', undefined, 'ok'), false);
+      assert.ok(renders >= 2);
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document;
+      else globalThis.document = prevDoc;
+    }
+
+    // 8d. 边界分支覆盖：空草稿、群聊拦截、无 activeSessionId 自动建会话、无 document、paused/error/empty 出队
+    const edgeNotices = [];
+    let createdCount = 0;
+    let hasGateway = true;
+    const { deps: edgeDeps, getState: getEdgeState } = createMockDeps({
+      activeSessionId: '',
+      activeFocus: { type: 'group', roomId: 'room-1' },
+      profileName: 'bot-a',
+      followUpMode: undefined,
+      queuedMessages: [],
+    });
+    const edgeCtrl = new InputDockController({
+      ...edgeDeps,
+      enqueueDraft: undefined,
+      handleQueueAction: undefined,
+      isStreamingActiveForCurrentSession: () => true,
+      getGatewayClient: () => (hasGateway ? { isSessionAuthority: () => false, call: async () => ({ status: 'queued' }) } : null),
+      createNewSession: async () => {
+        createdCount += 1;
+        getEdgeState().activeSessionId = 'created-1';
+      },
+      ensureLiveSessionId: async () => null,
+      isAutoDrainPausedForSession: () => true,
+      clearAutoDrainPauseForSession: () => undefined,
+      setTimedDockNotice: (m) => edgeNotices.push(m),
+      t: (k) => k,
+    });
+    // 无 document 时草稿为空 -> skip
+    await edgeCtrl.enqueueDraft();
+    // 群聊拦截 + 无网关 fail + Canonical !liveId
+    const prevDoc2 = globalThis.document;
+    globalThis.document = { getElementById: () => ({ value: 'hello', style: { height: '' } }) };
+    try {
+      await edgeCtrl.enqueueDraft();
+      assert.ok(edgeNotices.includes('dock.cmdNotSupportedInGroup'));
+      getEdgeState().activeFocus = { type: 'session', sessionId: '' };
+      await edgeCtrl.enqueueDraft();
+      assert.equal(createdCount, 1);
+      // classic + !sessionId
+      getEdgeState().followUpMode = 'queue';
+      getEdgeState().activeSessionId = '';
+      edgeCtrl.deps.createNewSession = undefined;
+      await edgeCtrl.enqueueDraft();
+      assert.ok(edgeNotices.includes('dock.queueNoLive'));
+      // canonical + !liveId
+      getEdgeState().activeSessionId = 'created-1';
+      edgeCtrl.deps.getSessionProtocol = () => 'canonical';
+      await edgeCtrl.enqueueDraft();
+      // no gateway -> fail
+      hasGateway = false;
+      await edgeCtrl.enqueueDraft();
+      assert.ok(edgeNotices.includes('chat.gatewayNotConnected'));
+    } finally {
+      if (prevDoc2 === undefined) delete globalThis.document;
+      else globalThis.document = prevDoc2;
+    }
+    // handleQueueAction unknown / unsupported / !liveId
+    getEdgeState().activeSessionId = 'created-1';
+    getEdgeState().queuedMessages = [
+      { id: 'ro-1', admissionId: 'ro-1', text: 'ro', sessionId: 'created-1', source: 'remote-readonly', controls: [] },
+      { id: 'can-1', admissionId: 'can-1', text: 'c1', sessionId: 'created-1', source: 'canonical', controls: ['cancel'] },
+    ];
+    await edgeCtrl.handleQueueAction('queue-unknown', 'ro-1');
+    await edgeCtrl.handleQueueAction('queue-cancel', 'ro-1');
+    await edgeCtrl.handleQueueAction('queue-cancel', 'can-1');
+    assert.ok(edgeNotices.includes('chat.forkNoLive'));
+    // drainNextLocalQueuedMessage 边界（空串 / error / paused / 无可出队条目）
+    await edgeCtrl.drainNextLocalQueuedMessage('');
+    await edgeCtrl.drainNextLocalQueuedMessage('created-1', undefined, 'error');
+    await edgeCtrl.drainNextLocalQueuedMessage('created-1', undefined, 'complete');
+    edgeCtrl.deps.isAutoDrainPausedForSession = () => false;
+    await edgeCtrl.drainNextLocalQueuedMessage('sess-empty', undefined, 'complete');
   });
 
   await t.test('9. restoreInputDraftAndCaret 选区与草稿恢复', async () => {

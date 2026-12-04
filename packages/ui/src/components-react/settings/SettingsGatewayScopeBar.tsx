@@ -26,6 +26,20 @@ const STATUS_META: Readonly<Record<SettingsGatewayStatus, { dotClass: string; la
   disabled: { dotClass: 'bg-muted-foreground', labelKey: 'settings.gatewayStatusDisabled' },
 };
 
+function GatewayTriggerContent({ gateway }: { gateway: SettingsGatewayItem }): React.ReactElement {
+  const meta = STATUS_META[gateway.status];
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span
+        className={`shrink-0 rounded-full ${meta.dotClass}`}
+        style={{ width: '6px', height: '6px' }}
+        aria-hidden="true"
+      />
+      <span className="truncate font-medium text-foreground">{gateway.name}</span>
+    </span>
+  );
+}
+
 function GatewayOptionContent({ gateway }: { gateway: SettingsGatewayItem }): React.ReactElement {
   const meta = STATUS_META[gateway.status];
   return (
@@ -140,20 +154,21 @@ export function SettingsGatewayScopeBar({
     <div className={fillHeight ? 'flex h-full min-h-0 flex-col' : 'flex flex-col gap-4'}>
       <div
         data-testid="settings-gateway-scope-bar"
-        className={`flex flex-wrap items-center justify-between gap-3 ${
-          fillHeight ? 'px-6 py-3 shrink-0' : 'py-3'
+        title={selected.url}
+        className={`m-settings-scope-bar flex items-center justify-between gap-2 ${
+          fillHeight ? 'px-6 py-2 shrink-0' : 'py-2'
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-caption font-medium text-muted-foreground">
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:flex-none sm:justify-start">
+          <span className="shrink-0 text-micro text-muted-foreground">
             {t('settings.gatewayScopeLabel')}
           </span>
           <Select
             id="settings-gateway-scope-select"
             data-testid="settings-gateway-select"
-            size="sm"
-            className="min-w-48 max-w-80"
-            contentClassName="w-80"
+            size="xs"
+            className="m-settings-scope-select w-auto min-w-0 max-w-56 border-border-subtle bg-secondary/50"
+            contentClassName="w-64"
             ariaLabel={t('settings.gatewayScopeLabel')}
             value={selected.id}
             disabled={!onSelectGateway}
@@ -161,7 +176,7 @@ export function SettingsGatewayScopeBar({
             onChange={(nextId) => onSelectGateway?.(nextId)}
             renderValue={(val) => {
               const gw = byId.get(val) ?? selected;
-              return <GatewayOptionContent gateway={gw} />;
+              return <GatewayTriggerContent gateway={gw} />;
             }}
             renderOption={(option) => {
               const gw = byId.get(option.value);
@@ -169,7 +184,7 @@ export function SettingsGatewayScopeBar({
             }}
           />
         </div>
-        <span className="truncate font-code text-micro text-muted-foreground">{selected.url}</span>
+        <span className="hidden max-w-48 truncate font-code text-micro text-muted-foreground sm:inline">{selected.url}</span>
       </div>
 
       {guardContent ?? (fillHeight ? <div className="flex-1 min-h-0">{children}</div> : children)}

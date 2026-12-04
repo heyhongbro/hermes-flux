@@ -12,6 +12,7 @@
 
 import { t } from '../../i18n/index.js';
 import { formatModelDisplayName, modelLabelFromCatalog, parseModelDisplay, type ModelCatalogEntry } from '@hermes-flux/core';
+import type { FollowUpMode } from '../../tokens/followUpMode.js';
 import { renderModelVendorIcon, renderProviderVendorIcon, renderVendorIcon } from '../../lib/vendorIcon.js';
 
 export interface InputAttachmentItem {
@@ -25,11 +26,16 @@ export interface InputAttachmentItem {
   contentBase64?: string;
 }
 
+export type InputQueueControl = 'edit' | 'steer' | 'cancel';
+
 export interface InputQueuedItem {
   id: string;
   text: string;
   model?: string;
   attachmentsCount?: number;
+  controls?: ReadonlyArray<InputQueueControl>;
+  readOnly?: boolean;
+  steering?: boolean;
 }
 
 export interface SlashCommandOption {
@@ -112,6 +118,7 @@ export interface InputDockProps {
   notice?: string;
   attachments?: InputAttachmentItem[];
   queuedMessages?: InputQueuedItem[];
+  followUpMode?: FollowUpMode;
   slashPopperOpen?: boolean;
   slashItems?: SlashCommandOption[];
   mentionPopperOpen?: boolean;
@@ -403,7 +410,7 @@ export function renderInputDock(props: InputDockProps): string {
               ${
                 primary === 'send'
                   ? `<button id="dock-send-btn" class="composer-send" type="button" title="${t('dock.send')}" aria-label="${t('dock.send')}" ${props.disabled ? 'disabled data-locked="true"' : ''}>${SEND_GLYPH}</button>`
-                  : `<button id="dock-queue-btn" class="composer-send" type="button" title="${t('dock.queueSubmit')}" aria-label="${t('dock.queueSubmit')}"${props.hasDraft ? '' : ' hidden'}>${SEND_GLYPH}</button>
+                  : `<button id="dock-queue-btn" class="composer-send" type="button" title="${props.followUpMode === 'steer' ? t('dock.steerSubmit') : t('dock.queueSubmit')}" aria-label="${props.followUpMode === 'steer' ? t('dock.steerSubmit') : t('dock.queueSubmit')}"${props.hasDraft ? '' : ' hidden'}>${SEND_GLYPH}</button>
                      <button id="dock-stop-btn" class="composer-stop" type="button" title="${t('dock.stopTurn')}" aria-label="${t('dock.stopTurn')}"><span class="composer-stop__block" aria-hidden="true"></span></button>`
               }
             </div>
@@ -431,21 +438,27 @@ export function renderQueueTray(queued?: InputQueuedItem[]): string {
       ${queued
         .map((item, idx) => {
           const shortText = item.text.length > 80 ? `${item.text.slice(0, 80)}…` : item.text;
+          const controls: ReadonlyArray<InputQueueControl> = item.readOnly
+            ? []
+            : (item.controls ?? ['edit', 'steer', 'cancel']);
+          const actionsHtml = controls.length > 0
+            ? `<span class="pending-queue-row__actions">
+                ${controls.includes('edit') ? `<button class="queue-action-btn" data-action="queue-replace" data-queue-id="${item.id}" title="${t('queue.edit')}" aria-label="${t('queue.edit')}">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5"/><path d="m7.2 10.2 4.8 4.8 4.8-4.8"/><path d="M4.5 20.5h15"/></svg>
+                </button>` : ''}
+                ${controls.includes('steer') ? `<button class="queue-action-btn" data-action="queue-steer" data-queue-id="${item.id}" title="${t('queue.interruptAndPush')}" aria-label="${t('queue.interruptAndPush')}">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/></svg>
+                </button>` : ''}
+                ${controls.includes('cancel') ? `<button class="queue-action-btn" data-action="queue-cancel" data-queue-id="${item.id}" title="${t('queue.cancel')}" aria-label="${t('queue.cancel')}">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>` : ''}
+              </span>`
+            : '';
           return `
-            <div class="pending-queue-row" data-queue-id="${item.id}">
+            <div class="pending-queue-row" data-queue-id="${item.id}"${controls.length === 0 ? ' data-readonly="true"' : ''}>
               <span class="pending-queue-row__index">${idx + 1}</span>
               <span class="pending-queue-row__text" title="${escapeHtml(item.text)}">${escapeHtml(shortText)}</span>
-              <span class="pending-queue-row__actions">
-                <button class="queue-action-btn" data-action="queue-replace" data-queue-id="${item.id}" title="${t('queue.edit')}" aria-label="${t('queue.edit')}">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5"/><path d="m7.2 10.2 4.8 4.8 4.8-4.8"/><path d="M4.5 20.5h15"/></svg>
-                </button>
-                <button class="queue-action-btn" data-action="queue-steer" data-queue-id="${item.id}" title="${t('queue.interruptAndPush')}" aria-label="${t('queue.interruptAndPush')}">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/></svg>
-                </button>
-                <button class="queue-action-btn" data-action="queue-cancel" data-queue-id="${item.id}" title="${t('queue.cancel')}" aria-label="${t('queue.cancel')}">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-                </button>
-              </span>
+              ${actionsHtml}
             </div>
           `;
         })
@@ -997,6 +1010,7 @@ export interface RenderInputDockSnapshot {
   hasDraft?: boolean;
   /** 队列指纹：条数与文本变化都要重绘托盘。 */
   queuedHash?: string;
+  followUpMode?: FollowUpMode;
 }
 
 /**
@@ -1037,6 +1051,7 @@ export function hasDockSnapshotChanged(
     last.attachmentsCount !== curr.attachmentsCount ||
     last.attachmentsHash !== curr.attachmentsHash ||
     last.rollbackArmedHash !== curr.rollbackArmedHash ||
-    last.queuedHash !== curr.queuedHash
+    last.queuedHash !== curr.queuedHash ||
+    last.followUpMode !== curr.followUpMode
   );
 }

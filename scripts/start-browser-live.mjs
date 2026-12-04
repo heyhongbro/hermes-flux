@@ -908,6 +908,7 @@ async function start() {
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/styles.css?v=${t}">
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/conversation.css?v=${t}">
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/status-pod.css?v=${t}">
+  <link rel="stylesheet" href="/packages/desktop/dist/renderer/mobile-shell.css?v=${t}">
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/tailwind.css?v=${t}">
 </head>
 <body>

@@ -136,8 +136,10 @@ export interface RailEntityRowProps {
   entityKind?: ActivityEntityKind;
   activityVariant?: ActivityIndicatorVariant;
   titleAttr?: string;
-  /** 多网关次级来源短标签（仅多网关模式传入；非紧凑行固定落在 Row 2 subtitle 左侧）。 */
+  /** 多网关次级来源短标签（仅多网关模式且开启显示开关时传入；非紧凑行落在 Row 2 右缘）。 */
   gatewayBadge?: RailEntityGatewayBadge;
+  /** 网关离线状态（即使隐藏网关来源徽标，离线行仍保持柔和降透明）。 */
+  gatewayOffline?: boolean;
   /** 骨架占位行：loading 时禁用点击、不渲染时间与活动点，仅保留头像槽位与两条占位条。 */
   loading?: boolean;
   /** 骨架行的 data-skeleton 标记（仅 loading 时输出），供探针区分会话行与主工位卡。 */
@@ -188,13 +190,18 @@ export function EntityGatewayBadgePill({
   return (
     <span
       data-gateway-badge={badge.label}
-      className={cn('inline-flex max-w-16 shrink-0 items-center gap-1 font-code text-micro', className)}
-      style={{ color: `color-mix(in srgb, ${GATEWAY_TINT_COLORS[tintIndex]} 20%, var(--muted-foreground))` }}
+      className={cn('inline-flex max-w-28 shrink-0 items-center gap-1 text-micro text-muted-foreground', className)}
     >
       {badge.offline ? (
         <WifiOff size={10} strokeWidth={2} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-      ) : null}
-      <span className="truncate">@{badge.label}</span>
+      ) : (
+        <span
+          className="shrink-0 rounded-full"
+          style={{ width: '6px', height: '6px', backgroundColor: GATEWAY_TINT_COLORS[tintIndex] }}
+          aria-hidden="true"
+        />
+      )}
+      <span className="truncate">{badge.label}</span>
     </span>
   );
 }
@@ -221,6 +228,7 @@ export function RailEntityRow({
   activityVariant,
   titleAttr,
   gatewayBadge,
+  gatewayOffline,
   loading = false,
   skeletonSlot = 'session',
   hoverAction,
@@ -228,7 +236,7 @@ export function RailEntityRow({
   onContextMenu,
   dataAttributes,
 }: RailEntityRowProps): React.ReactElement {
-  const isOffline = Boolean(gatewayBadge?.offline);
+  const isOffline = Boolean(gatewayOffline || gatewayBadge?.offline);
   const badgePill = gatewayBadge ? <EntityGatewayBadgePill badge={gatewayBadge} /> : null;
   // Why: 行尾只留一个信息——有活动状态时状态独占右缘、时间让位，避免"状态在时间左边"的挤叠。
   //       会话、群聊与 Bot 行（含主工位卡）统一遵守，已读行仍显示时间。

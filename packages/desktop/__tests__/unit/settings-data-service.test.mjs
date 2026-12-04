@@ -193,6 +193,15 @@ function makeHarness(stateOverrides = {}, responder) {
   };
 }
 
+test('onFollowUpModeChange：更新 state.followUpMode 并写入快照', () => {
+  const h = makeHarness({});
+  h.actions.onFollowUpModeChange?.('queue');
+  assert.equal(h.state.followUpMode, 'queue');
+  assert.equal(h.service.getSettingsSnapshot().followUpMode, 'queue');
+  h.actions.onFollowUpModeChange?.('steer');
+  assert.equal(h.state.followUpMode, 'steer');
+});
+
 test('onFetchMcpCatalog：覆盖断连、profile 三级回退、目录归一化与异常返回', async () => {
   const h = makeHarness({}, async () => ({
     servers: [{ name: 'github', description: 'GitHub', transport: 'http', requires: ['TOKEN'] }],
