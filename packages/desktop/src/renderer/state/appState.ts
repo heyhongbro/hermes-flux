@@ -24,6 +24,7 @@ import {
   type McpServerRow as SettingsMcpRow,
   type SkillRow as SettingsSkillRow,
   type SettingsProfileRow,
+  type AppUpdateSnapshot,
   type ProviderView as SettingsProviderView,
   type CustomEndpointRow as SettingsCustomEndpointRow,
   type OauthProviderRow as SettingsOauthProviderRow,
@@ -80,6 +81,7 @@ export interface AppState {
   theme: 'obsidian-gold' | 'suet-jade' | 'jade-white' | 'warm-paper' | 'ayu-light' | 'ayu-dark';
   lang: 'zh' | 'en';
   isMaximized: boolean;
+  isFullScreen?: boolean;
   leftRailCollapsed: boolean;
   inspectorCollapsed: boolean;
   rightPodMode: RightPodMode;
@@ -184,6 +186,7 @@ export interface AppState {
   settingsSkills: SettingsLoadable<SettingsSkillRow[]>;
   settingsBusy: boolean;
   appVersion?: string;
+  appUpdate?: AppUpdateSnapshot;
   sessions: NormalizedSession[];
   messages: MessageViewModel[];
   hasOlderMessages: boolean;
@@ -326,6 +329,7 @@ export function createInitialState(params: InitialStateParams): AppState {
     theme: resolveSkinId(savedTheme),
     lang: savedLang === 'en' ? 'en' : 'zh',
     isMaximized: false,
+    isFullScreen: false,
     leftRailCollapsed: params.leftRailCollapsedDefault ?? false,
     inspectorCollapsed: true,
     rightPodMode: { kind: 'closed' },
@@ -427,6 +431,7 @@ export function createInitialState(params: InitialStateParams): AppState {
     settingsSkills: { status: 'idle' },
     settingsBusy: false,
     appVersion: undefined,
+    appUpdate: undefined,
     sessions: [],
     messages: [],
     hasOlderMessages: false,

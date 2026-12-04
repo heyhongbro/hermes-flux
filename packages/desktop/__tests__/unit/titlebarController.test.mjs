@@ -153,6 +153,44 @@ test('TitlebarController: syncSystemWindow 同步平台信息并监听窗口状�
   assert.ok(getRenderCount() >= 1);
 });
 
+test('TitlebarController: syncSystemWindow 同步全屏状态并响应全屏切换广播', async () => {
+  const { deps, state, triggerWindowStateChange } = createMockDeps({
+    desktopApi: {
+      minimize: () => {},
+      maximize: async () => true,
+      isMaximized: async () => true,
+      isFullScreen: async () => true,
+      close: () => {},
+      getSystemInfo: async () => ({ platform: 'macos', appVersion: '0.1.0' }),
+      onWindowStateChange: (cb) => {
+        deps._wsCb = cb;
+      },
+    },
+  });
+  // 捕获回调以便触发
+  let capturedCb = null;
+  deps.getDesktopApi = () => ({
+    minimize: () => {},
+    maximize: async () => true,
+    isMaximized: async () => true,
+    isFullScreen: async () => true,
+    close: () => {},
+    getSystemInfo: async () => ({ platform: 'macos', appVersion: '0.1.0' }),
+    onWindowStateChange: (cb) => {
+      capturedCb = cb;
+    },
+  });
+
+  const controller = createTitlebarController(deps);
+  await controller.syncSystemWindow();
+  assert.equal(state.platform, 'macos');
+  assert.equal(state.isFullScreen, true);
+
+  capturedCb?.({ isMaximized: false, isFullScreen: false });
+  assert.equal(state.isFullScreen, false);
+  assert.equal(state.isMaximized, false);
+});
+
 test('TitlebarController: detectInitialPlatform 根据 desktopApi 推导平台', () => {
   assert.equal(detectInitialPlatform({}), 'windows');
   assert.equal(detectInitialPlatform(undefined), 'web');

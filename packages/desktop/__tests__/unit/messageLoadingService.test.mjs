@@ -1302,3 +1302,61 @@ test('1519 真实事故回归：跨 >100 行多窗口跳转 + silent 刷新 + �
   await pendingCacheWrite;
   cacheService.openChannel = origOpenChannel;
 });
+
+test('MessageLoadingService - 状态面板展开时条件透传 eager_build: true 且支持 Extra inputs 降级', async () => {
+  const { deps, state, rpcCalls } = createMockDeps();
+  const service = createMessageLoadingService(deps);
+
+  // 1. 状态面板关闭时不得携带 eager_build
+  state.rightPodMode = { kind: 'closed' };
+  await service.loadMessages('sess-1', 'default');
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  let resumeCalls = rpcCalls.filter((c) => c.method === 'session.resume');
+  assert.equal(resumeCalls.length, 1);
+  assert.equal('eager_build' in resumeCalls[0].params, false, 'rightPodMode closed 时严禁发 eager_build');
+
+  // 2. 状态面板展开 + 非静默 + 非流式时携带 eager_build: true
+  rpcCalls.length = 0;
+  state.rightPodMode = { kind: 'status' };
+  await service.loadMessages('sess-1', 'default');
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  resumeCalls = rpcCalls.filter((c) => c.method === 'session.resume');
+  assert.equal(resumeCalls.length, 1);
+  assert.equal(resumeCalls[0].params.eager_build, true, 'status 面板展开打开历史会话应带 eager_build: true');
+  assert.equal(resumeCalls[0].params.omit_messages, true);
+
+  // 3. 运行中会话不得发 eager_build
+  rpcCalls.length = 0;
+  deps.activeRunningSessionIds.add('sess-1');
+  await service.loadMessages('sess-1', 'default');
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  deps.activeRunningSessionIds.delete('sess-1');
+  resumeCalls = rpcCalls.filter((c) => c.method === 'session.resume');
+  assert.equal('eager_build' in resumeCalls[0].params, false, '运行中会话不得携带 eager_build');
+
+  // 4. 老网关对 eager_build 报 Extra inputs 时自动降级去掉 eager_build 再继续
+  const fallbackPayloads = [];
+  deps.getGatewayClient = () => ({
+    fetchSessionMessages: async () => ({
+      status: 'success',
+      messages: [{ id: 'm1', row_id: 1, role: 'user', content: 'hi' }],
+      pagination: { returned: 1, total: 1 },
+    }),
+    call: async (method, params) => {
+      if (method === 'session.resume') {
+        fallbackPayloads.push({ ...params });
+        if ('eager_build' in params) {
+          throw new Error('Extra inputs are not permitted');
+        }
+        return { session_id: 'live-fallback', stored_session_id: 'sess-1', running: false };
+      }
+      return {};
+    },
+  });
+  await service.loadMessages('sess-1', 'default');
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  assert.deepEqual(fallbackPayloads, [
+    { session_id: 'sess-1', profile: 'default', omit_messages: true, eager_build: true },
+    { session_id: 'sess-1', profile: 'default', omit_messages: true },
+  ]);
+});

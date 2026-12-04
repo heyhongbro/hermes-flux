@@ -456,6 +456,24 @@ export function createSessionStatusService(deps: SessionStatusServiceDeps): Sess
     }
     syncPollingForCurrentMode();
     deps.render();
+    if (
+      prev.kind !== 'status' &&
+      next.kind === 'status' &&
+      state.activeFocus.type !== 'group' &&
+      state.activeSessionId
+    ) {
+      const targetGw = resolveFocusedGatewayId(state);
+      const scope = statusStore.getScope(buildSessionScopeKey(state.activeSessionId, targetGw));
+      const liveId = getLiveSessionId(state.activeSessionId, targetGw);
+      if (
+        liveId &&
+        !scope?.isLazy &&
+        (!scope?.usage?.contextMax || scope?.usage?.contextUsed === null) &&
+        (!scope || scope.breakdown.status === 'idle')
+      ) {
+        void loadBreakdownForCurrentSession();
+      }
+    }
   };
 
   const openSubagent = (subagentId: string): void => {
@@ -577,7 +595,11 @@ export function createSessionStatusService(deps: SessionStatusServiceDeps): Sess
     if (usageRes.status === 'fulfilled') {
       statusStore.applyUsagePayload(scopeKey, usageRes.value);
       const scope = statusStore.getScope(scopeKey);
-      if (!scope?.usage?.contextMax && scope?.breakdown.status === 'idle') {
+      if (
+        (!scope?.usage?.contextMax || scope?.usage?.contextUsed === null) &&
+        scope?.breakdown.status === 'idle' &&
+        !scope?.isLazy
+      ) {
         void loadBreakdownForCurrentSession();
       }
     } else {

@@ -303,3 +303,79 @@ test('SessionStatusStore - buildSessionScopeKey/buildGroupScopeKey 与按网关�
   assert.equal(store.getScope(buildGroupScopeKey('r-shared', 'gw2'))?.groupState?.name, 'GW2 Group');
   assert.equal(store.getScope(buildGroupScopeKey('r-shared', 'gw1')), undefined);
 });
+
+test('SessionStatusStore - isLazy 追踪、全零占位不锁死 ready、contextUsed 缺省回填与新回合失效刷新', () => {
+  const store = new SessionStatusStore();
+  const sKey = buildSessionScopeKey('sess-lazy-hist');
+
+  // 1. session.info.lazy === true 记录为休眠态；全零 breakdown 占位必须保持 idle（绝不锁死为 ready）
+  store.applySessionInfo(sKey, { cwd: '/repo/demo', model: 'deepseek-v4.1-flash', lazy: true });
+  assert.equal(store.getScope(sKey)?.isLazy, true);
+
+  store.setBreakdownLoading(sKey);
+  store.applyContextBreakdown(sKey, {
+    categories: [],
+    context_used: 0,
+    context_max: 0,
+    context_percent: 0,
+    estimated_total: 0,
+    context_estimated: false,
+    context_source: 'provider_usage',
+    model: '',
+  });
+  assert.equal(store.getScope(sKey)?.breakdown.status, 'idle', '全零占位响应不得把 breakdown.status 锁死为 ready');
+  assert.equal(store.getScope(sKey)?.isLazy, true);
+
+  // 2b. 仅传 prevUsage.contextMax>0 & contextUsed:null 且 breakdown 省略 context_percent / non-array categories 时，必须按比例计算 contextPercent 并保留既有 max
+  const sCalcKey = buildSessionScopeKey('sess-calc-pct');
+  store.applyUsagePayload(sCalcKey, { context_max: 200000, calls: 0 });
+  store.applyContextBreakdown(sCalcKey, {
+    categories: undefined,
+    context_files: undefined,
+    estimated_total: 50000,
+    context_max: 200000,
+    context_percent: null,
+    context_estimated: true,
+    context_source: 'local_estimate',
+    model: 'deepseek-v4.1-flash',
+  });
+  const calcScope = store.getScope(sCalcKey);
+  assert.equal(calcScope?.usage?.contextUsed, 50000);
+  assert.equal(calcScope?.usage?.contextMax, 200000);
+  assert.equal(calcScope?.usage?.contextPercent, 25);
+
+  // 2. 只有 context_max 而省略 context_used 的 usage 后，非零 breakdown 必须回填 contextUsed 并清除 isLazy
+  store.applyUsagePayload(sKey, { context_max: 1000000, calls: 0 });
+  assert.equal(store.getScope(sKey)?.usage?.contextUsed, null);
+
+  store.applyContextBreakdown(sKey, {
+    categories: [{ id: 'conversation', label: 'Conversation', tokens: 128000, color: 'var(--primary)' }],
+    estimated_total: 145000,
+    context_used: 145000,
+    context_max: 1000000,
+    context_percent: 15,
+    context_estimated: true,
+    context_source: 'local_estimate',
+    model: 'deepseek-v4.1-flash',
+    context_files: [{ path: 'AGENTS.md', label: 'AGENTS.md', chars: 400, est_tokens: 100, loaded: true, status: 'loaded' }],
+  });
+  let scope = store.getScope(sKey);
+  assert.equal(scope?.isLazy, false);
+  assert.equal(scope?.breakdown.status, 'ready');
+  assert.equal(scope?.usage?.contextUsed, 145000);
+  assert.equal(scope?.usage?.contextMax, 1000000);
+  assert.equal(scope?.usage?.contextPercent, 15);
+
+  // 3. 新回合 usage 到来且数值变化时，失效旧 breakdown 为 idle，保留既有 categories（INV-SUBAGENT-04）
+  store.applyUsagePayload(sKey, {
+    calls: 1,
+    input: 2000,
+    output: 500,
+    context_used: 152000,
+    context_max: 1000000,
+  });
+  scope = store.getScope(sKey);
+  assert.equal(scope?.breakdown.status, 'idle');
+  assert.equal(scope?.breakdown.categories.length, 1);
+  assert.equal(scope?.usage?.contextUsed, 152000);
+});

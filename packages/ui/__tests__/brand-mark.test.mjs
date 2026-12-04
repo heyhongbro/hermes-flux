@@ -25,6 +25,7 @@ import { ConversationSkeleton } from '../dist/components-react/conversation/Conv
 import { ConversationMessageList, ConversationStage } from '../dist/components-react/conversation/index.js';
 import { renderConversationCanvas } from '../dist/components/MiddlePod/MiddlePod.js';
 import { SettingsModal } from '../dist/components-react/settings/SettingsModal.js';
+import { RailBrandFooter } from '../dist/components-react/RailBrandFooter.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -426,11 +427,36 @@ test('业务场景集成与变异杀伤：全分支覆盖 Conversation / MiddleP
   // 5. SettingsModal About：标题旁已有 Hermes Flux 字样，故使用 Variant A (icon，无文字)
   const aboutHtml = renderToStaticMarkup(
     React.createElement(SettingsModal, {
-      snapshot: baseSettingsSnapshot({ section: 'about' }),
+      snapshot: {
+        ...baseSettingsSnapshot({ section: 'about' }),
+        gateways: [
+          {
+            id: 'gw-1',
+            name: 'Home Node',
+            url: 'http://127.0.0.1:9119',
+            enabled: true,
+            status: 'connected',
+            version: '0.9.4',
+            protocolMode: 'canonical',
+          },
+          {
+            id: 'gw-2',
+            name: 'Legacy Node',
+            url: 'http://127.0.0.1:9120',
+            enabled: true,
+            status: 'connected',
+            version: '0.7.1',
+            protocolMode: 'classic',
+          },
+        ],
+      },
       actions: SETTINGS_ACTIONS,
     }),
   );
   assert.ok(aboutHtml.includes('data-settings-anchor="about-version"'));
+  assert.ok(aboutHtml.includes('data-settings-anchor="about-gateways"'));
+  assert.ok(aboutHtml.includes('0.9.4') && aboutHtml.includes('Canonical (v1)'));
+  assert.ok(aboutHtml.includes('0.7.1') && aboutHtml.includes('Classic'));
   assert.ok(aboutHtml.includes('data-brand-variant="icon"'), '关于页必须渲染 Variant A 图标');
   assert.ok(!aboutHtml.includes('>FLUX</text>'), '关于页旁已有 Hermes Flux 文字，Icon 不得带 FLUX');
 });
@@ -483,4 +509,60 @@ test('样式表守卫：隐屏暂停 + 合成层释放 (will-change: auto)、唯
       /#react-conv-presence-host\[data-replaced="true"\]:not\(\.presence-host--dock\) \*\s*\{\s*animation-play-state:\s*paused\s*!important;/.test(convCss),
     '顶部被胶囊顶替的 AgentPresence 必须暂停全部子树动画并设 visibility: hidden',
   );
+});
+
+function findElementById(node, targetId) {
+  if (!node || typeof node !== 'object') return null;
+  if (node.props?.id === targetId) return node;
+  const children = node.props?.children;
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      const hit = findElementById(child, targetId);
+      if (hit) return hit;
+    }
+  } else if (children) {
+    return findElementById(children, targetId);
+  }
+  return null;
+}
+
+test('RailBrandFooter：仅发现新版本时渲染下载更新按钮，最新版不展示且点击触发下载/安装', () => {
+  const baseUpdate = { currentVersion: '0.1.0', platformKey: 'mac-x64', canAutoInstall: true };
+
+  // 1. 未检查或已是最新版本时，不渲染更新下载按钮
+  for (const appUpdate of [undefined, { ...baseUpdate, status: 'idle' }, { ...baseUpdate, status: 'up-to-date' }]) {
+    const html = renderToStaticMarkup(React.createElement(RailBrandFooter, { appUpdate }));
+    assert.equal(html.includes('rail-download-update-btn'), false, '非可更新状态不得显示下载按钮');
+    assert.ok(html.includes('rail-gateway-health-btn') && html.includes('rail-open-settings-btn'));
+  }
+
+  // 2. 发现新版本 (available) 时渲染下载按钮 + 小绿点，点击触发 onDownloadUpdate
+  let downloadClicks = 0;
+  let installClicks = 0;
+  const availProps = {
+    appUpdate: { ...baseUpdate, status: 'available', latestVersion: '0.2.0' },
+    onDownloadUpdate: () => { downloadClicks += 1; },
+    onInstallUpdate: () => { installClicks += 1; },
+  };
+  const availHtml = renderToStaticMarkup(React.createElement(RailBrandFooter, availProps));
+  assert.ok(availHtml.includes('rail-download-update-btn'), '发现新版本必须显示下载按钮');
+  assert.ok(availHtml.includes('bg-success'), '发现新版本下载按钮必须显示小绿点提示');
+  const availBtn = findElementById(RailBrandFooter(availProps), 'rail-download-update-btn');
+  assert.ok(availBtn);
+  availBtn.props.onClick();
+  assert.equal(downloadClicks, 1);
+  assert.equal(installClicks, 0);
+
+  // 3. 已下载就绪 (downloaded) 时渲染按钮，点击触发 onInstallUpdate
+  const readyProps = {
+    appUpdate: { ...baseUpdate, status: 'downloaded', latestVersion: '0.2.0' },
+    onDownloadUpdate: () => { downloadClicks += 1; },
+    onInstallUpdate: () => { installClicks += 1; },
+  };
+  const readyHtml = renderToStaticMarkup(React.createElement(RailBrandFooter, readyProps));
+  assert.ok(readyHtml.includes('rail-download-update-btn'));
+  const readyBtn = findElementById(RailBrandFooter(readyProps), 'rail-download-update-btn');
+  assert.ok(readyBtn);
+  readyBtn.props.onClick();
+  assert.equal(installClicks, 1);
 });

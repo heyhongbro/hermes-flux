@@ -701,6 +701,16 @@
    （1.25x/2x 屏放大为 1.25~2px 缺口）。这里补一个 1px×1px 的同色方块把接缝焊死。
    约束与规则(Rules)：颜色必须读 --titlebar-divider，禁止另写色值；只补 1px，不得改用
    height:100%+1px 撑高左段（会让图标中线偏 0.5px，破坏三簇共线）。 */
+.titlebar-left::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--sidebar);
+  pointer-events: none;
+}
 .titlebar-left::after {
   content: '';
   position: absolute;
@@ -721,6 +731,7 @@
   background: transparent;
   border-right: none;
 }
+.flux-titlebar[data-left-rail-collapsed="true"] .titlebar-left::before,
 .flux-titlebar[data-left-rail-collapsed="true"] .titlebar-left::after {
   display: none;
 }
@@ -729,6 +740,11 @@
 .flux-titlebar[data-left-rail-collapsed="true"] #btn-open-settings {
   display: inline-flex;
 }
+/* 展开态下设置与网关状态已收敛至左下角 RailBrandFooter，顶栏隐藏重复入口；折叠态保留二者兜底。 */
+.flux-titlebar:not([data-left-rail-collapsed="true"]) #btn-open-settings,
+.flux-titlebar:not([data-left-rail-collapsed="true"]) #titlebar-gateway-health-btn {
+  display: none;
+}
 /* macOS：系统交通灯让位。
    真值来源：openchamber 实测源码 Header.tsx:1047-1052 —— macOS 桌面应用非全屏时
      硬编码 padding-left: 88px（未使用 getWindowButtonPosition()，因该 API 只回显
@@ -736,6 +752,12 @@
    展开态与折叠态都要让位——删除 DOM 自绘交通灯后，展开态 ☰ 起始 x=8 同样落在交通灯区间内。 */
 html[data-platform="macos"] {
   --geo-titlebar-left-inset: var(--geo-titlebar-left-inset-macos, 88px);
+}
+/* macOS 原生全屏下系统交通灯收进顶部自动隐藏菜单栏，顶栏左侧不再需要 88px 让位，
+   收敛回标准 8px（与 Windows/Linux 一致，使按钮左缘与下方侧栏搜索框对齐）。 */
+html[data-platform="macos"][data-fullscreen="true"],
+html[data-platform="macos"]:fullscreen {
+  --geo-titlebar-left-inset: 8px;
 }
 .titlebar-right { justify-content: flex-end; flex-shrink: 0; z-index: 2; }
 /* 非 Windows 平台右簇没有窗控三键，检查舱图标不得贴死窗口右缘：
@@ -1950,9 +1972,13 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 }
 
 .inspector-toolbar-actions .active-tool-btn {
-  background: var(--primary-subtle);
-  color: var(--primary);
-  border-color: var(--primary-border);
+  background: var(--card-active);
+  color: var(--foreground);
+  border-color: transparent;
+}
+.inspector-toolbar-actions .active-tool-btn:hover {
+  background: var(--card-hover);
+  color: var(--foreground);
 }
 
 .inspector-search-bar {

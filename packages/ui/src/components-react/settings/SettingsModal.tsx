@@ -582,6 +582,7 @@ function AboutPanel({
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
 }): React.ReactElement {
+  const gatewayItems = snapshot.gateways ?? [];
   return (
     <div className="flex flex-col gap-3">
       <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3" data-settings-anchor="about-version">
@@ -599,6 +600,54 @@ function AboutPanel({
           <span data-settings-anchor="about-protocol">{t('settings.aboutProtocol')}</span>
         </div>
       </Surface>
+
+      <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-2" data-settings-anchor="about-gateways">
+        <span className="text-aux font-semibold text-foreground">{t('settings.aboutGatewaysTitle')}</span>
+        {gatewayItems.length === 0 ? (
+          <span className="text-caption text-muted-foreground">{t('settings.aboutGatewaysEmpty')}</span>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {gatewayItems.map((gw) => {
+              const dotClass =
+                gw.status === 'connected'
+                  ? 'bg-success'
+                  : gw.status === 'connecting'
+                    ? 'bg-warning'
+                    : 'bg-muted-foreground';
+              const versionLabel = gw.version
+                ? t('settings.aboutGatewayVersion', { version: gw.version })
+                : t('settings.aboutGatewayVersion', { version: t('settings.aboutVersionUnknown') });
+              const protocolLabel =
+                gw.protocolMode === 'canonical'
+                  ? t('settings.aboutProtocolCanonical')
+                  : gw.protocolMode === 'classic'
+                    ? t('settings.aboutProtocolClassic')
+                    : null;
+              return (
+                <div
+                  key={gw.id}
+                  data-about-gateway-row={gw.id}
+                  className="flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-card px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
+                    <span className="truncate text-aux font-medium text-foreground">{gw.name || gw.url}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="font-code text-caption text-muted-foreground">{versionLabel}</span>
+                    {protocolLabel ? (
+                      <span className="rounded-pill border border-border-subtle px-2 py-1 font-code text-caption text-secondary-foreground">
+                        {protocolLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Surface>
+
       <UpdatePanel update={snapshot.appUpdate} actions={actions} />
     </div>
   );

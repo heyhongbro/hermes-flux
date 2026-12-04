@@ -9,7 +9,9 @@ import { Skeleton } from './primitives/Skeleton.js';
 import { Tooltip } from './primitives/Tooltip.js';
 import { ActivityIndicator } from './primitives/ActivityIndicator.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
-import { deriveGatewayMonogram } from '@hermes-flux/core';
+import { deriveGatewayMonogram, type TitlebarConnectionStatus } from '@hermes-flux/core';
+import type { TitlebarGatewayHealthItem } from './GatewayHealthPopover.js';
+import type { AppUpdateSnapshot } from './settings/settingsModel.js';
 import {
   buildEntityGatewayBadge,
   isBotFocused,
@@ -38,6 +40,7 @@ import {
 import { formatGatewayRouteLabel } from './GatewayHealthPopover.js';
 import { GroupedLeftRail } from './GroupedLeftRail.js';
 import type { GroupedLeftRailModel } from './groupedLeftRailModel.js';
+import { RailBrandFooter } from './RailBrandFooter.js';
 
 export { RailEntityRow, type RailEntityRowProps };
 
@@ -79,6 +82,17 @@ export interface LeftRailProps {
   onOpenFolderMenu?: (folderId: string, name: string, x: number, y: number) => void;
   onOpenRailMenu?: (x: number, y: number) => void;
   onNewChatInContainer?: (kind: 'session' | 'group', containerId: string) => void;
+  gatewayConnected?: boolean;
+  connectionStatus?: TitlebarConnectionStatus;
+  gateways?: readonly TitlebarGatewayHealthItem[];
+  appUpdate?: AppUpdateSnapshot;
+  onOpenSettings?: () => void;
+  onDownloadUpdate?: () => void;
+  onInstallUpdate?: () => void;
+  onOpenAbout?: () => void;
+  onReconnectGateway?: (gatewayId: string) => void;
+  onDisconnectGateway?: (gatewayId: string) => void;
+  onManageGateways?: () => void;
 }
 
 function isEditingGroup(
@@ -674,6 +688,19 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
         </RailDoneFooterSection>
       )}
 
+      <RailBrandFooter
+        gatewayConnected={props.gatewayConnected}
+        connectionStatus={props.connectionStatus}
+        gateways={props.gateways}
+        appUpdate={props.appUpdate}
+        onOpenSettings={props.onOpenSettings}
+        onDownloadUpdate={props.onDownloadUpdate}
+        onInstallUpdate={props.onInstallUpdate}
+        onOpenAbout={props.onOpenAbout}
+        onReconnectGateway={props.onReconnectGateway}
+        onDisconnectGateway={props.onDisconnectGateway}
+        onManageGateways={props.onManageGateways}
+      />
     </div>}
 
     {/* 拖拽把手挂在 aside 直属层级：抽屉自身 overflow: hidden，放在抽屉内会被裁掉，

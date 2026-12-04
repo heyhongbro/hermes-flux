@@ -18,7 +18,11 @@ import {
   assertNoProxyRedirect,
 } from '../../dist/main/gatewayCookiePool.mjs';
 import { resolveRemoteDebuggingPort } from '../../dist/main/debugPortPolicy.mjs';
-import { createSecretStore } from '../../dist/main/secretStore.mjs';
+import {
+  createLocalFileCipher,
+  createSecretStore,
+  shouldUseMacKeychain,
+} from '../../dist/main/secretStore.mjs';
 import {
   HERMES_MEDIA_SCHEME,
   createMediaStreamController,
@@ -310,6 +314,28 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     assert.deepEqual(await memStore.listSecretKeys(), ['gw:mem']);
     assert.equal(await memStore.deleteSecret('gw:mem'), true);
     assert.equal(await memStore.deleteSecret('gw:mem'), false);
+
+    // macOS 未签名本地 0600 AES-GCM 降级加解密器 & Keychain 启用判定
+    assert.equal(shouldUseMacKeychain({ platform: 'win32', isPackaged: false }), true);
+    assert.equal(shouldUseMacKeychain({ platform: 'darwin', isPackaged: false }), false);
+    assert.equal(
+      shouldUseMacKeychain({ platform: 'darwin', isPackaged: true, codesignOutput: 'Signature=adhoc' }),
+      false,
+    );
+    assert.equal(
+      shouldUseMacKeychain({
+        platform: 'darwin',
+        isPackaged: true,
+        codesignOutput: 'Authority=Developer ID Application: Example (TEAMID)',
+      }),
+      true,
+    );
+    const localCipher = createLocalFileCipher({ keyFilePath: path.join(tmpDir, '.local-secret.key') });
+    const localStore = createSecretStore({ filePath: path.join(tmpDir, 'local-secrets.json'), ...localCipher });
+    assert.equal(await localStore.setSecret('gw:local', 'local-pass-123'), true);
+    assert.equal(await localStore.getSecret('gw:local'), 'local-pass-123');
+    const persistedRaw = fs.readFileSync(path.join(tmpDir, 'local-secrets.json'), 'utf8');
+    assert.equal(persistedRaw.includes('local-pass-123'), false, '本地 AES 密文文件不得出现明文密码');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

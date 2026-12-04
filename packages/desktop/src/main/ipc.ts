@@ -3,6 +3,7 @@
  */
 
 import { ipcMain, BrowserWindow, shell, dialog, app, clipboard, protocol, safeStorage } from 'electron';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,7 +16,7 @@ import {
   normalizeGatewayBaseUrl,
   validateGatewayProxyTarget,
 } from './gatewayCookiePool';
-import { createSecretStore } from './secretStore';
+import { createLocalFileCipher, createSecretStore, shouldUseMacKeychain } from './secretStore';
 import { createStateBackupStore, type BackupSnapshotInput } from './stateBackupStore';
 import { createAppUpdater, type AppUpdateState, type ElectronAutoUpdaterLike } from './appUpdater';
 import { DEFAULT_UPDATE_ORIGIN, isTrustedDownloadUrl, type UpdateLocale } from '@hermes-flux/core';
@@ -121,11 +122,31 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   let lazySecretStore: ReturnType<typeof createSecretStore> | null = null;
   const getSecretStore = () => {
     if (!lazySecretStore) {
+      const userDataDir = app.getPath('userData');
+      let codesignOutput = '';
+      if (process.platform === 'darwin' && app.isPackaged) {
+        const appBundlePath = path.resolve(app.getAppPath(), '../..');
+        const cs = spawnSync('codesign', ['-dvv', appBundlePath], { encoding: 'utf8' });
+        codesignOutput = `${cs.stdout ?? ''}\n${cs.stderr ?? ''}`;
+      }
+      const useKeychain = shouldUseMacKeychain({
+        platform: process.platform,
+        isPackaged: app.isPackaged,
+        codesignOutput,
+        env: process.env,
+      });
+      const cipher = useKeychain
+        ? {
+            isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+            encryptString: (plainText: string) => safeStorage.encryptString(plainText),
+            decryptString: (encrypted: Buffer) => safeStorage.decryptString(encrypted),
+          }
+        : createLocalFileCipher({
+            keyFilePath: path.join(userDataDir, '.local-secret.key'),
+          });
       lazySecretStore = createSecretStore({
-        filePath: path.join(app.getPath('userData'), 'gateway-secrets.json'),
-        isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-        encryptString: (plainText) => safeStorage.encryptString(plainText),
-        decryptString: (encrypted) => safeStorage.decryptString(encrypted),
+        filePath: path.join(userDataDir, 'gateway-secrets.json'),
+        ...cipher,
       });
     }
     return lazySecretStore;
@@ -344,6 +365,10 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
     // 全屏与最大化共享标题栏"还原"图标语义，只报 isMaximized() 会让启动/重同步
     // 把全屏窗口的图标打回"最大化"，与窗口实际状态不符。
     return readTitlebarMaximized(mainWindow);
+  });
+
+  ipcMain.handle('window:is-fullscreen', () => {
+    return mainWindow.isDestroyed() ? false : mainWindow.isFullScreen();
   });
 
   ipcMain.handle('window:activate', () => {

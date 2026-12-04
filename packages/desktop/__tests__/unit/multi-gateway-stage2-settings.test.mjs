@@ -129,7 +129,7 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     state: makeBaseState(),
     health: {
       slots: [
-        { gatewayId: 'gw-conn', connected: true, latencyMs: 11 },
+        { gatewayId: 'gw-conn', connected: true, latencyMs: 11, version: '0.9.4', protocolMode: 'canonical' },
         { gatewayId: 'gw-auth', connected: false, authError: true, reason: '401' },
         { gatewayId: 'gw-reconn', connected: false, status: 'reconnecting', reason: 'retry' },
         { gatewayId: 'gw-off', connected: false, status: 'offline' },
@@ -138,6 +138,8 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
   });
   assert.deepEqual(itemsAll.map((i) => i.status), ['connected', 'auth_error', 'connecting', 'offline', 'disabled']);
   assert.equal(itemsAll[0].isDefault, true);
+  assert.equal(itemsAll[0].version, '0.9.4');
+  assert.equal(itemsAll[0].protocolMode, 'canonical');
   assert.equal(itemsAll[1].error, '401');
 
   // Single-gateway fallback statuses (connected, connecting, offline)

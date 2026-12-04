@@ -46,6 +46,7 @@ import {
 import { buildEntityGatewayBadge, toSnippet, type LeftRailProfile } from './leftRailModel.js';
 import type { LeftRailProps } from './LeftRail.js';
 import type { GroupedLeftRailModel } from './groupedLeftRailModel.js';
+import { RailBrandFooter } from './RailBrandFooter.js';
 import type {
   MobileBotRowVM,
   MobileGroupRowVM,
@@ -631,6 +632,20 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
               {doneSection.items.map((item) => renderMixedEntry(item, true))}
             </RailDoneFooterSection>
           ) : null}
+
+          <RailBrandFooter
+            gatewayConnected={props.gatewayConnected}
+            connectionStatus={props.connectionStatus}
+            gateways={props.gateways}
+            appUpdate={props.appUpdate}
+            onOpenSettings={props.onOpenSettings}
+            onDownloadUpdate={props.onDownloadUpdate}
+            onInstallUpdate={props.onInstallUpdate}
+            onOpenAbout={props.onOpenAbout}
+            onReconnectGateway={props.onReconnectGateway}
+            onDisconnectGateway={props.onDisconnectGateway}
+            onManageGateways={props.onManageGateways}
+          />
         </div>
       )}
 

@@ -55,6 +55,7 @@ export interface GatewayAuthAttemptResult {
   ticket?: string;
   latency?: number;
   message?: string;
+  version?: string;
   installId?: string;
   authError?: boolean;
 }
@@ -69,6 +70,7 @@ export interface GatewayRuntimeSlot {
   groupPollerManager?: GroupLogPollerManager;
   sessionAuthority: boolean;
   replayEpoch: string | null;
+  version?: string;
   installId?: string;
   ticket?: string;
   latencyMs?: number;
@@ -337,6 +339,7 @@ export class GatewayConnectionPool {
         }
         slot.ticket = auth.ticket;
         slot.latencyMs = auth.latency;
+        if (auth.version) slot.version = auth.version;
         if (auth.installId) slot.installId = auth.installId;
       }
       wsUrl = this.options.resolveWsUrl
@@ -446,6 +449,8 @@ export class GatewayConnectionPool {
       authError: slot.authError,
       reason: slot.reason || undefined,
       installId: slot.installId,
+      version: slot.version,
+      protocolMode: slot.connected ? (slot.sessionAuthority ? 'canonical' : 'classic') : undefined,
     }));
 
     const onlineCount = slots.filter((s) => s.connected).length;
@@ -563,6 +568,7 @@ export class GatewayConnectionPool {
                 slot.reason = '';
                 slot.ticket = auth.ticket;
                 slot.latencyMs = auth.latency;
+                if (auth.version) slot.version = auth.version;
                 if (auth.installId) slot.installId = auth.installId;
               }
               const nextUrl = this.options.resolveWsUrl
@@ -610,8 +616,12 @@ export class GatewayConnectionPool {
     const { slot } = record;
     const unsubReady = client.onNotification('gateway.ready', (params: unknown) => {
       const ready = parseGatewayReadyParams(params);
+      const prevAuthority = slot.sessionAuthority;
       slot.sessionAuthority = ready.sessionAuthority;
       slot.replayEpoch = ready.replayEpoch;
+      if (prevAuthority !== slot.sessionAuthority) {
+        this.emitHealth();
+      }
     });
 
     const unsubEvent = client.onNotification('event', (params: unknown) => {

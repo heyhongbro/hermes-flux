@@ -45,12 +45,11 @@ export function PanelRightGlyph({ size = 16 }: TitlebarGlyphProps): React.ReactE
   </svg>;
 }
 
-/** 整体状态栏入口：同构 16×16 网格与 1.25px 描边，右侧分栏内置状态条标示。 */
+/** 整体状态与监控面板入口：16×16 网格与 1.25px 描边仪表盘（Gauge，下移 1.2px 补偿底部开口字形的视觉重心）。 */
 export function StatusPanelGlyph({ size = 16 }: TitlebarGlyphProps): React.ReactElement {
   return <svg {...GLYPH_PROPS} width={size} height={size}>
-    <rect x="2.5" y="3.5" width="11" height="9" rx="1.6" />
-    <path d="M9.5 3.5v9" />
-    <path d="M10.9 6.3h1.2M10.9 9.7h1.2" />
+    <path d="M8 10.4l2.6-2.6" />
+    <path d="M3.2 13.2a5.5 5.5 0 1 1 9.6 0" />
   </svg>;
 }
 

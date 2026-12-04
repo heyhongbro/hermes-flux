@@ -905,6 +905,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       skills: state.settingsSkills,
       gateway: gatewayView,
       appVersion: state.appVersion,
+      appUpdate: state.appUpdate,
       platform: state.platform,
       busy: state.settingsBusy,
       presenceLayout: state.presenceLayout,
@@ -1357,6 +1358,22 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         return gw ? deps.learningService.deleteLearningNode(id, profile, gw) : deps.learningService.deleteLearningNode(id, profile);
       },
       ...gatewayController.actions,
+      onCheckForUpdates: () => {
+        const api = deps.getDesktopApi?.();
+        void api?.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });
+      },
+      onDownloadUpdate: () => {
+        const api = deps.getDesktopApi?.();
+        void api?.downloadUpdate?.();
+      },
+      onInstallUpdate: () => {
+        const api = deps.getDesktopApi?.();
+        void api?.installUpdate?.();
+      },
+      onOpenUpdateUrl: (url: string) => {
+        const api = deps.getDesktopApi?.();
+        void api?.openUpdateUrl?.(url);
+      },
       ...createMcpOAuthActions({ getState: () => state, getGatewayClient: resolveSettingsClient, isGatewayConnected: isSettingsGatewayConnected, getDesktopApi: deps.getDesktopApi, describeRpcError: deps.describeRpcError, t: deps.t, onNotify: (msg) => deps.showToast(msg), onExtensionsChanged: () => { void getSettingsController().loadExtensions(); } }),
     };
   }

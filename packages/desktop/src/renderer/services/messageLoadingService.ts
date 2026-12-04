@@ -475,37 +475,41 @@ export class MessageLoadingService {
     sessionId: string,
     resolvedBotName: string,
     omitMessages: boolean,
+    eagerBuild = false,
   ): Promise<Record<string, unknown> | null> {
+    const runAttempt = (includeOmit: boolean, includeEager: boolean, includeProfile: boolean) => {
+      const params: Record<string, unknown> = { session_id: sessionId };
+      if (includeProfile) params.profile = resolvedBotName;
+      if (includeOmit) params.omit_messages = true;
+      if (includeEager) params.eager_build = true;
+      return gatewayClient.call<Record<string, unknown>>('session.resume', params);
+    };
+
     try {
-      if (omitMessages) {
-        return await gatewayClient.call<Record<string, unknown>>('session.resume', {
-          session_id: sessionId,
-          profile: resolvedBotName,
-          omit_messages: true,
-        });
-      }
-      return await gatewayClient.call<Record<string, unknown>>('session.resume', {
-        session_id: sessionId,
-        profile: resolvedBotName,
-      });
+      return await runAttempt(omitMessages, eagerBuild, true);
     } catch (firstErr: unknown) {
       if (!describeRpcError(firstErr).includes('Extra inputs')) {
         throw firstErr;
       }
+      if (eagerBuild) {
+        try {
+          return await runAttempt(omitMessages, false, true);
+        } catch (eagerErr: unknown) {
+          if (!describeRpcError(eagerErr).includes('Extra inputs')) {
+            throw eagerErr;
+          }
+        }
+      }
       if (omitMessages) {
         try {
-          return await gatewayClient.call<Record<string, unknown>>('session.resume', {
-            session_id: sessionId,
-            profile: resolvedBotName,
-          });
+          return await runAttempt(false, false, true);
         } catch (secondErr: unknown) {
           if (!describeRpcError(secondErr).includes('Extra inputs')) {
             throw secondErr;
           }
-          return await gatewayClient.call<Record<string, unknown>>('session.resume', { session_id: sessionId });
         }
       }
-      return await gatewayClient.call<Record<string, unknown>>('session.resume', { session_id: sessionId });
+      return await runAttempt(false, false, false);
     }
   }
 
@@ -836,7 +840,18 @@ export class MessageLoadingService {
       const rpcStartedAt = performance.now();
       const resumeFence = this.deps.onCaptureInteractiveFence?.() ?? 0;
       try {
-        const res = await this.callSessionResume(gatewayClient, sessionId, resolvedBotName, fastLoaded);
+        const shouldEagerBuild =
+          fastLoaded &&
+          !silent &&
+          state.rightPodMode?.kind === 'status' &&
+          !this.deps.activeRunningSessionIds.has(cacheKey);
+        const res = await this.callSessionResume(
+          gatewayClient,
+          sessionId,
+          resolvedBotName,
+          fastLoaded,
+          shouldEagerBuild,
+        );
 
         if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) {
           return;

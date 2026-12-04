@@ -180,7 +180,7 @@ export function RailDoneFooterSection({
 }: RailDoneFooterSectionProps): React.ReactElement {
   return (
     <section
-      className={`flux-grouped-section flux-rail-done-footer shrink-0 border-t border-border-subtle bg-sidebar px-2 py-1${className ? ` ${className}` : ''}`}
+      className={`flux-grouped-section flux-rail-done-footer shrink-0 bg-sidebar px-2 py-1${className ? ` ${className}` : ''}`}
       data-section="done"
       data-expanded={expanded ? 'true' : 'false'}
     >

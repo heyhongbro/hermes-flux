@@ -179,8 +179,8 @@ test('顶栏左段：content 与 inset 两个 Token 必须在 :root 各有唯一
   const css = read('packages/desktop/src/renderer/styles.css');
   for (const name of ['--geo-titlebar-left-content', '--geo-titlebar-left-inset']) {
     const hits = css.match(new RegExp(`${name}:\\s*[^;]+;`, 'g')) ?? [];
-    // inset 允许在 :root 定义一次 + macOS 平台覆盖一次
-    const expected = name === '--geo-titlebar-left-inset' ? 2 : 1;
+    // inset 允许在 :root 定义一次 + macOS 非全屏覆盖一次 + macOS 全屏收敛一次
+    const expected = name === '--geo-titlebar-left-inset' ? 3 : 1;
     assert.equal(hits.length, expected, `${name} 定义次数应为 ${expected}，实际 ${hits.length}`);
   }
 });

@@ -129,6 +129,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         ticket: res.ticket,
         latency: res.latency,
         message: res.message,
+        version: res.version,
         installId: res.installId,
         authError: !res.ok && detectAuthFailureFlag(res),
       };

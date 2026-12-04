@@ -27,6 +27,8 @@ export type GatewayInstanceId = string;
 
 export type GatewayRouteKind = 'direct' | 'lan' | 'relay';
 
+export type GatewayProtocolMode = 'classic' | 'canonical';
+
 export type GatewayHealthStatus = 'connected' | 'reconnecting' | 'syncing' | 'offline';
 
 export type AggregateGatewayHealth = 'connected' | 'partial' | 'reconnecting' | 'syncing' | 'offline';
@@ -58,6 +60,8 @@ export interface GatewaySlotHealth {
   authError: boolean;
   reason?: string;
   installId?: string;
+  version?: string;
+  protocolMode?: GatewayProtocolMode;
 }
 
 export interface GatewayPoolHealthSummary {

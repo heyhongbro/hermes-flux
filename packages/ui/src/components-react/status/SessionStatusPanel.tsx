@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { Network } from 'lucide-react';
+import { Brain, CircleDashed, Database, Network } from 'lucide-react';
 import { isSyntheticSubagentId, type SubagentTaskState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
@@ -43,21 +43,31 @@ export interface SessionStatusPanelProps {
 }
 
 export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProps): React.ReactElement {
-  const [subagentsExpanded, setSubagentsExpanded] = React.useState(true);
+  const { active, terminal } = React.useMemo(() => sortSubagentTasks(snapshot.subagents), [snapshot.subagents]);
+  const totalSubagents = active.length + terminal.length;
+  const [subagentsExpanded, setSubagentsExpanded] = React.useState(() => totalSubagents > 0);
   const [showAllTerminal, setShowAllTerminal] = React.useState(false);
   const [breakdownOpen, setBreakdownOpen] = React.useState(false);
+  const prevTotalSubagentsRef = React.useRef(totalSubagents);
 
   const isGroupRoom = snapshot.conversationMode === 'group_room';
   const scope = snapshot.scope;
   const activeScopeKey = snapshot.activeScopeKey ?? scope?.scopeKey ?? '';
   const subject = snapshot.subject;
-  const { active, terminal } = React.useMemo(() => sortSubagentTasks(snapshot.subagents), [snapshot.subagents]);
 
   React.useEffect(() => {
     setBreakdownOpen(false);
     setShowAllTerminal(false);
-    setSubagentsExpanded(true);
+    setSubagentsExpanded(totalSubagents > 0);
+    prevTotalSubagentsRef.current = totalSubagents;
   }, [activeScopeKey]);
+
+  React.useEffect(() => {
+    if (prevTotalSubagentsRef.current === 0 && totalSubagents > 0) {
+      setSubagentsExpanded(true);
+    }
+    prevTotalSubagentsRef.current = totalSubagents;
+  }, [totalSubagents]);
 
   const initialTerminalLimit = Math.max(0, DEFAULT_VISIBLE_ROWS - active.length);
   const visibleTerminal = showAllTerminal ? terminal : terminal.slice(0, initialTerminalLimit);
@@ -104,7 +114,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
 
   return (
     <div className="status-pod-window" data-testid="session-status-panel" data-mode={snapshot.conversationMode}>
-      {/* 上区：Agent 头像与名称 + 可点击工作区目录 + 条件 Git 分支 */}
+      {/* 上区：Agent 头像与名称（右端记忆入口） + 可点击工作区目录 + 条件 Git 分支 */}
       <header className="sp-section status-zone status-zone--top">
         <div className="sp-env-row sp-env-row--agent" data-testid="status-agent-row">
           <span
@@ -124,7 +134,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
               aria-label={t('statusPod.openConstellation')}
               onClick={() => actions.onOpenConstellation?.(subject?.profileName || 'default')}
             >
-              <Network size={12} aria-hidden="true" />
+              <Brain size={13} strokeWidth={1.8} aria-hidden="true" />
               <span>{t('statusPod.openConstellation')}</span>
             </button>
           ) : null}
@@ -190,12 +200,14 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
           <>
             <div className="sp-sub-head sp-sub-head--static">
               <div className="sp-sub-head-left">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                  <circle cx="9" cy="7" r="4" />
-                  <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                </svg>
+                <span className="sp-env-icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                  </svg>
+                </span>
                 <span>{t('statusPod.groupMembersHeading')}</span>
               </div>
               {scope?.groupState?.blocked ? (
@@ -238,14 +250,15 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
               onClick={() => setSubagentsExpanded((prev) => !prev)}
             >
               <div className="sp-sub-head-left">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="11" width="18" height="10" rx="2" />
-                  <circle cx="12" cy="5" r="2" />
-                  <path d="M12 7v4" />
-                </svg>
+                <span className="sp-env-icon" aria-hidden="true">
+                  <Network size={14} strokeWidth={1.8} />
+                </span>
                 <span>{t('statusPod.subagentsHeading')}</span>
               </div>
               <div className="sp-sub-head-right">
+                {active.length + terminal.length > 0 ? (
+                  <span className="sp-sub-count">{active.length + terminal.length}</span>
+                ) : null}
                 <svg
                   className="sp-sub-chevron"
                   data-collapsed={subagentsExpanded ? undefined : 'true'}
@@ -348,9 +361,20 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
               title={t('statusPod.clickToToggleBreakdown')}
               onClick={handleToggleBreakdown}
             >
-              <span className="sp-ctx-label">
-                {t('statusPod.contextWindow')}
-              </span>
+              <div className="sp-ctx-head">
+                <span className="sp-ctx-title">
+                  <span className="sp-env-icon" aria-hidden="true">
+                    <CircleDashed size={14} strokeWidth={1.8} className="sp-ctx-icon" />
+                  </span>
+                  <span className="sp-ctx-label">{t('statusPod.contextWindow')}</span>
+                </span>
+                <span className="sp-ctx-meta">
+                  <span className="sp-ctx-pct" data-testid="status-context-percent">{clampedPct}%</span>
+                  <span className="sp-ctx-nums" data-testid="status-context-readout">
+                    {formatTokenShort(ctxUsed)} / {formatTokenShort(ctxMax)}
+                  </span>
+                </span>
+              </div>
 
               <div className="sp-bar-wrap">
                 <div className="sp-bar-track">
@@ -370,14 +394,28 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
                   />
                 ) : null}
               </div>
-
-              <span className="sp-ctx-nums" data-testid="status-context-readout">
-                {formatTokenShort(ctxUsed)} / {formatTokenShort(ctxMax)}
-              </span>
             </button>
           ) : (
-            <div className="status-context-empty">{t('statusPod.contextUnavailable')}</div>
+            <div
+              className="status-context-empty"
+              data-testid="status-context-empty"
+              data-lazy={scope?.isLazy ? 'true' : undefined}
+            >
+              {scope?.isLazy ? t('statusPod.contextLazySleeping') : t('statusPod.contextUnavailable')}
+            </div>
           )}
+
+          {typeof usage?.cacheHitPct === 'number' && Number.isFinite(usage.cacheHitPct) ? (
+            <div className="sp-cache-row" data-testid="status-cache-row">
+              <span className="sp-ctx-title">
+                <span className="sp-env-icon" aria-hidden="true">
+                  <Database size={14} strokeWidth={1.8} className="sp-ctx-icon" />
+                </span>
+                <span className="sp-ctx-label">{t('statusPod.cacheShort')}</span>
+              </span>
+              <span className="sp-ctx-pct">{Math.round(usage.cacheHitPct)}%</span>
+            </div>
+          ) : null}
 
           {breakdownOpen && scope ? (
             <ContextBreakdownDrawer

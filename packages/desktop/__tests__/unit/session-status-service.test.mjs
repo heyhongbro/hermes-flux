@@ -1132,3 +1132,65 @@ test('SessionStatusService: 补齐多网关注册表回退、大小写匹配、�
     service.dispose();
   }
 });
+
+test('SessionStatusService - lazy 会话跳过空 breakdown、仅缺 contextUsed 自动补全与展开非休眠自动拉取', async () => {
+  let usageResponse = { model: 'deepseek-v4.1-flash', calls: 0, input: 0, output: 0 };
+  let breakdownCalls = 0;
+  const h = createServiceHarness({
+    onRpc: async (method) => {
+      if (method === 'config.get') return {};
+      if (method === 'session.usage') return usageResponse;
+      if (method === 'session.context_breakdown') {
+        breakdownCalls += 1;
+        return {
+          categories: [{ id: 'conversation', label: 'Conversation', tokens: 64000, color: 'var(--primary)' }],
+          context_used: 64000,
+          context_max: 1000000,
+          context_percent: 6,
+          estimated_total: 64000,
+          context_estimated: true,
+          context_source: 'local_estimate',
+          model: 'deepseek-v4.1-flash',
+        };
+      }
+      if (method === 'subagent.list') return { subagents: [] };
+      return {};
+    },
+  });
+
+  try {
+    // 1. info.lazy === true 时，refreshLiveSessionTelemetry 不应徒劳发起全零 context_breakdown
+    h.handleRegistry.register({ storedId: 'stored-lazy', liveId: 'live-lazy' });
+    h.state.activeSessionId = 'stored-lazy';
+    h.state.activeFocus = { type: 'session', sessionId: 'stored-lazy' };
+    h.service.onLiveSessionReady('stored-lazy', 'live-lazy', { info: { lazy: true, model: 'deepseek-v4.1-flash' } }, 'default');
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    assert.equal(breakdownCalls, 0, 'lazy 会话不应浪费调用全零 session.context_breakdown');
+    assert.equal(h.service.getRightPodSnapshot().scope?.isLazy, true);
+
+    // 2. 非 lazy 会话若 session.usage 仅返回 context_max 而缺 context_used，仍必须拉取 breakdown 回填
+    usageResponse = { context_max: 1000000, calls: 0 };
+    h.handleRegistry.register({ storedId: 'stored-eager', liveId: 'live-eager' });
+    h.state.activeSessionId = 'stored-eager';
+    h.state.activeFocus = { type: 'session', sessionId: 'stored-eager' };
+    h.service.onLiveSessionReady('stored-eager', 'live-eager', { info: { lazy: false, usage: { calls: 0 } } }, 'default');
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    assert.equal(breakdownCalls, 1, '非 lazy 且 contextUsed===null 时必须自动拉取 breakdown');
+    const eagerSnap = h.service.getRightPodSnapshot();
+    assert.equal(eagerSnap.scope?.usage?.contextUsed, 64000);
+    assert.equal(eagerSnap.scope?.usage?.contextMax, 1000000);
+
+    // 3. 面板由 closed -> status 切换时，若当前非 lazy 会话尚缺上下文用量且 idle，自动拉取 breakdown
+    h.handleRegistry.register({ storedId: 'stored-toggle', liveId: 'live-toggle' });
+    h.state.activeSessionId = 'stored-toggle';
+    h.state.activeFocus = { type: 'session', sessionId: 'stored-toggle' };
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.statusStore.applySessionInfo('session:stored-toggle', { lazy: false, model: 'deepseek-v4.1-flash' });
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    assert.equal(breakdownCalls, 2);
+    assert.equal(h.service.getRightPodSnapshot().scope?.usage?.contextUsed, 64000);
+  } finally {
+    h.service.dispose();
+  }
+});

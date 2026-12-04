@@ -136,6 +136,8 @@ export function buildSettingsGatewayItems(input: {
       profileName: profileNamesByGateway?.get(cfg.id) || (index === 0 ? state.profileName || 'default' : 'default'),
       enabled: cfg.enabled !== false,
       status,
+      ...(slotHealth?.version ? { version: slotHealth.version } : {}),
+      ...(slotHealth?.protocolMode ? { protocolMode: slotHealth.protocolMode } : {}),
       ...(typeof latencyMs === 'number' ? { latencyMs } : {}),
       ...(slotHealth?.reason && status !== 'connected' ? { error: slotHealth.reason } : {}),
       ...(index === 0 ? { isDefault: true } : {}),

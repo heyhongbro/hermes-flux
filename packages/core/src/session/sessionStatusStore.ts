@@ -305,6 +305,7 @@ export interface ScopedSessionStatus {
   provider?: string;
   projectName?: string;
   approvalMode?: NormalizedApprovalMode;
+  isLazy?: boolean;
   usage: SessionUsageView | null;
   usageError?: string;
   breakdown: ContextBreakdownState;
@@ -536,6 +537,13 @@ export class SessionStatusStore {
       scope.approvalMode = nextApprovalMode;
     }
 
+    const rawLazy = (info as Record<string, unknown>).lazy;
+    if (rawLazy === true) {
+      scope.isLazy = true;
+    } else if (rawLazy === false || (info.usage && typeof info.usage === 'object')) {
+      scope.isLazy = false;
+    }
+
     if (info.usage) {
       this.mergeUsageIntoScope(scope, info.usage, undefined);
     }
@@ -626,6 +634,21 @@ export class SessionStatusStore {
       contextPercent = prev?.contextPercent ?? scope.breakdown.contextPercent ?? null;
     }
 
+    if (calls > 0 || (contextUsed !== null && contextUsed > 0) || (contextMax !== null && contextMax > 0)) {
+      scope.isLazy = false;
+    }
+
+    if (
+      prev &&
+      scope.breakdown.status === 'ready' &&
+      (calls !== prev.calls || (hasFreshWindowUsage && contextUsed !== prev.contextUsed))
+    ) {
+      scope.breakdown = {
+        ...scope.breakdown,
+        status: 'idle',
+      };
+    }
+
     scope.usage = {
       ...(model ? { model } : {}),
       input,
@@ -675,11 +698,26 @@ export class SessionStatusStore {
     const ctxMax = asFiniteNumber(result.context_max);
     const ctxUsed = asFiniteNumber(result.context_used) ?? asFiniteNumber(result.estimated_total);
     const ctxPct = asFiniteNumber(result.context_percent);
+    const categories = Array.isArray(result.categories) ? result.categories.slice() : [];
+    const contextFiles = Array.isArray(result.context_files) ? result.context_files.slice() : [];
 
+    // 网关在 lazy 会话上返回全零占位响应时，保持 idle 以便唤醒/新回合后重拉，绝不锁死为 ready
+    const isZeroStub = (ctxMax === null || ctxMax <= 0) && categories.length === 0 && contextFiles.length === 0;
+    if (isZeroStub) {
+      scope.breakdown = {
+        ...scope.breakdown,
+        status: 'idle',
+        error: undefined,
+      };
+      this.notify();
+      return;
+    }
+
+    scope.isLazy = false;
     scope.breakdown = {
       status: 'ready',
-      categories: Array.isArray(result.categories) ? result.categories.slice() : [],
-      contextFiles: Array.isArray(result.context_files) ? result.context_files.slice() : [],
+      categories,
+      contextFiles,
       contextUsed: ctxUsed,
       contextMax: ctxMax !== null && ctxMax > 0 ? ctxMax : scope.breakdown.contextMax,
       contextPercent: ctxPct,
@@ -688,7 +726,7 @@ export class SessionStatusStore {
       updatedAt: Date.now(),
     };
 
-    // 若 usage 尚缺上下文上限（例如刚 resume 完未发回合），同步用 breakdown 实测值回填
+    // 若 usage 尚缺上下文上限或已用 token 数（例如仅下发了 model 上限而省略 context_used），同步用 breakdown 实测值回填
     if (ctxMax !== null && ctxMax > 0) {
       const prevUsage = scope.usage;
       if (!prevUsage) {
@@ -707,12 +745,18 @@ export class SessionStatusStore {
           compressions: 0,
           updatedAt: Date.now(),
         };
-      } else if (!prevUsage.contextMax || prevUsage.contextMax <= 0) {
+      } else if (!prevUsage.contextMax || prevUsage.contextMax <= 0 || prevUsage.contextUsed === null) {
+        const nextCtxUsed = ctxUsed ?? prevUsage.contextUsed;
+        const nextCtxMax = prevUsage.contextMax && prevUsage.contextMax > 0 ? prevUsage.contextMax : ctxMax;
         scope.usage = {
           ...prevUsage,
-          contextUsed: ctxUsed ?? prevUsage.contextUsed,
-          contextMax: ctxMax,
-          contextPercent: ctxPct ?? prevUsage.contextPercent,
+          contextUsed: nextCtxUsed,
+          contextMax: nextCtxMax,
+          contextPercent:
+            ctxPct ??
+            (nextCtxUsed !== null && nextCtxMax > 0
+              ? Math.max(0, Math.min(100, Math.round((nextCtxUsed / nextCtxMax) * 100)))
+              : prevUsage.contextPercent),
           contextEstimated: Boolean(result.context_estimated),
           updatedAt: Date.now(),
         };

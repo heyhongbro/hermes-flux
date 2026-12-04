@@ -19,10 +19,10 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
+  Inbox,
   ListChecks,
   RotateCw,
   Share2,
-  Sparkles,
 } from 'lucide-react';
 import { extractTurnDeliverables, normalizeDeliverableKey, type DeliverableItem } from '@hermes-flux/core';
 import { formatDeliverableExtLabel, resolveDeliverableDisplayName } from '../../lib/deliverableViewModel.js';
@@ -286,7 +286,7 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
     <div className="conv-deliverables" data-testid="turn-deliverables" data-select-mode={selectMode ? 'true' : 'false'}>
       <div className="conv-deliverables__header">
         <span className="conv-deliverables__title">
-          <Sparkles size={13} aria-hidden="true" />
+          <Inbox size={13} aria-hidden="true" />
           <span>{t('conversation.deliverablesCount', { count: String(deliverables.length) })}</span>
         </span>
         {canBatch ? (

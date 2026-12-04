@@ -1091,6 +1091,8 @@ const renderCoordinator = createRenderCoordinator({
   onCloseWindow: () => titlebarController.onCloseWindow(),
   onToggleInspector: () => statusIntegration.onToggleInspector(),
   onReconnectGateway: (gid) => { void multiGateway.coordinator.reconnectGateway(gid); }, onDisconnectGateway: (gid) => { multiGateway.coordinator.disconnectGateway(gid); }, onManageGateways: multiGateway.coordinator.onManageGateways,
+  onDownloadUpdate: () => { void desktopApi?.downloadUpdate?.(); },
+  onInstallUpdate: () => { void desktopApi?.installUpdate?.(); },
   getRightPodSnapshot: () => statusIntegration.getRightPodSnapshot(),
   getRightPodActions: () => statusIntegration.getRightPodActions(),
   getLeftRailSnapshot: () => getLeftRailSnapshot(), createLeftRailActions: () => createLeftRailActions(),

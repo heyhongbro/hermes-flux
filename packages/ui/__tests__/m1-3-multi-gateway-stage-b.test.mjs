@@ -126,6 +126,7 @@ function createReactDriver() {
           return slot.memos[idx].value;
         },
         useCallback(cb) { return cb; },
+        useId() { return 'test-id'; },
         useEffect: scheduleEffect,
         useLayoutEffect: scheduleEffect,
         useInsertionEffect: scheduleEffect,
