@@ -749,6 +749,7 @@ const messageLoadingService = createMessageLoadingService({
 const queueLifecycle = createQueueLifecycleHelper({
   getState: () => state, render: () => render(), getProtocolForSession: (sid) => interactivePromptService.getProtocolForSession(sid),
   resolveFocusedGatewayId: () => resolveFocusedGatewayId(state), resolveClient: (gw) => multiGateway.coordinator.resolveClient(gw), getLiveId: (sid, gw) => multiGateway.coordinator.getHandleRegistry(gw).toLiveId(sid),
+  flushTokens: () => tokenCoalescer.flush(), getSessionMessagesCache: () => sessionMessagesCache, formatTimestamp, ensureMessageWindow, setPendingScrollToBottom: (v) => renderCoordinator.setPendingScrollToBottom(v),
 });
 const reconcileResumeWithQueue = (input: Parameters<typeof interactiveSubsystem.reconcileResume>[0]): void => {
   interactiveSubsystem.reconcileResume(input); queueLifecycle.reconcileFromResume(input.storedSessionId, (input.client as { gatewayId?: string } | undefined)?.gatewayId, input.client?.isSessionAuthority?.(), input.resume);
@@ -1018,7 +1019,7 @@ const inputDockController = createInputDockController({
   getSlashCanon: () => inputCompletion.getSlashCanon(),
   reloadSessionMessages: async (sId) => { await loadMessages(sId, undefined, resolveFocusedGatewayId(state)); },
   getSessionProtocol: (sid) => interactivePromptService.getProtocolForSession(sid), getGatewaySessionAuthority: (gw) => Boolean(multiGateway.coordinator.resolveClient(gw)?.isSessionAuthority?.()),
-  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage,
+  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage, onSteerAccepted: queueLifecycle.appendSteerMessage,
 });
 
 const handleSend = (source: 'button' | 'enter') => inputDockController.handleSend(source);

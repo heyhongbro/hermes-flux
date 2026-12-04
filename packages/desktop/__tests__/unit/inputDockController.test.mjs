@@ -468,6 +468,7 @@ test('InputDockController 领域行为测试', async (t) => {
     const sentMessages = [];
     const bgSent = [];
     const notices = [];
+    const steerAccepted = [];
     let interruptCount = 0;
     let streamingActive = true;
     let steerResult = { status: 'queued', text: 'hi' };
@@ -523,6 +524,7 @@ test('InputDockController 领域行为测试', async (t) => {
           return text !== 'bg-fail';
         },
         setTimedDockNotice: (msg) => notices.push(msg),
+        onSteerAccepted: (payload) => steerAccepted.push(payload),
         t: (k) => k,
       });
 
@@ -533,13 +535,15 @@ test('InputDockController 领域行为测试', async (t) => {
       assert.equal(getState().queuedMessages.length, 0);
       assert.equal(fakeInput.value, '');
       assert.equal(notices.includes('dock.steerSent'), true);
+      assert.deepEqual(steerAccepted, [{ sessionId: 'sess-classic', gatewayId: undefined, text: '实时引导消息' }]);
 
-      // Steer 被拒绝时保留草稿并提示
+      // Steer 被拒绝时保留草稿并提示，且不触发 onSteerAccepted
       fakeInput.value = '被拒引导';
       steerResult = { status: 'rejected', text: '被拒引导' };
       await ctrl.enqueueDraft();
       assert.equal(fakeInput.value, '被拒引导');
       assert.equal(notices.includes('dock.steerFailed'), true);
+      assert.equal(steerAccepted.length, 1);
 
       // 1) 切到 Queue 模式：Classic 入队不发 prompt.submit
       getState().followUpMode = 'queue';
@@ -696,8 +700,16 @@ test('InputDockController 领域行为测试', async (t) => {
       await ctrl.drainNextLocalQueuedMessage('sess-can', undefined, 'complete');
       assert.equal(getState().queuedMessages.length, 1);
 
-      // createQueueLifecycleHelper 覆盖
+      // createQueueLifecycleHelper 覆盖（含 appendSteerMessage 上屏与缓存同步）
       let renders = 0;
+      let flushed = 0;
+      let winTotal = 0;
+      let scrolled = false;
+      const msgCache = new Map();
+      getState().messages = [
+        { id: 'u-0', role: 'user', content: 'first', timestamp: '10:00' },
+        { id: 'a-0', role: 'assistant', content: 'streaming...', timestamp: '10:00' },
+      ];
       const helper = createQueueLifecycleHelper({
         getState,
         render: () => { renders += 1; },
@@ -708,7 +720,22 @@ test('InputDockController 领域行为测试', async (t) => {
           call: async (_m, p) => (p.text === 'throw' ? Promise.reject(new Error('bg-err')) : { status: 'streaming' }),
         }),
         getLiveId: (sid) => (sid === 'sess-can' ? 'live-can' : null),
+        flushTokens: () => { flushed += 1; },
+        getSessionMessagesCache: () => msgCache,
+        formatTimestamp: () => '15:40',
+        ensureMessageWindow: (n) => { winTotal = n; },
+        setPendingScrollToBottom: (v) => { scrolled = v; },
       });
+      helper.appendSteerMessage({ sessionId: 'sess-can', gatewayId: 'gw-1', text: '插话提示词' });
+      assert.equal(flushed, 1);
+      assert.equal(winTotal, 3);
+      assert.equal(scrolled, true);
+      assert.equal(getState().messages[1].role, 'user');
+      assert.equal(getState().messages[1].displayKind, 'steer');
+      assert.equal(getState().messages[1].content, '插话提示词');
+      assert.equal(getState().messages[2].id, 'a-0');
+      assert.equal(msgCache.get('gw-1::sess-can')?.length, 3);
+      helper.appendSteerMessage({ sessionId: '', text: '无会话兜底' });
       helper.pauseAutoDrain('sess-can', 'gw-1');
       assert.equal(helper.isAutoDrainPaused('sess-can', 'gw-1'), true);
       helper.clearAutoDrainPause('sess-can', 'gw-1');

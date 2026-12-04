@@ -7,13 +7,14 @@
  *   保持单文件体积可控并提高边界分支的独立可测性。
  */
 
-import type { I18nKey } from '@hermes-flux/ui';
+import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import type { IRpcCaller, InteractiveService } from '@hermes-flux/core';
 import { resolveScopedEntityRuntimeKey, type AppState } from '../state/appState.js';
 import {
   applyEnqueueReceipt,
   buildLocalQueueEntry,
   clearRemoteQueueForGateway,
+  insertSteerUserMessage,
   planEnqueue,
   planQueueAction,
   popNextLocalQueueEntry,
@@ -50,6 +51,7 @@ export interface QueueActionHandlerDeps {
   readonly sendBackgroundQueuedMessage?: (sessionId: string, gatewayId: string | undefined, text: string) => Promise<boolean>;
   readonly isAutoDrainPausedForSession?: (sessionId: string, gatewayId?: string) => boolean;
   readonly clearAutoDrainPauseForSession?: (sessionId: string, gatewayId?: string) => void;
+  readonly onSteerAccepted?: (input: { sessionId: string; gatewayId?: string; text: string }) => void;
   readonly nextLocalSeq: () => number;
 }
 
@@ -130,6 +132,7 @@ export async function executeEnqueueDraft(deps: QueueActionHandlerDeps): Promise
         el.style.height = '';
       }
       notify(deps.t('dock.steerSent'), 2000);
+      deps.onSteerAccepted?.({ sessionId, gatewayId, text: draft.text });
       deps.requestRender();
     } catch (err) {
       notify(`${deps.t('dock.steerFailed')}: ${formatErr(err)}`);
@@ -344,12 +347,38 @@ export function createQueueLifecycleHelper(opts: {
     call: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>;
   } | null;
   getLiveId: (sid: string, gwId?: string) => string | null;
+  flushTokens?: () => void;
+  getSessionMessagesCache?: () => Map<string, MessageViewModel[]>;
+  formatTimestamp?: (ts: number) => string;
+  ensureMessageWindow?: (total: number) => void;
+  setPendingScrollToBottom?: (val: boolean) => void;
 }) {
   const pausedAutoDrainSessions = new Set<string>();
+  let steerSeq = 0;
   const keyOf = (sid: string, gw?: string) =>
     resolveScopedEntityRuntimeKey(sid, gw, opts.getState().gatewayCount);
 
   return {
+    appendSteerMessage: (input: { sessionId: string; gatewayId?: string; text: string }) => {
+      const state = opts.getState();
+      opts.flushTokens?.();
+      const nowMs = Date.now();
+      const steerMsg: MessageViewModel = {
+        id: `usr-steer-${nowMs}-${++steerSeq}`,
+        ...(input.gatewayId ? { gatewayId: input.gatewayId } : {}),
+        role: 'user',
+        content: input.text,
+        displayKind: 'steer',
+        timestamp: opts.formatTimestamp ? opts.formatTimestamp(nowMs) : '',
+      };
+      const nextMsgs = insertSteerUserMessage(state.messages, steerMsg);
+      state.messages = nextMsgs;
+      if (input.sessionId) {
+        opts.getSessionMessagesCache?.().set(keyOf(input.sessionId, input.gatewayId), [...nextMsgs]);
+      }
+      opts.ensureMessageWindow?.(nextMsgs.length);
+      opts.setPendingScrollToBottom?.(true);
+    },
     pauseAutoDrain: (sid: string, gw?: string) => { pausedAutoDrainSessions.add(keyOf(sid, gw)); },
     clearAutoDrainPause: (sid: string, gw?: string) => { pausedAutoDrainSessions.delete(keyOf(sid, gw)); },
     isAutoDrainPaused: (sid: string, gw?: string) => pausedAutoDrainSessions.has(keyOf(sid, gw)),

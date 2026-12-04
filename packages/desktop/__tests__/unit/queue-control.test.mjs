@@ -10,6 +10,7 @@ import {
   clampComposerHeight,
   clearQueueForSession,
   clearRemoteQueueForGateway,
+  insertSteerUserMessage,
   matchesQueueScope,
   planEnqueue,
   planEnterAction,
@@ -432,5 +433,14 @@ test('双协议判定、会话隔离、FIFO 出队与对账清理', async (t) =>
     assert.deepEqual(afterDelete, []);
     assert.deepEqual(clearQueueForSession(undefined, { sessionId: 's1' }), []);
     assert.deepEqual(clearQueueForSession([], { sessionId: 's1' }), []);
+  });
+
+  await t.test('insertSteerUserMessage 插在末尾流式 assistant 之前，无 assistant 时追加末尾', () => {
+    const u1 = { role: 'user', content: 'q1' };
+    const a1 = { role: 'assistant', content: 'partial' };
+    const steer = { role: 'user', content: 'steer-1' };
+    assert.deepEqual(insertSteerUserMessage([u1, a1], steer), [u1, steer, a1]);
+    assert.deepEqual(insertSteerUserMessage([u1], steer), [u1, steer]);
+    assert.deepEqual(insertSteerUserMessage([], steer), [steer]);
   });
 });

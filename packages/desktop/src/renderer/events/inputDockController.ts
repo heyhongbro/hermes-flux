@@ -88,6 +88,7 @@ export interface InputDockControllerDeps {
   readonly sendBackgroundQueuedMessage?: (sessionId: string, gatewayId: string | undefined, text: string) => Promise<boolean>;
   readonly isAutoDrainPausedForSession?: (sessionId: string, gatewayId?: string) => boolean;
   readonly clearAutoDrainPauseForSession?: (sessionId: string, gatewayId?: string) => void;
+  readonly onSteerAccepted?: (input: { sessionId: string; gatewayId?: string; text: string }) => void;
   readonly ensureLiveSessionId?: () => Promise<string | null>;
   readonly createNewSession?: () => Promise<void>;
   readonly sendMessage?: (text: string) => Promise<void>;

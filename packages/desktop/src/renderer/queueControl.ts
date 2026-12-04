@@ -428,6 +428,20 @@ export function clearQueueForSession(
   return queued.filter((q) => !matchesQueueScope(q, scope));
 }
 
+/**
+ * 将 Steer 插话用户气泡插入消息流：若末尾为正在流式输出的 assistant 气泡，则插在其前方，
+ * 既保证用户立即可见自己发送的插话内容，又保持末行流式锚点与 TurnGroup 尾回合活跃态不被打断。
+ */
+export function insertSteerUserMessage<T extends { role: string }>(
+  messages: ReadonlyArray<T>,
+  steerMessage: T,
+): T[] {
+  if (messages.length > 0 && messages[messages.length - 1].role === 'assistant') {
+    return [...messages.slice(0, -1), steerMessage, messages[messages.length - 1]];
+  }
+  return [...messages, steerMessage];
+}
+
 /** 运行态主按钮列里「入队」是否可见。 */
 export function shouldShowQueueButton(input: { text: string; attachmentCount: number }): boolean {
   return input.text.trim().length > 0 || input.attachmentCount > 0;
