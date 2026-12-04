@@ -1071,17 +1071,20 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     snapshot.newChatStep = 'compose';
     view.rerender();
 
-    // 4. 变形输入舱：聚焦展开、输入、Enter 发送（含 IME 守卫）、附件移除、停止流式、模型选择抽屉
+    // 4. 变形输入舱：聚焦展开、输入、Enter 换行、Ctrl+Enter 发送（含 IME 守卫）、附件移除、停止流式、模型选择抽屉
     snapshot.newChatOpen = false;
     snapshot.attachments = [{ id: 'att-1', name: 'notes.md', type: 'file' }];
     view.rerender();
     const ta = findAll(view.tree, (n) => n.type === 'textarea')[0];
+    assert.equal(ta.props.enterKeyHint, 'enter');
     ta.props.onFocus();
     ta.props.onChange({ target: { value: '测试发送' } });
-    ta.props.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true }, preventDefault() {} });
+    ta.props.onKeyDown({ key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, nativeEvent: { isComposing: false }, preventDefault() {} });
+    assert.equal(log.some(([k]) => k === 'onSendMessage'), false);
+    ta.props.onKeyDown({ key: 'Enter', ctrlKey: true, metaKey: false, nativeEvent: { isComposing: true }, preventDefault() {} });
     view.rerender();
     const ta2 = findAll(view.tree, (n) => n.type === 'textarea')[0];
-    ta2.props.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: false }, preventDefault() {} });
+    ta2.props.onKeyDown({ key: 'Enter', ctrlKey: true, metaKey: false, nativeEvent: { isComposing: false }, preventDefault() {} });
     assert.ok(log.some(([k, txt]) => k === 'onSendMessage' && txt === '测试发送'));
     ta2.props.onBlur();
     while (timeouts.length > 0) timeouts.shift()();
