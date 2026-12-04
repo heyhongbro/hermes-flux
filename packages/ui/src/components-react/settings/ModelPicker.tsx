@@ -848,14 +848,15 @@ export function GroupedModelSelect({
             {activeProviderName ? (
               <span
                 data-model-trigger-vendor="true"
-                className="inline-flex h-6 max-w-36 shrink-0 items-center gap-1 rounded-inner surface-raised px-2 text-caption text-muted-foreground"
+                title={activeProviderName}
+                className="inline-flex shrink-0 items-center text-muted-foreground"
               >
                 <ProviderVendorIcon
                   providerSlug={activeProviderId}
                   providerName={activeProviderName}
-                  size={12}
+                  size={13}
                 />
-                <span className="truncate">{activeProviderName}</span>
+                <span className="sr-only">{activeProviderName}</span>
               </span>
             ) : null}
           </>

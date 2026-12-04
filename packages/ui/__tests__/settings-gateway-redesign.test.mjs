@@ -1045,4 +1045,35 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
   findAll(ncOffline.tree, (n) => n.props?.['data-new-chat-bot'] === 'b1')[0].props.onClick();
+
+  // GatewaySettingsPanel version + protocolMode badge (classic & canonical) & SettingsModal About macOS/rounded-full
+  const gwMetaHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({
+        gateways: [
+          { id: 'g1', name: 'Classic GW', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: 'v0.23.2', protocolMode: 'classic', latencyMs: 12 },
+          { id: 'g2', name: 'Canon GW', url: 'ws://127.0.0.1:8766', enabled: true, status: 'offline', version: '0.24.0', protocolMode: 'canonical' },
+        ],
+      }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: '' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+      actions: { ...makeBaseActions(), onAddGateway: async () => ({ ok: true }) },
+    }),
+  );
+  assert.match(gwMetaHtml, /v0\.23\.2/);
+  assert.match(gwMetaHtml, /v0\.24\.0/);
+
+  const aboutHtml = renderToStaticMarkup(
+    React.createElement(SettingsModal, {
+      snapshot: makeBaseSnapshot({
+        section: 'about',
+        platform: 'macos',
+        gateways: [
+          { id: 'g1', name: 'Classic GW', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: '0.23.2', protocolMode: 'classic', latencyMs: 12 },
+        ],
+      }),
+      actions: makeBaseActions(),
+    }),
+  );
+  assert.match(aboutHtml, /macOS/);
+  assert.match(aboutHtml, /rounded-full/);
 });

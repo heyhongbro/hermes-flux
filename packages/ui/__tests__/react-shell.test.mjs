@@ -205,3 +205,23 @@ test('React color utilities compile from the theme map, and the probe detects a 
   assert.ok(css.includes('.bg-backdrop\\/80'), 'positive control: the overlay color utility is present');
   assert.equal(css.includes('.bg-not-a-theme-token'), false, 'negative control: an absent utility stays absent');
 });
+
+test('Titlebar renders collapsed online pill and status toggle active indicator', () => {
+  const collapsedMarkup = renderToStaticMarkup(React.createElement(Titlebar, {
+    platform: 'macos',
+    title: 'Session',
+    isMaximized: false,
+    gatewayConnected: true,
+    connectionStatus: 'connected',
+    leftRailCollapsed: true,
+    rightPodMode: 'status',
+    onMinimize() {},
+    onMaximize() {},
+    onClose() {},
+    onToggleLeftRail() {},
+    onToggleInspector() {},
+    onOpenSettings() {},
+  }));
+  assert.match(collapsedMarkup, /class="titlebar-connection-label"/);
+  assert.match(collapsedMarkup, /data-active="true"/);
+});

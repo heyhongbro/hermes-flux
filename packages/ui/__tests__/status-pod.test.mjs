@@ -229,7 +229,7 @@ test('RightPodRoot & SessionStatusPanel：v3 极简卡片、Agent 头像名、�
   assert.equal(normalHtml.includes('status-usage-strip'), false, '上下文区只保留紧凑单行条');
   assert.match(normalHtml, /data-testid="status-context-trigger"/);
   assert.match(normalHtml, /data-testid="status-context-percent"[^>]*>49%</);
-  assert.match(normalHtml, /data-testid="status-context-readout"[^>]*>491k \/ 1m</);
+  assert.match(normalHtml, /data-testid="status-context-readout"[^>]*>491K \/ 1M</);
   assert.match(normalHtml, /data-testid="status-cache-row"[\s\S]*>80%</);
   assert.match(normalHtml, /class="sp-agent-status-icon" data-tone="running"/);
   assert.match(normalHtml, /class="sp-agent-status-icon" data-tone="success"/);
@@ -346,7 +346,7 @@ test('SubagentDetailView：自绘切换菜单、单色状态点文本、degraded
   assert.match(lockedSteerHtml, /data-testid="subagent-steer-input"[^>]*disabled/);
   assert.match(lockedSteerHtml, /data-testid="subagent-steer-submit"[^>]*disabled/);
   assert.match(lockedSteerHtml, /data-testid="subagent-telemetry-tokens"/);
-  assert.match(lockedSteerHtml, /输入 2k · 输出 420 · 推理 2k/);
+  assert.match(lockedSteerHtml, /输入 2K · 输出 420 · 推理 2K/);
 
   // 耗时格式化与 hXXm 补零、非法 startedAt<=0 守卫
   assert.equal(formatDurationSecondsCompact(125.4), '2m05s');
@@ -447,7 +447,8 @@ test('SubagentDetailView：自绘切换菜单、单色状态点文本、degraded
     })
   );
   assert.match(cachedBreakdownErrHtml, /data-testid="context-breakdown-error"[^>]*>Refresh failed</);
-  assert.match(cachedBreakdownErrHtml, /System Prompt/);
+  assert.match(cachedBreakdownErrHtml, /系统提示词/);
+  assert.match(cachedBreakdownErrHtml, /status-breakdown__pct[^>]*>10%</);
 });
 
 test('StreamRow 外置同级 action（含可展开 details 与静态 running div）、renderToolCapsuleSlot 与 compaction 行', () => {
@@ -675,7 +676,7 @@ test('A2 仪表盘 StatusPanelGlyph 与 B4 成果收纳盘 InspectionPod 图标�
   assert.ok(podHtml.includes('M5.45 5.11'), 'InspectionPod 成果物竖轨按钮必须使用 B4 收纳盘路径');
 });
 
-test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、统一 20px 图标列与休眠空态文案', () => {
+test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、统一 20px 图标列与休眠空态文案', async () => {
   const panelHtml = renderToStaticMarkup(
     React.createElement(RightPodRoot, {
       snapshot: makeSnapshot(),
@@ -742,4 +743,11 @@ test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、
   assert.equal(lazyHtml.includes('data-tone="queued"'), true);
   assert.equal(lazyHtml.includes('data-tone="danger"'), true);
   assert.equal(lazyHtml.includes('data-tone="muted"'), true);
+
+  // 6. 上下文明细中文化、百分比、箭头与中性灰进度条
+  assert.match(panelHtml, /sp-env-chevron/);
+  assert.match(panelHtml, /sp-ctx-chevron/);
+  assert.equal(statusCss.includes('color-mix(in oklab, var(--foreground) 65%, transparent)'), true);
+  const { formatTokenShort } = await import('../dist/components-react/status/statusFormatters.js');
+  assert.equal(formatTokenShort(1_500_000), '1.5M');
 });

@@ -141,7 +141,7 @@ export function RailBrandFooter({
           id="rail-open-settings-btn"
           data-testid="rail-open-settings-btn"
           type="button"
-          className="icon-btn"
+          className="icon-btn text-muted-foreground hover:text-foreground"
           title={t('titlebar.settings')}
           aria-label={t('titlebar.settings')}
           onClick={onOpenSettings}

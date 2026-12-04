@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { Brain, CircleDashed, Database, Network } from 'lucide-react';
+import { Brain, ChevronDown, ChevronRight, CircleDashed, Database, Network } from 'lucide-react';
 import { isSyntheticSubagentId, type SubagentTaskState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
@@ -154,6 +154,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
               </svg>
             </span>
             <span className="sp-env-label sp-env-mono">{scope.cwd}</span>
+            <ChevronRight size={12} strokeWidth={1.8} className="sp-env-chevron" aria-hidden="true" />
           </button>
         ) : null}
 
@@ -373,6 +374,13 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
                   <span className="sp-ctx-nums" data-testid="status-context-readout">
                     {formatTokenShort(ctxUsed)} / {formatTokenShort(ctxMax)}
                   </span>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={2}
+                    className="sp-ctx-chevron"
+                    data-expanded={breakdownOpen ? 'true' : undefined}
+                    aria-hidden="true"
+                  />
                 </span>
               </div>
 

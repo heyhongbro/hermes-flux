@@ -239,7 +239,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--specular-line": "inset 0 1px 0 0 rgba(255, 255, 255, 0.90)",
       "--theme-thumb-color": "#FFFFFF",
       "--hl-type": "#8250DF",
-      "--chat-user-message-bg": "#FFFFFF",
+      "--chat-user-message-bg": "#F3F5F7",
       "badge-palette": "palette-2"
     },
     "sources": {

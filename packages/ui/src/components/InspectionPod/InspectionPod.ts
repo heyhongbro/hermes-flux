@@ -177,8 +177,9 @@ export function renderInspectionPod(props: InspectionPodProps): string {
           })
       : '';
 
+    const isEmptyArtifactsView = activeTab === 'artifacts' && deliverables.length === 0 && !currentFile;
     const backStatusBtnHtml = props.canReturnToStatus
-      ? `<button type="button" id="btn-inspector-back-status" class="icon-btn" title="${t('statusPod.backToStatus')}" aria-label="${t('statusPod.backToStatus')}" style="margin-left: 4px;">
+      ? `<button type="button" id="btn-inspector-back-status" class="icon-btn" title="${t('statusPod.backToStatus')}" aria-label="${t('statusPod.backToStatus')}">
            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
          </button>`
       : '';
@@ -193,42 +194,11 @@ export function renderInspectionPod(props: InspectionPodProps): string {
       ? `<div class="inspector-tree-resize-handle" data-inspector-tree-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>`
       : '';
 
-    innerFilesHtml = `
-        <div class="inspector-floating-window">
-          ${treePaneHtml}
-          ${treeResizeHandleHtml}
-
-          <div class="inspector-work-pane">
-            <!-- Row 1: File Tabs Bar + Window Controls -->
-            <div class="inspector-tabs-bar">
-              ${backStatusBtnHtml}
-              ${expandTreeBtnHtml}
-              <div class="inspector-tabs-list">
-                ${
-                  files.length > 0
-                    ? files.map((file) => renderFileTab(file, currentFile === file)).join('')
-                    : `<div class="inspector-empty-tab-hint">${t('inspector.noOpenFiles')}</div>`
-                }
-              </div>
-
-              <div class="inspector-pane-window-controls">
-                <button type="button" id="toggle-inspector-fullscreen-btn" class="icon-btn" title="${isFullscreen ? t('inspector.exitFullscreen') : t('inspector.enterFullscreen')}">
-                  ${
-                    isFullscreen
-                      ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`
-                      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`
-                  }
-                </button>
-                <button type="button" id="toggle-inspector-close-btn" class="icon-btn" title="${t('inspector.collapse')}">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                </button>
-              </div>
-            </div>
-
-            <!-- Row 2: Secondary Path & File Action Toolbar -->
+    const actionToolbarHtml = currentFile
+      ? `<!-- Row 2: Secondary Path & File Action Toolbar -->
             <div class="inspector-action-toolbar">
-              <div class="inspector-file-path" title="${escapeInspectorHtml(currentFile ? currentFile.path : '')}">
-                <span>${escapeInspectorHtml(currentFile ? currentFile.path : '')}</span>
+              <div class="inspector-file-path" title="${escapeInspectorHtml(currentFile.path)}">
+                <span>${escapeInspectorHtml(currentFile.path)}</span>
               </div>
 
               <div class="inspector-toolbar-actions">
@@ -254,12 +224,47 @@ export function renderInspectionPod(props: InspectionPodProps): string {
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 </button>
               </div>
+            </div>`
+      : '';
+
+    innerFilesHtml = `
+        <div class="inspector-floating-window" data-artifacts-empty="${isEmptyArtifactsView ? 'true' : 'false'}">
+          ${treePaneHtml}
+          ${treeResizeHandleHtml}
+
+          <div class="inspector-work-pane" data-has-file="${currentFile ? 'true' : 'false'}">
+            <!-- Row 1: File Tabs Bar + Window Controls -->
+            <div class="inspector-tabs-bar">
+              ${expandTreeBtnHtml}
+              <div class="inspector-tabs-list">
+                ${
+                  files.length > 0
+                    ? files.map((file) => renderFileTab(file, currentFile === file)).join('')
+                    : `<div class="inspector-empty-tab-hint">${t('inspector.noOpenFiles')}</div>`
+                }
+              </div>
+
+              <div class="inspector-pane-window-controls">
+                ${backStatusBtnHtml}
+                <button type="button" id="toggle-inspector-fullscreen-btn" class="icon-btn" title="${isFullscreen ? t('inspector.exitFullscreen') : t('inspector.enterFullscreen')}">
+                  ${
+                    isFullscreen
+                      ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`
+                      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`
+                  }
+                </button>
+                <button type="button" id="toggle-inspector-close-btn" class="icon-btn" title="${t('inspector.collapse')}">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
             </div>
 
+            ${actionToolbarHtml}
+
             ${
-              searchOpen && !isNonPreview
+              searchOpen && !isNonPreview && currentFile
                 ? `<div id="inspector-search-container" class="inspector-search-bar">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--primary); flex-shrink: 0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--muted-foreground); flex-shrink: 0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                     <input id="inspector-search-input" class="inspector-search-input" type="text" placeholder="${t('inspector.searchPlaceholder')}" value="${escapeInspectorHtml(searchQuery)}" />
                     <button type="button" id="btn-close-search" class="icon-btn" title="${t('inspector.closeSearch')}">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>

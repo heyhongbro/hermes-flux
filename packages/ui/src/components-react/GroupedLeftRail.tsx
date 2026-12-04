@@ -427,7 +427,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                 placeholder={t('rail.searchShortPlaceholder')}
                 value={props.searchQuery}
                 onChange={(event) => props.onSearchChange(event.currentTarget.value)}
-                className={`h-8 w-full rounded-full border border-border-subtle bg-card pl-8 text-aux text-foreground shadow-card transition-colors placeholder:text-muted-foreground hover:border-border focus-visible:border-border-strong focus-visible:ring-0 ${
+                className={`h-8 w-full rounded-panel border border-border-subtle bg-card pl-8 text-aux text-foreground transition-colors placeholder:text-muted-foreground hover:border-border focus-visible:border-border-strong focus-visible:ring-0 ${
                   props.searchQuery ? 'pr-8' : 'pr-3'
                 }`}
               />
@@ -453,10 +453,10 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('rail.newChat')}
-                className="shrink-0 rounded-full border border-border-subtle bg-card text-foreground shadow-card transition-colors hover:border-border hover:bg-card-hover active:bg-card-active"
+                className="shrink-0 rounded-panel border border-border-subtle bg-card text-foreground transition-colors hover:border-border hover:bg-card-hover active:bg-card-active"
                 onClick={() => props.onNewChat('session')}
               >
-                <Plus size={16} strokeWidth={2} aria-hidden="true" />
+                <Plus size={15} strokeWidth={1.6} aria-hidden="true" />
               </Button>
             </Tooltip>
           </div>

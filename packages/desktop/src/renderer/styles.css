@@ -313,7 +313,7 @@
   --hl-type: #8250DF;
   --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
   --theme-thumb-color: #FFFFFF;
-  --chat-user-message-bg: #FFFFFF;
+  --chat-user-message-bg: #F3F5F7;
   --badge-ts-bg: rgba(37, 99, 235, 0.08);
   --badge-ts-text: #1D4ED8;
   --badge-ts-border: rgba(37, 99, 235, 0.24);
@@ -825,7 +825,20 @@ html[data-platform="web"] .titlebar-right {
 .win-cap-btn:hover { background: var(--card-hover); }
 .win-cap-close:hover { background: var(--destructive); color: var(--foreground); }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border: 1px solid transparent; border-radius: var(--radius-card); background: transparent; color: var(--secondary-foreground); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease; }
-#toggle-inspector-btn { position: relative; }
+#toggle-inspector-btn { position: relative; color: var(--muted-foreground); }
+#toggle-inspector-btn[data-active="true"] { background: var(--card-active); color: var(--foreground); }
+.flux-titlebar[data-left-rail-collapsed="true"] #titlebar-gateway-health-btn {
+  width: auto;
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+}
+.titlebar-connection-label {
+  font-size: var(--fs-caption);
+  color: var(--secondary-foreground);
+  white-space: nowrap;
+}
 .icon-btn:hover { background: var(--card-hover); color: var(--foreground); }
 .flux-titlebar .icon-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
@@ -1089,8 +1102,8 @@ html[data-rail-resizing="right"] .status-pod-window {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 0;
-  gap: 8px;
+  padding: 6px 0;
+  gap: 10px;
   flex-shrink: 0;
   z-index: 62;
 }
@@ -1127,15 +1140,15 @@ html[data-rail-resizing="right"] .status-pod-window {
 
 .vertical-tab-badge {
   position: absolute;
-  top: -3px;
-  right: -4px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--panel);
-  background: var(--primary);
-  color: var(--primary-foreground);
+  border: 2px solid var(--background);
+  background: var(--secondary-foreground);
+  color: var(--card);
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   line-height: 12px;
@@ -1204,12 +1217,13 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 .inspector-tree-header {
   height: 40px;
   min-height: 40px;
+  box-sizing: border-box;
   padding: 0 10px 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .inspector-tree-title {
@@ -1246,14 +1260,14 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
   align-items: center;
   width: 100%;
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
-  background: var(--input);
+  border: 1px solid var(--border-subtle);
+  background: var(--card);
   transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 
 .inspector-tree-search-box:focus-within {
   border-color: var(--border-strong);
-  background: var(--input);
+  background: var(--card);
 }
 
 .inspector-tree-search-icon {
@@ -1361,10 +1375,35 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
   gap: 8px;
 }
 
+.inspector-tree-row.is-hidden-entry {
+  opacity: 0.58;
+}
+
+.inspector-artifacts-empty-icon {
+  color: var(--muted-foreground);
+  opacity: 0.45;
+  margin-bottom: 2px;
+}
+
 .inspector-tree-error-detail {
   font-size: var(--fs-caption);
   color: var(--muted-foreground);
+  max-width: 220px;
+  line-height: 1.5;
   word-break: break-word;
+}
+
+.inspector-floating-window[data-artifacts-empty="true"] .inspector-tree-resize-handle,
+.inspector-floating-window[data-artifacts-empty="true"] .inspector-work-pane {
+  display: none;
+}
+
+.inspector-floating-window[data-artifacts-empty="true"] .inspector-artifacts-pane {
+  width: 100%;
+  max-width: none;
+  flex: 1;
+  border-right: none;
+  background: var(--card);
 }
 
 .inspector-artifact-count {
@@ -1831,13 +1870,15 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 }
 
 .inspector-tabs-bar {
-  height: 36px;
-  min-height: 36px;
-  background: var(--panel);
+  height: 40px;
+  min-height: 40px;
+  box-sizing: border-box;
+  background: var(--card);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px;
+  padding: 4px 8px;
   gap: 4px;
   overflow: hidden;
 }
@@ -2035,7 +2076,8 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 .inspector-empty-preview-sub {
   font-size: var(--fs-caption);
   line-height: 1.5;
-  max-width: 280px;
+  max-width: 240px;
+  text-wrap: balance;
 }
 
 .inspector-nonpreview-card {
@@ -3029,8 +3071,12 @@ blockquote {
 @media (min-width: 769px) {
   .flux-left-rail[data-rail-layout="grouped"] .flux-grouped-top-actions,
   .flux-left-rail[data-rail-layout="grouped"] .session-scroll-area,
-  .flux-left-rail .flux-rail-done-footer {
+  .flux-left-rail .flux-rail-done-footer,
+  .flux-left-rail .flux-rail-brand-footer {
     margin-right: var(--geo-resize-handle);
+  }
+  .flux-body-container:has(#flux-left-rail.rail-collapsed):has(#flux-inspector-pod[data-pod-mode="closed"]) .middle-conversation-pod {
+    padding-left: 44px;
   }
 }
 /* 全局 `--spacing: 4px` 已由 `packages/ui/src/tailwind-entry.css` @theme 单点锁定，无需再局部覆写。 */

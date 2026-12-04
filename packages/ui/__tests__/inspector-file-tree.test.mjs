@@ -729,4 +729,38 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(videoGridPane.includes('<span class="inspector-artifact-grid-ext-pill">MP4</span>'));
     assert.ok(videoGridPane.includes('data-artifact-file="/w/vid-no-ext"'));
   });
+
+  await tCtx.test('5. 视觉审查回归：隐藏目录降淡、无打开文件隐藏工具栏、零成果物单栏收窄', () => {
+    const emptyFilesPod = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'preview',
+      openFiles: [],
+      fileTreeState: {
+        status: 'ready',
+        rootPath: '/repo',
+        source: 'local_fs',
+        nodes: [
+          { name: '.git', path: '/repo/.git', isDirectory: true },
+          { name: '.env.example', path: '/repo/.env.example', isDirectory: false },
+        ],
+      },
+    });
+    assert.ok(emptyFilesPod.includes('data-has-file="false"'));
+    assert.equal(emptyFilesPod.includes('class="inspector-action-toolbar"'), false);
+    assert.ok(emptyFilesPod.includes('is-hidden-entry'));
+
+    const emptyArtifactsPod = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: [],
+      openFiles: [],
+    });
+    assert.ok(emptyArtifactsPod.includes('data-artifacts-empty="true"'));
+    assert.ok(emptyArtifactsPod.includes('data-inspector-tree-handle="true"'));
+    assert.equal(emptyArtifactsPod.includes('class="inspector-artifact-count"'), false);
+    assert.equal(emptyArtifactsPod.includes('id="btn-artifacts-select-mode"'), false);
+    assert.equal(emptyArtifactsPod.includes('id="inspector-artifacts-filter-input"'), false);
+  });
 });

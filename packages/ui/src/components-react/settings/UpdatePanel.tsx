@@ -62,7 +62,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
           <span className="text-body font-semibold text-foreground">{t('settings.updateTitle')}</span>
           {statusText ? (
             <span
-              className="text-caption text-muted-foreground"
+              className={status === 'error' ? 'text-caption text-destructive' : 'text-caption text-muted-foreground'}
               data-testid="settings-update-status"
             >
               {statusText}
@@ -72,7 +72,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
         {actions?.onCheckForUpdates ? (
           <Button
             type="button"
-            variant="secondary"
+            variant="outline"
             size="sm"
             disabled={isChecking || isDownloading}
             onClick={() => actions.onCheckForUpdates?.()}

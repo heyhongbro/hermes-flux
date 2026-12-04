@@ -118,6 +118,7 @@ export function Titlebar({ platform, isMaximized, gatewayConnected, connectionSt
           }}
         >
           <span className="titlebar-connection-indicator" data-connected={gatewayConnected} data-status={resolvedStatus} />
+          {leftRailCollapsed ? <span className="titlebar-connection-label">{statusTitle}</span> : null}
         </button>
         {healthPopoverOpen ? (
           <GatewayHealthPopover
@@ -133,6 +134,8 @@ export function Titlebar({ platform, isMaximized, gatewayConnected, connectionSt
         id="toggle-inspector-btn"
         className="icon-btn relative"
         data-testid="toggle-status-bar-btn"
+        data-active={effectivePodMode === 'status' || effectivePodMode === 'subagent' ? 'true' : undefined}
+        aria-pressed={effectivePodMode === 'status' || effectivePodMode === 'subagent'}
         title={t('statusPod.toggleBtn')}
         type="button"
         onClick={onToggleInspector}

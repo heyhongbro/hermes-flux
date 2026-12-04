@@ -520,3 +520,8 @@ test('全挂点统一三态与完成瞬态跃迁契约（微轨/主工位卡/会
     assert.ok(readMarkup.includes('data-room-id="g-read"'), '群聊行点击契约不得随入口消失');
   });
 });
+
+test('toSnippet 清洗行内 Markdown 标记', async () => {
+  const { toSnippet } = await import('../../dist/components-react/leftRailModel.js');
+  assert.equal(toSnippet('Hi **bold** `code` [link](https://a) ~~old~~ *em*', 64), 'Hi bold code link old em');
+});

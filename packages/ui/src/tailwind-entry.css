@@ -213,6 +213,19 @@
   }
 }
 
+/* 浅色皮肤下主操作按钮收敛为中性深灰，避免白底配刺眼绿按钮。 */
+:is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary {
+  background-color: color-mix(in oklab, var(--foreground) 72%, var(--background));
+  color: var(--card);
+  border-color: transparent;
+}
+:is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary:hover {
+  background-color: color-mix(in oklab, var(--foreground) 84%, var(--background));
+}
+:is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary:active {
+  background-color: color-mix(in oklab, var(--foreground) 92%, var(--background));
+}
+
 /**
  * Agent 成员网格（方案 2 · 56px 放大竖排宽格）。
  *

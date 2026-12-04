@@ -575,6 +575,13 @@ function ProvidersPanel({
   );
 }
 
+const ABOUT_PLATFORM_LABELS: Readonly<Record<string, string>> = {
+  macos: 'macOS',
+  darwin: 'macOS',
+  win32: 'Windows',
+  linux: 'Linux',
+};
+
 function AboutPanel({
   snapshot,
   actions,
@@ -583,6 +590,7 @@ function AboutPanel({
   actions: SettingsActions;
 }): React.ReactElement {
   const gatewayItems = snapshot.gateways ?? [];
+  const displayPlatform = ABOUT_PLATFORM_LABELS[snapshot.platform] ?? snapshot.platform;
   return (
     <div className="flex flex-col gap-3">
       <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3" data-settings-anchor="about-version">
@@ -596,7 +604,7 @@ function AboutPanel({
           </div>
         </div>
         <div className="flex flex-col gap-2 text-body text-secondary-foreground">
-          <span data-settings-anchor="about-platform">{t('settings.aboutPlatform', { platform: snapshot.platform })}</span>
+          <span data-settings-anchor="about-platform">{t('settings.aboutPlatform', { platform: displayPlatform })}</span>
           <span data-settings-anchor="about-protocol">{t('settings.aboutProtocol')}</span>
         </div>
       </Surface>
@@ -636,7 +644,7 @@ function AboutPanel({
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="font-code text-caption text-muted-foreground">{versionLabel}</span>
                     {protocolLabel ? (
-                      <span className="rounded-pill border border-border-subtle px-2 py-1 font-code text-caption text-secondary-foreground">
+                      <span className="rounded-full border border-border-subtle px-2 py-1 font-code text-caption text-secondary-foreground">
                         {protocolLabel}
                       </span>
                     ) : null}
@@ -869,6 +877,8 @@ export function SettingsModal({
         portal={false}
         ref={dialogRef}
         data-testid="settings-dialog"
+        overlayClassName="backdrop-blur-sm"
+        onOpenAutoFocus={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => {
           // 顶层 DOM ConfirmModal 开启时交由全局确认窗处理 Esc，绝不先关闭底层设置页。
           if (typeof document !== 'undefined' && document.getElementById('flux-confirm-modal-overlay')) {
@@ -987,7 +997,8 @@ export function SettingsModal({
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col">
-          <header className="flex shrink-0 items-center justify-end px-6 pb-1 pt-4">
+          <header className="flex shrink-0 items-center justify-between px-6 pb-2 pt-4">
+            <h2 className="text-section font-semibold text-foreground">{t(active.titleKey)}</h2>
             <DialogDescription className="sr-only">{t(active.descKey)}</DialogDescription>
             <Tooltip content={t('settings.close')} placement="bottom">
               <Button

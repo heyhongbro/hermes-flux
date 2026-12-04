@@ -590,6 +590,7 @@ export function BotManagerView({
             activeBotId={activeId}
             activeDraft={view.activeDraft}
             locked={locked}
+            preferCollapsed={activeTab === 'constellation'}
             onSettle={actions.onSelectBotSettle}
             onRequestAvatarUpload={handleRequestAvatarUpload}
           />
@@ -700,13 +701,13 @@ export function BotManagerView({
                           disabled={locked || !activeId}
                           aria-label={t('bot.avatarUpload')}
                           onClick={() => handleRequestAvatarUpload(activeId)}
-                          style={{ width: 32, height: 32 }}
+                          style={{ width: 44, height: 44 }}
                           className="group relative flex shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <span
                             aria-hidden="true"
                             data-bot-avatar="true"
-                            style={{ width: 32, height: 32 }}
+                            style={{ width: 44, height: 44 }}
                             className="flex shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full"
                             // eslint-disable-next-line react/no-danger
                             dangerouslySetInnerHTML={{ __html: identityAvatarHtml }}
@@ -720,24 +721,6 @@ export function BotManagerView({
                         </button>
                       </span>
                     </Tooltip>
-
-                    {canResetAvatar ? (
-                      <Tooltip content={t('bot.avatarReset')} placement="bottom">
-                        <span className="inline-flex shrink-0">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            disabled={locked}
-                            aria-label={t('bot.avatarReset')}
-                            onClick={handleResetAvatar}
-                            className="shrink-0 text-muted-foreground"
-                          >
-                            <RotateCcw aria-hidden="true" className="size-3" />
-                          </Button>
-                        </span>
-                      </Tooltip>
-                    ) : null}
 
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex min-w-0 items-center gap-2">
@@ -776,6 +759,23 @@ export function BotManagerView({
                             </Button>
                           </span>
                         </Tooltip>
+                        {canResetAvatar ? (
+                          <Tooltip content={t('bot.avatarReset')} placement="bottom">
+                            <span className="inline-flex shrink-0">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                disabled={locked}
+                                aria-label={t('bot.avatarReset')}
+                                onClick={handleResetAvatar}
+                                className="shrink-0 text-muted-foreground"
+                              >
+                                <RotateCcw aria-hidden="true" className="size-3" />
+                              </Button>
+                            </span>
+                          </Tooltip>
+                        ) : null}
                         <span aria-hidden="true" className="text-faint">·</span>
                         <span className="truncate text-caption text-muted-foreground">{modelDisplay}</span>
                       </div>
@@ -827,7 +827,7 @@ export function BotManagerView({
                   {tabLine ? (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute bottom-0 left-0 rounded-full bg-primary transition-transform duration-200 ease-out"
+                      className="pointer-events-none absolute bottom-0 left-0 rounded-full bg-foreground transition-transform duration-200 ease-out"
                       style={{
                         height: 2,
                         width: tabLine.width,
@@ -861,7 +861,7 @@ export function BotManagerView({
                         {!tabLine && active ? (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-0 bottom-0 rounded-full bg-primary"
+                            className="pointer-events-none absolute inset-x-0 bottom-0 rounded-full bg-foreground"
                             style={{ height: 2 }}
                           />
                         ) : null}
@@ -1031,7 +1031,7 @@ export function BotManagerView({
                           <span className="h-1 w-16 overflow-hidden rounded-full bg-popover" aria-hidden="true">
                             <span
                               className={`block h-full rounded-full transition-all duration-200 ${
-                                soulOverLimit ? 'bg-destructive' : 'bg-primary'
+                                soulOverLimit ? 'bg-destructive' : 'bg-secondary-foreground'
                               }`}
                               style={{ width: `${soulRatioPercent}%` }}
                             />

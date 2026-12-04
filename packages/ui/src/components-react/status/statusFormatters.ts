@@ -15,11 +15,11 @@ export function formatTokenShort(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens < 0) return '0';
   if (tokens >= 1_000_000) {
     const val = tokens / 1_000_000;
-    return Number.isInteger(val) ? `${val}m` : `${val.toFixed(1)}m`;
+    return Number.isInteger(val) ? `${val}M` : `${val.toFixed(1)}M`;
   }
   if (tokens >= 1_000) {
     const val = Math.round(tokens / 1_000);
-    return `${val}k`;
+    return `${val}K`;
   }
   return String(Math.round(tokens));
 }

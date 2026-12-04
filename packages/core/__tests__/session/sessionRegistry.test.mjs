@@ -82,6 +82,7 @@ test('Session registry - rail list maintenance', async (t) => {
     assert.equal(next.length, 2);
     assert.equal(next[0].id, '20261028_155631_8bcc62', 'New session must be visible immediately');
     assert.equal(next[0].title, '新任务');
+    assert.match(next[0].time, /^\d{2}:\d{2}$/, 'Pending session time must use 24h HH:mm format');
     assert.equal(next[1].id, '20261028_100000_aaaaaa', 'Existing entries keep their order');
   });
 

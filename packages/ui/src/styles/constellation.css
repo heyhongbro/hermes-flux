@@ -58,7 +58,7 @@
 }
 
 .constellation-header__icon {
-  color: var(--primary);
+  color: var(--secondary-foreground);
   flex-shrink: 0;
 }
 
@@ -130,8 +130,8 @@
 }
 
 .constellation-chip[data-active="true"] {
-  background: var(--primary-subtle);
-  border-color: var(--primary-border);
+  background: var(--card-active);
+  border-color: var(--border-strong);
   color: var(--foreground);
   font-weight: 600;
 }
@@ -144,12 +144,33 @@
   border-radius: var(--radius-panel);
   border: 1px solid var(--border-subtle);
   background-color: var(--background);
-  background-image: radial-gradient(circle, var(--border-subtle) 1px, transparent 1px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 14%, transparent) 1px, transparent 1px);
   background-size: 16px 16px;
   overflow: hidden;
   touch-action: none;
   user-select: none;
   cursor: grab;
+}
+
+.constellation-skeleton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0.45;
+}
+
+.constellation-skeleton__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+.constellation-skeleton__line {
+  width: 56px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
 }
 
 .constellation-stage[data-dragging="true"] {
@@ -167,16 +188,16 @@
 }
 
 .constellation-edge {
-  stroke: var(--border);
+  stroke: color-mix(in srgb, var(--foreground) 24%, transparent);
   stroke-width: 1.25;
-  stroke-opacity: 0.6;
+  stroke-opacity: 0.75;
   transition: stroke-opacity 150ms ease, stroke-width 150ms ease;
 }
 
 .constellation-edge[data-kind="skill-link"] {
-  stroke: var(--primary);
+  stroke: color-mix(in srgb, var(--foreground) 48%, transparent);
   stroke-width: 1.75;
-  stroke-opacity: 0.52;
+  stroke-opacity: 0.7;
 }
 
 .constellation-edge[data-kind="mention"] {
@@ -197,7 +218,7 @@
 }
 
 .constellation-edge[data-active="true"] {
-  stroke: var(--primary);
+  stroke: var(--foreground);
   stroke-opacity: 0.92;
   stroke-width: 2.3;
   stroke-dasharray: none;
@@ -216,19 +237,19 @@
 }
 
 .constellation-node[data-kind="skill"] .constellation-node__circle {
-  stroke: var(--primary-border);
-  fill: color-mix(in oklab, var(--card) 92%, var(--primary) 8%);
+  stroke: var(--border-strong);
+  fill: var(--secondary);
 }
 
 .constellation-node[data-neighbor="true"] .constellation-node__circle {
-  stroke: var(--primary);
+  stroke: var(--secondary-foreground);
   stroke-width: 2;
 }
 
 .constellation-node[data-selected="true"] .constellation-node__circle {
-  stroke: var(--primary);
+  stroke: var(--foreground);
   stroke-width: 2.6;
-  fill: var(--primary-subtle);
+  fill: var(--card-active);
 }
 
 .constellation-node[data-dim="true"] {
@@ -237,7 +258,7 @@
 
 .constellation-node__ring {
   fill: none;
-  stroke: var(--primary);
+  stroke: var(--secondary-foreground);
   stroke-width: 1.5;
   stroke-opacity: 0.4;
 }
@@ -253,12 +274,12 @@
 }
 
 .constellation-node[data-kind="skill"] .constellation-node__glyph {
-  fill: var(--primary);
+  fill: var(--foreground);
 }
 
 .constellation-node__uses-bg {
   fill: var(--popover);
-  stroke: var(--primary-border);
+  stroke: var(--border-strong);
   stroke-width: 1;
 }
 
@@ -280,7 +301,7 @@
 }
 
 .constellation-node[data-selected="true"] .constellation-node__label-bg {
-  stroke: var(--primary-border);
+  stroke: var(--border-strong);
   fill: var(--popover);
 }
 
@@ -378,13 +399,13 @@
 }
 
 .constellation-legend__dot[data-kind="skill"] {
-  background: var(--primary);
+  background: var(--secondary-foreground);
 }
 
 .constellation-legend__line {
   width: 14px;
   height: 2px;
-  background: var(--primary);
+  background: var(--secondary-foreground);
 }
 
 .constellation-legend__line[data-kind="mention"] {
@@ -450,7 +471,7 @@
   flex-shrink: 0;
   font-size: var(--fs-caption);
   font-weight: 600;
-  color: var(--primary);
+  color: var(--foreground);
 }
 
 /* 星图下方 Skill 列表卡片 */
@@ -522,8 +543,8 @@
 }
 
 .constellation-skill-row[data-selected="true"] {
-  border-color: var(--primary-border);
-  background: var(--primary-subtle);
+  border-color: var(--border-strong);
+  background: var(--card-active);
 }
 
 .constellation-skill-row__main {
@@ -562,8 +583,8 @@
   flex-shrink: 0;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--primary-border);
-  background: var(--primary-subtle);
+  border: 1px solid var(--border-strong);
+  background: var(--secondary);
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--fs-caption);
@@ -657,23 +678,16 @@
   background: var(--background);
 }
 
-/* 浅色皮肤对比度加固（>= 4.5:1 WCAG AA） */
-[data-theme="ayu-light"] .constellation-preview-bar__cta,
-[data-theme="ayu-light"] .constellation-header__icon,
-[data-theme="jade-white"] .constellation-preview-bar__cta,
-[data-theme="jade-white"] .constellation-header__icon,
-[data-theme="warm-paper"] .constellation-preview-bar__cta,
-[data-theme="warm-paper"] .constellation-header__icon,
-[data-appearance="light"] .constellation-preview-bar__cta,
-[data-appearance="light"] .constellation-header__icon {
-  color: color-mix(in oklab, var(--primary) 48%, var(--foreground));
+.constellation-preview-bar__cta,
+.constellation-header__icon {
+  color: var(--secondary-foreground);
 }
 
 [data-theme="ayu-light"] .constellation-node[data-kind="skill"] .constellation-node__glyph,
 [data-theme="jade-white"] .constellation-node[data-kind="skill"] .constellation-node__glyph,
 [data-theme="warm-paper"] .constellation-node[data-kind="skill"] .constellation-node__glyph,
 [data-appearance="light"] .constellation-node[data-kind="skill"] .constellation-node__glyph {
-  fill: color-mix(in oklab, var(--primary) 48%, var(--foreground));
+  fill: var(--foreground);
 }
 
 /* 移动端大号技能/记忆详情窗：显式避让非对称安全区并强制 >=44px 触控热区（脱离 Portal 父作用域限制） */

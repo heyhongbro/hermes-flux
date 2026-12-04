@@ -46,11 +46,12 @@ export function readSessionHandles(result: unknown, fallbackStoredId = ''): Sess
 
 /** Builds the rail entry shown for a conversation that was just created. */
 export function toPendingSession(handles: SessionHandles, title = '新任务', now = Date.now()): NormalizedSession {
+  const nowDate = new Date(now);
   return {
     id: handles.storedId,
     title,
     model: '',
-    time: new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    time: `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`,
     preview: '',
     isArchived: false,
     timestamp: now,
