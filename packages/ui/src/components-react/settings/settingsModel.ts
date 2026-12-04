@@ -185,6 +185,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'language', sectionId: 'general', labelKey: 'settings.languageLabel' },
   { id: 'show-done-section', sectionId: 'general', labelKey: 'settings.showDoneSection' },
   { id: 'auto-reopen-on-send', sectionId: 'general', labelKey: 'settings.autoReopenOnSend' },
+  { id: 'show-gateway-badge', sectionId: 'general', labelKey: 'settings.showGatewayBadge' },
   { id: 'left-rail-layout', sectionId: 'general', labelKey: 'settings.leftRailLayout' },
   { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceLayout' },
   { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpMode' },

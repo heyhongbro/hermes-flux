@@ -196,6 +196,7 @@ const SessionRow = React.memo(function SessionRow({
     title={session.title}
     subtitle={subtitle}
     gatewayBadge={buildEntityGatewayBadge(isMultiGateway, session.gatewayLabel, session.gatewayOffline)}
+    gatewayOffline={session.gatewayOffline}
     timestamp={session.timestamp}
     timeFallback={session.time}
     activityState={session.activityState}
@@ -267,6 +268,7 @@ const GroupRow = React.memo(function GroupRow({
     title={group.name}
     subtitle={subtitle}
     gatewayBadge={buildEntityGatewayBadge(isMultiGateway, group.gatewayLabel, group.gatewayOffline, group.crossGateway)}
+    gatewayOffline={group.gatewayOffline}
     timestamp={group.updatedAt || group.createdAt}
     activityState={group.activityState}
     waitingReason={group.waitingReason}
@@ -430,7 +432,8 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
             avatar={<Avatar profile={profile} size={36} />}
             title={profile.displayName || profile.name}
             subtitle={toSnippet(profile.lastMessage || profile.description) || t('rail.defaultBotSnippet')}
-            gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway, profile.gatewayLabel, profile.gatewayOffline)}
+            gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway && model.showGatewayBadge, profile.gatewayLabel, profile.gatewayOffline)}
+            gatewayOffline={profile.gatewayOffline}
             timestamp={profile.timestamp}
             timeFallback={profile.lastTime}
             activityState={profile.activityState}
@@ -498,7 +501,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
                   profiles={props.groupAvatars || []}
                   active={isGroupFocused(focus, item.group.roomId, item.group.gatewayId)}
                   editing={isEditingGroup(props.editingGroupRoomId, props.editingGroupGatewayId, item.group.roomId, item.group.gatewayId)}
-                  isMultiGateway={model.isMultiGateway}
+                  isMultiGateway={model.isMultiGateway && model.showGatewayBadge}
                   activityVariant={props.activityVariant}
                   hoverAction={buildDoneHoverAction({
                     isDone: false,
@@ -517,7 +520,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
                   key={`session-${item.session.gatewayId || 'default'}-${item.session.botName || 'default'}-${item.session.id}`}
                   session={item.session}
                   active={isSessionFocused(focus, item.session.id, item.session.gatewayId)}
-                  isMultiGateway={model.isMultiGateway}
+                  isMultiGateway={model.isMultiGateway && model.showGatewayBadge}
                   activityVariant={props.activityVariant}
                   hoverAction={buildDoneHoverAction({
                     isDone: false,
@@ -555,7 +558,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
               profiles={props.groupAvatars || []}
               active={isGroupFocused(focus, group.roomId, group.gatewayId)}
               editing={isEditingGroup(props.editingGroupRoomId, props.editingGroupGatewayId, group.roomId, group.gatewayId)}
-              isMultiGateway={model.isMultiGateway}
+              isMultiGateway={model.isMultiGateway && model.showGatewayBadge}
               activityVariant={props.activityVariant}
               hoverAction={buildDoneHoverAction({
                 isDone: false,
@@ -593,7 +596,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
                   key={`${session.gatewayId || 'default'}-${session.botName || 'default'}-${session.id}`}
                   session={session}
                   active={isSessionFocused(focus, session.id, session.gatewayId)}
-                  isMultiGateway={model.isMultiGateway}
+                  isMultiGateway={model.isMultiGateway && model.showGatewayBadge}
                   activityVariant={props.activityVariant}
                   hoverAction={buildDoneHoverAction({
                     isDone: false,
@@ -632,7 +635,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
                 profiles={props.groupAvatars || []}
                 active={isGroupFocused(focus, entry.group.roomId, entry.group.gatewayId)}
                 editing={isEditingGroup(props.editingGroupRoomId, props.editingGroupGatewayId, entry.group.roomId, entry.group.gatewayId)}
-                isMultiGateway={model.isMultiGateway}
+                isMultiGateway={model.isMultiGateway && model.showGatewayBadge}
                 activityVariant={props.activityVariant}
                 className="opacity-75"
                 hoverAction={buildDoneHoverAction({
@@ -653,7 +656,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
                 session={entry.session}
                 active={isSessionFocused(focus, entry.session.id, entry.session.gatewayId)}
                 compact
-                isMultiGateway={model.isMultiGateway}
+                isMultiGateway={model.isMultiGateway && model.showGatewayBadge}
                 activityVariant={props.activityVariant}
                 className="opacity-75"
                 hoverAction={buildDoneHoverAction({

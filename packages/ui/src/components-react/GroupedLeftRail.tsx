@@ -144,6 +144,7 @@ const GroupedBotRow = React.memo(function GroupedBotRow({
       title={row.title}
       subtitle={row.subtitle || t('rail.defaultBotSnippet')}
       gatewayBadge={buildEntityGatewayBadge(isMultiGateway, row.gatewayLabel, row.gatewayOffline)}
+      gatewayOffline={row.gatewayOffline}
       timestamp={row.profile.timestamp}
       timeFallback={row.timeText}
       activityState={row.activityState}
@@ -215,6 +216,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
       title={row.title}
       subtitle={row.subtitle || t('rail.groupsMembers', { count: String(row.members.length) })}
       gatewayBadge={buildEntityGatewayBadge(isMultiGateway, row.gatewayLabel, row.gatewayOffline, row.crossGateway)}
+      gatewayOffline={row.gatewayOffline}
       timestamp={row.group.updatedAt || row.group.createdAt}
       timeFallback={row.timeText}
       activityState={row.activityState}
@@ -283,6 +285,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
       title={row.title}
       subtitle={row.subtitle || toSnippet(row.title)}
       gatewayBadge={buildEntityGatewayBadge(isMultiGateway, row.gatewayLabel, row.gatewayOffline)}
+      gatewayOffline={row.gatewayOffline}
       timestamp={row.session.timestamp}
       timeFallback={row.timeText}
       activityState={row.activityState}
@@ -348,7 +351,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
             props.editingGroupRoomId === item.id &&
             (!props.editingGroupGatewayId || !item.gatewayId || props.editingGroupGatewayId === item.gatewayId)
           }
-          isMultiGateway={groupedModel.isMultiGateway}
+          isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
           activityVariant={props.activityVariant}
           className={rowClass}
           hoverAction={buildDoneHoverAction({
@@ -373,7 +376,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
         key={`${isDoneRow ? 'done-' : ''}session-${item.gatewayId || 'default'}-${item.ownerBotName || 'default'}-${item.id}`}
         row={item}
         compact={isDoneRow}
-        isMultiGateway={groupedModel.isMultiGateway}
+        isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
         activityVariant={props.activityVariant}
         className={rowClass}
         hoverAction={buildDoneHoverAction({
@@ -517,7 +520,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                   <GroupedBotRow
                     key={`bot-${row.gatewayId || 'default'}-${row.id}`}
                     row={row}
-                    isMultiGateway={groupedModel.isMultiGateway}
+                    isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
                     activityVariant={props.activityVariant}
                     onSelect={() => props.onSelectBot(row.id, row.gatewayId)}
                     onMenu={(x, y) => props.onOpenBotMenu(row.id, x, y, row.gatewayId)}

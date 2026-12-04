@@ -102,6 +102,7 @@ export class LeftRailController {
       getContainerCollapsed: () => deps.getState().orgContainerCollapsed ?? { done: true },
       getHiddenProjectIds: () => deps.getState().orgPrefs?.hiddenProjectIds ?? [],
       getShowDoneSection: () => deps.getState().orgPrefs?.showDoneSection ?? true,
+      getShowGatewayBadge: () => deps.getState().orgPrefs?.showGatewayBadge ?? false,
       getDoneLoading: () => Boolean(deps.getState().doneLoading),
       getDoneError: () => deps.getState().doneError ?? '',
       getActiveSessionId: () => deps.getState().activeSessionId,

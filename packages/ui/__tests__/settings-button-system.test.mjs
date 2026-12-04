@@ -209,8 +209,8 @@ test('GatewaySettingsPanel: primary add CTA, ghost form cancel, and xs inline re
     React.createElement(GatewaySettingsPanel, { snapshot: makeSnapshot(), actions, gateway }),
   );
   const addBtn = matchButton(html, 'gateway-add-btn');
-  assert.ok(addBtn.includes('data-variant="default"'), '添加网关主按钮应为 default');
-  assert.ok(addBtn.includes('h-8'), '添加网关主按钮应为 sm (h-8)');
+  assert.ok(addBtn.includes('data-variant="outline"'), '添加网关按钮应为克制轮廓态 outline');
+  assert.ok(addBtn.includes('h-7'), '添加网关按钮应为紧凑 xs (h-7)');
 
   const driver = createHookDriver();
   const mounted = driver.mount(() =>
@@ -247,19 +247,19 @@ test('ProvidersAdminPanel & ProjectsPanel: unified primary header CTA and clean 
     React.createElement(ProvidersAdminPanel, { snapshot: makeSnapshot({ section: 'providers' }), actions: noopActions }),
   );
   const addProviderMatch = providersHtml.match(new RegExp(`<button[^>]*>[\\s\\S]*?${t('settings.providerAdd')}</button>`));
-  assert.ok(addProviderMatch?.[0].includes('data-variant="default"'), '添加提供商按钮应为 default');
-  assert.ok(addProviderMatch?.[0].includes('h-8'), '添加提供商按钮应为 sm (h-8)');
+  assert.ok(addProviderMatch?.[0].includes('data-variant="outline"'), '添加提供商按钮应为克制轮廓态 outline');
+  assert.ok(addProviderMatch?.[0].includes('h-7'), '添加提供商按钮应为紧凑 xs (h-7)');
   assert.equal(providersHtml.includes('font-normal tracking-normal'), false, '提供商行内 ghost 按钮不应重复写 font-normal tracking-normal');
 
   const projectsHtml = renderToStaticMarkup(
     React.createElement(ProjectsPanel, { snapshot: makeSnapshot({ section: 'projects' }), actions: noopActions }),
   );
   const createProjectBtn = matchButton(projectsHtml, 'settings-project-open-create-btn');
-  assert.ok(createProjectBtn.includes('data-variant="default"'), '新建项目按钮应为 default');
-  assert.ok(createProjectBtn.includes('h-8'), '新建项目按钮应为 sm (h-8)');
+  assert.ok(createProjectBtn.includes('data-variant="outline"'), '新建项目按钮应为克制轮廓态 outline');
+  assert.ok(createProjectBtn.includes('h-7'), '新建项目按钮应为紧凑 xs (h-7)');
   const refreshMatch = projectsHtml.match(new RegExp(`<button[^>]*>[\\s\\S]*?${t('settings.refresh')}</button>`));
   assert.ok(refreshMatch?.[0].includes('data-variant="outline"'), '项目刷新按钮应为 outline');
-  assert.ok(refreshMatch?.[0].includes('h-8'), '项目刷新按钮应为 sm (h-8)');
+  assert.ok(refreshMatch?.[0].includes('h-7'), '项目刷新按钮应为紧凑 xs (h-7)');
 });
 
 test('CreateProjectDialog & ProjectDirectoryPicker: icon-xs close, ghost cancel, icon-sm refresh', () => {

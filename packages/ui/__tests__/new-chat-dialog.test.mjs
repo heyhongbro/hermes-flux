@@ -597,8 +597,9 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
     }),
   );
   assert.equal(html.includes('new-chat-gateway-select'), false);
-  assert.ok(html.includes('@NodeA'));
-  assert.ok(html.includes('@NodeB'));
+  assert.ok(html.includes('data-gateway-badge="NodeA"'));
+  assert.ok(html.includes('data-gateway-badge="NodeB"'));
+  assert.equal(html.includes('@NodeA'), false);
 
   const states = [];
   const refs = [];

@@ -390,6 +390,7 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
     searchQuery: '',
     collapsed: { bots: false, groups: false, sessions: false },
     gatewayCount: 2,
+    showGatewayBadge: true,
   });
 
   const mobileCalls = [];

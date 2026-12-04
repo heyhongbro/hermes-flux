@@ -3322,9 +3322,55 @@
 .m-dir-picker--mobile button:not([role="switch"]),
 .m-settings-page [role="dialog"] button:not([role="switch"]),
 .m-bot-subpage [role="dialog"] button:not([role="switch"]) {
-  height: auto;
-  min-height: 44px;
-  min-width: 44px;
+  position: relative;
+  height: 32px;
+  min-height: 32px;
+  min-width: 32px;
+}
+
+.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row)::before,
+.m-dir-picker--mobile button:not([role="switch"])::before,
+.m-settings-page [role="dialog"] button:not([role="switch"])::before,
+.m-bot-subpage [role="dialog"] button:not([role="switch"])::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.m-settings-embedded-panel button[data-variant="ghost"] {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.m-settings-projects .m-bot-action-pill {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  box-shadow: none;
+  color: var(--foreground);
+}
+
+.m-shell .m-settings-scope-bar {
+  padding: 6px 0 8px;
+}
+
+.m-shell .m-bot-hub .m-settings-scope-bar {
+  padding: 6px 14px 8px;
+}
+
+.m-shell .m-settings-scope-select {
+  position: relative;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+}
+
+.m-shell .m-settings-scope-select::before {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
 }
 
 .m-settings-embedded-panel input:not([type="checkbox"]):not([type="radio"]),

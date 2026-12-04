@@ -66,6 +66,7 @@ export interface LeftRailSnapshotInputs {
   containerCollapsed?: OrgContainerCollapseState;
   hiddenProjectIds?: readonly string[];
   showDoneSection?: boolean;
+  showGatewayBadge?: boolean;
   doneLoading?: boolean;
   doneError?: string;
   activeSessionId: string;
@@ -98,6 +99,7 @@ export interface LeftRailSnapshotHost {
   readonly getContainerCollapsed?: () => OrgContainerCollapseState;
   readonly getHiddenProjectIds?: () => readonly string[];
   readonly getShowDoneSection?: () => boolean;
+  readonly getShowGatewayBadge?: () => boolean;
   readonly getDoneLoading?: () => boolean;
   readonly getDoneError?: () => string;
   readonly getActiveSessionId: () => string;
@@ -181,6 +183,7 @@ export function sameLeftRailInputs(
     prev.containerCollapsed === next.containerCollapsed &&
     sameShallowArray(prev.hiddenProjectIds, next.hiddenProjectIds) &&
     prev.showDoneSection === next.showDoneSection &&
+    prev.showGatewayBadge === next.showGatewayBadge &&
     prev.doneLoading === next.doneLoading &&
     prev.doneError === next.doneError
   );
@@ -436,6 +439,7 @@ export class LeftRailSnapshotManager {
       containerCollapsed: this.host.getContainerCollapsed?.(),
       hiddenProjectIds: this.host.getHiddenProjectIds ? [...(this.host.getHiddenProjectIds() ?? [])] : undefined,
       showDoneSection: this.host.getShowDoneSection?.(),
+      showGatewayBadge: this.host.getShowGatewayBadge?.(),
       doneLoading: this.host.getDoneLoading?.(),
       doneError: this.host.getDoneError?.(),
       activeSessionId: this.host.getActiveSessionId(),
@@ -481,6 +485,7 @@ export class LeftRailSnapshotManager {
             containerCollapsed: inputs.containerCollapsed,
             hiddenProjectIds: inputs.hiddenProjectIds,
             showDoneSection: inputs.showDoneSection,
+            showGatewayBadge: inputs.showGatewayBadge,
             doneLoading: inputs.doneLoading,
             doneError: inputs.doneError,
             searchQuery: inputs.searchQuery,
@@ -510,6 +515,7 @@ export class LeftRailSnapshotManager {
         containerCollapsed: inputs.containerCollapsed,
         hiddenProjectIds: inputs.hiddenProjectIds,
         showDoneSection: inputs.showDoneSection,
+        showGatewayBadge: inputs.showGatewayBadge,
         doneLoading: inputs.doneLoading,
         doneError: inputs.doneError,
         searchQuery: inputs.searchQuery,

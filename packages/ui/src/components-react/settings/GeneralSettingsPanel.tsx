@@ -74,6 +74,24 @@ export function GeneralSettingsPanel({
               }
             />
           </SettingRow>
+          <SettingRow
+            label={t('settings.showGatewayBadge')}
+            hint={t('settings.showGatewayBadgeDesc')}
+            anchorId="show-gateway-badge"
+            onLabelActivate={() =>
+              actions.onConversationOrgPrefsChange?.({
+                showGatewayBadge: !orgPrefs.showGatewayBadge,
+              })
+            }
+          >
+            <Switch
+              checked={orgPrefs.showGatewayBadge}
+              aria-label={t('settings.showGatewayBadge')}
+              onCheckedChange={(checked) =>
+                actions.onConversationOrgPrefsChange?.({ showGatewayBadge: checked })
+              }
+            />
+          </SettingRow>
         </SettingInset>
       </SettingSection>
 

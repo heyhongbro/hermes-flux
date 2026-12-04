@@ -228,7 +228,7 @@ export function MobileHomeScreen({
           avatarHtml={renderGroupCollageAvatar(row.members, groupAvatars, 40, row.gatewayId)}
           isActive={false}
           gatewayBadge={buildEntityGatewayBadge(
-            model.isMultiGateway,
+            model.isMultiGateway && model.showGatewayBadge,
             row.gatewayLabel,
             row.gatewayOffline,
             row.crossGateway,
@@ -269,7 +269,7 @@ export function MobileHomeScreen({
         )}
         isActive={false}
         isPinned={row.isPinned}
-        gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway, row.gatewayLabel, row.gatewayOffline)}
+        gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway && model.showGatewayBadge, row.gatewayLabel, row.gatewayOffline)}
         gatewayOffline={row.gatewayOffline}
         activityState={row.activityState}
         waitingReason={row.waitingReason}
@@ -483,7 +483,7 @@ export function MobileHomeScreen({
                     timeText={row.timeText}
                     avatarHtml={renderBotAvatar(row.profile.name, row.profile.displayName, row.avatarUrl, 40, 'circle')}
                     isActive={false}
-                    gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway, row.gatewayLabel, row.gatewayOffline)}
+                    gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway && model.showGatewayBadge, row.gatewayLabel, row.gatewayOffline)}
                     gatewayOffline={row.gatewayOffline}
                     activityState={row.activityState}
                     waitingReason={row.waitingReason}
