@@ -23,6 +23,7 @@ import type { I18nKey } from '../../i18n/index.js';
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import type { ConversationWidthMode } from '../../tokens/conversationWidth.js';
+import type { FollowUpMode } from '../../tokens/followUpMode.js';
 import type { LeftRailLayoutMode } from '../../tokens/leftRailLayout.js';
 import type { ConversationOrgPrefs } from '../../tokens/conversationOrgPrefs.js';
 import type { SkinId } from '../../tokens/skins.js';
@@ -186,6 +187,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'auto-reopen-on-send', sectionId: 'general', labelKey: 'settings.autoReopenOnSend' },
   { id: 'left-rail-layout', sectionId: 'general', labelKey: 'settings.leftRailLayout' },
   { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceLayout' },
+  { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpMode' },
   { id: 'theme', sectionId: 'appearance', labelKey: 'settings.themeTitle' },
   { id: 'activity', sectionId: 'appearance', labelKey: 'settings.activityTitle' },
   { id: 'ui-font', sectionId: 'appearance', labelKey: 'settings.uiFont' },
@@ -450,6 +452,7 @@ export interface SettingsSnapshot {
    *   外观面板据此渲染二选一控件；切换回调见 `SettingsActions.onPresenceLayoutChange`。
    */
   presenceLayout: 'stage' | 'dock';
+  followUpMode?: FollowUpMode;
 }
 
 export type AppUpdateStatus =
@@ -647,6 +650,7 @@ export interface SettingsActions {
    * 【规则】只改表现位置：状态机、文案与动效全部复用，禁止为另一套位置新增状态源。
    */
   onPresenceLayoutChange: (layout: 'stage' | 'dock') => void;
+  onFollowUpModeChange?: (mode: FollowUpMode) => void;
   onRefreshProfiles: () => void;
   onOpenAgent: (name: string) => void;
 

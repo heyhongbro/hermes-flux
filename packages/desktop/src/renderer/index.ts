@@ -58,12 +58,8 @@ import { createToolPatchQueue, revealMobileTraceContainers } from './toolPatchQu
 import { resolveColdStartFocus } from './coldStartFocus.js';
 import { createModalInteractionController } from './events/modalInteractionController.js';
 import { createInputDockController } from './events/inputDockController.js';
-import {
-  type AppState,
-  createInitialState,
-  resolveActiveViewportKey,
-  resolveActiveWorkspaceCwd,
-} from './state/appState.js';
+import { createQueueLifecycleHelper } from './events/queueActionHandler.js';
+import { type AppState, createInitialState, resolveActiveViewportKey, resolveActiveWorkspaceCwd } from './state/appState.js';
 import { createTurnExecutionService } from './services/turnExecutionService.js';
 import { createGatewayEventDispatcher, resolveBotNameForSession as resolveForeverBotNameForSession } from './gateway/gatewayEventDispatcher.js';
 import {
@@ -746,9 +742,17 @@ const messageLoadingService = createMessageLoadingService({
   onSessionActivated: (sid, bot, gw) => statusIntegration.onSessionActivated(sid, bot, gw),
   onSessionMessagesLoaded: (sid, gw) => statusIntegration.onSessionMessagesLoaded(sid, gw),
   onLiveSessionReady: (sid, lid, info, bot, gw) => statusIntegration.onLiveSessionReady(sid, lid, info, bot, gw),
-  onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: interactiveSubsystem.reconcileResume,
+  onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: (input) => reconcileResumeWithQueue(input),
   onActiveTurnDiscovered: (p) => gatewayEventDispatcher.attachLiveTurnFromResume(p),
 });
+
+const queueLifecycle = createQueueLifecycleHelper({
+  getState: () => state, render: () => render(), getProtocolForSession: (sid) => interactivePromptService.getProtocolForSession(sid),
+  resolveFocusedGatewayId: () => resolveFocusedGatewayId(state), resolveClient: (gw) => multiGateway.coordinator.resolveClient(gw), getLiveId: (sid, gw) => multiGateway.coordinator.getHandleRegistry(gw).toLiveId(sid),
+});
+const reconcileResumeWithQueue = (input: Parameters<typeof interactiveSubsystem.reconcileResume>[0]): void => {
+  interactiveSubsystem.reconcileResume(input); queueLifecycle.reconcileFromResume(input.storedSessionId, (input.client as { gatewayId?: string } | undefined)?.gatewayId, input.client?.isSessionAuthority?.(), input.resume);
+};
 
 const sessionServerOffset = messageLoadingService.sessionServerOffset;
 const sessionAuthoritativeOffset = messageLoadingService.sessionAuthoritativeOffset;
@@ -821,7 +825,7 @@ const parseRawMessages = (l: Parameters<typeof messageLoadingService.parseRawMes
 const loadOlderMessages = (o?: { preserveViewportWindow?: boolean }) => messageLoadingService.loadOlderMessages(o);
 
 const loadMessages = (s: string, b?: string, g?: string) => messageLoadingService.loadMessages(s, b, g);
-const ensureLiveSessionId = createActiveLiveSessionIdResolver({ getState: () => state, resolveClient: multiGateway.coordinator.resolveClient, sessionHandleRegistry: defaultSessionHandleRegistry, getHandleRegistry: multiGateway.coordinator.getHandleRegistry, getGeneration: () => activeLoadMessagesGeneration, logSession, describeRpcError, onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: interactiveSubsystem.reconcileResume });
+const ensureLiveSessionId = createActiveLiveSessionIdResolver({ getState: () => state, resolveClient: multiGateway.coordinator.resolveClient, sessionHandleRegistry: defaultSessionHandleRegistry, getHandleRegistry: multiGateway.coordinator.getHandleRegistry, getGeneration: () => activeLoadMessagesGeneration, logSession, describeRpcError, onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: (input) => reconcileResumeWithQueue(input) });
 
 const createNewSession = (o?: { profile?: string; projectId?: string; containerId?: string; title?: string; gatewayId?: string }) => sessionOperationService.createNewSession(o);
 const deleteSession = (id: string, g?: string) => sessionOperationService.deleteSession(id, g);
@@ -869,7 +873,8 @@ const turnExecutionService = createTurnExecutionService({
   render: () => render(), t, logStream,
   onBeforeSendEntity: (k, id, p) => conversationOrgCoordinator.autoReopenIfDone(k, id, p, resolveFocusedGatewayId(state)),
   hasPendingInteractivePrompt: (s, l, gw) => interactivePromptService.hasPendingPromptForSession(s, l, gw), isGroupBlocked: (roomId) => interactivePromptService.hasPendingPromptForGroup(roomId),
-  onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: interactiveSubsystem.reconcileResume,
+  onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: reconcileResumeWithQueue,
+  onSessionInterrupted: queueLifecycle.pauseAutoDrain, onTurnSubmitted: queueLifecycle.clearAutoDrainPause,
 });
 
 const groupPollerManager = turnExecutionService.getGroupPollerManager();
@@ -919,18 +924,17 @@ const gatewayEventDispatcher = createGatewayEventDispatcher({
   refreshActiveSession: (o) => messageLoadingService.refreshActiveSession(o), onForceSyncMessageList: (f) => syncReactMessageList(f), ensureMessageWindow: (n) => ensureMessageWindow(n), setMessageWindowUserExpanded: (v) => messageWindowManager.setMessageWindowUserExpanded(v),
   render: () => render(), t,
   onStatusConnected: () => { void statusIntegration.onConnected(); },
-  onStatusDisconnected: (gwId) => {
-    statusIntegration.onDisconnected(gwId);
-    if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear();
-  },
+  onStatusDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); },
   onActiveFocusChanged: handleActiveFocusChanged,
   onReadyEnsureDoneSessions: () => { if (state.orgPrefs.showDoneSection && state.orgContainerCollapsed.done === false && !state.doneSessionsLoaded && !state.doneLoading) void conversationOrgCoordinator.ensureDoneSessionsLoaded(); },
   onStatusTurnAction: (a, fn, gwId) => statusIntegration.onGatewayTurnAction(a, fn, gwId),
-  onGatewayClientCreated: interactiveSubsystem.attachClient, onGatewayDisconnect: () => interactivePromptService.resetOnDisconnect(),
+  onGatewayClientCreated: interactiveSubsystem.attachClient,
+  onGatewayDisconnect: () => { interactivePromptService.resetOnDisconnect(); queueLifecycle.pruneRemoteOnDisconnect(resolveFocusedGatewayId(state)); },
   onInteractiveTurnAction: (action, gw) => interactivePromptService.handleTurnAction(action, gw),
   onToolOutputRisk: (action) => applyToolOutputRiskAction(state.messages, sessionMessagesCache, activeStreamingMessageId, action, (mid) => scheduleToolPatch(mid)),
   onGatewayNotification: interactiveSubsystem.handleNotificationAction,
-  onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: interactiveSubsystem.reconcileResume,
+  onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: reconcileResumeWithQueue,
+  onSessionTurnStarted: queueLifecycle.reconcileOnTurnStarted, onSessionTurnCompleted: (sid, gw, turnStatus) => { queueMicrotask(() => { void inputDockController.drainNextLocalQueuedMessage(sid, gw, turnStatus); }); },
 });
 
 const isStreamingActiveForCurrentSession = () => turnExecutionService.isStreamingActiveForCurrentSession();
@@ -1013,6 +1017,8 @@ const inputDockController = createInputDockController({
   getRpcCaller: () => rpcCaller, describeRpcError: (err) => describeRpcError(err),
   getSlashCanon: () => inputCompletion.getSlashCanon(),
   reloadSessionMessages: async (sId) => { await loadMessages(sId, undefined, resolveFocusedGatewayId(state)); },
+  getSessionProtocol: (sid) => interactivePromptService.getProtocolForSession(sid), getGatewaySessionAuthority: (gw) => Boolean(multiGateway.coordinator.resolveClient(gw)?.isSessionAuthority?.()),
+  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage,
 });
 
 const handleSend = (source: 'button' | 'enter') => inputDockController.handleSend(source);

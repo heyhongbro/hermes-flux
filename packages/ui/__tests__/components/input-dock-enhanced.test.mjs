@@ -30,6 +30,17 @@ test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Po
     // 边界：空队列返回空
     assert.equal(renderQueueTray([]), '');
     assert.equal(renderQueueTray(undefined), '');
+
+    // 只读与部分控件门控
+    const readonlyHtml = renderQueueTray([
+      { id: 'q-ro', text: '远端排队', readOnly: true },
+      { id: 'q-part', text: '仅可取消', controls: ['cancel'] },
+    ]);
+    assert.ok(readonlyHtml.includes('data-readonly="true"'), '只读行带 data-readonly 标记');
+    assert.ok(readonlyHtml.includes('远端排队'), '只读行渲染文本');
+    assert.equal((readonlyHtml.match(/data-action="queue-cancel"/g) || []).length, 1, '仅部分控件行渲染 cancel');
+    assert.equal(readonlyHtml.includes('data-action="queue-steer"'), false, '未授权 controls 时不渲染 steer');
+    assert.equal(readonlyHtml.includes('data-action="queue-replace"'), false, '未授权 controls 时不渲染 replace');
   });
 
   await t.test('2. 附件轨 (renderAttachmentTray)：图片缩略图与文档胶囊', () => {
@@ -116,7 +127,9 @@ test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Po
       selectedModel: 'anthropic/claude-3-7-sonnet',
       reasoningLevel: 'high',
       approvalMode: 'auto',
-      isStreaming: false,
+      isStreaming: true,
+      hasDraft: true,
+      followUpMode: 'steer',
       modelMenuOpen: false,
       attachments: [{ id: 'att-1', name: 'photo.jpg', type: 'image' }],
       queuedMessages: [{ id: 'q-1', text: '排队的消息' }],
@@ -128,6 +141,16 @@ test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Po
     assert.ok(dockHtml.includes('pending-queue-tray'), '宿主必须自动挂载待发送队列抽屉');
     assert.ok(dockHtml.includes('composer-attach-rail'), '宿主必须自动挂载附件轨');
     assert.ok(dockHtml.includes('dock-prompt-input'), '必须包含核心输入框');
+    assert.ok(dockHtml.includes('实时引导当前回合') || dockHtml.includes('Steer running turn'), 'steer 模式主按钮提示为实时引导');
+    const queueDockHtml = renderInputDock({
+      selectedModel: 'anthropic/claude-3-7-sonnet',
+      reasoningLevel: 'high',
+      approvalMode: 'auto',
+      isStreaming: true,
+      hasDraft: true,
+      followUpMode: 'queue',
+    });
+    assert.ok(queueDockHtml.includes('加入待发送队列') || queueDockHtml.includes('Add to pending queue'), 'queue 模式主按钮提示为加入队列');
   });
 
   await t.test('7. renderInputDock 通知栈 (Notice Stack)：回滚横幅与操作提示统一于输入框上方依次排列，杜绝内嵌与顶端漂移', () => {

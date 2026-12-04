@@ -348,6 +348,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/events/presenceController.ts', 'dist/renderer/events/presenceController.mjs'),
     nodeModuleTask('src/renderer/events/modalInteractionController.ts', 'dist/renderer/events/modalInteractionController.mjs'),
     nodeModuleTask('src/renderer/events/inputDockController.ts', 'dist/renderer/events/inputDockController.mjs'),
+    nodeModuleTask('src/renderer/events/queueActionHandler.ts', 'dist/renderer/events/queueActionHandler.mjs'),
     nodeModuleTask('src/renderer/events/slashCommandRunner.ts', 'dist/renderer/events/slashCommandRunner.mjs'),
     nodeModuleTask('src/renderer/services/sessionOperationService.ts', 'dist/renderer/services/sessionOperationService.mjs'),
     nodeModuleTask('src/renderer/services/messageLoadingService.ts', 'dist/renderer/services/messageLoadingService.mjs'),

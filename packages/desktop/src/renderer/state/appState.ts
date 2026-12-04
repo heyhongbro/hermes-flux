@@ -48,6 +48,8 @@ import {
   loadGroupedRailSections,
   loadConversationOrgPrefs,
   loadOrgContainerCollapseState,
+  loadFollowUpMode,
+  type FollowUpMode,
 } from '@hermes-flux/ui';
 import type { ConversationWidthMode, LeftRailLayoutMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
 
@@ -71,6 +73,7 @@ import {
 } from '@hermes-flux/core';
 
 import { isStringArray, safeParseJson } from '../persistence/persistedJson.js';
+import type { QueuedPromptEntry } from '../queueControl.js';
 
 export interface AppState {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
@@ -247,7 +250,8 @@ export interface AppState {
   fileTreeCollapsed: boolean;
   fileTreeLoadedCwd: string;
   attachments: InputAttachmentItem[];
-  queuedMessages: Array<{ id: string; admissionId: string; text: string }>;
+  queuedMessages: QueuedPromptEntry[];
+  followUpMode: FollowUpMode;
   slashPopperOpen: boolean;
   slashItems: SlashCommandOption[];
   mentionPopperOpen: boolean;
@@ -455,6 +459,7 @@ export function createInitialState(params: InitialStateParams): AppState {
     learningDetail: { status: 'idle' },
     attachments: [],
     queuedMessages: [],
+    followUpMode: loadFollowUpMode(),
     slashPopperOpen: false,
     slashItems: [],
     mentionPopperOpen: false,

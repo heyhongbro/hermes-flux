@@ -31,6 +31,7 @@ test('Gateway event reducer - turn lifecycle', async (t) => {
     const completed = actions.find((a) => a.type === 'turn-completed');
     assert.equal(completed.finalText, '最终答复', 'turn-completed must carry the final text');
     assert.equal(completed.sessionId, 'live-42', 'turn-completed must carry the frame session id');
+    assert.equal(completed.turnStatus, 'complete', 'turn-completed must carry status');
   });
 
   await t.test('legacy session.idle / agent.turn_end frames are NOT turn terminators', () => {
@@ -58,6 +59,26 @@ test('Gateway event reducer - turn lifecycle', async (t) => {
     assert.deepEqual(actions.map((a) => a.type), ['turn-completed', 'refresh-sessions']);
     assert.equal(actions[0].finalText, undefined, 'Empty completion text must not overwrite the stream');
     assert.equal(actions[0].sessionId, 'live-42', 'turn-completed must carry the frame session id even without text');
+  });
+
+  await t.test('message.complete propagates interrupted/error turnStatus and omits unknown status', () => {
+    const interrupted = reduceGatewayEvent(
+      { type: 'message.complete', session_id: 'live-42', payload: { status: 'INTERRUPTED' } },
+      CTX,
+    ).find((a) => a.type === 'turn-completed');
+    assert.equal(interrupted.turnStatus, 'interrupted');
+
+    const errored = reduceGatewayEvent(
+      { type: 'message.complete', session_id: 'live-42', payload: { status: 'error' } },
+      CTX,
+    ).find((a) => a.type === 'turn-completed');
+    assert.equal(errored.turnStatus, 'error');
+
+    const unknown = reduceGatewayEvent(
+      { type: 'message.complete', session_id: 'live-42', payload: { status: 'weird' } },
+      CTX,
+    ).find((a) => a.type === 'turn-completed');
+    assert.equal('turnStatus' in unknown, false);
   });
 
   await t.test('message.start re-arms the busy state', () => {

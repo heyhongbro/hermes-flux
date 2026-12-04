@@ -79,6 +79,7 @@ export {
 } from './tokens/activityIndicator.js';
 export * from './tokens/conversationWidth.js';
 export * from './tokens/leftRailLayout.js';
+export * from './tokens/followUpMode.js';
 export * from './tokens/conversationOrgPrefs.js';
 export * from './lib/safeStorage.js';
 export * from './components/InputDock/InputDock.js';

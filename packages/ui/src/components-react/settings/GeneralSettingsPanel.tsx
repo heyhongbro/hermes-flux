@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
 import { DEFAULT_CONVERSATION_ORG_PREFS } from '../../tokens/conversationOrgPrefs.js';
+import { DEFAULT_FOLLOW_UP_MODE } from '../../tokens/followUpMode.js';
 import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from './SegmentedControl.js';
 import { SettingInset, SettingRow, SettingSection } from './SettingRow.js';
@@ -104,6 +105,23 @@ export function GeneralSettingsPanel({
               options={[
                 { value: 'stage', label: t('settings.presenceLayoutStage') },
                 { value: 'dock', label: t('settings.presenceLayoutDock') },
+              ]}
+            />
+          </SettingRow>
+        </SettingInset>
+      </SettingSection>
+
+      <SettingSection>
+        <SettingsSectionHeading title={t('settings.followUpTitle')} hint={t('settings.followUpHint')} />
+        <SettingInset>
+          <SettingRow label={t('settings.followUpMode')} anchorId="follow-up-mode">
+            <SegmentedControl
+              ariaLabel={t('settings.followUpMode')}
+              value={snapshot.followUpMode ?? DEFAULT_FOLLOW_UP_MODE}
+              onChange={(mode) => actions.onFollowUpModeChange?.(mode)}
+              options={[
+                { value: 'steer', label: t('settings.followUpModeSteer') },
+                { value: 'queue', label: t('settings.followUpModeQueue') },
               ]}
             />
           </SettingRow>

@@ -183,7 +183,8 @@ export interface GatewayEventDispatcherDeps {
     resume: Record<string, unknown>;
     fence: number;
   }) => void;
-}
+  readonly onSessionTurnStarted?: (storedSessionId: string, gatewayId: string | undefined, userText?: string) => void;
+  readonly onSessionTurnCompleted?: (storedSessionId: string, gatewayId: string | undefined, turnStatus?: 'complete' | 'error' | 'interrupted') => void; }
 
 export interface GatewayEventDispatcher {
   connect(targetUrl?: string): Promise<void>;
@@ -704,6 +705,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
             }
           }
           settleTurnTerminalView(streamRegistry, state, isFocused, matchesActiveGw, completedTargetId, ctx, sourceGatewayId);
+          if (completedTargetId) deps.onSessionTurnCompleted?.(completedTargetId, sourceGatewayId, action.turnStatus);
           needsRender = true;
           break;
         }
@@ -1007,11 +1009,9 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
             : undefined;
         const startTurnId =
           typeof framePayload?.turn_id === 'string' && framePayload.turn_id ? framePayload.turn_id : undefined;
-        frameStream = liveCoord.ensureRemoteObserverStream(frameStoredId, rawFrameSessionId, {
-          turnId: startTurnId,
-          userText: startUserText,
-        }, sourceGatewayId);
+        frameStream = liveCoord.ensureRemoteObserverStream(frameStoredId, rawFrameSessionId, { turnId: startTurnId, userText: startUserText }, sourceGatewayId);
         activeIds.push(rawFrameSessionId, frameStoredId);
+        if (frameType === 'message.start') deps.onSessionTurnStarted?.(frameStoredId, sourceGatewayId, startUserText);
       }
     }
 

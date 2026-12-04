@@ -166,6 +166,8 @@ export interface TurnExecutionDeps {
   }) => void;
   readonly onWatchdogTurnCompleted?: (storedSessionId: string, gatewayId?: string) => Promise<void> | void;
   readonly onQueuedSubmitRace?: (storedSessionId: string, gatewayId?: string) => Promise<void> | void;
+  readonly onSessionInterrupted?: (sessionId: string, gatewayId?: string) => void;
+  readonly onTurnSubmitted?: (sessionId: string, gatewayId?: string) => void;
   readonly watchdogHardLimitMs?: number;
 
   readonly getSessionHistoryTrust: () => Map<string, 'server-priority' | 'client-priority'>;
@@ -894,6 +896,9 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     const interruptedSessionKey = interruptedSessionId
       ? resolveScopedEntityRuntimeKey(interruptedSessionId, activeGw, state.gatewayCount)
       : null;
+    if (targetStoredId) {
+      deps.onSessionInterrupted?.(targetStoredId, activeGw);
+    }
     const interruptedBotKey = interruptedBotName
       ? resolveScopedBotRuntimeKey(interruptedBotName, activeGw, state.gatewayCount)
       : null;
@@ -997,6 +1002,9 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     }
 
     state.dockNotice = '';
+    if (state.activeSessionId) {
+      deps.onTurnSubmitted?.(state.activeSessionId, turnGatewayId);
+    }
 
     // 挂起回滚事务处理
     const armed =
@@ -1316,10 +1324,25 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
           disarmTurnWatchdog();
         }
         if (isQueuedRace && isRaceFocused) {
-          const admissionId = submitResult.admission_id || `queued-${nowMs}-${turnSeq}`;
+          const hasRealAdmission =
+            typeof submitResult.admission_id === 'string' && submitResult.admission_id.trim().length > 0;
+          const admissionId = hasRealAdmission
+            ? submitResult.admission_id!.trim()
+            : `queued-${nowMs}-${turnSeq}`;
           const existingQueue = Array.isArray(state.queuedMessages) ? state.queuedMessages : [];
           if (!existingQueue.some((q) => q.admissionId === admissionId)) {
-            state.queuedMessages = [...existingQueue, { id: admissionId, admissionId, text: finalText }];
+            state.queuedMessages = [
+              ...existingQueue,
+              {
+                id: admissionId,
+                admissionId,
+                text: finalText,
+                sessionId: targetStoredSessionId,
+                ...(turnGatewayId ? { gatewayId: turnGatewayId } : {}),
+                source: hasRealAdmission ? 'canonical' : 'remote-readonly',
+                controls: hasRealAdmission ? ['edit', 'steer', 'cancel'] : [],
+              },
+            ];
           }
         }
         deps.render();
