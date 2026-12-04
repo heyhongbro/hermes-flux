@@ -104,11 +104,12 @@ function createMockDeps(overrides = {}) {
   };
 }
 
-test('ConversationStreamController: handleCopyMessage 成功提取正文', async () => {
-  const { deps, copiedTexts } = createMockDeps();
+test('ConversationStreamController: handleCopyMessage 成功提取正文且不弹上方提示', async () => {
+  const { deps, copiedTexts, notices } = createMockDeps();
   const controller = createConversationStreamController(deps);
 
   const fakeBtn = {
+    innerHTML: '<svg class="orig"></svg>',
     getAttribute: (attr) => (attr === 'data-msg-id' ? 'u1' : null),
     closest: () => null,
     querySelector: () => null,
@@ -117,6 +118,7 @@ test('ConversationStreamController: handleCopyMessage 成功提取正文', async
   await controller.handleCopyMessage(fakeBtn);
   assert.equal(copiedTexts.length, 1);
   assert.equal(copiedTexts[0], 'What is Hermes?');
+  assert.equal(notices.length, 0);
 });
 
 test('ConversationStreamController: handleRollbackCancel 恢复快照并清空 banner', () => {

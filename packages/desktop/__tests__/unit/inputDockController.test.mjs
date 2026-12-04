@@ -534,7 +534,8 @@ test('InputDockController 领域行为测试', async (t) => {
       assert.equal(rpcCalls[0].method, 'session.steer');
       assert.equal(getState().queuedMessages.length, 0);
       assert.equal(fakeInput.value, '');
-      assert.equal(notices.includes('dock.steerSent'), true);
+      assert.equal(notices.includes('dock.steerSent'), false);
+      assert.equal(notices[notices.length - 1], '');
       assert.deepEqual(steerAccepted, [{ sessionId: 'sess-classic', gatewayId: undefined, text: '实时引导消息' }]);
 
       // Steer 被拒绝时保留草稿并提示，且不触发 onSteerAccepted

@@ -28,6 +28,22 @@ import type { ConversationMode, ConversationMessageVM, ConversationToolVM } from
 import type { MediaLightboxItem } from './MediaLightbox.js';
 import { sanitizeCompactedMessage, isTimelineKind } from '@hermes-flux/core';
 
+const STEER_ICON_11 = (
+  <svg
+    width="11"
+    height="11"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+  </svg>
+);
+
 /**
  * 标注展开开关的键盘激活：role="button" 承诺 Enter 与 Space 可用。
  * Space 必须 preventDefault，否则会连带滚动会话流。
@@ -230,6 +246,13 @@ export const MessageRow = React.memo(function MessageRow({
             variant="bubble"
             onOpenMediaLightbox={onOpenMediaLightbox}
           />
+        ) : null}
+
+        {displayKind === 'steer' ? (
+          <span className="conv-steer-badge" data-testid="msg-steer-badge">
+            {STEER_ICON_11}
+            <span>{t('conversation.steerBadge')}</span>
+          </span>
         ) : null}
 
         {displayContent ? (

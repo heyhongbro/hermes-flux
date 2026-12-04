@@ -28,6 +28,7 @@ export type { LeftRailProject } from './components/LeftRail/types.js';
 export * from './components/MiddlePod/MiddlePod.js';
 export { mountFileTypeSprite, renderFileTypeIcon, resolveFileTypeIcon } from './lib/fileTypeIcons.js';
 export { handleCodeBlockCopyClick } from './lib/codeCopy.js';
+export { flashCopyButtonSuccess, type CopyFeedbackButton } from './lib/messageCopyFeedback.js';
 export {
   handleMarkdownPreviewClick,
   hydrateMarkdownPreviewAssets,

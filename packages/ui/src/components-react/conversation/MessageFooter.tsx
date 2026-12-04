@@ -22,6 +22,7 @@
 import * as React from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { t } from '../../i18n/index.js';
+import { flashCopyButtonSuccess } from '../../lib/messageCopyFeedback.js';
 import type { ConversationMessageVM, ConversationMode } from './types.js';
 
 /**
@@ -114,7 +115,7 @@ function ActionButton({
   action: 'copy-msg' | 'rollback-msg' | 'fork-msg';
   message: ConversationMessageVM;
   label: string;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   children: React.ReactNode;
 }): React.ReactElement {
   return (
@@ -147,7 +148,28 @@ export interface ConversationMessageFooterProps {
   readOnly?: boolean;
   /** 移动端紧凑模式：默认仅展示日期时间 + 复制按钮，将回滚与 Fork 收纳进 `...` 浮层菜单 */
   compactActions?: boolean;
-  onCopyMessage?: (content: string) => void;
+  onCopyMessage?: (content: string) => void | boolean | Promise<void | boolean>;
+}
+
+function handleDirectCopyClick(
+  event: React.MouseEvent<HTMLButtonElement>,
+  content: string,
+  onCopyMessage: NonNullable<ConversationMessageFooterProps['onCopyMessage']>,
+): void {
+  const btn = event.currentTarget;
+  const copiedLabel = t('common.copied');
+  const result = onCopyMessage(content);
+  if (result && typeof (result as PromiseLike<void | boolean>).then === 'function') {
+    void (result as PromiseLike<void | boolean>).then((ok) => {
+      if (ok !== false) {
+        flashCopyButtonSuccess(btn, copiedLabel);
+      }
+    });
+    return;
+  }
+  if (result !== false) {
+    flashCopyButtonSuccess(btn, copiedLabel);
+  }
 }
 
 function CompactMoreActionsMenu({
@@ -260,7 +282,7 @@ export function ConversationMessageFooter({
         action="copy-msg"
         message={message}
         label={t('chat.copy')}
-        onClick={onCopyMessage ? () => onCopyMessage(message.content) : undefined}
+        onClick={onCopyMessage ? (event) => handleDirectCopyClick(event, message.content, onCopyMessage) : undefined}
       >
         {COPY_ICON_13}
       </ActionButton>
@@ -272,7 +294,7 @@ export function ConversationMessageFooter({
         action="copy-msg"
         message={message}
         label={t('chat.copy')}
-        onClick={onCopyMessage ? () => onCopyMessage(message.content) : undefined}
+        onClick={onCopyMessage ? (event) => handleDirectCopyClick(event, message.content, onCopyMessage) : undefined}
       >
         {COPY_ICON_13}
       </ActionButton>
