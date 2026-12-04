@@ -96,6 +96,14 @@
       "failure": "跨机群聊切主后旧消息孤儿化消失，或失联降级旧主网关重连后用陈旧快照覆写最新群聊记录"
     },
     {
+      "id": "INV-CACHE-12",
+      "topic": "整窗替换模式下围栏内旧窗陈旧行淘汰、在途不误删、displaySeq 零碰撞与幂等守恒",
+      "source": "packages/core/src/cache/cacheMerge.ts",
+      "symbol": "mergeRemoteWindow#replaceWindow",
+      "test": "packages/core/__tests__/formal/cache-fence-formal.test.mjs",
+      "failure": "跨 >50 行窗口跳转后旧窗口残留行与新窗口 displaySeq 碰撞，导致冷启动交错截断丢失对话历史"
+    },
+    {
       "id": "INV-SESSION-01",
       "topic": "Stale writes across session or generation changes are discarded",
       "source": "packages/core/src/session/guardedRun.ts",

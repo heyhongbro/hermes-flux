@@ -64,6 +64,12 @@ export interface AppendResult {
   evictedKeys: string[];
 }
 
+/** 远端窗口应用选项。 */
+export interface ApplyRemoteWindowOptions {
+  /** 是否以本次远端窗口整窗替换围栏内陈旧行（默认 false） */
+  readonly replaceWindow?: boolean;
+}
+
 /** 远端窗口应用结果。 */
 export interface ApplyRemoteWindowResult {
   rows: CachedMessageRow[];
@@ -206,8 +212,12 @@ export class CacheService {
     return this.withChannelLock(normRef, async () => {
       const allRows = await this.store.listMessages({ ...normRef, limit: this.messageCap });
       if (allRows.length === 0) return [];
-      if (allRows.some((r) => typeof r.displaySeq !== 'number' || !Number.isFinite(r.displaySeq))) {
-        return [];
+      const seenDisplaySeq = new Set<number>();
+      for (const r of allRows) {
+        if (typeof r.displaySeq !== 'number' || !Number.isFinite(r.displaySeq) || seenDisplaySeq.has(r.displaySeq)) {
+          return [];
+        }
+        seenDisplaySeq.add(r.displaySeq);
       }
       const ordered = sortByDisplayAsc(allRows);
       const anchorIndex = ordered.findIndex((r) => r.orderKey === beforeOrderKey);
@@ -293,7 +303,8 @@ export class CacheService {
     ref: CacheChannelRef,
     remote: readonly CachedMessageRow[],
     fenceMax: number,
-    pendingKeys: ReadonlySet<string> = new Set<string>()
+    pendingKeys: ReadonlySet<string> = new Set<string>(),
+    options?: ApplyRemoteWindowOptions,
   ): Promise<ApplyRemoteWindowResult> {
     const normRef = this.normalizeChannelRef(ref);
     return this.withChannelLock(normRef, async () => {
@@ -309,6 +320,7 @@ export class CacheService {
         fenceMax,
         remoteMax,
         pendingKeys,
+        replaceWindow: options?.replaceWindow,
       });
 
       const trimmed = evictToCap(merged.rows, this.messageCap);

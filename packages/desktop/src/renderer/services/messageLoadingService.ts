@@ -60,6 +60,7 @@ import {
 import {
   takeServerPriority,
   planSessionLoadMerge,
+  shouldResetPersistentChannelCache,
   extractDurableRowId,
   findLastDurableRowId,
 } from '../rollbackTransaction.js';
@@ -70,7 +71,7 @@ import {
   describeRpcError,
 } from './sessionOperationService.js';
 
-export const INITIAL_WINDOW_PAGE_SIZE = 50;
+export const INITIAL_WINDOW_PAGE_SIZE = 100;
 export const OLDER_BATCH_PAGE_SIZE = 500;
 export const MESSAGE_WINDOW_CAPACITY = 100;
 export const INITIAL_RENDER_WINDOW = 30;
@@ -370,19 +371,40 @@ export class MessageLoadingService {
     this.sessionHistoryTrust.set(this.scopedKey(sessionId, gatewayId), 'server-priority');
   }
 
+  /** 清理会话翻页游标（保留 sessionHistoryTrust 与 untrustedOrderCacheSessions） */
+  private resetOlderPaginationCursors(cacheKey: string): void {
+    this.sessionServerOffset.delete(cacheKey);
+    const prefix = `${cacheKey}:`;
+    for (const k of [...this.sessionServerOffset.keys()]) {
+      if (k.startsWith(prefix)) this.sessionServerOffset.delete(k);
+    }
+    for (const k of [...this.sessionParentOffsetMap.keys()]) {
+      if (k.startsWith(prefix)) this.sessionParentOffsetMap.delete(k);
+    }
+    for (const retryKey of [...this.sessionOvershootRetry]) {
+      if (retryKey.startsWith(prefix)) this.sessionOvershootRetry.delete(retryKey);
+    }
+  }
+
+  private async capturePersistentFenceMax(cacheRef: CacheChannelRef): Promise<number> {
+    try {
+      const head = await this.deps.cacheService.openChannel(cacheRef, 1);
+      return head.fenceMax;
+    // gate-degrade: 持久缓存读取异常时回退 fenceMax=0，不阻断远端加载
+    } catch {
+      return 0;
+    }
+  }
+
   /** 清理会话游标与高估回退标记 */
   forgetOlderCursorState(sessionId: string, gatewayId?: string): void {
     const scoped = this.scopedKey(sessionId, gatewayId);
     const keys = scoped !== sessionId ? [scoped, sessionId] : [scoped];
     for (const k of keys) {
-      this.sessionServerOffset.delete(k);
+      this.resetOlderPaginationCursors(k);
       this.sessionAuthoritativeOffset.delete(k);
       this.sessionHistoryTrust.delete(k);
       this.untrustedOrderCacheSessions.delete(k);
-      const prefix = `${k}:`;
-      for (const retryKey of [...this.sessionOvershootRetry]) {
-        if (retryKey.startsWith(prefix)) this.sessionOvershootRetry.delete(retryKey);
-      }
     }
   }
 
@@ -706,6 +728,11 @@ export class MessageLoadingService {
       return;
     }
 
+    if (silent || (cached && cached.length > 0)) {
+      cacheFenceMax = await this.capturePersistentFenceMax(cacheRef);
+      if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
+    }
+
     const dropStaleUncommittedTail = streamFinishedOnReconnect || silent;
 
     // 4. High-speed REST pagination: 50 items latest-first
@@ -733,7 +760,7 @@ export class MessageLoadingService {
           await cacheService.dropChannel(cacheRef);
           if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
           cacheFenceMax = 0;
-          this.sessionServerOffset.delete(cacheKey);
+          this.resetOlderPaginationCursors(cacheKey);
         }
         const merged = planSessionLoadMerge(
           parsed,
@@ -741,17 +768,13 @@ export class MessageLoadingService {
           serverPriority || replaceUntrustedCache,
           { dropStaleUncommittedTail, fromPersistentCache: fromCachedSnapshot },
         );
-        if (
-          fromCachedSnapshot &&
-          !replaceUntrustedCache &&
-          existing &&
-          existing.length > parsed.length &&
-          merged.length === parsed.length
-        ) {
-          await cacheService.dropChannel(cacheRef);
-          if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
-          cacheFenceMax = 0;
-          this.sessionServerOffset.delete(cacheKey);
+        if (!replaceUntrustedCache && shouldResetPersistentChannelCache(existing, parsed, merged)) {
+          this.resetOlderPaginationCursors(cacheKey);
+          if (!merged.some((m) => typeof m.rowId === 'number' && m.rowId > 0)) {
+            await cacheService.dropChannel(cacheRef);
+            if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
+            cacheFenceMax = 0;
+          }
         }
         const existingLastDurableRowId =
           existing && existing.length > 0 ? findLastDurableRowId(existing) : undefined;
@@ -888,7 +911,7 @@ export class MessageLoadingService {
               await cacheService.dropChannel(cacheRef);
               if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
               cacheFenceMax = 0;
-              this.sessionServerOffset.delete(cacheKey);
+              this.resetOlderPaginationCursors(cacheKey);
             }
             const merged = planSessionLoadMerge(
               parsed,
@@ -896,17 +919,13 @@ export class MessageLoadingService {
               wsServerPriority || replaceUntrustedCache,
               { fromPersistentCache: fromCachedSnapshot },
             );
-            if (
-              fromCachedSnapshot &&
-              !replaceUntrustedCache &&
-              existing &&
-              existing.length > parsed.length &&
-              merged.length === parsed.length
-            ) {
-              await cacheService.dropChannel(cacheRef);
-              if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
-              cacheFenceMax = 0;
-              this.sessionServerOffset.delete(cacheKey);
+            if (!replaceUntrustedCache && shouldResetPersistentChannelCache(existing, parsed, merged)) {
+              this.resetOlderPaginationCursors(cacheKey);
+              if (!merged.some((m) => typeof m.rowId === 'number' && m.rowId > 0)) {
+                await cacheService.dropChannel(cacheRef);
+                if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) return;
+                cacheFenceMax = 0;
+              }
             }
             this.deps.sessionMessagesCache.set(cacheKey, merged);
             this.deps.persistMessagesToCache(cacheRef, merged, cacheFenceMax);
@@ -1088,6 +1107,19 @@ export class MessageLoadingService {
         } catch {}
       }
 
+      const olderCacheRef: CacheChannelRef = {
+        ...(targetGw ? { gatewayId: targetGw } : {}),
+        profile: resolvedProfile,
+        channel: 'session',
+        channelId: sessionId,
+      };
+      const olderFenceMax = await this.capturePersistentFenceMax(olderCacheRef);
+      if (!this.isLoadStillCurrent(sessionId, guard.generation, targetGw)) {
+        state.isLoadingOlder = false;
+        this.deps.syncPromptNavigatorMeta();
+        return;
+      }
+
       let attempts = 0;
       const MAX_PAGE_ATTEMPTS = 8;
 
@@ -1227,9 +1259,9 @@ export class MessageLoadingService {
           if (targetId === sessionId) {
             const ownMessages = state.messages.filter((m) => !m.sessionId || m.sessionId === sessionId);
             this.deps.persistMessagesToCache(
-              { ...(targetGw ? { gatewayId: targetGw } : {}), profile: resolvedProfile, channel: 'session', channelId: sessionId },
+              olderCacheRef,
               ownMessages.slice(-MESSAGE_CACHE_LIMIT),
-              0,
+              olderFenceMax,
             );
           }
 

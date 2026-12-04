@@ -5,7 +5,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { CacheService, MemoryCacheStore, SessionHandleRegistry, ActivityTransitionTracker } from '@hermes-flux/core';
 import { createMessageLoadingService } from '../../dist/renderer/services/messageLoadingService.mjs';
+import { persistMessagesToCache } from '../../dist/renderer/cache/desktopCacheBridge.mjs';
 
 function createMockDeps(overrides = {}) {
   const sessionMessagesCache = new Map();
@@ -1107,4 +1109,196 @@ test('MessageLoadingService 变异边界强化：null checkRes / onInteractiveRe
   releaseFetch();
   await pendingLoad;
   assert.equal(state.messages.length, 0, '同名 sessionId 跨网关切换后迟到的 gw-a 消息绝不可写入 gw-b 视图');
+});
+
+test('1519 真实事故回归：跨 >100 行多窗口跳转 + silent 刷新 + 毒缓存冷启动自愈与向上翻页恢复', async () => {
+  const store = new MemoryCacheStore();
+  const cacheService = new CacheService(store, { messageCap: 5000 });
+  const cacheRef = {
+    gatewayId: '__default__',
+    profile: 'newmediaboy',
+    channel: 'session',
+    channelId: '20261203_155126_43c2a4',
+  };
+
+  // 构造 398 条单调行：3405..3802，模拟 Turn 1 + 中间多轮 + 末轮
+  const allRaw = [
+    { row_id: 3405, role: 'user', content: 'Turn 1 prompt', timestamp: 1796313088 },
+    ...Array.from({ length: 280 }, (_, idx) => ({
+      row_id: 3406 + idx,
+      role: idx % 2 === 0 ? 'assistant' : 'user',
+      content: `mid-${3406 + idx}`,
+      timestamp: 1796313100 + idx,
+    })),
+    { row_id: 3792, role: 'assistant', content: 'Window 2 head', timestamp: 1796351608 },
+    ...Array.from({ length: 48 }, (_, idx) => ({
+      row_id: 3793 + idx,
+      role: idx === 0 ? 'user' : 'assistant',
+      content: `w2-${3793 + idx}`,
+      timestamp: 1796351700 + idx,
+    })),
+    { row_id: 3844, role: 'assistant', content: '', tool_calls: [{ id: 'tc-1', name: 'shell', args: {} }], timestamp: 1796352662 },
+    ...Array.from({ length: 48 }, (_, idx) => ({
+      row_id: 3845 + idx,
+      role: 'assistant',
+      content: idx === 47 ? 'Final reply 3892' : `step-${3845 + idx}`,
+      timestamp: 1796352700 + idx,
+    })),
+  ];
+
+  let currentWindow = allRaw.slice(0, 11); // Visit 1: 3405..3415 (短于下一窗)
+  const gatewayClient = {
+    call: async () => ({ session_id: 'live-1519', stored_session_id: '20261203_155126_43c2a4' }),
+    fetchSessionMessages: async (_sid, opts) => {
+      if ((opts?.offset ?? 0) === 0) {
+        return {
+          status: 'success',
+          messages: currentWindow,
+          pagination: { returned: currentWindow.length },
+        };
+      }
+      const olderEnd = Math.max(0, allRaw.length - (opts?.offset ?? 0));
+      const olderSlice = allRaw.slice(Math.max(0, olderEnd - (opts?.limit ?? 500)), olderEnd);
+      return {
+        status: 'success',
+        messages: olderSlice,
+        pagination: { returned: olderSlice.length },
+      };
+    },
+  };
+
+  let pendingCacheWrite = Promise.resolve();
+  const makeService = () => {
+    const state = {
+      gatewayCount: 1,
+      activeGatewayId: '__default__',
+      activeSessionId: '20261203_155126_43c2a4',
+      activeLiveSessionId: '',
+      activeFocus: { type: 'session', sessionId: '20261203_155126_43c2a4' },
+      profileName: 'newmediaboy',
+      profiles: [{ name: 'newmediaboy', displayName: 'newmediaboy' }],
+      sessions: [{ id: '20261203_155126_43c2a4', title: 'Recap', botName: 'newmediaboy', timestamp: 100 }],
+      archivedSessions: [],
+      messages: [],
+      hasOlderMessages: false,
+      isLoadingOlder: false,
+      messagesPhase: 'ready',
+      dockNotice: '',
+      sessionCwds: {},
+    };
+    const msgCache = new Map();
+    const handleReg = new SessionHandleRegistry();
+    let windowStart = 0;
+    let windowEnd = 30;
+    const svc = createMessageLoadingService({
+      getState: () => state,
+      getGatewayClient: () => gatewayClient,
+      getClientForGateway: () => gatewayClient,
+      render: () => {},
+      sessionMessagesCache: msgCache,
+      cacheService,
+      persistMessagesToCache: (ref, msgs, fenceMax) => {
+        persistMessagesToCache(ref, msgs, fenceMax ?? 0, cacheService);
+        pendingCacheWrite = cacheService.openChannel(ref, 1).catch(() => ({ rows: [], fenceMax: 0 }));
+      },
+      syncPromptNavigatorMeta: () => {},
+      syncPromptNavigatorFromScroll: () => {},
+      scrollStreamToBottom: () => {},
+      setPendingScrollToBottom: () => {},
+      isStreamNearBottom: () => true,
+      captureStreamAnchor: () => ({}),
+      applyStreamAnchor: () => {},
+      getMessageWindowStart: () => windowStart,
+      setMessageWindowStart: (v) => { windowStart = v; },
+      getMessageWindowEnd: () => windowEnd,
+      setMessageWindowEnd: (v) => { windowEnd = v; },
+      setMessageWindowUserExpanded: () => {},
+      isGroupConversationActive: () => false,
+      hostedRoomIds: new Set(),
+      formatSessionTime: (ts) => String(ts),
+      formatTimestamp: (ts) => String(ts),
+      botActivityStore: { withActivityMap: (fn) => fn(new Map()), persist: () => {} },
+      botForeverChatCache: new Map(),
+      sessionPreviewCache: new Map(),
+      persistSessionPreviewCache: () => {},
+      getActiveStreamingStoredSessionId: () => null,
+      defaultSessionHandleRegistry: handleReg,
+      getSessionHandleRegistryForGateway: () => handleReg,
+      activeRunningSessionIds: new Set(),
+      activityTransitionTracker: new ActivityTransitionTracker(),
+      getGeneration: () => 1,
+    });
+    return { state, svc };
+  };
+
+  // Phase A: 正常三轮跳变写入不再污染 IndexedDB
+  const run1 = makeService();
+  await run1.svc.loadMessages('20261203_155126_43c2a4', 'newmediaboy');
+  await pendingCacheWrite;
+
+  currentWindow = allRaw.slice(281, 330); // Visit 2: 3792..3840
+  await run1.svc.loadMessages('20261203_155126_43c2a4', 'newmediaboy');
+  await pendingCacheWrite;
+
+  currentWindow = allRaw.slice(330); // Visit 3: silent 刷新到 3844..3892
+  await run1.svc.refreshActiveSession();
+  await pendingCacheWrite;
+
+  const openedClean = await cacheService.openChannel(cacheRef, 5000);
+  const cleanSeqs = openedClean.rows.map((r) => r.displaySeq);
+  assert.equal(new Set(cleanSeqs).size, cleanSeqs.length, '三段窗口跳变 + silent 刷新后 IndexedDB 绝不可出现重复 displaySeq');
+  assert.equal(openedClean.rows.some((r) => r.orderKey === 3405), false, '旧窗口僵尸行 3405 必须已被整窗替换淘汰');
+
+  // Phase B: 预先植入已损坏的存量毒缓存 + 已锁死的 :exhausted 游标，验证冷启动自愈与上翻恢复
+  await cacheService.dropChannel(cacheRef);
+  await store.putMessages([
+    { ...cacheRef, orderKey: 3405, displaySeq: 1, role: 'user', text: 'Turn 1 prompt', timestamp: 1, status: 'complete' },
+    { ...cacheRef, orderKey: 3792, displaySeq: 1, role: 'assistant', text: 'Window 2 head', timestamp: 2, status: 'complete' },
+    { ...cacheRef, orderKey: 3844, displaySeq: 1, role: 'assistant', text: '', timestamp: 3, status: 'complete' },
+    { ...cacheRef, orderKey: 3892, displaySeq: 2, role: 'assistant', text: 'Final reply 3892', timestamp: 4, status: 'complete' },
+  ]);
+
+  const run2 = makeService();
+  const scopedKey = '__default__::20261203_155126_43c2a4';
+  run2.svc.sessionServerOffset.set(`${scopedKey}:20261203_155126_43c2a4:exhausted`, 1);
+  run2.svc.sessionParentOffsetMap.set(`${scopedKey}:20261203_155126_43c2a4`, 50);
+  await run2.svc.loadMessages('20261203_155126_43c2a4', 'newmediaboy');
+  await pendingCacheWrite;
+
+  assert.equal(
+    run2.state.messages.some((m) => m.rowId === 3405),
+    false,
+    '冷启动自愈后视图绝不可残留旧窗口僵尸行 3405',
+  );
+  assert.equal(
+    run2.svc.sessionServerOffset.get(`${scopedKey}:20261203_155126_43c2a4:exhausted`),
+    undefined,
+    '毒缓存自愈时必须同步清理遗留的 :exhausted 游标锁',
+  );
+  assert.equal(
+    run2.svc.sessionParentOffsetMap.get(`${scopedKey}:20261203_155126_43c2a4`),
+    undefined,
+    '毒缓存自愈时必须同步清理遗留的 sessionParentOffsetMap',
+  );
+
+  await run2.svc.loadOlderMessages();
+  assert.ok(
+    run2.state.messages.some((m) => m.rowId === 3405) && run2.state.messages.some((m) => m.rowId === 3792),
+    '自愈后向上翻页必须完整找回 3405..3892 全部历史',
+  );
+
+  // Phase C: openChannel 异常降级 + loadOlderMessages 预取围栏期间切走会话中断
+  const origOpenChannel = cacheService.openChannel.bind(cacheService);
+  cacheService.openChannel = async () => {
+    throw new Error('idb read error');
+  };
+  await run2.svc.refreshActiveSession();
+  await pendingCacheWrite;
+  cacheService.openChannel = async () => {
+    run2.state.activeSessionId = 'other-session';
+    return { rows: [], fenceMax: 0 };
+  };
+  await run2.svc.loadOlderMessages();
+  await pendingCacheWrite;
+  cacheService.openChannel = origOpenChannel;
 });

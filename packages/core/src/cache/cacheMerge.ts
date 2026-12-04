@@ -114,6 +114,13 @@ export interface RemoteWindowMergeInput {
   remoteMax: number;
   /** 本端已提交但尚未被网关确认的行主键，永不被剔除 */
   pendingKeys: ReadonlySet<string>;
+  /**
+   * 窗口整窗替换模式：当本次 `remote` 代表通道最新权威连续窗口时，
+   * 剔除围栏内（`orderKey <= fenceMax`）所有不在 `remote` 且非 `pendingKeys` 的陈旧行，
+   * 杜绝跨 >50 行跳转后多段窗口共存导致 `displaySeq` 碰撞。
+   * 仅在 `remote.length > 0` 时生效，且严格遵守 `orderKey > fenceMax` 在途保护。
+   */
+  replaceWindow?: boolean;
 }
 
 /** 远端窗口合并结果。 */
@@ -142,6 +149,7 @@ export interface RemoteWindowMergeResult {
 export function mergeRemoteWindow(input: RemoteWindowMergeInput): RemoteWindowMergeResult {
   const merged = upsertMessageRows(input.local, input.remote);
   const evictedKeys: string[] = [];
+  const replaceWindow = Boolean(input.replaceWindow);
 
   const lowerBound = input.remoteMax;
   const upperBound = Math.min(input.fenceMax, Number.MAX_SAFE_INTEGER);
@@ -157,23 +165,26 @@ export function mergeRemoteWindow(input: RemoteWindowMergeInput): RemoteWindowMe
 
   const kept: CachedMessageRow[] = [];
   for (const row of merged) {
+    const key = messageKey(row);
     const isBeyondRemote = row.orderKey > lowerBound;
     const isWithinFence = row.orderKey <= upperBound;
-    const isPending = input.pendingKeys.has(messageKey(row));
-    if (isBeyondRemote && isWithinFence && !isPending) {
-      evictedKeys.push(messageKey(row));
+    const isPending = input.pendingKeys.has(key);
+    const isStaleInReplace = replaceWindow && input.remote.length > 0 && !remoteKeys.has(key);
+    if ((isBeyondRemote || isStaleInReplace) && isWithinFence && !isPending) {
+      evictedKeys.push(key);
       continue;
     }
     kept.push(row);
   }
 
-  // 在途/pending 保留行若不在本次 remote 窗口内且在其之后（orderKey > remoteMax），
+  // 在途/pending 保留行若不在本次 remote 窗口内且在其之后（orderKey > remoteMax，
+  // 或在 replaceWindow 模式下任何幸存的非 remote 行），
   // 保证其 displaySeq 严格大于 remote 最大 displaySeq 且彼此互不碰撞，既不插错又强幂等。
   if (remoteMaxDisplaySeq !== null) {
     let tailSeq = remoteMaxDisplaySeq;
     const seenTailSeq = new Set<number>();
     const toKeepTail = (row: CachedMessageRow): boolean =>
-      row.orderKey > lowerBound && !remoteKeys.has(messageKey(row));
+      !remoteKeys.has(messageKey(row)) && (replaceWindow || row.orderKey > lowerBound);
     for (const row of kept) {
       if (toKeepTail(row) && typeof row.displaySeq === 'number' && row.displaySeq > remoteMaxDisplaySeq) {
         tailSeq = Math.max(tailSeq, row.displaySeq);

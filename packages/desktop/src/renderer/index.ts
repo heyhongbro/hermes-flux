@@ -602,7 +602,6 @@ const warmBotForeverChats = (list: AgentProfile[], client: NonNullable<typeof ga
 const stopProfileAutoRefresh = () => profileManagementService.stopProfileAutoRefresh();
 const startProfileAutoRefresh = () => profileManagementService.startProfileAutoRefresh();
 
-const INITIAL_WINDOW_PAGE_SIZE = 100;
 const OLDER_BATCH_PAGE_SIZE = 500;
 const INITIAL_RENDER_WINDOW = 24;
 const RENDER_WINDOW_STEP = 40;
@@ -1293,6 +1292,7 @@ const mobileShellCoordinator = createMobileShellCoordinator({
   moveEntityToFolder: (k, id, c, p, g) => conversationOrgCoordinator.moveEntityToFolder(k, id, c, p, g), createFolder: (n, m) => conversationOrgCoordinator.createFolder(n, m),
   renameFolder: (fid, n) => conversationOrgCoordinator.renameFolder(fid, n), deleteFolder: (fid) => conversationOrgCoordinator.deleteFolder(fid),
   assignNewEntityContainer: (k, id, o) => conversationOrgCoordinator.assignNewEntityContainer(k, id, o), setOrgPrefs: (p) => conversationOrgCoordinator.setOrgPrefs(p),
+  onStageReady: () => bindEvents(),
   onEnterStage: () => { void messageLoadingService.refreshActiveSession({ checkLiveTurn: true }); }, onRetryConnect: gatewayEventDispatcher.retryNow,
   onCancelRollback: () => conversationStreamController.handleRollbackCancel(),
   switchApproval, interactivePromptService, openInteractiveExternalUrl: interactiveWiring.openSafeExternalUrl, onSelectWaitingSummary: interactiveWiring.selectBackgroundSummary,

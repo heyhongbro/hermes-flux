@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   applyOptimisticCut,
   planSessionLoadMerge,
+  shouldResetPersistentChannelCache,
   planRollbackLeaveRestore,
   takeServerPriority,
 } from '../../dist/renderer/rollbackTransaction.mjs';
@@ -140,6 +141,126 @@ test('回滚事务与工具补丁队列 - 生产模块真实单测与变异检�
     assert.equal(planRollbackLeaveRestore({ sessionId: 's1', snapshot }, 's2'), null);
     // 无 armed：无操作
     assert.equal(planRollbackLeaveRestore(null, 's1'), null);
+  });
+
+  await t.test('2d-2. planSessionLoadMerge: 中段空洞自愈与边界合成工具行保护', () => {
+    // 1. 尾行对齐但本地存在中段空洞（firstMatchIdx < 0 且 parsed[0] 非边界合成工具行）-> 丢弃空洞前僵尸头，采用权威 parsed
+    const holeExisting = [
+      { id: 'row-3405', rowId: 3405, role: 'user', content: 'old' },
+      { id: 'row-3844', rowId: 3844, role: 'assistant', content: 'part1' },
+      { id: 'row-3892', rowId: 3892, role: 'assistant', content: 'final' },
+    ];
+    const authorityParsed = [
+      { id: 'row-3840', rowId: 3840, role: 'assistant', content: 'missing-mid' },
+      { id: 'row-3844', rowId: 3844, role: 'assistant', content: 'part1' },
+      { id: 'row-3892', rowId: 3892, role: 'assistant', content: 'final' },
+    ];
+    assert.deepEqual(
+      planSessionLoadMerge(authorityParsed, holeExisting, false).map((m) => m.id),
+      ['row-3840', 'row-3844', 'row-3892'],
+      '尾行对齐但缺少权威窗口开头时必须丢弃僵尸头并采用完整权威窗口',
+    );
+
+    // 2. 边界合成工具行（parsed[0] 无正文仅有 toolCalls，parsed[1] 命中 existing 且 eIdx > 0）-> 不得误删前序健康历史
+    const healthyExisting = [
+      { id: 'row-1', rowId: 1, role: 'user', content: 'q1' },
+      { id: 'row-200', rowId: 200, role: 'assistant', content: 'a1', toolCalls: [{ id: 'tc-201', name: 'read' }] },
+      { id: 'row-202', rowId: 202, role: 'user', content: 'q2' },
+      { id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' },
+    ];
+    const boundaryParsed = [
+      { id: 'row-201', rowId: 201, role: 'assistant', content: '', thought: '', toolCalls: [{ id: 'tc-201', name: 'tool' }] },
+      { id: 'row-202', rowId: 202, role: 'user', content: 'q2' },
+      { id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' },
+    ];
+    assert.deepEqual(
+      planSessionLoadMerge(boundaryParsed, healthyExisting, false).map((m) => m.id),
+      ['row-1', 'row-200', 'row-202', 'row-203'],
+      '边界合成工具行不得把前序健康历史整段丢弃',
+    );
+
+    // 3. eIdx === 0 时无前序父行可吸收 parsed[0]，必须回退采用 parsed 避免静默丢工具行
+    const zeroIdxExisting = [
+      { id: 'row-202', rowId: 202, role: 'user', content: 'q2' },
+      { id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' },
+    ];
+    assert.deepEqual(
+      planSessionLoadMerge(boundaryParsed, zeroIdxExisting, false).map((m) => m.id),
+      ['row-201', 'row-202', 'row-203'],
+      'eIdx === 0 时不得静默丢弃 parsed[0]',
+    );
+
+    assert.equal(
+      shouldResetPersistentChannelCache(holeExisting, authorityParsed, authorityParsed),
+      true,
+      '合并结果淘汰了 existing 中持久行 3405 时必须返回 true',
+    );
+    assert.equal(
+      shouldResetPersistentChannelCache(healthyExisting, boundaryParsed, healthyExisting),
+      false,
+      '未淘汰 existing 持久行时不得触发通道重置',
+    );
+
+    // 4. parsed[0] 带 thought / 有正文 / 为 user / 单条 / secondMatchIdx 未命中 / firstMatchIdx === 0 覆盖全分支
+    const withThoughtParsed = [
+      { id: 'row-201', rowId: 201, role: 'assistant', content: '', thought: 'reasoning', toolCalls: [{ id: 'tc-201', name: 'tool' }] },
+      { id: 'row-202', rowId: 202, role: 'user', content: 'q2' },
+      { id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' },
+    ];
+    assert.deepEqual(
+      planSessionLoadMerge(withThoughtParsed, healthyExisting, false).map((m) => m.id),
+      ['row-201', 'row-202', 'row-203'],
+      '带 thought 的 parsed[0] 不是纯工具占位行，中段未命中时应采用权威窗口',
+    );
+    assert.deepEqual(
+      planSessionLoadMerge(
+        [{ id: 'row-201', rowId: 201, role: 'assistant', content: 'has-text', toolCalls: [{ id: 'tc-201', name: 'tool' }] }, withThoughtParsed[1], withThoughtParsed[2]],
+        healthyExisting,
+        false,
+      ).map((m) => m.id),
+      ['row-201', 'row-202', 'row-203'],
+    );
+    assert.deepEqual(
+      planSessionLoadMerge(
+        [{ id: 'row-201', rowId: 201, role: 'user', content: '', toolCalls: [{ id: 'tc-201', name: 'tool' }] }, withThoughtParsed[1], withThoughtParsed[2]],
+        healthyExisting,
+        false,
+      ).map((m) => m.id),
+      ['row-201', 'row-202', 'row-203'],
+    );
+    assert.deepEqual(
+      planSessionLoadMerge(
+        [{ id: 'row-201', rowId: 201, role: 'assistant', content: '', toolCalls: [{ id: 'tc-201', name: 'tool' }] }, { id: 'row-999', rowId: 999, role: 'user', content: 'miss' }, withThoughtParsed[2]],
+        healthyExisting,
+        false,
+      ).map((m) => m.id),
+      ['row-201', 'row-999', 'row-203'],
+    );
+    assert.deepEqual(
+      planSessionLoadMerge(
+        [{ id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' }],
+        healthyExisting,
+        false,
+      ).map((m) => m.id),
+      ['row-1', 'row-200', 'row-202', 'row-203'],
+    );
+    const sameHeadWithTail = [
+      { id: 'row-202', rowId: 202, role: 'user', content: 'q2' },
+      { id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' },
+      { id: 'usr-pending', role: 'user', content: 'pending' },
+    ];
+    assert.deepEqual(
+      planSessionLoadMerge(
+        [
+          { id: 'row-202', rowId: 202, role: 'user', content: 'q2' },
+          { id: 'row-203', rowId: 203, role: 'assistant', content: 'a2' },
+        ],
+        sameHeadWithTail,
+        false,
+      ).map((m) => m.id),
+      ['row-202', 'row-203', 'usr-pending'],
+      'firstMatchIdx === 0 时应保留末尾未落盘气泡',
+    );
   });
 
   await t.test('2e. takeServerPriority: 一次性消费即删除（接线级证伪）', () => {

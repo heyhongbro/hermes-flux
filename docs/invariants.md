@@ -25,7 +25,7 @@ so uncovered logic can be computed systematically.
 | `source` is an existing source file path | FAIL on violation |
 | `source` + `symbol` pair is unique | FAIL on violation |
 
-## Overview (99 invariants across 21 areas)
+## Overview (100 invariants across 21 areas)
 
 ### ATTACH (5)
 
@@ -45,7 +45,7 @@ so uncovered logic can be computed systematically.
 | `INV-BOT-02` | Timestamp normalization handles seconds, milliseconds, and ISO strings uniformly | `packages/core/src/agent/agentPresence.ts` → `normalizeTimestamp` | `bot-activity-formal.test.mjs` | Mixed second/millisecond/ISO timestamps scramble sorting |
 | `INV-BOT-03` | Bot activity ordering remains monotonically non-increasing | `packages/core/src/agent/agentPresence.ts` → `applyBotActivity` | `bot-activity-formal.test.mjs` | Bot list order flickers unexpectedly |
 
-### CACHE (11)
+### CACHE (12)
 
 | ID | Topic | Source Anchor | Property Test | Failure Mode |
 |---|---|---|---|---|
@@ -60,6 +60,7 @@ so uncovered logic can be computed systematically.
 | `INV-CACHE-09` | 多网关 5 元组主键边界正交隔离（并行读写删截零串扰） | `packages/core/src/cache/ICacheStore.ts` → `buildChannelBounds` | `cache-fence-formal.test.mjs` | 多网关相同 profile 与 sessionId 在同一 IndexedDB 仓库互相覆盖或跨网关误删历史消息 |
 | `INV-CACHE-10` | 多网关会话索引独立上限配额守恒（分桶裁剪互不挤出） | `packages/core/src/cache/CacheService.ts` → `CacheService.writeSessions` | `cache-fence-formal.test.mjs` | 高活跃网关的新会话按全局时间截断将低频备用网关的历史会话索引挤出缓存 |
 | `INV-CACHE-11` | 群聊 __room__ 稳定哨兵归属与 authorityEpoch 单调防倒灌 | `packages/core/src/cache/CacheService.ts` → `CacheService.applyRemoteWindow` | `cache-fence-formal.test.mjs` | 跨机群聊切主后旧消息孤儿化消失，或失联降级旧主网关重连后用陈旧快照覆写最新群聊记录 |
+| `INV-CACHE-12` | 整窗替换模式下围栏内旧窗陈旧行淘汰、在途不误删、displaySeq 零碰撞与幂等守恒 | `packages/core/src/cache/cacheMerge.ts` → `mergeRemoteWindow#replaceWindow` | `cache-fence-formal.test.mjs` | 跨 >50 行窗口跳转后旧窗口残留行与新窗口 displaySeq 碰撞，导致冷启动交错截断丢失对话历史 |
 
 ### CONN (4)
 

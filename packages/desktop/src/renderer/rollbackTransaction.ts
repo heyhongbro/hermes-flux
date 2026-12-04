@@ -101,7 +101,77 @@ function newestTimestampMs(
   return 0;
 }
 
-export function planSessionLoadMerge<T extends { id: string; rowId?: number; rawTimestamp?: number; timestamp?: number | string }>(
+function isBoundarySynthesizedToolRow<
+  T extends { role?: string; content?: string; thought?: string; toolCalls?: readonly unknown[] },
+>(msg: T): boolean {
+  if (msg.role !== 'assistant') return false;
+  if (msg.content && msg.content.trim()) return false;
+  if (msg.thought && msg.thought.trim()) return false;
+  return Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0;
+}
+
+function resolveMergedHead<
+  T extends {
+    id: string;
+    rowId?: number;
+    role?: string;
+    content?: string;
+    thought?: string;
+    toolCalls?: readonly unknown[];
+  },
+>(
+  existing: readonly T[],
+  parsed: readonly T[],
+  matchKey: (a: T, b: T) => boolean,
+): { head: T[]; body: T[] } {
+  const firstParsed = parsed[0];
+  const firstMatchIdx = firstParsed ? existing.findIndex((m) => matchKey(m, firstParsed)) : -1;
+  if (firstMatchIdx > 0) {
+    return { head: existing.slice(0, firstMatchIdx), body: [...parsed] };
+  }
+  if (firstMatchIdx === 0) {
+    return { head: [], body: [...parsed] };
+  }
+  if (parsed.length >= 2 && isBoundarySynthesizedToolRow(parsed[0])) {
+    const secondMatchIdx = existing.findIndex((m) => matchKey(m, parsed[1]));
+    if (secondMatchIdx > 0) {
+      return { head: existing.slice(0, secondMatchIdx), body: parsed.slice(1) };
+    }
+  }
+  return { head: [], body: [...parsed] };
+}
+
+/**
+ * 判定持久化通道是否已被权威窗口淘汰了既有持久行，从而需要清理翻页游标（或空持久行时 dropChannel）。
+ */
+export function shouldResetPersistentChannelCache<T extends { rowId?: number }>(
+  existing: readonly T[] | undefined,
+  parsed: readonly T[],
+  merged: readonly T[],
+): boolean {
+  if (!existing || existing.length === 0 || parsed.length === 0) return false;
+  if (merged.length !== parsed.length) return false;
+  const mergedRowIds = new Set<number>();
+  for (const m of merged) {
+    if (typeof m.rowId === 'number' && m.rowId > 0) mergedRowIds.add(m.rowId);
+  }
+  return existing.some(
+    (m) => typeof m.rowId === 'number' && m.rowId > 0 && !mergedRowIds.has(m.rowId),
+  );
+}
+
+export function planSessionLoadMerge<
+  T extends {
+    id: string;
+    rowId?: number;
+    rawTimestamp?: number;
+    timestamp?: number | string;
+    role?: string;
+    content?: string;
+    thought?: string;
+    toolCalls?: readonly unknown[];
+  },
+>(
   parsed: readonly T[],
   existing: readonly T[] | undefined,
   serverPriority: boolean,
@@ -191,18 +261,14 @@ export function planSessionLoadMerge<T extends { id: string; rowId?: number; raw
     // 能对齐末尾且本地末尾还有未落盘尾部（例如刚发出的提问）
     if (matchIdx < existing.length - 1) {
       // 检查 parsed 前面是否有更早历史需要拼接
-      const firstParsed = parsed[0];
-      const firstMatchIdx = firstParsed ? existing.findIndex((m) => matchKey(m, firstParsed)) : -1;
-      const head = firstMatchIdx > 0 ? existing.slice(0, firstMatchIdx) : [];
-      return [...head, ...parsed, ...existing.slice(matchIdx + 1)];
+      const { head, body } = resolveMergedHead(existing, parsed, matchKey);
+      return [...head, ...body, ...existing.slice(matchIdx + 1)];
     }
-    // 能对齐末尾且 matchIdx === existing.length - 1：说明 existing 包含了比 parsed 更早的头部历史
-    const firstParsed = parsed[0];
-    const firstMatchIdx = firstParsed ? existing.findIndex((m) => matchKey(m, firstParsed)) : -1;
-    if (firstMatchIdx > 0) {
-      return [...existing.slice(0, firstMatchIdx), ...parsed];
-    }
-    return [...existing];
+    // 能对齐末尾且 matchIdx === existing.length - 1：
+    //   - firstMatchIdx > 0：existing 保留了更早头部历史，拼接 head + parsed；
+    //   - firstMatchIdx === 0 或缺少窗口开头（中段空洞）：采用权威 parsed（边界合成工具行除外）。
+    const { head, body } = resolveMergedHead(existing, parsed, matchKey);
+    return [...head, ...body];
   }
 
   // parsed.length >= existing.length：检查本地是否有更早历史

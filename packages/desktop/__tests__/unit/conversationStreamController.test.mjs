@@ -640,6 +640,111 @@ test('ConversationStreamController - 滚动几何与滑窗状态机回归守卫'
       globalThis.document = globalDoc;
     }
   });
+
+  await t.test('短屏/不足一屏时 onwheel 向上与单指顶部下拉触控均直接触发 loadOlderMessages，横滑与多指不误触', async () => {
+    const listeners = new Map();
+    const fakeStream = {
+      scrollTop: 0,
+      scrollHeight: 400,
+      clientHeight: 500, // scrollHeight <= clientHeight（无溢出短屏）
+      onscroll: null,
+      onwheel: null,
+      dataset: {},
+      addEventListener: (ev, cb) => {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(cb);
+      },
+    };
+
+    const globalDoc = globalThis.document;
+    const globalRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (cb) => {
+      cb(0);
+      return 1;
+    };
+    globalThis.document = {
+      getElementById: (id) => (id === 'conversation-stream' ? fakeStream : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+
+    try {
+      let loadOlderCount = 0;
+      let cooldown = false;
+      const { deps, state } = createMockDeps({
+        state: { hasOlderMessages: true, isLoadingOlder: false },
+        deps: {
+          loadOlderMessages: async () => {
+            loadOlderCount += 1;
+            state.hasOlderMessages = false;
+          },
+          getStreamScrollCooldown: () => cooldown,
+          setStreamScrollCooldown: (v) => { cooldown = v; },
+        },
+      });
+      const controller = createConversationStreamController(deps);
+      controller.bindDomEvents();
+
+      // 1. 模拟短屏上滚轮：不应被 onscroll 的 isNearBottomNow 抹掉，必须直接触发 loadOlderMessages
+      fakeStream.onwheel({ deltaY: -120 });
+      await Promise.resolve();
+      assert.equal(loadOlderCount, 1, '短屏向上滚轮必须绕过 onscroll 贴底清零直接触发 loadOlderMessages');
+
+      // 2. 重置状态，测试移动端触控：横向切屏手势 (dx=80, dy=50) 不得误触发
+      state.hasOlderMessages = true;
+      cooldown = false;
+      const emit = (ev, payload) => {
+        for (const cb of listeners.get(ev) || []) cb(payload);
+      };
+      emit('touchstart', { touches: [{ clientX: 200, clientY: 100 }] });
+      emit('touchmove', { touches: [{ clientX: 280, clientY: 150 }] });
+      emit('touchend', {});
+      await Promise.resolve();
+      assert.equal(loadOlderCount, 1, '横向滑动手势不得误触发 loadOlderMessages');
+
+      // 3. 多指触控不得触发
+      emit('touchstart', { touches: [{ clientX: 100, clientY: 100 }, { clientX: 150, clientY: 100 }] });
+      emit('touchmove', { touches: [{ clientX: 100, clientY: 170 }] });
+      emit('touchend', {});
+      await Promise.resolve();
+      assert.equal(loadOlderCount, 1, '多指触控不得触发 loadOlderMessages');
+
+      // 4. 长页面非顶部时 touchstart 不得触发，向上拖拽 (dy < -12) 取消追踪，中途变多指取消追踪
+      fakeStream.scrollHeight = 1200;
+      fakeStream.scrollTop = 200;
+      emit('touchstart', { touches: [{ clientX: 100, clientY: 100 }] });
+      emit('touchmove', { touches: [{ clientX: 100, clientY: 170 }] });
+      emit('touchend', {});
+      fakeStream.scrollTop = 0;
+      emit('touchstart', { touches: [{ clientX: 100, clientY: 200 }] });
+      emit('touchmove', { touches: [{ clientX: 100, clientY: 180 }] });
+      emit('touchmove', { touches: [{ clientX: 100, clientY: 260 }] });
+      emit('touchend', {});
+      emit('touchstart', { touches: [{ clientX: 100, clientY: 100 }] });
+      emit('touchmove', { touches: [{ clientX: 100, clientY: 110 }, { clientX: 140, clientY: 110 }] });
+      emit('touchend', {});
+      await Promise.resolve();
+      assert.equal(loadOlderCount, 1, '非顶部、上滑或中途多指不得触发 loadOlderMessages');
+
+      // 5. 单指顶部垂直下拉 (dy=60, dx=5) 必须触发 loadOlderMessages，且二次加载前增加消息数覆盖多轮逻辑
+      fakeStream.scrollHeight = 400;
+      state.hasOlderMessages = true;
+      cooldown = false;
+      const origLoadOlder = deps.loadOlderMessages;
+      deps.loadOlderMessages = async () => {
+        state.messages.push({ id: 'older-1', role: 'user', content: 'older' });
+        await origLoadOlder();
+      };
+      emit('touchstart', { touches: [{ clientX: 100, clientY: 100 }] });
+      emit('touchmove', { touches: [{ clientX: 105, clientY: 160 }] });
+      emit('touchend', {});
+      await Promise.resolve();
+      assert.equal(loadOlderCount, 2, '移动端顶部单指垂直下拉必须触发 loadOlderMessages');
+    } finally {
+      globalThis.document = globalDoc;
+      globalThis.requestAnimationFrame = globalRaf;
+    }
+  });
 });
 
 test('ConversationStreamController: handleRollbackMessage 移动端回填撤回与回填失败防误截断守卫', () => {

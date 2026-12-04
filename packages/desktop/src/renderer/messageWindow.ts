@@ -410,7 +410,14 @@ export function computeHasOlderMessages(
  */
 export function hasLegacyUnorderedCacheRows(rows: readonly { displaySeq?: unknown }[]): boolean {
   if (!Array.isArray(rows) || rows.length === 0) return false;
-  return rows.some((row) => typeof row.displaySeq !== 'number' || !Number.isFinite(row.displaySeq));
+  const seen = new Set<number>();
+  for (const row of rows) {
+    if (typeof row.displaySeq !== 'number' || !Number.isFinite(row.displaySeq) || seen.has(row.displaySeq)) {
+      return true;
+    }
+    seen.add(row.displaySeq);
+  }
+  return false;
 }
 
 /**

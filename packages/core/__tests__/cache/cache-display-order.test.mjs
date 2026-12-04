@@ -4,6 +4,7 @@ import {
   CacheService,
   MemoryCacheStore,
   mergeRemoteWindow,
+  messageKey,
   sortByDisplayAsc,
   upsertMessageRows,
 } from '../../dist/index.js';
@@ -238,4 +239,70 @@ test('CacheService.readOlderRows: 非单调通道缺失锚点时绝不用物理 
   const missingAnchorRes = await service.readOlderRows(REF, 99999, 10);
   assert.deepEqual(missingAnchorRes, [], '非单调通道未命中锚点时必须返回空，安全降级远端');
   assert.deepEqual(await service.readOlderRows(REF, 17436, 0), []);
+});
+
+test('CacheService.applyRemoteWindow(replaceWindow=true): 跨窗口跳变时彻底淘汰围栏内旧窗口行并保留在途与 pending', async () => {
+  const store = new MemoryCacheStore();
+  const service = new CacheService(store, { messageCap: 100 });
+
+  // 窗口 1: 10..12, displaySeq=1..3
+  await service.applyRemoteWindow(
+    REF,
+    [
+      row(10, { displaySeq: 1 }),
+      row(11, { displaySeq: 2 }),
+      row(12, { displaySeq: 3 }),
+    ],
+    0,
+    new Set(),
+    { replaceWindow: true },
+  );
+
+  // 拉取在途期间：1 条 pending (orderKey=5 <= remoteMax) + 1 条在途新消息 (orderKey=100 > fenceMax=12)
+  const pendingRow = row(5, { gatewayId: '__default__', displaySeq: 1 });
+  const pendingKey = messageKey(pendingRow);
+  await store.putMessages([
+    pendingRow,
+    row(100, { gatewayId: '__default__', displaySeq: 4 }),
+  ]);
+
+  // 窗口 2: 50..52, displaySeq=1..3，fenceMax=12
+  const res = await service.applyRemoteWindow(
+    REF,
+    [
+      row(50, { displaySeq: 1 }),
+      row(51, { displaySeq: 2 }),
+      row(52, { displaySeq: 3 }),
+    ],
+    12,
+    new Set([pendingKey]),
+    { replaceWindow: true },
+  );
+
+  const asc = sortByDisplayAsc(res.rows);
+  assert.deepEqual(
+    asc.map((r) => r.orderKey),
+    [50, 51, 52, 100, 5],
+    '旧窗口 10..12 必须被淘汰，在途(100) 与 pending(5) 必须保留且排在 remote 之后',
+  );
+  const seqs = asc.map((r) => r.displaySeq);
+  assert.equal(new Set(seqs).size, seqs.length, '所有幸存行 displaySeq 必须互不重复');
+
+  // fenceMax=0 时，空 remote 不会误删已有窗口
+  const emptyRes = await service.applyRemoteWindow(REF, [], 0, new Set(), { replaceWindow: true });
+  assert.ok(emptyRes.rows.some((r) => r.orderKey === 52), 'fenceMax=0 时空 remote 不得误删已有窗口');
+});
+
+test('CacheService.readOlderRows: 存在重复 displaySeq 的毒缓存必须返回空以安全降级远端', async () => {
+  const store = new MemoryCacheStore();
+  const service = new CacheService(store, { messageCap: 100 });
+
+  await store.putMessages([
+    row(3405, { displaySeq: 1 }),
+    row(3792, { displaySeq: 1 }),
+    row(3844, { displaySeq: 2 }),
+  ]);
+
+  const older = await service.readOlderRows(REF, 3844, 100);
+  assert.deepEqual(older, [], '存在重复 displaySeq 的毒缓存禁止作为本地翻页来源');
 });

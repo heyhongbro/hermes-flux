@@ -402,6 +402,36 @@ export function createConversationStreamController(
     });
   }
 
+  const triggerOlderLoadFromTop = (): void => {
+    const state = getState();
+    setReaderScrolledSessionId(state.activeSessionId);
+    setSettledLayoutSignature(layoutSignature());
+    setStreamScrollCooldown(true);
+    const runLoop = async (): Promise<void> => {
+      try {
+        let chain = 0;
+        do {
+          const before = state.messages.length;
+          await loadOlderMessages();
+          chain += 1;
+          const el = typeof document !== 'undefined' ? document.getElementById('conversation-stream') : null;
+          const stillNearTop = Boolean(el && computeStillNearTop(el.scrollTop, el.clientHeight));
+          if (state.messages.length === before) break;
+          if (!stillNearTop || !state.hasOlderMessages) break;
+        } while (chain < 40);
+      } finally {
+        setTimeout(() => {
+          setStreamScrollCooldown(false);
+        }, 60);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => { void runLoop(); });
+    } else {
+      setTimeout(() => { void runLoop(); }, 0);
+    }
+  };
+
   function bindDomEvents(): void {
     if (typeof document === 'undefined') return;
 
@@ -412,7 +442,63 @@ export function createConversationStreamController(
       if (streamEl.dataset && streamEl.dataset.scrollInputBound !== 'true' && typeof streamEl.addEventListener === 'function') {
         streamEl.dataset.scrollInputBound = 'true';
         streamEl.addEventListener('pointerdown', () => markUserScrollInput(), { passive: true });
-        streamEl.addEventListener('touchmove', () => markUserScrollInput(), { passive: true });
+        let touchTracking = false;
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchTriggered = false;
+        streamEl.addEventListener('touchstart', (e: TouchEvent) => {
+          if (e.touches.length !== 1) {
+            touchTracking = false;
+            return;
+          }
+          const isShortNoOverflow = streamEl.scrollHeight <= streamEl.clientHeight + 4;
+          if (streamEl.scrollTop <= 4 || isShortNoOverflow) {
+            touchTracking = true;
+            touchTriggered = false;
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+          } else {
+            touchTracking = false;
+          }
+        }, { passive: true });
+        streamEl.addEventListener('touchmove', (e: TouchEvent) => {
+          markUserScrollInput();
+          if (!touchTracking || touchTriggered) return;
+          if (e.touches.length !== 1) {
+            touchTracking = false;
+            return;
+          }
+          const dx = e.touches[0].clientX - touchStartX;
+          const dy = e.touches[0].clientY - touchStartY;
+          if ((Math.abs(dx) > 16 && Math.abs(dx) >= dy) || dy < -12) {
+            touchTracking = false;
+            return;
+          }
+          if (dy >= 44 && dy > Math.abs(dx) * 1.2) {
+            const curState = getState();
+            const stillAtTop = streamEl.scrollTop <= 4 || streamEl.scrollHeight <= streamEl.clientHeight + 4;
+            if (
+              stillAtTop &&
+              curState.activeFocus.type !== 'group' &&
+              curState.activeSessionId &&
+              curState.hasOlderMessages &&
+              !curState.isLoadingOlder &&
+              !getStreamScrollCooldown()
+            ) {
+              touchTriggered = true;
+              touchTracking = false;
+              deps.cancelSessionEnter?.();
+              setInitialBottomSettling(false);
+              triggerOlderLoadFromTop();
+            }
+          }
+        }, { passive: true });
+        const resetTouchTracking = (): void => {
+          touchTracking = false;
+          touchTriggered = false;
+        };
+        streamEl.addEventListener('touchend', resetTouchTracking, { passive: true });
+        streamEl.addEventListener('touchcancel', resetTouchTracking, { passive: true });
         streamEl.addEventListener('keydown', (e: KeyboardEvent) => {
           if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
             markUserScrollInput();
@@ -620,25 +706,7 @@ export function createConversationStreamController(
           return;
         }
 
-        setStreamScrollCooldown(true);
-        requestAnimationFrame(async () => {
-          try {
-            let chain = 0;
-            do {
-              const before = state.messages.length;
-              await loadOlderMessages();
-              chain += 1;
-              const el = document.getElementById('conversation-stream');
-              const stillNearTop = Boolean(el && computeStillNearTop(el.scrollTop, el.clientHeight));
-              if (state.messages.length === before) break;
-              if (!stillNearTop || !state.hasOlderMessages) break;
-            } while (chain < 40);
-          } finally {
-            setTimeout(() => {
-              setStreamScrollCooldown(false);
-            }, 60);
-          }
-        });
+        triggerOlderLoadFromTop();
       };
 
       /**
@@ -662,9 +730,7 @@ export function createConversationStreamController(
         }
         if (isInitialBottomSettling()) return;
         if (streamEl.scrollTop <= 4 || isShortNoOverflow) {
-          setReaderScrolledSessionId(state.activeSessionId);
-          setSettledLayoutSignature(layoutSignature());
-          streamEl.onscroll?.(new Event('scroll'));
+          triggerOlderLoadFromTop();
         }
       };
     }

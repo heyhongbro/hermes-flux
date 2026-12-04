@@ -508,3 +508,62 @@ test('定理 32 [群聊哨兵归属与 authorityEpoch 单调守恒]: 跨机同 r
     { numRuns: 200 },
   );
 });
+
+test('定理 32 [INV-CACHE-12 replaceWindow 零碰撞与在途守恒]: replaceWindow=true 淘汰围栏内陈旧行、保留在途/pending、无重复 displaySeq 且强幂等', async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(rowArb, { minLength: 1, maxLength: 15 }),
+      fc.array(rowArb, { minLength: 1, maxLength: 10 }),
+      fc.integer({ min: 1, max: 80 }),
+      fc.array(fc.integer({ min: 1, max: 80 }), { minLength: 0, maxLength: 3 }),
+      async (localSpecs, remoteSpecs, rawFenceMax, pendingOrders) => {
+        const local = dedupe(localSpecs.map((s) => toRow(s)));
+        const remote = dedupe(remoteSpecs.map((s) => toRow(s))).map((r, idx) => ({ ...r, displaySeq: idx + 1 }));
+        const remoteMax = maxOrder(remote);
+        const remoteKeySet = new Set(remote.map(messageKey));
+        const pendingKeys = new Set(
+          local.filter((r) => pendingOrders.includes(r.orderKey)).map(messageKey),
+        );
+        const fenceMax = rawFenceMax;
+
+        const first = mergeRemoteWindow({
+          local,
+          remote,
+          fenceMax,
+          remoteMax,
+          pendingKeys,
+          replaceWindow: true,
+        });
+        const second = mergeRemoteWindow({
+          local: first.rows,
+          remote,
+          fenceMax,
+          remoteMax,
+          pendingKeys,
+          replaceWindow: true,
+        });
+
+        // 1. 围栏保护：所有 orderKey > fenceMax 的本地行绝不被误删
+        const present = new Set(first.rows.map(messageKey));
+        for (const r of local) {
+          if (r.orderKey > fenceMax) {
+            assert.ok(present.has(messageKey(r)), `replaceWindow 误删了在途行 ${r.orderKey} > fenceMax=${fenceMax}`);
+          }
+          // 2. 围栏内非 remote 且非 pending 的陈旧行必须被剔除
+          if (r.orderKey <= fenceMax && !remoteKeySet.has(messageKey(r)) && !pendingKeys.has(messageKey(r))) {
+            assert.ok(!present.has(messageKey(r)), `replaceWindow 未剔除围栏内陈旧行 ${r.orderKey}`);
+          }
+        }
+
+        // 3. displaySeq 绝不重复碰撞
+        const seqs = first.rows.map((r) => r.displaySeq);
+        assert.equal(new Set(seqs).size, seqs.length, `replaceWindow 后出现重复 displaySeq: ${JSON.stringify(seqs)}`);
+
+        // 4. 连续应用两次强幂等
+        assert.deepEqual(second.rows, first.rows, 'mergeRemoteWindow(replaceWindow=true) 必须强幂等');
+        assert.deepEqual(second.evictedKeys, [], '第二次 replaceWindow 不得继续淘汰行');
+      },
+    ),
+    { numRuns: 500 },
+  );
+});

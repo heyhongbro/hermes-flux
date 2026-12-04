@@ -293,7 +293,8 @@ export function persistMessagesToCache(
       rows.push(row);
     }
   }
-  void cacheService.applyRemoteWindow(ref, rows, fenceMax).catch(() => undefined);
+  if (rows.length === 0) return;
+  void cacheService.applyRemoteWindow(ref, rows, fenceMax, undefined, { replaceWindow: true }).catch(() => undefined);
 }
 
 /** 把当前流式回合已获权威 rowId 的消息写入客户端持久化缓存。 */

@@ -32,6 +32,11 @@ test('hasLegacyUnorderedCacheRows: 正确识别缺少 displaySeq 的旧版毒缓
     true,
     '非有限数字 displaySeq 同样视为不可信'
   );
+  assert.equal(
+    hasLegacyUnorderedCacheRows([{ displaySeq: 1 }, { displaySeq: 1 }, { displaySeq: 2 }]),
+    true,
+    '存在重复 displaySeq（多段窗口碰撞毒缓存）必须判为不可信以触发自愈'
+  );
 });
 
 test('shouldTreatOlderDropAsExhausted: 仅整批全被过滤才终止，部分重叠页的少数边界差异不得掐死翻页', () => {

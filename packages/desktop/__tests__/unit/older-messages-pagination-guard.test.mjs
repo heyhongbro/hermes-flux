@@ -130,7 +130,9 @@ test('历史翻页与 Profile 透传接线守卫', async (t) => {
       tail.includes('const oldestRowId = sessionEarliestRowId();'),
       'cache-first 的上界必须取本会话最早行，头部父会话行会把读取区间带偏'
     );
-    const openChannel = rendererSource.slice(rendererSource.indexOf('cacheService.openChannel(cacheRef'));
+    const openChannelIdx = rendererSource.indexOf('cacheService.openChannel(cacheRef, MESSAGE_CACHE_LIMIT)');
+    assert.ok(openChannelIdx >= 0, '必须存在 openChannel(cacheRef, MESSAGE_CACHE_LIMIT) 持久缓存恢复路径');
+    const openChannel = rendererSource.slice(openChannelIdx);
     assert.ok(
       openChannel.slice(0, 900).includes('countLocalCoveredRows(state.messages, sessionId)'),
       '持久缓存恢复的游标必须与首屏 REST 同源，禁止两条路径各算一套'
