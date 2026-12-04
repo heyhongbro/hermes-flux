@@ -293,18 +293,18 @@ function createMockCopyBtn(initialHtml = '<svg class="copy"></svg>', initialTool
   };
 }
 
-test('flashCopyButtonSuccess: 原地切换绿色对号并在 1.5s 后恢复，支持连续点击去抖', (t) => {
+test('flashCopyButtonSuccess: 原地切换绿色对号并在 1.5s 后恢复，期间隐藏 tooltip 且支持连点去抖', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const btn = createMockCopyBtn('<svg class="orig"></svg>', '复制');
-    flashCopyButtonSuccess(btn, '已复制', 1500);
+    flashCopyButtonSuccess(btn, 1500);
     assert.equal(btn.getAttribute('data-copied'), 'true');
-    assert.equal(btn.getAttribute('data-tooltip'), '已复制');
+    assert.equal(btn.getAttribute('data-tooltip'), null, '已复制状态不得弹出 data-tooltip 提示框');
     assert.ok(btn.innerHTML.includes('lucide-check'));
 
     // 700ms 时再次连点：不得把对号当原图标，且重新计时
     t.mock.timers.tick(700);
-    flashCopyButtonSuccess(btn, '已复制', 1500);
+    flashCopyButtonSuccess(btn, 1500);
     t.mock.timers.tick(900);
     assert.equal(btn.getAttribute('data-copied'), 'true', '重置后定时器尚未到期，仍应保持对号');
 
@@ -313,9 +313,9 @@ test('flashCopyButtonSuccess: 原地切换绿色对号并在 1.5s 后恢复，�
     assert.equal(btn.getAttribute('data-tooltip'), '复制');
     assert.equal(btn.innerHTML, '<svg class="orig"></svg>');
 
-    // 无初始 data-tooltip 且空 copiedLabel 时：到期后移除 data-tooltip
+    // 无初始 data-tooltip 时：到期后仍不生成 data-tooltip
     const bareBtn = createMockCopyBtn('<svg class="bare"></svg>', null);
-    flashCopyButtonSuccess(bareBtn, '', 1500);
+    flashCopyButtonSuccess(bareBtn, 1500);
     assert.equal(bareBtn.getAttribute('data-tooltip'), null);
     t.mock.timers.tick(1500);
     assert.equal(bareBtn.getAttribute('data-tooltip'), null);

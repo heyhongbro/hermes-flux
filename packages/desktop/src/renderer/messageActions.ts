@@ -128,14 +128,14 @@ export class MessageActionController {
     messages: readonly MessageViewModel[],
     copyFn: (text: string) => Promise<boolean>,
     _setNotice?: (msg: string) => void,
-    onSuccessNoticeText = ''
+    _onSuccessNoticeText = ''
   ): Promise<boolean> {
     const text = resolveCopyContent(btn, messages);
     if (!text) return false;
 
     const ok = await copyFn(text);
     if (ok) {
-      flashCopyButtonSuccess(btn, onSuccessNoticeText);
+      flashCopyButtonSuccess(btn);
       return true;
     }
     return false;

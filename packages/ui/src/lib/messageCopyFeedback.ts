@@ -29,7 +29,6 @@ const copyButtonStates = new WeakMap<object, CopyFeedbackState>();
  */
 export function flashCopyButtonSuccess(
   btn: CopyFeedbackButton,
-  copiedLabel: string,
   durationMs = 1500,
 ): void {
   let state = copyButtonStates.get(btn);
@@ -47,9 +46,7 @@ export function flashCopyButtonSuccess(
   }
 
   btn.setAttribute?.('data-copied', 'true');
-  if (copiedLabel) {
-    btn.setAttribute?.('data-tooltip', copiedLabel);
-  }
+  btn.removeAttribute?.('data-tooltip');
   btn.innerHTML = CHECK_ICON_SVG;
 
   state.timer = setTimeout(() => {

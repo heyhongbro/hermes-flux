@@ -157,18 +157,17 @@ function handleDirectCopyClick(
   onCopyMessage: NonNullable<ConversationMessageFooterProps['onCopyMessage']>,
 ): void {
   const btn = event.currentTarget;
-  const copiedLabel = t('common.copied');
   const result = onCopyMessage(content);
   if (result && typeof (result as PromiseLike<void | boolean>).then === 'function') {
     void (result as PromiseLike<void | boolean>).then((ok) => {
       if (ok !== false) {
-        flashCopyButtonSuccess(btn, copiedLabel);
+        flashCopyButtonSuccess(btn);
       }
     });
     return;
   }
   if (result !== false) {
-    flashCopyButtonSuccess(btn, copiedLabel);
+    flashCopyButtonSuccess(btn);
   }
 }
 

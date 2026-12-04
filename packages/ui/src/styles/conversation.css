@@ -1666,9 +1666,7 @@ details[open] > summary > .tool-row__expand {
 }
 
 .msg-action-btn[data-copied="true"]::after {
-  opacity: 1;
-  transform: translateY(0);
-  transition-delay: 0s;
+  display: none;
 }
 
 .msg-action-btn:active {

@@ -250,7 +250,7 @@ test('Message Action Bar - 生产模块真实单测与变异不变量检验 (Zer
       assert.equal(ok, true);
       assert.equal(notices.length, 0, '复制成功不得触发输入框上方通知');
       assert.equal(attrs.get('data-copied'), 'true');
-      assert.equal(attrs.get('data-tooltip'), '已复制');
+      assert.equal(attrs.has('data-tooltip'), false, '绿色对号期间不得弹出已复制 tooltip');
       assert.ok(mockBtn.innerHTML.includes('lucide-check'));
 
       t2.mock.timers.tick(1500);
