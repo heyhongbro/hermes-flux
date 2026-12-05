@@ -1061,6 +1061,19 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   assert.match(gwMetaHtml, /v0\.23\.2/);
   assert.match(gwMetaHtml, /v0\.24\.0/);
+  const rowHtml = (html, id) => {
+    const marker = `data-gateway-id="${id}"`;
+    const idx = html.indexOf(marker);
+    assert.ok(idx >= 0, `expected row ${id}`);
+    const next = html.indexOf('data-gateway-id="', idx + marker.length);
+    return next >= 0 ? html.slice(idx, next) : html.slice(idx);
+  };
+  const g1Row = rowHtml(gwMetaHtml, 'g1');
+  const g2Row = rowHtml(gwMetaHtml, 'g2');
+  assert.ok(g1Row.includes(`v0.23.2 · ${t('settings.aboutProtocolClassic')}`));
+  assert.equal(g1Row.includes(t('settings.aboutProtocolCanonical')), false);
+  assert.ok(g2Row.includes(`v0.24.0 · ${t('settings.aboutProtocolCanonical')}`));
+  assert.equal(g2Row.includes(t('settings.aboutProtocolClassic')), false);
 
   const gwBareAndProtoOnlyHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
@@ -1077,6 +1090,15 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   assert.match(gwBareAndProtoOnlyHtml, /v2\.0\.0/);
   assert.doesNotMatch(gwBareAndProtoOnlyHtml, /data-gateway-id="g-proto"[^>]*>[\s\S]*?>\s*·/);
+  const bareRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-bare');
+  const protoRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-proto');
+  const unknownRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-unknown');
+  assert.equal(bareRow.includes('border-border-subtle'), false);
+  assert.ok(protoRow.includes(`>${t('settings.aboutProtocolCanonical')}<`));
+  assert.equal(protoRow.includes('·'), false);
+  assert.ok(unknownRow.includes('>v2.0.0<'));
+  assert.equal(unknownRow.includes(t('settings.aboutProtocolCanonical')), false);
+  assert.equal(unknownRow.includes(t('settings.aboutProtocolClassic')), false);
 
   const aboutHtml = renderToStaticMarkup(
     React.createElement(SettingsModal, {

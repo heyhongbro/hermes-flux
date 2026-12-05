@@ -238,3 +238,46 @@ test('Titlebar collapsed omits gateway online/offline pill and preserves status 
   assert.equal(collapsedMarkup.includes('titlebar-gateway-health-btn'), false, '收起左栏时右上角不得再渲染网关健康按钮');
   assert.match(collapsedMarkup, /data-active="true"/);
 });
+
+test('Titlebar derives effectivePodMode fallback and toggles status button attributes across all pod modes', () => {
+  const baseProps = {
+    platform: 'macos',
+    title: 'Session',
+    isMaximized: false,
+    gatewayConnected: true,
+    leftRailCollapsed: false,
+    onMinimize() {},
+    onMaximize() {},
+    onClose() {},
+    onToggleLeftRail() {},
+    onToggleInspector() {},
+    onOpenSettings() {},
+  };
+  const extractStatusBtn = (html) => {
+    const match = html.match(/<button\b[^>]*data-testid="toggle-status-bar-btn"[^>]*>/);
+    assert.ok(match, 'expected toggle-status-bar-btn element');
+    return match[0];
+  };
+
+  const fallbackFiles = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, rightPodMode: undefined, inspectorCollapsed: false }));
+  assert.match(fallbackFiles, /data-right-pod-mode="files"/);
+  assert.match(extractStatusBtn(fallbackFiles), /aria-pressed="false"/);
+  assert.doesNotMatch(extractStatusBtn(fallbackFiles), /data-active="true"/);
+
+  const fallbackClosed = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, rightPodMode: undefined, inspectorCollapsed: true }));
+  assert.match(fallbackClosed, /data-right-pod-mode="closed"/);
+  assert.match(extractStatusBtn(fallbackClosed), /aria-pressed="false"/);
+  assert.doesNotMatch(extractStatusBtn(fallbackClosed), /data-active="true"/);
+
+  const statusHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, inspectorCollapsed: false, rightPodMode: 'status' }));
+  assert.match(extractStatusBtn(statusHtml), /data-active="true"/);
+  assert.match(extractStatusBtn(statusHtml), /aria-pressed="true"/);
+
+  const subagentHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, inspectorCollapsed: false, rightPodMode: 'subagent' }));
+  assert.match(extractStatusBtn(subagentHtml), /data-active="true"/);
+  assert.match(extractStatusBtn(subagentHtml), /aria-pressed="true"/);
+
+  const filesHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, inspectorCollapsed: false, rightPodMode: 'files' }));
+  assert.match(extractStatusBtn(filesHtml), /aria-pressed="false"/);
+  assert.doesNotMatch(extractStatusBtn(filesHtml), /data-active="true"/);
+});

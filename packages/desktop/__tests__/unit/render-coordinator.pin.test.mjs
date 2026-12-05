@@ -836,6 +836,14 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
       let sectionDataLoads = [];
       let navUpdateCalls = 0;
       let leftSnapshotReads = 0;
+      let syncPromptNavCalls = 0;
+      let settleInitialBottomCalls = 0;
+      let fullscreenAttrWrites = 0;
+      const origHtmlSetAttr = htmlEl.setAttribute.bind(htmlEl);
+      htmlEl.setAttribute = (k, v) => {
+        if (k === 'data-fullscreen') fullscreenAttrWrites += 1;
+        origHtmlSetAttr(k, v);
+      };
       const stableLeftSnap = {
         model: buildLeftRailModel({
           activeSessionId: 'sess-test',
@@ -851,11 +859,13 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
         connectionStatus: 'connected',
         gateways: [],
       };
+      let currentLeftSnap = stableLeftSnap;
+      let titlebarMaximized = false;
       const { coordinator, state } = createHarness({
         getTitlebarSnapshot: () => ({
           platform: 'windows',
           title: 'Flux',
-          isMaximized: false,
+          isMaximized: titlebarMaximized,
           gatewayConnected: true,
           leftRailCollapsed: false,
           inspectorCollapsed: true,
@@ -864,7 +874,7 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
         }),
         getLeftRailSnapshot: () => {
           leftSnapshotReads += 1;
-          return stableLeftSnap;
+          return currentLeftSnap;
         },
         createLeftRailActions: () => ({
           onNewChat: (mode) => newChatCalls.push(mode),
@@ -875,9 +885,16 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
           hasOlder: false,
           isLoadingOlder: false,
         }),
+        syncPromptNavigator: () => {
+          syncPromptNavCalls += 1;
+        },
+        settleInitialBottom: () => {
+          settleInitialBottomCalls += 1;
+        },
         ensureSettingsSectionData: (sec) => sectionDataLoads.push(sec),
         onMaximizeWindow: async () => {
           maxCalls += 1;
+          state.isFullScreen = !state.isFullScreen;
         },
         setPromptNavigatorUpdateHandler: (fn) => {
           if (typeof fn === 'function') navUpdateCalls += 1;
@@ -885,21 +902,40 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
       });
       state.platform = 'windows';
       state.isFullScreen = false;
+      state.isMaximized = false;
       state.appUpdate = { status: 'downloading', downloadPercent: 20 };
 
       coordinator.render();
       assert.equal(htmlEl.getAttribute('data-fullscreen'), 'false');
+      assert.equal(fullscreenAttrWrites, 1);
       assert.equal(navUpdateCalls, 1);
+      assert.equal(syncPromptNavCalls, 1);
+      assert.equal(settleInitialBottomCalls, 1);
+      const readsAfter1 = leftSnapshotReads;
 
-      // Re-render unchanged -> fingerprint prevents redundant leftRail re-push; fullscreen changes attr
+      // Re-render unchanged -> fingerprint skips updateReactLeftRail (only 1 read, not 2) and dedups data-fullscreen write
+      coordinator.render();
+      assert.equal(fullscreenAttrWrites, 1);
+      assert.equal(leftSnapshotReads, readsAfter1 + 1);
+      assert.equal(syncPromptNavCalls, 2);
+      assert.equal(settleInitialBottomCalls, 2);
+
+      // Change leftSnap reference & flip isFullScreen + isMaximized -> pushes both leftRail & fullscreen & titlebar
+      currentLeftSnap = { ...stableLeftSnap };
       state.isFullScreen = true;
+      titlebarMaximized = true;
+      state.isMaximized = true;
+      const readsBeforeSnapChange = leftSnapshotReads;
       coordinator.render();
       assert.equal(htmlEl.getAttribute('data-fullscreen'), 'true');
+      assert.equal(fullscreenAttrWrites, 2);
+      assert.equal(leftSnapshotReads, readsBeforeSnapChange + 2);
 
-      // Change appUpdate -> fingerprint mismatch pushes leftRail update
+      // Change appUpdate with same leftSnap reference -> gwKey mismatch pushes leftRail update
       state.appUpdate = { status: 'downloading', downloadPercent: 80 };
+      const readsBeforeGwChange = leftSnapshotReads;
       coordinator.render();
-      assert.ok(leftSnapshotReads >= 3);
+      assert.equal(leftSnapshotReads, readsBeforeGwChange + 2);
 
       const flushReact = async () => {
         for (let i = 0; i < 4; i += 1) {
@@ -917,8 +953,18 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
       await flushReact();
       const maxBtn = findByAttr(titlebarHost, 'id', 'win-max-btn');
       assert.ok(maxBtn, 'Titlebar should mount maximize button');
+      const maxTitleWhenTrue = maxBtn.attributes?.title;
+      titlebarMaximized = false;
+      state.isMaximized = false;
+      coordinator.render();
+      await flushReact();
+      assert.notEqual(findByAttr(titlebarHost, 'id', 'win-max-btn')?.attributes?.title, maxTitleWhenTrue, 'syncTitlebar must update maximize glyph/title when state.isMaximized flips');
+
+      const navBeforeMax = syncPromptNavCalls;
       await invokeClick(maxBtn);
       assert.equal(maxCalls, 1);
+      assert.equal(syncPromptNavCalls, navBeforeMax + 1, 'onMaximize handler must invoke render() after onMaximizeWindow resolves');
+      assert.equal(htmlEl.getAttribute('data-fullscreen'), 'false');
 
       const newChatBtn = findByAttr(titlebarHost, 'id', 'titlebar-new-chat-btn');
       assert.ok(newChatBtn, 'Titlebar should mount new chat button');
