@@ -90,11 +90,11 @@ test('模型选择器交互接线守卫', async (t) => {
     );
   });
 
-  await t.test('3. 模型行悬停必须驱动二级级联', () => {
-    assert.ok(rendererSource.includes('el.onmouseenter = () => {'), '行悬停必须绑定');
-    assert.ok(rendererSource.includes('showModelCascade(el)'), '悬停必须调用定位函数');
-    assert.ok((cascadeSource || rendererSource).includes("getElementById('model-reasoning-cascade')") || rendererSource.includes("getElementById('model-reasoning-cascade')"), '必须锚定级联面板');
-    assert.ok((cascadeSource || rendererSource).includes('model-cascade--flip'), '右侧空间不足时必须能翻到左侧');
+  await t.test('3. 底部 48px 思考深度推拉区必须挂载、实时同步触发文案并安全释放', () => {
+    assert.ok(dropdownSource.includes("getElementById('dock-reasoning-scrubber')"), '必须锚定底部推拉区节点');
+    assert.ok(dropdownSource.includes('mountReasoningDepthScrubber(root,'), '必须挂载共享思考深度推拉引擎');
+    assert.ok(dropdownSource.includes('disposeReasoningScrubber()'), '关闭与卸载必须销毁 rAF 与事件监听');
+    assert.ok(dropdownSource.includes('.composer-ctrl__level'), '推拉选档必须实时同步底部按钮思考等级文案');
   });
 
   await t.test('4. 点空白收起必须走 capture 阶段且白名单完整', () => {
@@ -106,7 +106,7 @@ test('模型选择器交互接线守卫', async (t) => {
     );
     // 【精确匹配】不能用 includes('true,')：注释里随便写一个 true, 就能骗过断言
     assert.match(pointerdown, /\}\s*,\s*true\s*,?\s*\)/, '必须在 capture 阶段注册（冒泡会被行内 stopPropagation 掐断）');
-    for (const id of ['dock-model-dropdown', 'dock-model-selector-btn', 'model-reasoning-cascade']) {
+    for (const id of ['dock-model-dropdown', 'dock-model-selector-btn']) {
       assert.ok(pointerdown.includes(`getElementById('${id}')`), `白名单必须包含 ${id}`);
     }
     assert.ok(
@@ -120,71 +120,38 @@ test('模型选择器交互接线守卫', async (t) => {
     assert.ok(!rendererSource.includes('dock-reasoning-dropdown'), '旧思考下拉引用必须移除');
   });
 
-  await t.test('6. 键盘路径：行聚焦唤醒级联、级联项可聚焦、Esc 回退', () => {
-    // 【精确断言】必须验证 onfocus 的**函数体**真的唤醒级联：
-    // 只查 `el.onfocus = () => {` 存在，把函数体掏空同样能通过（假绿）。
-    const focusBlock = rendererSource.slice(
-      rendererSource.indexOf('el.onfocus = () => {'),
-      rendererSource.indexOf('el.onblur = () => {'),
-    );
-    assert.ok(focusBlock.length > 0, '模型行必须有 onfocus');
-    assert.ok(focusBlock.includes('showModelCascade(el)'), 'onfocus 函数体必须真正唤醒级联');
-    assert.ok(rendererSource.includes('el.onkeydown = (e) => {'), '模型行必须有键盘导航');
-    const arrowRightBlock = rendererSource.slice(
-      rendererSource.indexOf("if (e.key === 'ArrowRight')"),
-      rendererSource.indexOf("if (e.key === 'Enter' || e.key === ' ')"),
-    );
-    assert.ok(arrowRightBlock.includes("el.dataset.locked === 'true'"), 'ArrowRight 必须拦截锁定行');
-    assert.ok(arrowRightBlock.includes('cascadeSuppressUntil = 0'), '主动按 → 展开不能被之前的抑制窗口拦住');
-    const pickBlock = rendererSource.slice(
-      rendererSource.indexOf('function pickReasoningLevel'),
-      rendererSource.indexOf('function scheduleHideModelCascade'),
-    );
-    assert.ok(pickBlock.length > 0, '点击与键盘必须共用同一应用路径 pickReasoningLevel');
-    assert.ok(pickBlock.includes('LEVELS.has(raw)'), 'data-level 必须过白名单再断言类型，禁止裸 as');
-
-    // 级联内部键盘导航（↑↓ Home End 与 Esc/← 退回原行）必须真实存在，不能只测首次进入
-    const cascadeKeyStart = rendererSource.indexOf("const items = [...cascade.querySelectorAll<HTMLElement>('.model-cascade__item')]");
-    const cascadeKeyEnd = rendererSource.indexOf('function pickReasoningLevel');
-    const cascadeKbBlock = rendererSource.slice(cascadeKeyStart, cascadeKeyEnd);
-    assert.ok(cascadeKbBlock.length > 0, '必须存在级联项键盘导航块');
-    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape', 'ArrowLeft']) {
-      assert.ok(cascadeKbBlock.includes(`'${key}'`), `级联导航缺失按键 ${key}`);
+  await t.test('6. 键盘路径：模型行支持上下/首尾/确认，推拉与选档走白名单校验', () => {
+    assert.ok(dropdownSource.includes('el.onkeydown = (e) => {'), '模型行必须有键盘导航');
+    for (const key of ['Enter', 'ArrowDown', 'ArrowUp', 'Home', 'End']) {
+      assert.ok(dropdownSource.includes(`'${key}'`), `模型行键盘导航缺失按键 ${key}`);
     }
-    assert.ok(cascadeKbBlock.includes('cascadeSuppressUntil'), 'Esc 退回原行必须开启抑制窗口，否则会触发 onfocus 立刻重弹');
-  });
-
-  await t.test('7. 级联定位必须做垂直夹取，避免短视口末尾档位点不到', () => {
-    const showBlock = cascadeSource || rendererSource.slice(
-      rendererSource.indexOf('function showModelCascade'),
-      rendererSource.indexOf('function updateModelDropdownSubtree'),
+    const pickBlock = dropdownSource.slice(
+      dropdownSource.indexOf('function pickReasoningLevel'),
+      dropdownSource.indexOf('function scheduleHideModelCascade'),
     );
-    assert.ok(showBlock.includes('window.innerHeight'), '必须读取视口高度');
-    assert.ok(showBlock.includes('Math.min(Math.max('), '必须对 top 做 clamp');
-    assert.ok(showBlock.includes('viewportBottom'), '必须按视口底部夹取');
-    assert.ok(showBlock.includes('model-cascade--inset'), '双侧空间不足时必须切到内缩模式防水平溢出');
+    assert.ok(pickBlock.length > 0, '必须保留 pickReasoningLevel 入口');
+    assert.ok(pickBlock.includes('LEVELS.has(raw)'), 'data-level 必须过白名单再断言类型，禁止裸 as');
   });
 
-  await t.test('8. 列表滚动必须收起级联，避免面板与行错位', () => {
-    const at = rendererSource.indexOf(".addEventListener('scroll'");
-    assert.ok(at > 0, '滚动容器必须绑定 scroll');
-    assert.ok(
-      rendererSource.slice(at, at + 300).includes('hideModelCascade'),
-      '滚动时必须收起（面板不在滚动容器内，无法跟随）',
+  await t.test('7. 关闭、选模型与 dispose 均须销毁推拉动画句柄防止后台空转', () => {
+    const hideBlock = dropdownSource.slice(
+      dropdownSource.indexOf('function hideModelCascade'),
+      dropdownSource.indexOf('function bindModelDropdownEvents'),
     );
+    assert.ok(hideBlock.includes('disposeReasoningScrubber()'), 'hideModelCascade 必须释放推拉句柄');
+    const disposeBlock = dropdownSource.slice(dropdownSource.indexOf('function dispose()'));
+    assert.ok(disposeBlock.includes('disposeReasoningScrubber()'), 'dispose 必须释放推拉句柄');
   });
 
-  await t.test('9. 打开下拉必须先清空搜索词，避免看到上一次过滤后的残缺列表', () => {
+  await t.test('8. 打开下拉必须先清空搜索词，避免看到上一次过滤后的残缺列表', () => {
     const openBlock = rendererSource.slice(
       rendererSource.indexOf('modelBtn.onclick'),
       rendererSource.indexOf('// Bind dropdown options'),
     );
     assert.ok(openBlock.includes('resetModelSearchOnOpen()'), '打开时必须无条件调用 resetModelSearchOnOpen()');
-    // 【行为化】清空逻辑必须落在独立函数里，且函数体真的清空并重建——
-    // 文本存在不等于执行可达：`if (false) { state.modelSearchQuery = '' }` 同样含这段文本。
-    const fnBlock = rendererSource.slice(
-      rendererSource.indexOf('function resetModelSearchOnOpen'),
-      rendererSource.indexOf('function showModelCascade'),
+    const fnBlock = dropdownSource.slice(
+      dropdownSource.indexOf('function resetModelSearchOnOpen'),
+      dropdownSource.indexOf('function showModelCascade'),
     );
     assert.ok(fnBlock.length > 0, '必须存在 resetModelSearchOnOpen');
     assert.ok(fnBlock.includes("state.modelSearchQuery = ''"), '函数体必须清空搜索词');
@@ -194,17 +161,6 @@ test('模型选择器交互接线守卫', async (t) => {
       !/if\s*\(\s*state\.modelSearchQuery\s*\)/.test(fnBlock),
       '清空逻辑不得挂在 if (state.modelSearchQuery) 里——条件为假时整段跳过',
     );
-  });
-
-  await t.test('10. 选完等级必须把焦点还给原模型行（键盘用户不得掉回 body）', () => {
-    const pickBlock = rendererSource.slice(
-      rendererSource.indexOf('function pickReasoningLevel'),
-      rendererSource.indexOf('function resetModelSearchOnOpen'),
-    );
-    assert.ok(pickBlock.length > 0);
-    assert.ok(pickBlock.includes('returnToModel'), '必须记下原行');
-    assert.ok(pickBlock.includes('.focus({ preventScroll: true })'), '必须把焦点还回该行');
-    assert.ok(!pickBlock.includes('.blur('), '禁止 blur 到 body：那会让 Tab 序从头开始');
   });
 
   await t.test('11. 打开/关闭必须同步 aria-expanded 与 lastInputDockSnapshot.modelMenuOpen', () => {

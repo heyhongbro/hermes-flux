@@ -27,6 +27,9 @@ import {
   type I18nKey,
   type RenderInputDockSnapshot,
   type ComposerBadgeItem,
+  type ReasoningDepthScrubberHandle,
+  mountReasoningDepthScrubber,
+  reasoningLevelLabel,
   renderModelPickerTree,
   renderInputDock,
   hasDockSnapshotChanged,
@@ -101,6 +104,9 @@ export class InputDockController {
   private isComposing = false;
   private localQueueSeq = 0;
   private readonly modelCascadeManager: ModelCascadeManager;
+  private reasoningScrubberHandle: ReasoningDepthScrubberHandle | null = null;
+  private reasoningScrubberRoot: HTMLElement | null = null;
+  private modelFilterTab: 'all' | 'fav' | 'recent' = 'all';
 
   constructor(private readonly deps: InputDockControllerDeps) {
     this.modelCascadeManager = new ModelCascadeManager({
@@ -690,15 +696,51 @@ export class InputDockController {
    * 模型搜索清空与展开对齐
    */
   public resetModelSearchOnOpen(): void {
+    this.modelFilterTab = 'all';
     this.deps.commitState({ modelSearchQuery: '' });
     this.deps.onModelMenuStateChange?.(true);
     this.updateModelDropdownSubtree();
+  }
+
+  private disposeReasoningScrubber(): void {
+    this.reasoningScrubberHandle?.dispose();
+    this.reasoningScrubberHandle = null;
+    this.reasoningScrubberRoot = null;
+  }
+
+  private syncReasoningScrubber(): void {
+    if (typeof document === 'undefined') return;
+    const state = this.deps.getState();
+    const dropdown = document.getElementById('dock-model-dropdown');
+    const root = document.getElementById('dock-reasoning-scrubber');
+    const isOpen = Boolean(state.modelMenuOpen) && (!dropdown || dropdown.style.display !== 'none');
+    if (!isOpen || !root) {
+      this.disposeReasoningScrubber();
+      return;
+    }
+    if (this.reasoningScrubberHandle && this.reasoningScrubberRoot === root) {
+      this.reasoningScrubberHandle.setLevel(state.reasoningLevel);
+      return;
+    }
+    this.disposeReasoningScrubber();
+    this.reasoningScrubberRoot = root;
+    this.reasoningScrubberHandle = mountReasoningDepthScrubber(root, {
+      initialLevel: state.reasoningLevel,
+      onSelectLevel: (level) => {
+        const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
+        if (levelEl) levelEl.textContent = reasoningLevelLabel(level);
+        if (this.deps.switchReasoning) {
+          void this.deps.switchReasoning(level);
+        }
+      },
+    });
   }
 
   /**
    * 关闭模型选择菜单
    */
   public closeModelMenu(): void {
+    this.disposeReasoningScrubber();
     this.modelCascadeManager.hide();
     this.deps.commitState({ modelMenuOpen: false });
     if (typeof document !== 'undefined') {
@@ -728,6 +770,7 @@ export class InputDockController {
       favoriteModels: state.favoriteModels,
       recentModels: state.recentModels,
       modelSearchQuery: state.modelSearchQuery,
+      modelFilterTab: this.modelFilterTab,
       collapsedProviders: state.collapsedProviders,
       reasoningLevel: state.reasoningLevel,
       approvalMode: state.approvalMode,
@@ -744,22 +787,13 @@ export class InputDockController {
     const raw = item.getAttribute('data-level');
     if (!raw || !LEVELS.has(raw)) return;
     const level = raw as AppState['reasoningLevel'];
-    const state = this.deps.getState();
-    const returnToModel = state.modelCascadeModel ?? null;
-
-    this.modelCascadeManager.armSuppression(null, 600);
-    this.modelCascadeManager.hide();
+    this.reasoningScrubberHandle?.setLevel(level);
+    if (typeof document !== 'undefined') {
+      const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
+      if (levelEl) levelEl.textContent = reasoningLevelLabel(level);
+    }
     if (this.deps.switchReasoning) {
       void this.deps.switchReasoning(level);
-    }
-
-    if (returnToModel && typeof requestAnimationFrame !== 'undefined') {
-      requestAnimationFrame(() => {
-        if (typeof document !== 'undefined') {
-          const row = document.querySelector<HTMLElement>(`.model-option[data-model="${CSS.escape(returnToModel)}"]`);
-          row?.focus({ preventScroll: true });
-        }
-      });
     }
   }
 
@@ -779,6 +813,22 @@ export class InputDockController {
         this.updateModelDropdownSubtree();
       };
     }
+
+    // 1b. 视图切换胶囊（全部 / 收藏 / 最近）
+    document.querySelectorAll('.model-dropdown__tab').forEach((tabBtn) => {
+      const btn = tabBtn as HTMLElement;
+      const tab = btn.getAttribute('data-model-tab');
+      const isActive = tab === this.modelFilterTab;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (tab === 'all' || tab === 'fav' || tab === 'recent') {
+          this.modelFilterTab = tab;
+          this.updateModelDropdownSubtree();
+        }
+      };
+    });
 
     // 2. 收藏切换
     const state = this.deps.getState();
@@ -804,14 +854,7 @@ export class InputDockController {
       };
     });
 
-    // 3. 滚动收起级联
-    const scrollList = document.getElementById('model-picker-scroll-list');
-    if (scrollList && !scrollList.dataset.cascadeScrollBound) {
-      scrollList.dataset.cascadeScrollBound = 'true';
-      scrollList.addEventListener('scroll', () => this.modelCascadeManager.hide(), { passive: true });
-    }
-
-    // 4. Provider 分组折叠
+    // 3. Provider 分组折叠
     document.querySelectorAll('.model-provider-group-header').forEach((header) => {
       const el = header as HTMLElement;
       const toggle = () => {
@@ -823,7 +866,6 @@ export class InputDockController {
         if (idx >= 0) collapsed.splice(idx, 1);
         else collapsed.push(slug);
         this.deps.commitState({ collapsedProviders: collapsed });
-        this.modelCascadeManager.hide();
         this.updateModelDropdownSubtree();
       };
       el.onclick = (e) => {
@@ -838,7 +880,7 @@ export class InputDockController {
       };
     });
 
-    // 5. 模型行点击与级联
+    // 4. 模型行点击与键盘导航
     document.querySelectorAll('.model-option').forEach((opt) => {
       const el = opt as HTMLElement;
       el.onclick = (e) => {
@@ -846,7 +888,7 @@ export class InputDockController {
         if (el.dataset.locked === 'true') return;
         const model = el.getAttribute('data-model');
         const provider = el.getAttribute('data-provider') || undefined;
-        this.modelCascadeManager.hide();
+        this.disposeReasoningScrubber();
         this.deps.commitState({ modelMenuOpen: false });
         if (model && this.deps.switchModel) {
           void this.deps.switchModel(model, provider);
@@ -854,41 +896,7 @@ export class InputDockController {
           this.deps.requestRender();
         }
       };
-      el.onmouseenter = () => {
-        if (el.dataset.locked === 'true') return;
-        this.modelCascadeManager.show(el);
-      };
-      el.onmouseleave = () => {
-        this.modelCascadeManager.scheduleHide();
-      };
-      el.onfocus = () => {
-        if (el.dataset.locked === 'true') return;
-        this.modelCascadeManager.show(el);
-      };
-      el.onblur = () => {
-        const ownerModel = el.getAttribute('data-model') || undefined;
-        if (typeof window !== 'undefined') {
-          window.setTimeout(() => {
-            const cascade = document.getElementById('model-reasoning-cascade');
-            if (cascade && cascade.contains(document.activeElement)) return;
-            if (this.deps.getState().modelCascadeModel !== ownerModel) return;
-            this.modelCascadeManager.scheduleHide();
-          }, 0);
-        }
-      };
       el.onkeydown = (e) => {
-        if (e.key === 'ArrowRight') {
-          if (el.dataset.locked === 'true') return;
-          const cascade = document.getElementById('model-reasoning-cascade');
-          const first = cascade?.querySelector<HTMLElement>('.model-cascade__item');
-          if (first) {
-            e.preventDefault();
-            e.stopPropagation();
-            this.modelCascadeManager.show(el);
-            first.focus();
-          }
-          return;
-        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           el.click();
@@ -911,53 +919,8 @@ export class InputDockController {
       };
     });
 
-    // 6. 二级级联内部事件
-    const cascade = document.getElementById('model-reasoning-cascade');
-    if (cascade) {
-      cascade.onmouseenter = () => this.modelCascadeManager.cancelHide();
-      cascade.onmouseleave = () => this.modelCascadeManager.scheduleHide();
-      const items = [...cascade.querySelectorAll<HTMLElement>('.model-cascade__item')];
-      items.forEach((el, index) => {
-        el.onclick = (e) => {
-          e.stopPropagation();
-          this.pickReasoningLevel(el);
-        };
-        el.onkeydown = (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            e.stopPropagation();
-            this.pickReasoningLevel(el);
-            return;
-          }
-          if (e.key === 'Escape' || e.key === 'ArrowLeft') {
-            e.preventDefault();
-            e.stopPropagation();
-            const currModel = this.deps.getState().modelCascadeModel;
-            if (currModel) {
-              this.modelCascadeManager.armSuppression(currModel, 400);
-            }
-            this.modelCascadeManager.hide();
-            if (currModel) {
-              document.querySelector<HTMLElement>(`.model-option[data-model="${CSS.escape(currModel)}"]`)?.focus({
-                preventScroll: true,
-              });
-            }
-            return;
-          }
-          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
-          e.preventDefault();
-          const next =
-            e.key === 'Home'
-              ? 0
-              : e.key === 'End'
-                ? items.length - 1
-                : e.key === 'ArrowDown'
-                  ? Math.min(items.length - 1, index + 1)
-                  : Math.max(0, index - 1);
-          items[next]?.focus();
-        };
-      });
-    }
+    // 5. 底部 48px 思考深度推拉器挂载/同步
+    this.syncReasoningScrubber();
   }
 
   /**
@@ -996,8 +959,7 @@ export class InputDockController {
     if (!state.modelMenuOpen || !target || typeof document === 'undefined') return;
     const dropdown = document.getElementById('dock-model-dropdown');
     const trigger = document.getElementById('dock-model-selector-btn');
-    const cascade = document.getElementById('model-reasoning-cascade');
-    if (dropdown?.contains(target) || trigger?.contains(target) || cascade?.contains(target)) return;
+    if (dropdown?.contains(target) || trigger?.contains(target)) return;
     this.closeModelMenu();
   }
 

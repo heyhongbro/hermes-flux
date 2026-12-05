@@ -27,7 +27,13 @@ import { MODEL_VENDOR_IDS } from '@hermes-flux/core';
 import { renderInputDock, renderModelPickerTree, resolveModelPickerRows } from '../../dist/components/InputDock/InputDock.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ICON_DIR = path.resolve(HERE, '..', '..', 'src', 'icons', 'lobe');
+const LOCAL_ICON_DIR = path.resolve(HERE, '..', '..', 'src', 'icons', 'lobe');
+const SANDBOX_MARKER = `${path.sep}.stryker-tmp${path.sep}`;
+const ICON_DIR = fs.existsSync(LOCAL_ICON_DIR)
+  ? LOCAL_ICON_DIR
+  : HERE.includes(SANDBOX_MARKER)
+    ? path.resolve(HERE.slice(0, HERE.indexOf(SANDBOX_MARKER)), 'packages', 'ui', 'src', 'icons', 'lobe')
+    : LOCAL_ICON_DIR;
 
 test('resolveVendorIconVariant - 四档形态判定', async (t) => {
   await t.test('只有 mono 的厂商（标识本身是黑色）永远 mono', () => {

@@ -231,4 +231,224 @@ test('DropdownKeybindController - 模型下拉与全局热键领域纯行为测�
     assert.equal(sideEffects.settingsExit, 0, 'ConfirmModal 在顶层时不得触发设置页离场');
     assert.equal(state.isSettingsOpen, true);
   });
+
+  await t.test('11. bindModelDropdownEvents 挂载 48px 思考深度推拉区、视图胶囊、分组折叠、键盘与外部点击释放', async () => {
+    const prevDoc = globalThis.document;
+    const { state, controller, sideEffects } = createHarness();
+    state.favoriteModels = ['anthropic/claude-3-opus'];
+    state.recentModels = ['anthropic/claude-3-opus'];
+    const levelLabelEl = { textContent: '' };
+    const scrollListEl = { innerHTML: '' };
+    const docListeners = new Map();
+    const createStopsAndTrack = () => {
+      const stopListeners = new Map();
+      const makeStop = (lvl) => ({
+        classList: { toggle() {} },
+        getAttribute: (k) => (k === 'data-level' ? lvl : null),
+        setAttribute() {},
+        addEventListener: (t, fn) => {
+          if (t === 'click') stopListeners.set(lvl, fn);
+        },
+        removeEventListener: (t) => {
+          if (t === 'click') stopListeners.delete(lvl);
+        },
+      });
+      const stops = ['none', 'default', 'low', 'high', 'max'].map(makeStop);
+      const track = {
+        dataset: {},
+        classList: { add() {}, remove() {} },
+        setAttribute() {},
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      const root = {
+        querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
+        querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
+      };
+      return { root, track, stops, stopListeners };
+    };
+    const scrubberA = createStopsAndTrack();
+    const scrubberB = createStopsAndTrack();
+    let currentScrubber = scrubberA.root;
+    let dropdownContains = false;
+    let triggerContains = false;
+    const dropdown = { style: { display: 'block' }, contains: () => dropdownContains };
+    const triggerEl = { setAttribute() {}, contains: () => triggerContains };
+    let optionClicks = 0;
+    const optionRow = {
+      dataset: { locked: 'false' },
+      offsetParent: dropdown,
+      getAttribute: (k) => (k === 'data-model' ? 'anthropic/claude-3-opus' : k === 'data-provider' ? 'anthropic' : null),
+      click() {
+        optionClicks += 1;
+        this.onclick?.({ stopPropagation() {} });
+      },
+      focus() {},
+    };
+    const groupHeader = {
+      getAttribute: (k) => (k === 'data-provider' ? 'anthropic' : null),
+    };
+    const makeTab = (tab) => {
+      const attrs = { 'data-model-tab': tab };
+      const classes = new Set();
+      return {
+        classList: {
+          toggle(c, force) {
+            if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c) => classes.has(c),
+        },
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        setAttribute: (k, v) => {
+          attrs[k] = String(v);
+        },
+      };
+    };
+    const tabBtns = ['all', 'fav', 'recent', 'bogus'].map(makeTab);
+
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'dock-model-dropdown') return dropdown;
+        if (id === 'dock-reasoning-scrubber') return currentScrubber;
+        if (id === 'dock-model-selector-btn') return triggerEl;
+        if (id === 'model-picker-scroll-list') return scrollListEl;
+        return null;
+      },
+      querySelector(sel) {
+        if (sel === '#dock-model-selector-btn .composer-ctrl__level') return levelLabelEl;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.model-option') return [optionRow];
+        if (sel === '.model-provider-group-header') return [groupHeader];
+        if (sel === '.model-dropdown__tab') return tabBtns;
+        return [];
+      },
+      addEventListener(type, fn) {
+        docListeners.set(type, fn);
+      },
+      removeEventListener() {},
+    };
+
+    try {
+      controller.setupOutsideClickHandlers(globalThis.document);
+      state.modelMenuOpen = true;
+      state.reasoningLevel = 'default';
+      controller.bindModelDropdownEvents();
+      assert.equal(scrubberA.stopListeners.size, 5, '菜单打开时必须挂载 5 档思考推拉事件');
+      assert.equal(tabBtns[0].classList.contains('is-active'), true);
+      assert.equal(tabBtns[0].getAttribute('aria-selected'), 'true');
+      assert.equal(tabBtns[1].getAttribute('aria-selected'), 'false');
+
+      // 再次绑定同一根节点走 setLevel 复用路径
+      state.reasoningLevel = 'low';
+      controller.bindModelDropdownEvents();
+      assert.equal(scrubberA.track.dataset.level, 'low');
+
+      // 点击 max 档触发 switchReasoning 并同步触发按钮文案
+      let stopPropCalled = false;
+      scrubberA.stopListeners.get('max')?.({ stopPropagation() { stopPropCalled = true; }, currentTarget: scrubberA.stops[4] });
+      assert.equal(stopPropCalled, true);
+      assert.equal(sideEffects.switchedReasoning, 'max');
+      assert.ok(levelLabelEl.textContent.length > 0);
+
+      // pickReasoningLevel 直接同步文案并调用 switchReasoning
+      levelLabelEl.textContent = '';
+      controller.pickReasoningLevel({ getAttribute: () => 'high' });
+      assert.equal(sideEffects.switchedReasoning, 'high');
+      assert.ok(levelLabelEl.textContent.length > 0);
+
+      // 视图胶囊切换：fav / recent / all + bogus 忽略 + stopPropagation
+      let tabStopped = false;
+      tabBtns[1].onclick?.({ stopPropagation() { tabStopped = true; } });
+      assert.equal(tabStopped, true);
+      assert.equal(tabBtns[1].classList.contains('is-active'), true);
+      assert.equal(tabBtns[1].getAttribute('aria-selected'), 'true');
+      assert.equal(tabBtns[0].getAttribute('aria-selected'), 'false');
+      assert.ok(scrollListEl.innerHTML.includes('Opus'));
+
+      tabBtns[2].onclick?.({ stopPropagation() {} });
+      assert.equal(tabBtns[2].classList.contains('is-active'), true);
+      assert.equal(tabBtns[1].classList.contains('is-active'), false);
+
+      scrollListEl.innerHTML = 'sentinel';
+      tabBtns[3].onclick?.({ stopPropagation() {} });
+      assert.equal(scrollListEl.innerHTML, 'sentinel', '未知视图标识不得触发重渲染');
+      tabBtns[0].onclick?.({ stopPropagation() {} });
+      assert.equal(tabBtns[0].classList.contains('is-active'), true);
+
+      // provider 分组折叠/展开切换并更新列表子树
+      scrollListEl.innerHTML = '';
+      groupHeader.onclick?.({ stopPropagation() {} });
+      assert.deepEqual(state.collapsedProviders, ['anthropic']);
+      assert.ok(scrollListEl.innerHTML.length > 0);
+      groupHeader.onclick?.({ stopPropagation() {} });
+      assert.deepEqual(state.collapsedProviders, []);
+
+      // 替换 scrubber 根节点会先释放旧实例再挂载新实例
+      currentScrubber = scrubberB.root;
+      controller.bindModelDropdownEvents();
+      assert.equal(scrubberA.stopListeners.size, 0);
+      assert.equal(scrubberB.stopListeners.size, 5);
+
+      // dropdown 隐藏时 syncReasoningScrubber 必须释放推拉区
+      dropdown.style.display = 'none';
+      controller.showModelCascade(optionRow);
+      assert.equal(scrubberB.stopListeners.size, 0);
+      dropdown.style.display = 'block';
+      controller.bindModelDropdownEvents();
+      assert.equal(scrubberB.stopListeners.size, 5);
+
+      // 外部 pointerdown：点在 dropdown 或 trigger 内保持打开，点在外部关闭并释放推拉区
+      const pointerHandler = docListeners.get('pointerdown');
+      dropdownContains = true;
+      pointerHandler?.({ target: {} });
+      assert.equal(state.modelMenuOpen, true);
+      assert.equal(scrubberB.stopListeners.size, 5);
+      dropdownContains = false;
+      triggerContains = true;
+      pointerHandler?.({ target: {} });
+      assert.equal(state.modelMenuOpen, true);
+      triggerContains = false;
+      pointerHandler?.({ target: {} });
+      assert.equal(state.modelMenuOpen, false);
+      assert.equal(dropdown.style.display, 'none');
+      assert.equal(scrubberB.stopListeners.size, 0);
+
+      // 重新打开并通过键盘 Space / Enter 与无关键校验
+      state.modelMenuOpen = true;
+      dropdown.style.display = 'block';
+      controller.bindModelDropdownEvents();
+      assert.equal(scrubberB.stopListeners.size, 5);
+      let prevented = false;
+      optionRow.onkeydown?.({ key: 'ArrowDown', preventDefault() { prevented = true; } });
+      assert.equal(prevented, true);
+      optionRow.onkeydown?.({ key: 'x', preventDefault() {} });
+      assert.equal(optionClicks, 0);
+      optionRow.onkeydown?.({ key: ' ', preventDefault() {} });
+      assert.equal(optionClicks, 1);
+      assert.equal(state.modelMenuOpen, false);
+      assert.equal(scrubberB.stopListeners.size, 0);
+
+      // Enter 确认 + controller.dispose() 释放活动推拉区
+      state.modelMenuOpen = true;
+      dropdown.style.display = 'block';
+      controller.bindModelDropdownEvents();
+      controller.dispose();
+      assert.equal(scrubberB.stopListeners.size, 0, 'dispose 必须清理活动中的推拉区');
+      state.modelMenuOpen = true;
+      dropdown.style.display = 'block';
+      controller.bindModelDropdownEvents();
+      optionRow.onkeydown?.({ key: 'Enter', preventDefault() {} });
+      assert.equal(optionClicks, 2);
+      assert.equal(state.modelMenuOpen, false);
+
+      controller.scheduleHideModelCascade();
+      controller.cancelHideModelCascade();
+      controller.hideModelCascade();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

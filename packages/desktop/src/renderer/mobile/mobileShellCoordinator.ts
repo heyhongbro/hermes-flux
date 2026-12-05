@@ -133,6 +133,7 @@ export interface MobileShellCoordinatorDeps {
   sendGroupMessage: (roomId: string, text: string) => Promise<void>;
   interruptTurn: () => Promise<void>;
   switchModel: (model: string, provider?: string) => Promise<void>;
+  switchReasoning?: (level: AppState['reasoningLevel']) => Promise<void>;
   fetchModelOptions?: () => Promise<void> | void;
   openAttachmentPicker?: () => void;
   onFilesPicked?: (files: FileList | File[]) => Promise<void> | void;
@@ -572,14 +573,12 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       messagesCount: state.messages.length,
       selectedModel: state.selectedModel,
       currentProvider: state.currentProvider,
+      reasoningLevel: state.reasoningLevel,
       approvalMode: state.approvalMode,
       interactivePrompts: deps.interactivePromptService?.getActivePromptsForCurrentFocus() ?? [],
-      activeInteractivePromptKey:
-        deps.interactivePromptService?.getActivePromptKeyForCurrentFocus() ?? null,
-      interactiveDockCollapsed:
-        deps.interactivePromptService?.isCollapsedForCurrentFocus() ?? false,
-      backgroundWaitingSummaries:
-        deps.interactivePromptService?.getBackgroundWaitingSummaries() ?? [],
+      activeInteractivePromptKey: deps.interactivePromptService?.getActivePromptKeyForCurrentFocus() ?? null,
+      interactiveDockCollapsed: deps.interactivePromptService?.isCollapsedForCurrentFocus() ?? false,
+      backgroundWaitingSummaries: deps.interactivePromptService?.getBackgroundWaitingSummaries() ?? [],
       availableModels: state.availableModels,
       modelDetails,
       attachments: state.attachments,
@@ -1049,12 +1048,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       stageComposerDraft = null;
       deps.onCancelRollback?.();
     },
-    onSelectModel: (model, provider) => {
-      void deps.switchModel(model, provider);
-    },
-    onSelectApprovalMode: (mode) => {
-      void deps.switchApproval?.(mode);
-    },
+    onSelectModel: (model, provider) => { void deps.switchModel(model, provider); },
+    onSelectReasoning: (level) => { void deps.switchReasoning?.(level); },
+    onSelectApprovalMode: (mode) => { void deps.switchApproval?.(mode); },
     onReplyInteractive: async (prompt, payload) => {
       if (deps.interactivePromptService) {
         return await deps.interactivePromptService.submitReply(prompt, payload);

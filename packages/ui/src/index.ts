@@ -104,6 +104,7 @@ export * from './components/Modal/ConfirmModal.js';
 export * from './components/ContextMenu/ContextMenu.js';
 export * from './lib/globalTooltip.js';
 export * from './lib/autoHideScrollbars.js';
+export * from './lib/reasoningDepthScrubber.js';
 export * from './utils/imagePreprocessor.js';
 export * from './components-react/primitives/index.js';
 export { StatusBar, type StatusBarProps } from './components-react/StatusBar.js';

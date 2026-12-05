@@ -609,3 +609,148 @@
     box-sizing: border-box;
   }
 }
+
+/*
+ * 方案 B · 温润器物 Glass 共享浮层材质层（跨 5 套皮肤自适应深浅）。
+ *
+ * 设计意图(Why)：全站 5 套皮肤里 --card 与 --popover 同色且 100% 不透明，导致浮层里
+ *   bg-popover 看不到毛玻璃穿透，bg-card / bg-input 叠在 bg-popover 上几乎融成一团。
+ *   这组语义材质类放在 layer 之外，天然高于 utilities 层（无需 !important），
+ *   为模型切换、/ 与 @、设置模型弹框统一提供真实半透毛玻璃、内凹槽与双列微卡片质感。
+ */
+.surface-glass {
+  background-color: var(--popover);
+  background-color: color-mix(in srgb, var(--popover) 84%, transparent);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-radius: calc(var(--radius-window) + 4px);
+  box-shadow:
+    0 24px 60px -14px color-mix(in srgb, var(--background) 82%, transparent),
+    var(--shadow-window),
+    var(--specular-line);
+}
+
+[data-theme="jade-white"] .surface-glass,
+[data-theme="suet-jade"] .surface-glass,
+[data-theme="warm-paper"] .surface-glass,
+[data-theme="ayu-light"] .surface-glass,
+[data-appearance="light"] .surface-glass {
+  background-color: var(--popover);
+  background-color: color-mix(in srgb, var(--popover) 95%, transparent);
+  box-shadow:
+    0 20px 48px -14px color-mix(in srgb, var(--foreground) 12%, transparent),
+    0 4px 12px color-mix(in srgb, var(--foreground) 5%, transparent),
+    var(--specular-line);
+}
+
+.surface-inset {
+  background-color: var(--input);
+  background-color: color-mix(in srgb, var(--background) 58%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--background) 42%, transparent);
+}
+
+[data-theme="jade-white"] .surface-inset,
+[data-theme="suet-jade"] .surface-inset,
+[data-theme="warm-paper"] .surface-inset,
+[data-theme="ayu-light"] .surface-inset,
+[data-appearance="light"] .surface-inset {
+  background-color: var(--secondary);
+  background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
+  box-shadow: none;
+}
+
+.surface-tactile-card {
+  background-color: var(--card);
+  background-color: color-mix(in srgb, var(--foreground) 4.5%, var(--card));
+  border: 1px solid var(--border-subtle);
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.surface-tactile-card:hover {
+  background-color: var(--card-hover);
+}
+
+.surface-tactile-card[data-current="true"] {
+  background-color: var(--card-active);
+  border-color: transparent;
+  box-shadow: var(--specular-line);
+}
+
+[data-theme="jade-white"] .surface-tactile-card,
+[data-theme="suet-jade"] .surface-tactile-card,
+[data-theme="warm-paper"] .surface-tactile-card,
+[data-theme="ayu-light"] .surface-tactile-card,
+[data-appearance="light"] .surface-tactile-card {
+  background-color: var(--card);
+  border-color: var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+[data-theme="jade-white"] .surface-tactile-card:hover,
+[data-theme="suet-jade"] .surface-tactile-card:hover,
+[data-theme="warm-paper"] .surface-tactile-card:hover,
+[data-theme="ayu-light"] .surface-tactile-card:hover,
+[data-appearance="light"] .surface-tactile-card:hover {
+  background-color: color-mix(in srgb, var(--card-active) 18%, var(--popover));
+}
+
+[data-theme="jade-white"] .surface-tactile-card[data-current="true"],
+[data-theme="suet-jade"] .surface-tactile-card[data-current="true"],
+[data-theme="warm-paper"] .surface-tactile-card[data-current="true"],
+[data-theme="ayu-light"] .surface-tactile-card[data-current="true"],
+[data-appearance="light"] .surface-tactile-card[data-current="true"] {
+  background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* 浅色系三套皮肤（jade-white / warm-paper / ayu-light）：浮层悬停与选中底色对齐左轨轻盈感 */
+[data-theme="jade-white"] .surface-glass .hover\:bg-card-hover:hover,
+[data-theme="suet-jade"] .surface-glass .hover\:bg-card-hover:hover,
+[data-theme="warm-paper"] .surface-glass .hover\:bg-card-hover:hover,
+[data-theme="ayu-light"] .surface-glass .hover\:bg-card-hover:hover,
+[data-appearance="light"] .surface-glass .hover\:bg-card-hover:hover,
+[data-theme="jade-white"] .surface-glass [role="menuitem"][data-highlighted],
+[data-theme="suet-jade"] .surface-glass [role="menuitem"][data-highlighted],
+[data-theme="warm-paper"] .surface-glass [role="menuitem"][data-highlighted],
+[data-theme="ayu-light"] .surface-glass [role="menuitem"][data-highlighted],
+[data-appearance="light"] .surface-glass [role="menuitem"][data-highlighted] {
+  background-color: color-mix(in srgb, var(--card-active) 18%, var(--popover));
+}
+
+[data-theme="jade-white"] .surface-glass .bg-card-active,
+[data-theme="suet-jade"] .surface-glass .bg-card-active,
+[data-theme="warm-paper"] .surface-glass .bg-card-active,
+[data-theme="ayu-light"] .surface-glass .bg-card-active,
+[data-appearance="light"] .surface-glass .bg-card-active,
+[data-theme="jade-white"] .surface-glass [role="option"][aria-selected="true"],
+[data-theme="suet-jade"] .surface-glass [role="option"][aria-selected="true"],
+[data-theme="warm-paper"] .surface-glass [role="option"][aria-selected="true"],
+[data-theme="ayu-light"] .surface-glass [role="option"][aria-selected="true"],
+[data-appearance="light"] .surface-glass [role="option"][aria-selected="true"],
+[data-theme="jade-white"] .surface-glass [data-provider-filter][aria-pressed="true"],
+[data-theme="suet-jade"] .surface-glass [data-provider-filter][aria-pressed="true"],
+[data-theme="warm-paper"] .surface-glass [data-provider-filter][aria-pressed="true"],
+[data-theme="ayu-light"] .surface-glass [data-provider-filter][aria-pressed="true"],
+[data-appearance="light"] .surface-glass [data-provider-filter][aria-pressed="true"] {
+  background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
+}
+
+[data-theme="jade-white"] .surface-glass .bg-card-active .surface-inset,
+[data-theme="suet-jade"] .surface-glass .bg-card-active .surface-inset,
+[data-theme="warm-paper"] .surface-glass .bg-card-active .surface-inset,
+[data-theme="ayu-light"] .surface-glass .bg-card-active .surface-inset,
+[data-appearance="light"] .surface-glass .bg-card-active .surface-inset,
+[data-theme="jade-white"] .surface-tactile-card[data-current="true"] .surface-inset,
+[data-theme="suet-jade"] .surface-tactile-card[data-current="true"] .surface-inset,
+[data-theme="warm-paper"] .surface-tactile-card[data-current="true"] .surface-inset,
+[data-theme="ayu-light"] .surface-tactile-card[data-current="true"] .surface-inset,
+[data-appearance="light"] .surface-tactile-card[data-current="true"] .surface-inset {
+  background-color: var(--card);
+  box-shadow: none;
+}
+
+.surface-success-pill {
+  background-color: color-mix(in srgb, var(--success) 14%, transparent);
+  color: var(--success);
+}

@@ -19,10 +19,13 @@
  */
 
 import * as React from 'react';
-import { ArrowUp, Check, ChevronDown, Plus, Shield, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Plus, Search, Shield, Square, X } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
+import { ReasoningDepthBar } from '../primitives/ReasoningDepthBar.js';
+import { ModelVendorIcon } from '../settings/ModelPicker.js';
 import { buildMobileModelPickerItems, resolveShortModelName } from './mobileShellModel.js';
 import type { MobileModelOption } from './types.js';
 
@@ -30,9 +33,11 @@ export interface MobileModelPickerSheetProps {
   open: boolean;
   selectedModel: string;
   currentProvider?: string;
+  reasoningLevel?: string;
   availableModels: string[];
   modelDetails: MobileModelOption[];
   onSelectModel: (model: string, provider?: string) => void;
+  onSelectReasoning?: (level: ReasoningScrubLevel) => void;
   onClose: () => void;
   onRefreshModels?: () => void;
 }
@@ -44,12 +49,20 @@ export function MobileModelPickerSheet({
   open,
   selectedModel,
   currentProvider,
+  reasoningLevel,
   availableModels,
   modelDetails,
   onSelectModel,
+  onSelectReasoning,
   onClose,
   onRefreshModels,
 }: MobileModelPickerSheetProps): React.ReactElement | null {
+  const [searchQuery, setSearchQuery] = React.useState('');
+
+  React.useEffect(() => {
+    if (!open) setSearchQuery('');
+  }, [open]);
+
   if (!open) return null;
   const items = buildMobileModelPickerItems(
     availableModels,
@@ -57,6 +70,15 @@ export function MobileModelPickerSheet({
     selectedModel,
     currentProvider,
   );
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleItems = normalizedQuery
+    ? items.filter(
+        (item) =>
+          item.label.toLowerCase().includes(normalizedQuery) ||
+          item.id.toLowerCase().includes(normalizedQuery) ||
+          (item.providerLabel ?? '').toLowerCase().includes(normalizedQuery),
+      )
+    : items;
 
   return (
     <div
@@ -81,6 +103,29 @@ export function MobileModelPickerSheet({
             <X size={18} />
           </button>
         </div>
+        {items.length > 6 ? (
+          <div className="m-sheet-search">
+            <Search size={14} className="m-sheet-search__icon" aria-hidden="true" />
+            <input
+              type="text"
+              className="m-sheet-search__input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('dock.searchModel')}
+              aria-label={t('dock.searchModel')}
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                className="m-sheet-search__clear"
+                onClick={() => setSearchQuery('')}
+                aria-label={t('mobile.common.close')}
+              >
+                <X size={13} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {items.length === 0 ? (
           <div className="m-sheet-empty">
             <p>{t('mobile.stage.modelEmpty')}</p>
@@ -90,9 +135,13 @@ export function MobileModelPickerSheet({
               </button>
             ) : null}
           </div>
+        ) : visibleItems.length === 0 ? (
+          <div className="m-sheet-empty">
+            <p>{t('dock.noModelMatch')}</p>
+          </div>
         ) : (
           <div className="m-sheet-list">
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <button
                 key={item.key}
                 type="button"
@@ -107,6 +156,9 @@ export function MobileModelPickerSheet({
                   onClose();
                 }}
               >
+                <span className="m-sheet-option__icon" aria-hidden="true">
+                  <ModelVendorIcon modelId={item.id} providerName={item.provider || ''} size={15} />
+                </span>
                 <span className="m-sheet-option__main">
                   <span className="m-sheet-option__title">{item.label}</span>
                   {item.providerLabel ? (
@@ -122,6 +174,11 @@ export function MobileModelPickerSheet({
             ))}
           </div>
         )}
+        {onSelectReasoning ? (
+          <div className="m-sheet-reasoning" data-testid="mobile-model-reasoning-bar">
+            <ReasoningDepthBar level={reasoningLevel} onChange={onSelectReasoning} />
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -134,6 +191,7 @@ export interface MobileMorphingComposerProps {
   disabled?: boolean;
   selectedModel: string;
   currentProvider?: string;
+  reasoningLevel?: string;
   approvalMode?: 'manual' | 'smart' | 'off';
   hideApprovalMode?: boolean;
   availableModels: string[];
@@ -144,6 +202,7 @@ export interface MobileMorphingComposerProps {
   onAttach?: () => void;
   onRemoveAttachment?: (id: string) => void;
   onSelectModel: (model: string, provider?: string) => void;
+  onSelectReasoning?: (level: ReasoningScrubLevel) => void;
   onOpenApprovalSheet?: () => void;
   onRefreshModels?: () => void;
   onModelPickerOpenChange?: (open: boolean) => void;
@@ -160,6 +219,7 @@ export function MobileMorphingComposer({
   disabled = false,
   selectedModel,
   currentProvider,
+  reasoningLevel,
   approvalMode = 'smart',
   hideApprovalMode = false,
   availableModels,
@@ -170,6 +230,7 @@ export function MobileMorphingComposer({
   onAttach,
   onRemoveAttachment,
   onSelectModel,
+  onSelectReasoning,
   onOpenApprovalSheet,
   onRefreshModels,
   onModelPickerOpenChange,
@@ -445,9 +506,11 @@ export function MobileMorphingComposer({
           open={modelPickerOpen}
           selectedModel={selectedModel}
           currentProvider={currentProvider}
+          reasoningLevel={reasoningLevel}
           availableModels={availableModels}
           modelDetails={modelDetails}
           onSelectModel={onSelectModel}
+          onSelectReasoning={onSelectReasoning}
           onClose={() => setModelPickerOpen(false)}
           onRefreshModels={onRefreshModels}
         />

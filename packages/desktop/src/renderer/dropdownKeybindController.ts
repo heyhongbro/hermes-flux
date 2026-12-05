@@ -17,7 +17,14 @@
  *   - 可测试性：在纯 Node 或无 DOM 测试环境下安全降级，不抛出 ReferenceError。
  */
 
-import { renderModelPickerTree, type RenderInputDockSnapshot, type SettingsSectionId } from '@hermes-flux/ui';
+import {
+  mountReasoningDepthScrubber,
+  reasoningLevelLabel,
+  renderModelPickerTree,
+  type ReasoningDepthScrubberHandle,
+  type RenderInputDockSnapshot,
+  type SettingsSectionId,
+} from '@hermes-flux/ui';
 import type { AppState } from './state/appState.js';
 
 export interface DropdownKeybindControllerDeps {
@@ -58,38 +65,58 @@ export interface DropdownKeybindController {
   dispose(): void;
 }
 
-const CASCADE_VIEWPORT_PADDING_PX = 8;
 const LEVELS: ReadonlySet<string> = new Set(['default', 'none', 'low', 'high', 'max']);
 
 export function createDropdownKeybindController(
   deps: DropdownKeybindControllerDeps,
 ): DropdownKeybindController {
-  let modelCascadeHideTimer: number | null = null;
-  let cascadeSuppressModel: string | null = null;
-  let cascadeSuppressUntil = 0;
+  let reasoningScrubberHandle: ReasoningDepthScrubberHandle | null = null;
+  let reasoningScrubberRoot: HTMLElement | null = null;
+  let modelFilterTab: 'all' | 'fav' | 'recent' = 'all';
 
   let keydownCleanup: (() => void) | null = null;
   let outsideClickCleanup: (() => void) | null = null;
 
-  function cancelHideModelCascade(): void {
-    if (modelCascadeHideTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(modelCascadeHideTimer);
-      modelCascadeHideTimer = null;
+  function disposeReasoningScrubber(): void {
+    reasoningScrubberHandle?.dispose();
+    reasoningScrubberHandle = null;
+    reasoningScrubberRoot = null;
+  }
+
+  function syncReasoningScrubber(): void {
+    if (typeof document === 'undefined') return;
+    const state = deps.getState();
+    const dropdown = document.getElementById('dock-model-dropdown');
+    const root = document.getElementById('dock-reasoning-scrubber');
+    const isOpen = Boolean(state.modelMenuOpen) && (!dropdown || dropdown.style.display !== 'none');
+    if (!isOpen || !root) {
+      disposeReasoningScrubber();
+      return;
     }
+    if (reasoningScrubberHandle && reasoningScrubberRoot === root) {
+      reasoningScrubberHandle.setLevel(state.reasoningLevel);
+      return;
+    }
+    disposeReasoningScrubber();
+    reasoningScrubberRoot = root;
+    reasoningScrubberHandle = mountReasoningDepthScrubber(root, {
+      initialLevel: state.reasoningLevel,
+      onSelectLevel: (level) => {
+        const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
+        if (levelEl) levelEl.textContent = reasoningLevelLabel(level);
+        void deps.switchReasoning(level);
+      },
+    });
+  }
+
+  function cancelHideModelCascade(): void {
+    // 思考深度已内嵌至模型下拉底部推拉条，保留空实现以兼容历史调用点
   }
 
   function hideModelCascade(): void {
-    cancelHideModelCascade();
-    if (typeof document !== 'undefined') {
-      const cascade = document.getElementById('model-reasoning-cascade');
-      if (cascade) cascade.style.display = 'none';
-    }
+    disposeReasoningScrubber();
     const state = deps.getState();
     state.modelCascadeModel = undefined;
-  }
-
-  function rowModelOf(row: HTMLElement): string | undefined {
-    return row.getAttribute('data-model') || undefined;
   }
 
   function bindModelDropdownEvents(): void {
@@ -106,6 +133,22 @@ export function createDropdownKeybindController(
         updateModelDropdownSubtree();
       };
     }
+
+    // 视图切换胶囊（全部 / 收藏 / 最近）
+    document.querySelectorAll('.model-dropdown__tab').forEach((tabBtn) => {
+      const btn = tabBtn as HTMLElement;
+      const tab = btn.getAttribute('data-model-tab');
+      const isActive = tab === modelFilterTab;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        if (tab === 'all' || tab === 'fav' || tab === 'recent') {
+          modelFilterTab = tab;
+          updateModelDropdownSubtree();
+        }
+      };
+    });
 
     // Toggle favorite model
     document.querySelectorAll('.btn-toggle-favorite').forEach((btn) => {
@@ -127,13 +170,6 @@ export function createDropdownKeybindController(
       };
     });
 
-    // 列表滚动收起级联
-    const scrollList = document.getElementById('model-picker-scroll-list');
-    if (scrollList && !scrollList.dataset.cascadeScrollBound) {
-      scrollList.dataset.cascadeScrollBound = 'true';
-      scrollList.addEventListener('scroll', () => hideModelCascade(), { passive: true });
-    }
-
     // Provider 分组折叠
     document.querySelectorAll('.model-provider-group-header').forEach((header) => {
       const el = header as HTMLElement;
@@ -144,7 +180,6 @@ export function createDropdownKeybindController(
         const idx = state.collapsedProviders.indexOf(slug);
         if (idx >= 0) state.collapsedProviders.splice(idx, 1);
         else state.collapsedProviders.push(slug);
-        hideModelCascade();
         updateModelDropdownSubtree();
       };
       el.onclick = (e) => {
@@ -168,47 +203,12 @@ export function createDropdownKeybindController(
         if (el.dataset.locked === 'true') return;
         const model = el.getAttribute('data-model');
         const provider = el.getAttribute('data-provider') || undefined;
-        hideModelCascade();
+        disposeReasoningScrubber();
         state.modelMenuOpen = false;
         if (model) void switchModel(model, provider);
         else deps.render();
       };
-      el.onmouseenter = () => {
-        if (el.dataset.locked === 'true') return;
-        showModelCascade(el);
-      };
-      el.onmouseleave = () => {
-        scheduleHideModelCascade();
-      };
-      el.onfocus = () => {
-        if (el.dataset.locked === 'true') return;
-        showModelCascade(el);
-      };
-      el.onblur = () => {
-        const ownerModel = rowModelOf(el);
-        if (typeof window !== 'undefined') {
-          window.setTimeout(() => {
-            const cascade = document.getElementById('model-reasoning-cascade');
-            if (cascade && cascade.contains(document.activeElement)) return;
-            if (state.modelCascadeModel !== ownerModel) return;
-            scheduleHideModelCascade();
-          }, 0);
-        }
-      };
       el.onkeydown = (e) => {
-        if (e.key === 'ArrowRight') {
-          if (el.dataset.locked === 'true') return;
-          const cascade = document.getElementById('model-reasoning-cascade');
-          const first = cascade?.querySelector<HTMLElement>('.model-cascade__item');
-          if (first) {
-            e.preventDefault();
-            e.stopPropagation();
-            cascadeSuppressUntil = 0;
-            showModelCascade(el);
-            first.focus();
-          }
-          return;
-        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           el.click();
@@ -231,91 +231,30 @@ export function createDropdownKeybindController(
       };
     });
 
-    // 级联内部键盘导航
-    const cascade = document.getElementById('model-reasoning-cascade');
-    if (cascade) {
-      cascade.onmouseenter = () => {
-        cancelHideModelCascade();
-      };
-      cascade.onmouseleave = () => {
-        scheduleHideModelCascade();
-      };
-      const items = [...cascade.querySelectorAll<HTMLElement>('.model-cascade__item')];
-      items.forEach((itemEl, index) => {
-        itemEl.onclick = (e) => {
-          e.stopPropagation();
-          pickReasoningLevel(itemEl);
-        };
-        itemEl.onkeydown = (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            e.stopPropagation();
-            pickReasoningLevel(itemEl);
-            return;
-          }
-          if (e.key === 'Escape' || e.key === 'ArrowLeft') {
-            e.preventDefault();
-            e.stopPropagation();
-            const model = state.modelCascadeModel;
-            if (model) {
-              cascadeSuppressModel = model;
-              cascadeSuppressUntil = Date.now() + 400;
-            }
-            hideModelCascade();
-            if (model) {
-              document.querySelector<HTMLElement>(`.model-option[data-model="${CSS.escape(model)}"]`)?.focus({
-                preventScroll: true,
-              });
-            }
-            return;
-          }
-          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
-          e.preventDefault();
-          const next =
-            e.key === 'Home'
-              ? 0
-              : e.key === 'End'
-                ? items.length - 1
-                : e.key === 'ArrowDown'
-                  ? Math.min(items.length - 1, index + 1)
-                  : Math.max(0, index - 1);
-          items[next]?.focus();
-        };
-      });
-    }
+    // 底部 48px 思考深度推拉器挂载/同步
+    syncReasoningScrubber();
   }
 
   function pickReasoningLevel(item: HTMLElement): void {
     const raw = item.getAttribute('data-level');
     if (!raw || !LEVELS.has(raw)) return;
     const level = raw as AppState['reasoningLevel'];
-    const state = deps.getState();
-    const returnToModel = state.modelCascadeModel ?? null;
-    cascadeSuppressModel = null;
-    cascadeSuppressUntil = Date.now() + 600;
-    hideModelCascade();
-    void deps.switchReasoning(level);
-    if (returnToModel && typeof requestAnimationFrame !== 'undefined' && typeof document !== 'undefined') {
-      requestAnimationFrame(() => {
-        const row = document.querySelector<HTMLElement>(`.model-option[data-model="${CSS.escape(returnToModel)}"]`);
-        row?.focus({ preventScroll: true });
-      });
+    reasoningScrubberHandle?.setLevel(level);
+    if (typeof document !== 'undefined') {
+      const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
+      if (levelEl) levelEl.textContent = reasoningLevelLabel(level);
     }
+    void deps.switchReasoning(level);
   }
 
   function scheduleHideModelCascade(): void {
-    cancelHideModelCascade();
-    if (typeof window !== 'undefined') {
-      modelCascadeHideTimer = window.setTimeout(() => {
-        modelCascadeHideTimer = null;
-        hideModelCascade();
-      }, 160);
-    }
+    // 思考深度已内嵌至模型下拉底部，不再使用延迟隐藏定时器
   }
 
   function resetModelSearchOnOpen(): void {
     const state = deps.getState();
     state.modelSearchQuery = '';
+    modelFilterTab = 'all';
     const lastInputDockSnapshot = deps.getLastInputDockSnapshot();
     if (lastInputDockSnapshot) {
       deps.setLastInputDockSnapshot({ ...lastInputDockSnapshot, modelSearchQuery: '' });
@@ -323,53 +262,9 @@ export function createDropdownKeybindController(
     updateModelDropdownSubtree();
   }
 
-  function showModelCascade(row: HTMLElement): void {
-    const cascade = typeof document !== 'undefined' ? document.getElementById('model-reasoning-cascade') : null;
-    const dropdown = typeof document !== 'undefined' ? document.getElementById('dock-model-dropdown') : null;
-    if (!cascade || !dropdown) return;
-
-    const rowModel = row.getAttribute('data-model');
-    if (Date.now() < cascadeSuppressUntil && (cascadeSuppressModel === null || rowModel === cascadeSuppressModel)) {
-      return;
-    }
-    cancelHideModelCascade();
-
-    const state = deps.getState();
-    state.modelCascadeModel = rowModel || undefined;
-    cascade.style.display = 'block';
-    cascade.classList.remove('model-cascade--flip', 'model-cascade--inset');
-
-    const rowRect = row.getBoundingClientRect();
-    const dropdownRect = dropdown.getBoundingClientRect();
-    const cascadeRect = cascade.getBoundingClientRect();
-    const cascadeWidth = cascadeRect.width || 148;
-    const cascadeHeight = cascadeRect.height || 0;
-
-    const winWidth = typeof window !== 'undefined' ? window.innerWidth : 1024;
-    const winHeight = typeof window !== 'undefined' ? window.innerHeight : 768;
-
-    const spaceRight = winWidth - dropdownRect.right;
-    const spaceLeft = dropdownRect.left;
-    let useInset = false;
-    if (spaceRight >= cascadeWidth + 12) {
-      // 默认右外侧
-    } else if (spaceLeft >= cascadeWidth + 12) {
-      cascade.classList.add('model-cascade--flip');
-    } else {
-      cascade.classList.add('model-cascade--inset');
-      useInset = true;
-    }
-
-    const viewportBottom = winHeight - CASCADE_VIEWPORT_PADDING_PX;
-    let desiredTop = rowRect.top;
-    if (useInset) {
-      const belowTop = rowRect.bottom + 4;
-      const aboveTop = rowRect.top - cascadeHeight - 4;
-      desiredTop = belowTop + cascadeHeight <= viewportBottom ? belowTop : Math.max(CASCADE_VIEWPORT_PADDING_PX, aboveTop);
-    }
-    const maxTop = Math.max(CASCADE_VIEWPORT_PADDING_PX, viewportBottom - cascadeHeight);
-    const clampedTop = Math.min(Math.max(desiredTop, CASCADE_VIEWPORT_PADDING_PX), maxTop);
-    cascade.style.top = `${Math.round(clampedTop - dropdownRect.top - dropdown.clientTop)}px`;
+  function showModelCascade(_row: HTMLElement): void {
+    // 思考深度已内嵌至模型下拉底部，保留空实现以兼容历史调用点
+    syncReasoningScrubber();
   }
 
   function closeModelMenu(): void {
@@ -399,6 +294,7 @@ export function createDropdownKeybindController(
       favoriteModels: state.favoriteModels,
       recentModels: state.recentModels,
       modelSearchQuery: state.modelSearchQuery,
+      modelFilterTab,
       collapsedProviders: state.collapsedProviders,
       reasoningLevel: state.reasoningLevel,
       approvalMode: state.approvalMode,
@@ -485,8 +381,7 @@ export function createDropdownKeybindController(
         if (!target) return;
         const dropdown = document.getElementById('dock-model-dropdown');
         const trigger = document.getElementById('dock-model-selector-btn');
-        const cascade = document.getElementById('model-reasoning-cascade');
-        if (dropdown?.contains(target) || trigger?.contains(target) || cascade?.contains(target)) return;
+        if (dropdown?.contains(target) || trigger?.contains(target)) return;
         closeModelMenu();
       },
       true,
@@ -526,7 +421,7 @@ export function createDropdownKeybindController(
   }
 
   function dispose(): void {
-    cancelHideModelCascade();
+    disposeReasoningScrubber();
     keydownCleanup?.();
     keydownCleanup = null;
     outsideClickCleanup?.();
