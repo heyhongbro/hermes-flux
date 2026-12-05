@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import {
   syncBotProfiles,
+  projectProfileActivity,
   applyBotActivity,
   syncActiveSessionToBot,
   normalizeTimestamp,
@@ -58,6 +59,12 @@ test('Formal Invariant Verifier: Bot Primary Station & Domain Isolation', async 
           ),
         }),
         (data) => {
+          // 对抗注入：网关在 profiles.list 中同时携带一个更新的普通会话 last_session，
+          // 且当 hasForeverChat 为真时携带 canonical_session（或本地 cache）
+          const newestRegular = data.regularSessions[0];
+          const regularPreview = newestRegular ? cleanMessageSnippet(newestRegular.preview || newestRegular.title) : '';
+          const canonicalTsMs = normalizeTimestamp(data.foreverChatTs);
+          const regularNewerTsMs = Math.max(canonicalTsMs + 60_000, Date.now() - 1000);
           const profile = {
             name: data.botName,
             displayName: data.displayName,
@@ -65,6 +72,36 @@ test('Formal Invariant Verifier: Bot Primary Station & Domain Isolation', async 
             lastMessage: '',
             lastTime: '',
             timestamp: 0,
+            ...(newestRegular
+              ? {
+                  last_session: {
+                    preview: newestRegular.preview,
+                    title: newestRegular.title,
+                    last_active: regularNewerTsMs,
+                  },
+                }
+              : {}),
+            ...(data.hasForeverChat
+              ? {
+                  canonical_session: {
+                    id: `forever-${data.botName}`,
+                    resolved_id: `forever-${data.botName}`,
+                    title: 'Bot Chat',
+                    preview: data.foreverChatText,
+                    last_active: data.foreverChatTs,
+                    message_count: 2,
+                  },
+                }
+              : {
+                  canonical_session: {
+                    id: `forever-${data.botName}`,
+                    resolved_id: `forever-${data.botName}`,
+                    title: 'Bot Chat',
+                    preview: '',
+                    last_active: regularNewerTsMs,
+                    message_count: 0,
+                  },
+                }),
           };
 
           const activityMap = new Map();
@@ -88,7 +125,26 @@ test('Formal Invariant Verifier: Bot Primary Station & Domain Isolation', async 
             botName: data.botName,
           }));
 
-          // 执行生产核心同步函数
+          // 先验证多网关投影 projectProfileActivity 绝不采信 last_session
+          const projectedOnly = projectProfileActivity({
+            incoming: [profile],
+            previous: [],
+            formatTime: formatTimeMock,
+          })[0];
+          assert.ok(projectedOnly, 'projectProfileActivity 必须返回对应 Bot');
+          if (data.hasForeverChat) {
+            const expectedText = cleanMessageSnippet(data.foreverChatText);
+            assert.equal(projectedOnly.lastMessage, expectedText);
+            assert.equal(projectedOnly.timestamp, normalizeTimestamp(data.foreverChatTs));
+            if (regularPreview && regularPreview !== expectedText) {
+              assert.notEqual(projectedOnly.lastMessage, regularPreview, 'projectProfileActivity 中 last_session 绝不可覆盖 canonical_session');
+            }
+          } else {
+            assert.equal(projectedOnly.lastMessage, '');
+            assert.equal(projectedOnly.timestamp, 0);
+          }
+
+          // 再直接验证 syncBotProfiles（不经二次 normalizeTimestamp 放大 1970 秒级测试值）
           const syncedProfiles = syncBotProfiles({
             profiles: [profile],
             activityMap,
@@ -106,11 +162,15 @@ test('Formal Invariant Verifier: Bot Primary Station & Domain Isolation', async 
             const expectedText = cleanMessageSnippet(data.foreverChatText);
             assert.equal(syncedBot.lastMessage, expectedText);
             assert.equal(syncedBot.timestamp, normalizeTimestamp(data.foreverChatTs));
+            if (regularPreview && regularPreview !== expectedText) {
+              assert.notEqual(syncedBot.lastMessage, regularPreview, 'last_session 绝不可覆盖 canonical_session');
+            }
           } else {
-            // 场景 B: 无主工位历史时，即便普通会话池里有 20 条刚更新的会话，Bot 卡片也绝不能冒用！
+            // 场景 B: 无主工位历史时，即便普通会话池和 last_session 里有刚更新的会话，Bot 卡片也绝不能冒用！
             const expectedDesc = cleanMessageSnippet(data.description);
             assert.equal(syncedBot.lastMessage, expectedDesc);
             assert.equal(syncedBot.lastTime, '');
+            assert.equal(syncedBot.timestamp, 0);
           }
 
           // 【排他性证伪断言】Bot 卡片的时间和副标题绝对不可等于任何非主工位普通会话的数据

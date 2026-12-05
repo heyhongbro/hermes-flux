@@ -188,12 +188,24 @@ export interface AgentProfile {
   lastTime?: string;
   timestamp?: number;
   isDefault?: boolean;
-  /** 网关原生返回的最新会话快照（用于副标题与活跃时间联动） */
+  /** 网关原生返回的该 Profile 最新普通会话快照（ProfileSessionPreview，仅作协议保留，严禁用于 BOT 行副标题/时间） */
   last_session?: {
     preview?: string;
     title?: string;
     last_active?: number;
     started_at?: number;
+  };
+  /** 网关原生返回的 Bot 终身主工位（"Bot Chat"）快照（BOT 行副标题与活跃时间的权威来源） */
+  canonical_session?: {
+    id?: string;
+    resolved_id?: string;
+    root_title?: string;
+    title?: string;
+    preview?: string;
+    started_at?: number;
+    last_active?: number;
+    message_count?: number;
+    live_message_count?: number | null;
   };
   /** 网关是否已为该 Bot 上传头像资产（profiles.list 的 has_avatar） */
   hasAvatar?: boolean;

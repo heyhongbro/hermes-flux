@@ -1346,12 +1346,22 @@ export class MessageLoadingService {
     const visibleMessages = messages.filter((m) => (m.displayKind ?? 'user') === 'user');
     if (visibleMessages.length === 0) return;
 
+    const allowCrossGw = !targetGw || (state.gatewayCount ?? 1) < 2;
+    const sess =
+      state.sessions.find((s) => s.id === sessionId && (!botName || s.botName === botName) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
+      || state.sessions.find((s) => s.id === sessionId && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
+      || (allowCrossGw ? state.sessions.find((s) => s.id === sessionId) : undefined);
+    const isRegularSession = Boolean(sess && !sess.hidden && sess.title !== 'Bot Chat');
+
     // 1. 若当前会话为专职 Bot 的 Forever Chat，委托 core 领域逻辑更新
     const botRes = this.deps.botActivityStore.withActivityMap((activityMap) => syncActiveSessionToBot({
       sessionId,
       messages: visibleMessages,
       foreverChatCache: this.deps.botForeverChatCache,
-      activeFocusBotName: state.activeFocus.type === 'bot' ? state.activeFocus.botName : undefined,
+      activeFocusBotName:
+        !isRegularSession && state.activeFocus.type === 'bot' && state.activeSessionId === sessionId
+          ? state.activeFocus.botName
+          : undefined,
       profiles: state.profiles,
       activityMap,
       formatTime: this.deps.formatSessionTime,
@@ -1363,11 +1373,6 @@ export class MessageLoadingService {
     }
 
     // 2. 若为普通会话，更新该普通会话的预览与时间戳
-    const allowCrossGw = !targetGw || (state.gatewayCount ?? 1) < 2;
-    const sess =
-      state.sessions.find((s) => s.id === sessionId && (!botName || s.botName === botName) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
-      || state.sessions.find((s) => s.id === sessionId && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
-      || (allowCrossGw ? state.sessions.find((s) => s.id === sessionId) : undefined);
     if (sess) {
       const lastMsg = visibleMessages[visibleMessages.length - 1];
       const lastText = (lastMsg.content || lastMsg.thought || '').slice(0, 100).replace(/\s+/g, ' ').trim();

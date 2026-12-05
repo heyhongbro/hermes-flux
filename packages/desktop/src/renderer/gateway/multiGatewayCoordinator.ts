@@ -101,7 +101,7 @@ const mgwLog = createLogger('gateway');
  * 把聚合快照里的原始 Profile 投影成 BOT 行可展示的摘要与时间。
  *
  * 【设计意图 (Why)】`lastMessage` / `lastTime` / `timestamp` 由 botActivitySync 管道派生，
- * 网关 `profiles.list` 只返回 `last_session`。这里统一交给 core 的投影：
+ * 网关 `profiles.list` 只返回 `last_session`（普通会话）与 `canonical_session`（主工位）。这里统一交给 core 的投影：
  * 网关侧新活动按时间戳接管，空闲刷新沿用上一轮，任何情况下都不读普通会话池。
  */
 function projectProfileRows(state: MultiGatewayCoordState, incoming: readonly AgentProfile[]): AgentProfile[] {

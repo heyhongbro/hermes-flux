@@ -165,7 +165,7 @@
   right: 0;
   height: 24px;
   pointer-events: none;
-  background: linear-gradient(to bottom, var(--panel) 25%, transparent 100%);
+  background: linear-gradient(to bottom, var(--stage-canvas, var(--panel)) 25%, transparent 100%);
   z-index: 30;
   transform: translateZ(0);
 }
@@ -178,7 +178,7 @@
   right: 0;
   height: 180px;
   pointer-events: none;
-  background: linear-gradient(to top, var(--panel) 75%, transparent 100%);
+  background: linear-gradient(to top, var(--stage-canvas, var(--panel)) 75%, transparent 100%);
   z-index: 30;
   transform: translateZ(0);
 }

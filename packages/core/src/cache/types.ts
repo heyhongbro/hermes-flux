@@ -90,7 +90,7 @@ export interface CachedAgentSummary {
   /** 头像引用键，实体在头像表中 */
   avatar?: string;
   hasAvatar: boolean;
-  /** 来源：last_session.last_active，毫秒整数 */
+/** 来源：canonical_session.last_active（主工位最后活跃），毫秒整数 */
   lastSessionLastActive?: number;
 }
 

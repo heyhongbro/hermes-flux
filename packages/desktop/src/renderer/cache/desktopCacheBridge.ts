@@ -28,6 +28,7 @@ import {
   type NormalizedSession,
   type AgentProfile,
   isKnownDisplayKind,
+  normalizeTimestamp,
 } from '@hermes-flux/core';
 import {
   type LeftRailGroupRoom,
@@ -263,16 +264,32 @@ export function persistAgentsToCache(
 ): void {
   const resolvedGateway = gatewayId ? resolveCacheGatewayId({ gatewayId }) : undefined;
   void cacheService.writeAgents(
-    profiles.map((p) => ({
-      ...(resolvedGateway ? { gatewayId: resolvedGateway } : {}),
-      name: p.name,
-      displayName: p.displayName,
-      description: p.description,
-      model: p.model,
-      avatar: p.avatar,
-      hasAvatar: Boolean(p.hasAvatar),
-      lastSessionLastActive: p.last_session?.last_active ?? p.timestamp,
-    })),
+    profiles.map((p) => {
+      const cs = p.canonical_session;
+      const csPreview = typeof cs?.preview === 'string' ? cs.preview.trim() : '';
+      const csCount =
+        typeof cs?.live_message_count === 'number'
+          ? cs.live_message_count
+          : typeof cs?.message_count === 'number'
+            ? cs.message_count
+            : undefined;
+      const hasCanonicalHistory = Boolean(cs && (csPreview.length > 0 || csCount === undefined || csCount > 0));
+      const canonicalActiveMs =
+        hasCanonicalHistory && typeof cs?.last_active === 'number'
+          ? normalizeTimestamp(cs.last_active, 0)
+          : 0;
+      const lastSessionLastActive = canonicalActiveMs > 0 ? canonicalActiveMs : p.timestamp;
+      return {
+        ...(resolvedGateway ? { gatewayId: resolvedGateway } : {}),
+        name: p.name,
+        displayName: p.displayName,
+        description: p.description,
+        model: p.model,
+        avatar: p.avatar,
+        hasAvatar: Boolean(p.hasAvatar),
+        lastSessionLastActive,
+      };
+    }),
     gatewayId,
   );
 }

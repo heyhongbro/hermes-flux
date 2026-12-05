@@ -8,7 +8,7 @@
  *
  * 【约束与规则 (Rules)】
  *   - 字段集合必须覆盖 AgentProfile 中所有渲染/持久化相关项；
- *   - 对象字段（last_session/uiMeta）做结构化比较，避免每次新对象引用造成假变化；
+ *   - 对象字段（canonical_session/uiMeta）做结构化比较，避免每次新对象引用造成假变化；
  *   - 同内容必须返回 false（可证伪的负向断言）。
  */
 
@@ -32,7 +32,7 @@ export function profilesDiffer(previous: readonly AgentProfile[], next: readonly
       || old.lastMessage !== profile.lastMessage
       || old.lastTime !== profile.lastTime
       || old.timestamp !== profile.timestamp
-      || JSON.stringify(old.last_session) !== JSON.stringify(profile.last_session)
+      || JSON.stringify(old.canonical_session) !== JSON.stringify(profile.canonical_session)
       || JSON.stringify(old.uiMeta) !== JSON.stringify(profile.uiMeta);
   });
 }

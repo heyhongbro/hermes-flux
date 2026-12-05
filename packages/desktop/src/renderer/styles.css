@@ -341,8 +341,8 @@
   --bg-elevated: #FFFFFF;
   --sidebar: #F4F4F1;
   --bg-rail: #F4F4F1;
-  --panel: #EEEDE8;
-  --bg-panel: #EEEDE8;
+  --panel: #FFFFFF;
+  --bg-panel: #FFFFFF;
   --input: #FFFFFF;
   --bg-input: #FFFFFF;
   --code: #F6F8FA;
@@ -821,6 +821,9 @@ html[data-platform="web"] .titlebar-right {
 }
 .win-caption-controls { display: flex; align-items: center; height: 100%; -webkit-app-region: no-drag; }
 .win-cap-btn { width: 46px; height: 100%; border: 0; background: transparent; color: var(--secondary-foreground); display: flex; align-items: center; justify-content: center; cursor: pointer; -webkit-app-region: no-drag; }
+/* 光学基线对齐：右侧监控仪表盘字形（StatusPanelGlyph）底部开口且下移 1.1px 补偿重心，
+   窗控三键字形同步下移 1.1px 与之共线，同时保持 46px×100% 按钮热区贴顶满高。 */
+.win-cap-btn svg { transform: translateY(1.1px); }
 .win-cap-btn:hover { background: var(--card-hover); }
 .win-cap-close:hover { background: var(--destructive); color: var(--foreground); }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border: 1px solid transparent; border-radius: var(--radius-card); background: transparent; color: var(--secondary-foreground); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease; }

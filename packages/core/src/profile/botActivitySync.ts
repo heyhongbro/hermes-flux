@@ -175,25 +175,66 @@ function latestTimestamp(values: readonly (number | undefined)[]): number | unde
 }
 
 /**
+ * 从 `canonical_session`（Bot 终身主工位 "Bot Chat"）提取可信的活动摘要与时间。
+ *
+ * 【设计意图 (Why)】
+ *   网关 `profiles.list` 同时返回 `last_session`（该 Profile 最新普通会话）和
+ *   `canonical_session`（该 Profile 的唯一 "Bot Chat" 主工位）。
+ *   BOT 行的副标题与时间仅且必须来自主工位，绝不能读取 `last_session`；
+ *   同时对于 0 消息的空主工位（`preview` 为空且 `message_count === 0`），
+ *   绝不能把固定标题 `"Bot Chat"` 或创建时间当成已发生的对话摘要。
+ */
+function extractCanonicalSessionActivity(profile: AgentProfile): {
+  message: string;
+  lastActive?: number;
+  startedAt?: number;
+} {
+  const cs = profile.canonical_session;
+  if (!cs) {
+    return { message: '' };
+  }
+  const preview = cleanMessageSnippet(cs.preview || '');
+  const rawTitle = cs.title ? cleanMessageSnippet(cs.title) : '';
+  const nonPlaceholderTitle = rawTitle && rawTitle !== 'Bot Chat' ? rawTitle : '';
+  const messageCount =
+    typeof cs.live_message_count === 'number'
+      ? cs.live_message_count
+      : typeof cs.message_count === 'number'
+        ? cs.message_count
+        : undefined;
+  if (!preview && !nonPlaceholderTitle && messageCount === 0) {
+    return { message: '' };
+  }
+  return {
+    message: preview || nonPlaceholderTitle,
+    lastActive: positiveTimestamp(normalizeTimestamp(cs.last_active, 0)),
+    startedAt: positiveTimestamp(normalizeTimestamp(cs.started_at, 0)),
+  };
+}
+
+/**
  * 把多网关聚合快照里的原始 Profile 投影为 BOT 行可展示的摘要与时间。
  *
  * 【设计意图 (Why)】
- *   网关 `profiles.list` 不返回 `lastMessage` / `lastTime` / `timestamp`，只返回 `last_session`。
+ *   网关 `profiles.list` 不返回 `lastMessage` / `lastTime` / `timestamp`，
+ *   而是同时返回 `last_session`（普通会话）和 `canonical_session`（主工位 "Bot Chat"）。
  *   多网关协调器在健康变化、重连、休眠唤醒时都会用聚合快照整体替换 `state.profiles`：
  *   直接替换会抹掉 BOT 行的时间与摘要；无条件沿用上一轮又会把网关侧的新活动永久挡在门外。
- *   因此这里按「摘要与时间各自收敛到最新来源」处理，而不是整对象选一个候选。
+ *   因此这里按「摘要与时间各自收敛到最新来源」处理，且只认 `canonical_session`。
  *
  * 【候选来源与规则 (Rules)】
  *   1. 载荷自带派生字段（从磁盘缓存恢复的 Profile）只在比上一轮/网关更新时接管；
  *   2. 上一轮投影结果只在时间戳 > 0（确有真实历史）时参选，用于空闲刷新不回退，
  *      也避免把人设描述替身当成历史继承；时间一律从时间戳重算，不沿用冻结的相对标签；
- *   3. 网关 `last_session` 代表该 Bot 名下最新会话，缺 `last_active` 时摘要仍接管、时间沿用上一轮
+ *   3. 网关 `canonical_session` 代表该 Bot 唯一主工位，缺 `last_active` 时摘要仍接管、时间沿用上一轮
  *      （`started_at` 是创建时间，只用于没有任何时间时的展示，不参与新旧比较）；
  *      只有它的时间严格更旧时才让位给更晚的本地/缓存摘要。同时间戳优先网关，
  *      这样同一秒内完成的新回合不会被「保留上一轮」挡在门外。这里用毫秒严格序，
  *      刻意不复用 sessionMerge 的 1s 容差：单行摘要与时间错配比晚一轮显示更糟；
+ *      若上轮/缓存只带了裸时间戳却没有任何摘要（如旧版本持久化残留），网关 `canonical_session`
+ *      同时接管摘要与权威时间以自愈；
  *   4. 时间取所有来源里最新的毫秒值；所有来源都没有历史时原样返回 incoming，绝不凭空产生时间；
- *   5. 全程不读普通会话池，旁聊会话不能冒充 BOT 主工位；
+ *   5. 全程不读普通会话池与 `last_session`，旁聊会话不能冒充 BOT 主工位；
  *   6. 身份按 gatewayId + name 区分，多网关同名 Bot 各走各的。
  */
 export function projectProfileActivity(params: {
@@ -216,42 +257,35 @@ export function projectProfileActivity(params: {
     // 上一轮只有携带真实历史时间戳时才可作为摘要来源，避免把人设描述替身当成活动继承
     const priorMessage = priorTs !== undefined ? prior?.lastMessage ?? '' : '';
 
-    const lastSession = profile.last_session;
-    /**
-     * `last_active` 才是“最后活跃”，可用于判定摘要新鲜度；`started_at` 只是会话创建时间，
-     * 拿它参与比较会把网关的新会话误判成旧时间，从而挡住新摘要。只有所有来源都无时间时，
-     * 才退而用 `started_at` 展示。
-     */
-    const lastSessionLastActive = lastSession
-      ? positiveTimestamp(normalizeTimestamp(lastSession.last_active, 0))
-      : undefined;
-    const lastSessionStartedAt = lastSession
-      ? positiveTimestamp(normalizeTimestamp(lastSession.started_at, 0))
-      : undefined;
-    const lastSessionMessage = lastSession
-      ? cleanMessageSnippet(lastSession.preview || lastSession.title || '')
-      : '';
+    const canonical = extractCanonicalSessionActivity(profile);
+    const canonicalLastActive = canonical.lastActive;
+    const canonicalStartedAt = canonical.startedAt;
+    const canonicalMessage = canonical.message;
 
-    const nextTimestamp = latestTimestamp([payloadTs, priorTs, lastSessionLastActive]) ?? lastSessionStartedAt;
+    // 若本地/缓存仅有裸时间戳而无任何摘要（旧版本缓存污染残留），以 canonical_session 为权威自愈
+    const isBareTimestampStub = canonicalMessage !== '' && priorMessage === '' && payloadMessage === '';
+    const nextTimestamp = isBareTimestampStub
+      ? (canonicalLastActive ?? canonicalStartedAt ?? latestTimestamp([payloadTs, priorTs]))
+      : (latestTimestamp([payloadTs, priorTs, canonicalLastActive]) ?? canonicalStartedAt);
 
     /**
      * 摘要与时间分开收敛：
      * - 时间取所有来源里最新的毫秒值；
-     * - 摘要优先用网关 last_session（它代表该 Bot 名下最新会话，缺时间字段也要能接管），
+     * - 摘要优先用网关 canonical_session（它代表该 Bot 唯一主工位，缺时间字段也要能接管），
      *   只有网关摘要时间严格更旧时才让位给更新的本地/缓存摘要；
      * - 网关没有摘要时沿用上一轮，其次载荷；
      * - 全部没有则保持 incoming 原样。
      */
     let nextLastMessage = '';
     const localLatestTs = Math.max(payloadTs ?? 0, priorTs ?? 0);
-    if (lastSessionMessage && (lastSessionLastActive === undefined || lastSessionLastActive >= localLatestTs)) {
-      nextLastMessage = lastSessionMessage;
+    if (canonicalMessage && (canonicalLastActive === undefined || canonicalLastActive >= localLatestTs || isBareTimestampStub)) {
+      nextLastMessage = canonicalMessage;
     } else if (priorMessage && (payloadMessage === '' || (priorTs ?? 0) >= (payloadTs ?? 0))) {
       nextLastMessage = priorMessage;
     } else if (payloadMessage) {
       nextLastMessage = payloadMessage;
     } else {
-      nextLastMessage = lastSessionMessage;
+      nextLastMessage = canonicalMessage;
     }
 
     const nextLastTime = nextTimestamp !== undefined ? formatTime(nextTimestamp) : profile.lastTime;
@@ -280,7 +314,7 @@ export function projectProfileActivity(params: {
  * 仅且必须来自：
  * 1. 本地最新交互 (activityMap)；
  * 2. Forever Chat 缓存真实历史最后一条消息 (sessionMessagesCache)；
- * 3. 网关原始返回的 last_session 兜底；
+ * 3. 网关原始返回的 canonical_session（主工位）兜底，严禁读取 last_session（普通会话）；
  * 4. 本行已带的真实历史（多网关投影 / 磁盘缓存恢复），仅在它比上述来源更新时保留；
  * 5. 若从未产生过任何对话则回退至 description，时间为空。
  * 严禁使用普通会话池覆盖！时间戳更新的来源永远优先，避免异步快照把行推回旧值。
@@ -346,14 +380,22 @@ export function syncBotProfiles(params: {
       }
     }
 
-    // 3. 冷启动兜底：从网关原始返回的 last_session 提取
-    const lastSess = p.last_session;
-    if (lastSess) {
-      const preview = cleanMessageSnippet(lastSess.preview || lastSess.title || '');
+    // 3. 冷启动兜底：从网关原始返回的 canonical_session（主工位）提取，绝不读取 last_session
+    const canonical = extractCanonicalSessionActivity(p);
+    if (canonical.message || canonical.lastActive !== undefined || canonical.startedAt !== undefined) {
+      const preview = canonical.message;
       // 新鲜度只认 last_active；started_at 是创建时间，仅在完全没有时间时用于展示。
-      // 两者都必须过界，否则原始 last_session 里的超前值会在这里被写回行并每轮复活。
-      const lastActiveMs = positiveTimestamp(normalizeTimestamp(lastSess.last_active, 0)) ?? 0;
-      const startedAtMs = positiveTimestamp(normalizeTimestamp(lastSess.started_at, 0)) ?? 0;
+      // 两者都必须过界，否则原始 canonical_session 里的超前值会在这里被写回行并每轮复活。
+      const lastActiveMs = canonical.lastActive ?? 0;
+      const startedAtMs = canonical.startedAt ?? 0;
+      if (!p.lastMessage && preview && lastActiveMs > 0) {
+        return {
+          ...p,
+          lastMessage: preview,
+          timestamp: lastActiveMs,
+          lastTime: formatTime(lastActiveMs),
+        };
+      }
       if (carriedTs === undefined || lastActiveMs === 0 || lastActiveMs >= carriedTs) {
         const displayTs = lastActiveMs > 0 ? lastActiveMs : (carriedTs ?? startedAtMs);
         return {
@@ -433,7 +475,9 @@ export function syncActiveSessionToBot(params: {
     const prevTs = positiveTimestamp(normalizeTimestamp(existingAct?.timestamp, 0))
       ?? positiveTimestamp(normalizeTimestamp(matchedProfile?.timestamp, 0))
       ?? 0;
-    const effectiveTs = Math.max(numTs, prevTs);
+    // 主工位真实消息带有效时间戳时，以它为准（可自愈旧版缓存残留的普通会话时间戳）；
+    // 只有消息缺有效时间戳（例如纯时钟串 '14:23'）时才沿用 prevTs。
+    const effectiveTs = numTs > 0 ? numTs : prevTs;
     if (effectiveTs === 0 && !lastText) return null;
     const res = applyBotActivity({
       profiles,

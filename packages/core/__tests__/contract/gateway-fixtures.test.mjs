@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ProfileService } from '../../dist/profile/profileService.js';
+import { projectProfileActivity, syncBotProfiles } from '../../dist/profile/botActivitySync.js';
 import { GroupRoomStore } from '../../dist/group/groupService.js';
 import { ProjectService } from '../../dist/project/projectService.js';
 import { normalizeSessionsResult } from '../../dist/models/types.js';
@@ -93,6 +94,16 @@ test('真实网关 fixture 契约回归', async (t) => {
 
     // has_avatar 必须保留，否则无法判断是否需要拉取资产
     assert.equal(typeof first.hasAvatar, 'boolean');
+
+    // 真实响应里存在 canonical_session 时，必须原样保留用于 BOT 主工位摘要与活跃时间
+    const rawWithCanonical = fixture.result.profiles.find((p) => p && typeof p === 'object' && p.canonical_session);
+    if (rawWithCanonical) {
+      const parsed = profiles.find((p) => p.name === rawWithCanonical.name);
+      assert.ok(parsed?.canonical_session, `${rawWithCanonical.name} 的 canonical_session 不得在归一化时丢失`);
+      assert.equal(parsed.canonical_session.id, rawWithCanonical.canonical_session.id);
+      assert.equal(parsed.canonical_session.resolved_id, rawWithCanonical.canonical_session.resolved_id);
+      assert.equal(parsed.canonical_session.preview, rawWithCanonical.canonical_session.preview);
+    }
   });
 
   await t.test('3. profiles.get_asset 真实响应形状：data 为 data URL', async () => {
@@ -299,6 +310,53 @@ test('真实网关 fixture 契约回归', async (t) => {
       assert.equal(typeof btw.result.task_id, 'string', 'prompt.btw 必须返回 task_id');
       assert.ok(btw.result.task_id.length > 0);
       assert.equal(btw.result.response, undefined, '严禁再假设存在同步 response 字段');
+    }
+  });
+
+  await t.test('15. 跨接口语义隔离：真实 profiles.list + session.list 喂入主工位投影，严禁普通会话 last_session 串台到 BOT 副标题', async () => {
+    const profilesFixture = loadFixture('profiles.list');
+    const sessionsFixture = loadFixture('session.list');
+    assert.ok(profilesFixture, '缺少 profiles.list fixture');
+    assert.ok(sessionsFixture, '缺少 session.list fixture');
+
+    const service = new ProfileService();
+    const rawProfiles = await service.listProfiles(fixtureBridge('profiles.list', profilesFixture.result), true);
+    const projected = projectProfileActivity({
+      incoming: rawProfiles,
+      previous: [],
+      formatTime: (ts) => `T_${ts}`,
+    });
+    const synced = syncBotProfiles({
+      profiles: projected,
+      activityMap: new Map(),
+      foreverChatCache: new Map(),
+      sessionMessagesCache: new Map(),
+      formatTime: (ts) => `T_${ts}`,
+    });
+
+    const defaultRaw = profilesFixture.result.profiles.find((p) => p && typeof p === 'object' && p.name === 'default');
+    const defaultSynced = synced.find((p) => p.name === 'default');
+    assert.ok(defaultRaw && defaultSynced);
+    assert.equal(defaultSynced.lastMessage, defaultRaw.canonical_session.preview);
+    assert.notEqual(defaultSynced.lastMessage, defaultRaw.last_session.preview, 'default BOT 不得显示普通会话 last_session.preview');
+
+    // session.list 中的普通会话绝不能渗入任何 BOT 副标题
+    const regularPreviews = new Set(
+      (sessionsFixture.result.sessions || [])
+        .filter((s) => s && typeof s === 'object' && s.preview)
+        .map((s) => s.preview),
+    );
+    for (const bot of synced) {
+      assert.equal(regularPreviews.has(bot.lastMessage), false, `${bot.name} BOT 副标题被普通会话污染`);
+    }
+
+    // 0 消息的空主工位（flux-probe-bot：title="Bot Chat", preview="", message_count=0）不得把 "Bot Chat" 当副标题或生成时间
+    const emptyBotRaw = profilesFixture.result.profiles.find((p) => p && typeof p === 'object' && p.name === 'flux-probe-bot');
+    const emptyBotSynced = synced.find((p) => p.name === 'flux-probe-bot');
+    if (emptyBotRaw && emptyBotSynced) {
+      assert.equal(emptyBotSynced.lastMessage, emptyBotRaw.description);
+      assert.equal(emptyBotSynced.timestamp, 0);
+      assert.equal(emptyBotSynced.lastTime, '');
     }
   });
 });

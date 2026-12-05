@@ -485,3 +485,15 @@ test('顶栏右簇：移动端必须同样保持 16px 间距，防止健康开�
     '顶栏图标按钮必须使用 --ring 声明 :focus-visible 焦点环',
   );
 });
+
+test('Windows 窗控三键字形：必须与右侧监控仪表盘（StatusPanelGlyph）共享光学基线', () => {
+  const css = read('packages/desktop/src/renderer/styles.css');
+  const capBtn = /\.win-cap-btn\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(capBtn, /height:\s*100%/, '.win-cap-btn 热区必须贴顶满高');
+  const capSvg = /\.win-cap-btn svg\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(
+    capSvg,
+    /transform:\s*translateY\(1\.1px\)/,
+    'Windows 窗控三键字形必须同步下移 1.1px 与 StatusPanelGlyph 光学中心对齐',
+  );
+});

@@ -174,7 +174,8 @@ test('Profile 差异 - 显示名、副标题、活跃时间与对象字段必须
   assert.equal(profilesDiffer([profile()], [profile({ lastMessage: '新回复' })]), true);
   assert.equal(profilesDiffer([profile()], [profile({ lastTime: '昨天' })]), true);
   assert.equal(profilesDiffer([profile()], [profile({ timestamp: 123 })]), true);
-  assert.equal(profilesDiffer([profile()], [profile({ last_session: { preview: 'new' } })]), true);
+  assert.equal(profilesDiffer([profile()], [profile({ canonical_session: { preview: 'new' } })]), true);
+  assert.equal(profilesDiffer([profile()], [profile({ last_session: { preview: 'new' } })]), false);
   assert.equal(profilesDiffer([profile()], [profile({ uiMeta: { rooms: [{ id: 'r1' }] } })]), true);
 });
 

@@ -42,6 +42,7 @@ import {
   ProfileService,
   applyEnteredRead,
   botActivityKey,
+  cleanMessageSnippet,
   normalizeTimestamp,
   runGuarded,
 } from '@hermes-flux/core';
@@ -435,10 +436,14 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
         const targetClient = (deps.getClientForGateway ? deps.getClientForGateway(targetGw) : null) ?? client;
         if (!targetClient) continue;
         try {
-          const forever = await resolveProfileService(targetGw).getOrCreateForeverChat(p.name, targetClient);
-          if (!forever?.sessionId) continue;
-          botForeverChatCache.set(cacheKey, forever.sessionId);
-          const histRes = await targetClient.fetchSessionMessages(forever.sessionId, { limit: 1, offset: 0, order: 'latest', profile: p.name });
+          let foreverSessionId = p.canonical_session?.resolved_id || p.canonical_session?.id || '';
+          if (!foreverSessionId) {
+            const forever = await resolveProfileService(targetGw).getOrCreateForeverChat(p.name, targetClient);
+            foreverSessionId = forever?.sessionId || '';
+          }
+          if (!foreverSessionId) continue;
+          botForeverChatCache.set(cacheKey, foreverSessionId);
+          const histRes = await targetClient.fetchSessionMessages(foreverSessionId, { limit: 1, offset: 0, order: 'latest', profile: p.name });
           if (histRes.status === 'success' && histRes.messages.length > 0) {
             const last = histRes.messages[0];
             const parts = Array.isArray(last.parts) ? (last.parts as Array<{ type?: string; text?: string }>) : [];
@@ -447,8 +452,18 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
             const ts = last.created_at || last.timestamp;
             const numTs = normalizeTimestamp(typeof ts === 'number' || typeof ts === 'string' ? ts : null, 0);
             const actKey = botActivityKey(p.name, targetGw);
-            const existingTs = deps.botActivityStore.withActivityMap?.((m) => m.get(actKey)?.timestamp ?? 0) ?? 0;
-            if (numTs > 0 && numTs >= existingTs) {
+            const existingRec = deps.botActivityStore.withActivityMap?.((m) => m.get(actKey));
+            const existingTs = existingRec?.timestamp ?? 0;
+            const cleanPreview = cleanMessageSnippet(previewText);
+            const cleanExisting = cleanMessageSnippet(existingRec?.lastMessage);
+            const lastSessPreview = cleanMessageSnippet(p.last_session?.preview || p.last_session?.title || '');
+            const lastSessActiveMs = p.last_session?.last_active ? normalizeTimestamp(p.last_session.last_active, 0) : 0;
+            const isPoisonedByRegularSession = Boolean(
+              existingRec &&
+              ((lastSessPreview && cleanExisting === lastSessPreview && cleanPreview !== lastSessPreview) ||
+                (lastSessActiveMs > 0 && existingTs === lastSessActiveMs && numTs !== existingTs)),
+            );
+            if (numTs > 0 && cleanPreview && (numTs >= existingTs || isPoisonedByRegularSession)) {
               deps.botActivityStore.updateLatestActivity(p.name, previewText, numTs, targetGw);
               deps.render();
             }

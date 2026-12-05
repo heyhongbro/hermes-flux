@@ -298,7 +298,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--card-active": "#E3E1DA",
       "--popover": "#FFFFFF",
       "--sidebar": "#F4F4F1",
-      "--panel": "#EEEDE8",
+      "--panel": "#FFFFFF",
       "--input": "#FFFFFF",
       "--code": "#F6F8FA",
       "--backdrop": "rgba(249, 249, 248, 0.90)",

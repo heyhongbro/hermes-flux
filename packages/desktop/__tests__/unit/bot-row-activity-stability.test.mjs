@@ -20,7 +20,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiGatewayCoordinator } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
-import { aggregateMultiGatewaySnapshots, applyBotActivity, projectProfileActivity, syncBotProfiles } from '@hermes-flux/core';
+import { aggregateMultiGatewaySnapshots, applyBotActivity, projectProfileActivity, syncActiveSessionToBot, syncBotProfiles } from '@hermes-flux/core';
 import { profilesDiffer } from '../../dist/renderer/profileRefresh.mjs';
 import { createInitialState } from '../../dist/renderer/state/appState.mjs';
 import { buildGroupedLeftRailModel, formatLeftRailTime } from '@hermes-flux/ui';
@@ -237,20 +237,20 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
 
   // 网关新活动：摘要与时间一起推进
   const newerTs = NOW + 60_000;
-  const newer = { ...incoming, last_session: { preview: '新', last_active: newerTs } };
+  const newer = { ...incoming, canonical_session: { preview: '新', last_active: newerTs } };
   const advanced = project([newer], [prior])[0];
   assert.equal(advanced.lastMessage, '新');
   assert.equal(advanced.timestamp, newerTs);
   assert.equal(advanced.lastTime, `T${newerTs}`);
 
   // 网关旧活动不得让行回退
-  const older = { ...incoming, last_session: { preview: '更旧', last_active: NOW - 86_400_000 } };
+  const older = { ...incoming, canonical_session: { preview: '更旧', last_active: NOW - 86_400_000 } };
   const stable = project([older], [prior])[0];
   assert.equal(stable.lastMessage, '旧');
   assert.equal(stable.timestamp, priorTs);
 
   // 同秒（同一时间戳）的新摘要必须能进来，不能被「保留上一轮」挡在门外
-  const tie = { ...incoming, last_session: { preview: '同刻新文案', last_active: priorTs } };
+  const tie = { ...incoming, canonical_session: { preview: '同刻新文案', last_active: priorTs } };
   const tied = project([tie], [prior])[0];
   assert.equal(tied.lastMessage, '同刻新文案');
   assert.equal(tied.timestamp, priorTs);
@@ -260,7 +260,7 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
   const sameTsWithPreview = {
     name: 'no-msg',
     displayName: 'NoMsg',
-    last_session: { preview: '网关补上的摘要', last_active: priorTs },
+    canonical_session: { preview: '网关补上的摘要', last_active: priorTs },
   };
   const patched = project([sameTsWithPreview], [bareTsPrior])[0];
   assert.equal(patched.lastMessage, '网关补上的摘要');
@@ -268,14 +268,14 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
   assert.equal(patched.lastTime, `T${priorTs}`);
 
   // 网关缺时间字段：摘要仍要接管，时间保持上一轮（旧管线的既有语义）
-  const previewWithoutTs = { ...incoming, last_session: { preview: '网关无时间的新摘要' } };
+  const previewWithoutTs = { ...incoming, canonical_session: { preview: '网关无时间的新摘要' } };
   const carriedPreview = project([previewWithoutTs], [prior])[0];
   assert.equal(carriedPreview.lastMessage, '网关无时间的新摘要');
   assert.equal(carriedPreview.timestamp, priorTs);
 
   // 秒级上一轮时间戳与毫秒级网关值按同一时刻比较：不得互相压制
   const secondsPrior = { name: 'unit', displayName: 'Unit', lastMessage: '秒级旧值', timestamp: Math.floor(priorTs / 1000) };
-  const msGateway = { name: 'unit', displayName: 'Unit', last_session: { preview: '毫秒新值', last_active: priorTs } };
+  const msGateway = { name: 'unit', displayName: 'Unit', canonical_session: { preview: '毫秒新值', last_active: priorTs } };
   const unitRow = project([msGateway], [secondsPrior])[0];
   assert.equal(unitRow.lastMessage, '毫秒新值');
   assert.equal(unitRow.timestamp, priorTs);
@@ -286,12 +286,12 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
   assert.equal(cacheRow.lastMessage, '更新的缓存值');
   assert.equal(cacheRow.timestamp, priorTs + 60_000);
 
-  // 秒级 last_active 归一到毫秒；只有标题时标题即摘要
-  const seconds = { name: 'sec', displayName: 'Sec', last_session: { last_active: 1_760_000_000 } };
+  // 秒级 last_active 归一到毫秒；只有非占位标题时标题即摘要
+  const seconds = { name: 'sec', displayName: 'Sec', canonical_session: { last_active: 1_760_000_000 } };
   const secondsRow = project([seconds], [])[0];
   assert.equal(secondsRow.timestamp, 1_760_000_000_000);
   assert.equal(secondsRow.lastTime, 'T1760000000000');
-  const titleOnly = { name: 'title', displayName: 'Title', last_session: { title: '标题摘要', last_active: NOW } };
+  const titleOnly = { name: 'title', displayName: 'Title', canonical_session: { title: '标题摘要', last_active: NOW } };
   assert.equal(project([titleOnly], [])[0].lastMessage, '标题摘要');
 
   // 载荷只带时间戳：时间由统一格式化器派生，不凭空生成摘要
@@ -306,7 +306,7 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
   const startedOnly = {
     name: 'started',
     displayName: 'Started',
-    last_session: { preview: '网关真正的新摘要', started_at: priorTs - 3_600_000 },
+    canonical_session: { preview: '网关真正的新摘要', started_at: priorTs - 3_600_000 },
   };
   const startedRow = project([startedOnly], [startedPrior])[0];
   assert.equal(startedRow.lastMessage, '网关真正的新摘要');
@@ -314,7 +314,7 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
 
   // 超前时间戳（时钟畸变 / 单位错误）不得进入活动棘轮
   const future = Date.now() + 48 * 3_600_000;
-  const futureGateway = { name: 'future', displayName: 'Future', last_session: { preview: '超前活动', last_active: future } };
+  const futureGateway = { name: 'future', displayName: 'Future', canonical_session: { preview: '超前活动', last_active: future } };
   const futureRow = project([futureGateway], [])[0];
   assert.equal(futureRow.lastMessage, '超前活动');
   assert.equal(futureRow.timestamp, undefined);
@@ -336,21 +336,21 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
   assert.equal(noTimeRow.lastTime, `T${NOW - 1_000}`);
 
   // 网关只给时间未给摘要：沿用上一轮摘要，时间推进
-  const newerOnlyTs = { name: 'no-time', displayName: 'NoTime', last_session: { last_active: NOW } };
+  const newerOnlyTs = { name: 'no-time', displayName: 'NoTime', canonical_session: { last_active: NOW } };
   const carriedMessage = project([newerOnlyTs], [priorNoTime])[0];
   assert.equal(carriedMessage.lastMessage, '旧');
   assert.equal(carriedMessage.timestamp, NOW);
   assert.equal(carriedMessage.lastTime, `T${NOW}`);
 
   // 网关只给摘要未给时间：照常显示摘要，不伪造时间
-  const previewOnly = { name: 'p-only', displayName: 'POnly', last_session: { preview: '无时间摘要' } };
+  const previewOnly = { name: 'p-only', displayName: 'POnly', canonical_session: { preview: '无时间摘要' } };
   const previewOnlyRow = project([previewOnly], [])[0];
   assert.equal(previewOnlyRow.lastMessage, '无时间摘要');
   assert.equal(previewOnlyRow.timestamp, undefined);
   assert.equal(previewOnlyRow.lastTime, undefined);
 
-  // last_session 既无摘要也无时间：不产生候选，原样返回
-  const emptySession = { name: 'e', displayName: 'E', last_session: { preview: '', title: '', last_active: 0 } };
+  // canonical_session 既无摘要也无时间：不产生候选，原样返回
+  const emptySession = { name: 'e', displayName: 'E', canonical_session: { preview: '', title: '', last_active: 0 } };
   assert.equal(project([emptySession], [])[0], emptySession);
 
   // 同名隔离：gw-a 的新活动不得写进 gw-b
@@ -358,7 +358,7 @@ test('projectProfileActivity: 摘要与时间分别取最新来源，无历史�
   const bPriorTs = NOW - 7_200_000;
   const rows = project(
     [
-      { name: 'default', displayName: 'D', gatewayId: 'gw-a', last_session: { preview: 'A 新', last_active: NOW } },
+      { name: 'default', displayName: 'D', gatewayId: 'gw-a', canonical_session: { preview: 'A 新', last_active: NOW } },
       { name: 'default', displayName: 'D', gatewayId: 'gw-b' },
     ],
     [
@@ -383,7 +383,7 @@ test('syncBotProfiles 不回退守卫：更旧来源让位，更新来源仍可�
   const sync = (profile, options = {}) => syncBotProfiles({
     profiles: [{
       ...profile,
-      ...(options.lastSession ? { last_session: options.lastSession } : {}),
+      ...(options.canonicalSession ? { canonical_session: options.canonicalSession } : {}),
     }],
     activityMap: new Map(options.activity ? [['gw-a:default', options.activity]] : []),
     foreverChatCache: new Map(options.forever ? [['gw-a:default', 'fc-1']] : []),
@@ -391,14 +391,14 @@ test('syncBotProfiles 不回退守卫：更旧来源让位，更新来源仍可�
     formatTime,
   })[0];
 
-  // 更旧的本地活动 / 更旧的 Forever Chat / 更旧的网关会话都不得把行推回
+  // 更旧的本地活动 / 更旧的 Forever Chat / 更旧的网关主工位都不得把行推回
   assert.equal(sync(base, { activity: { lastMessage: '更旧活动', timestamp: NOW - 60_000 } }).lastMessage, '本行最新');
   assert.equal(
     sync(base, { forever: true, messages: [{ content: '更旧缓存', rawTimestamp: NOW - 60_000 }] }).lastMessage,
     '本行最新',
   );
   assert.equal(
-    sync(base, { lastSession: { preview: '更旧会话', last_active: NOW - 60_000 } }).lastMessage,
+    sync(base, { canonicalSession: { preview: '更旧会话', last_active: NOW - 60_000 } }).lastMessage,
     '本行最新',
   );
 
@@ -428,13 +428,13 @@ test('syncBotProfiles 不回退守卫：更旧来源让位，更新来源仍可�
   assert.equal(freshPoisonedCache.lastMessage, '缓存中毒');
   assert.equal(freshPoisonedCache.timestamp, 0);
 
-  // step 3：last_session 原始 last_active / started_at 的超前值同样不得写回
-  const poisonedSession = sync(base, { lastSession: { preview: '网关超前', last_active: future } });
+  // step 3：canonical_session 原始 last_active / started_at 的超前值同样不得写回
+  const poisonedSession = sync(base, { canonicalSession: { preview: '网关超前', last_active: future } });
   assert.equal(poisonedSession.lastMessage, '网关超前');
   assert.equal(poisonedSession.timestamp, NOW);
   const freshPoisonedSession = sync(
     { name: 'default', displayName: 'D', gatewayId: 'gw-a' },
-    { lastSession: { preview: '网关超前', started_at: future } },
+    { canonicalSession: { preview: '网关超前', started_at: future } },
   );
   assert.equal(freshPoisonedSession.timestamp, 0);
 
@@ -458,7 +458,7 @@ test('syncBotProfiles 不回退守卫：更旧来源让位，更新来源仍可�
     gatewayId: 'gw-a',
     lastMessage: '本行最新',
     timestamp: NOW,
-    last_session: { preview: '网关 started_at 新摘要', started_at: NOW + 3_600_000 },
+    canonical_session: { preview: '网关 started_at 新摘要', started_at: NOW + 3_600_000 },
   });
   assert.equal(startedNewer.lastMessage, '网关 started_at 新摘要');
   assert.equal(startedNewer.timestamp, NOW);
@@ -466,7 +466,7 @@ test('syncBotProfiles 不回退守卫：更旧来源让位，更新来源仍可�
     name: 'default',
     displayName: 'D',
     gatewayId: 'gw-a',
-    last_session: { preview: '只有创建时间', started_at: NOW },
+    canonical_session: { preview: '只有创建时间', started_at: NOW },
   });
   assert.equal(startedOnly.timestamp, NOW);
 });
@@ -539,7 +539,7 @@ function groupedRows(state) {
   }).botsSection.items;
 }
 
-test('首次接入即带历史：网关 last_session 必须投影成 BOT 行的摘要与时间', () => {
+test('首次接入即带历史：网关 canonical_session 必须投影成 BOT 行的摘要与时间', () => {
   const lastActive = NOW - 600_000;
   const state = createCoordinatorState();
   state.profiles = [];
@@ -549,7 +549,7 @@ test('首次接入即带历史：网关 last_session 必须投影成 BOT 行的�
     effectiveGatewayCount: 2,
     profiles: [
       rawProfile('gw-a', {
-        last_session: { preview: '上周敲定的接口约定', last_active: lastActive },
+        canonical_session: { title: 'Bot Chat', preview: '上周敲定的接口约定', last_active: lastActive },
       }),
     ],
     sessions: [],
@@ -578,7 +578,7 @@ test('网关带来新活动：槽位刷新必须把最新摘要与时间推进�
     effectiveGatewayCount: 2,
     profiles: [
       rawProfile('gw-a', {
-        last_session: { preview: '网关侧刚完成的新回合', last_active: newer },
+        canonical_session: { title: 'Bot Chat', preview: '网关侧刚完成的新回合', last_active: newer },
       }),
     ],
     sessions: [],
@@ -596,14 +596,14 @@ test('网关带来新活动：槽位刷新必须把最新摘要与时间推进�
 });
 
 test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补齐到 UI', () => {
-  // 网关 last_session 有摘要但缺时间字段：摘要接管，时间保持上一轮
+  // 网关 canonical_session 有摘要但缺时间字段：摘要接管，时间保持上一轮
   const older = NOW - 7_200_000;
   const state = createCoordinatorState();
   state.profiles = [rawProfile('gw-a', { lastMessage: '旧摘要', lastTime: '08:00', timestamp: older })];
   syncOnce(state, {
     isMultiGateway: true,
     effectiveGatewayCount: 2,
-    profiles: [rawProfile('gw-a', { last_session: { preview: '网关无时间的新摘要' } })],
+    profiles: [rawProfile('gw-a', { canonical_session: { title: 'Bot Chat', preview: '网关无时间的新摘要' } })],
     sessions: [],
     groups: [],
   });
@@ -622,7 +622,7 @@ test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补�
     isMultiGateway: true,
     effectiveGatewayCount: 2,
     profiles: [rawProfile('gw-a', {
-      last_session: { preview: '网关无 last_active 的新摘要', started_at: older - 3_600_000 },
+      canonical_session: { title: 'Bot Chat', preview: '网关无 last_active 的新摘要', started_at: older - 3_600_000 },
     })],
     sessions: [],
     groups: [],
@@ -637,7 +637,7 @@ test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补�
   syncOnce(cachedShape, {
     isMultiGateway: true,
     effectiveGatewayCount: 2,
-    profiles: [rawProfile('gw-a', { last_session: { preview: '同刻补上的摘要', last_active: NOW } })],
+    profiles: [rawProfile('gw-a', { canonical_session: { title: 'Bot Chat', preview: '同刻补上的摘要', last_active: NOW } })],
     sessions: [],
     groups: [],
   });
@@ -656,7 +656,7 @@ test('60s 刷新链路：投影后重派生不得回退或清空 BOT 行', () =>
   const view = {
     isMultiGateway: true,
     effectiveGatewayCount: 2,
-    profiles: [rawProfile('gw-a', { last_session: { preview: '网关较旧回合', last_active: NOW - 600_000 } })],
+    profiles: [rawProfile('gw-a', { canonical_session: { title: 'Bot Chat', preview: '网关较旧回合', last_active: NOW - 600_000 } })],
     sessions: [],
     groups: [],
   };
@@ -678,7 +678,7 @@ test('60s 刷新链路：投影后重派生不得回退或清空 BOT 行', () =>
   assert.equal(row?.timestamp, NOW);
   assert.equal(row?.lastTime, formatLeftRailTime(NOW));
 
-  // 网关临时不再返回 last_session：仍然不得清空成时间戳 0
+  // 网关临时不再返回 canonical_session：仍然不得清空成时间戳 0
   syncOnce(state, { ...view, profiles: [rawProfile('gw-a')] });
   rederive();
   row = state.profiles.find((p) => p.gatewayId === 'gw-a');
@@ -699,7 +699,7 @@ test('网关时间戳用秒级返回时，投影后仍必须是毫秒级并显�
     isMultiGateway: true,
     effectiveGatewayCount: 2,
     profiles: [
-      rawProfile('gw-a', { last_session: { title: '秒级时间戳会话', last_active: seconds } }),
+      rawProfile('gw-a', { canonical_session: { preview: '秒级时间戳会话', last_active: seconds } }),
     ],
     sessions: [],
     groups: [],
@@ -751,7 +751,7 @@ test('同名活动隔离：只有拿到新活动的网关那一行走新值，�
     isMultiGateway: true,
     effectiveGatewayCount: 2,
     profiles: [
-      rawProfile('gw-a', { last_session: { preview: 'Office 新活动', last_active: newer } }),
+      rawProfile('gw-a', { canonical_session: { preview: 'Office 新活动', last_active: newer } }),
       rawProfile('gw-b'),
       rawProfile('gw-b', { name: 'fresh-bot', displayName: '新接入 Bot' }),
     ],
@@ -883,7 +883,7 @@ test('分组列表：两个网关的同名 Bot 各自展示自己的最近对话
   );
 });
 
-test('真实槽位链路：B 首次接入带 last_session 时 BOT 行显示 B 自己的摘要与时间，A 同名不串，空闲刷新不跳', async () => {
+test('真实槽位链路：B 首次接入带 canonical_session 时 BOT 行显示 B 自己的摘要与时间，A 同名不串，空闲刷新不跳', async () => {
   const A_PREVIEW = 'Office 网最近一次对话';
   const A_TS = NOW - 3_600_000;
   const B_PREVIEW = 'Home 网刚完成的回合';
@@ -892,10 +892,10 @@ test('真实槽位链路：B 首次接入带 last_session 时 BOT 行显示 B �
   const state = createCoordinatorState();
   state.profiles = [];
 
-  let bProfiles = [rawProfile('gw-b', { last_session: { preview: B_PREVIEW, last_active: B_TS } })];
+  let bProfiles = [rawProfile('gw-b', { canonical_session: { preview: B_PREVIEW, last_active: B_TS } })];
   const clients = {
     'gw-a': slotGatewayClient([
-      rawProfile('gw-a', { last_session: { preview: A_PREVIEW, last_active: A_TS } }),
+      rawProfile('gw-a', { canonical_session: { preview: A_PREVIEW, last_active: A_TS } }),
     ]),
     'gw-b': {
       async listProfiles() {
@@ -913,7 +913,7 @@ test('真实槽位链路：B 首次接入带 last_session 时 BOT 行显示 B �
   let coordinator;
   const runtime = createSlotRuntime(clients, () => { coordinator.syncPoolToState(); });
   runtime.setLocalSlice('gw-a', {
-    profiles: [rawProfile('gw-a', { last_session: { preview: A_PREVIEW, last_active: A_TS } })],
+    profiles: [rawProfile('gw-a', { canonical_session: { preview: A_PREVIEW, last_active: A_TS } })],
     sessions: [],
     groups: [],
   });
@@ -940,7 +940,7 @@ test('真实槽位链路：B 首次接入带 last_session 时 BOT 行显示 B �
     ],
   );
 
-  // 连续无新活动：相同载荷不得让摘要或时间跳动，网关临时不返回 last_session 也不得清空
+  // 连续无新活动：相同载荷不得让摘要或时间跳动，网关临时不返回 canonical_session 也不得清空
   await coordinator.refreshSlotSlices('gw-b');
   await coordinator.refreshSlotSlices('gw-b');
   bProfiles = [rawProfile('gw-b')];
@@ -957,4 +957,85 @@ test('真实槽位链路：B 首次接入带 last_session 时 BOT 行显示 B �
       `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS)}`,
     ],
   );
+});
+
+test('核心回归：profiles.list 同时带更新的普通会话 last_session 与更早的 canonical_session 时，BOT 行严禁串台并能自愈旧缓存', () => {
+  const regularNewerTs = NOW + 300_000;
+  const canonicalTs = NOW - 600_000;
+  const state = createCoordinatorState();
+  // 模拟旧版 IndexedDB 残留：只带了一个被 last_session 污染的裸时间戳
+  state.profiles = [rawProfile('gw-a', { timestamp: regularNewerTs })];
+
+  syncOnce(state, {
+    isMultiGateway: true,
+    effectiveGatewayCount: 2,
+    profiles: [
+      rawProfile('gw-a', {
+        last_session: {
+          title: '分析微信输入法AI录音笔及竞品',
+          preview: '先纠正一个判断：微信输入法并非技术落后',
+          last_active: regularNewerTs,
+        },
+        canonical_session: {
+          id: '20261011_145658_fd12d2',
+          resolved_id: '20261011_145658_fd12d2',
+          title: 'Bot Chat',
+          preview: 'OK',
+          last_active: canonicalTs,
+          message_count: 861,
+        },
+      }),
+      rawProfile('gw-a', {
+        name: 'empty-bot',
+        displayName: '空主工位',
+        description: '专属助手描述',
+        last_session: {
+          title: '普通会话',
+          preview: '不能串台到空主工位',
+          last_active: regularNewerTs,
+        },
+        canonical_session: {
+          id: 'fc-empty',
+          title: 'Bot Chat',
+          preview: '',
+          last_active: regularNewerTs,
+          message_count: 0,
+        },
+      }),
+    ],
+    sessions: [],
+    groups: [],
+  });
+
+  state.profiles = syncBotProfiles({
+    profiles: state.profiles,
+    activityMap: new Map(),
+    foreverChatCache: new Map(),
+    sessionMessagesCache: new Map(),
+    formatTime: (ts) => formatLeftRailTime(ts),
+  });
+
+  const rows = groupedRows(state);
+  const defRow = rows.find((r) => r.id === 'default');
+  const emptyRow = rows.find((r) => r.id === 'empty-bot');
+  assert.equal(defRow?.subtitle, 'OK');
+  assert.equal(defRow?.timeText, formatLeftRailTime(canonicalTs));
+  assert.equal(emptyRow?.subtitle, '专属助手描述');
+  assert.equal(emptyRow?.timeText, '');
+
+  // syncActiveSessionToBot 收到真实主工位消息时，必须自愈此前被普通会话污染的更高时间戳
+  const actMap = new Map([['gw-a:default', { lastMessage: '先纠正一个判断', timestamp: regularNewerTs }]]);
+  const healed = syncActiveSessionToBot({
+    sessionId: '20261011_145658_fd12d2',
+    messages: [{ content: 'OK', rawTimestamp: canonicalTs }],
+    foreverChatCache: new Map([['gw-a:default', '20261011_145658_fd12d2']]),
+    profiles: state.profiles,
+    activityMap: actMap,
+    formatTime: (ts) => formatLeftRailTime(ts),
+    gatewayId: 'gw-a',
+  });
+  assert.equal(healed?.updatedText, 'OK');
+  assert.equal(healed?.updatedTimestamp, canonicalTs);
+  assert.equal(actMap.get('gw-a:default')?.lastMessage, 'OK');
+  assert.equal(actMap.get('gw-a:default')?.timestamp, canonicalTs);
 });
