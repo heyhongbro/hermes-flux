@@ -26,6 +26,7 @@ import { renderBotAvatar, renderGroupCollageAvatar } from '../utils/botAvatar.js
 import { Button } from './primitives/Button.js';
 import { Input } from './primitives/Input.js';
 import { Skeleton } from './primitives/Skeleton.js';
+import { Tooltip } from './primitives/Tooltip.js';
 import { ActivityIndicator, type ActivityEntityKind } from './primitives/ActivityIndicator.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
 import type { RailEntityGatewayBadge } from '../components/LeftRail/types.js';
@@ -238,6 +239,9 @@ export function RailEntityRow({
 }: RailEntityRowProps): React.ReactElement {
   const isOffline = Boolean(gatewayOffline || gatewayBadge?.offline);
   const badgePill = gatewayBadge ? <EntityGatewayBadgePill badge={gatewayBadge} /> : null;
+  const hasSecondRow = !compact && Boolean(badgePill || subtitle);
+  const hasHoverAction = Boolean(hoverAction) && !loading;
+  const hoverPositionClass = hasSecondRow ? 'top-1' : 'top-1/2 -translate-y-1/2';
   // Why: 行尾只留一个信息——有活动状态时状态独占右缘、时间让位，避免"状态在时间左边"的挤叠。
   //       会话、群聊与 Bot 行（含主工位卡）统一遵守，已读行仍显示时间。
   const hideTimeForActivity = Boolean(activityState) && (activityState !== 'read' || activityTransition === 'just-completed');
@@ -258,14 +262,16 @@ export function RailEntityRow({
       type="button"
       disabled={loading}
       aria-busy={loading}
-      className={`${className} ${hoverAction && !loading ? '' : 'group '}relative flex w-full items-center gap-2 rounded-card px-2 py-1 text-left transition-colors duration-150 ${
+      className={`${className} ${hasHoverAction ? '' : 'group '}relative flex w-full items-center gap-2 rounded-card px-2 py-1 text-left transition-colors duration-150 ${
         compact ? 'min-h-8' : 'min-h-12'
       } ${
         loading
           ? ''
           : active
             ? 'active bg-card-active text-foreground'
-            : 'hover:bg-card-hover/80 text-secondary-foreground hover:text-foreground'
+            : hasHoverAction
+              ? 'group-hover:bg-card-hover/80 text-secondary-foreground group-hover:text-foreground'
+              : 'hover:bg-card-hover/80 text-secondary-foreground hover:text-foreground'
       }${!loading && isOffline ? ' opacity-60' : ''}`}
       title={titleAttr}
       onClick={loading ? undefined : onClick}
@@ -321,12 +327,8 @@ export function RailEntityRow({
                   {subtitle}
                 </span>
               ) : null}
-              {/* 徽标贴 Row 2 右缘，与 Row 1 时间右对齐；hover 出"完成/恢复"按钮时与时间同隐藏，避免叠压。 */}
-              {hoverAction ? (
-                <span className="group-hover:invisible group-focus-within:invisible">{badgePill}</span>
-              ) : (
-                badgePill
-              )}
+              {/* 顶部 size-6 图标仅锚定在 Row 1 右缘，不会遮挡 Row 2 副标题与多网关徽标。 */}
+              {badgePill}
             </span>
           )}
         </span>
@@ -341,27 +343,28 @@ export function RailEntityRow({
   return (
     <div className="group relative flex w-full items-center" data-entity-row={entityKind || 'entity'}>
       {mainButton}
-      <button
-        type="button"
-        data-row-hover-action={hoverAction.icon}
-        aria-label={hoverAction.ariaLabel}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-        onClick={(event) => {
-          event.stopPropagation();
-          hoverAction.onAction();
-        }}
-        className="flux-row-hover-action absolute right-2 top-1/2 z-10 hidden min-h-7 shrink-0 -translate-y-1/2 cursor-pointer items-center gap-1 rounded-full border border-border-subtle bg-secondary px-2 py-1 text-micro font-medium text-secondary-foreground transition-colors hover:bg-card-active hover:text-foreground group-hover:inline-flex group-focus-within:inline-flex focus-visible:inline-flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {hoverAction.icon === 'done' ? (
-          <Check size={11} strokeWidth={2.2} aria-hidden="true" />
-        ) : (
-          <RotateCcw size={11} strokeWidth={2.2} aria-hidden="true" />
-        )}
-        <span>{hoverAction.label}</span>
-      </button>
+      <Tooltip content={hoverAction.label} placement="top">
+        <button
+          type="button"
+          data-row-hover-action={hoverAction.icon}
+          aria-label={hoverAction.ariaLabel}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            hoverAction.onAction();
+          }}
+          className={`flux-row-hover-action pointer-events-none absolute right-2 ${hoverPositionClass} z-10 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-card text-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-interactive-active hover:text-foreground group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring after:absolute after:-inset-1 after:content-['']`}
+        >
+          {hoverAction.icon === 'done' ? (
+            <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+          ) : (
+            <RotateCcw size={13} strokeWidth={2.2} aria-hidden="true" />
+          )}
+        </button>
+      </Tooltip>
     </div>
   );
 }

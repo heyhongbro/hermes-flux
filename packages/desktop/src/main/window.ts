@@ -29,9 +29,9 @@ export function createMainWindow(): BrowserWindow {
     // Multi-platform frame configuration:
     frame: !isWin && !isMac ? true : false,
     titleBarStyle: isMac ? 'hiddenInset' : undefined,
-    // macOS 原生交通灯含约 2px 顶边距且高 12px；实测 y=10 时圆点中心落在 17.75px，
-    // 比 32px 顶栏内按钮中心（15.75px）偏低 2px，因此设为 y=8 以精确对齐到 15.75px。
-    trafficLightPosition: isMac ? { x: 14, y: 8 } : undefined,
+    // macOS 原生交通灯含约 2px 顶边距且高 12px（中心偏移 y+7.75px）；
+    // 48px 顶栏中心线在 24px（较原 32px 顶栏顶部留白翻倍），因此设为 y=16 对齐 23.75px（接近 OpenChamber 实测 ~24.75pt）。
+    trafficLightPosition: isMac ? { x: 14, y: 16 } : undefined,
     // Pure opaque canvas surfaces avoid continuous macOS WindowServer live blur compositing overhead
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

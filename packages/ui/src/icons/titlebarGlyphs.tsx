@@ -95,3 +95,10 @@ export function CloseGlyph({ size = 16 }: TitlebarGlyphProps): React.ReactElemen
     <path d="M3.6 3.6l8.8 8.8M12.4 3.6l-8.8 8.8" />
   </svg>;
 }
+
+/** 新建会话：与最小化横线同宽（9.6px）的十字加号，保证顶栏光学等重。 */
+export function PlusGlyph({ size = 16 }: TitlebarGlyphProps): React.ReactElement {
+  return <svg {...GLYPH_PROPS} width={size} height={size}>
+    <path d="M8 3.2v9.6M3.2 8h9.6" />
+  </svg>;
+}

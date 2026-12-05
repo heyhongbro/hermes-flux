@@ -221,8 +221,15 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
       onOpenSettings: () => {},
     };
     const fallbackTree = driver.render(React.createElement(Titlebar, titlebarProps));
-    findElements(fallbackTree, (el) => el.props?.id === 'titlebar-gateway-health-btn')[0].props.onClick({ stopPropagation() {} });
-    const openedTree = driver.render(React.createElement(Titlebar, titlebarProps));
+    assert.equal(
+      findElements(fallbackTree, (el) => el.props?.id === 'titlebar-gateway-health-btn').length,
+      0,
+    );
+    const openedTree = driver.render(React.createElement(GatewayHealthPopover, {
+      gateways: [{ gatewayId: '__default__', name: '本地网关', status: 'connected', connected: true, routeKind: 'direct' }],
+      onManageGateways: () => {},
+      onClose: () => {},
+    }));
     const popBox = findElements(
       openedTree,
       (el) => typeof el.props?.className === 'string' && el.props.className.includes('overflow-hidden'),
@@ -699,19 +706,19 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
   const discs = [];
   let manages = 0;
 
-  // 1. Titlebar single-gateway fallback omits dead __default__ disconnect/reconnect buttons
+  // 1. Titlebar omits gateway health button and GatewayHealthPopover omits dead __default__ disconnect/reconnect buttons
   const singleTbDriver = createReactDriver();
   try {
     const tClosed = singleTbDriver.render(React.createElement(Titlebar, {
-      platform: 'darwin', isMaximized: false, gatewayConnected: true,
+      platform: 'darwin', isMaximized: false, gatewayConnected: true, leftRailCollapsed: true,
       onMinimize: noop, onMaximize: noop, onClose: noop, onToggleLeftRail: noop, onToggleInspector: noop, onOpenSettings: noop,
       onReconnectGateway: (gid) => recons.push(gid), onDisconnectGateway: (gid) => discs.push(gid), onManageGateways: () => { manages += 1; },
     }));
-    findElements(tClosed, (el) => el.props?.id === 'titlebar-gateway-health-btn')[0].props.onClick({ stopPropagation() {} });
-    const tOpen = singleTbDriver.render(React.createElement(Titlebar, {
-      platform: 'darwin', isMaximized: false, gatewayConnected: true,
-      onMinimize: noop, onMaximize: noop, onClose: noop, onToggleLeftRail: noop, onToggleInspector: noop, onOpenSettings: noop,
-      onReconnectGateway: (gid) => recons.push(gid), onDisconnectGateway: (gid) => discs.push(gid), onManageGateways: () => { manages += 1; },
+    assert.equal(findElements(tClosed, (el) => el.props?.id === 'titlebar-gateway-health-btn').length, 0);
+    const tOpen = singleTbDriver.render(React.createElement(GatewayHealthPopover, {
+      gateways: [{ gatewayId: '__default__', name: '本地网关', status: 'connected', connected: true, routeKind: 'direct' }],
+      onManageGateways: () => { manages += 1; },
+      onClose: noop,
     }));
     assert.equal(findElements(tOpen, (el) => el.props?.['data-testid'] === 'gw-health-action-__default__').length, 0);
     const manageBtn = findElements(tOpen, (el) => el.props?.['data-testid'] === 'gw-health-manage-btn')[0];
@@ -722,23 +729,19 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     singleTbDriver.cleanupAll();
   }
 
-  // 2. Titlebar multi-gateway mode renders live per-slot buttons and forwards gatewayId
+  // 2. GatewayHealthPopover multi-gateway mode renders live per-slot buttons and forwards gatewayId
   const multiTbDriver = createReactDriver();
   try {
     const gws = [
       { gatewayId: 'gw-a', name: 'Office', status: 'connected', connected: true, routeKind: 'direct' },
       { gatewayId: 'gw-b', name: 'Home', status: 'offline', connected: false, routeKind: 'lan' },
     ];
-    const t0 = multiTbDriver.render(React.createElement(Titlebar, {
-      platform: 'darwin', isMaximized: false, gatewayConnected: true, connectionStatus: 'partial', gateways: gws,
-      onMinimize: noop, onMaximize: noop, onClose: noop, onToggleLeftRail: noop, onToggleInspector: noop, onOpenSettings: noop,
-      onReconnectGateway: (gid) => recons.push(gid), onDisconnectGateway: (gid) => discs.push(gid), onManageGateways: noop,
-    }));
-    findElements(t0, (el) => el.props?.id === 'titlebar-gateway-health-btn')[0].props.onClick({ stopPropagation() {} });
-    const t1 = multiTbDriver.render(React.createElement(Titlebar, {
-      platform: 'darwin', isMaximized: false, gatewayConnected: true, connectionStatus: 'partial', gateways: gws,
-      onMinimize: noop, onMaximize: noop, onClose: noop, onToggleLeftRail: noop, onToggleInspector: noop, onOpenSettings: noop,
-      onReconnectGateway: (gid) => recons.push(gid), onDisconnectGateway: (gid) => discs.push(gid), onManageGateways: noop,
+    const t1 = multiTbDriver.render(React.createElement(GatewayHealthPopover, {
+      gateways: gws,
+      onReconnectGateway: (gid) => recons.push(gid),
+      onDisconnectGateway: (gid) => discs.push(gid),
+      onManageGateways: noop,
+      onClose: noop,
     }));
     findElements(t1, (el) => el.props?.['data-testid'] === 'gw-health-action-gw-a')[0].props.onClick();
     findElements(t1, (el) => el.props?.['data-testid'] === 'gw-health-action-gw-b')[0].props.onClick();

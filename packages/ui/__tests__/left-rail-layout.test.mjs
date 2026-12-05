@@ -331,11 +331,15 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
 
   assert.equal(html.includes('id="flux-station-rail"'), false, '分组模式必须去掉独立 BOT 微轨边栏');
   assert.ok(html.includes('data-rail-layout="grouped"'), '容器必须标记 data-rail-layout="grouped"');
-  assert.ok(html.includes('id="rail-grouped-new-chat-btn"'), '分组模式顶部必须有圆形新建会话按钮');
-  assert.ok(html.includes('data-tooltip="新建会话"'), '圆形新建会话按钮必须挂 Tooltip');
-  assert.ok(html.includes('aria-label="新建会话"'), '圆形新建会话按钮必须带无障碍标签');
-  assert.ok(html.includes('rounded-full'), '搜索框与新建按钮必须采用统一胶囊/圆形造型');
-  assert.ok(html.includes('id="session-search-input"'), '搜索框必须在位');
+  assert.equal(html.includes('id="rail-grouped-new-chat-btn"'), false, '新建会话加号已迁至顶栏左段右缘，分组左轨顶部不得重复渲染');
+  const searchInputTag = /<input[^>]*id="session-search-input"[^>]*>/.exec(html)?.[0] ?? '';
+  assert.ok(searchInputTag, '搜索框必须在位');
+  assert.match(searchInputTag, /\bborder-transparent\b/, '搜索框静止态必须无边框');
+  assert.match(searchInputTag, /\bbg-transparent\b/, '搜索框静止态必须与底色融为一体');
+  assert.match(searchInputTag, /\bfocus-visible:border-border-strong\b/);
+  assert.match(searchInputTag, /\bfocus-visible:ring-0\b/);
+  assert.equal(/\bbg-card\b/.test(searchInputTag), false, '搜索框静止态不得带 bg-card 底色');
+  assert.equal(/\bborder-border-subtle\b/.test(searchInputTag), false, '搜索框静止态不得带分割边框');
   assert.ok(html.includes('aria-controls="rail-bots-nested-list"'));
   assert.ok(html.includes('aria-controls="rail-groups-nested-list"'));
   assert.ok(html.includes('aria-controls="rail-sessions-nested-list"'));
@@ -343,13 +347,45 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
   assert.equal(html.includes('Bot 终身主工位内部会话'), false, 'hidden 会话严禁渲染进分组左轨');
   assert.equal(html.includes('text-faint'), false, '分组左轨严禁使用低对比度 text-faint');
 
-  // 三段展示顺序：BOT -> 群聊 -> 普通会话，且大标题不含数量括号
+  // 三段展示顺序：BOT -> 群聊 -> 普通会话，且大标题不含数量括号；箭头位于右侧且仅悬停/聚焦显隐
   const botsAt = html.indexOf('id="rail-bots-accordion-trigger"');
   const groupsAt = html.indexOf('id="rail-groups-accordion-trigger"');
   const sessionsAt = html.indexOf('id="rail-sessions-accordion-trigger"');
   assert.ok(botsAt > 0 && groupsAt > botsAt && sessionsAt > groupsAt, '三段分组顺序必须为 BOT -> 群聊 -> 普通会话');
   assert.equal(html.includes('BOT ('), false, '分组标题不得带数量数字');
   assert.equal(html.includes('普通会话 ('), false, '普通会话标题不得带数量数字');
+  for (const [triggerId, label] of [
+    ['rail-bots-accordion-trigger', 'BOT'],
+    ['rail-groups-accordion-trigger', '群聊'],
+    ['rail-sessions-accordion-trigger', '普通会话'],
+  ]) {
+    const trigMatch = html.match(new RegExp(`<button[^>]*id="${triggerId}"[^>]*>[\\s\\S]*?<\\/button>`));
+    assert.ok(trigMatch, `必须渲染 ${triggerId}`);
+    const titleIdx = trigMatch[0].indexOf(`>${label}<`);
+    const chevronIdx = trigMatch[0].indexOf('flux-grouped-section__chevron');
+    assert.ok(titleIdx > -1 && chevronIdx > titleIdx, `${triggerId} 箭头必须挪到标题右侧`);
+    assert.match(trigMatch[0], /\bopacity-0\b/, `${triggerId} 展开态箭头静默时必须隐藏`);
+    assert.match(trigMatch[0], /\bgroup-hover:opacity-100\b/, `${triggerId} 箭头必须在悬停时显现`);
+  }
+  const collapsedSectionsHtml = renderLeftRailHtml({
+    layout: 'grouped',
+    activeSessionId: '',
+    sessions: SESSIONS,
+    profileName: 'default',
+    profiles: PROFILES,
+    groups: GROUPS,
+    searchQuery: '',
+    collapsed: false,
+    isBotsGroupExpanded: false,
+    isGroupsGroupExpanded: false,
+    isSessionsGroupExpanded: false,
+  });
+  for (const triggerId of ['rail-bots-accordion-trigger', 'rail-groups-accordion-trigger', 'rail-sessions-accordion-trigger']) {
+    const trigMatch = collapsedSectionsHtml.match(new RegExp(`<button[^>]*id="${triggerId}"[^>]*>[\\s\\S]*?<\\/button>`));
+    assert.ok(trigMatch);
+    assert.match(trigMatch[0], /\bopacity-0\b/, `${triggerId} 折叠态箭头静默时也必须隐藏`);
+    assert.match(trigMatch[0], /\bgroup-hover:opacity-100\b/, `${triggerId} 折叠态箭头仅悬停显现`);
+  }
 
   // 普通会话行继承归属 Bot 头像（s-wang 行内包含 wang-ava）
   const sWangStart = html.indexOf('data-id="s-wang"');
@@ -370,7 +406,7 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
   assert.ok(collapsedHtml.includes('rail-collapsed'));
   assert.ok(collapsedHtml.includes('width:0px'));
   assert.equal(collapsedHtml.includes('rail-resize-handle'), false);
-  assert.equal(collapsedHtml.includes('rail-grouped-new-chat-btn'), false);
+  assert.equal(collapsedHtml.includes('titlebar-new-chat-btn'), false);
 
   // 加载骨架态 & 行内重命名态 & 经典模式不回归
   const loadingHtml = renderLeftRailHtml({
@@ -503,6 +539,7 @@ test('桌面左轨扁平顶级组织、行内 hover 完成/恢复胶囊（Bot �
     projects: [{ id: 'p-flux', name: 'FluxProject', path: '/work/flux', archived: false }],
     folders: [{ id: 'fld-1', name: '重要收件箱', order: 0 }],
     assignments: { 'session:default:s-fld': 'fld-1' },
+    doneRoomIds: ['room-done'],
     doneRoomsMap: { 'room-done': NOW - 70_000 },
     showDoneSection: true,
     searchQuery: '',
@@ -523,23 +560,78 @@ test('桌面左轨扁平顶级组织、行内 hover 完成/恢复胶囊（Bot �
   assert.ok(botIdx !== -1 && prjIdx !== -1 && fldIdx !== -1 && doneIdx !== -1);
   assert.ok(botIdx < prjIdx && prjIdx < fldIdx && fldIdx < doneIdx);
 
-  // 3. 普通会话与群聊渲染 sibling hover 完成胶囊（图标 + 文案，min-h-7 且绝不嵌套在行 button 内），Bot 主工位严格免疫
+  // 3. 普通会话与群聊渲染 sibling hover 纯图标按钮（size-6 rounded-card + Tooltip，绝不嵌套在行 button 内），Bot 主工位严格免疫
   const botButtonMatch = html.match(/<button[^>]*data-profile="default"[\s\S]*?<\/button>/);
   assert.ok(botButtonMatch);
-  assert.equal(botButtonMatch[0].includes('data-row-hover-action='), false, 'Bot 行绝不可渲染完成/恢复胶囊');
+  assert.equal(botButtonMatch[0].includes('data-row-hover-action='), false, 'Bot 行绝不可渲染完成/恢复操作钮');
+  assert.match(botButtonMatch[0], /\bhover:bg-card-hover\/80\b/, '无 hoverAction 的 Bot 行保留自身 hover 底色');
   const sessionButtonBlocks = html.match(/<button[^>]*class="[^"]*session-item[^"]*"[^>]*>[\s\S]*?<\/button>/g) || [];
   assert.ok(sessionButtonBlocks.length > 0);
   assert.equal(
     sessionButtonBlocks.some((block) => block.includes('data-row-hover-action=')),
     false,
-    '完成胶囊必须作为兄弟 button 渲染，严禁嵌套交互元素',
+    '完成按钮必须作为兄弟 button 渲染，严禁嵌套交互元素',
   );
-  assert.match(html, /<button[^>]*data-row-hover-action="done"[^>]*class="[^"]*\bmin-h-7\b[^"]*"/);
-  assert.ok(html.includes('data-row-hover-action="restore"'));
+  const inactiveSessionBlocks = sessionButtonBlocks.filter((block) => !block.includes('active bg-card-active'));
+  assert.ok(inactiveSessionBlocks.length > 0);
+  assert.ok(
+    inactiveSessionBlocks.every((block) => block.includes('group-hover:bg-card-hover/80')),
+    '带 hover 操作钮的非选中会话行必须随外层 group 高亮，避免移入图标时整行背景闪灭',
+  );
+  const doneHoverBtns = html.match(/<button[^>]*data-row-hover-action="done"[^>]*>[\s\S]*?<\/button>/g) || [];
+  assert.ok(doneHoverBtns.length > 0);
+  for (const btnHtml of doneHoverBtns) {
+    assert.match(btnHtml, /\bsize-6\b/);
+    assert.match(btnHtml, /\brounded-card\b/);
+    assert.match(btnHtml, /\bafter:-inset-1\b/);
+    assert.match(btnHtml, /\btop-1\b/);
+    assert.match(btnHtml, /\bright-2\b/);
+    assert.match(btnHtml, /\bopacity-0\b/);
+    assert.match(btnHtml, /\bgroup-hover:opacity-100\b/);
+    assert.match(btnHtml, /\bpointer-events-none\b/);
+    assert.match(btnHtml, /\bgroup-hover:pointer-events-auto\b/);
+    assert.ok(btnHtml.includes('data-tooltip="标记已完成"'), '完成图标必须接入全局 Tooltip');
+    assert.ok(btnHtml.includes('data-tooltip-placement="top"'));
+    assert.ok(btnHtml.includes('<svg'), '完成按钮必须渲染纯 SVG 图标');
+    assert.equal(btnHtml.includes('<span>'), false, '完成按钮不得渲染内联文字胶囊');
+  }
+  const restoreHoverBtns = html.match(/<button[^>]*data-row-hover-action="restore"[^>]*>[\s\S]*?<\/button>/g) || [];
+  assert.equal(restoreHoverBtns.length, 3, '已完成区群聊（1）与会话（2）均应渲染恢复图标按钮');
+  const restoreGroupBtn = restoreHoverBtns.find((btnHtml) => btnHtml.includes('已完成群聊'));
+  const restoreSessionBtn = restoreHoverBtns.find((btnHtml) => btnHtml.includes('已收工任务'));
+  assert.ok(restoreGroupBtn && restoreSessionBtn);
+  assert.match(restoreGroupBtn, /\btop-1\b/, '双行已完成群聊恢复图标锚定在 Row 1 顶部');
+  assert.match(restoreSessionBtn, /\btop-1\/2\b/, 'compact 单行已完成会话恢复图标垂直居中');
+  assert.ok(restoreSessionBtn.includes('-translate-y-1/2'));
+  for (const btnHtml of restoreHoverBtns) {
+    assert.ok(btnHtml.includes('data-tooltip="恢复进行中"'), '恢复图标必须接入全局 Tooltip');
+    assert.ok(btnHtml.includes('data-tooltip-placement="top"'));
+    assert.equal(btnHtml.includes('<span>'), false, '恢复按钮不得渲染内联文字胶囊');
+  }
   const addFldBtnMatch = html.match(/<button[^>]*data-testid="rail-container-add-fld-1"[^>]*>/);
   assert.ok(addFldBtnMatch);
   assert.match(addFldBtnMatch[0], /\bafter:-inset-1\b/);
   assert.match(addFldBtnMatch[0], /\brounded-card\b/);
+
+  // 3b. 多网关双行会话的 Row 2 网关徽标不再随 hover 隐藏（top-1 size-6 图标不与其重叠）
+  const multiGwHtml = renderLeftRailHtml({
+    ...orgInput,
+    sessions: [
+      { id: 's-gw', title: '多网关双行会话', preview: 'gw preview', botName: 'default', gatewayId: 'gw-1', gatewayLabel: 'prod-gw', timestamp: NOW - 3_000, activityState: 'read' },
+    ],
+    gatewayCount: 2,
+    showGatewayBadge: true,
+  });
+  const gwRowMatch = multiGwHtml.match(/<button[^>]*data-id="s-gw"[\s\S]*?<\/button>/);
+  assert.ok(gwRowMatch);
+  const badgeIdx = gwRowMatch[0].indexOf('data-gateway-badge="prod-gw"');
+  assert.ok(badgeIdx > -1, '多网关双行会话必须渲染网关徽标');
+  const badgeSliceStart = Math.max(0, badgeIdx - 80);
+  assert.equal(
+    gwRowMatch[0].slice(badgeSliceStart, badgeIdx).includes('group-hover:invisible'),
+    false,
+    'Row 2 网关徽标不与 Row 1 图标重叠，hover 时不得再隐藏',
+  );
 
   // 4. 右键菜单：同时呈现活跃项目 (prj:) 与自定义文件夹，且允许移出当前归属（含项目归属解绑）
   const prjGroupMenuHtml = renderContextMenu({
@@ -579,9 +671,19 @@ test('桌面左轨扁平顶级组织、行内 hover 完成/恢复胶囊（Bot �
   assert.equal(botMenuHtml.includes('new-folder'), false, 'Bot 右键菜单严禁出现新建文件夹');
   assert.equal(botMenuHtml.includes('move-folder:'), false, 'Bot 右键菜单严禁出现移动到文件夹');
 
-  // 4. 底部已完成区默认折叠且禁止显示数字角标
+  // 4. 底部已完成区默认折叠且禁止显示数字角标；项目/文件夹/已完成区箭头位于右侧且仅 hover 显隐
   assert.match(html, /data-section="done"[^>]*data-expanded="false"/);
   assert.equal(/>已完成\s*\(\d+\)/.test(html), false, '已完成标题严禁附带计数数字');
+  const fldTriggerMatch = html.match(/<button[^>]*aria-controls="rail-container-list-fld-1"[^>]*>[\s\S]*?<\/button>/);
+  assert.ok(fldTriggerMatch);
+  assert.ok(fldTriggerMatch[0].indexOf('>重要收件箱<') < fldTriggerMatch[0].indexOf('flux-grouped-section__chevron'));
+  assert.match(fldTriggerMatch[0], /\bopacity-0\b/);
+  assert.match(fldTriggerMatch[0], /\bgroup-hover:opacity-100\b/);
+  const doneTriggerMatch = html.match(/<button[^>]*id="rail-done-accordion-trigger"[^>]*>[\s\S]*?<\/button>/);
+  assert.ok(doneTriggerMatch);
+  assert.ok(doneTriggerMatch[0].indexOf('>已完成<') < doneTriggerMatch[0].indexOf('flux-grouped-section__chevron'));
+  assert.match(doneTriggerMatch[0], /\bopacity-0\b/);
+  assert.match(doneTriggerMatch[0], /\bgroup-hover:opacity-100\b/);
 
   // 5. 搜索命中时自动展开已完成区，关闭开关则彻底隐藏
   const searchHtml = renderLeftRailHtml({ ...orgInput, searchQuery: '已收工' });

@@ -106,7 +106,7 @@ if (fs.existsSync(cssPath)) {
   header.titlebar,
   #flux-titlebar {
     padding-top: env(safe-area-inset-top, 0px) !important;
-    height: calc(var(--geo-titlebar, 32px) + 1px + env(safe-area-inset-top, 0px)) !important;
+    height: calc(var(--geo-titlebar, 48px) + 1px + env(safe-area-inset-top, 0px)) !important;
   }
 
   .input-dock-container,

@@ -24,6 +24,7 @@ test('Titlebar renders window controls, global toggles and no profile switcher',
     onMinimize: () => calls.push('minimize'), onMaximize: () => calls.push('maximize'), onClose: () => calls.push('close'),
     onToggleLeftRail: () => calls.push('rail'), onToggleInspector: () => calls.push('inspector'),
     onOpenSettings: () => calls.push('settings'),
+    onNewChat: () => calls.push('newChat'),
   }));
   // 产品裁决（2026-11-20）：macOS 交通灯由系统原生绘制，组件严禁自绘（曾双重渲染成 6 个圆点）
   assert.doesNotMatch(markup, /mac-traffic-lights/);
@@ -41,10 +42,21 @@ test('Titlebar renders window controls, global toggles and no profile switcher',
   assert.doesNotMatch(markup, /titlebar-latency/, '顶栏不得再渲染延迟数字读数');
   assert.doesNotMatch(markup, /18ms/, '顶栏不得再渲染 ms 数字');
   assert.doesNotMatch(markup, /titlebar-theme-toggle-btn/, '深浅色切换按钮必须已从顶栏删除');
-  assert.match(markup, /titlebar-connection-indicator/, '连接状态仍以指示点表达');
+  assert.equal(markup.includes('titlebar-gateway-health-btn'), false, '顶栏右上角不再渲染网关状态按钮');
   const leftCluster = /<div class="titlebar-left">([\s\S]*?)<\/div>/.exec(markup)?.[1] ?? '';
   assert.match(leftCluster, /toggle-left-rail-btn/, '左簇必须保留 ☰ 折叠键');
   assert.match(leftCluster, /btn-open-settings/, '设置键必须落在左簇');
+  assert.match(leftCluster, /id="titlebar-new-chat-btn"/, '左簇右缘必须渲染无边框新建会话加号按钮');
+  assert.match(leftCluster, /class="icon-btn titlebar-new-chat-btn"/);
+  assert.match(leftCluster, /data-tooltip="新建会话"/);
+  assert.match(leftCluster, /aria-label="新建会话"/);
+  assert.match(leftCluster, /M8 3\.2v9\.6M3\.2 8h9\.6/);
+  const collapsedWithNewChat = renderToStaticMarkup(React.createElement(Titlebar, {
+    platform: 'windows', title: 'Session', isMaximized: false, gatewayConnected: true, leftRailCollapsed: true,
+    onMinimize: () => {}, onMaximize: () => {}, onClose: () => {},
+    onToggleLeftRail: () => {}, onToggleInspector: () => {}, onOpenSettings: () => {}, onNewChat: () => {},
+  }));
+  assert.equal(collapsedWithNewChat.includes('titlebar-new-chat-btn'), false, '左栏折叠态顶栏不得渲染新建加号按钮');
   // 【必须整段截取】右簇内部含连接点内层 </div>，非贪婪正则会在那里提前结束，
   // 得到的片段永远不含任何按钮 —— 那样这条负向断言就是结构性恒真（审查实测：搬回右簇仍绿）。
   // 这里从右簇起点一直截到 header 收尾，保证覆盖整段右簇 DOM。
@@ -206,7 +218,7 @@ test('React color utilities compile from the theme map, and the probe detects a 
   assert.equal(css.includes('.bg-not-a-theme-token'), false, 'negative control: an absent utility stays absent');
 });
 
-test('Titlebar renders collapsed online pill and status toggle active indicator', () => {
+test('Titlebar collapsed omits gateway online/offline pill and preserves status toggle active indicator', () => {
   const collapsedMarkup = renderToStaticMarkup(React.createElement(Titlebar, {
     platform: 'macos',
     title: 'Session',
@@ -222,6 +234,7 @@ test('Titlebar renders collapsed online pill and status toggle active indicator'
     onToggleInspector() {},
     onOpenSettings() {},
   }));
-  assert.match(collapsedMarkup, /class="titlebar-connection-label"/);
+  assert.equal(collapsedMarkup.includes('titlebar-connection-label'), false, '收起左栏时右上角不得再显示在线/离线文案');
+  assert.equal(collapsedMarkup.includes('titlebar-gateway-health-btn'), false, '收起左栏时右上角不得再渲染网关健康按钮');
   assert.match(collapsedMarkup, /data-active="true"/);
 });

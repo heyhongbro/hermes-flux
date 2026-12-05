@@ -145,8 +145,10 @@ function MobileContainerHeader({
       onPointerUp={clearTimer}
       onPointerCancel={clearTimer}
     >
-      <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
       <span className="m-section__title">{bucket.name}</span>
+      <span className="m-section__tail">
+        <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
+      </span>
     </button>
   );
 }
@@ -453,7 +455,6 @@ export function MobileHomeScreen({
             aria-expanded={botsSection.effectiveExpanded}
             onClick={() => onToggleSection('bots')}
           >
-            <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
             <span className="m-section__title">{t(botsSection.titleKey)}</span>
             <span className="m-section__tail">
               {botsSection.headerStatus ? (
@@ -465,6 +466,7 @@ export function MobileHomeScreen({
                   variant="prolate-lattice"
                 />
               ) : null}
+              <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
             </span>
           </button>
 
@@ -541,7 +543,6 @@ export function MobileHomeScreen({
               aria-expanded={groupsSection.effectiveExpanded}
               onClick={() => onToggleSection('groups')}
             >
-              <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
               <span className="m-section__title">{t(groupsSection.titleKey)}</span>
               <span className="m-section__tail">
                 {groupsSection.headerStatus ? (
@@ -553,6 +554,7 @@ export function MobileHomeScreen({
                     variant="prolate-lattice"
                   />
                 ) : null}
+                <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
               </span>
             </button>
 
@@ -572,8 +574,10 @@ export function MobileHomeScreen({
             aria-expanded={sessionsSection.effectiveExpanded}
             onClick={() => onToggleSection('sessions')}
           >
-            <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
             <span className="m-section__title">{t(sessionsSection.titleKey)}</span>
+            <span className="m-section__tail">
+              <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
+            </span>
           </button>
 
           <div className="m-section__body" data-expanded={sessionsSection.effectiveExpanded ? 'true' : 'false'}>
@@ -603,8 +607,10 @@ export function MobileHomeScreen({
               aria-expanded={doneSection.effectiveExpanded}
               onClick={() => (onToggleDoneSection ?? (() => onToggleContainer?.('done')))()}
             >
-              <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
               <span className="m-section__title">{t(doneSection.titleKey)}</span>
+              <span className="m-section__tail">
+                <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
+              </span>
             </button>
 
             <div className="m-section__body" data-expanded={doneSection.effectiveExpanded ? 'true' : 'false'}>

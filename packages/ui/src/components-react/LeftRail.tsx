@@ -426,7 +426,7 @@ function DualRailLeftRail(props: LeftRailProps): React.ReactElement {
               hover 用 --border 而非 --border-subtle：后者在深色皮肤上只有 6% 白，等于没有反馈。 */}
           <Input
             id="session-search-input"
-            className="h-8 rounded-card border border-transparent bg-transparent pl-7 pr-2 text-aux transition-colors placeholder:text-muted-foreground hover:border-border focus:bg-transparent focus-visible:ring-0"
+            className="h-8 rounded-card border border-transparent bg-transparent pl-7 pr-2 text-aux transition-colors placeholder:text-muted-foreground focus:bg-transparent focus-visible:ring-0"
             placeholder={t('rail.searchPlaceholder')}
             value={props.searchQuery}
             onChange={(event) => props.onSearchChange(event.currentTarget.value)}

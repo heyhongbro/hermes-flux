@@ -7,14 +7,13 @@ import {
   MaximizeGlyph,
   MinimizeGlyph,
   PanelLeftGlyph,
+  PlusGlyph,
   RestoreGlyph,
   SettingsGlyph,
   StatusPanelGlyph,
 } from '../icons/titlebarGlyphs.js';
-import {
-  GatewayHealthPopover,
-  type TitlebarGatewayHealthItem,
-} from './GatewayHealthPopover.js';
+import { Tooltip } from './primitives/Tooltip.js';
+import type { TitlebarGatewayHealthItem } from './GatewayHealthPopover.js';
 
 export interface TitlebarProps {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
@@ -45,6 +44,7 @@ export interface TitlebarProps {
   onToggleLeftRail: () => void;
   onToggleInspector: () => void;
   onOpenSettings: () => void;
+  onNewChat?: () => void;
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
@@ -62,37 +62,14 @@ export interface TitlebarProps {
  * 约束与规则 (Rules)：
  *   1. 顶栏居中保持空白，严禁挂入任何头像或标题文字；
  *   2. 本组件不持有任何 profile 状态，标题与头像由快照单一供给；
- *   3. 顶栏读数只保留连接指示点，网关延迟数字已由用户裁决移除（2026-11-20），禁止再加回文字读数；
+ *   3. 网关在线/离线状态仅保留在左下角 RailBrandFooter，顶栏右上角无论展开或折叠态均不再渲染；
  *   4. 深浅色切换按钮已拔除——主题唯一入口收敛到设置中心，顶栏不再跑第二条换肤真值面；
- *   5. 左簇图标（☰ / 设置）与右簇图标（检查舱 / 窗控三键）共用同一 28px 热区与同一字形网格，
+ *   5. 左簇图标（☰ / 设置 / 新建 +）与右簇图标（检查舱 / 窗控三键）共用同一 28px 热区与同一字形网格，
  *      保证顶栏内所有元素共享一条垂直中线。
  */
-export function Titlebar({ platform, isMaximized, gatewayConnected, connectionStatus, gateways, leftRailCollapsed, leftRailLayout = 'dual-rail', inspectorCollapsed, rightPodMode, runningSubagentCount = 0, onMinimize, onMaximize, onClose, onToggleLeftRail, onToggleInspector, onOpenSettings, onReconnectGateway, onDisconnectGateway, onManageGateways }: TitlebarProps): React.ReactElement {
-  const [healthPopoverOpen, setHealthPopoverOpen] = React.useState(false);
+export function Titlebar({ platform, isMaximized, gatewayConnected, leftRailCollapsed, leftRailLayout = 'dual-rail', inspectorCollapsed, rightPodMode, runningSubagentCount = 0, onMinimize, onMaximize, onClose, onToggleLeftRail, onToggleInspector, onOpenSettings, onNewChat }: TitlebarProps): React.ReactElement {
   const isWindows = platform === 'windows';
   const effectivePodMode = rightPodMode ?? (inspectorCollapsed === false ? 'files' : 'closed');
-  const resolvedStatus = connectionStatus ?? (gatewayConnected ? 'connected' : 'offline');
-  const statusTitle =
-    resolvedStatus === 'connected'
-      ? t('titlebar.online')
-      : resolvedStatus === 'partial'
-        ? t('titlebar.partialOffline')
-        : resolvedStatus === 'reconnecting'
-          ? t('conn.reconnecting')
-          : resolvedStatus === 'syncing'
-            ? t('conn.syncing')
-            : t('titlebar.offline');
-  const explicitGateways = gateways && gateways.length > 0 ? gateways : null;
-  const effectiveGateways: readonly TitlebarGatewayHealthItem[] =
-    explicitGateways ?? [
-      {
-        gatewayId: '__default__',
-        name: t('gateway.localNode'),
-        status: resolvedStatus,
-        connected: gatewayConnected,
-        routeKind: 'direct',
-      },
-    ];
 
   return <header className="flux-titlebar" data-testid="react-titlebar" data-left-rail-layout={leftRailLayout} data-left-rail-collapsed={leftRailCollapsed ? 'true' : 'false'} data-inspector-collapsed={inspectorCollapsed === false ? 'false' : 'true'} data-right-pod-mode={effectivePodMode}>
     <div className="titlebar-left">
@@ -100,36 +77,23 @@ export function Titlebar({ platform, isMaximized, gatewayConnected, connectionSt
           历史上系统三键与本组件自绘的三键同时存在，屏幕上出现 6 个圆点错位重叠。 */}
       <button id="toggle-left-rail-btn" className="icon-btn" title={t('titlebar.toggleLeftRail')} type="button" onClick={onToggleLeftRail}><PanelLeftGlyph /></button>
       <button id="btn-open-settings" className="icon-btn" title={t('titlebar.settings')} type="button" onClick={onOpenSettings}><SettingsGlyph /></button>
+      {onNewChat && !leftRailCollapsed ? (
+        <Tooltip content={t('rail.newChat')} placement="bottom">
+          <button
+            id="titlebar-new-chat-btn"
+            data-testid="rail-new-chat-btn"
+            className="icon-btn titlebar-new-chat-btn"
+            type="button"
+            aria-label={t('rail.newChat')}
+            onClick={onNewChat}
+          >
+            <PlusGlyph />
+          </button>
+        </Tooltip>
+      ) : null}
     </div>
     <div className="titlebar-center" />
     <div className="titlebar-right">
-      <div className="relative flex items-center">
-        <button
-          id="titlebar-gateway-health-btn"
-          type="button"
-          className="icon-btn titlebar-connection-box"
-          title={statusTitle}
-          aria-label={statusTitle}
-          aria-haspopup="dialog"
-          aria-expanded={healthPopoverOpen}
-          onClick={(event) => {
-            event.stopPropagation?.();
-            setHealthPopoverOpen((prev) => !prev);
-          }}
-        >
-          <span className="titlebar-connection-indicator" data-connected={gatewayConnected} data-status={resolvedStatus} />
-          {leftRailCollapsed ? <span className="titlebar-connection-label">{statusTitle}</span> : null}
-        </button>
-        {healthPopoverOpen ? (
-          <GatewayHealthPopover
-            gateways={effectiveGateways}
-            onReconnectGateway={explicitGateways ? onReconnectGateway : undefined}
-            onDisconnectGateway={explicitGateways ? onDisconnectGateway : undefined}
-            onManageGateways={onManageGateways ?? onOpenSettings}
-            onClose={() => setHealthPopoverOpen(false)}
-          />
-        ) : null}
-      </div>
       <button
         id="toggle-inspector-btn"
         className="icon-btn relative"

@@ -25,6 +25,7 @@ import {
   MinimizeGlyph,
   PanelLeftGlyph,
   PanelRightGlyph,
+  PlusGlyph,
   RestoreGlyph,
   SettingsGlyph,
 } from '../dist/icons/titlebarGlyphs.js';
@@ -32,6 +33,7 @@ import {
 const GLYPHS = {
   PanelLeftGlyph,
   PanelRightGlyph,
+  PlusGlyph,
   SettingsGlyph,
   MinimizeGlyph,
   MaximizeGlyph,
@@ -94,6 +96,10 @@ test('还原字形与关闭字形：还原是双框叠压，关闭与方块同�
   assert.equal((restore.match(/<rect/g) ?? []).length, 1, '还原只允许一个完整矩形，避免 16px 下糊成两块实心');
 
   assert.match(render(CloseGlyph), /M3\.6 3\.6l8\.8 8\.8M12\.4 3\.6l-8\.8 8\.8/, '关闭必须是 8.8px 对角十字');
+});
+
+test('新建加号字形：与最小化横线等宽（9.6px）的十字加号', () => {
+  assert.match(render(PlusGlyph), /M8 3\.2v9\.6M3\.2 8h9\.6/, '新建加号必须是 9.6px 十字');
 });
 
 test('设置字形：标准 16×16 六齿齿轮（圆心孔 + 外圈平滑轮齿，用户 2026-11-20 裁决）', () => {

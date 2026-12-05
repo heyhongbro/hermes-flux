@@ -17,6 +17,7 @@ import {
   Titlebar,
   buildMobileHomeModel,
 } from '../dist/index.js';
+import { RailBrandFooter } from '../dist/components-react/RailBrandFooter.js';
 
 function createReactHookDriver() {
   const slots = new Map();
@@ -1027,14 +1028,14 @@ test('Mobile screens: 传入 connectionPhase 顶替舞台并隐藏瞬态卡片�
   assert.match(renderShellVariant({ activePane: 'stage', settingsOpen: true, settingsSubpage: 'appearance' }), /m-conn-floating-host/);
   assert.match(renderShellVariant({ activePane: 'stage', settingsOpen: false, botSubpage: 'identity' }), /m-conn-floating-host/);
 
-  // 4. Titlebar connectionStatus 与悬停文案映射
+  // 4. 网关连接态由左下角 RailBrandFooter 承载，顶栏右上角不再渲染状态按钮
   const tbReconnecting = renderToStaticMarkup(
     React.createElement(Titlebar, {
       platform: 'macos',
       isMaximized: false,
       gatewayConnected: false,
       connectionStatus: 'reconnecting',
-      leftRailCollapsed: false,
+      leftRailCollapsed: true,
       inspectorCollapsed: true,
       onMinimize: noop,
       onMaximize: noop,
@@ -1044,25 +1045,25 @@ test('Mobile screens: 传入 connectionPhase 顶替舞台并隐藏瞬态卡片�
       onOpenSettings: noop,
     }),
   );
-  assert.match(tbReconnecting, /data-status="reconnecting"/);
-  assert.match(tbReconnecting, new RegExp(t('conn.reconnecting')));
+  assert.equal(tbReconnecting.includes('titlebar-gateway-health-btn'), false);
 
-  const tbSyncing = renderToStaticMarkup(
-    React.createElement(Titlebar, {
-      platform: 'windows',
-      isMaximized: false,
+  const footerReconnecting = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: false,
+      connectionStatus: 'reconnecting',
+      onOpenSettings: noop,
+    }),
+  );
+  assert.match(footerReconnecting, /data-status="reconnecting"/);
+  assert.match(footerReconnecting, new RegExp(t('conn.reconnecting')));
+
+  const footerSyncing = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
       gatewayConnected: true,
       connectionStatus: 'syncing',
-      leftRailCollapsed: false,
-      inspectorCollapsed: true,
-      onMinimize: noop,
-      onMaximize: noop,
-      onClose: noop,
-      onToggleLeftRail: noop,
-      onToggleInspector: noop,
       onOpenSettings: noop,
     }),
   );
-  assert.match(tbSyncing, /data-status="syncing"/);
-  assert.match(tbSyncing, new RegExp(t('conn.syncing')));
+  assert.match(footerSyncing, /data-status="syncing"/);
+  assert.match(footerSyncing, new RegExp(t('conn.syncing')));
 });

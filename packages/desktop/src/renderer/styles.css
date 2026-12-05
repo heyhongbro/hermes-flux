@@ -77,11 +77,9 @@
   /* 几何单源。设计意图(Why)：微轨/抽屉/检查舱/状态栏的尺寸被 TS(DIMENSIONS)、CSS fallback
      与组件 utility 三处引用；不定义真值就会永远走 fallback，改一处不生效。
      约束与规则(Rules)：本段是 CSS 侧唯一定义面，数值必须与 tokens.ts 的 DIMENSIONS 一致。 */
-  /* 顶栏内容高。用户 2026-11-20 二次裁决：36px 仍偏高，压到 32px。
-     32px = 28px 图标按钮 + 上下各 2px 呼吸，正好"容纳下按钮高度"；
-     再往下就必须同时缩小按钮热区（低于 28px 触控下限），不得只改这一处。
+  /* 顶栏内容高（48px）：给足红绿灯、左簇与右簇图标上呼吸留白（对齐 OpenChamber 头部空间）。
      依赖顶栏高度的 fixed 定位一律走 calc(var(--geo-titlebar) + 1px)。 */
-  --geo-titlebar: 32px;
+  --geo-titlebar: 48px;
   /* 顶栏左段几何拆成两个正交量：
      content = 折叠态需要容纳的按钮组宽度（☰ 28px + gap 8px + ⚙️ 28px = 64px）
      inset   = 左侧让位（Windows 8px / macOS 88px 给系统交通灯）
@@ -631,16 +629,16 @@
 .status-location { opacity: 0.7; }
 /* 延迟读数走 caption 档 muted 前景：同字号同色系，只靠等宽数字与间距区分层级 */
 .status-latency { font-variant-numeric: tabular-nums; }
-/* 设计意图 (Why)：顶栏主体操作与窗控区必须完整锁定 --geo-titlebar（现 32px）物理内容高度。
+/* 设计意图 (Why)：顶栏主体操作与窗控区必须完整锁定 --geo-titlebar（现 48px）物理内容高度。
    防范的历史坑 (Pitfall)：box-sizing: border-box 下直接写死 `height: <内容高>px`，1px 下边框会
    吃掉内容区，窗控三键与图标相对整栏视觉中心发生 1px 垂直偏心；写死数值还会与 Token 漂移。
    约束与规则 (Rules)：内部元素 height: 100% 精准对应 --geo-titlebar；含边框的外围总高为
-   calc(var(--geo-titlebar) + 1px) = 33px，所有依赖顶栏高度的 fixed 定位必须同步该表达式。 */
+   calc(var(--geo-titlebar) + 1px) = 49px，所有依赖顶栏高度的 fixed 定位必须同步该表达式。 */
 /* 设计意图(Why)：无边框一体化顶栏（用户 2026-11-20 裁决：顶栏底色与内容区一致取 var(--panel)，
    彻底去除底部分割线，呈现现代极客无边框一体化透通美学）。
    约束与规则(Rules)：
      1. background 恒取 var(--panel)，与下方主内容区纯色贯通，消除视觉接缝；
-     2. border-bottom 保持 1px solid transparent 凑齐外围总高 33px 几何规范；
+     2. border-bottom 保持 1px solid transparent 凑齐外围总高 49px 几何规范；
      3. 展开态左段 .titlebar-left 使用 var(--sidebar) 与左栏顶天立地贯通；
      4. 折叠态左段保持 transparent，横向通栏纯净一体化。 */
 .flux-titlebar {
@@ -722,6 +720,8 @@
 }
 /* 展开方向：与左栏同用 enter 时长（120ms），否则展开时左栏 120ms 到位、左段 200ms 未到，中间出现错位窗口 */
 .flux-titlebar:not([data-left-rail-collapsed="true"]) .titlebar-left {
+  box-sizing: border-box;
+  padding-right: 8px;
   transition-duration: var(--duration-enter);
 }
 /* 折叠态：收起后顶栏转为上下通栏整体架构，去除截断竖线，底色透出顶栏 --panel；
@@ -740,9 +740,8 @@
 .flux-titlebar[data-left-rail-collapsed="true"] #btn-open-settings {
   display: inline-flex;
 }
-/* 展开态下设置与网关状态已收敛至左下角 RailBrandFooter，顶栏隐藏重复入口；折叠态保留二者兜底。 */
-.flux-titlebar:not([data-left-rail-collapsed="true"]) #btn-open-settings,
-.flux-titlebar:not([data-left-rail-collapsed="true"]) #titlebar-gateway-health-btn {
+/* 展开态下设置已收敛至左下角 RailBrandFooter，顶栏隐藏重复入口；折叠态保留设置键兜底。 */
+.flux-titlebar:not([data-left-rail-collapsed="true"]) #btn-open-settings {
   display: none;
 }
 /* macOS：系统交通灯让位。
@@ -825,20 +824,9 @@ html[data-platform="web"] .titlebar-right {
 .win-cap-btn:hover { background: var(--card-hover); }
 .win-cap-close:hover { background: var(--destructive); color: var(--foreground); }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border: 1px solid transparent; border-radius: var(--radius-card); background: transparent; color: var(--secondary-foreground); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease; }
+.titlebar-new-chat-btn { margin-left: auto; }
 #toggle-inspector-btn { position: relative; color: var(--muted-foreground); }
 #toggle-inspector-btn[data-active="true"] { background: var(--card-active); color: var(--foreground); }
-.flux-titlebar[data-left-rail-collapsed="true"] #titlebar-gateway-health-btn {
-  width: auto;
-  padding: 0 8px;
-  gap: 6px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--foreground) 5%, transparent);
-}
-.titlebar-connection-label {
-  font-size: var(--fs-caption);
-  color: var(--secondary-foreground);
-  white-space: nowrap;
-}
 .icon-btn:hover { background: var(--card-hover); color: var(--foreground); }
 .flux-titlebar .icon-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
@@ -2587,6 +2575,9 @@ button {
   .titlebar-right {
     gap: 16px;
   }
+  .titlebar-new-chat-btn {
+    display: none;
+  }
   .flux-titlebar .icon-btn {
     position: relative;
     min-width: 28px !important;
@@ -3081,7 +3072,7 @@ blockquote {
 }
 /* 全局 `--spacing: 4px` 已由 `packages/ui/src/tailwind-entry.css` @theme 单点锁定，无需再局部覆写。 */
 .flux-grouped-section__chevron {
-  transition: transform var(--duration-fast) var(--ease-spring);
+  transition: transform var(--duration-fast) var(--ease-spring), opacity var(--duration-fast) ease;
 }
 .flux-grouped-section[data-expanded="true"] .flux-grouped-section__chevron {
   transform: rotate(90deg);

@@ -540,8 +540,15 @@
 }
 
 .m-section__chevron {
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  opacity: 0;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
   flex-shrink: 0;
+}
+
+.m-section__header:hover .m-section__chevron,
+.m-section__header:focus-visible .m-section__chevron,
+.m-section__header:active .m-section__chevron {
+  opacity: 1;
 }
 
 .m-section[data-expanded="true"] .m-section__chevron {
@@ -586,6 +593,7 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
 }
 
 .m-section__body {

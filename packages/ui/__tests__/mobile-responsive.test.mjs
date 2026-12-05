@@ -18,6 +18,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Titlebar } from '../dist/components-react/Titlebar.js';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
 import { buildLeftRailModel } from '../dist/components-react/leftRailModel.js';
+import {
+  MobileHomeScreen,
+  buildMobileHomeModel,
+  DEFAULT_MOBILE_SECTIONS_COLLAPSED,
+} from '../dist/components-react/mobile/index.js';
 import { assertCollapsedRailGeometry } from './helpers/rail-geometry.mjs';
 
 /**
@@ -201,5 +206,54 @@ test('Mobile & Cross-Platform Responsive Layout Invariants', async (t) => {
     assert.ok(collapsedHtml.includes('rail-collapsed'), '折叠态必须带有 rail-collapsed 类');
     assertCollapsedRailGeometry(collapsedHtml);
     assert.equal(collapsedHtml.includes('flux-context-drawer'), false, '折叠态抽屉整体不渲染，不留空占位');
+  });
+
+  await t.test('5. 移动端分区折叠箭头必须位于标题右侧且仅悬停/交互时显现', () => {
+    const model = buildMobileHomeModel({
+      profiles: [{ name: 'default', displayName: '默认助理', isDefault: true }],
+      sessions: [{ id: 's-1', title: '会话一', botName: 'default', timestamp: 1_700_000_000_000 }],
+      groups: [{ roomId: 'g-1', name: '群聊一', members: ['default'], updatedAt: 1_700_000_000_000 }],
+      projects: [{ id: 'p-1', name: '项目一', path: '/p-1', archived: false }],
+      folders: [{ id: 'f-1', name: '文件夹一', order: 0 }],
+      showDoneSection: true,
+      collapsed: DEFAULT_MOBILE_SECTIONS_COLLAPSED,
+    });
+    const homeHtml = renderToStaticMarkup(
+      React.createElement(MobileHomeScreen, {
+        homeTab: 'chats',
+        model,
+        allProfiles: [{ name: 'default', displayName: '默认助理', isDefault: true }],
+        groupAvatars: [],
+        activeBotName: 'default',
+        gatewayConnected: true,
+        gatewayConnecting: false,
+        connectionPhase: 'connected',
+        searchOpen: false,
+        settingsSnapshot: null,
+        modelDetails: null,
+        onSelectHomeTab: () => {},
+        onSelectBotSubpage: () => {},
+        onOpenSettings: () => {},
+        onOpenNewChat: () => {},
+        onSearchChange: () => {},
+        onToggleSearch: () => {},
+        onToggleSection: () => {},
+        onSelectBot: () => {},
+        onSelectGroup: () => {},
+        onSelectSession: () => {},
+        onOpenActionSheet: () => {},
+      }),
+    );
+    const mobileSectionHeaders = homeHtml.match(/<button[^>]*class="m-section__header"[^>]*>[\s\S]*?<\/button>/g) || [];
+    assert.ok(mobileSectionHeaders.length >= 4, '移动端必须渲染分区标题按钮');
+    for (const headerHtml of mobileSectionHeaders) {
+      const titleIdx = headerHtml.indexOf('m-section__title');
+      const tailIdx = headerHtml.indexOf('m-section__tail');
+      const chevronIdx = headerHtml.indexOf('m-section__chevron');
+      assert.ok(titleIdx > -1 && tailIdx > titleIdx && chevronIdx > tailIdx, '移动端分区箭头必须置于标题右侧的 m-section__tail 内');
+    }
+    const mobileShellCss = fs.readFileSync(path.join(REPO_ROOT, 'packages/ui/src/styles/mobile-shell.css'), 'utf8');
+    assert.match(mobileShellCss, /\.m-section__chevron\s*\{[^}]*opacity:\s*0\s*;/, '移动端分区箭头默认必须隐藏');
+    assert.match(mobileShellCss, /\.m-section__header:hover\s+\.m-section__chevron[\s\S]*?opacity:\s*1\s*;/, '移动端分区箭头仅悬停/交互时显现');
   });
 });

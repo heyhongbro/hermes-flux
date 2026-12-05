@@ -183,8 +183,8 @@ test('macOS 交通灯垂直居中与全屏状态广播守卫', () => {
   const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/desktop/src/renderer/styles.css'), 'utf8');
 
   assert.ok(
-    winSrc.includes('trafficLightPosition: isMac ? { x: 14, y: 8 } : undefined'),
-    '32px 顶栏中红绿灯 y 须设为 8 以补偿原生 2px 顶边距并与按钮中心（15.75px）共线',
+    winSrc.includes('trafficLightPosition: isMac ? { x: 14, y: 16 } : undefined'),
+    '48px 顶栏中红绿灯 y 须设为 16 以补偿原生 2px 顶边距并与按钮中心（24px）共线',
   );
   assert.ok(winSrc.includes('isFullScreen: true'), 'enter-full-screen 必须广播 isFullScreen: true');
   assert.ok(winSrc.includes('isFullScreen: false'), 'leave-full-screen 必须广播 isFullScreen: false');

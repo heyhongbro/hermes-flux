@@ -856,6 +856,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           render();
         },
         onOpenSettings: openDesktopSettings,
+        onNewChat: () => deps.createLeftRailActions()?.onNewChat?.('session'),
         onReconnectGateway: deps.onReconnectGateway,
         onDisconnectGateway: deps.onDisconnectGateway,
         onManageGateways: deps.onManageGateways ?? openDesktopSettings,
