@@ -850,3 +850,108 @@ test('ContextBreakdownDrawer: 未知分类回退、零 token 省略百分比及�
   );
   assert.match(idleEmptyHtml, /status-breakdown__state/);
 });
+
+test('SessionStatusPanel: 子 Agent 自动展开随会话切换与 0->N 到达联动', () => {
+  const slots = new Map();
+  let pendingEffects = [];
+  const resolve = (node, key = 'root') => {
+    if (node == null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map((c, i) => resolve(c, `${key}[${i}]`));
+    const t = node.type;
+    const inner = t && typeof t === 'object' && t.$$typeof === Symbol.for('react.memo') ? t.type : t;
+    const fn = typeof inner === 'function' ? inner : null;
+    if (fn) {
+      let slot = slots.get(key);
+      if (!slot) {
+        slot = { states: [], refs: [], memos: [], effects: [] };
+        slots.set(key, slot);
+      }
+      let s = 0, r = 0, m = 0, e = 0;
+      const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevH = internals.H;
+      const sched = (eff, deps) => {
+        const i = e++;
+        if (i >= slot.effects.length) slot.effects.push({ deps, hasRun: false });
+        const cur = slot.effects[i];
+        if (!cur.hasRun || !deps || !cur.deps || deps.some((d, k) => !Object.is(d, cur.deps[k]))) {
+          pendingEffects.push(() => { cur.deps = deps; cur.hasRun = true; eff(); });
+        }
+      };
+      internals.H = {
+        useState: (init) => {
+          const i = s++;
+          if (i >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init);
+          return [slot.states[i], (v) => { slot.states[i] = typeof v === 'function' ? v(slot.states[i]) : v; }];
+        },
+        useRef: (init) => {
+          const i = r++;
+          if (i >= slot.refs.length) slot.refs.push({ current: init });
+          return slot.refs[i];
+        },
+        useMemo: (f, d) => {
+          const i = m++;
+          if (i >= slot.memos.length || !d || !slot.memos[i].deps || d.some((x, k) => !Object.is(x, slot.memos[i].deps[k]))) {
+            slot.memos[i] = { value: f(), deps: d };
+          }
+          return slot.memos[i].value;
+        },
+        useCallback: (cb) => cb,
+        useEffect: sched,
+        useLayoutEffect: sched,
+        useInsertionEffect: sched,
+        useContext: (c) => c?._currentValue,
+        useId: () => `id-${key}`,
+      };
+      let out;
+      try { out = fn(node.props); } finally { internals.H = prevH; }
+      return resolve(out, `${key}>${fn.name || 'F'}`);
+    }
+    if (node.props?.children !== undefined) {
+      return { ...node, props: { ...node.props, children: resolve(node.props.children, key) } };
+    }
+    return node;
+  };
+  const renderPanel = (snap) => {
+    pendingEffects = [];
+    const tree = resolve(React.createElement(SessionStatusPanel, { snapshot: snap, actions: NOOP_ACTIONS }));
+    for (const eff of pendingEffects) eff();
+    return tree;
+  };
+  const findByPred = (n, pred, acc = []) => {
+    if (!n || typeof n !== 'object') return acc;
+    if (Array.isArray(n)) {
+      for (const x of n) findByPred(x, pred, acc);
+      return acc;
+    }
+    if (pred(n)) acc.push(n);
+    if (n.props?.children !== undefined) findByPred(n.props.children, pred, acc);
+    return acc;
+  };
+
+  const baseSnap = makeSnapshot();
+  // 1. Start scope s1 with 0 subagents -> collapsed
+  renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: [] });
+  let tree = renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: [] });
+  let toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], false);
+  assert.equal(findByPred(tree, (n) => n.props?.className === 'sp-sub-count').length, 0);
+
+  // 2. Arrive 2 subagents on same scopeKey -> auto-expands & shows .sp-sub-count = 2
+  renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: baseSnap.subagents });
+  tree = renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: baseSnap.subagents });
+  toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], true);
+  assert.equal(findByPred(tree, (n) => n.props?.className === 'sp-sub-count')[0].props.children, 2);
+
+  // 3. Switch scopeKey to s2 with 0 subagents -> collapses
+  renderPanel({ ...baseSnap, activeScopeKey: 's2', subagents: [] });
+  tree = renderPanel({ ...baseSnap, activeScopeKey: 's2', subagents: [] });
+  toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], false);
+
+  // 4. Switch scopeKey to s3 with 1 subagent -> expands
+  renderPanel({ ...baseSnap, activeScopeKey: 's3', subagents: [baseSnap.subagents[0]] });
+  tree = renderPanel({ ...baseSnap, activeScopeKey: 's3', subagents: [baseSnap.subagents[0]] });
+  toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], true);
+});

@@ -762,5 +762,36 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.equal(emptyArtifactsPod.includes('class="inspector-artifact-count"'), false);
     assert.equal(emptyArtifactsPod.includes('id="btn-artifacts-select-mode"'), false);
     assert.equal(emptyArtifactsPod.includes('id="inspector-artifacts-filter-input"'), false);
+
+    // Non-empty deliverables or openFile -> data-artifacts-empty="false"; toolbar toggle active states
+    const artifactsWithFilePod = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'artifacts',
+      deliverables: [],
+      openFiles: [{ path: '/repo/a.md', content: '# Title' }],
+      activeFilePath: '/repo/a.md',
+      viewMode: 'raw',
+      searchOpen: true,
+      showLineNumbers: true,
+    });
+    assert.ok(artifactsWithFilePod.includes('data-artifacts-empty="false"'));
+    assert.ok(artifactsWithFilePod.includes(`id="btn-file-toggle-mode" class="icon-btn " title="${t('inspector.viewRendered')}"`));
+    assert.ok(artifactsWithFilePod.includes('id="btn-file-search" class="icon-btn active-tool-btn"'));
+    assert.ok(artifactsWithFilePod.includes(`id="btn-file-toggle-lineno" class="icon-btn active-tool-btn" title="${t('inspector.hideLineNumbers')}"`));
+
+    const renderedTextPod = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      activeTab: 'preview',
+      openFiles: [{ path: '/repo/a.md', content: '# Title' }],
+      activeFilePath: '/repo/a.md',
+      viewMode: 'rendered',
+      searchOpen: false,
+      showLineNumbers: false,
+    });
+    assert.ok(renderedTextPod.includes(`id="btn-file-toggle-mode" class="icon-btn active-tool-btn" title="${t('inspector.viewRaw')}"`));
+    assert.ok(renderedTextPod.includes('id="btn-file-search" class="icon-btn "'));
+    assert.ok(renderedTextPod.includes(`id="btn-file-toggle-lineno" class="icon-btn " title="${t('inspector.showLineNumbers')}"`));
   });
 });

@@ -1062,6 +1062,22 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   assert.match(gwMetaHtml, /v0\.23\.2/);
   assert.match(gwMetaHtml, /v0\.24\.0/);
 
+  const gwBareAndProtoOnlyHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({
+        gateways: [
+          { id: 'g-bare', name: 'Bare GW', url: 'ws://127.0.0.1:8767', enabled: true, status: 'offline' },
+          { id: 'g-proto', name: 'Proto GW', url: 'ws://127.0.0.1:8768', enabled: true, status: 'connected', protocolMode: 'canonical' },
+          { id: 'g-unknown', name: 'Unk GW', url: 'ws://127.0.0.1:8769', enabled: true, status: 'connected', version: '2.0.0' },
+        ],
+      }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: '' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+      actions: makeBaseActions(),
+    }),
+  );
+  assert.match(gwBareAndProtoOnlyHtml, /v2\.0\.0/);
+  assert.doesNotMatch(gwBareAndProtoOnlyHtml, /data-gateway-id="g-proto"[^>]*>[\s\S]*?>\s*·/);
+
   const aboutHtml = renderToStaticMarkup(
     React.createElement(SettingsModal, {
       snapshot: makeBaseSnapshot({

@@ -566,3 +566,44 @@ test('RailBrandFooter：仅发现新版本时渲染下载更新按钮，最新�
   readyBtn.props.onClick();
   assert.equal(installClicks, 1);
 });
+
+test('SettingsModal AboutPanel 多平台标签、空网关兜底、网关连接态圆点与版本/协议兜底', () => {
+  for (const [platform, expectedLabel] of [
+    ['darwin', 'macOS'],
+    ['win32', 'Windows'],
+    ['linux', 'Linux'],
+    ['freebsd', 'freebsd'],
+  ]) {
+    const html = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        snapshot: baseSettingsSnapshot({
+          platform,
+          appVersion: '',
+          gateways: [],
+        }),
+        actions: SETTINGS_ACTIONS,
+      }),
+    );
+    assert.ok(html.includes(expectedLabel), `platform=${platform} 应显示 ${expectedLabel}`);
+    assert.ok(html.includes('about-gateways'));
+  }
+
+  const gwsHtml = renderToStaticMarkup(
+    React.createElement(SettingsModal, {
+      snapshot: baseSettingsSnapshot({
+        platform: 'win32',
+        gateways: [
+          { id: 'gw-1', name: 'Prod', url: 'https://gw1.example', status: 'connected', version: '1.0.0', protocolMode: 'canonical' },
+          { id: 'gw-2', name: '', url: 'https://gw2.example', status: 'connecting', protocolMode: 'classic' },
+          { id: 'gw-3', name: 'Down', url: 'https://gw3.example', status: 'offline' },
+        ],
+      }),
+      actions: SETTINGS_ACTIONS,
+    }),
+  );
+  assert.ok(gwsHtml.includes('bg-success'));
+  assert.ok(gwsHtml.includes('bg-warning'));
+  assert.ok(gwsHtml.includes('bg-muted-foreground'));
+  assert.ok(gwsHtml.includes('https://gw2.example'));
+  assert.ok(gwsHtml.includes('1.0.0'));
+});

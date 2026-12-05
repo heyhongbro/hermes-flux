@@ -142,4 +142,42 @@ test('normalizeAgentProfile - ID与显示名称解耦及别名归一化测试', 
     });
     assert.equal(profile.last_session?.preview, '先纠正一个判断');
   });
+
+  await t.test('11. canonical_session 脏类型字段剔除、live_message_count=null/0 保留及非法根节点降级', () => {
+    const nullCanonical = normalizeAgentProfile({ name: 'default', canonical_session: null });
+    assert.equal(nullCanonical.canonical_session, undefined);
+
+    const strCanonical = normalizeAgentProfile({ name: 'default', canonical_session: 'invalid' });
+    assert.equal(strCanonical.canonical_session, undefined);
+
+    const liveNull = normalizeAgentProfile({
+      name: 'default',
+      canonical_session: {
+        id: 'cs-1',
+        live_message_count: null,
+        message_count: 0,
+      },
+    });
+    assert.deepEqual(liveNull.canonical_session, {
+      id: 'cs-1',
+      message_count: 0,
+      live_message_count: null,
+    });
+
+    const badFields = normalizeAgentProfile({
+      name: 'default',
+      canonical_session: {
+        id: 1,
+        resolved_id: 2,
+        root_title: 3,
+        title: 4,
+        preview: 5,
+        last_active: '6',
+        started_at: '7',
+        message_count: '8',
+        live_message_count: '9',
+      },
+    });
+    assert.deepEqual(badFields.canonical_session, {});
+  });
 });

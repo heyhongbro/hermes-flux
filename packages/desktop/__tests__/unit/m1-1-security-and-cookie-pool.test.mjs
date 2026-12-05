@@ -330,9 +330,42 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
       }),
       true,
     );
-    const localCipher = createLocalFileCipher({ keyFilePath: path.join(tmpDir, '.local-secret.key') });
+    assert.equal(
+      shouldUseMacKeychain({ platform: 'darwin', isPackaged: false, env: { FLUX_MAC_USE_KEYCHAIN: '1' } }),
+      true,
+    );
+    assert.equal(
+      shouldUseMacKeychain({ platform: 'darwin', isPackaged: true, codesignOutput: 'Authority=Apple Distribution: X' }),
+      true,
+    );
+    assert.equal(
+      shouldUseMacKeychain({ platform: 'darwin', isPackaged: true, codesignOutput: 'Authority=Mac Developer: X' }),
+      true,
+    );
+    assert.equal(shouldUseMacKeychain({ platform: 'darwin', isPackaged: true }), false);
+
+    const keyFilePath = path.join(tmpDir, 'nested', '.local-secret.key');
+    const localCipher = createLocalFileCipher({ keyFilePath });
+    assert.equal(localCipher.isEncryptionAvailable(), true);
     const localStore = createSecretStore({ filePath: path.join(tmpDir, 'local-secrets.json'), ...localCipher });
     assert.equal(await localStore.setSecret('gw:local', 'local-pass-123'), true);
+    // Second encrypt/decrypt reuses in-memory cachedKey & exact empty string hits 28-byte boundary
+    const emptyCipher = localCipher.encryptString('');
+    assert.equal(emptyCipher.length, 28);
+    assert.equal(localCipher.decryptString(emptyCipher), '');
+    // Fresh instance reloads existing 32-byte key from disk
+    const reloadedCipher = createLocalFileCipher({ keyFilePath });
+    assert.equal(reloadedCipher.decryptString(localCipher.encryptString('round-trip')), 'round-trip');
+    // Invalid payload length (< 28) & corrupted GCM tag (>= 28) must throw
+    assert.throws(() => localCipher.decryptString(Buffer.alloc(27)), /Invalid local secret payload/);
+    assert.throws(() => localCipher.decryptString(Buffer.alloc(28)));
+    // Invalid hex key on disk triggers regeneration of 32-byte key
+    const badKeyPath = path.join(tmpDir, '.bad-secret.key');
+    fs.writeFileSync(badKeyPath, 'abcd', 'utf8');
+    const regenCipher = createLocalFileCipher({ keyFilePath: badKeyPath });
+    assert.equal(regenCipher.decryptString(regenCipher.encryptString('ok')), 'ok');
+    assert.equal(Buffer.from(fs.readFileSync(badKeyPath, 'utf8').trim(), 'hex').length, 32);
+
     assert.equal(await localStore.getSecret('gw:local'), 'local-pass-123');
     const persistedRaw = fs.readFileSync(path.join(tmpDir, 'local-secrets.json'), 'utf8');
     assert.equal(persistedRaw.includes('local-pass-123'), false, '本地 AES 密文文件不得出现明文密码');

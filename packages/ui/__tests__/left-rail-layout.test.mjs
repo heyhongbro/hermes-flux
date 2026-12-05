@@ -35,7 +35,7 @@ import {
   ReactLeftRail,
   setLocale,
 } from '../dist/index.js';
-import { RowTime } from '../dist/components-react/RailEntityRow.js';
+import { RailEntityRow, RowTime } from '../dist/components-react/RailEntityRow.js';
 
 const NOW = Date.UTC(2026, 10, 3, 15, 30);
 
@@ -742,4 +742,77 @@ test('会话、群聊与 Bot 行有活动状态时让出时间：状态独占标
 
   const readGroupRow = rowOf('data-room-id="room-2"');
   assert.ok(readGroupRow.includes('<time'), '已读群聊行必须保留时间');
+});
+
+test('groupedLeftRailModel 已完成行时间回退与 RailEntityRow 悬停操作图标/位置/事件拦截', () => {
+  setLocale('zh-CN');
+  const model = buildGroupedLeftRailModel({
+    activeSessionId: '',
+    profiles: PROFILES,
+    groups: [],
+    sessions: [
+      { id: 'arch-ts', title: 'Arch TS', botName: 'default', timestamp: NOW - 60_000, time: 'raw', isArchived: true },
+      { id: 'arch-str', title: 'Arch Str', botName: 'default', timestamp: 0, time: '昨天', isArchived: true },
+      { id: 'arch-empty', title: 'Arch Empty', botName: 'default', timestamp: 0, time: '', isArchived: true },
+    ],
+    profileName: 'default',
+    searchQuery: '',
+    nowMs: NOW,
+  });
+  const byId = new Map(model.archivedSessions.map((i) => [i.id, i]));
+  assert.ok(byId.get('arch-ts')?.timeText.length > 0);
+  assert.equal(byId.get('arch-str')?.timeText, '昨天');
+  assert.equal(byId.get('arch-empty')?.timeText, '');
+
+  const makeHoverEl = (props) =>
+    RailEntityRow({
+      entityKind: 'session',
+      title: 'Test',
+      active: false,
+      onClick: () => {},
+      ...props,
+    });
+
+  let actionCalls = 0;
+  let prevented = 0;
+  let stopped = 0;
+  const secondRowTree = makeHoverEl({
+    compact: false,
+    subtitle: 'Sub',
+    hoverAction: { icon: 'done', label: 'Done', ariaLabel: 'Done', onAction: () => { actionCalls += 1; } },
+  });
+  const findBtn = (node, pred) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const c of node) {
+        const hit = findBtn(c, pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    return findBtn(node.props?.children, pred);
+  };
+  const doneBtn = findBtn(secondRowTree, (n) => n.props?.['data-row-hover-action'] === 'done');
+  assert.ok(doneBtn);
+  assert.ok(String(doneBtn.props.className).includes('top-1 '));
+  doneBtn.props.onContextMenu({ preventDefault: () => { prevented += 1; }, stopPropagation: () => { stopped += 1; } });
+  doneBtn.props.onClick({ stopPropagation: () => { stopped += 1; } });
+  assert.equal(prevented, 1);
+  assert.equal(stopped, 2);
+  assert.equal(actionCalls, 1);
+
+  const singleRowHtml = renderToStaticMarkup(
+    React.createElement(RailEntityRow, {
+      entityKind: 'session',
+      title: 'Restore',
+      active: false,
+      compact: true,
+      subtitle: 'Hidden when compact',
+      hoverAction: { icon: 'restore', label: 'Restore', ariaLabel: 'Restore', onAction: () => {} },
+      onClick: () => {},
+    }),
+  );
+  assert.match(singleRowHtml, /data-row-hover-action="restore"/);
+  assert.match(singleRowHtml, /top-1\/2 -translate-y-1\/2/);
 });

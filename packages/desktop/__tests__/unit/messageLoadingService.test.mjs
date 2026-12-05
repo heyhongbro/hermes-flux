@@ -1359,4 +1359,74 @@ test('MessageLoadingService - 状态面板展开时条件透传 eager_build: tru
     { session_id: 'sess-1', profile: 'default', omit_messages: true, eager_build: true },
     { session_id: 'sess-1', profile: 'default', omit_messages: true },
   ]);
+
+  // 5. eager_build + silent=true skips eager_build (L845) & double Extra inputs falls back to omit_messages=false (L498-508)
+  fallbackPayloads.length = 0;
+  let resumeErrKind = 'double-extra';
+  deps.getGatewayClient = () => ({
+    fetchSessionMessages: async () => ({ status: 'success', messages: [{ id: 'm1', row_id: 1, role: 'user', content: 'hi' }], pagination: { returned: 1, total: 1 } }),
+    call: async (method, params) => {
+      if (method !== 'session.resume') return {};
+      fallbackPayloads.push({ ...params });
+      if (resumeErrKind === 'double-extra' && ('eager_build' in params || 'omit_messages' in params)) {
+        throw new Error('Extra inputs are not permitted');
+      }
+      if (resumeErrKind === 'non-extra-on-eager' && 'eager_build' in params) {
+        throw new Error('Extra inputs are not permitted');
+      }
+      if (resumeErrKind === 'non-extra-on-eager') {
+        throw new Error('upstream 502');
+      }
+      return { session_id: 'live-3', running: false };
+    },
+  });
+  await service.loadMessagesInner('sess-1', undefined, { silent: true });
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(fallbackPayloads.some((p) => 'eager_build' in p), false);
+
+  fallbackPayloads.length = 0;
+  await service.loadMessages('sess-1', 'default');
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  assert.equal(fallbackPayloads.length, 3);
+  assert.equal('omit_messages' in fallbackPayloads[2], false);
+
+  resumeErrKind = 'non-extra-on-eager';
+  fallbackPayloads.length = 0;
+  await service.loadMessages('sess-1', 'default');
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  assert.equal(fallbackPayloads.length, 2);
+});
+
+test('MessageLoadingService - syncActiveSessionPreviewToRail 多网关隔离与 isRegularSession 守卫', () => {
+  const { deps, state } = createMockDeps({
+    state: {
+      gatewayCount: 2,
+      activeGatewayId: 'gw-1',
+      activeSessionId: 'fc-bot',
+      activeFocus: { type: 'bot', botName: 'bot-a', gatewayId: 'gw-1' },
+      profiles: [{ name: 'bot-a', displayName: 'Bot A', gatewayId: 'gw-1' }],
+      sessions: [
+        { id: 'sess-shared', title: 'Other Bot Sess', botName: 'bot-other', gatewayId: 'gw-1' },
+        { id: 'sess-shared', title: 'Bot A Sess', botName: 'bot-a', gatewayId: 'gw-1' },
+        { id: 'sess-gw2', title: 'GW2 Sess', botName: 'bot-a', gatewayId: 'gw-2' },
+        { id: 'fc-bot', title: 'Bot Chat', botName: 'bot-a', gatewayId: 'gw-1' },
+      ],
+    },
+  });
+  const svc = createMessageLoadingService(deps);
+
+  // 1. 多网关下禁止跨网关匹配 sess-gw2，同网关精准匹配 (id, botName, gatewayId)
+  svc.syncActiveSessionPreviewToRail('sess-gw2', [{ id: 'm1', role: 'user', content: 'from gw1', displayKind: 'user' }], 'bot-a', 'gw-1');
+  assert.equal(state.sessions[2].preview, undefined);
+  svc.syncActiveSessionPreviewToRail('sess-shared', [{ id: 'm2', role: 'user', content: 'matched bot-a', displayKind: 'user' }], 'bot-a', 'gw-1');
+  assert.equal(state.sessions[1].preview, 'matched bot-a');
+  assert.equal(state.sessions[0].preview, undefined);
+
+  // 2. isRegularSession=false (title==='Bot Chat') 时透传 activeFocusBotName 更新 Bot；单网关下允许 cross-gw fallback
+  svc.syncActiveSessionPreviewToRail('fc-bot', [{ id: 'm3', role: 'user', content: 'bot chat reply', rawTimestamp: 1700000001000, displayKind: 'user' }], 'bot-a', 'gw-1');
+  assert.equal(state.profiles[0].lastMessage, 'bot chat reply');
+
+  state.gatewayCount = 1;
+  svc.syncActiveSessionPreviewToRail('sess-gw2', [{ id: 'm4', role: 'user', content: 'single gw fallback', displayKind: 'user' }], 'bot-a', 'gw-1');
+  assert.equal(state.sessions[2].preview, 'single gw fallback');
 });

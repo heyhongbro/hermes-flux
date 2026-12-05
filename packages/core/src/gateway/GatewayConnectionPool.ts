@@ -521,6 +521,48 @@ export class GatewayConnectionPool {
     const gatewayId = config.id;
     const shouldRefreshUrl =
       !isManualOverride && Boolean(this.options.authenticateGateway || this.options.resolveWsUrl);
+    const resolveUrl = async (): Promise<string | null> => {
+      const rec = this.slots.get(gatewayId);
+      if (!rec) return null;
+      const { slot } = rec;
+      const myEpoch = rec.epoch;
+      if (this.options.authenticateGateway) {
+        slot.ticket = undefined;
+        let auth: GatewayAuthAttemptResult;
+        try {
+          auth = await this.options.authenticateGateway(slot.config);
+        } catch (err) {
+          if (myEpoch !== rec.epoch) return null;
+          slot.authError = false;
+          slot.reason = err instanceof Error ? err.message : String(err);
+          this.emitHealth();
+          return null;
+        }
+        if (myEpoch !== rec.epoch) return null;
+        if (!auth.ok) {
+          slot.authError = Boolean(auth.authError);
+          slot.reason = auth.message || 'Authentication failed';
+          if (slot.authError) {
+            slot.connected = false;
+            slot.phase = 'offline';
+            slot.reconnectAttempt = 0;
+            slot.client.disconnect();
+          }
+          this.emitHealth();
+          return null;
+        }
+        slot.authError = false;
+        slot.reason = '';
+        slot.ticket = auth.ticket;
+        slot.latencyMs = auth.latency;
+        if (auth.version) slot.version = auth.version;
+        if (auth.installId) slot.installId = auth.installId;
+      }
+      const nextUrl = this.options.resolveWsUrl
+        ? this.options.resolveWsUrl(slot.config, slot.ticket)
+        : buildSlotDefaultWsUrl(slot.config.url, slot.ticket);
+      return nextUrl || null;
+    };
     const client = new HermesGatewayClient({
       url: wsUrl || 'ws://127.0.0.1:0',
       socketFactory: this.options.socketFactory,
@@ -532,52 +574,7 @@ export class GatewayConnectionPool {
         server_requests: true,
         desktop_local: false,
       },
-      ...(shouldRefreshUrl
-        ? {
-            resolveUrl: async (): Promise<string | null> => {
-              const rec = this.slots.get(gatewayId);
-              if (!rec) return null;
-              const { slot } = rec;
-              const myEpoch = rec.epoch;
-              if (this.options.authenticateGateway) {
-                slot.ticket = undefined;
-                let auth: GatewayAuthAttemptResult;
-                try {
-                  auth = await this.options.authenticateGateway(slot.config);
-                } catch (err) {
-                  if (myEpoch !== rec.epoch) return null;
-                  slot.authError = false;
-                  slot.reason = err instanceof Error ? err.message : String(err);
-                  this.emitHealth();
-                  return null;
-                }
-                if (myEpoch !== rec.epoch) return null;
-                if (!auth.ok) {
-                  slot.authError = Boolean(auth.authError);
-                  slot.reason = auth.message || 'Authentication failed';
-                  if (slot.authError) {
-                    slot.connected = false;
-                    slot.phase = 'offline';
-                    slot.reconnectAttempt = 0;
-                    slot.client.disconnect();
-                  }
-                  this.emitHealth();
-                  return null;
-                }
-                slot.authError = false;
-                slot.reason = '';
-                slot.ticket = auth.ticket;
-                slot.latencyMs = auth.latency;
-                if (auth.version) slot.version = auth.version;
-                if (auth.installId) slot.installId = auth.installId;
-              }
-              const nextUrl = this.options.resolveWsUrl
-                ? this.options.resolveWsUrl(slot.config, slot.ticket)
-                : buildSlotDefaultWsUrl(slot.config.url, slot.ticket);
-              return nextUrl || null;
-            },
-          }
-        : {}),
+      ...(shouldRefreshUrl ? { resolveUrl } : {}),
     });
     if (this.options.executeRestProxy) {
       const restProxyFn = this.options.executeRestProxy;
