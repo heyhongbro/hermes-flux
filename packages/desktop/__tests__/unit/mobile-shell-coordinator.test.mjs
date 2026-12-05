@@ -1449,3 +1449,16 @@ test('15. buildSnapshot workspaceRoot 与 workspaceRootName 精确遵循 cwd 优
     assert.strictEqual(snap.workspaceRootName, c.name);
   }
 });
+
+test('MobileShellCoordinator 透传 reasoningLevel 并把 onSelectReasoning 委派给 switchReasoning', () => {
+  const switched = [];
+  const h = createHarness({
+    state: { reasoningLevel: 'high' },
+    switchReasoning: async (level) => {
+      switched.push(level);
+    },
+  });
+  assert.strictEqual(h.coordinator.buildSnapshot().reasoningLevel, 'high');
+  h.coordinator.getActions().onSelectReasoning?.('max');
+  assert.deepStrictEqual(switched, ['max']);
+});

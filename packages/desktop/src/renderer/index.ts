@@ -1286,7 +1286,7 @@ const mobileShellCoordinator = createMobileShellCoordinator({
   renameSession: sessionOperationService.renameSession.bind(sessionOperationService),
   pinSession, archiveSession, deleteSession,
   createGroupRoom: groupOperationService.createGroupRoom, confirmGroupRename, disbandGroupRoom, fetchGroupRooms,
-  routeSend, sendGroupMessage, interruptTurn, switchModel,
+  routeSend, sendGroupMessage, interruptTurn, switchModel, switchReasoning,
   fetchModelOptions: () => fetchModelOptions({ clearNotice: false }), onFilesPicked: addInputAttachments,
   loadFileTree: fileViewerService.loadFileTree, toggleFileTreeDir: fileViewerService.toggleDirectory,
   setFileTreeFilter: fileViewerService.setFileTreeFilter, openWorkspaceFile: (p) => fileViewerService.handleOpenFilePreview(p, undefined, { skipMobileRedirect: true }),

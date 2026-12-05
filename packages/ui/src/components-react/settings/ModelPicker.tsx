@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Pencil, Search, X } from 'lucide-react';
 import { resolveProviderVendorId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
@@ -152,7 +152,7 @@ export function ModelOptionRow({
       <ModelVendorIcon modelId={modelId} providerName={providerName} />
       <span className={`min-w-0 flex-1 truncate ${nameClass} text-foreground`}>{view.name}</span>
       {current ? <span className="shrink-0 text-micro text-success">{t('settings.providerCurrent')}</span> : null}
-      {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" strokeWidth={2.5} /> : null}
+      {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2.2} /> : null}
     </span>
   );
 }
@@ -341,57 +341,81 @@ export function ModelPickerField({
         </button>
       </MenuTrigger>
       {/* 下拉经 Radix Portal 挂到 body，用 w-menu-trigger 严格对齐触发框宽度，z-menu 高于设置弹窗宿主 */}
-      <MenuContent className="z-menu w-menu-trigger p-1" align="start">
+      <MenuContent className="z-menu w-menu-trigger rounded-window border border-border surface-glass specular-top p-2" align="start">
         {showSearch ? (
           <div
-            className="p-2"
+            className="pb-2"
             onKeyDown={(event) => handleModelSearchKeyDown(event, { closeMenu: () => handleOpenChange(false) })}
           >
-            <div className="relative flex items-center">
-              <Search
-                size={14}
-                aria-hidden="true"
-                className="pointer-events-none absolute left-3 text-muted-foreground"
-              />
-              <Input
-                size="sm"
+            <div className="flex items-center gap-2 rounded-panel surface-inset px-3">
+              <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+              <input
+                type="text"
                 value={query}
                 placeholder={t('settings.providerModelSearchPlaceholder')}
                 aria-label={t('settings.providerModelSearchPlaceholder')}
                 onChange={(event) => setQuery(event.target.value)}
-                className="pl-8"
+                className="h-8 min-w-0 flex-1 bg-transparent text-aux text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label={t('rail.clearSearch')}
+                  onClick={() => setQuery('')}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
-        <div className="max-h-picker-menu overflow-y-auto p-1">
+        <div className="scrollbar-thin flex max-h-picker-menu flex-col gap-1 overflow-y-auto py-1">
           {filteredModels.length === 0 ? (
             <p className="px-3 py-4 text-center text-caption text-muted-foreground">
               {t('settings.providerModelSearchEmpty')}
             </p>
           ) : (
-            filteredModels.map((model) => (
-              <MenuItem
-                key={model}
-                className={cn(
-                  'flex items-center gap-2 px-3 py-2',
-                  model === value && 'bg-card-active',
-                )}
-                onSelect={() => onChange(model)}
-              >
-                <ModelOptionRow
-                  modelId={model}
-                  providerName={providerName}
-                  selected={model === value}
-                  size="comfortable"
-                />
-              </MenuItem>
-            ))
+            filteredModels.map((model) => {
+              const isSelected = model === value;
+              const view = presentModel(model, providerName);
+              return (
+                <MenuItem
+                  key={model}
+                  className={cn(
+                    'flex items-center justify-between gap-2 rounded-panel px-2 py-2 transition-colors',
+                    isSelected ? 'bg-card-active font-medium' : 'hover:bg-card-hover',
+                  )}
+                  onSelect={() => onChange(model)}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-card surface-inset">
+                      <ModelVendorIcon modelId={model} providerName={providerName} size={14} />
+                    </span>
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1 truncate text-body text-foreground',
+                        isSelected ? 'font-semibold' : 'font-medium',
+                      )}
+                    >
+                      {view.name}
+                    </span>
+                  </span>
+                  {isSelected ? (
+                    <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2.2} />
+                  ) : null}
+                </MenuItem>
+              );
+            })
           )}
         </div>
         <div className="my-1 h-px bg-border-subtle" role="separator" />
-        <MenuItem className="px-3 py-2 text-caption text-muted-foreground" onSelect={() => setManual(true)}>
-          {t('settings.providerModelManual')}
+        <MenuItem
+          className="flex items-center gap-2 rounded-panel px-3 py-2 text-caption text-muted-foreground hover:bg-card-hover hover:text-foreground"
+          onSelect={() => setManual(true)}
+        >
+          <Pencil size={12} aria-hidden="true" className="shrink-0" />
+          <span>{t('settings.providerModelManual')}</span>
         </MenuItem>
       </MenuContent>
     </Menu>
@@ -517,12 +541,15 @@ export function ModelPickerDialog({
     >
       <DialogContent
         portal={false}
-        className="flex max-h-modal-lg w-full max-w-lg flex-col gap-0 overflow-hidden rounded-window p-0"
+        className="flex max-h-modal-lg w-full max-w-xl flex-col gap-4 overflow-hidden rounded-window border border-border surface-glass specular-top p-5"
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-5">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-panel surface-inset text-muted-foreground">
+              <ProviderVendorIcon providerSlug={providerName} providerName={providerName} size={16} />
+            </span>
             <DialogTitle className="truncate text-section font-semibold text-foreground">{title}</DialogTitle>
-            <span className="shrink-0 rounded-full surface-raised px-2 text-caption text-muted-foreground">
+            <span className="shrink-0 rounded-full surface-inset px-2 py-1 text-micro font-medium text-muted-foreground tabular-nums">
               {t('settings.providerModels', { count: models.length })}
             </span>
           </div>
@@ -532,7 +559,7 @@ export function ModelPickerDialog({
               variant="ghost"
               size="icon-xs"
               type="button"
-              className="shrink-0"
+              className="shrink-0 rounded-full surface-inset"
               aria-label={t('settings.close')}
               onClick={onClose}
             >
@@ -541,83 +568,123 @@ export function ModelPickerDialog({
           </Tooltip>
         </div>
 
-        <div className="flex flex-1 flex-col gap-3 overflow-hidden px-5 py-4">
+        <div className="flex flex-1 flex-col gap-3 overflow-hidden">
           {showSearch ? (
-            <div className="relative flex shrink-0 items-center">
-              <Search
-                size={14}
-                aria-hidden="true"
-                className="pointer-events-none absolute left-3 text-muted-foreground"
-              />
-              <Input
-                size="sm"
+            <div className="flex shrink-0 items-center gap-2 rounded-panel surface-inset px-3">
+              <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+              <input
+                type="text"
                 value={query}
                 placeholder={t('settings.providerModelSearchPlaceholder')}
                 aria-label={t('settings.providerModelSearchPlaceholder')}
                 onChange={(event) => setQuery(event.target.value)}
-                className="pl-8"
+                className="h-8 min-w-0 flex-1 bg-transparent text-aux text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label={t('rail.clearSearch')}
+                  onClick={() => setQuery('')}
+                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           ) : null}
 
-          <div className="max-h-picker-list flex-1 overflow-y-auto rounded-panel surface-raised p-2">
+          <div className="scrollbar-thin max-h-picker-list flex-1 overflow-y-auto pr-1">
             {models.length === 0 ? (
-              <p className="px-3 py-6 text-center text-caption text-muted-foreground">
+              <p className="px-3 py-8 text-center text-caption text-muted-foreground">
                 {t('settings.providerNoModels')}
               </p>
             ) : filteredModels.length === 0 ? (
-              <p className="px-3 py-6 text-center text-caption text-muted-foreground">
+              <p className="px-3 py-8 text-center text-caption text-muted-foreground">
                 {t('settings.providerModelSearchEmpty')}
               </p>
-            ) : onPick ? (
-              filteredModels.map((model) => (
-                <button
-                  key={model}
-                  type="button"
-                  disabled={busy || pending}
-                  data-model-id={model}
-                  onClick={() => { void pick(model, false); }}
-                  className="flex w-full items-center gap-2 rounded-card px-3 py-2 text-left transition-colors hover:bg-foreground/5 disabled:opacity-60"
-                >
-                  <ModelOptionRow
-                    modelId={model}
-                    providerName={providerName}
-                    current={currentModel === model}
-                    selected={pendingModel === model && pending}
-                    size="comfortable"
-                  />
-                </button>
-              ))
             ) : (
-              filteredModels.map((model) => (
-                <div
-                  key={model}
-                  data-model-id={model}
-                  className="flex w-full items-center gap-2 rounded-card px-3 py-2 transition-colors hover:bg-foreground/5"
-                >
-                  <ModelOptionRow
-                    modelId={model}
-                    providerName={providerName}
-                    size="comfortable"
-                  />
-                </div>
-              ))
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-model-grid="true">
+                {filteredModels.map((model) => {
+                  const view = presentModel(model, providerName);
+                  const isCurrent = currentModel === model;
+                  const isPending = pendingModel === model && pending;
+                  const metaLabel = [view.vendor, view.context].filter(Boolean).join(' · ') || providerName;
+                  const cardContent = (
+                    <>
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-card surface-inset">
+                            <ModelVendorIcon modelId={model} providerName={providerName} size={15} />
+                          </span>
+                          <span className="truncate text-body font-semibold text-foreground">{view.name}</span>
+                        </span>
+                        {isPending ? (
+                          <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2.2} />
+                        ) : null}
+                      </span>
+                      <span className="flex w-full items-center justify-between gap-2">
+                        <span className="truncate rounded-inner surface-inset px-2 py-1 text-micro text-muted-foreground">
+                          {metaLabel}
+                        </span>
+                        {isCurrent ? (
+                          <span className="shrink-0 rounded-full surface-success-pill px-2 py-1 text-micro font-medium">
+                            {t('settings.providerCurrent')}
+                          </span>
+                        ) : null}
+                      </span>
+                    </>
+                  );
+
+                  if (onPick) {
+                    return (
+                      <button
+                        key={model}
+                        type="button"
+                        disabled={busy || pending}
+                        data-model-id={model}
+                        data-current={isCurrent ? 'true' : 'false'}
+                        onClick={() => { void pick(model, false); }}
+                        className={cn(
+                          'surface-tactile-card flex w-full flex-col gap-2 rounded-panel p-3 text-left disabled:opacity-60',
+                          isCurrent && 'border-transparent bg-card-active',
+                        )}
+                      >
+                        {cardContent}
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={model}
+                      data-model-id={model}
+                      data-current={isCurrent ? 'true' : 'false'}
+                      className={cn(
+                        'surface-tactile-card flex w-full flex-col gap-2 rounded-panel p-3',
+                        isCurrent && 'border-transparent bg-card-active',
+                      )}
+                    >
+                      {cardContent}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </div>
 
         {warning ? (
-          <p className="shrink-0 px-5 py-2 text-caption text-warning" role="alert">
+          <p className="shrink-0 text-caption text-warning" role="alert">
             {warning}
           </p>
         ) : null}
         {error ? (
-          <p className="shrink-0 px-5 py-2 text-caption text-destructive" role="alert">
+          <p className="shrink-0 text-caption text-destructive" role="alert">
             {error}
           </p>
         ) : null}
 
-        <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-5 pt-3">
+        <div className="flex shrink-0 items-center justify-end gap-2">
           <Button variant="ghost" size="sm" type="button" onClick={onClose}>
             {t('settings.close')}
           </Button>
@@ -683,6 +750,7 @@ export function GroupedModelSelect({
 }: GroupedModelSelectProps): React.ReactElement {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
+  const [activeProviderFilter, setActiveProviderFilter] = React.useState<string | null>(null);
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({});
   const [coords, setCoords] = React.useState<{
     left: number;
@@ -716,6 +784,7 @@ export function GroupedModelSelect({
   const closeMenu = React.useCallback((returnFocus = false) => {
     setOpen(false);
     setQuery('');
+    setActiveProviderFilter(null);
     if (returnFocus) triggerRef.current?.focus();
   }, []);
 
@@ -781,8 +850,16 @@ export function GroupedModelSelect({
 
   const needle = query.trim().toLowerCase();
   const hasQuery = needle.length > 0;
+  const effectiveProviderFilter =
+    !hasQuery && activeProviderFilter && groups.some((group) => group.id === activeProviderFilter)
+      ? activeProviderFilter
+      : null;
   const filteredGroups = React.useMemo(() => {
-    if (!hasQuery) return groups;
+    if (!hasQuery) {
+      return effectiveProviderFilter
+        ? groups.filter((group) => group.id === effectiveProviderFilter)
+        : groups;
+    }
     return groups
       .map((group) => {
         const providerMatch =
@@ -800,7 +877,7 @@ export function GroupedModelSelect({
         return { ...group, models: matchingModels };
       })
       .filter((group) => group.models.length > 0);
-  }, [groups, hasQuery, needle]);
+  }, [groups, hasQuery, needle, effectiveProviderFilter]);
 
   const toggleGroup = (groupId: string): void => {
     setCollapsed((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
@@ -849,14 +926,14 @@ export function GroupedModelSelect({
               <span
                 data-model-trigger-vendor="true"
                 title={activeProviderName}
-                className="inline-flex shrink-0 items-center text-muted-foreground"
+                className="inline-flex shrink-0 items-center gap-1 rounded-card surface-inset px-2 py-1 text-caption text-muted-foreground"
               >
                 <ProviderVendorIcon
                   providerSlug={activeProviderId}
                   providerName={activeProviderName}
-                  size={13}
+                  size={12}
                 />
-                <span className="sr-only">{activeProviderName}</span>
+                <span className="max-w-24 truncate">{activeProviderName}</span>
               </span>
             ) : null}
           </>
@@ -876,48 +953,86 @@ export function GroupedModelSelect({
                 ...(coords.top !== undefined ? { top: coords.top } : {}),
                 ...(coords.bottom !== undefined ? { bottom: coords.bottom } : {}),
               }}
-              className="z-menu flex flex-col overflow-hidden rounded-panel border border-border-subtle bg-popover specular-top shadow-window"
+              className="z-menu flex flex-col gap-2 overflow-hidden rounded-window border border-border surface-glass specular-top p-3"
             >
-              <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
-                <div className="relative min-w-0 flex-1">
-                  <Search
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-3 top-1/2 size-3 -translate-y-1/2 text-muted-foreground"
-                  />
-                  <Input
+              <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-panel surface-inset px-3">
+                  <Search aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+                  <input
                     ref={searchRef}
-                    size="sm"
+                    type="text"
                     value={query}
                     data-grouped-model-search="true"
                     placeholder={labels.searchPlaceholder}
                     aria-label={labels.searchPlaceholder}
                     onChange={(event) => setQuery(event.target.value)}
-                    className="pl-8 pr-7"
+                    className="h-8 min-w-0 flex-1 bg-transparent text-aux text-foreground placeholder:text-muted-foreground focus:outline-none"
                   />
                   {query ? (
                     <Tooltip content={t('rail.clearSearch')} placement="top">
-                      <Button
+                      <button
                         type="button"
-                        variant="ghost"
-                        size="icon-xs"
                         aria-label={t('rail.clearSearch')}
                         onClick={() => setQuery('')}
-                        className="absolute right-1 top-1/2 -translate-y-1/2"
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
                       >
                         <X aria-hidden="true" className="size-3" />
-                      </Button>
+                      </button>
                     </Tooltip>
                   ) : null}
                 </div>
               </div>
 
+              {groups.length > 1 && !hasQuery ? (
+                <div
+                  data-provider-filter-strip="true"
+                  className="scrollbar-thin flex shrink-0 items-center gap-1 overflow-x-auto pb-1"
+                >
+                  <button
+                    type="button"
+                    data-provider-filter="all"
+                    aria-pressed={effectiveProviderFilter === null}
+                    onClick={() => setActiveProviderFilter(null)}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-caption transition-colors',
+                      effectiveProviderFilter === null
+                        ? 'bg-card-active font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-card-hover hover:text-foreground',
+                    )}
+                  >
+                    {t('settings.providerAll')}
+                  </button>
+                  {groups.map((group) => {
+                    const active = effectiveProviderFilter === group.id;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        data-provider-filter={group.id}
+                        aria-pressed={active}
+                        onClick={() => setActiveProviderFilter(active ? null : group.id)}
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-caption transition-colors',
+                          active
+                            ? 'bg-card-active font-medium text-foreground'
+                            : 'text-muted-foreground hover:bg-card-hover hover:text-foreground',
+                        )}
+                      >
+                        <ProviderVendorIcon providerSlug={group.id} providerName={group.name} size={12} />
+                        <span className="max-w-28 truncate">{group.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
               <div
                 role="listbox"
                 aria-label={ariaLabel}
-                className="scrollbar-thin max-h-80 overflow-y-auto p-2"
+                className="scrollbar-thin max-h-80 overflow-y-auto pr-1"
               >
                 {currentModelOffline && value ? (
-                  <div className="mb-2 flex items-center gap-2 rounded-card surface-raised px-2 py-2 text-caption text-warning">
+                  <div className="mb-2 flex items-center gap-2 rounded-panel surface-inset px-3 py-2 text-caption text-warning">
                     <ModelVendorIcon modelId={value} providerName={activeProviderName} size={14} />
                     <span className="truncate">{labels.offline}</span>
                   </div>
@@ -929,7 +1044,7 @@ export function GroupedModelSelect({
                   </p>
                 ) : (
                   filteredGroups.map((group, groupIndex) => {
-                    const isCollapsed = !hasQuery && Boolean(collapsed[group.id]);
+                    const isCollapsed = !hasQuery && !effectiveProviderFilter && Boolean(collapsed[group.id]);
                     return (
                       <div
                         key={group.id}
@@ -939,7 +1054,7 @@ export function GroupedModelSelect({
                           type="button"
                           data-model-group={group.id}
                           aria-expanded={!isCollapsed}
-                          disabled={hasQuery}
+                          disabled={hasQuery || Boolean(effectiveProviderFilter)}
                           onClick={() => toggleGroup(group.id)}
                           className="flex min-h-7 w-full items-center justify-between gap-2 rounded-card px-2 py-1 text-left transition-colors hover:bg-card-hover disabled:cursor-default disabled:hover:bg-transparent"
                         >
@@ -947,16 +1062,17 @@ export function GroupedModelSelect({
                             <ProviderVendorIcon
                               providerSlug={group.id}
                               providerName={group.name}
-                              size={14}
+                              size={13}
                             />
                             <span className="truncate text-caption font-medium text-secondary-foreground">
                               {group.name}
                             </span>
                             <span className="font-code text-micro text-muted-foreground tabular-nums">
-                              ({group.models.length})
+                              {group.models.length}
                             </span>
                           </span>
-                          {!hasQuery ? (
+                          <span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
+                          {!hasQuery && !effectiveProviderFilter ? (
                             isCollapsed ? (
                               <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
                             ) : (
@@ -983,26 +1099,46 @@ export function GroupedModelSelect({
                                     onChange(model.id, group.id);
                                     closeMenu(true);
                                   }}
-                                  className={`flex min-h-9 w-full items-center justify-between gap-2 rounded-card px-2 py-2 text-left transition-colors ${
+                                  className={cn(
+                                    'flex min-h-10 w-full items-center justify-between gap-2 rounded-panel px-2 py-2 text-left transition-colors',
                                     isSelected
                                       ? 'bg-card-active font-medium text-foreground'
-                                      : 'text-foreground hover:bg-card-hover'
-                                  }`}
+                                      : 'text-foreground hover:bg-card-hover',
+                                  )}
                                 >
                                   <span className="flex min-w-0 flex-1 items-center gap-2">
-                                    <ModelVendorIcon
-                                      modelId={model.id}
-                                      providerName={group.name}
-                                      size={16}
-                                    />
-                                    <span className="min-w-0 flex-1 truncate text-aux">{view.name}</span>
+                                    <span className="flex size-7 shrink-0 items-center justify-center rounded-card surface-inset">
+                                      <ModelVendorIcon
+                                        modelId={model.id}
+                                        providerName={group.name}
+                                        size={14}
+                                      />
+                                    </span>
+                                    <span className="flex min-w-0 flex-1 flex-col">
+                                      <span
+                                        className={cn(
+                                          'truncate text-aux text-foreground',
+                                          isSelected ? 'font-semibold' : 'font-medium',
+                                        )}
+                                      >
+                                        {view.name}
+                                      </span>
+                                      <span className="truncate text-micro text-muted-foreground">
+                                        {[group.name, view.context].filter(Boolean).join(' · ')}
+                                      </span>
+                                    </span>
                                   </span>
                                   {isSelected ? (
-                                    <Check
-                                      aria-hidden="true"
-                                      className="size-4 shrink-0 text-foreground"
-                                      strokeWidth={2}
-                                    />
+                                    <span className="flex shrink-0 items-center gap-2">
+                                      <span className="rounded-full surface-success-pill px-2 py-1 text-micro font-medium">
+                                        {t('settings.providerCurrent')}
+                                      </span>
+                                      <Check
+                                        aria-hidden="true"
+                                        className="size-4 shrink-0 text-foreground"
+                                        strokeWidth={2}
+                                      />
+                                    </span>
                                   ) : null}
                                 </button>
                               );

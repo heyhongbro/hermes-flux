@@ -15,6 +15,7 @@ import type {
   LearningLoadState,
 } from '@hermes-flux/core';
 import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import type { LeftRailActiveFocus, LeftRailFolder, LeftRailGroupRoom, LeftRailProfile, LeftRailProject } from '../leftRailModel.js';
 import type { NewChatGatewayOption } from '../newChatModel.js';
 import type { ConversationToolVM } from '../conversation/types.js';
@@ -162,6 +163,7 @@ export interface MobileWorkspaceSnapshot {
   messagesCount: number;
   selectedModel: string;
   currentProvider?: string;
+  reasoningLevel?: string;
   approvalMode?: 'manual' | 'smart' | 'off';
   interactivePrompts?: readonly InteractivePrompt[];
   activeInteractivePromptKey?: string | null;
@@ -247,6 +249,7 @@ export interface MobileWorkspaceActions {
   onInterruptTurn: () => void;
   onCancelRollback?: () => void;
   onSelectModel: (model: string, provider?: string) => void;
+  onSelectReasoning?: (level: ReasoningScrubLevel) => void;
   onSelectApprovalMode?: (mode: 'manual' | 'smart' | 'off') => void;
   onReplyInteractive?: (prompt: InteractivePrompt, payload: InteractiveReplyPayload) => Promise<boolean | void>;
   onLockClarifyAnswer?: (prompt: ClarifyPrompt, questionId: string, answer: string) => Promise<void>;

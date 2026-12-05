@@ -14,6 +14,7 @@ import { t } from '../../i18n/index.js';
 import { formatModelDisplayName, modelLabelFromCatalog, parseModelDisplay, type ModelCatalogEntry } from '@hermes-flux/core';
 import type { FollowUpMode } from '../../tokens/followUpMode.js';
 import { renderModelVendorIcon, renderProviderVendorIcon, renderVendorIcon } from '../../lib/vendorIcon.js';
+import { REASONING_SCRUB_STOPS, reasoningLevelToIndex } from '../../lib/reasoningDepthScrubber.js';
 
 export interface InputAttachmentItem {
   id: string;
@@ -99,6 +100,7 @@ export interface InputDockProps {
   favoriteModels?: string[];
   recentModels?: string[];
   modelSearchQuery?: string;
+  modelFilterTab?: 'all' | 'fav' | 'recent';
   collapsedProviders?: string[];
   reasoningLevel: 'default' | 'none' | 'low' | 'high' | 'max' | 'off' | 'medium';
   /** 网关三态；auto / ask / sandbox 仅作为历史入参兼容，渲染前统一归一。 */
@@ -266,6 +268,43 @@ const CHEVRON_RIGHT_GLYPH = `<svg width="12" height="12" viewBox="0 0 24 24" fil
 
 const CHECK_GLYPH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`;
 
+const SLASH_GLYPH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M15 4 9 20"/></svg>`;
+
+const SPARKLES_GLYPH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>`;
+
+const SEARCH_GLYPH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>`;
+
+/**
+ * 48px 极简克制思考深度推拉条（方案 A · 极细游标光针 + 38px 腕表级缩微星核）。
+ * 与移动端 React 组件 `ReasoningDepthBar` 共用同一 DOM 契约与 `mountReasoningDepthScrubber` 物理引擎。
+ */
+function renderReasoningDepthScrubber(level: InputDockProps['reasoningLevel'] | '' | undefined): string {
+  const activeLevel = normalizeReasoningLevel(level);
+  const activeIdx = reasoningLevelToIndex(activeLevel);
+  const pct = (activeIdx / (REASONING_SCRUB_STOPS.length - 1)) * 100;
+  return `
+    <div id="dock-reasoning-scrubber" class="model-dropdown__reasoning reasoning-scrub" data-reasoning-scrubber="true">
+      <canvas class="reasoning-scrub__canvas" aria-hidden="true"></canvas>
+      <div class="reasoning-scrub__core" aria-hidden="true" title="${escapeHtml(t('dock.reasoningDepth'))}"></div>
+      <div class="reasoning-scrub__track" role="slider" tabindex="0" aria-label="${escapeHtml(t('dock.reasoningDepth'))}" aria-valuemin="0" aria-valuemax="4" aria-valuenow="${activeIdx}" aria-valuetext="${activeLevel}" data-level="${activeLevel}">
+        <div class="reasoning-scrub__stops">
+          ${REASONING_SCRUB_STOPS.map((stop) => {
+            const isActive = stop.level === activeLevel;
+            return `<button type="button" class="reasoning-scrub__stop${isActive ? ' is-active' : ''}" data-level="${stop.level}" aria-pressed="${isActive ? 'true' : 'false'}">${escapeHtml(reasoningLevelLabel(stop.level))}</button>`;
+          }).join('')}
+        </div>
+        <div class="reasoning-scrub__hairline-wrap">
+          <div class="reasoning-scrub__hairline">
+            <div class="reasoning-scrub__fill" style="width: ${pct}%;"></div>
+            ${REASONING_SCRUB_STOPS.map((stop) => `<span class="reasoning-scrub__tick" data-tick="${stop.index}" style="left: ${stop.index * 25}%;"></span>`).join('')}
+            <div class="reasoning-scrub__needle" style="left: ${pct}%;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 const APPROVAL_ICON: Record<ApprovalMode, string> = {
   manual: LOCK_GLYPH,
   smart: SHIELD_CHECK_GLYPH,
@@ -374,8 +413,15 @@ export function renderInputDock(props: InputDockProps): string {
 
               <div id="dock-model-dropdown" class="model-dropdown-menu" style="display: ${modelMenuOpen ? 'block' : 'none'};" role="listbox" aria-label="${t('dock.selectModel')}">
                 <div class="model-dropdown__search">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                  <input id="dock-model-search-input" type="text" placeholder="${t('dock.searchModel')}" value="${escapeHtml(props.modelSearchQuery || '')}" aria-label="${t('dock.searchModel')}" />
+                  <div class="model-dropdown__search-box">
+                    ${SEARCH_GLYPH}
+                    <input id="dock-model-search-input" type="text" placeholder="${t('dock.searchModel')}" value="${escapeHtml(props.modelSearchQuery || '')}" aria-label="${t('dock.searchModel')}" />
+                  </div>
+                  <div class="model-dropdown__tabs" role="tablist" aria-label="${escapeHtml(t('dock.selectModel'))}">
+                    <button type="button" class="model-dropdown__tab${(props.modelFilterTab ?? 'all') === 'all' ? ' is-active' : ''}" data-model-tab="all" role="tab" aria-selected="${(props.modelFilterTab ?? 'all') === 'all' ? 'true' : 'false'}">${escapeHtml(t('dock.allModels'))}</button>
+                    <button type="button" class="model-dropdown__tab${props.modelFilterTab === 'fav' ? ' is-active' : ''}" data-model-tab="fav" role="tab" aria-selected="${props.modelFilterTab === 'fav' ? 'true' : 'false'}">${escapeHtml(t('dock.favorites'))}</button>
+                    <button type="button" class="model-dropdown__tab${props.modelFilterTab === 'recent' ? ' is-active' : ''}" data-model-tab="recent" role="tab" aria-selected="${props.modelFilterTab === 'recent' ? 'true' : 'false'}">${escapeHtml(t('dock.recents'))}</button>
+                  </div>
                   <button id="btn-refresh-models" class="model-dropdown__refresh" type="button" title="${t('dock.refresh')}" aria-label="${t('dock.refresh')}">${REFRESH_GLYPH}</button>
                 </div>
 
@@ -383,25 +429,9 @@ export function renderInputDock(props: InputDockProps): string {
                   ${renderModelPickerTree(props)}
                 </div>
 
-                <!-- 二级级联：思考等级。悬停/聚焦任意模型行时由桌面端定位到该行右侧，独立于行渲染 -->
-                <div id="model-reasoning-cascade" class="model-cascade" role="menu" aria-label="${t('dock.reasoning')}" style="display: none;">
-                  <div class="model-cascade__title" role="presentation">${t('dock.reasoning')}</div>
-                  ${(['default', 'none', 'low', 'high', 'max'] as const)
-                    .map((lvl) => {
-                      const isSelected = normalizeReasoningLevel(props.reasoningLevel) === lvl;
-                      return `
-                        <div class="model-cascade__item${isSelected ? ' active' : ''}" role="menuitemradio" aria-checked="${isSelected ? 'true' : 'false'}" data-level="${lvl}" tabindex="0">
-                          <span>${escapeHtml(lvl === 'default' ? t('dock.reasoningDefault') : lvl === 'none' ? t('dock.reasoningNone') : lvl === 'low' ? t('dock.reasoningLow') : lvl === 'high' ? t('dock.reasoningHigh') : t('dock.reasoningMax'))}</span>
-                          ${isSelected ? `<span class="model-cascade__check" aria-hidden="true">${CHECK_GLYPH}</span>` : ''}
-                        </div>
-                      `;
-                    })
-                    .join('')}
-                </div>
-
-                <div class="model-dropdown__hint">
-                  <span>↑↓ ${t('dock.modelHintMove')}</span>
-                  <span>esc ${t('dock.modelHintClose')}</span>
+                <!-- 48px 极简克制思考深度推拉区（替代悬空二级级联，与移动端同源） -->
+                <div class="model-dropdown__reasoning-wrap">
+                  ${renderReasoningDepthScrubber(props.reasoningLevel)}
                 </div>
               </div>
             </div>
@@ -568,15 +598,21 @@ export function renderSlashPopper(items?: SlashCommandOption[], open = false): s
 
   return `
     <div class="composer-slash-popper composer-popper">
-      <div class="composer-popper__head">/ ${t('dock.slashHeader')}</div>
+      <div class="composer-popper__head">
+        <span class="composer-popper__head-title"><span class="composer-popper__prefix" aria-hidden="true">/</span> ${t('dock.slashHeader')}</span>
+        <span class="composer-popper__count">${items.length}</span>
+      </div>
       <div class="composer-popper__list">
         ${items
           .map(
             (cmd) => `
             <div class="slash-item-option composer-popper__row" data-command="${escapeHtml(cmd.name)}" data-is-skill="${cmd.isSkill ? 'true' : 'false'}" data-replace-from="${cmd.replaceFrom ?? ''}" role="option" tabindex="0">
-              <span class="composer-popper__glyph" aria-hidden="true">${cmd.isSkill ? BOOK_GLYPH : '<span class="composer-popper__avatar">/</span>'}</span>
-              <span class="composer-popper__name">${escapeHtml(cmd.name)}</span>
-              <span class="composer-popper__desc">${escapeHtml(cmd.description)}</span>
+              <span class="composer-popper__glyph${cmd.isSkill ? ' is-skill' : ''}" aria-hidden="true">${cmd.isSkill ? SPARKLES_GLYPH : SLASH_GLYPH}</span>
+              <span class="composer-popper__body">
+                <span class="composer-popper__name">${escapeHtml(cmd.name)}</span>
+                ${cmd.description ? `<span class="composer-popper__desc">${escapeHtml(cmd.description)}</span>` : ''}
+              </span>
+              <kbd class="composer-kbd composer-popper__enter-hint" aria-hidden="true">↵</kbd>
             </div>
           `,
           )
@@ -584,12 +620,10 @@ export function renderSlashPopper(items?: SlashCommandOption[], open = false): s
       </div>
       <div class="composer-popper__foot">
         <div class="composer-popper__hints">
-          <span>↑↓ ${t('dock.popperNavigate')}</span>
-          <span class="composer-popper__dot">•</span>
-          <span class="composer-popper__enter">${ENTER_GLYPH}Enter ${t('dock.popperSelect')}</span>
-          <span class="composer-popper__dot">•</span>
-          <span>Esc ${t('dock.popperClose')}</span>
+          <span class="composer-popper__hint-item"><kbd class="composer-kbd">↑↓</kbd> ${t('dock.popperNavigate')}</span>
+          <span class="composer-popper__enter"><kbd class="composer-kbd">${ENTER_GLYPH}</kbd> ${t('dock.popperSelect')}</span>
         </div>
+        <span class="composer-popper__hint-item"><kbd class="composer-kbd">Esc</kbd> ${t('dock.popperClose')}</span>
       </div>
     </div>
   `;
@@ -606,7 +640,10 @@ export function renderMentionPopper(items?: MentionReferenceOption[], open = fal
 
   return `
     <div class="composer-mention-popper composer-popper">
-      <div class="composer-popper__head">@ ${t('dock.mentionHeader')}</div>
+      <div class="composer-popper__head">
+        <span class="composer-popper__head-title"><span class="composer-popper__prefix" aria-hidden="true">@</span> ${t('dock.mentionHeader')}</span>
+        <span class="composer-popper__count">${items.length}</span>
+      </div>
       <div class="composer-popper__list">
         ${items
           .map((m) => {
@@ -614,8 +651,11 @@ export function renderMentionPopper(items?: MentionReferenceOption[], open = fal
             return `
               <div class="mention-item-option composer-popper__row" data-mention="${escapeHtml(m.name)}" data-type="${m.type}" role="option" tabindex="0">
                 <span class="composer-popper__glyph" aria-hidden="true">${isFile ? FILE_GLYPH : '<span class="composer-popper__avatar">' + escapeHtml(m.name.slice(0, 1)) + '</span>'}</span>
-                <span class="composer-popper__name">${escapeHtml(m.name)}</span>
-                ${m.detail ? `<span class="composer-popper__desc">${escapeHtml(m.detail)}</span>` : ''}
+                <span class="composer-popper__body">
+                  <span class="composer-popper__name">${escapeHtml(m.name)}</span>
+                  ${m.detail ? `<span class="composer-popper__desc${isFile ? ' composer-popper__desc--mono' : ''}">${escapeHtml(m.detail)}</span>` : ''}
+                </span>
+                <kbd class="composer-kbd composer-popper__enter-hint" aria-hidden="true">↵</kbd>
               </div>
             `;
           })
@@ -623,12 +663,10 @@ export function renderMentionPopper(items?: MentionReferenceOption[], open = fal
       </div>
       <div class="composer-popper__foot">
         <div class="composer-popper__hints">
-          <span>↑↓ ${t('dock.popperNavigate')}</span>
-          <span class="composer-popper__dot">•</span>
-          <span class="composer-popper__enter">${ENTER_GLYPH}Enter ${t('dock.popperSelect')}</span>
-          <span class="composer-popper__dot">•</span>
-          <span>Esc ${t('dock.popperClose')}</span>
+          <span class="composer-popper__hint-item"><kbd class="composer-kbd">↑↓</kbd> ${t('dock.popperNavigate')}</span>
+          <span class="composer-popper__enter"><kbd class="composer-kbd">${ENTER_GLYPH}</kbd> ${t('dock.popperSelect')}</span>
         </div>
+        <span class="composer-popper__hint-item"><kbd class="composer-kbd">Esc</kbd> ${t('dock.popperClose')}</span>
       </div>
     </div>
   `;
@@ -832,6 +870,18 @@ export function renderModelPickerTree(props: InputDockProps): string {
     .map((rId) => allDetails.find((d) => d.id === rId))
     .filter((d): d is NonNullable<typeof d> => Boolean(d));
 
+  const activeTab = query ? 'all' : (props.modelFilterTab ?? 'all');
+  if (activeTab === 'fav') {
+    return favoriteItems.length > 0
+      ? `<div class="model-picker-section" role="group" aria-label="${escapeHtml(t('dock.favorites'))}">${favoriteItems.map((item) => renderModelItemRow(item, props.selectedModel, true)).join('')}</div>`
+      : `<div class="model-dropdown__empty">${escapeHtml(t('dock.noModelMatch'))}</div>`;
+  }
+  if (activeTab === 'recent') {
+    return recentItems.length > 0
+      ? `<div class="model-picker-section" role="group" aria-label="${escapeHtml(t('dock.recents'))}">${recentItems.map((item) => renderModelItemRow(item, props.selectedModel, favorites.has(item.id))).join('')}</div>`
+      : `<div class="model-dropdown__empty">${escapeHtml(t('dock.noModelMatch'))}</div>`;
+  }
+
   return `
     <!-- 1. Favorites Section -->
     ${
@@ -889,6 +939,7 @@ export function renderModelPickerTree(props: InputDockProps): string {
                   <span>${escapeHtml(displayName)}</span>
                   <span class="model-provider-group-header__count">(${models.length})</span>
                 </span>
+                <span class="model-provider-group-header__line" aria-hidden="true"></span>
                 <span class="provider-accordion-arrow" aria-hidden="true">${isCollapsed ? CHEVRON_RIGHT_GLYPH : CHEVRON_DOWN_GLYPH}</span>
               </div>
               <!-- Accordion Body -->
@@ -924,10 +975,9 @@ function renderModelItemRow(
   const vendorIcon = renderVendorIcon({ vendorId: item.vendorId, label: item.vendor, size: 14 });
 
   return `
-    <div class="model-option${isSelected ? ' active' : ''}${locked ? ' is-locked' : ''}" data-model="${escapeHtml(item.id)}" data-provider="${escapeHtml(item.provider)}" data-locked="${locked ? 'true' : 'false'}" title="${lockHint}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" aria-disabled="${locked ? 'true' : 'false'}" tabindex="0"${locked ? '' : ' aria-haspopup="menu"'}>
+    <div class="model-option${isSelected ? ' active' : ''}${locked ? ' is-locked' : ''}" data-model="${escapeHtml(item.id)}" data-provider="${escapeHtml(item.provider)}" data-locked="${locked ? 'true' : 'false'}" title="${lockHint}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" aria-disabled="${locked ? 'true' : 'false'}" tabindex="0">
       <span class="model-option__main">
-        <span class="btn-toggle-favorite model-option__fav${isFav ? ' is-on' : ''}" data-model="${escapeHtml(item.id)}">${isFav ? STAR_FILLED_GLYPH : STAR_OUTLINE_GLYPH}</span>
-        ${vendorIcon}
+        <span class="model-option__icon-well" aria-hidden="true">${vendorIcon}</span>
         <span class="model-option__name">${escapeHtml(item.name)}</span>
         ${renderModelBadge(item.variant, 'model-option__badge--name')}
         ${renderModelBadge([item.quant, item.context].filter(Boolean).join(' · '), 'model-option__badge--meta')}
@@ -936,8 +986,8 @@ function renderModelItemRow(
         ${locked ? `<span class="model-option__badge model-option__badge--meta">${escapeHtml(t('dock.modelLockedBadge'))}</span>` : ''}
         ${item.supportsVision ? `<span class="model-option__badge model-option__badge--meta">VISION</span>` : ''}
         ${contextBadge ? `<span class="model-option__context">${contextBadge}</span>` : ''}
-        ${isSelected ? `<span class="model-option__check" aria-hidden="true">${CHECK_GLYPH}</span>` : ''}
-        <span class="model-option__cascade" aria-hidden="true">${CHEVRON_RIGHT_GLYPH}</span>
+        <span class="btn-toggle-favorite model-option__fav${isFav ? ' is-on' : ''}" data-model="${escapeHtml(item.id)}">${isFav ? STAR_FILLED_GLYPH : STAR_OUTLINE_GLYPH}</span>
+        <span class="model-option__check-slot" aria-hidden="true">${isSelected ? `<span class="model-option__check">${CHECK_GLYPH}</span>` : ''}</span>
       </span>
     </div>
   `;

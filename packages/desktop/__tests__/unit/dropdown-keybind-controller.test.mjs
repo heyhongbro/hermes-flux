@@ -231,4 +231,112 @@ test('DropdownKeybindController - 模型下拉与全局热键领域纯行为测�
     assert.equal(sideEffects.settingsExit, 0, 'ConfirmModal 在顶层时不得触发设置页离场');
     assert.equal(state.isSettingsOpen, true);
   });
+
+  await t.test('11. bindModelDropdownEvents 挂载 48px 思考深度推拉区、同步等级并随关闭释放', () => {
+    const prevDoc = globalThis.document;
+    const { state, controller, sideEffects } = createHarness();
+    const levelLabelEl = { textContent: '' };
+    const stopListeners = new Map();
+    const makeStop = (lvl) => ({
+      classList: { toggle() {} },
+      getAttribute: (k) => (k === 'data-level' ? lvl : null),
+      setAttribute() {},
+      addEventListener: (t, fn) => {
+        if (t === 'click') stopListeners.set(lvl, fn);
+      },
+      removeEventListener: (t) => {
+        if (t === 'click') stopListeners.delete(lvl);
+      },
+    });
+    const stops = ['none', 'default', 'low', 'high', 'max'].map(makeStop);
+    const track = {
+      dataset: {},
+      classList: { add() {}, remove() {} },
+      setAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const scrubberRoot = {
+      querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
+      querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
+    };
+    const dropdown = { style: { display: 'block' }, contains: () => false };
+    const optionRow = {
+      dataset: { locked: 'false' },
+      offsetParent: dropdown,
+      getAttribute: (k) => (k === 'data-model' ? 'anthropic/claude-3-opus' : k === 'data-provider' ? 'anthropic' : null),
+      click() {
+        this.onclick?.({ stopPropagation() {} });
+      },
+      focus() {},
+    };
+    const groupHeader = {
+      getAttribute: (k) => (k === 'data-provider' ? 'anthropic' : null),
+    };
+    const makeTab = (tab) => ({
+      classList: { toggle() {} },
+      getAttribute: (k) => (k === 'data-model-tab' ? tab : null),
+      setAttribute() {},
+    });
+    const tabBtns = ['all', 'fav', 'recent'].map(makeTab);
+
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'dock-model-dropdown') return dropdown;
+        if (id === 'dock-reasoning-scrubber') return scrubberRoot;
+        if (id === 'dock-model-selector-btn') return { setAttribute() {}, contains: () => false };
+        return null;
+      },
+      querySelector(sel) {
+        if (sel === '#dock-model-selector-btn .composer-ctrl__level') return levelLabelEl;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.model-option') return [optionRow];
+        if (sel === '.model-provider-group-header') return [groupHeader];
+        if (sel === '.model-dropdown__tab') return tabBtns;
+        return [];
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    try {
+      state.modelMenuOpen = true;
+      state.reasoningLevel = 'default';
+      controller.bindModelDropdownEvents();
+      assert.equal(stopListeners.size, 5, '菜单打开时必须挂载 5 档思考推拉事件');
+
+      // 再次绑定同一根节点走 setLevel 复用路径
+      state.reasoningLevel = 'low';
+      controller.bindModelDropdownEvents();
+      assert.equal(track.dataset.level, 'low');
+
+      // 点击 max 档触发 switchReasoning 并同步触发按钮文案
+      stopListeners.get('max')?.({ stopPropagation() {}, currentTarget: stops[4] });
+      assert.equal(sideEffects.switchedReasoning, 'max');
+      assert.ok(levelLabelEl.textContent.length > 0);
+
+      // 切换视图胶囊（收藏 / 最近 / 全部）
+      tabBtns[1].onclick?.({ stopPropagation() {} });
+      tabBtns[2].onclick?.({ stopPropagation() {} });
+      tabBtns[0].onclick?.({ stopPropagation() {} });
+
+      // 键盘确认与导航
+      let prevented = false;
+      optionRow.onkeydown?.({ key: 'ArrowDown', preventDefault() { prevented = true; } });
+      assert.equal(prevented, true);
+      optionRow.onkeydown?.({ key: 'Enter', preventDefault() {} });
+      assert.equal(state.modelMenuOpen, false);
+      assert.equal(stopListeners.size, 0, '选模型关闭菜单后必须释放推拉事件');
+
+      // 菜单关闭态再次 bind 走早退释放路径
+      controller.showModelCascade(optionRow);
+      controller.scheduleHideModelCascade();
+      controller.cancelHideModelCascade();
+      controller.hideModelCascade();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

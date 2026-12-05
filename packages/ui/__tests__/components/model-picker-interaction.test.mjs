@@ -123,28 +123,30 @@ test('搜索必须无视折叠状态', async (t) => {
   });
 });
 
-test('思考等级二级级联 - 从 footer 下沉到模型行', async (t) => {
+test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', async (t) => {
   await t.test('输入舱 footer 不再有思考下拉入口', () => {
     const html = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true });
     assert.ok(!html.includes('dock-reasoning-toggle-btn'), '思考按钮必须从输入舱移除');
     assert.ok(!html.includes('dock-reasoning-dropdown'), '旧思考下拉必须移除');
+    assert.ok(!html.includes('id="model-reasoning-cascade"'), '悬空侧边二级级联必须已由底部推拉条取代');
   });
 
-  await t.test('级联面板完整列出五档并标出当前值', () => {
+  await t.test('推拉区完整列出五档并标出当前值', () => {
     const html = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: 'max' });
-    assert.ok(html.includes('id="model-reasoning-cascade"'), '级联面板必须挂在模型下拉内');
-    for (const level of ['default', 'none', 'low', 'high', 'max']) {
+    assert.ok(html.includes('id="dock-reasoning-scrubber"'), '思考深度推拉区必须挂在模型下拉底部');
+    assert.ok(html.includes('role="slider"'), '推拉轨道必须声明 slider 角色');
+    for (const level of ['none', 'default', 'low', 'high', 'max']) {
       assert.ok(html.includes(`data-level="${level}"`), `缺少等级 ${level}`);
     }
-    const activeItem = html.match(/class="model-cascade__item active"[^>]*data-level="([^"]+)"/);
-    assert.ok(activeItem, '必须标出当前生效等级');
-    assert.equal(activeItem[1], 'max');
+    const activeStop = html.match(/class="reasoning-scrub__stop is-active"[^>]*data-level="([^"]+)"/);
+    assert.ok(activeStop, '必须标出当前生效等级');
+    assert.equal(activeStop[1], 'max');
   });
 
   await t.test('默认等级与历史别名保持一致，且只高亮一档', () => {
     const html = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: 'high' });
-    const actives = [...html.matchAll(/class="model-cascade__item active"[^>]*data-level="([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(actives, ['high'], '同一时刻只能有一档被勾选，否则用户看不出当前等级');
+    const actives = [...html.matchAll(/class="reasoning-scrub__stop is-active"[^>]*data-level="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(actives, ['high'], '同一时刻只能有一档被激活，否则用户看不出当前等级');
   });
 
   await t.test('折叠态必须带可辨的视觉弱化与可点击暗示', () => {
@@ -188,15 +190,15 @@ test('思考等级二级级联 - 从 footer 下沉到模型行', async (t) => {
     );
   });
 
-  await t.test('级联必须支持键盘：行可聚焦、项可聚焦、aria 语义完整', () => {
+  await t.test('模型行与 48px 推拉区必须支持键盘且 aria 语义完整', () => {
     const html = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG });
     assert.ok(html.includes('role="option"'), '模型行必须是 option 角色');
     assert.ok(html.includes('tabindex="0"'), '模型行必须可聚焦');
-    assert.ok(html.includes('aria-haspopup="menu"'), '模型行必须声明有二级菜单');
+    assert.ok(!html.includes('aria-haspopup="menu"'), '模型行不再挂悬空二级菜单');
 
     const dock = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, favoriteModels: ['anthropic/claude-opus-5'], recentModels: ['grok-4.20'] });
-    assert.ok(dock.includes('role="menu"'), '级联必须是 menu');
-    assert.ok(dock.includes('role="menuitemradio"'), '级联项必须是 menuitemradio');
+    assert.ok(dock.includes('role="slider"'), '底部思考深度推拉区必须是 slider');
+    assert.ok(dock.includes('aria-valuemin="0"') && dock.includes('aria-valuemax="4"'), 'slider 必须声明 0..4 范围');
     // 【ARIA 树完整性】option 不能悬空，祖先必须是 listbox，分组容器必须是 group
     assert.match(dock, /id="model-picker-scroll-list"[^>]*role="listbox"/, '列表容器必须是 listbox');
     const providerGroups = dock.match(/class="model-provider-items"[^>]*>/g) ?? [];
@@ -209,10 +211,8 @@ test('思考等级二级级联 - 从 footer 下沉到模型行', async (t) => {
     sections.forEach((tag, i) => {
       assert.ok(tag.includes('role="group"') && tag.includes('aria-label='), `收藏/最近第 ${i + 1} 区缺 role="group" 或 aria-label`);
     });
-    // 声明了 menuitemradio 就必须兑现键盘契约：可聚焦
-    const items = dock.match(/class="model-cascade__item[^"]*"[^>]*/g) ?? [];
-    assert.equal(items.length, 5);
-    items.forEach((item, i) => assert.ok(item.includes('tabindex="0"'), `第 ${i + 1} 个级联项必须可聚焦`));
+    const stops = dock.match(/class="reasoning-scrub__stop(?:\s+is-active)?"[^>]*>/g) ?? [];
+    assert.equal(stops.length, 5, '推拉区必须完整输出 5 个可点击档位按钮');
   });
 
   await t.test('renderInputDock 的 div 开闭标签必须严格配对（净深度 === 0）', () => {
@@ -271,7 +271,7 @@ test('思考等级二级级联 - 从 footer 下沉到模型行', async (t) => {
   await t.test('思考等级历史别名必须归一，五档永不全暗', () => {
     const activeOf = (level) => {
       const html = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: level });
-      return [...html.matchAll(/class="model-cascade__item active"[^>]*data-level="([^"]+)"/g)].map((m) => m[1]);
+      return [...html.matchAll(/class="reasoning-scrub__stop is-active"[^>]*data-level="([^"]+)"/g)].map((m) => m[1]);
     };
     assert.deepEqual(activeOf('off'), ['none'], 'off 必须归一到 none');
     assert.deepEqual(activeOf('medium'), ['high'], 'medium 必须归一到 high');
@@ -280,9 +280,35 @@ test('思考等级二级级联 - 从 footer 下沉到模型行', async (t) => {
     assert.deepEqual(activeOf(''), ['default'], '空串必须回退 default，不得五档全暗');
   });
 
-  await t.test('每行带二级菜单可发现性提示', () => {
+  await t.test('顶部视图胶囊支持全部/收藏/最近筛选与空态兜底', () => {
+    const dock = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, modelFilterTab: 'fav' });
+    assert.ok(dock.includes('data-model-tab="all"'));
+    assert.ok(dock.includes('data-model-tab="fav"'));
+    assert.ok(dock.includes('data-model-tab="recent"'));
+    const favOnly = renderModelPickerTree({
+      ...baseProps,
+      modelCatalog: CATALOG,
+      favoriteModels: ['anthropic/claude-opus-5'],
+      modelFilterTab: 'fav',
+    });
+    assert.ok(favOnly.includes('Opus 5') && !favOnly.includes('Grok 4.20'));
+    const favEmpty = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG, favoriteModels: [], modelFilterTab: 'fav' });
+    assert.ok(favEmpty.includes('model-dropdown__empty'));
+    const recentOnly = renderModelPickerTree({
+      ...baseProps,
+      modelCatalog: CATALOG,
+      recentModels: ['grok-4.20'],
+      modelFilterTab: 'recent',
+    });
+    assert.ok(recentOnly.includes('Grok 4.20') && !recentOnly.includes('Opus 5'));
+    const recentEmpty = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG, recentModels: [], modelFilterTab: 'recent' });
+    assert.ok(recentEmpty.includes('model-dropdown__empty'));
+  });
+
+  await t.test('底部思考深度推拉区严格保持 48px 克制高度，且模型行不残留侧边箭头', () => {
     const html = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG });
-    const cues = html.match(/class="model-option__cascade"/g) ?? [];
-    assert.equal(cues.length, 3, '每个模型行都要有悬停提示');
+    assert.equal((html.match(/class="model-option__cascade"/g) ?? []).length, 0, '模型行不得残留侧边级联箭头');
+    const css = fs.readFileSync(new URL('../../src/styles/conversation.css', import.meta.url), 'utf8');
+    assert.match(css, /\.reasoning-scrub\s*\{[^}]*height:\s*48px/, '思考深度推拉区必须保持 48px 克制高度');
   });
 });

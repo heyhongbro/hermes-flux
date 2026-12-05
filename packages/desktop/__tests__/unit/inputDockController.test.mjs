@@ -1086,4 +1086,123 @@ test('InputDockController 领域行为测试', async (t) => {
     assert.equal(names.includes('alice'), true);
     assert.equal(names.includes('bob'), false);
   });
+
+  await t.test('12. 模型下拉 48px 思考深度推拉区挂载、同步等级、pickReasoningLevel 与关闭释放', () => {
+    const prevDoc = globalThis.document;
+    const switched = [];
+    const { deps, getState } = createMockDeps({
+      modelMenuOpen: true,
+      reasoningLevel: 'default',
+      collapsedProviders: [],
+      favoriteModels: [],
+    });
+    deps.switchReasoning = async (lvl) => {
+      switched.push(lvl);
+    };
+    const ctrl = new InputDockController(deps);
+
+    const levelEl = { textContent: '' };
+    const stopListeners = new Map();
+    const makeStop = (lvl) => ({
+      classList: { toggle() {} },
+      getAttribute: (k) => (k === 'data-level' ? lvl : null),
+      setAttribute() {},
+      addEventListener: (t, fn) => {
+        if (t === 'click') stopListeners.set(lvl, fn);
+      },
+      removeEventListener: (t) => {
+        if (t === 'click') stopListeners.delete(lvl);
+      },
+    });
+    const stops = ['none', 'default', 'low', 'high', 'max'].map(makeStop);
+    const track = {
+      dataset: {},
+      classList: { add() {}, remove() {} },
+      setAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const scrubberRoot = {
+      querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
+      querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
+    };
+    const dropdown = { style: { display: 'block' }, contains: () => false };
+    const trigger = { setAttribute() {}, contains: () => false };
+    const optionRow = {
+      dataset: { locked: 'false' },
+      offsetParent: dropdown,
+      getAttribute: (k) => (k === 'data-model' ? 'gpt-5' : k === 'data-provider' ? 'openai' : null),
+      click() {
+        this.onclick?.({ stopPropagation() {} });
+      },
+      focus() {},
+    };
+    const groupHeader = {
+      getAttribute: (k) => (k === 'data-provider' ? 'openai' : null),
+    };
+    const tabBtns = ['all', 'fav', 'recent'].map((tab) => ({
+      classList: { toggle() {} },
+      getAttribute: (k) => (k === 'data-model-tab' ? tab : null),
+      setAttribute() {},
+    }));
+
+    globalThis.document = {
+      getElementById(id) {
+        if (id === 'dock-model-dropdown') return dropdown;
+        if (id === 'dock-reasoning-scrubber') return scrubberRoot;
+        if (id === 'dock-model-selector-btn') return trigger;
+        return null;
+      },
+      querySelector(sel) {
+        if (sel === '#dock-model-selector-btn .composer-ctrl__level') return levelEl;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '.model-option') return [optionRow];
+        if (sel === '.model-provider-group-header') return [groupHeader];
+        if (sel === '.model-dropdown__tab') return tabBtns;
+        return [];
+      },
+    };
+
+    try {
+      ctrl.bindModelDropdownEvents();
+      assert.equal(stopListeners.size, 5, '打开菜单时必须挂载思考深度推拉区');
+
+      // 再次绑定同一根节点复用句柄
+      deps.commitState({ reasoningLevel: 'low' });
+      ctrl.bindModelDropdownEvents();
+      assert.equal(track.dataset.level, 'low');
+
+      // 点击 max 触发 switchReasoning
+      stopListeners.get('max')?.({ stopPropagation() {}, currentTarget: stops[4] });
+      assert.deepEqual(switched, ['max']);
+      assert.ok(levelEl.textContent.length > 0);
+
+      // 切换全部/收藏/最近胶囊
+      tabBtns[1].onclick?.({ stopPropagation() {} });
+      tabBtns[2].onclick?.({ stopPropagation() {} });
+      tabBtns[0].onclick?.({ stopPropagation() {} });
+
+      // pickReasoningLevel 白名单 + 非法忽略
+      ctrl.pickReasoningLevel({ getAttribute: () => 'bad' });
+      ctrl.pickReasoningLevel({ getAttribute: () => 'high' });
+      assert.deepEqual(switched, ['max', 'high']);
+
+      // 模型行键盘导航与 Enter 选模型释放推拉区
+      optionRow.onkeydown?.({ key: 'ArrowDown', preventDefault() {} });
+      optionRow.onkeydown?.({ key: 'Enter', preventDefault() {} });
+      assert.equal(getState().modelMenuOpen, false);
+      assert.equal(stopListeners.size, 0);
+
+      // handlePointerDownOutside 关闭菜单并销毁推拉区
+      deps.commitState({ modelMenuOpen: true });
+      ctrl.bindModelDropdownEvents();
+      ctrl.handlePointerDownOutside({});
+      assert.equal(getState().modelMenuOpen, false);
+      assert.equal(stopListeners.size, 0);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

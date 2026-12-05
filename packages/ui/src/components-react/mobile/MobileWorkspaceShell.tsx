@@ -532,9 +532,11 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         open={modelPickerOpen}
         selectedModel={snapshot.selectedModel}
         currentProvider={snapshot.currentProvider}
+        reasoningLevel={snapshot.reasoningLevel}
         availableModels={snapshot.availableModels}
         modelDetails={snapshot.modelDetails}
         onSelectModel={actions.onSelectModel}
+        onSelectReasoning={actions.onSelectReasoning}
         onClose={() => setModelPickerOpen(false)}
         onRefreshModels={actions.onRefreshModels}
       />
