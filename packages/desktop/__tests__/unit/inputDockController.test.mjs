@@ -1087,14 +1087,16 @@ test('InputDockController 领域行为测试', async (t) => {
     assert.equal(names.includes('bob'), false);
   });
 
-  await t.test('12. 模型下拉 48px 思考深度推拉区挂载、同步等级、pickReasoningLevel 与关闭释放', () => {
+  await t.test('12. 模型下拉 48px 思考深度推拉区、视图胶囊、分组折叠、键盘与外部点击释放', () => {
     const prevDoc = globalThis.document;
     const switched = [];
     const { deps, getState } = createMockDeps({
       modelMenuOpen: true,
       reasoningLevel: 'default',
       collapsedProviders: [],
-      favoriteModels: [],
+      favoriteModels: ['gpt-5'],
+      recentModels: ['gpt-5'],
+      availableModels: ['gpt-5'],
     });
     deps.switchReasoning = async (lvl) => {
       switched.push(lvl);
@@ -1102,37 +1104,48 @@ test('InputDockController 领域行为测试', async (t) => {
     const ctrl = new InputDockController(deps);
 
     const levelEl = { textContent: '' };
-    const stopListeners = new Map();
-    const makeStop = (lvl) => ({
-      classList: { toggle() {} },
-      getAttribute: (k) => (k === 'data-level' ? lvl : null),
-      setAttribute() {},
-      addEventListener: (t, fn) => {
-        if (t === 'click') stopListeners.set(lvl, fn);
-      },
-      removeEventListener: (t) => {
-        if (t === 'click') stopListeners.delete(lvl);
-      },
-    });
-    const stops = ['none', 'default', 'low', 'high', 'max'].map(makeStop);
-    const track = {
-      dataset: {},
-      classList: { add() {}, remove() {} },
-      setAttribute() {},
-      addEventListener() {},
-      removeEventListener() {},
+    const scrollListEl = { innerHTML: '' };
+    const makeScrubber = () => {
+      const stopListeners = new Map();
+      const makeStop = (lvl) => ({
+        classList: { toggle() {} },
+        getAttribute: (k) => (k === 'data-level' ? lvl : null),
+        setAttribute() {},
+        addEventListener: (t, fn) => {
+          if (t === 'click') stopListeners.set(lvl, fn);
+        },
+        removeEventListener: (t) => {
+          if (t === 'click') stopListeners.delete(lvl);
+        },
+      });
+      const stops = ['none', 'default', 'low', 'high', 'max'].map(makeStop);
+      const track = {
+        dataset: {},
+        classList: { add() {}, remove() {} },
+        setAttribute() {},
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      const root = {
+        querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
+        querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
+      };
+      return { root, track, stops, stopListeners };
     };
-    const scrubberRoot = {
-      querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
-      querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
-    };
-    const dropdown = { style: { display: 'block' }, contains: () => false };
-    const trigger = { setAttribute() {}, contains: () => false };
+    const scrubberA = makeScrubber();
+    const scrubberB = makeScrubber();
+    let currentScrubber = scrubberA.root;
+    let dropdownContains = false;
+    let triggerContains = false;
+    const dropdown = { style: { display: 'block' }, contains: () => dropdownContains };
+    const trigger = { setAttribute() {}, contains: () => triggerContains };
+    let optionClicks = 0;
     const optionRow = {
       dataset: { locked: 'false' },
       offsetParent: dropdown,
       getAttribute: (k) => (k === 'data-model' ? 'gpt-5' : k === 'data-provider' ? 'openai' : null),
       click() {
+        optionClicks += 1;
         this.onclick?.({ stopPropagation() {} });
       },
       focus() {},
@@ -1140,17 +1153,30 @@ test('InputDockController 领域行为测试', async (t) => {
     const groupHeader = {
       getAttribute: (k) => (k === 'data-provider' ? 'openai' : null),
     };
-    const tabBtns = ['all', 'fav', 'recent'].map((tab) => ({
-      classList: { toggle() {} },
-      getAttribute: (k) => (k === 'data-model-tab' ? tab : null),
-      setAttribute() {},
-    }));
+    const tabBtns = ['all', 'fav', 'recent', 'bogus'].map((tab) => {
+      const attrs = { 'data-model-tab': tab };
+      const classes = new Set();
+      return {
+        classList: {
+          toggle(c, force) {
+            if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c) => classes.has(c),
+        },
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        setAttribute: (k, v) => {
+          attrs[k] = String(v);
+        },
+      };
+    });
 
     globalThis.document = {
       getElementById(id) {
         if (id === 'dock-model-dropdown') return dropdown;
-        if (id === 'dock-reasoning-scrubber') return scrubberRoot;
+        if (id === 'dock-reasoning-scrubber') return currentScrubber;
         if (id === 'dock-model-selector-btn') return trigger;
+        if (id === 'model-picker-scroll-list') return scrollListEl;
         return null;
       },
       querySelector(sel) {
@@ -1167,40 +1193,96 @@ test('InputDockController 领域行为测试', async (t) => {
 
     try {
       ctrl.bindModelDropdownEvents();
-      assert.equal(stopListeners.size, 5, '打开菜单时必须挂载思考深度推拉区');
+      assert.equal(scrubberA.stopListeners.size, 5, '打开菜单时必须挂载思考深度推拉区');
+      assert.equal(tabBtns[0].classList.contains('is-active'), true);
+      assert.equal(tabBtns[0].getAttribute('aria-selected'), 'true');
+      assert.equal(tabBtns[1].getAttribute('aria-selected'), 'false');
 
       // 再次绑定同一根节点复用句柄
       deps.commitState({ reasoningLevel: 'low' });
       ctrl.bindModelDropdownEvents();
-      assert.equal(track.dataset.level, 'low');
+      assert.equal(scrubberA.track.dataset.level, 'low');
 
-      // 点击 max 触发 switchReasoning
-      stopListeners.get('max')?.({ stopPropagation() {}, currentTarget: stops[4] });
+      // 点击 max 触发 switchReasoning 并同步按钮文案
+      let stopProp = false;
+      scrubberA.stopListeners.get('max')?.({ stopPropagation() { stopProp = true; }, currentTarget: scrubberA.stops[4] });
+      assert.equal(stopProp, true);
       assert.deepEqual(switched, ['max']);
       assert.ok(levelEl.textContent.length > 0);
 
-      // 切换全部/收藏/最近胶囊
+      // 切换全部/收藏/最近胶囊 + bogus 忽略
       tabBtns[1].onclick?.({ stopPropagation() {} });
-      tabBtns[2].onclick?.({ stopPropagation() {} });
-      tabBtns[0].onclick?.({ stopPropagation() {} });
+      assert.equal(tabBtns[1].classList.contains('is-active'), true);
+      assert.equal(tabBtns[1].getAttribute('aria-selected'), 'true');
+      assert.equal(tabBtns[0].getAttribute('aria-selected'), 'false');
+      assert.ok(scrollListEl.innerHTML.includes('gpt-5'));
 
-      // pickReasoningLevel 白名单 + 非法忽略
+      tabBtns[2].onclick?.({ stopPropagation() {} });
+      assert.equal(tabBtns[2].classList.contains('is-active'), true);
+      scrollListEl.innerHTML = 'sentinel';
+      tabBtns[3].onclick?.({ stopPropagation() {} });
+      assert.equal(scrollListEl.innerHTML, 'sentinel');
+      tabBtns[0].onclick?.({ stopPropagation() {} });
+      assert.equal(tabBtns[0].classList.contains('is-active'), true);
+
+      // provider 分组折叠/展开并更新子树
+      scrollListEl.innerHTML = '';
+      groupHeader.onclick?.({ stopPropagation() {} });
+      assert.deepEqual(getState().collapsedProviders, ['openai']);
+      assert.ok(scrollListEl.innerHTML.length > 0);
+      groupHeader.onclick?.({ stopPropagation() {} });
+      assert.deepEqual(getState().collapsedProviders, []);
+
+      // 替换 scrubber 根节点会释放旧句柄再挂载新句柄
+      currentScrubber = scrubberB.root;
+      ctrl.bindModelDropdownEvents();
+      assert.equal(scrubberA.stopListeners.size, 0);
+      assert.equal(scrubberB.stopListeners.size, 5);
+
+      // dropdown hidden 时销毁推拉区
+      dropdown.style.display = 'none';
+      ctrl.bindModelDropdownEvents();
+      assert.equal(scrubberB.stopListeners.size, 0);
+      dropdown.style.display = 'block';
+      ctrl.bindModelDropdownEvents();
+      assert.equal(scrubberB.stopListeners.size, 5);
+
+      // pickReasoningLevel 白名单 + 文案同步 + 非法忽略
+      levelEl.textContent = '';
       ctrl.pickReasoningLevel({ getAttribute: () => 'bad' });
       ctrl.pickReasoningLevel({ getAttribute: () => 'high' });
       assert.deepEqual(switched, ['max', 'high']);
+      assert.ok(levelEl.textContent.length > 0);
 
-      // 模型行键盘导航与 Enter 选模型释放推拉区
+      // 模型行键盘导航、Space / Enter 与无关键校验
       optionRow.onkeydown?.({ key: 'ArrowDown', preventDefault() {} });
-      optionRow.onkeydown?.({ key: 'Enter', preventDefault() {} });
+      optionRow.onkeydown?.({ key: 'x', preventDefault() {} });
+      assert.equal(optionClicks, 0);
+      optionRow.onkeydown?.({ key: ' ', preventDefault() {} });
+      assert.equal(optionClicks, 1);
       assert.equal(getState().modelMenuOpen, false);
-      assert.equal(stopListeners.size, 0);
+      assert.equal(scrubberB.stopListeners.size, 0);
 
-      // handlePointerDownOutside 关闭菜单并销毁推拉区
       deps.commitState({ modelMenuOpen: true });
       ctrl.bindModelDropdownEvents();
+      optionRow.onkeydown?.({ key: 'Enter', preventDefault() {} });
+      assert.equal(optionClicks, 2);
+      assert.equal(getState().modelMenuOpen, false);
+
+      // handlePointerDownOutside 点在 dropdown/trigger 内保留菜单，点外部关闭并销毁
+      deps.commitState({ modelMenuOpen: true });
+      ctrl.bindModelDropdownEvents();
+      dropdownContains = true;
+      ctrl.handlePointerDownOutside({});
+      assert.equal(getState().modelMenuOpen, true);
+      dropdownContains = false;
+      triggerContains = true;
+      ctrl.handlePointerDownOutside({});
+      assert.equal(getState().modelMenuOpen, true);
+      triggerContains = false;
       ctrl.handlePointerDownOutside({});
       assert.equal(getState().modelMenuOpen, false);
-      assert.equal(stopListeners.size, 0);
+      assert.equal(scrubberB.stopListeners.size, 0);
     } finally {
       globalThis.document = prevDoc;
     }

@@ -16,7 +16,7 @@
  * 【约束与规则 (Rules)】
  *   - 档位顺序按思考强度严格递增：`none` → `default` → `low` → `high` → `max`；
  *   - 历史别名 `off` 归一到 `none`、`medium` 归一到 `high`、未知/空值回退 `default`；
- *   - 全程严格 TypeScript 类型，禁止 `as any` 与空 `catch {}`。
+ *   - 全程严格 TypeScript 类型，禁止类型逃逸与空错误吞没。
  */
 
 export type ReasoningScrubLevel = 'none' | 'default' | 'low' | 'high' | 'max';

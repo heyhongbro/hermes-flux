@@ -75,9 +75,14 @@ function createFakeElement(tag, attrs = {}) {
       listeners.get(type)?.delete(fn);
     },
     dispatch(type, event = {}) {
+      const stats = { prevented: false, stopped: false };
       const ev = {
-        preventDefault() {},
-        stopPropagation() {},
+        preventDefault() {
+          stats.prevented = true;
+        },
+        stopPropagation() {
+          stats.stopped = true;
+        },
         currentTarget: el,
         target: el,
         ...event,
@@ -85,7 +90,7 @@ function createFakeElement(tag, attrs = {}) {
       for (const fn of listeners.get(type) ?? []) {
         fn(ev);
       }
-      return ev;
+      return { ev, stats };
     },
     listenerCount(type) {
       return listeners.get(type)?.size ?? 0;
@@ -102,34 +107,64 @@ function createFakeElement(tag, attrs = {}) {
 
 function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPointerCapture = false, docAttrs = {} } = {}) {
   const drawOps = [];
+  const captureLog = { set: [], release: [] };
+  const frames = [];
+  let curFrame = null;
   const fakeCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
     setTransform(...args) {
       drawOps.push(['setTransform', ...args]);
+      curFrame = { setTransform: args, clearRect: null, gradients: [], strokes: [], fills: [], arcs: [], translates: [], rotates: [], scales: [], moves: 0, lines: 0, closes: 0, saves: 0, restores: 0 };
+      frames.push(curFrame);
     },
     clearRect(...args) {
       drawOps.push(['clearRect', ...args]);
+      if (curFrame) curFrame.clearRect = args;
     },
-    createRadialGradient() {
-      return { addColorStop() {} };
+    createRadialGradient(...args) {
+      const grad = { args, stops: [], addColorStop(off, color) { grad.stops.push([off, color]); } };
+      if (curFrame) curFrame.gradients.push(grad);
+      return grad;
     },
     beginPath() {},
-    closePath() {},
-    arc() {
+    closePath() {
+      if (curFrame) curFrame.closes += 1;
+    },
+    arc(x, y, r, start, end) {
       drawOps.push(['arc']);
+      if (curFrame) curFrame.arcs.push({ x, y, r, start, end });
     },
     fill() {
       drawOps.push(['fill']);
+      if (curFrame) curFrame.fills.push({ fillStyle: fakeCtx.fillStyle });
     },
     stroke() {
       drawOps.push(['stroke']);
+      if (curFrame) curFrame.strokes.push({ strokeStyle: fakeCtx.strokeStyle, lineWidth: fakeCtx.lineWidth });
     },
-    save() {},
-    restore() {},
-    translate() {},
-    rotate() {},
-    scale() {},
-    moveTo() {},
-    lineTo() {},
+    save() {
+      if (curFrame) curFrame.saves += 1;
+    },
+    restore() {
+      if (curFrame) curFrame.restores += 1;
+    },
+    translate(x, y) {
+      if (curFrame) curFrame.translates.push([x, y]);
+    },
+    rotate(angle) {
+      if (curFrame) curFrame.rotates.push(angle);
+    },
+    scale(x, y) {
+      if (curFrame) curFrame.scales.push([x, y]);
+    },
+    moveTo() {
+      if (curFrame) curFrame.moves += 1;
+    },
+    lineTo() {
+      if (curFrame) curFrame.lines += 1;
+    },
   };
 
   const canvas = createFakeElement('canvas');
@@ -143,10 +178,12 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
 
   const track = createFakeElement('div');
   track.getBoundingClientRect = () => ({ left: 50, top: 0, width: 320, height: 48 });
-  track.setPointerCapture = () => {
+  track.setPointerCapture = (id) => {
+    captureLog.set.push(id);
     if (throwPointerCapture) throw new Error('no capture');
   };
-  track.releasePointerCapture = () => {
+  track.releasePointerCapture = (id) => {
+    captureLog.release.push(id);
     if (throwPointerCapture) throw new Error('no release');
   };
 
@@ -184,7 +221,7 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
     },
   };
 
-  return { root, canvas, core, track, hairline, fill, needle, ticks, stops, drawOps };
+  return { root, canvas, core, track, hairline, fill, needle, ticks, stops, drawOps, frames, captureLog };
 }
 
 function createHookDriver(refFactory) {
@@ -400,11 +437,41 @@ function findNodes(tree, pred, out = []) {
 test('reasoningDepthScrubber - 纯函数归一化、物理弹簧、磁吸位置与星核几何', () => {
   assert.equal(REASONING_SCRUB_STOPS.length, 5);
   assert.equal(REASONING_SCRUB_MAX_INDEX, 4);
+  assert.deepEqual(
+    REASONING_SCRUB_STOPS.map((s) => [s.level, s.index, s.rings, s.amp, s.rotSpeed, s.motes, s.mist]),
+    [
+      ['none', 0, 1, 0, 0, 0, 0],
+      ['default', 1, 2, 0.85, 0.35, 6, 0.16],
+      ['low', 2, 3, 1.55, 0.72, 12, 0.32],
+      ['high', 3, 4, 2.35, 1.18, 20, 0.48],
+      ['max', 4, 5, 3.15, 1.75, 30, 0.65],
+    ],
+  );
+  assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbDark], [130, 138, 152]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbDarkSecondary], [96, 104, 118]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbLight], [120, 128, 142]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbLightSecondary], [90, 98, 112]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[1].rgbDark], [204, 212, 224]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[1].rgbDarkSecondary], [148, 160, 178]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[1].rgbLight], [71, 85, 105]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[1].rgbLightSecondary], [100, 116, 139]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[2].rgbDark], [125, 211, 252]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[2].rgbDarkSecondary], [96, 165, 250]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[2].rgbLight], [2, 132, 199]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[2].rgbLightSecondary], [37, 99, 235]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[3].rgbDark], [165, 180, 252]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[3].rgbDarkSecondary], [139, 146, 246]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[3].rgbLight], [79, 70, 229]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[3].rgbLightSecondary], [99, 102, 241]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[4].rgbDark], [243, 208, 138]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[4].rgbDarkSecondary], [217, 169, 98]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[4].rgbLight], [180, 104, 22]);
+  assert.deepEqual([...REASONING_SCRUB_STOPS[4].rgbLightSecondary], [217, 119, 6]);
 
-  // 归一化 + 历史别名
+  // 归一化 + 历史别名 + 空白大小写修剪
   assert.equal(normalizeReasoningScrubLevel('none'), 'none');
   assert.equal(normalizeReasoningScrubLevel('OFF'), 'none');
-  assert.equal(normalizeReasoningScrubLevel('low'), 'low');
+  assert.equal(normalizeReasoningScrubLevel('  LoW  '), 'low');
   assert.equal(normalizeReasoningScrubLevel('medium'), 'high');
   assert.equal(normalizeReasoningScrubLevel('high'), 'high');
   assert.equal(normalizeReasoningScrubLevel('max'), 'max');
@@ -422,18 +489,29 @@ test('reasoningDepthScrubber - 纯函数归一化、物理弹簧、磁吸位置�
   assert.equal(indexToReasoningLevel(Number.NaN), 'default');
   assert.equal(indexToReasoningLevel(2.4), 'low');
 
-  // 磁吸与边界夹取
+  // 磁吸与边界夹取（精确公式）
   const mid = computeScrubPosition(100, 0, 200);
   assert.equal(mid.nearestIndex, 2);
   assert.equal(mid.continuous, 2);
   const nearDetent = computeScrubPosition(102, 0, 200);
-  assert.ok(Math.abs(nearDetent.magnetic - 2) < Math.abs(nearDetent.continuous - 2), '档位附近必须产生磁吸阻尼');
+  assert.ok(Math.abs(nearDetent.continuous - 2.04) < 1e-6);
+  assert.ok(Math.abs(nearDetent.magnetic - (2 + 0.04 * 0.35)) < 1e-6, '档位附近必须产生精确 0.35 磁吸阻尼');
   const farDetent = computeScrubPosition(120, 0, 200);
   assert.equal(farDetent.magnetic, farDetent.continuous);
   const zeroWidth = computeScrubPosition(50, 10, 0);
   assert.equal(zeroWidth.nearestIndex, 4);
+  const negRect = computeScrubPosition(50, 60, -10);
+  assert.equal(negRect.continuous, 0);
 
-  // 弹簧物理收敛
+  // 弹簧物理收敛与 dtSec 夹紧
+  const negDt = stepSpringPhysics(1, 0, 3, -0.5);
+  assert.equal(negDt.pos, 1);
+  assert.equal(negDt.settled, false);
+  const hugeDt = stepSpringPhysics(0, 0, 1, 5);
+  const cappedDt = stepSpringPhysics(0, 0, 1, 0.032);
+  assert.equal(hugeDt.pos, cappedDt.pos);
+  assert.equal(stepSpringPhysics(2.9999, 0.001, 3, 0.001).settled, true);
+
   let pos = 0;
   let vel = 0;
   let settled = false;
@@ -449,17 +527,29 @@ test('reasoningDepthScrubber - 纯函数归一化、物理弹簧、磁吸位置�
   assert.equal(settled, true, '弹簧必须在有限步内收敛至目标档位');
   assert.equal(pos, 3);
 
-  // 星核谐波几何点
-  const calm = computeNeuralRingPoint(0, 13.2, 0, 0, 0);
+  // 星核谐波几何点（amp=0.05 临界与 layer=0 vs layer>0 振幅系数）
+  const calm = computeNeuralRingPoint(0, 13.2, 0, 0.05, 1.5);
   assert.ok(Math.abs(calm.x - 13.2 * 0.76) < 1e-6 && Math.abs(calm.y) < 1e-6);
-  const active = computeNeuralRingPoint(0.7, 13.2, 2, 2.5, 1.2);
-  assert.ok(Number.isFinite(active.x) && Number.isFinite(active.y));
+  const layer0 = computeNeuralRingPoint(0.7, 13.2, 0, 2.5, 1.2);
+  const layer2 = computeNeuralRingPoint(0.7, 13.2, 2, 2.5, 1.2);
+  const expectedHarmonic0 = Math.sin(0.7 * 3 + 1.2 * 2.1) * (2.5 * 0.42) + Math.cos(0.7 * 2 - 1.2 * 1.5) * (2.5 * 0.24);
+  const expectedR0 = 13.2 * 0.76 + expectedHarmonic0 * 0.35;
+  assert.ok(Math.abs(layer0.x - Math.cos(0.7) * expectedR0) < 1e-6);
+  assert.ok(Math.abs(layer0.y - Math.sin(0.7) * expectedR0) < 1e-6);
+  const expectedHarmonic2 = Math.sin(0.7 * 7 + 1.2 * 2.1) * (2.5 * 0.42) + Math.cos(0.7 * 6 - 1.2 * 1.5) * (2.5 * 0.24);
+  const expectedR2 = 13.2 * (0.76 + 2 * 0.095) + expectedHarmonic2;
+  assert.ok(Math.abs(layer2.x - Math.cos(0.7) * expectedR2) < 1e-6);
+  assert.ok(Math.abs(layer2.y - Math.sin(0.7) * expectedR2) < 1e-6);
 
-  // 主题深浅识别
+  // 主题深浅识别全分支
   assert.equal(detectDarkThemeSurface(undefined), true);
   assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-variant' ? 'light' : null) } }), false);
+  assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-variant' ? 'dark' : null) } }), true);
+  assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-appearance' ? 'light' : null) } }), false);
   assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-appearance' ? 'dark' : null) } }), true);
-  assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-theme' ? 'warm-paper' : null) } }), false);
+  for (const lightTheme of ['jade-white', 'suet-jade', 'warm-paper', 'ayu-light']) {
+    assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-theme' ? lightTheme : null) } }), false);
+  }
   assert.equal(detectDarkThemeSurface({ documentElement: { getAttribute: (k) => (k === 'data-theme' ? 'obsidian-gold' : null) } }), true);
 });
 
@@ -481,11 +571,77 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     rafQueue.delete(id);
   };
   globalThis.window = {
-    devicePixelRatio: 2,
+    devicePixelRatio: 3,
     matchMedia: () => ({ matches: false }),
   };
 
   try {
+    // 1. 静态 none 档（dark）：校验无光晕/单环/刻痕/光针灰调/Canvas 像素级绘制
+    const noneDom = createMockScrubberDom();
+    const noneHandle = mountReasoningDepthScrubber(noneDom.root, {
+      initialLevel: 'none',
+      onSelectLevel: () => {},
+    });
+    assert.equal(noneDom.canvas.width, 760, 'DPR=3 时物理宽应被夹取在 2x (380*2)');
+    assert.equal(noneDom.canvas.height, 96);
+    assert.equal(noneDom.fill.style.width, '0.00%');
+    assert.equal(noneDom.needle.style.left, '0.00%');
+    assert.equal(noneDom.needle.style.background, 'rgba(200, 206, 218, 0.650)');
+    assert.equal(noneDom.needle.style.boxShadow, 'none');
+    assert.equal(noneDom.ticks[0].style.height, '0px');
+    assert.equal(noneDom.ticks[1].style.height, '4px');
+    assert.equal(noneDom.ticks[1].style.backgroundColor, '');
+    const noneFrame = noneDom.frames[0];
+    assert.deepEqual(noneFrame.setTransform, [2, 0, 0, 2, 0, 0]);
+    assert.deepEqual(noneFrame.clearRect, [0, 0, 380, 48]);
+    assert.equal(noneFrame.gradients.length, 0);
+    assert.equal(noneFrame.strokes.length, 1);
+    assert.equal(noneFrame.strokes[0].lineWidth, 1.25);
+    assert.equal(noneFrame.strokes[0].strokeStyle, 'rgba(130, 138, 152, 0.340)');
+    assert.deepEqual(noneFrame.translates[0], [23, 24]);
+    assert.deepEqual(noneFrame.scales[0], [1, 1]);
+    assert.equal(noneFrame.moves, 1);
+    assert.equal(noneFrame.lines, 64);
+    assert.equal(noneFrame.closes, 1);
+    assert.equal(noneFrame.arcs.length, 1);
+    assert.ok(Math.abs(noneFrame.arcs[0].r - 1.8) < 1e-6);
+    assert.equal(noneFrame.fills[0].fillStyle, 'rgba(130, 138, 152, 0.320)');
+    noneHandle.dispose();
+
+    // 2. max 档（dark）校验 5 环星核、主/副渐变、焦点光晕与 30 个微米浮尘循环
+    const maxDom = createMockScrubberDom();
+    const maxHandle = mountReasoningDepthScrubber(maxDom.root, {
+      initialLevel: 'max',
+      onSelectLevel: () => {},
+    });
+    assert.equal(maxDom.fill.style.width, '100.00%');
+    assert.ok(maxDom.fill.style.background.includes('rgba(217, 169, 98, 0.250)'));
+    assert.ok(maxDom.fill.style.background.includes(`rgba(243, 208, 138, ${(0.65 + 0.65 * 0.35).toFixed(3)})`));
+    assert.equal(maxDom.needle.style.background, 'rgb(243, 208, 138)');
+    assert.equal(maxDom.needle.style.boxShadow, '0 0 12.5px rgba(243, 208, 138, 0.550)');
+    assert.equal(maxDom.ticks[4].style.height, '0px');
+    assert.equal(maxDom.ticks[0].style.height, '5px');
+    assert.equal(maxDom.ticks[0].style.backgroundColor, 'rgba(243, 208, 138, 0.650)');
+    const mf = maxDom.frames[0];
+    assert.equal(mf.gradients.length, 2);
+    assert.ok(Math.abs(mf.gradients[0].args[5] - 27.2) < 1e-6);
+    assert.equal(mf.gradients[0].stops[0][1], 'rgba(243, 208, 138, 0.143)');
+    assert.equal(mf.gradients[0].stops[1][1], 'rgba(243, 208, 138, 0.000)');
+    assert.equal(mf.gradients[1].args[0], 260);
+    assert.equal(mf.gradients[1].args[1], 35);
+    assert.ok(Math.abs(mf.gradients[1].args[5] - 27.7) < 1e-6);
+    assert.equal(mf.gradients[1].stops[0][1], 'rgba(243, 208, 138, 0.156)');
+    assert.equal(mf.strokes.length, 5);
+    assert.deepEqual(mf.strokes.map((s) => s.lineWidth), [1.25, 0.88, 0.88, 0.88, 0.88]);
+    assert.ok(mf.strokes[0].strokeStyle.includes('243, 208, 138'));
+    assert.ok(mf.strokes[1].strokeStyle.includes('217, 169, 98'));
+    assert.ok(mf.arcs.some((a) => Math.abs(a.r - 2.515) < 1e-6));
+    const moteArcs = mf.arcs.slice(2).filter((a) => a.r >= 0.55 && a.r <= 1.2);
+    assert.ok(moteArcs.length >= 20);
+    assert.ok(moteArcs.some((a) => a.y < 35) && moteArcs.some((a) => a.y > 35), '浮尘必须沿主轴上下双向溢出');
+    maxHandle.dispose();
+
+    // 3. 交互闭环：点击、拖拽、捕获、键盘、rAF 帧推进与 dispose
     const selected = [];
     const dom = createMockScrubberDom({ throwPointerCapture: true });
     const handle = mountReasoningDepthScrubber(dom.root, {
@@ -493,32 +649,41 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
       onSelectLevel: (lvl) => selected.push(lvl),
     });
 
-    // 首次同步与 Canvas 绘制
     assert.equal(dom.track.getAttribute('aria-valuenow'), '1');
     assert.equal(dom.stops[1].classList.contains('is-active'), true);
-    assert.ok(dom.drawOps.length > 0, '首帧必须真实绘制 Canvas 星核');
+    assert.equal(dom.stops[1].getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.stops[0].getAttribute('aria-pressed'), 'false');
 
-    // 点击档位标签（含空 data-level 防御）
-    dom.stops[4].dispatch('click');
+    const stopClickRes = dom.stops[4].dispatch('click');
+    assert.equal(stopClickRes.stats.stopped, true);
     assert.deepEqual(selected, ['max']);
     assert.equal(dom.track.getAttribute('aria-valuetext'), 'max');
+    assert.equal(dom.stops[4].getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.stops[1].getAttribute('aria-pressed'), 'false');
     const badStop = createFakeElement('button');
     dom.stops[0].dispatch('click', { currentTarget: badStop });
     assert.deepEqual(selected, ['max']);
 
-    // 指针拖拽（含 stop 子节点忽略、微小抖动忽略、真实拖动、松手落位与 setPointerCapture 降级）
-    dom.track.dispatch('pointerdown', {
+    // pointermove/up 在未拖拽时必须忽略
+    dom.track.dispatch('pointermove', { clientX: 250 });
+    dom.track.dispatch('pointerup', { pointerId: 9 });
+    assert.deepEqual(selected, ['max']);
+
+    // 点击 stop 子节点时 pointerdown 跳过拖拽
+    const ignoredDown = dom.track.dispatch('pointerdown', {
       clientX: 160,
       pointerId: 1,
       target: { closest: () => dom.stops[0] },
     });
+    assert.equal(ignoredDown.stats.stopped, false);
     assert.equal(dom.track.classList.contains('is-dragging'), false);
 
-    dom.track.dispatch('pointerdown', { clientX: 60, pointerId: 2 });
+    const pDown = dom.track.dispatch('pointerdown', { clientX: 60, pointerId: 2 });
+    assert.equal(pDown.stats.stopped, true);
+    assert.deepEqual(dom.captureLog.set, [2]);
     assert.equal(dom.track.classList.contains('is-dragging'), true);
     assert.equal(selected[selected.length - 1], 'none');
 
-    // 推进若干帧验证 none/max 动画与尘埃生命循环
     let ts = 100;
     for (let i = 0; i < 6; i += 1) {
       const entries = [...rafQueue.entries()];
@@ -528,48 +693,60 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     }
 
     dom.track.dispatch('pointermove', { clientX: 61 }); // <3px 忽略
+    assert.equal(selected[selected.length - 1], 'none');
     dom.track.dispatch('pointermove', { clientX: 210 }); // 拖至 high
     assert.equal(selected[selected.length - 1], 'high');
     dom.track.dispatch('pointerup', { pointerId: 2 });
+    assert.deepEqual(dom.captureLog.release, [2]);
     assert.equal(dom.track.classList.contains('is-dragging'), false);
 
-    // 键盘全路径：ArrowLeft/ArrowDown/ArrowRight/ArrowUp/Home/End/未处理键
-    dom.track.dispatch('keydown', { key: 'ArrowLeft' });
-    assert.equal(selected[selected.length - 1], 'low');
-    dom.track.dispatch('keydown', { key: 'ArrowDown' });
-    assert.equal(selected[selected.length - 1], 'default');
-    dom.track.dispatch('keydown', { key: 'ArrowRight' });
-    assert.equal(selected[selected.length - 1], 'low');
-    dom.track.dispatch('keydown', { key: 'ArrowUp' });
-    assert.equal(selected[selected.length - 1], 'high');
-    dom.track.dispatch('keydown', { key: 'Home' });
-    assert.equal(selected[selected.length - 1], 'none');
-    dom.track.dispatch('keydown', { key: 'End' });
-    assert.equal(selected[selected.length - 1], 'max');
-    dom.track.dispatch('keydown', { key: 'a' });
+    for (const [key, expectedLvl, expectPrevent] of [
+      ['ArrowLeft', 'low', true],
+      ['ArrowDown', 'default', true],
+      ['ArrowRight', 'low', true],
+      ['ArrowUp', 'high', true],
+      ['Home', 'none', true],
+      ['End', 'max', true],
+      ['a', 'max', false],
+    ]) {
+      const res = dom.track.dispatch('keydown', { key });
+      assert.equal(res.stats.prevented, expectPrevent);
+      assert.equal(res.stats.stopped, expectPrevent);
+      assert.equal(selected[selected.length - 1], expectedLvl);
+    }
 
-    // 多帧驱动粒子与弹簧收敛（覆盖 max 档位完整粒子和回绕路径）
     for (let i = 0; i < 80; i += 1) {
       const entries = [...rafQueue.entries()];
       rafQueue.clear();
       ts += 32;
       for (const [, cb] of entries) cb(ts);
     }
-
-    // setLevel 不重复回调 onSelectLevel
     const countBefore = selected.length;
     handle.setLevel('low');
     assert.equal(selected.length, countBefore);
     assert.equal(dom.track.getAttribute('aria-valuetext'), 'low');
 
-    // dispose 取消 rAF 并移除全部事件监听（幂等）
+    // 非抛错 capture 分支校验 + 清理后 rAF 回调和 click 监听均彻底失活
+    const capDom = createMockScrubberDom({ throwPointerCapture: false });
+    const capHandle = mountReasoningDepthScrubber(capDom.root, { initialLevel: 'default', onSelectLevel: () => {} });
+    capDom.track.dispatch('pointerdown', { clientX: 110, pointerId: 7 });
+    capDom.track.dispatch('pointerup', { pointerId: 7 });
+    assert.deepEqual(capDom.captureLog.set, [7]);
+    assert.deepEqual(capDom.captureLog.release, [7]);
+    capHandle.dispose();
+
+    const pendingRafsBeforeDispose = [...rafQueue.values()];
     handle.dispose();
     handle.dispose();
     assert.ok(cancelledIds.length >= 1, 'dispose 必须取消未决 rAF');
     assert.equal(dom.track.listenerCount('pointerdown'), 0);
     assert.equal(dom.track.listenerCount('keydown'), 0);
+    assert.equal(dom.stops[0].listenerCount('click'), 0);
+    const framesBefore = dom.frames.length;
+    for (const staleCb of pendingRafsBeforeDispose) staleCb(ts + 50);
+    assert.equal(dom.frames.length, framesBefore, 'dispose 后残余 rAF 回调不得再重绘');
 
-    // 浅色主题 + prefers-reduced-motion 静态模式 + 无 ctx/零宽 Canvas 降级
+    // 4. 浅色主题 + prefers-reduced-motion 静态模式 + 无 ctx/零宽 Canvas 降级
     globalThis.window = {
       devicePixelRatio: 1,
       matchMedia: () => ({ matches: true }),
@@ -580,12 +757,18 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
       onSelectLevel: () => {},
       isDark: () => false,
     });
+    assert.equal(lightDom.needle.style.background, 'rgba(71, 85, 105, 0.650)');
     lightHandle.setLevel('max');
+    assert.equal(lightDom.fill.style.width, '100.00%');
+    assert.equal(lightDom.needle.style.background, 'rgb(180, 104, 22)');
+    assert.equal(lightDom.needle.style.boxShadow, '0 0 12.5px rgba(180, 104, 22, 0.320)');
+    const lf = lightDom.frames[lightDom.frames.length - 1];
+    assert.equal(lf.gradients[0].stops[0][1], `rgba(180, 104, 22, ${(0.14 * 0.65).toFixed(3)})`);
+    assert.equal(lf.gradients[1].stops[0][1], `rgba(180, 104, 22, ${(0.13 * 0.65).toFixed(3)})`);
     lightHandle.dispose();
 
     const noCtxDom = createMockScrubberDom({ withCanvas: false });
     mountReasoningDepthScrubber(noCtxDom.root, { initialLevel: 'high', onSelectLevel: () => {} }).dispose();
-
     const zeroDom = createMockScrubberDom({ canvasZero: true });
     mountReasoningDepthScrubber(zeroDom.root, { initialLevel: 'low', onSelectLevel: () => {} }).dispose();
   } finally {
@@ -627,6 +810,21 @@ test('MobileModelPickerSheet - 48px 思考深度推拉区、>6 模型内陷搜�
   const models = Array.from({ length: 8 }, (_, i) => `anthropic/claude-${i + 1}`);
   const pickedReasoning = [];
 
+  // 边界：<=6 模型不渲染内陷搜索框；>=7 模型渲染内陷搜索框
+  const sixHtml = renderToStaticMarkup(
+    React.createElement(MobileModelPickerSheet, {
+      open: true,
+      selectedModel: models[0],
+      currentProvider: 'anthropic',
+      reasoningLevel: 'default',
+      availableModels: models.slice(0, 6),
+      modelDetails: [],
+      onSelectModel: () => {},
+      onClose: () => {},
+    }),
+  );
+  assert.ok(!sixHtml.includes('m-sheet-search'), '模型数 <= 6 时不渲染搜索框');
+
   const html = renderToStaticMarkup(
     React.createElement(MobileModelPickerSheet, {
       open: true,
@@ -634,7 +832,12 @@ test('MobileModelPickerSheet - 48px 思考深度推拉区、>6 模型内陷搜�
       currentProvider: 'anthropic',
       reasoningLevel: 'max',
       availableModels: models,
-      modelDetails: models.map((id, i) => ({ id, provider: 'anthropic', name: `Claude ${i + 1}` })),
+      modelDetails: models.map((id, i) => ({
+        id,
+        provider: 'anthropic',
+        providerLabel: i === 0 ? 'ZenRoute' : undefined,
+        name: `Claude ${i + 1}`,
+      })),
       onSelectModel: () => {},
       onSelectReasoning: (lvl) => pickedReasoning.push(lvl),
       onClose: () => {},
@@ -645,17 +848,26 @@ test('MobileModelPickerSheet - 48px 思考深度推拉区、>6 模型内陷搜�
   assert.ok(html.includes('data-testid="mobile-model-reasoning-bar"'), '传入 onSelectReasoning 时必须渲染底部 48px 思考深度区');
   assert.ok(html.includes('aria-valuetext="max"'));
 
-  // 交互测试：搜索过滤 -> 空结果 -> 清空搜索 -> 关闭重置
+  // 交互测试：边界 7 模型 + 按 label / id / providerLabel 过滤 + 清空 + 关闭重开重置 + size=15
+  const details7 = [
+    { id: 'anthropic/claude-alpha', provider: 'anthropic', providerName: 'ZenGateway', name: 'Claude Alpha' },
+    { id: 'openai/gpt-beta', provider: 'openai', name: 'GPT Beta' },
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: `google/gemini-${i + 1}`,
+      provider: 'google',
+      name: `Gemini ${i + 1}`,
+    })),
+  ];
   const driver = createHookDriver();
   const renderSheet = (open = true) =>
     driver.render(
       React.createElement(MobileModelPickerSheet, {
         open,
-        selectedModel: models[0],
+        selectedModel: details7[0].id,
         currentProvider: 'anthropic',
         reasoningLevel: 'high',
-        availableModels: models,
-        modelDetails: models.map((id, i) => ({ id, provider: 'anthropic', name: `Claude ${i + 1}` })),
+        availableModels: details7.map((d) => d.id),
+        modelDetails: details7,
         onSelectModel: () => {},
         onSelectReasoning: (lvl) => pickedReasoning.push(lvl),
         onClose: () => {},
@@ -663,16 +875,47 @@ test('MobileModelPickerSheet - 48px 思考深度推拉区、>6 模型内陷搜�
     );
 
   let tree = renderSheet(true);
-  const input = findNodes(tree, (n) => n.props?.className === 'm-sheet-search__input')[0];
-  assert.ok(input);
-  input.props.onChange({ target: { value: 'non-existent-xyz' } });
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 7);
+  assert.equal(
+    findNodes(
+      tree,
+      (n) =>
+        typeof n.props?.className === 'string' &&
+        n.props.className.split(/\s+/).includes('vendor-icon') &&
+        n.props.style?.width === 15 &&
+        n.props.style?.height === 15,
+    ).length,
+    7,
+  );
+
+  const getInput = () => findNodes(tree, (n) => n.props?.className === 'm-sheet-search__input')[0];
+  getInput().props.onChange({ target: { value: '  GPT BETA ' } });
+  tree = renderSheet(true);
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 1);
+
+  getInput().props.onChange({ target: { value: 'anthropic/claude-alpha' } });
+  tree = renderSheet(true);
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 1);
+
+  getInput().props.onChange({ target: { value: 'zengateway' } });
+  tree = renderSheet(true);
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 1);
+
+  getInput().props.onChange({ target: { value: 'non-existent-xyz' } });
   tree = renderSheet(true);
   assert.ok(findNodes(tree, (n) => n.props?.className === 'm-sheet-empty').length === 1);
   const clearBtn = findNodes(tree, (n) => n.props?.className === 'm-sheet-search__clear')[0];
   clearBtn.props.onClick();
   tree = renderSheet(true);
-  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 8);
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 7);
+
+  // 关闭后重开必须自动清空搜索词
+  getInput().props.onChange({ target: { value: 'zengateway' } });
+  tree = renderSheet(true);
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 1);
   renderSheet(false);
+  tree = renderSheet(true);
+  assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 7);
   driver.unmount();
 });
 
@@ -775,7 +1018,8 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
   try {
     const driver = createHookDriver();
     const manyModels = Array.from({ length: 8 }, (_, i) => `openai/gpt-5.${i}`);
-    const renderDlg = () =>
+    const pickedModels = [];
+    const renderDlg = (opts = {}) =>
       driver.render(
         React.createElement(ModelPickerDialog, {
           open: true,
@@ -785,9 +1029,32 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
           providerName: 'OpenAI',
           models: manyModels,
           currentModel: manyModels[0],
+          ...opts,
         }),
       );
-    let dlgTree = renderDlg();
+    // 1a. 可选模式 (onPick)：选中卡片带 bg-card-active、点击非当前卡片触发 onPick(m, false)、busy 时禁用
+    let dlgTree = renderDlg({
+      onPick: async (m, forced) => {
+        pickedModels.push([m, forced]);
+        return { ok: true };
+      },
+    });
+    const currentCardBtn = findNodes(dlgTree, (n) => n.type === 'button' && n.props?.['data-model-id'] === manyModels[0])[0];
+    assert.ok(currentCardBtn.props.className.includes('border-transparent bg-card-active'));
+    const nextCardBtn = findNodes(dlgTree, (n) => n.type === 'button' && n.props?.['data-model-id'] === manyModels[1])[0];
+    nextCardBtn.props.onClick();
+    assert.deepEqual(pickedModels, [[manyModels[1], false]]);
+
+    dlgTree = renderDlg({ onPick: async () => ({ ok: true }), busy: true });
+    assert.equal(findNodes(dlgTree, (n) => n.type === 'button' && n.props?.['data-model-id'] === manyModels[0])[0].props.disabled, true);
+
+    // 1b. 只读卡片模式：选中卡片保留中性底色、搜索过滤与清空
+    dlgTree = renderDlg();
+    assert.ok(
+      findNodes(dlgTree, (n) => n.type === 'div' && n.props?.['data-model-id'] === manyModels[0])[0].props.className.includes(
+        'border-transparent bg-card-active',
+      ),
+    );
     const dlgSearch = findNodes(dlgTree, (n) => n.type === 'input')[0];
     dlgSearch.props.onChange({ target: { value: 'gpt-5.7' } });
     dlgTree = renderDlg();
@@ -798,8 +1065,22 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     assert.equal(findNodes(dlgTree, (n) => Boolean(n.props?.['data-model-id'])).length, 8);
     driver.unmount();
 
+    // 单分组不显示筛选条
+    const singleGroupHtml = renderToStaticMarkup(
+      React.createElement(GroupedModelSelect, {
+        id: 'single-model-sel',
+        value: 'anthropic/claude-opus-4.8',
+        provider: 'anthropic',
+        groups: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'anthropic/claude-opus-4.8', name: 'Opus 4.8' }] }],
+        ariaLabel: '单组模型',
+        labels: { unbound: '未绑定', offline: '离线', catalogUnavailable: '不可用', searchPlaceholder: '搜索', emptySearch: '无结果' },
+        onChange: () => {},
+      }),
+    );
+    assert.ok(!singleGroupHtml.includes('data-provider-filter-strip'));
+
     const groups = [
-      { id: 'anthropic', name: 'Anthropic', models: [{ id: 'anthropic/claude-opus-4.8', name: 'Opus 4.8' }] },
+      { id: 'anthropic', name: 'Anthropic', models: [{ id: 'anthropic/claude-opus-4.8 (200K)', name: 'Opus 4.8' }] },
       { id: 'openai', name: 'OpenAI', models: [{ id: 'openai/gpt-5.4', name: 'GPT-5.4' }] },
     ];
     const picked = [];
@@ -814,11 +1095,11 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
       }
       return undefined;
     });
-    const renderSelect = () =>
+    const renderSelect = (value = 'anthropic/claude-opus-4.8 (200K)') =>
       selectDriver.render(
         React.createElement(GroupedModelSelect, {
           id: 'bot-primary-model',
-          value: 'anthropic/claude-opus-4.8',
+          value,
           provider: 'anthropic',
           groups,
           ariaLabel: '主推理模型',
@@ -837,14 +1118,20 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     const trigger = findNodes(sTree, (n) => n.props?.id === 'bot-primary-model')[0];
     trigger.props.onClick();
     sTree = renderSelect();
-    // 再渲染一帧消费 useLayoutEffect 写入的 coords
     sTree = renderSelect();
     assert.ok(findNodes(sTree, (n) => n.props?.['data-provider-filter-strip'] === 'true').length === 1);
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0].props['aria-pressed'], true);
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props['aria-pressed'], false);
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-model-group'] === 'anthropic')[0].props.disabled, false);
 
+    // 点击 OpenAI 筛选胶囊 -> 禁用分组折叠 + 隐藏箭头 + 仅显示 OpenAI
     const openaiPill = findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0];
     openaiPill.props.onClick();
     sTree = renderSelect();
     assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 1);
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0].props['aria-pressed'], false);
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props['aria-pressed'], true);
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-model-group'] === 'openai')[0].props.disabled, true);
 
     // 再次点击当前筛选胶囊复位为全部
     const openaiPillActive = findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0];
@@ -852,9 +1139,15 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     sTree = renderSelect();
     assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 2);
 
-    // 点击「全部」胶囊 + 搜索清空按钮
-    const allPill = findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0];
-    allPill.props.onClick();
+    // 切到 OpenAI 后直接点「全部」胶囊复原
+    findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props.onClick();
+    sTree = renderSelect();
+    assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 1);
+    findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0].props.onClick();
+    sTree = renderSelect();
+    assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 2);
+
+    // 搜索关键词隐藏筛选条，清空恢复筛选条；选中模型并关闭菜单复位筛选状态
     const searchInput = findNodes(sTree, (n) => n.props?.['data-grouped-model-search'] === 'true')[0];
     searchInput.props.onChange({ target: { value: 'gpt' } });
     sTree = renderSelect();
@@ -862,9 +1155,17 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     const clearSearch = findNodes(sTree, (n) => n.props?.['aria-label'] === t('rail.clearSearch'))[0];
     clearSearch.props.onClick();
     sTree = renderSelect();
+    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter-strip'] === 'true').length, 1);
+    findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props.onClick();
+    sTree = renderSelect();
     const optBtn = findNodes(sTree, (n) => n.props?.['data-model-option'] === 'openai/gpt-5.4')[0];
     optBtn.props.onClick();
     assert.deepEqual(picked, [['openai/gpt-5.4', 'openai']]);
+    // 重新打开验证 activeProviderFilter 已归位
+    sTree = renderSelect();
+    findNodes(sTree, (n) => n.props?.id === 'bot-primary-model')[0].props.onClick();
+    sTree = renderSelect();
+    assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 2);
     selectDriver.unmount();
 
     // 4. ModelPickerField：>6 模型时内陷搜索过滤与手动输入切换

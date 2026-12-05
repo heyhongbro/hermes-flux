@@ -281,26 +281,55 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
   });
 
   await t.test('顶部视图胶囊支持全部/收藏/最近筛选与空态兜底', () => {
-    const dock = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, modelFilterTab: 'fav' });
-    assert.ok(dock.includes('data-model-tab="all"'));
-    assert.ok(dock.includes('data-model-tab="fav"'));
-    assert.ok(dock.includes('data-model-tab="recent"'));
+    const dockFav = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, modelFilterTab: 'fav' });
+    assert.match(dockFav, /data-model-tab="all"[^>]*aria-selected="false"/);
+    assert.match(dockFav, /class="model-dropdown__tab is-active"[^>]*data-model-tab="fav"[^>]*aria-selected="true"/);
+    assert.match(dockFav, /data-model-tab="recent"[^>]*aria-selected="false"/);
+
+    const dockAll = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: 'max' });
+    assert.match(dockAll, /class="model-dropdown__tab is-active"[^>]*data-model-tab="all"[^>]*aria-selected="true"/);
+    assert.ok(dockAll.includes('class="reasoning-scrub__fill" style="width: 100%;"'));
+    assert.ok(dockAll.includes('class="reasoning-scrub__needle" style="left: 100%;"'));
+    for (let i = 0; i <= 4; i += 1) {
+      assert.ok(dockAll.includes(`data-tick="${i}" style="left: ${i * 25}%;"`));
+    }
+    assert.match(dockAll, /class="reasoning-scrub__stop is-active"[^>]*data-level="max"[^>]*aria-pressed="true"/);
+    assert.match(dockAll, /class="reasoning-scrub__stop"[^>]*data-level="none"[^>]*aria-pressed="false"/);
+
     const favOnly = renderModelPickerTree({
       ...baseProps,
       modelCatalog: CATALOG,
+      selectedModel: 'anthropic/claude-opus-5',
       favoriteModels: ['anthropic/claude-opus-5'],
       modelFilterTab: 'fav',
     });
     assert.ok(favOnly.includes('Opus 5') && !favOnly.includes('Grok 4.20'));
+    assert.ok(favOnly.includes('model-option__icon-well'));
+    assert.ok(favOnly.includes('btn-toggle-favorite model-option__fav is-on'));
+    assert.ok(favOnly.includes('model-option__check-slot" aria-hidden="true"><span class="model-option__check">'));
+
     const favEmpty = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG, favoriteModels: [], modelFilterTab: 'fav' });
     assert.ok(favEmpty.includes('model-dropdown__empty'));
+
     const recentOnly = renderModelPickerTree({
       ...baseProps,
       modelCatalog: CATALOG,
-      recentModels: ['grok-4.20'],
+      favoriteModels: ['anthropic/claude-opus-5'],
+      recentModels: ['grok-4.20', 'anthropic/claude-opus-5'],
       modelFilterTab: 'recent',
     });
-    assert.ok(recentOnly.includes('Grok 4.20') && !recentOnly.includes('Opus 5'));
+    assert.ok(recentOnly.includes('Grok 4.20') && recentOnly.includes('Opus 5'));
+    assert.equal((recentOnly.match(/btn-toggle-favorite model-option__fav is-on/g) ?? []).length, 1);
+
+    const searchOverridesTab = renderModelPickerTree({
+      ...baseProps,
+      modelCatalog: CATALOG,
+      favoriteModels: [],
+      modelSearchQuery: 'grok',
+      modelFilterTab: 'fav',
+    });
+    assert.ok(searchOverridesTab.includes('Grok 4.20') && !searchOverridesTab.includes('model-dropdown__empty'));
+
     const recentEmpty = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG, recentModels: [], modelFilterTab: 'recent' });
     assert.ok(recentEmpty.includes('model-dropdown__empty'));
   });
