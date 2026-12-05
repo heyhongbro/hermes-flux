@@ -751,3 +751,102 @@ test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、
   const { formatTokenShort } = await import('../dist/components-react/status/statusFormatters.js');
   assert.equal(formatTokenShort(1_500_000), '1.5M');
 });
+
+test('ContextBreakdownDrawer: 未知分类回退、零 token 省略百分比及无压缩阈值元数据分支', () => {
+  const zeroUnknownHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'ready',
+        categories: [{ id: 'custom_ext', label: 'Custom Ext', tokens: 0, color: '#fff' }],
+        contextFiles: [],
+        contextUsed: 0,
+        contextMax: 128000,
+        contextPercent: 0,
+        contextEstimated: false,
+        updatedAt: 1,
+      },
+      effectiveCompressionRatio: null,
+      onOpenFile() {},
+    }),
+  );
+  assert.match(zeroUnknownHtml, /status-breakdown__cat--other/);
+  assert.ok(zeroUnknownHtml.includes('Custom Ext'));
+  assert.doesNotMatch(zeroUnknownHtml, /status-breakdown__pct/);
+  assert.match(zeroUnknownHtml, /sp-bd-meta[^>]*>[^<]*128K/);
+
+  const nanAndNoMaxHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'ready',
+        categories: [
+          { id: 'system_prompt', label: 'Sys', tokens: Number.NaN, color: '' },
+          { id: 'custom_b', label: 'B', tokens: 500, color: '' },
+        ],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 2,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(nanAndNoMaxHtml, /status-breakdown__cat--system/);
+  assert.match(nanAndNoMaxHtml, /status-breakdown__cat--other/);
+  assert.match(nanAndNoMaxHtml, /status-breakdown__pct[^>]*>100%</);
+  assert.equal((nanAndNoMaxHtml.match(/status-breakdown__pct/g) ?? []).length, 1);
+  assert.doesNotMatch(nanAndNoMaxHtml, /sp-bd-meta/);
+
+  const loadingHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'loading',
+        categories: [],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 3,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(loadingHtml, /status-breakdown__state/);
+
+  const emptyErrHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'error',
+        error: '',
+        categories: [],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 4,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(emptyErrHtml, /status-breakdown__state--error/);
+
+  const idleEmptyHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'idle',
+        categories: [],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 5,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(idleEmptyHtml, /status-breakdown__state/);
+});

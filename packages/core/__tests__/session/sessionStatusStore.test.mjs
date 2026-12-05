@@ -379,3 +379,31 @@ test('SessionStatusStore - isLazy 追踪、全零占位不锁死 ready、context
   assert.equal(scope?.breakdown.categories.length, 1);
   assert.equal(scope?.usage?.contextUsed, 152000);
 });
+
+test('SessionStatusStore - applyContextBreakdown 回填缺失 contextMax 并保留既有 contextUsed/contextPercent', () => {
+  const store = new SessionStatusStore();
+  const s1 = buildSessionScopeKey('sess-fill-max');
+
+  store.applyUsagePayload(s1, { context_used: 40000, context_max: 0, calls: 1 });
+  store.applyContextBreakdown(s1, {
+    categories: [{ id: 'conversation', label: 'Conversation', tokens: 40000 }],
+    context_max: 200000,
+    context_estimated: false,
+  });
+  const scope1 = store.getScope(s1);
+  assert.equal(scope1?.usage?.contextUsed, 40000);
+  assert.equal(scope1?.usage?.contextMax, 200000);
+  assert.equal(scope1?.usage?.contextPercent, 20);
+
+  const s2 = buildSessionScopeKey('sess-null-used');
+  store.applyUsagePayload(s2, { context_max: 0, calls: 0 });
+  store.applyContextBreakdown(s2, {
+    categories: [{ id: 'system_prompt', label: 'System', tokens: 1000 }],
+    context_max: 100000,
+    context_estimated: false,
+  });
+  const scope2 = store.getScope(s2);
+  assert.equal(scope2?.usage?.contextUsed, null);
+  assert.equal(scope2?.usage?.contextMax, 100000);
+  assert.equal(scope2?.usage?.contextPercent, null);
+});

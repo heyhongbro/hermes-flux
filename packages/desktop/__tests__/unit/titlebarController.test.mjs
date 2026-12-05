@@ -191,6 +191,67 @@ test('TitlebarController: syncSystemWindow 同步全屏状态并响应全屏切�
   assert.equal(state.isMaximized, false);
 });
 
+test('TitlebarController: syncSystemWindow 同步初始更新状态、订阅变更并按语言触发检查', async () => {
+  let updateCb = null;
+  const checkCallsEn = [];
+  const depsA = createMockDeps({
+    state: { lang: 'en' },
+    desktopApi: {
+      minimize: () => {},
+      maximize: async () => true,
+      isMaximized: async () => false,
+      isFullScreen: async () => false,
+      close: () => {},
+      getSystemInfo: async () => ({ platform: 'windows', appVersion: '1.2.3' }),
+      onWindowStateChange: () => {},
+      getUpdateState: async () => ({ status: 'available', latestVersion: '2.0.0' }),
+      onUpdateStateChange: (cb) => {
+        updateCb = cb;
+      },
+      checkForUpdates: (opts) => {
+        checkCallsEn.push(opts);
+      },
+    },
+  });
+
+  const controllerA = createTitlebarController(depsA.deps);
+  await controllerA.syncSystemWindow();
+  assert.deepEqual(depsA.state.appUpdate, { status: 'available', latestVersion: '2.0.0' });
+  assert.deepEqual(checkCallsEn, [{ locale: 'en' }]);
+
+  const rendersBefore = depsA.getRenderCount();
+  updateCb?.({ status: 'downloading', downloadPercent: 60 });
+  assert.deepEqual(depsA.state.appUpdate, { status: 'downloading', downloadPercent: 60 });
+  assert.equal(depsA.getRenderCount(), rendersBefore + 1);
+
+  updateCb?.(null);
+  assert.deepEqual(depsA.state.appUpdate, { status: 'downloading', downloadPercent: 60 });
+  assert.equal(depsA.getRenderCount(), rendersBefore + 1);
+
+  const checkCallsZh = [];
+  const depsB = createMockDeps({
+    state: { lang: 'zh-CN' },
+    desktopApi: {
+      minimize: () => {},
+      maximize: async () => false,
+      isMaximized: async () => false,
+      isFullScreen: async () => false,
+      close: () => {},
+      getSystemInfo: async () => ({ platform: 'windows', appVersion: '1.2.3' }),
+      onWindowStateChange: () => {},
+      getUpdateState: async () => null,
+      checkForUpdates: (opts) => {
+        checkCallsZh.push(opts);
+      },
+    },
+  });
+
+  const controllerB = createTitlebarController(depsB.deps);
+  await controllerB.syncSystemWindow();
+  assert.equal(depsB.state.appUpdate, undefined);
+  assert.deepEqual(checkCallsZh, [{ locale: 'zh' }]);
+});
+
 test('TitlebarController: detectInitialPlatform 根据 desktopApi 推导平台', () => {
   assert.equal(detectInitialPlatform({}), 'windows');
   assert.equal(detectInitialPlatform(undefined), 'web');

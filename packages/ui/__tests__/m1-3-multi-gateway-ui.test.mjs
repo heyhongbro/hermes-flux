@@ -619,6 +619,8 @@ test('M1.3 UI Titlebar & GatewayHealthPopover: 顶栏右上角不渲染网关状
   const docHandlers = {};
   const prevDoc = globalThis.document;
   let focusRestored = 0;
+  let railFocusRestored = 0;
+  let titlebarBtnPresent = true;
   globalThis.document = {
     addEventListener(evt, fn) {
       docHandlers[evt] = fn;
@@ -627,8 +629,11 @@ test('M1.3 UI Titlebar & GatewayHealthPopover: 顶栏右上角不渲染网关状
       delete docHandlers[evt];
     },
     getElementById(id) {
-      if (id === 'titlebar-gateway-health-btn') {
+      if (id === 'titlebar-gateway-health-btn' && titlebarBtnPresent) {
         return { focus() { focusRestored += 1; } };
+      }
+      if (id === 'rail-gateway-health-btn') {
+        return { focus() { railFocusRestored += 1; } };
       }
       return null;
     },
@@ -718,6 +723,11 @@ test('M1.3 UI Titlebar & GatewayHealthPopover: 顶栏右上角不渲染网关状
     docHandlers.keydown?.({ key: 'Escape' });
     assert.equal(closed, 2);
     assert.equal(focusRestored, 1, 'Escape 关闭健康浮层后应把焦点交还给触发按钮');
+
+    titlebarBtnPresent = false;
+    docHandlers.keydown?.({ key: 'Escape' });
+    assert.equal(closed, 3);
+    assert.equal(railFocusRestored, 1, '顶栏按钮缺席时 Escape 应回退交还焦点给左下角触发按钮');
   } finally {
     driver.cleanupAll();
     if (prevDoc === undefined) delete globalThis.document;

@@ -1067,3 +1067,130 @@ test('Mobile screens: 传入 connectionPhase 顶替舞台并隐藏瞬态卡片�
   assert.match(footerSyncing, /data-status="syncing"/);
   assert.match(footerSyncing, new RegExp(t('conn.syncing')));
 });
+
+test('RailBrandFooter: 默认状态推导、多网关统计、更新按钮三态与点击回调', () => {
+  setLocale('zh-CN');
+
+  const defaultOnlineHtml = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+    }),
+  );
+  assert.match(defaultOnlineHtml, /data-status="connected"/);
+  assert.ok(defaultOnlineHtml.includes(t('titlebar.online')));
+  assert.doesNotMatch(defaultOnlineHtml, /rail-download-update-btn/);
+
+  const defaultOfflineHtml = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: false,
+    }),
+  );
+  assert.match(defaultOfflineHtml, /data-status="offline"/);
+  assert.ok(defaultOfflineHtml.includes(t('titlebar.offline')));
+
+  const partialMultiHtml = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+      connectionStatus: 'partial',
+      gateways: [
+        {
+          gatewayId: 'gw-1',
+          name: 'GW 1',
+          shortLabel: 'GW1',
+          status: 'connected',
+          connected: true,
+          routeKind: 'direct',
+          reconnectAttempt: 0,
+          authError: false,
+        },
+        {
+          gatewayId: 'gw-2',
+          name: 'GW 2',
+          shortLabel: 'GW2',
+          status: 'offline',
+          connected: false,
+          routeKind: 'lan',
+          reconnectAttempt: 1,
+          authError: false,
+        },
+      ],
+    }),
+  );
+  assert.match(partialMultiHtml, /data-status="partial"/);
+  assert.ok(partialMultiHtml.includes(t('titlebar.partialOffline')));
+  assert.ok(partialMultiHtml.includes('(1/2)'));
+
+  const driver = createReactHookDriver();
+  let downloads = 0;
+  let installs = 0;
+  let aboutOpens = 0;
+
+  const m1 = driver.mount(() =>
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+      appUpdate: { status: 'downloading', downloadPercent: 45 },
+      onOpenAbout: () => {
+        aboutOpens += 1;
+      },
+    }),
+  );
+  const dlBtn1 = findAll(m1.tree, (el) => el.type === 'button' && el.props?.id === 'rail-download-update-btn')[0];
+  assert.ok(dlBtn1);
+  assert.ok(String(dlBtn1.props.title).includes('45'));
+  const dlIcon1 = findAll(dlBtn1, (el) => typeof el.props?.className === 'string' && el.props.className.includes('animate-pulse'));
+  assert.equal(dlIcon1.length, 1);
+  dlBtn1.props.onClick();
+  assert.equal(aboutOpens, 1);
+  m1.unmount();
+
+  const dlFallbackHtml = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+      appUpdate: { status: 'downloading' },
+    }),
+  );
+  assert.match(dlFallbackHtml, /rail-download-update-btn/);
+  assert.ok(dlFallbackHtml.includes('0%'));
+
+  const m2 = driver.mount(() =>
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+      appUpdate: { status: 'downloaded', latestVersion: '1.2.3' },
+      onInstallUpdate: () => {
+        installs += 1;
+      },
+    }),
+  );
+  const installBtn = findAll(m2.tree, (el) => el.type === 'button' && el.props?.id === 'rail-download-update-btn')[0];
+  assert.ok(installBtn);
+  assert.equal(installBtn.props.title, t('settings.updateInstallBtn'));
+  const dot2 = findAll(installBtn, (el) => el.type === 'span' && String(el.props?.className || '').includes('bg-success'));
+  assert.equal(dot2.length, 1);
+  installBtn.props.onClick();
+  assert.equal(installs, 1);
+  m2.unmount();
+
+  const m3 = driver.mount(() =>
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+      appUpdate: { status: 'available', latestVersion: '1.2.3' },
+      onDownloadUpdate: () => {
+        downloads += 1;
+      },
+    }),
+  );
+  const availBtn = findAll(m3.tree, (el) => el.type === 'button' && el.props?.id === 'rail-download-update-btn')[0];
+  assert.ok(availBtn);
+  assert.ok(String(availBtn.props.title).includes('1.2.3'));
+  availBtn.props.onClick();
+  assert.equal(downloads, 1);
+  m3.unmount();
+
+  const availEmptyVerHtml = renderToStaticMarkup(
+    React.createElement(RailBrandFooter, {
+      gatewayConnected: true,
+      appUpdate: { status: 'available' },
+    }),
+  );
+  assert.match(availEmptyVerHtml, /rail-download-update-btn/);
+});
