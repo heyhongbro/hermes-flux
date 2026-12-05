@@ -127,3 +127,22 @@ test('组件 var() 全部可解析：引用面 ⊆ 定义面（剥块注释/行�
   const ghosts = [...referenced.entries()].filter(([name, noFallbackSeen]) => noFallbackSeen && !defined.has(name));
   assert.deepEqual(ghosts, [], `存在无定义的幽灵引用: ${ghosts.map((g) => g[0]).join(',')}`);
 });
+
+test('经典暖白 warm-paper 右侧画布上下一致：--panel 必须等于 --card，且渐变遮罩绑定 --stage-canvas', () => {
+  assert.equal(
+    T.skins['warm-paper'].slots['--panel'],
+    T.skins['warm-paper'].slots['--card'],
+    'warm-paper 的 --panel 必须与右侧对话舞台底色 --card (#FFFFFF) 一致，避免顶栏与上下遮罩出现灰黄断层',
+  );
+  const convCss = fs.readFileSync(path.join(ROOT, 'packages/ui/src/styles/conversation.css'), 'utf8');
+  assert.match(
+    convCss,
+    /\.conv-top-scrim\s*\{[^}]*var\(--stage-canvas,\s*var\(--panel\)\)/,
+    '.conv-top-scrim 必须绑定 --stage-canvas（回退 --panel）',
+  );
+  assert.match(
+    convCss,
+    /\.conv-dock-scrim\s*\{[^}]*var\(--stage-canvas,\s*var\(--panel\)\)/,
+    '.conv-dock-scrim 必须绑定 --stage-canvas（回退 --panel）',
+  );
+});

@@ -347,7 +347,7 @@ export function GatewaySettingsPanel({
                 padding="none"
                 bordered={false}
                 specular={false}
-                className="-mx-4 flex flex-col gap-3 border-b border-border-subtle px-4 py-3 transition-colors last:border-b-0 hover:bg-card-hover"
+                className="flex flex-col gap-3 rounded-card px-3 py-3 transition-colors hover:bg-card-hover"
                 data-gateway-id={item.id}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -357,6 +357,20 @@ export function GatewaySettingsPanel({
                       <span className="truncate text-body font-medium text-foreground">{item.name}</span>
                       {item.isDefault ? <Badge variant="secondary">{t('settings.gatewayDefaultBadge')}</Badge> : null}
                       <span className="text-aux text-muted-foreground">{t(meta.labelKey)}</span>
+                      {item.version || item.protocolMode ? (
+                        <span className="rounded-full border border-border-subtle px-2 py-0 font-code text-micro text-muted-foreground">
+                          {[
+                            item.version ? `v${item.version.replace(/^v/i, '')}` : '',
+                            item.protocolMode === 'canonical'
+                              ? t('settings.aboutProtocolCanonical')
+                              : item.protocolMode === 'classic'
+                                ? t('settings.aboutProtocolClassic')
+                                : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      ) : null}
                       {item.status === 'connected' && typeof item.latencyMs === 'number' ? (
                         <span className="font-code text-micro text-muted-foreground">{item.latencyMs}ms</span>
                       ) : null}

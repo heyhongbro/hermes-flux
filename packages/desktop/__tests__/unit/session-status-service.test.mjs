@@ -1132,3 +1132,208 @@ test('SessionStatusService: 补齐多网关注册表回退、大小写匹配、�
     service.dispose();
   }
 });
+
+test('SessionStatusService - lazy 会话跳过空 breakdown、仅缺 contextUsed 自动补全与展开非休眠自动拉取', async () => {
+  let usageResponse = { model: 'deepseek-v4.1-flash', calls: 0, input: 0, output: 0 };
+  let breakdownCalls = 0;
+  const h = createServiceHarness({
+    onRpc: async (method) => {
+      if (method === 'config.get') return {};
+      if (method === 'session.usage') return usageResponse;
+      if (method === 'session.context_breakdown') {
+        breakdownCalls += 1;
+        return {
+          categories: [{ id: 'conversation', label: 'Conversation', tokens: 64000, color: 'var(--primary)' }],
+          context_used: 64000,
+          context_max: 1000000,
+          context_percent: 6,
+          estimated_total: 64000,
+          context_estimated: true,
+          context_source: 'local_estimate',
+          model: 'deepseek-v4.1-flash',
+        };
+      }
+      if (method === 'subagent.list') return { subagents: [] };
+      return {};
+    },
+  });
+
+  try {
+    // 1. info.lazy === true 时，refreshLiveSessionTelemetry 不应徒劳发起全零 context_breakdown
+    h.handleRegistry.register({ storedId: 'stored-lazy', liveId: 'live-lazy' });
+    h.state.activeSessionId = 'stored-lazy';
+    h.state.activeFocus = { type: 'session', sessionId: 'stored-lazy' };
+    h.service.onLiveSessionReady('stored-lazy', 'live-lazy', { info: { lazy: true, model: 'deepseek-v4.1-flash' } }, 'default');
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    assert.equal(breakdownCalls, 0, 'lazy 会话不应浪费调用全零 session.context_breakdown');
+    assert.equal(h.service.getRightPodSnapshot().scope?.isLazy, true);
+
+    // 2. 非 lazy 会话若 session.usage 仅返回 context_max 而缺 context_used，仍必须拉取 breakdown 回填
+    usageResponse = { context_max: 1000000, calls: 0 };
+    h.handleRegistry.register({ storedId: 'stored-eager', liveId: 'live-eager' });
+    h.state.activeSessionId = 'stored-eager';
+    h.state.activeFocus = { type: 'session', sessionId: 'stored-eager' };
+    h.service.onLiveSessionReady('stored-eager', 'live-eager', { info: { lazy: false, usage: { calls: 0 } } }, 'default');
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    assert.equal(breakdownCalls, 1, '非 lazy 且 contextUsed===null 时必须自动拉取 breakdown');
+    const eagerSnap = h.service.getRightPodSnapshot();
+    assert.equal(eagerSnap.scope?.usage?.contextUsed, 64000);
+    assert.equal(eagerSnap.scope?.usage?.contextMax, 1000000);
+
+    // 3. 面板由 closed -> status 切换时，若当前非 lazy 会话尚缺上下文用量且 idle，自动拉取 breakdown
+    h.handleRegistry.register({ storedId: 'stored-toggle', liveId: 'live-toggle' });
+    h.state.activeSessionId = 'stored-toggle';
+    h.state.activeFocus = { type: 'session', sessionId: 'stored-toggle' };
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.statusStore.applySessionInfo('session:stored-toggle', { lazy: false, model: 'deepseek-v4.1-flash' });
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    assert.equal(breakdownCalls, 2);
+    assert.equal(h.service.getRightPodSnapshot().scope?.usage?.contextUsed, 64000);
+  } finally {
+    h.service.dispose();
+  }
+});
+
+test('SessionStatusService - setRightPodMode 与 refreshUsage 自动 breakdown 全分支守卫', async () => {
+  let usageResponse = { context_max: 10000, context_used: 2000, calls: 1 };
+  let breakdownCalls = 0;
+  const h = createServiceHarness({
+    onRpc: async (method) => {
+      if (method === 'config.get') return {};
+      if (method === 'session.usage') return usageResponse;
+      if (method === 'session.context_breakdown') {
+        breakdownCalls += 1;
+        return {
+          categories: [{ id: 'conversation', label: 'Conv', tokens: 2000 }],
+          context_used: 2000,
+          context_max: 10000,
+          context_estimated: false,
+        };
+      }
+      if (method === 'subagent.list') return { subagents: [] };
+      return {};
+    },
+  });
+
+  const drain = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+
+  try {
+    // 1. closed -> files (next.kind !== 'status') 不得触发
+    h.handleRegistry.register({ storedId: 's-guard', liveId: 'l-guard' });
+    h.state.activeSessionId = 's-guard';
+    h.state.activeFocus = { type: 'session', sessionId: 's-guard' };
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.applyRightPodAction({ type: 'toggle-files' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 2. group focus -> status 不得触发
+    h.state.rightPodMode = { kind: 'closed' };
+    h.state.activeFocus = { type: 'group', roomId: 'room-1' };
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 3. empty activeSessionId -> status 不得触发
+    h.state.activeFocus = { type: 'session', sessionId: 's-guard' };
+    h.state.activeSessionId = '';
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 4. missing liveId -> status 不得触发
+    h.state.activeSessionId = 's-nolive';
+    h.state.activeFocus = { type: 'session', sessionId: 's-nolive' };
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 5. isLazy === true -> status 不得触发
+    h.handleRegistry.register({ storedId: 's-lazy-g', liveId: 'l-lazy-g' });
+    h.state.activeSessionId = 's-lazy-g';
+    h.state.activeFocus = { type: 'session', sessionId: 's-lazy-g' };
+    h.service.statusStore.applySessionInfo('session:s-lazy-g', { lazy: true });
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 6. usage already complete (contextMax>0 & contextUsed!==null) -> status 不得触发
+    h.state.activeSessionId = 's-guard';
+    h.state.activeFocus = { type: 'session', sessionId: 's-guard' };
+    h.service.statusStore.applyUsagePayload('session:s-guard', { context_max: 10000, context_used: 2000, calls: 1 });
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 7. breakdown already ready -> status 不得触发
+    h.handleRegistry.register({ storedId: 's-ready', liveId: 'l-ready' });
+    h.state.activeSessionId = 's-ready';
+    h.state.activeFocus = { type: 'session', sessionId: 's-ready' };
+    h.service.statusStore.applyContextBreakdown('session:s-ready', {
+      categories: [{ id: 'conversation', label: 'Conv', tokens: 100 }],
+      context_max: 10000,
+      context_used: 100,
+      context_estimated: false,
+    });
+    h.service.statusStore.applyUsagePayload('session:s-ready', { calls: 0, context_max: 0 });
+    h.state.rightPodMode = { kind: 'closed' };
+    h.service.applyRightPodAction({ type: 'toggle-status-bar' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 8. prev.kind === 'status' && next.kind === 'status' -> 不得重复触发
+    h.handleRegistry.register({ storedId: 's-need', liveId: 'l-need' });
+    h.state.activeSessionId = 's-need';
+    h.state.activeFocus = { type: 'session', sessionId: 's-need' };
+    h.service.statusStore.applyUsagePayload('session:s-need', { calls: 1, context_max: 10000 });
+    h.state.rightPodMode = { kind: 'status' };
+    h.service.applyRightPodAction({ type: 'resolve-subagent-id', oldId: 'a', newId: 'b' });
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    // 9. refreshUsage: both contextMax & contextUsed present -> 不触发；!contextMax -> +1；breakdown ready -> 不再触发
+    usageResponse = { context_max: 10000, context_used: 2000, calls: 1 };
+    h.handleRegistry.register({ storedId: 's-ref-full', liveId: 'l-ref-full' });
+    h.state.activeSessionId = 's-ref-full';
+    h.state.activeFocus = { type: 'session', sessionId: 's-ref-full' };
+    h.service.onLiveSessionReady('s-ref-full', 'l-ref-full', { info: { lazy: false } }, 'default');
+    await drain();
+    assert.equal(breakdownCalls, 0);
+
+    usageResponse = { context_max: 0, context_used: 2000, calls: 1 };
+    h.handleRegistry.register({ storedId: 's-ref-nomax', liveId: 'l-ref-nomax' });
+    h.state.activeSessionId = 's-ref-nomax';
+    h.state.activeFocus = { type: 'session', sessionId: 's-ref-nomax' };
+    h.service.onLiveSessionReady('s-ref-nomax', 'l-ref-nomax', { info: { lazy: false } }, 'default');
+    await drain();
+    assert.equal(breakdownCalls, 1);
+
+    usageResponse = { context_max: 10000, calls: 2 };
+    h.service.onLiveSessionReady('s-ref-nomax', 'l-ref-nomax', { info: { lazy: false } }, 'default');
+    await drain();
+    assert.equal(breakdownCalls, 1);
+
+    // breakdown.status === 'ready' with missing contextMax/contextUsed -> idle guard blocks breakdown
+    h.handleRegistry.register({ storedId: 's-ref-ready', liveId: 'l-ref-ready' });
+    h.state.activeSessionId = 's-ref-ready';
+    h.state.activeFocus = { type: 'session', sessionId: 's-ref-ready' };
+    h.service.statusStore.applyContextBreakdown('session:s-ref-ready', {
+      categories: [{ id: 'c', label: 'C', tokens: 50 }],
+      context_max: 0,
+      context_estimated: false,
+    });
+    usageResponse = { context_max: 0, calls: 0 };
+    h.service.onLiveSessionReady('s-ref-ready', 'l-ref-ready', { info: { lazy: false } }, 'default');
+    await drain();
+    assert.equal(breakdownCalls, 1, 'breakdown 已 ready 时 refreshUsage 不应重复拉取');
+  } finally {
+    h.service.dispose();
+  }
+});

@@ -27,6 +27,8 @@ import {
 } from '@hermes-flux/core';
 import {
   getTitlebarSnapshot as createTitlebarSnapshot,
+  type AppUpdateSnapshot,
+  type LeftRailSnapshot,
   type TitlebarSnapshot,
   type I18nKey,
 } from '@hermes-flux/ui';
@@ -48,6 +50,29 @@ export interface TitlebarController {
   onCloseWindow(): void;
   syncSystemWindow(): Promise<void>;
   detectInitialPlatform(): 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
+}
+
+export function mergeLeftRailFooterSnapshot(
+  rail: LeftRailSnapshot,
+  tb: TitlebarSnapshot,
+  appUpdate?: AppUpdateSnapshot,
+): LeftRailSnapshot {
+  return {
+    ...rail,
+    gatewayConnected: tb.gatewayConnected,
+    connectionStatus: tb.connectionStatus,
+    gateways: tb.gateways,
+    appUpdate,
+  };
+}
+
+export function buildLeftRailFooterFingerprint(
+  tb: TitlebarSnapshot,
+  appUpdate?: AppUpdateSnapshot,
+): string {
+  const gws = tb.gateways?.map((g) => `${g.gatewayId}:${g.status}:${g.connected}`).join(',') ?? '';
+  const upd = appUpdate ? `${appUpdate.status}:${appUpdate.latestVersion ?? ''}:${appUpdate.downloadPercent ?? ''}` : '';
+  return `${tb.gatewayConnected}:${tb.connectionStatus}:${tb.gateways?.length ?? 0}:${gws}|${upd}`;
 }
 
 export function detectInitialPlatform(desktopApi?: HermesDesktopBridge): 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web' {
@@ -152,11 +177,27 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
       state.platform = sys.platform || 'windows';
       state.appVersion = typeof sys.appVersion === 'string' ? sys.appVersion : undefined;
       state.isMaximized = await desktopApi.isMaximized();
+      state.isFullScreen = (await desktopApi.isFullScreen?.()) ?? false;
 
       desktopApi.onWindowStateChange((ws) => {
         state.isMaximized = ws.isMaximized;
+        if (typeof ws.isFullScreen === 'boolean') {
+          state.isFullScreen = ws.isFullScreen;
+        }
         render();
       });
+
+      const initialUpdate = await desktopApi.getUpdateState?.();
+      if (initialUpdate && typeof initialUpdate === 'object') {
+        state.appUpdate = initialUpdate as AppUpdateSnapshot;
+      }
+      desktopApi.onUpdateStateChange?.((next) => {
+        if (next && typeof next === 'object') {
+          state.appUpdate = next as AppUpdateSnapshot;
+          render();
+        }
+      });
+      void desktopApi.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });
     } catch (e) {
       console.warn('[Desktop PAL] Sync note:', e);
     }

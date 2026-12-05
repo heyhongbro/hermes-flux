@@ -37,6 +37,7 @@ export interface TitlebarGatewayHealthItem {
 
 export interface GatewayHealthPopoverProps {
   readonly gateways: readonly TitlebarGatewayHealthItem[];
+  readonly placement?: 'bottom-right' | 'top-left';
   readonly onReconnectGateway?: (gatewayId: string) => void;
   readonly onDisconnectGateway?: (gatewayId: string) => void;
   readonly onManageGateways?: () => void;
@@ -86,6 +87,7 @@ export function formatGatewayHealthMeta(item: TitlebarGatewayHealthItem): string
 
 export function GatewayHealthPopover({
   gateways,
+  placement = 'bottom-right',
   onReconnectGateway,
   onDisconnectGateway,
   onManageGateways,
@@ -98,7 +100,9 @@ export function GatewayHealthPopover({
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         onClose();
-        const trigger = document.getElementById('titlebar-gateway-health-btn');
+        const trigger =
+          document.getElementById('titlebar-gateway-health-btn') ||
+          document.getElementById('rail-gateway-health-btn');
         if (trigger && typeof trigger.focus === 'function') {
           trigger.focus();
         }
@@ -106,7 +110,11 @@ export function GatewayHealthPopover({
     };
     const handlePointerDown = (event: Event): void => {
       const target = event.target as { closest?: (sel: string) => unknown } | null;
-      if (target?.closest?.('[data-testid="gateway-health-popover"], #titlebar-gateway-health-btn')) {
+      if (
+        target?.closest?.(
+          '[data-testid="gateway-health-popover"], #titlebar-gateway-health-btn, #rail-gateway-health-btn',
+        )
+      ) {
         return;
       }
       onClose();
@@ -126,7 +134,9 @@ export function GatewayHealthPopover({
       role="dialog"
       aria-label={t('gateway.healthTitle')}
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      className="z-menu absolute right-0 top-full mt-1 w-64"
+      className={`z-menu absolute w-64 ${
+        placement === 'top-left' ? 'bottom-full left-0 mb-2' : 'right-0 top-full mt-1'
+      }`}
     >
       <div className="overflow-hidden rounded-panel border border-border-subtle bg-popover specular-top p-2 text-foreground shadow-window">
         <div className="px-2 py-1 text-caption font-semibold text-muted-foreground">

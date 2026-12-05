@@ -56,6 +56,8 @@ export interface BotHeroCarouselProps {
   onSettle: (botId: string) => void;
   /** 保留可选签名以兼容既有调用方类型契约。 */
   onRequestAvatarUpload?: (botId: string) => void;
+  /** 可选受控折叠偏好：切换场景（如记忆星图）时自动收窄为微轨让出画布。 */
+  preferCollapsed?: boolean;
 }
 
 export function BotHeroCarousel({
@@ -64,9 +66,16 @@ export function BotHeroCarousel({
   activeDraft,
   locked = false,
   onSettle,
+  preferCollapsed,
 }: BotHeroCarouselProps): React.ReactElement {
-  const [expanded, setExpanded] = React.useState(true);
+  const [expanded, setExpanded] = React.useState(!preferCollapsed);
   const [filterQuery, setFilterQuery] = React.useState('');
+
+  React.useEffect(() => {
+    if (preferCollapsed !== undefined) {
+      setExpanded(!preferCollapsed);
+    }
+  }, [preferCollapsed]);
   const listRef = React.useRef<HTMLDivElement>(null);
   const tabRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const [glider, setGlider] = React.useState<{ top: number; height: number } | null>(null);
@@ -185,7 +194,7 @@ export function BotHeroCarousel({
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute left-1 top-0 z-10 w-1 rounded-full bg-primary transition-transform duration-200 ease-out"
+              className="pointer-events-none absolute left-1 top-0 z-10 w-1 rounded-full bg-foreground transition-transform duration-200 ease-out"
               style={{
                 height: Math.max(12, glider.height - 16),
                 transform: `translate3d(0, ${glider.top + 8}px, 0)`,

@@ -303,3 +303,258 @@ test('SessionStatusStore - buildSessionScopeKey/buildGroupScopeKey 与按网关�
   assert.equal(store.getScope(buildGroupScopeKey('r-shared', 'gw2'))?.groupState?.name, 'GW2 Group');
   assert.equal(store.getScope(buildGroupScopeKey('r-shared', 'gw1')), undefined);
 });
+
+test('SessionStatusStore - isLazy 追踪、全零占位不锁死 ready、contextUsed 缺省回填与新回合失效刷新', () => {
+  const store = new SessionStatusStore();
+  const sKey = buildSessionScopeKey('sess-lazy-hist');
+
+  // 1. session.info.lazy === true 记录为休眠态；全零 breakdown 占位必须保持 idle（绝不锁死为 ready）
+  store.applySessionInfo(sKey, { cwd: '/repo/demo', model: 'deepseek-v4.1-flash', lazy: true });
+  assert.equal(store.getScope(sKey)?.isLazy, true);
+
+  store.setBreakdownLoading(sKey);
+  store.applyContextBreakdown(sKey, {
+    categories: [],
+    context_used: 0,
+    context_max: 0,
+    context_percent: 0,
+    estimated_total: 0,
+    context_estimated: false,
+    context_source: 'provider_usage',
+    model: '',
+  });
+  assert.equal(store.getScope(sKey)?.breakdown.status, 'idle', '全零占位响应不得把 breakdown.status 锁死为 ready');
+  assert.equal(store.getScope(sKey)?.isLazy, true);
+
+  // 2b. 仅传 prevUsage.contextMax>0 & contextUsed:null 且 breakdown 省略 context_percent / non-array categories 时，必须按比例计算 contextPercent 并保留既有 max
+  const sCalcKey = buildSessionScopeKey('sess-calc-pct');
+  store.applyUsagePayload(sCalcKey, { context_max: 200000, calls: 0 });
+  store.applyContextBreakdown(sCalcKey, {
+    categories: undefined,
+    context_files: undefined,
+    estimated_total: 50000,
+    context_max: 200000,
+    context_percent: null,
+    context_estimated: true,
+    context_source: 'local_estimate',
+    model: 'deepseek-v4.1-flash',
+  });
+  const calcScope = store.getScope(sCalcKey);
+  assert.equal(calcScope?.usage?.contextUsed, 50000);
+  assert.equal(calcScope?.usage?.contextMax, 200000);
+  assert.equal(calcScope?.usage?.contextPercent, 25);
+
+  // 2. 只有 context_max 而省略 context_used 的 usage 后，非零 breakdown 必须回填 contextUsed 并清除 isLazy
+  store.applyUsagePayload(sKey, { context_max: 1000000, calls: 0 });
+  assert.equal(store.getScope(sKey)?.usage?.contextUsed, null);
+
+  store.applyContextBreakdown(sKey, {
+    categories: [{ id: 'conversation', label: 'Conversation', tokens: 128000, color: 'var(--primary)' }],
+    estimated_total: 145000,
+    context_used: 145000,
+    context_max: 1000000,
+    context_percent: 15,
+    context_estimated: true,
+    context_source: 'local_estimate',
+    model: 'deepseek-v4.1-flash',
+    context_files: [{ path: 'AGENTS.md', label: 'AGENTS.md', chars: 400, est_tokens: 100, loaded: true, status: 'loaded' }],
+  });
+  let scope = store.getScope(sKey);
+  assert.equal(scope?.isLazy, false);
+  assert.equal(scope?.breakdown.status, 'ready');
+  assert.equal(scope?.usage?.contextUsed, 145000);
+  assert.equal(scope?.usage?.contextMax, 1000000);
+  assert.equal(scope?.usage?.contextPercent, 15);
+
+  // 3. 新回合 usage 到来且数值变化时，失效旧 breakdown 为 idle，保留既有 categories（INV-SUBAGENT-04）
+  store.applyUsagePayload(sKey, {
+    calls: 1,
+    input: 2000,
+    output: 500,
+    context_used: 152000,
+    context_max: 1000000,
+  });
+  scope = store.getScope(sKey);
+  assert.equal(scope?.breakdown.status, 'idle');
+  assert.equal(scope?.breakdown.categories.length, 1);
+  assert.equal(scope?.usage?.contextUsed, 152000);
+});
+
+test('SessionStatusStore - applyContextBreakdown 回填缺失 contextMax 并保留既有 contextUsed/contextPercent', () => {
+  const store = new SessionStatusStore();
+  const s1 = buildSessionScopeKey('sess-fill-max');
+
+  store.applyUsagePayload(s1, { context_used: 40000, context_max: 0, calls: 1 });
+  store.applyContextBreakdown(s1, {
+    categories: [{ id: 'conversation', label: 'Conversation', tokens: 40000 }],
+    context_max: 200000,
+    context_estimated: false,
+  });
+  const scope1 = store.getScope(s1);
+  assert.equal(scope1?.usage?.contextUsed, 40000);
+  assert.equal(scope1?.usage?.contextMax, 200000);
+  assert.equal(scope1?.usage?.contextPercent, 20);
+
+  const s2 = buildSessionScopeKey('sess-null-used');
+  store.applyUsagePayload(s2, { context_max: 0, calls: 0 });
+  store.applyContextBreakdown(s2, {
+    categories: [{ id: 'system_prompt', label: 'System', tokens: 1000 }],
+    context_max: 100000,
+    context_estimated: false,
+  });
+  const scope2 = store.getScope(s2);
+  assert.equal(scope2?.usage?.contextUsed, null);
+  assert.equal(scope2?.usage?.contextMax, 100000);
+  assert.equal(scope2?.usage?.contextPercent, null);
+});
+
+test('SessionStatusStore - isLazy 转换、breakdown ready 失效条件、zero-stub 边界与 prevUsage 保留策略', () => {
+  const store = new SessionStatusStore();
+  let notifications = 0;
+  const unsub = store.subscribe(() => {
+    notifications += 1;
+  });
+
+  // 1. applySessionInfo lazy transitions: true -> stays lazy on empty info -> cleared by lazy=false or usage object
+  const skInfo = buildSessionScopeKey('sess-info-lazy');
+  store.applySessionInfo(skInfo, { lazy: true });
+  assert.equal(store.getScope(skInfo)?.isLazy, true);
+  store.applySessionInfo(skInfo, { model: 'm1' });
+  assert.equal(store.getScope(skInfo)?.isLazy, true);
+  store.applySessionInfo(skInfo, { lazy: false });
+  assert.equal(store.getScope(skInfo)?.isLazy, false);
+  store.applySessionInfo(skInfo, { lazy: true });
+  store.applySessionInfo(skInfo, { usage: { calls: 0 } });
+  assert.equal(store.getScope(skInfo)?.isLazy, false);
+
+  // 2. mergeUsageIntoScope clears isLazy individually via calls>0, contextUsed>0, contextMax>0
+  const skCalls = buildSessionScopeKey('sess-u-calls');
+  store.applySessionInfo(skCalls, { lazy: true });
+  store.applyUsagePayload(skCalls, { calls: 0, context_used: 0, context_max: 0 });
+  assert.equal(store.getScope(skCalls)?.isLazy, true);
+  store.applyUsagePayload(skCalls, { calls: 1 });
+  assert.equal(store.getScope(skCalls)?.isLazy, false);
+
+  const skUsed = buildSessionScopeKey('sess-u-used');
+  store.applySessionInfo(skUsed, { lazy: true });
+  store.applyUsagePayload(skUsed, { calls: 0, context_used: 128 });
+  assert.equal(store.getScope(skUsed)?.isLazy, false);
+
+  const skMax = buildSessionScopeKey('sess-u-max');
+  store.applySessionInfo(skMax, { lazy: true });
+  store.applyUsagePayload(skMax, { calls: 0, context_max: 8192 });
+  assert.equal(store.getScope(skMax)?.isLazy, false);
+
+  // 3. breakdown invalidation: same calls & same contextUsed stays ready; changed calls or changed contextUsed invalidates; error stays error
+  store.applyContextBreakdown(skUsed, {
+    categories: [{ id: 'conversation', label: 'Conv', tokens: 128 }],
+    context_max: 4096,
+    context_used: 128,
+    context_estimated: false,
+  });
+  store.applyUsagePayload(skUsed, { calls: 0, context_used: 128, context_max: 4096 });
+  assert.equal(store.getScope(skUsed)?.breakdown.status, 'ready');
+
+  store.applyUsagePayload(skUsed, { calls: 1, context_used: 128, context_max: 4096 });
+  assert.equal(store.getScope(skUsed)?.breakdown.status, 'idle');
+
+  store.applyContextBreakdown(skUsed, {
+    categories: [{ id: 'conversation', label: 'Conv', tokens: 128 }],
+    context_max: 4096,
+    context_used: 128,
+    context_estimated: false,
+  });
+  store.applyUsagePayload(skUsed, { calls: 1, context_used: 256, context_max: 4096 });
+  assert.equal(store.getScope(skUsed)?.breakdown.status, 'idle');
+
+  store.applyBreakdownError(skUsed, 'boom');
+  store.applyUsagePayload(skUsed, { calls: 2, context_used: 512, context_max: 4096 });
+  assert.equal(store.getScope(skUsed)?.breakdown.status, 'error');
+
+  // 4. zero-stub vs non-zero-stub variants in applyContextBreakdown
+  const skZero = buildSessionScopeKey('sess-zero-variants');
+  store.applyBreakdownError(skZero, 'stale-err');
+  const beforeStubNotify = notifications;
+  store.applyContextBreakdown(skZero, { categories: [], context_files: [], context_max: 0, context_estimated: false });
+  assert.equal(notifications, beforeStubNotify + 1);
+  assert.equal(store.getScope(skZero)?.breakdown.status, 'idle');
+  assert.equal(store.getScope(skZero)?.breakdown.error, undefined);
+
+  store.applyContextBreakdown(skZero, { categories: [{ id: 'rules', label: 'Rules', tokens: 50 }], context_files: [], context_max: 0, context_estimated: false });
+  assert.equal(store.getScope(skZero)?.breakdown.status, 'ready');
+
+  const skFileOnly = buildSessionScopeKey('sess-file-only');
+  store.applyContextBreakdown(skFileOnly, {
+    categories: [],
+    context_files: [{ path: 'README.md', label: 'README.md', chars: 10, est_tokens: 3, loaded: true, status: 'loaded' }],
+    context_max: 0,
+    context_estimated: false,
+  });
+  assert.equal(store.getScope(skFileOnly)?.breakdown.status, 'ready');
+
+  // 5. prevUsage with valid contextMax>0 & non-null contextUsed (including 0) must NOT be overwritten
+  const skKeep = buildSessionScopeKey('sess-keep-usage');
+  store.applyUsagePayload(skKeep, { calls: 1, context_used: 0, context_max: 50000, context_percent: 0 });
+  store.applyContextBreakdown(skKeep, {
+    categories: [{ id: 'conversation', label: 'Conv', tokens: 100 }],
+    context_used: 9999,
+    context_max: 100000,
+    context_percent: 10,
+    context_estimated: false,
+  });
+  assert.equal(store.getScope(skKeep)?.usage?.contextUsed, 0);
+  assert.equal(store.getScope(skKeep)?.usage?.contextMax, 50000);
+  assert.equal(store.getScope(skKeep)?.usage?.contextPercent, 0);
+
+  // 6. contextUsed=0 (omit context_max) and contextMax=0 (omit context_used) keep isLazy=true
+  const skZeroUsedOnly = buildSessionScopeKey('sess-u-zero-used');
+  store.applySessionInfo(skZeroUsedOnly, { lazy: true });
+  store.applyUsagePayload(skZeroUsedOnly, { calls: 0, context_used: 0 });
+  assert.equal(store.getScope(skZeroUsedOnly)?.isLazy, true);
+
+  const skZeroMaxOnly = buildSessionScopeKey('sess-u-zero-max');
+  store.applySessionInfo(skZeroMaxOnly, { lazy: true });
+  store.applyUsagePayload(skZeroMaxOnly, { calls: 0, context_max: 0 });
+  assert.equal(store.getScope(skZeroMaxOnly)?.isLazy, true);
+
+  // 7. breakdown defensive slice() & [] fallback when categories/context_files omitted
+  const skCopy = buildSessionScopeKey('sess-copy-guard');
+  store.applyContextBreakdown(skCopy, {
+    context_max: 1000,
+    context_used: 100,
+    context_estimated: false,
+  });
+  assert.equal(Array.isArray(store.getScope(skCopy)?.breakdown.categories), true);
+  assert.equal(store.getScope(skCopy)?.breakdown.categories.length, 0);
+  assert.equal(Array.isArray(store.getScope(skCopy)?.breakdown.contextFiles), true);
+  assert.equal(store.getScope(skCopy)?.breakdown.contextFiles.length, 0);
+
+  const mutCats = [{ id: 'sys', label: 'Sys', tokens: 50 }];
+  const mutFiles = [{ path: 'a.md', label: 'a.md', chars: 5, est_tokens: 2, loaded: true, status: 'loaded' }];
+  store.applyContextBreakdown(skCopy, {
+    categories: mutCats,
+    context_files: mutFiles,
+    context_max: 1000,
+    context_used: 50,
+    context_estimated: false,
+  });
+  mutCats.push({ id: 'extra', label: 'Extra', tokens: 10 });
+  mutFiles.push({ path: 'b.md', label: 'b.md', chars: 1, est_tokens: 1, loaded: true, status: 'loaded' });
+  assert.equal(store.getScope(skCopy)?.breakdown.categories.length, 1);
+  assert.equal(store.getScope(skCopy)?.breakdown.contextFiles.length, 1);
+
+  // 8. prevUsage with valid contextMax>0 & contextUsed===null keeps prevUsage.contextMax instead of breakdown ctxMax
+  const skPreserveMax = buildSessionScopeKey('sess-preserve-max');
+  store.applyUsagePayload(skPreserveMax, { calls: 1, context_max: 200000 });
+  store.applyContextBreakdown(skPreserveMax, {
+    categories: [{ id: 'conversation', label: 'Conv', tokens: 50000 }],
+    context_used: 50000,
+    context_max: 100000,
+    context_estimated: false,
+  });
+  assert.equal(store.getScope(skPreserveMax)?.usage?.contextMax, 200000);
+  assert.equal(store.getScope(skPreserveMax)?.usage?.contextUsed, 50000);
+  assert.equal(store.getScope(skPreserveMax)?.usage?.contextPercent, 25);
+
+  unsub();
+});

@@ -22,6 +22,7 @@
 import { isProtectedIslandFocus, syncInteractiveTopPillOffset } from './interactiveWiring.js';
 import { isCorruptedSystemErrorDraft } from './persistence/sessionDrafts.js';
 import { projectVisibleQueueForDock } from './queueControl.js';
+import { mergeLeftRailFooterSnapshot, buildLeftRailFooterFingerprint } from './titlebarController.js';
 import {
   mountTitlebar,
   mountLeftRail,
@@ -153,6 +154,8 @@ export interface RenderCoordinatorDeps {
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
+  onDownloadUpdate?: () => void;
+  onInstallUpdate?: () => void;
 
   // 右侧状态栏与检查舱
   getRightPodSnapshot?: () => RightPodSnapshot;
@@ -317,6 +320,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let lastTitlebarSnapshotJson = '';
   let lastNewChatSnapshotJson = '';
   let lastPushedLeftRailSnapshot: LeftRailSnapshot | null = null;
+  let lastLeftRailGatewayFingerprint = '';
 
   let lastInspectorCollapsed = true;
   let lastInspectorFilesHtml: string | null = null;
@@ -338,6 +342,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
   function openDesktopGatewaySettings(): void {
     deps.getState().settingsSection = 'gateway';
+    openDesktopSettings();
+  }
+  function openDesktopAboutSettings(): void {
+    deps.getState().settingsSection = 'about';
     openDesktopSettings();
   }
 
@@ -833,10 +841,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (titlebarHost && !updateReactTitlebar) {
       updateReactTitlebar = mountTitlebar(titlebarHost, deps.getTitlebarSnapshot, {
         onMinimize: () => deps.onMinimizeWindow?.(),
-        onMaximize: async () => {
-          await deps.onMaximizeWindow?.();
-          render();
-        },
+        onMaximize: async () => { await deps.onMaximizeWindow?.(); render(); },
         onClose: () => deps.onCloseWindow?.(),
         onToggleLeftRail: () => {
           state.leftRailCollapsed = !state.leftRailCollapsed;
@@ -851,6 +856,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           render();
         },
         onOpenSettings: openDesktopSettings,
+        onNewChat: () => deps.createLeftRailActions()?.onNewChat?.('session'),
         onReconnectGateway: deps.onReconnectGateway,
         onDisconnectGateway: deps.onDisconnectGateway,
         onManageGateways: deps.onManageGateways ?? openDesktopSettings,
@@ -858,34 +864,31 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
 
     if (leftRailHost && !updateReactLeftRail) {
-      updateReactLeftRail = mountLeftRail(leftRailHost, deps.getLeftRailSnapshot, deps.createLeftRailActions());
+      updateReactLeftRail = mountLeftRail(leftRailHost, () => mergeLeftRailFooterSnapshot(deps.getLeftRailSnapshot(), deps.getTitlebarSnapshot(), deps.getState().appUpdate), {
+        ...deps.createLeftRailActions(), onOpenSettings: openDesktopSettings,
+        onDownloadUpdate: deps.onDownloadUpdate, onInstallUpdate: deps.onInstallUpdate, onOpenAbout: openDesktopAboutSettings,
+        onReconnectGateway: deps.onReconnectGateway, onDisconnectGateway: deps.onDisconnectGateway, onManageGateways: openDesktopGatewaySettings,
+      });
     }
-
     syncTitlebar();
     syncRightPod();
-
     if (updateReactLeftRail) {
       const snapshot = deps.getLeftRailSnapshot();
-      if (snapshot !== lastPushedLeftRailSnapshot) {
-        lastPushedLeftRailSnapshot = snapshot;
+      const gwKey = buildLeftRailFooterFingerprint(deps.getTitlebarSnapshot(), deps.getState().appUpdate);
+      if (snapshot !== lastPushedLeftRailSnapshot || gwKey !== lastLeftRailGatewayFingerprint) {
+        lastPushedLeftRailSnapshot = snapshot; lastLeftRailGatewayFingerprint = gwKey;
         updateReactLeftRail();
       }
     }
-
     deps.syncReactSettings();
     syncReactNewChat();
     syncReactMessageList();
     deps.syncAgentPresenceHost();
     deps.syncInteractiveHosts?.();
     syncConnectionStatusPill();
-
     const navHost = document.getElementById('react-prompt-navigator-host');
     if (navHost && !updateReactPromptNavigator) {
-      const promptNavigatorMount = mountPromptNavigator(
-        navHost,
-        deps.getPromptNavigatorSnapshot,
-        deps.createPromptNavigatorActions(),
-      );
+      const promptNavigatorMount = mountPromptNavigator(navHost, deps.getPromptNavigatorSnapshot, deps.createPromptNavigatorActions());
       updateReactPromptNavigator = promptNavigatorMount.update;
       /**
        * 【设计意图 (Why)】
@@ -906,7 +909,6 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     deps.rebuildPromptEntries();
     deps.syncPromptNavigatorMeta();
     deps.syncPromptNavigator();
-
     deps.settleInitialBottom();
     deps.syncStreamBottomInset();
   }
@@ -961,6 +963,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     //   全仓唯一写入点，禁止在事件处理器里另写一份（否则形成第二真值面）。
     if (rootEl.getAttribute?.('data-platform') !== state.platform) {
       rootEl.setAttribute('data-platform', state.platform);
+    }
+    const nextFullscreen = state.isFullScreen ? 'true' : 'false';
+    if (rootEl.getAttribute?.('data-fullscreen') !== nextFullscreen) {
+      rootEl.setAttribute('data-fullscreen', nextFullscreen);
     }
     const nextAppearance = SKINS[resolveSkinId(state.theme)]?.variant === 'light' ? 'light' : 'dark';
     if (rootEl.getAttribute?.('data-theme') !== state.theme) {

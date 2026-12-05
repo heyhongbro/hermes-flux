@@ -1361,3 +1361,31 @@ test('settingsDataService: onSaveEndpoint makeDefault=true 同步扇出并兜底
   assert.equal(primaryFail.ok, false);
   assert.ok(primaryFail.message.includes('settings.saveFailed'));
 });
+
+test('settingsDataService: update actions delegate to desktopApi with locale', () => {
+  const calls = [];
+  const deps = createMockSettingsDeps({ state: { lang: 'en' } });
+  deps.getDesktopApi = () => ({
+    checkForUpdates: (opts) => calls.push(['check', opts]),
+    downloadUpdate: () => calls.push(['download']),
+    installUpdate: () => calls.push(['install']),
+    openUpdateUrl: (url) => calls.push(['openUrl', url]),
+  });
+
+  const service = createSettingsDataService(deps);
+  const actions = service.createSettingsActions();
+  actions.onCheckForUpdates();
+  deps.getState().lang = 'zh';
+  actions.onCheckForUpdates();
+  actions.onDownloadUpdate();
+  actions.onInstallUpdate();
+  actions.onOpenUpdateUrl('https://hermesflux.com/releases');
+
+  assert.deepEqual(calls, [
+    ['check', { locale: 'en' }],
+    ['check', { locale: 'zh' }],
+    ['download'],
+    ['install'],
+    ['openUrl', 'https://hermesflux.com/releases'],
+  ]);
+});

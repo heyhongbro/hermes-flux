@@ -41,8 +41,8 @@ test('② 连接绿灯由 data-status 驱动，禁止 :has([title="..."]) 文案
   assert.match(styles, /\.status-dot\[data-status="connected"\]/, '状态点必须由 data-status 属性着色');
   assert.match(styles, /\.titlebar-connection-indicator\[data-connected="true"\]/, '顶栏指示灯必须由 data-connected 属性着色');
 
-  const titlebar = read('packages/ui/src/components-react/Titlebar.tsx');
-  assert.match(titlebar, /data-connected=\{gatewayConnected\}/, 'React 顶栏必须输出 data-connected 属性');
+  const railFooter = read('packages/ui/src/components-react/RailBrandFooter.tsx');
+  assert.match(railFooter, /data-connected=\{gatewayConnected\}/, '左轨底栏连接指示灯必须输出 data-connected 属性');
 });
 
 test('③ 顶栏已无 profile 下拉与 gatewayLatencyMs 死字段', () => {

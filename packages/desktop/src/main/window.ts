@@ -29,7 +29,9 @@ export function createMainWindow(): BrowserWindow {
     // Multi-platform frame configuration:
     frame: !isWin && !isMac ? true : false,
     titleBarStyle: isMac ? 'hiddenInset' : undefined,
-    trafficLightPosition: isMac ? { x: 14, y: 14 } : undefined,
+    // macOS 原生交通灯含约 2px 顶边距且高 12px（中心偏移 y+7.75px）；
+    // 48px 顶栏中心线在 24px（较原 32px 顶栏顶部留白翻倍），因此设为 y=16 对齐 23.75px（接近 OpenChamber 实测 ~24.75pt）。
+    trafficLightPosition: isMac ? { x: 14, y: 16 } : undefined,
     // Pure opaque canvas surfaces avoid continuous macOS WindowServer live blur compositing overhead
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -70,34 +72,59 @@ export function createMainWindow(): BrowserWindow {
     }
   });
 
+  let lastBroadcastFullScreen = false;
+  const syncFullScreenState = (forceFullScreen?: boolean): void => {
+    const nextFullScreen = typeof forceFullScreen === 'boolean' ? forceFullScreen : win.isFullScreen();
+    lastBroadcastFullScreen = nextFullScreen;
+    win.webContents.send('window:state-changed', {
+      isMaximized: resolveTitlebarMaximized({ isFullScreen: nextFullScreen, isMaximized: win.isMaximized() }),
+      isFullScreen: nextFullScreen,
+    });
+  };
+
+  // macOS 退出全屏动画期间，原生红绿灯会在动画结束前就回到窗口内，而 leave-full-screen
+  // 要等 ~0.8s 动画结束后才触发；在 resize 时提前探测 isFullScreen() 变化可立即恢复 88px 让位。
+  win.on('resize', () => {
+    if (win.isDestroyed()) return;
+    const currentFullScreen = win.isFullScreen();
+    if (currentFullScreen !== lastBroadcastFullScreen) {
+      syncFullScreenState(currentFullScreen);
+    }
+  });
+
   // Forward window state changes to renderer for caption button updates
   win.on('maximize', () => {
-    win.webContents.send('window:state-changed', { isMaximized: true });
+    win.webContents.send('window:state-changed', { isMaximized: true, isFullScreen: win.isFullScreen() });
   });
 
   win.on('unmaximize', () => {
-    win.webContents.send('window:state-changed', { isMaximized: false });
+    win.webContents.send('window:state-changed', { isMaximized: false, isFullScreen: win.isFullScreen() });
   });
 
   /**
    * 设计意图 (Why)：全屏与最大化在标题栏共用同一个"还原"图标，进入/退出全屏必须同步广播，
-   *   否则全屏后图标停在"最大化"，点击行为与图标预期相反。
+   *   否则全屏后图标停在"最大化"，点击行为与图标预期相反；同时 macOS 全屏下系统交通灯收起，
+   *   渲染层需据此收敛顶栏左侧让位（避免 88px 死锁空白）。
    * 防范的历史坑 (Pitfall)：历史只监听 maximize/unmaximize，全屏切换完全不广播，
    *   渲染层无从得知窗口已进入全屏。
    * 约束与规则 (Rules)：退出全屏必须回读 isMaximized() 真值 —— 从最大化态进全屏再退出时
    *   窗口会恢复最大化，硬编码 false 会让图标与实际窗口态反向。
    */
   win.on('enter-full-screen', () => {
+    lastBroadcastFullScreen = true;
     win.webContents.send('window:state-changed', {
       isMaximized: resolveTitlebarMaximized({ isFullScreen: true, isMaximized: win.isMaximized() }),
+      isFullScreen: true,
     });
   });
 
   win.on('leave-full-screen', () => {
     // 退出全屏后 isFullScreen 已为 false，此处必须回读窗口真实的 isMaximized()，
     // 从最大化态进全屏再退出会恢复最大化，硬编码 false 会让图标与实际窗口态反向。
+    lastBroadcastFullScreen = false;
     win.webContents.send('window:state-changed', {
       isMaximized: resolveTitlebarMaximized({ isFullScreen: false, isMaximized: win.isMaximized() }),
+      isFullScreen: false,
     });
   });
 

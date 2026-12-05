@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../dist/i18n/index.js';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
 import { GroupedLeftRail } from '../dist/components-react/GroupedLeftRail.js';
+import { RailBrandFooter } from '../dist/components-react/RailBrandFooter.js';
 import {
   renderGroupCollageAvatar,
   renderLeftRailHtml,
@@ -135,6 +136,9 @@ function createReactHookDriver() {
         },
         useCallback(cb) {
           return cb;
+        },
+        useId() {
+          return 'test-id';
         },
         useEffect: scheduleEffect,
         useLayoutEffect: scheduleEffect,
@@ -608,13 +612,15 @@ test('M1.3 UI DualRailLeftRail & GroupedLeftRail: 点击与右键菜单回调透
   }
 });
 
-test('M1.3 UI Titlebar & GatewayHealthPopover: 28x28 纯点健康开关、无数字读数、点击展开 L4 浮层并触发重连/断开/管理', () => {
+test('M1.3 UI Titlebar & GatewayHealthPopover: 顶栏右上角不渲染网关状态，L4 浮层独立支持重连/断开/管理与 Esc 归焦', () => {
   setLocale('zh-CN');
   const driver = createReactHookDriver();
   const actions = [];
   const docHandlers = {};
   const prevDoc = globalThis.document;
   let focusRestored = 0;
+  let railFocusRestored = 0;
+  let titlebarBtnPresent = true;
   globalThis.document = {
     addEventListener(evt, fn) {
       docHandlers[evt] = fn;
@@ -623,8 +629,11 @@ test('M1.3 UI Titlebar & GatewayHealthPopover: 28x28 纯点健康开关、无数
       delete docHandlers[evt];
     },
     getElementById(id) {
-      if (id === 'titlebar-gateway-health-btn') {
+      if (id === 'titlebar-gateway-health-btn' && titlebarBtnPresent) {
         return { focus() { focusRestored += 1; } };
+      }
+      if (id === 'rail-gateway-health-btn') {
+        return { focus() { railFocusRestored += 1; } };
       }
       return null;
     },
@@ -673,20 +682,28 @@ test('M1.3 UI Titlebar & GatewayHealthPopover: 28x28 纯点健康开关、无数
     };
 
     const closedHtml = renderToStaticMarkup(React.createElement(Titlebar, props));
-    assert.ok(closedHtml.includes('id="titlebar-gateway-health-btn"'));
-    assert.ok(closedHtml.includes('data-status="partial"'));
+    assert.equal(closedHtml.includes('id="titlebar-gateway-health-btn"'), false, '顶栏右上角不得再渲染网关状态按钮');
+    assert.equal(closedHtml.includes('titlebar-connection-label'), false);
+    const collapsedHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...props, leftRailCollapsed: true }));
+    assert.equal(collapsedHtml.includes('id="titlebar-gateway-health-btn"'), false, '折叠态顶栏右上角亦不得渲染网关状态');
+    assert.equal(collapsedHtml.includes('titlebar-connection-label'), false);
     assert.equal(closedHtml.includes('14ms'), false, '顶栏关闭浮层态绝不泄露延迟数字或文字');
     assert.equal(closedHtml.includes('1/2'), false, '顶栏绝不出现数量徽标');
 
-    // Click health dot via hook driver to open L4 popover
-    let tree = driver.render(React.createElement(Titlebar, props));
-    const healthBtn = findElements(tree, (el) => el.props?.id === 'titlebar-gateway-health-btn')[0];
-    assert.ok(healthBtn);
-    healthBtn.props.onClick({ stopPropagation() {} });
-
-    tree = driver.render(React.createElement(Titlebar, props));
+    let closed = 0;
+    const tree = driver.render(
+      React.createElement(GatewayHealthPopover, {
+        gateways: props.gateways,
+        onReconnectGateway: props.onReconnectGateway,
+        onDisconnectGateway: props.onDisconnectGateway,
+        onManageGateways: props.onManageGateways,
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
     const popover = findElements(tree, (el) => el.props?.['data-testid'] === 'gateway-health-popover')[0];
-    assert.ok(popover, '点击健康指示点应打开 GatewayHealthPopover');
+    assert.ok(popover, 'GatewayHealthPopover 应正常渲染');
 
     const reconBtn = findElements(tree, (el) => el.props?.['data-testid'] === 'gw-health-action-gw-b')[0];
     assert.ok(reconBtn);
@@ -701,19 +718,16 @@ test('M1.3 UI Titlebar & GatewayHealthPopover: 28x28 纯点健康开关、无数
     manageBtn.props.onClick();
 
     assert.deepEqual(actions, ['reconnect:gw-b', 'disconnect:gw-a', 'manage']);
-
-    // Manage click closed popover -> reopen and test Escape close
-    tree = driver.render(React.createElement(Titlebar, props));
-    assert.equal(findElements(tree, (el) => el.props?.['data-testid'] === 'gateway-health-popover').length, 0);
-
-    findElements(tree, (el) => el.props?.id === 'titlebar-gateway-health-btn')[0].props.onClick({ stopPropagation() {} });
-    tree = driver.render(React.createElement(Titlebar, props));
-    assert.equal(findElements(tree, (el) => el.props?.['data-testid'] === 'gateway-health-popover').length, 1);
+    assert.equal(closed, 1);
 
     docHandlers.keydown?.({ key: 'Escape' });
-    tree = driver.render(React.createElement(Titlebar, props));
-    assert.equal(findElements(tree, (el) => el.props?.['data-testid'] === 'gateway-health-popover').length, 0);
+    assert.equal(closed, 2);
     assert.equal(focusRestored, 1, 'Escape 关闭健康浮层后应把焦点交还给触发按钮');
+
+    titlebarBtnPresent = false;
+    docHandlers.keydown?.({ key: 'Escape' });
+    assert.equal(closed, 3);
+    assert.equal(railFocusRestored, 1, '顶栏按钮缺席时 Escape 应回退交还焦点给左下角触发按钮');
   } finally {
     driver.cleanupAll();
     if (prevDoc === undefined) delete globalThis.document;
@@ -777,23 +791,14 @@ test('M1.3 UI Titlebar & GatewayHealthPopover Edge Branches: 空列表/鉴权报
     assert.ok(variantsHtml.includes('ReconnNode'));
 
     for (const status of ['syncing', 'reconnecting', 'offline']) {
-      const tbHtml = renderToStaticMarkup(
-        React.createElement(Titlebar, {
-          platform: 'macos',
-          isMaximized: false,
+      const footerHtml = renderToStaticMarkup(
+        React.createElement(RailBrandFooter, {
           gatewayConnected: false,
           connectionStatus: status,
-          leftRailCollapsed: false,
-          inspectorCollapsed: true,
-          onMinimize: () => {},
-          onMaximize: () => {},
-          onClose: () => {},
-          onToggleLeftRail: () => {},
-          onToggleInspector: () => {},
           onOpenSettings: () => {},
         }),
       );
-      assert.ok(tbHtml.includes(`data-status="${status}"`));
+      assert.ok(footerHtml.includes(`data-status="${status}"`));
     }
   } finally {
     if (prevDoc !== undefined) globalThis.document = prevDoc;

@@ -110,6 +110,7 @@ export interface IPlatformBridge {
   unmaximize(): Promise<void>;
   close(): Promise<void>;
   isMaximized(): Promise<boolean>;
+  isFullScreen?(): Promise<boolean>;
   onWindowStateChange(callback: (state: WindowControlState) => void): () => void;
   /**
    * 物理激活应用原生宿主窗口 (Win32 SetForegroundWindow / SetFocus)。

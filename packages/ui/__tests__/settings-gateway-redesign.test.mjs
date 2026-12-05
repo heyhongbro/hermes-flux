@@ -1045,4 +1045,73 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
   findAll(ncOffline.tree, (n) => n.props?.['data-new-chat-bot'] === 'b1')[0].props.onClick();
+
+  // GatewaySettingsPanel version + protocolMode badge (classic & canonical) & SettingsModal About macOS/rounded-full
+  const gwMetaHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({
+        gateways: [
+          { id: 'g1', name: 'Classic GW', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: 'v0.23.2', protocolMode: 'classic', latencyMs: 12 },
+          { id: 'g2', name: 'Canon GW', url: 'ws://127.0.0.1:8766', enabled: true, status: 'offline', version: '0.24.0', protocolMode: 'canonical' },
+        ],
+      }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: '' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+      actions: { ...makeBaseActions(), onAddGateway: async () => ({ ok: true }) },
+    }),
+  );
+  assert.match(gwMetaHtml, /v0\.23\.2/);
+  assert.match(gwMetaHtml, /v0\.24\.0/);
+  const rowHtml = (html, id) => {
+    const marker = `data-gateway-id="${id}"`;
+    const idx = html.indexOf(marker);
+    assert.ok(idx >= 0, `expected row ${id}`);
+    const next = html.indexOf('data-gateway-id="', idx + marker.length);
+    return next >= 0 ? html.slice(idx, next) : html.slice(idx);
+  };
+  const g1Row = rowHtml(gwMetaHtml, 'g1');
+  const g2Row = rowHtml(gwMetaHtml, 'g2');
+  assert.ok(g1Row.includes(`v0.23.2 · ${t('settings.aboutProtocolClassic')}`));
+  assert.equal(g1Row.includes(t('settings.aboutProtocolCanonical')), false);
+  assert.ok(g2Row.includes(`v0.24.0 · ${t('settings.aboutProtocolCanonical')}`));
+  assert.equal(g2Row.includes(t('settings.aboutProtocolClassic')), false);
+
+  const gwBareAndProtoOnlyHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({
+        gateways: [
+          { id: 'g-bare', name: 'Bare GW', url: 'ws://127.0.0.1:8767', enabled: true, status: 'offline' },
+          { id: 'g-proto', name: 'Proto GW', url: 'ws://127.0.0.1:8768', enabled: true, status: 'connected', protocolMode: 'canonical' },
+          { id: 'g-unknown', name: 'Unk GW', url: 'ws://127.0.0.1:8769', enabled: true, status: 'connected', version: '2.0.0' },
+        ],
+      }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: '' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+      actions: makeBaseActions(),
+    }),
+  );
+  assert.match(gwBareAndProtoOnlyHtml, /v2\.0\.0/);
+  assert.doesNotMatch(gwBareAndProtoOnlyHtml, /data-gateway-id="g-proto"[^>]*>[\s\S]*?>\s*·/);
+  const bareRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-bare');
+  const protoRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-proto');
+  const unknownRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-unknown');
+  assert.equal(bareRow.includes('border-border-subtle'), false);
+  assert.ok(protoRow.includes(`>${t('settings.aboutProtocolCanonical')}<`));
+  assert.equal(protoRow.includes('·'), false);
+  assert.ok(unknownRow.includes('>v2.0.0<'));
+  assert.equal(unknownRow.includes(t('settings.aboutProtocolCanonical')), false);
+  assert.equal(unknownRow.includes(t('settings.aboutProtocolClassic')), false);
+
+  const aboutHtml = renderToStaticMarkup(
+    React.createElement(SettingsModal, {
+      snapshot: makeBaseSnapshot({
+        section: 'about',
+        platform: 'macos',
+        gateways: [
+          { id: 'g1', name: 'Classic GW', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: '0.23.2', protocolMode: 'classic', latencyMs: 12 },
+        ],
+      }),
+      actions: makeBaseActions(),
+    }),
+  );
+  assert.match(aboutHtml, /macOS/);
+  assert.match(aboutHtml, /rounded-full/);
 });

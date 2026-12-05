@@ -21,7 +21,7 @@
  */
 
 import * as React from 'react';
-import { ChevronRight, Plus, Search, X } from 'lucide-react';
+import { ChevronRight, Search, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useMotionPresence } from '../motion/index.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
@@ -29,7 +29,6 @@ import type { WaitingPromptReason } from '../components/LeftRail/types.js';
 import { Button } from './primitives/Button.js';
 import { Input } from './primitives/Input.js';
 import { Skeleton } from './primitives/Skeleton.js';
-import { Tooltip } from './primitives/Tooltip.js';
 import { ActivityIndicator } from './primitives/ActivityIndicator.js';
 import {
   Avatar,
@@ -46,6 +45,7 @@ import {
 import { buildEntityGatewayBadge, toSnippet, type LeftRailProfile } from './leftRailModel.js';
 import type { LeftRailProps } from './LeftRail.js';
 import type { GroupedLeftRailModel } from './groupedLeftRailModel.js';
+import { RailBrandFooter } from './RailBrandFooter.js';
 import type {
   MobileBotRowVM,
   MobileGroupRowVM,
@@ -88,16 +88,11 @@ function GroupedSection({
         aria-controls={listId}
         aria-label={`${title} ${expanded ? t('rail.collapseSection') : t('rail.expandSection')}`}
         onClick={onToggle}
-        className="flex min-h-8 w-full items-center gap-2 rounded-card px-2 py-1 text-left text-aux font-medium text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+        className="group flex min-h-8 w-full items-center gap-2 rounded-card px-2 py-1 text-left text-aux font-medium text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
       >
-        <ChevronRight
-          size={14}
-          aria-hidden="true"
-          className="flux-grouped-section__chevron shrink-0 text-muted-foreground"
-        />
         <span className="truncate">{title}</span>
-        {headerStatus ? (
-          <span className="ml-auto flex shrink-0 items-center">
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {headerStatus ? (
             <ActivityIndicator
               state={headerStatus.state}
               waitingReason={headerStatus.waitingReason}
@@ -105,8 +100,13 @@ function GroupedSection({
               entityKind={section === 'bots' ? 'bot' : 'group'}
               variant={activityVariant}
             />
-          </span>
-        ) : null}
+          ) : null}
+          <ChevronRight
+            size={14}
+            aria-hidden="true"
+            className="flux-grouped-section__chevron shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+          />
+        </span>
       </button>
 
       <div
@@ -410,7 +410,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
           className="flux-context-drawer flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-sidebar"
           {...drawerPresence.motionProps}
         >
-          {/* 顶部操作区：单行纯哑光胶囊搜索框 + 圆形新建会话按钮（同步让出右侧 6px 拖拽把手带） */}
+          {/* 顶部搜索框：静止态无边框无底色与侧栏融为一体，聚焦后浮出 1px 描边；新建按钮已迁至顶栏左段右缘。 */}
           <div className="flux-grouped-top-actions flex items-center gap-2 px-2 py-2">
             <div className="relative min-w-0 flex-1">
               <Search
@@ -426,7 +426,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                 placeholder={t('rail.searchShortPlaceholder')}
                 value={props.searchQuery}
                 onChange={(event) => props.onSearchChange(event.currentTarget.value)}
-                className={`h-8 w-full rounded-full border border-border-subtle bg-card pl-8 text-aux text-foreground shadow-card transition-colors placeholder:text-muted-foreground hover:border-border focus-visible:border-border-strong focus-visible:ring-0 ${
+                className={`h-8 w-full rounded-panel border border-transparent bg-transparent pl-8 text-aux text-foreground transition-colors placeholder:text-muted-foreground focus:bg-transparent focus-visible:border-border-strong focus-visible:ring-0 ${
                   props.searchQuery ? 'pr-8' : 'pr-3'
                 }`}
               />
@@ -443,21 +443,6 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                 </Button>
               ) : null}
             </div>
-
-            <Tooltip content={t('rail.newChat')} placement="bottom">
-              <Button
-                id="rail-grouped-new-chat-btn"
-                data-testid="rail-new-chat-btn"
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t('rail.newChat')}
-                className="shrink-0 rounded-full border border-border-subtle bg-card text-foreground shadow-card transition-colors hover:border-border hover:bg-card-hover active:bg-card-active"
-                onClick={() => props.onNewChat('session')}
-              >
-                <Plus size={16} strokeWidth={2} aria-hidden="true" />
-              </Button>
-            </Tooltip>
           </div>
 
           <div
@@ -631,6 +616,20 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
               {doneSection.items.map((item) => renderMixedEntry(item, true))}
             </RailDoneFooterSection>
           ) : null}
+
+          <RailBrandFooter
+            gatewayConnected={props.gatewayConnected}
+            connectionStatus={props.connectionStatus}
+            gateways={props.gateways}
+            appUpdate={props.appUpdate}
+            onOpenSettings={props.onOpenSettings}
+            onDownloadUpdate={props.onDownloadUpdate}
+            onInstallUpdate={props.onInstallUpdate}
+            onOpenAbout={props.onOpenAbout}
+            onReconnectGateway={props.onReconnectGateway}
+            onDisconnectGateway={props.onDisconnectGateway}
+            onManageGateways={props.onManageGateways}
+          />
         </div>
       )}
 

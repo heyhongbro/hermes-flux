@@ -7,6 +7,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   IPlatformBridge,
   SystemInfo,
+  WindowControlState,
   GatewayAuthResult,
   WorkspaceDirEntry,
   SaveFileItemOptions,
@@ -140,9 +141,10 @@ const bridge: HermesDesktopBridge = {
   unmaximize: () => ipcRenderer.invoke('window:unmaximize'),
   close: () => ipcRenderer.invoke('window:close'),
   isMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+  isFullScreen: () => ipcRenderer.invoke('window:is-fullscreen'),
   activateWindow: () => ipcRenderer.invoke('window:activate'),
   onWindowStateChange: (callback) => {
-    const handler = (_event: unknown, state: { isMaximized: boolean }) => callback(state);
+    const handler = (_event: unknown, state: WindowControlState) => callback(state);
     ipcRenderer.on('window:state-changed', handler);
     return () => {
       ipcRenderer.removeListener('window:state-changed', handler);

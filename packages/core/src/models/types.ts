@@ -116,8 +116,9 @@ export function normalizeSessionsResult(payload: unknown): Array<{
       const rawTs = s.last_active ?? s.started_at ?? s.created_at ?? 0;
       const numTs = typeof rawTs === 'number' ? (rawTs > 1e11 ? rawTs : rawTs * 1000) : Date.parse(String(rawTs)) || 0;
 
-      const timeStr = numTs > 0
-        ? new Date(numTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      const d = numTs > 0 ? new Date(numTs) : null;
+      const timeStr = d
+        ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
         : '近期';
 
       return {

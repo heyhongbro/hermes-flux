@@ -515,6 +515,7 @@ function renderTreeNodesRecursive(
   return nodes
     .map((node) => {
       const normPath = normalizeWorkspacePath(node.path);
+      const isHiddenEntry = node.name.startsWith('.');
       if (node.isDirectory) {
         const isExpanded = forceExpandAll || expandedSet.has(normPath);
         const padLeft = 8 + depth * 12;
@@ -527,7 +528,7 @@ function renderTreeNodesRecursive(
             ? renderTreeNodesRecursive(node.children, depth + 1, expandedSet, activePath, forceExpandAll)
             : '';
         return `
-          <button type="button" class="inspector-tree-row inspector-tree-dir ${isExpanded ? 'expanded' : ''}" data-tree-dir="${escapeInspectorHtml(normPath)}" title="${escapeInspectorHtml(normPath)}" aria-expanded="${isExpanded ? 'true' : 'false'}" style="padding-left: ${padLeft}px;">
+          <button type="button" class="inspector-tree-row inspector-tree-dir ${isExpanded ? 'expanded' : ''} ${isHiddenEntry ? 'is-hidden-entry' : ''}" data-tree-dir="${escapeInspectorHtml(normPath)}" title="${escapeInspectorHtml(normPath)}" aria-expanded="${isExpanded ? 'true' : 'false'}" style="padding-left: ${padLeft}px;">
             <span class="inspector-tree-chevron">${chevron}</span>
             ${folderIcon}
             <span class="inspector-tree-label">${escapeInspectorHtml(node.name)}</span>
@@ -540,7 +541,7 @@ function renderTreeNodesRecursive(
       const padLeft = 20 + depth * 12;
       const icon = renderFileTypeIcon(node.path, 'inspector-tree-file-icon');
       return `
-        <button type="button" class="inspector-tree-row inspector-tree-file ${isActive ? 'active' : ''}" data-tree-file="${escapeInspectorHtml(normPath)}" title="${escapeInspectorHtml(normPath)}" style="padding-left: ${padLeft}px;">
+        <button type="button" class="inspector-tree-row inspector-tree-file ${isActive ? 'active' : ''} ${isHiddenEntry ? 'is-hidden-entry' : ''}" data-tree-file="${escapeInspectorHtml(normPath)}" title="${escapeInspectorHtml(normPath)}" style="padding-left: ${padLeft}px;">
           ${icon}
           <span class="inspector-tree-label">${escapeInspectorHtml(node.name)}</span>
         </button>
@@ -725,6 +726,7 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
   if (opts.deliverables.length === 0) {
     listHtml = `
       <div class="inspector-tree-status" data-testid="desktop-artifacts-empty">
+        <svg class="inspector-artifacts-empty-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
         <div>${escapeInspectorHtml(t('inspector.artifactsEmpty'))}</div>
         <div class="inspector-tree-error-detail">${escapeInspectorHtml(t('inspector.artifactsEmptySub'))}</div>
       </div>
@@ -873,16 +875,13 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
       ? 'inspector-tree-list inspector-artifacts-grid'
       : 'inspector-tree-list inspector-artifacts-list';
 
-  return `
-    <div class="inspector-file-tree-pane inspector-artifacts-pane" data-testid="desktop-artifacts-pane" data-view-mode="${viewMode}" data-select-mode="${
-      selectMode ? 'true' : 'false'
-    }">
-      <div class="inspector-tree-header">
-        <div class="inspector-tree-title" title="${escapeInspectorHtml(t('inspector.artifactsTitle'))}">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; opacity: 0.75;"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>
-          <span class="inspector-tree-title-text">${escapeInspectorHtml(t('inspector.artifactsTitle'))}</span>
-        </div>
-        <div class="inspector-tree-actions">
+  const isEmptyDeliverables = opts.deliverables.length === 0;
+  const headerActionsHtml = isEmptyDeliverables
+    ? `
+          <button type="button" id="btn-file-tree-toggle" class="icon-btn" title="${t('inspector.fileTreeCollapse')}">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </button>`
+    : `
           <span class="inspector-artifact-count">${opts.deliverables.length}</span>
           <button type="button" id="btn-artifacts-select-mode" data-testid="desktop-artifacts-select-toggle" class="icon-btn ${
             selectMode ? 'active' : ''
@@ -902,16 +901,31 @@ export function renderInspectorArtifactsPane(opts: ArtifactsPaneRenderOptions): 
           </button>
           <button type="button" id="btn-file-tree-toggle" class="icon-btn" title="${t('inspector.fileTreeCollapse')}">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-          </button>
-        </div>
-      </div>
+          </button>`;
 
+  const searchBarHtml = isEmptyDeliverables
+    ? ''
+    : `
       <div class="inspector-tree-search-wrap">
         <div class="inspector-tree-search-box">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="inspector-tree-search-icon"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input id="inspector-artifacts-filter-input" class="inspector-tree-filter-input" type="text" placeholder="${escapeInspectorHtml(t('inspector.artifactsFilterPlaceholder'))}" value="${escapeInspectorHtml(query)}" autocomplete="off" spellcheck="false" />
         </div>
+      </div>`;
+
+  return `
+    <div class="inspector-file-tree-pane inspector-artifacts-pane" data-testid="desktop-artifacts-pane" data-empty="${isEmptyDeliverables ? 'true' : 'false'}" data-view-mode="${viewMode}" data-select-mode="${
+      selectMode ? 'true' : 'false'
+    }">
+      <div class="inspector-tree-header">
+        <div class="inspector-tree-title" title="${escapeInspectorHtml(t('inspector.artifactsTitle'))}">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; opacity: 0.75;"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          <span class="inspector-tree-title-text">${escapeInspectorHtml(t('inspector.artifactsTitle'))}</span>
+        </div>
+        <div class="inspector-tree-actions">${headerActionsHtml}</div>
       </div>
+
+      ${searchBarHtml}
 
       ${chipsHtml}
 

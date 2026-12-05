@@ -17,6 +17,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { buildLeftRailModel } from '@hermes-flux/ui';
 import { createRenderCoordinator } from '../../dist/renderer/renderCoordinator.mjs';
 
 function createHarness(overrides = {}) {
@@ -681,6 +682,316 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
       assert.equal(stream.props.has('overflow-anchor'), false);
     } finally {
       dom.restore();
+    }
+  });
+
+  await t.test('P10. data-fullscreen 属性切换与 React 壳岛回调/指纹去重接线', async () => {
+    const saved = {
+      document: globalThis.document,
+      window: globalThis.window,
+      raf: globalThis.requestAnimationFrame,
+      gcs: globalThis.getComputedStyle,
+      htmlElement: globalThis.HTMLElement,
+    };
+    const FakeIFrame = function HTMLIFrameElement() {};
+    const makeDomNode = (tag, id = '') => {
+      const node = {
+        id,
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        nodeName: tag.toUpperCase(),
+        namespaceURI: 'http://www.w3.org/1999/xhtml',
+        isConnected: true,
+        innerHTML: '',
+        className: '',
+        style: { setProperty() {}, getPropertyValue: () => '', removeProperty() {} },
+        dataset: {},
+        attributes: {},
+        children: [],
+        childNodes: [],
+        childElementCount: 0,
+        parentNode: null,
+        ownerDocument: null,
+        setAttribute(k, v) {
+          node.attributes[k] = String(v);
+          if (k === 'id') node.id = String(v);
+        },
+        getAttribute(k) {
+          return k in node.attributes ? node.attributes[k] : null;
+        },
+        removeAttribute(k) {
+          delete node.attributes[k];
+        },
+        hasAttribute(k) {
+          return k in node.attributes;
+        },
+        appendChild(child) {
+          child.parentNode = node;
+          node.children.push(child);
+          node.childNodes.push(child);
+          node.childElementCount = node.children.length;
+          return child;
+        },
+        insertBefore(child) {
+          return node.appendChild(child);
+        },
+        removeChild(child) {
+          const i = node.children.indexOf(child);
+          if (i >= 0) {
+            node.children.splice(i, 1);
+            node.childNodes.splice(i, 1);
+            node.childElementCount = node.children.length;
+          }
+          return child;
+        },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        removeEventListener() {},
+        focus() {},
+        blur() {},
+        click() {},
+        contains: () => false,
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }),
+      };
+      return node;
+    };
+
+    const rootEl = makeDomNode('div', 'flux-app-root');
+    const titlebarHost = makeDomNode('div', 'react-titlebar-host');
+    const leftRailHost = makeDomNode('div', 'react-leftrail-host');
+    const navHost = makeDomNode('div', 'react-prompt-navigator-host');
+    const streamEl = makeObservableStream('conversation-stream', 1000, 800).el;
+    const htmlEl = makeDomNode('html', 'html');
+    const bodyEl = makeDomNode('body', 'body');
+    const headEl = makeDomNode('head', 'head');
+    const elements = new Map([
+      ['flux-app-root', rootEl],
+      ['conversation-stream', streamEl],
+      ['react-titlebar-host', titlebarHost],
+      ['react-leftrail-host', leftRailHost],
+      ['react-prompt-navigator-host', navHost],
+    ]);
+
+    const doc = {
+      nodeType: 9,
+      documentElement: htmlEl,
+      body: bodyEl,
+      head: headEl,
+      activeElement: null,
+      createElement: (tag) => {
+        const el = makeDomNode(tag);
+        el.ownerDocument = doc;
+        return el;
+      },
+      createElementNS: (_ns, tag) => {
+        const el = makeDomNode(tag);
+        el.ownerDocument = doc;
+        return el;
+      },
+      createTextNode: (v) => ({ nodeType: 3, nodeValue: v, textContent: v, parentNode: null, ownerDocument: doc }),
+      createComment: (v) => ({ nodeType: 8, nodeValue: v, parentNode: null, ownerDocument: doc }),
+      getElementById: (id) => elements.get(id) ?? null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    doc.defaultView = { HTMLIFrameElement: FakeIFrame, Event: globalThis.Event || function Event() {} };
+    for (const el of [htmlEl, bodyEl, headEl, rootEl, titlebarHost, leftRailHost, navHost]) {
+      el.ownerDocument = doc;
+    }
+    globalThis.document = doc;
+    globalThis.window = {
+      ...doc.defaultView,
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    };
+    globalThis.requestAnimationFrame = (cb) => {
+      cb();
+      return 1;
+    };
+    globalThis.getComputedStyle = () => ({ paddingBottom: '0px', getPropertyValue: () => '' });
+    globalThis.HTMLElement = saved.htmlElement ?? class HTMLElement {};
+
+    const findByAttr = (node, attr, val) => {
+      if (!node || typeof node !== 'object') return null;
+      if (node.attributes?.[attr] === val) return node;
+      for (const child of node.children || []) {
+        const found = findByAttr(child, attr, val);
+        if (found) return found;
+      }
+      return null;
+    };
+    const invokeClick = (node) => {
+      const propsKey = Object.keys(node || {}).find((k) => k.startsWith('__reactProps$'));
+      return propsKey ? node[propsKey]?.onClick?.({ stopPropagation() {}, preventDefault() {} }) : undefined;
+    };
+
+    try {
+      let maxCalls = 0;
+      let newChatCalls = [];
+      let sectionDataLoads = [];
+      let navUpdateCalls = 0;
+      let leftSnapshotReads = 0;
+      let syncPromptNavCalls = 0;
+      let settleInitialBottomCalls = 0;
+      let fullscreenAttrWrites = 0;
+      const origHtmlSetAttr = htmlEl.setAttribute.bind(htmlEl);
+      htmlEl.setAttribute = (k, v) => {
+        if (k === 'data-fullscreen') fullscreenAttrWrites += 1;
+        origHtmlSetAttr(k, v);
+      };
+      const stableLeftSnap = {
+        model: buildLeftRailModel({
+          activeSessionId: 'sess-test',
+          sessions: [],
+          profileName: 'default',
+          profiles: [],
+          groups: [],
+          searchQuery: '',
+        }),
+        collapsed: false,
+        searchQuery: '',
+        gatewayConnected: true,
+        connectionStatus: 'connected',
+        gateways: [],
+      };
+      let currentLeftSnap = stableLeftSnap;
+      let titlebarMaximized = false;
+      const { coordinator, state } = createHarness({
+        getTitlebarSnapshot: () => ({
+          platform: 'windows',
+          title: 'Flux',
+          isMaximized: titlebarMaximized,
+          gatewayConnected: true,
+          leftRailCollapsed: false,
+          inspectorCollapsed: true,
+          connectionStatus: 'connected',
+          gateways: [],
+        }),
+        getLeftRailSnapshot: () => {
+          leftSnapshotReads += 1;
+          return currentLeftSnap;
+        },
+        createLeftRailActions: () => ({
+          onNewChat: (mode) => newChatCalls.push(mode),
+        }),
+        getPromptNavigatorSnapshot: () => ({
+          prompts: [],
+          activeIndex: -1,
+          hasOlder: false,
+          isLoadingOlder: false,
+        }),
+        syncPromptNavigator: () => {
+          syncPromptNavCalls += 1;
+        },
+        settleInitialBottom: () => {
+          settleInitialBottomCalls += 1;
+        },
+        ensureSettingsSectionData: (sec) => sectionDataLoads.push(sec),
+        onMaximizeWindow: async () => {
+          maxCalls += 1;
+          state.isFullScreen = !state.isFullScreen;
+        },
+        setPromptNavigatorUpdateHandler: (fn) => {
+          if (typeof fn === 'function') navUpdateCalls += 1;
+        },
+      });
+      state.platform = 'windows';
+      state.isFullScreen = false;
+      state.isMaximized = false;
+      state.appUpdate = { status: 'downloading', downloadPercent: 20 };
+
+      coordinator.render();
+      assert.equal(htmlEl.getAttribute('data-fullscreen'), 'false');
+      assert.equal(fullscreenAttrWrites, 1);
+      assert.equal(navUpdateCalls, 1);
+      assert.equal(syncPromptNavCalls, 1);
+      assert.equal(settleInitialBottomCalls, 1);
+      const readsAfter1 = leftSnapshotReads;
+
+      // Re-render unchanged -> fingerprint skips updateReactLeftRail (only 1 read, not 2) and dedups data-fullscreen write
+      coordinator.render();
+      assert.equal(fullscreenAttrWrites, 1);
+      assert.equal(leftSnapshotReads, readsAfter1 + 1);
+      assert.equal(syncPromptNavCalls, 2);
+      assert.equal(settleInitialBottomCalls, 2);
+
+      // Change leftSnap reference & flip isFullScreen + isMaximized -> pushes both leftRail & fullscreen & titlebar
+      currentLeftSnap = { ...stableLeftSnap };
+      state.isFullScreen = true;
+      titlebarMaximized = true;
+      state.isMaximized = true;
+      const readsBeforeSnapChange = leftSnapshotReads;
+      coordinator.render();
+      assert.equal(htmlEl.getAttribute('data-fullscreen'), 'true');
+      assert.equal(fullscreenAttrWrites, 2);
+      assert.equal(leftSnapshotReads, readsBeforeSnapChange + 2);
+
+      // Change appUpdate with same leftSnap reference -> gwKey mismatch pushes leftRail update
+      state.appUpdate = { status: 'downloading', downloadPercent: 80 };
+      const readsBeforeGwChange = leftSnapshotReads;
+      coordinator.render();
+      assert.equal(leftSnapshotReads, readsBeforeGwChange + 2);
+
+      const flushReact = async () => {
+        for (let i = 0; i < 4; i += 1) {
+          await new Promise((r) => {
+            const mc = new MessageChannel();
+            mc.port1.onmessage = () => {
+              mc.port1.close();
+              r();
+            };
+            mc.port2.postMessage(null);
+          });
+        }
+      };
+
+      await flushReact();
+      const maxBtn = findByAttr(titlebarHost, 'id', 'win-max-btn');
+      assert.ok(maxBtn, 'Titlebar should mount maximize button');
+      const maxTitleWhenTrue = maxBtn.attributes?.title;
+      titlebarMaximized = false;
+      state.isMaximized = false;
+      coordinator.render();
+      await flushReact();
+      assert.notEqual(findByAttr(titlebarHost, 'id', 'win-max-btn')?.attributes?.title, maxTitleWhenTrue, 'syncTitlebar must update maximize glyph/title when state.isMaximized flips');
+
+      const navBeforeMax = syncPromptNavCalls;
+      await invokeClick(maxBtn);
+      assert.equal(maxCalls, 1);
+      assert.equal(syncPromptNavCalls, navBeforeMax + 1, 'onMaximize handler must invoke render() after onMaximizeWindow resolves');
+      assert.equal(htmlEl.getAttribute('data-fullscreen'), 'false');
+
+      const newChatBtn = findByAttr(titlebarHost, 'id', 'titlebar-new-chat-btn');
+      assert.ok(newChatBtn, 'Titlebar should mount new chat button');
+      invokeClick(newChatBtn);
+      assert.deepEqual(newChatCalls, ['session']);
+
+      const aboutBtn = findByAttr(leftRailHost, 'id', 'rail-download-update-btn');
+      assert.ok(aboutBtn, 'LeftRail should mount RailBrandFooter update button when downloading');
+      invokeClick(aboutBtn);
+      assert.equal(state.settingsSection, 'about');
+      assert.equal(state.isSettingsOpen, true);
+      assert.ok(sectionDataLoads.includes('about'));
+
+      const gwBtn = findByAttr(leftRailHost, 'id', 'rail-gateway-health-btn');
+      assert.ok(gwBtn);
+      invokeClick(gwBtn);
+      assert.equal(state.settingsSection, 'gateway');
+
+      await flushReact();
+      coordinator.dispose();
+      await flushReact();
+    } finally {
+      globalThis.document = saved.document;
+      globalThis.window = saved.window;
+      globalThis.requestAnimationFrame = saved.raf;
+      globalThis.getComputedStyle = saved.gcs;
+      globalThis.HTMLElement = saved.htmlElement;
     }
   });
 });

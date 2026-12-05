@@ -1,9 +1,9 @@
 /**
- * 左轨共享会话组织原语：项目/文件夹容器折叠节、hover「完成/恢复」胶囊与底部「已完成」抽屉
+ * 左轨共享会话组织原语：项目/文件夹容器折叠节、hover「完成/恢复」纯图标按钮与底部「已完成」抽屉
  *
  * 【设计意图 (Why)】
  *   让经典双轨 (`LeftRail.tsx`) 与单栏分组 (`GroupedLeftRail.tsx`) 共用同一套扁平顶级容器折叠渲染、
- *   hover「✓ 完成 / ↺ 恢复」动作胶囊及底部停靠「已完成」抽屉，杜绝双份同构样式与逻辑分叉。
+ *   hover「✓ / ↺」纯图标按钮（配合全局 Tooltip）及底部停靠「已完成」抽屉，杜绝双份同构样式与逻辑分叉。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. `<button>` 内部禁止嵌套第二个 `<button>`：容器标题行的折叠触发按钮与右侧 hover `+` 按钮
@@ -25,7 +25,7 @@ import { Tooltip } from './primitives/Tooltip.js';
 import type { RailRowHoverAction } from './RailEntityRow.js';
 
 /**
- * 构造行内右侧 hover「✓ 完成」/「↺ 恢复」极简哑光胶囊配置；缺省回调时返回 undefined。
+ * 构造行内右侧 hover「✓ / ↺」纯图标按钮及 Tooltip 配置；缺省回调时返回 undefined。
  */
 export function buildDoneHoverAction(params: {
   isDone: boolean;
@@ -36,7 +36,7 @@ export function buildDoneHoverAction(params: {
   if (params.isDone) {
     if (!params.onRestoreDone) return undefined;
     return {
-      label: t('rail.restoreShort'),
+      label: t('rail.restoreAction'),
       icon: 'restore',
       ariaLabel: t('rail.restoreAria', { name: params.title }),
       onAction: params.onRestoreDone,
@@ -44,7 +44,7 @@ export function buildDoneHoverAction(params: {
   }
   if (!params.onRequestMarkDone) return undefined;
   return {
-    label: t('rail.markDoneShort'),
+    label: t('rail.markDoneAction'),
     icon: 'done',
     ariaLabel: t('rail.markDoneAria', { name: params.title }),
     onAction: params.onRequestMarkDone,
@@ -108,12 +108,12 @@ export function RailOrgContainerSection({
           onClick={onToggle}
           className="flex min-h-7 min-w-0 flex-1 items-center gap-2 text-left"
         >
+          <span className="truncate">{name}</span>
           <ChevronRight
             size={14}
             aria-hidden="true"
-            className="flux-grouped-section__chevron shrink-0 text-muted-foreground"
+            className="flux-grouped-section__chevron ml-auto shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
           />
-          <span className="truncate">{name}</span>
         </button>
 
         {onNewChat ? (
@@ -180,7 +180,7 @@ export function RailDoneFooterSection({
 }: RailDoneFooterSectionProps): React.ReactElement {
   return (
     <section
-      className={`flux-grouped-section flux-rail-done-footer shrink-0 border-t border-border-subtle bg-sidebar px-2 py-1${className ? ` ${className}` : ''}`}
+      className={`flux-grouped-section flux-rail-done-footer shrink-0 bg-sidebar px-2 py-1${className ? ` ${className}` : ''}`}
       data-section="done"
       data-expanded={expanded ? 'true' : 'false'}
     >
@@ -191,14 +191,14 @@ export function RailDoneFooterSection({
         aria-expanded={expanded}
         aria-controls="rail-done-nested-list"
         onClick={onToggle}
-        className="flex min-h-8 w-full shrink-0 items-center gap-2 rounded-card px-2 py-1 text-left text-aux font-medium text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+        className="group flex min-h-8 w-full shrink-0 items-center gap-2 rounded-card px-2 py-1 text-left text-aux font-medium text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
       >
+        <span className="truncate">{t('rail.done')}</span>
         <ChevronRight
           size={14}
           aria-hidden="true"
-          className="flux-grouped-section__chevron shrink-0 text-muted-foreground"
+          className="flux-grouped-section__chevron ml-auto shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
         />
-        <span className="truncate">{t('rail.done')}</span>
       </button>
 
       <div

@@ -176,3 +176,22 @@ test('桌面主进程接线守卫：window.ts 与 index.ts 消费纯图标决策
   assert.ok(mainSrc.includes("path.join(__dirname, '../build')"), 'main/index.ts 必须指向构建产物中的 build 目录');
   assert.ok(mainSrc.includes('dock: app.dock'), 'main/index.ts 必须注入 app.dock');
 });
+
+test('macOS 交通灯垂直居中与全屏状态广播守卫', () => {
+  const winSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/desktop/src/main/window.ts'), 'utf8');
+  const ipcSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/desktop/src/main/ipc.ts'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/desktop/src/renderer/styles.css'), 'utf8');
+
+  assert.ok(
+    winSrc.includes('trafficLightPosition: isMac ? { x: 14, y: 16 } : undefined'),
+    '48px 顶栏中红绿灯 y 须设为 16 以补偿原生 2px 顶边距并与按钮中心（24px）共线',
+  );
+  assert.ok(winSrc.includes('isFullScreen: true'), 'enter-full-screen 必须广播 isFullScreen: true');
+  assert.ok(winSrc.includes('isFullScreen: false'), 'leave-full-screen 必须广播 isFullScreen: false');
+  assert.ok(winSrc.includes("win.on('resize'"), 'window.ts 必须在 resize 时提前探测全屏态变化避免红绿灯重叠');
+  assert.ok(ipcSrc.includes("ipcMain.handle('window:is-fullscreen'"), 'ipc.ts 必须暴露 window:is-fullscreen 探针');
+  assert.ok(
+    cssSrc.includes('html[data-platform="macos"][data-fullscreen="true"]') && cssSrc.includes('--geo-titlebar-left-inset: 8px'),
+    'macOS 全屏下必须将顶栏左侧让位收敛回 8px',
+  );
+});

@@ -1181,3 +1181,161 @@ test('M1.3 wakeSlot protects in-flight CONNECTING/HANDSHAKING sockets, skips aut
     wakePool.disconnectAll(true);
   }
 });
+
+test('M1.3 GatewayConnectionPool version, protocolMode & gateway.ready health transitions', async () => {
+  const sockets = [];
+  let authVersion = '1.4.2';
+  let healthEvents = 0;
+  let nextAuth = async () => ({
+    ok: true,
+    ticket: `tk-${sockets.length}`,
+    latency: 11,
+    version: authVersion,
+    installId: 'inst-ver',
+  });
+
+  const pool = new GatewayConnectionPool({
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    socketFactory: (url) => {
+      const sent = [];
+      const sock = {
+        url,
+        readyState: RPC_SOCKET_READY_STATE.CONNECTING,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        sent,
+        send(raw) {
+          const frame = JSON.parse(raw);
+          sent.push(frame);
+        },
+        close() {
+          sock.readyState = RPC_SOCKET_READY_STATE.CLOSED;
+          sock.onclose?.();
+        },
+        triggerOpen() {
+          sock.readyState = RPC_SOCKET_READY_STATE.OPEN;
+          sock.onopen?.();
+        },
+        deliver(payload) {
+          sock.onmessage?.({ data: JSON.stringify(payload) });
+        },
+      };
+      sockets.push(sock);
+      return sock;
+    },
+    authenticateGateway: () => nextAuth(),
+  });
+
+  const unsub = pool.onHealthChange(() => {
+    healthEvents += 1;
+  });
+
+  try {
+    pool.addGateway({ id: 'gw-v', name: 'VerBox', url: 'http://127.0.0.1:9940' });
+    const connectP = pool.connectGateway('gw-v');
+    await flushMicrotasks();
+    sockets[0].triggerOpen();
+    sockets[0].deliver({ jsonrpc: '2.0', id: sockets[0].sent[0].id, result: { pong: true } });
+    await connectP;
+    await flushMicrotasks();
+
+    let summary = pool.getHealthSummary();
+    let slotHealth = summary.slots.find((s) => s.gatewayId === 'gw-v');
+    assert.equal(slotHealth?.version, '1.4.2');
+    assert.equal(slotHealth?.protocolMode, 'classic');
+
+    // Transition to canonical via gateway.ready emits health; duplicate ready with same authority does not
+    const eventsBeforeReady = healthEvents;
+    sockets[0].deliver({
+      jsonrpc: '2.0',
+      method: 'gateway.ready',
+      params: { session_authority: true, replay_epoch: 'ep-1' },
+    });
+    assert.equal(healthEvents, eventsBeforeReady + 1);
+    slotHealth = pool.getHealthSummary().slots.find((s) => s.gatewayId === 'gw-v');
+    assert.equal(slotHealth?.protocolMode, 'canonical');
+
+    sockets[0].deliver({
+      jsonrpc: '2.0',
+      method: 'gateway.ready',
+      params: { session_authority: true, replay_epoch: 'ep-2' },
+    });
+    assert.equal(healthEvents, eventsBeforeReady + 1);
+
+    // Trigger resolveUrl reconnect path returning updated version
+    authVersion = '1.4.3';
+    sockets[0].close();
+    const client = pool.getSlot('gw-v')?.client;
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) {
+      await flushMicrotasks();
+    }
+    assert.equal(pool.getSlot('gw-v')?.version, '1.4.3');
+    sockets.at(-1).triggerOpen();
+    sockets.at(-1).deliver({ jsonrpc: '2.0', id: sockets.at(-1).sent[0].id, result: { pong: true } });
+    await flushMicrotasks();
+    assert.equal(pool.getHealthSummary().slots.find((s) => s.gatewayId === 'gw-v')?.version, '1.4.3');
+
+    // Reconnect omitting version & installId preserves existing values
+    nextAuth = async () => ({ ok: true, ticket: 'tk-omit', latency: 5 });
+    sockets.at(-1).close();
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks();
+    assert.equal(pool.getSlot('gw-v')?.version, '1.4.3');
+    assert.equal(pool.getSlot('gw-v')?.installId, 'inst-ver');
+    sockets.at(-1).triggerOpen();
+    sockets.at(-1).deliver({ jsonrpc: '2.0', id: sockets.at(-1).sent[0].id, result: { pong: true } });
+    await flushMicrotasks();
+
+    // Reconnect updating installId only
+    nextAuth = async () => ({ ok: true, ticket: 'tk-inst2', latency: 6, installId: 'inst-2' });
+    sockets.at(-1).close();
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks();
+    assert.equal(pool.getSlot('gw-v')?.installId, 'inst-2');
+    sockets.at(-1).triggerOpen();
+    sockets.at(-1).deliver({ jsonrpc: '2.0', id: sockets.at(-1).sent[0].id, result: { pong: true } });
+    await flushMicrotasks();
+
+    // Auth throw & soft failure emit health without setting offline; authError sets offline; recovery resets authError
+    sockets.at(-1).close();
+    const beforeThrow = healthEvents;
+    nextAuth = async () => { throw new Error('net down'); };
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks();
+    assert.ok(healthEvents > beforeThrow);
+    assert.equal(pool.getSlot('gw-v')?.authError, false);
+
+    const beforeSoft = healthEvents;
+    nextAuth = async () => ({ ok: false, authError: false, message: 'temp' });
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks();
+    assert.ok(healthEvents > beforeSoft);
+    assert.equal(pool.getSlot('gw-v')?.authError, false);
+    assert.notEqual(pool.getSlot('gw-v')?.phase, 'offline');
+
+    nextAuth = async () => ({ ok: false, authError: true, message: '401' });
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks();
+    assert.equal(pool.getSlot('gw-v')?.authError, true);
+    assert.equal(pool.getSlot('gw-v')?.connected, false);
+    assert.equal(pool.getSlot('gw-v')?.phase, 'offline');
+
+    nextAuth = async () => ({ ok: true, ticket: 'tk-rec', latency: 7 });
+    client?.connect();
+    for (let i = 0; i < 6; i += 1) await flushMicrotasks();
+    assert.equal(pool.getSlot('gw-v')?.authError, false);
+
+    // Disconnected slot clears protocolMode while retaining version
+    pool.disconnectGateway('gw-v', true);
+    slotHealth = pool.getHealthSummary().slots.find((s) => s.gatewayId === 'gw-v');
+    assert.equal(slotHealth?.protocolMode, undefined);
+    assert.equal(slotHealth?.version, '1.4.3');
+  } finally {
+    unsub();
+    pool.disconnectAll(true);
+  }
+});

@@ -220,4 +220,48 @@ test('DesktopCacheBridge 客户端缓存双向桥接测试套件', async (t) => 
     const vm = toMessageViewModel(row, 'gateway2');
     assert.equal(vm.gatewayId, 'gateway2');
   });
+
+  await t.test('8. persistAgentsToCache 只读取 canonical_session.last_active 并忽略普通会话 last_session', () => {
+    let writtenRows = [];
+    const mockCache = {
+      writeAgents: async (rows) => {
+        writtenRows = rows;
+      },
+    };
+    persistAgentsToCache(
+      [
+        {
+          name: 'default',
+          displayName: '大总管',
+          last_session: {
+            preview: '普通会话',
+            last_active: 1796313139,
+          },
+          canonical_session: {
+            id: 'fc-default',
+            title: 'Bot Chat',
+            preview: 'OK',
+            last_active: 1796135199,
+            message_count: 10,
+          },
+        },
+        {
+          name: 'empty-bot',
+          displayName: 'Empty',
+          last_session: { preview: '普通会话', last_active: 1796313139 },
+          canonical_session: { id: 'fc-empty', title: 'Bot Chat', preview: '', last_active: 1796313139, message_count: 0 },
+        },
+        {
+          name: 'live-count-bot',
+          displayName: 'LiveCount',
+          canonical_session: { id: 'fc-live', title: 'Bot Chat', preview: '', last_active: 1796135200, live_message_count: 5 },
+        },
+      ],
+      mockCache,
+    );
+    assert.equal(writtenRows.length, 3);
+    assert.equal(writtenRows[0].lastSessionLastActive, 1796135199000);
+    assert.equal(writtenRows[1].lastSessionLastActive, undefined);
+    assert.equal(writtenRows[2].lastSessionLastActive, 1796135200000);
+  });
 });

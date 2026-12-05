@@ -106,9 +106,18 @@ export function orchestrateUnifiedLeftRail(input: UnifiedLeftRailInput): Unified
   const botCards: BotCardItem[] = (input.profiles || [])
     .filter((p) => p && typeof p.name === 'string' && p.name.trim().length > 0)
     .map((p) => {
-      const lastActiveRaw = p.last_session?.last_active ?? p.last_session?.started_at ?? p.timestamp;
+      const cs = p.canonical_session;
+      const previewText = typeof cs?.preview === 'string' ? cs.preview.trim() : '';
+      const msgCount =
+        typeof cs?.live_message_count === 'number'
+          ? cs.live_message_count
+          : typeof cs?.message_count === 'number'
+            ? cs.message_count
+            : undefined;
+      const hasCanonicalHistory = Boolean(cs && (previewText.length > 0 || msgCount === undefined || msgCount > 0));
+      const lastActiveRaw = (hasCanonicalHistory ? (cs?.last_active ?? cs?.started_at) : undefined) ?? p.timestamp;
       const ts = toIdempotentTimestamp(lastActiveRaw, 0);
-      const snippetRaw = p.lastMessage ?? p.last_session?.preview ?? '';
+      const snippetRaw = p.lastMessage ?? (hasCanonicalHistory ? (cs?.preview ?? '') : '');
       return {
         name: p.name.trim(),
         displayName: p.displayName?.trim() || p.name.trim(),

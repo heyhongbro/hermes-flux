@@ -129,4 +129,5 @@ test('UpdatePanel renders idle, checking, up-to-date, available with forceUpdate
     }),
   );
   assert.match(errorHtml, /timeout/);
+  assert.match(errorHtml, /text-destructive/);
 });

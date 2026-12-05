@@ -106,4 +106,78 @@ test('normalizeAgentProfile - ID与显示名称解耦及别名归一化测试', 
     const noMeta = normalizeAgentProfile({ name: 'default' });
     assert.equal(noMeta.isDefault, true);
   });
+
+  await t.test('10. canonical_session 完整透传并与 last_session 解耦', () => {
+    const profile = normalizeAgentProfile({
+      name: 'default',
+      last_session: {
+        id: 'regular-sess-1',
+        title: '普通会话',
+        preview: '先纠正一个判断',
+        started_at: 1796310585,
+        last_active: 1796313139,
+      },
+      canonical_session: {
+        id: '20261011_145658_fd12d2',
+        resolved_id: '20261011_145658_fd12d2',
+        root_title: 'Bot Chat',
+        title: 'Bot Chat',
+        preview: 'OK',
+        started_at: 1791730618.38,
+        last_active: 1796135199.47,
+        message_count: 861,
+        live_message_count: 3086,
+      },
+    });
+    assert.deepEqual(profile.canonical_session, {
+      id: '20261011_145658_fd12d2',
+      resolved_id: '20261011_145658_fd12d2',
+      root_title: 'Bot Chat',
+      title: 'Bot Chat',
+      preview: 'OK',
+      started_at: 1791730618.38,
+      last_active: 1796135199.47,
+      message_count: 861,
+      live_message_count: 3086,
+    });
+    assert.equal(profile.last_session?.preview, '先纠正一个判断');
+  });
+
+  await t.test('11. canonical_session 脏类型字段剔除、live_message_count=null/0 保留及非法根节点降级', () => {
+    const nullCanonical = normalizeAgentProfile({ name: 'default', canonical_session: null });
+    assert.equal(nullCanonical.canonical_session, undefined);
+
+    const strCanonical = normalizeAgentProfile({ name: 'default', canonical_session: 'invalid' });
+    assert.equal(strCanonical.canonical_session, undefined);
+
+    const liveNull = normalizeAgentProfile({
+      name: 'default',
+      canonical_session: {
+        id: 'cs-1',
+        live_message_count: null,
+        message_count: 0,
+      },
+    });
+    assert.deepEqual(liveNull.canonical_session, {
+      id: 'cs-1',
+      message_count: 0,
+      live_message_count: null,
+    });
+
+    const badFields = normalizeAgentProfile({
+      name: 'default',
+      canonical_session: {
+        id: 1,
+        resolved_id: 2,
+        root_title: 3,
+        title: 4,
+        preview: 5,
+        last_active: '6',
+        started_at: '7',
+        message_count: '8',
+        live_message_count: '9',
+      },
+    });
+    assert.deepEqual(badFields.canonical_session, {});
+  });
 });

@@ -267,11 +267,11 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
     const rail = document.getElementById('flux-left-rail');
     const station = document.getElementById('flux-station-rail');
     const searchInput = document.getElementById('session-search-input');
-    const newChatBtn = document.getElementById('rail-grouped-new-chat-btn');
+    const newChatBtn = document.getElementById('titlebar-new-chat-btn');
     const searchRect = searchInput?.getBoundingClientRect();
     const btnRect = newChatBtn?.getBoundingClientRect();
-    const searchRadius = searchInput ? parseFloat(getComputedStyle(searchInput).borderTopLeftRadius) : 0;
-    const btnRadius = newChatBtn ? parseFloat(getComputedStyle(newChatBtn).borderTopLeftRadius) : 0;
+    const titlebarLeft = document.querySelector('.titlebar-left');
+    const titlebarLeftRect = titlebarLeft?.getBoundingClientRect();
     const botsTrig = document.getElementById('rail-bots-accordion-trigger');
     const groupsTrig = document.getElementById('rail-groups-accordion-trigger');
     const sessionsTrig = document.getElementById('rail-sessions-accordion-trigger');
@@ -289,9 +289,10 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
       searchHeight: searchRect ? Math.round(searchRect.height) : -1,
       btnHeight: btnRect ? Math.round(btnRect.height) : -1,
       btnLeft: btnRect ? Math.round(btnRect.left) : -1,
-      searchRight: searchRect ? Math.round(searchRect.right) : -1,
-      searchRadius,
-      btnRadius,
+      btnRight: btnRect ? Math.round(btnRect.right) : -1,
+      titlebarLeftRight: titlebarLeftRect ? Math.round(titlebarLeftRect.right) : -1,
+      searchBorderColor: searchInput ? getComputedStyle(searchInput).borderTopColor : '',
+      searchBgColor: searchInput ? getComputedStyle(searchInput).backgroundColor : '',
       botsText: botsTrig?.textContent?.trim() || '',
       groupsText: groupsTrig?.textContent?.trim() || '',
       sessionsText: sessionsTrig?.textContent?.trim() || '',
@@ -309,16 +310,10 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
   assert.equal(expandedCheck.rootLayoutAttr, 'grouped');
   assert.ok(expandedCheck.railWidth >= 240);
   assert.equal(expandedCheck.hasStationRail, false, 'grouped 模式不得渲染独立 #flux-station-rail');
-  assert.equal(expandedCheck.hasNewChatBtn, true, 'grouped 模式必须渲染新建会话按钮');
-  assert.ok(
-    Math.abs(expandedCheck.searchTop - expandedCheck.btnTop) <= 2,
-    `顶部搜索框与新建按钮必须在同一水平行 (searchTop=${expandedCheck.searchTop}, btnTop=${expandedCheck.btnTop})`,
-  );
+  assert.equal(expandedCheck.hasNewChatBtn, true, 'grouped 模式必须渲染顶栏新建会话加号按钮');
   assert.equal(expandedCheck.searchHeight, 32, '搜索框高度必须锁死 32px');
-  assert.equal(expandedCheck.btnHeight, 32, '新建圆形按钮高度必须锁死 32px');
-  assert.ok(expandedCheck.btnLeft > expandedCheck.searchRight, '新建按钮必须在搜索框右侧且有间隙');
-  assert.ok(expandedCheck.searchRadius >= 16, '搜索框必须呈胶囊圆角');
-  assert.ok(expandedCheck.btnRadius >= 16, '新建按钮必须呈纯圆造型');
+  assert.equal(expandedCheck.btnHeight, 28, '顶栏新建图标按钮高度必须锁死 28px');
+  assert.ok(expandedCheck.titlebarLeftRight - expandedCheck.btnRight <= 12, '新建加号按钮必须贴顶栏左段右缘对齐');
   assert.ok(expandedCheck.botsTrigHeight >= 32, `BOT 分组标题热区必须 >= 32px (实测 ${expandedCheck.botsTrigHeight})`);
   assert.ok(expandedCheck.groupsTrigHeight >= 32, `群聊分组标题热区必须 >= 32px (实测 ${expandedCheck.groupsTrigHeight})`);
   assert.ok(expandedCheck.sessionsTrigHeight >= 32, `会话分组标题热区必须 >= 32px (实测 ${expandedCheck.sessionsTrigHeight})`);
@@ -401,8 +396,8 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
   );
   assert.equal(reopenedVisibility, 'visible');
 
-  // 3. new-chat-dialog：点击顶部圆形新建按钮 -> 验证工作区下拉 -> 先拍纯净暗色截图 -> 验证双皮肤对比 -> 选 Agent 直发与内联错误 -> 切群聊多选与确认提交 -> 双色截图 -> 返回 -> Esc
-  await evaluate(`document.getElementById('rail-grouped-new-chat-btn')?.click()`);
+  // 3. new-chat-dialog：点击顶栏右缘新建加号按钮 -> 验证工作区下拉 -> 先拍纯净暗色截图 -> 验证双皮肤对比 -> 选 Agent 直发与内联错误 -> 切群聊多选与确认提交 -> 双色截图 -> 返回 -> Esc
+  await evaluate(`document.getElementById('titlebar-new-chat-btn')?.click()`);
   await new Promise((r) => setTimeout(r, 280));
 
   // 测试 Step 1 工作区选择器真实打开与选择
@@ -675,7 +670,7 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
       hasCollapsedClass: Boolean(rail?.classList.contains('rail-collapsed')),
       titlebarLayout: titlebar?.getAttribute('data-left-rail-layout') || '',
       titlebarCollapsed: titlebar?.getAttribute('data-left-rail-collapsed') || '',
-      newChatStillMounted: Boolean(document.getElementById('rail-grouped-new-chat-btn')),
+      newChatStillMounted: Boolean(document.getElementById('titlebar-new-chat-btn')),
     };
   })()`);
   assert.equal(collapsedCheck.railWidth, 0, 'grouped 折叠态左栏宽度必须彻底收拢至 0px');

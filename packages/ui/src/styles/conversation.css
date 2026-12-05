@@ -163,9 +163,9 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 48px;
+  height: 24px;
   pointer-events: none;
-  background: linear-gradient(to bottom, var(--panel) 25%, transparent 100%);
+  background: linear-gradient(to bottom, var(--stage-canvas, var(--panel)) 25%, transparent 100%);
   z-index: 30;
   transform: translateZ(0);
 }
@@ -178,7 +178,7 @@
   right: 0;
   height: 180px;
   pointer-events: none;
-  background: linear-gradient(to top, var(--panel) 75%, transparent 100%);
+  background: linear-gradient(to top, var(--stage-canvas, var(--panel)) 75%, transparent 100%);
   z-index: 30;
   transform: translateZ(0);
 }
@@ -1498,6 +1498,7 @@ details[open] > summary > .tool-row__expand {
 .md-table th {
   padding: 8px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
   font-weight: 600;
   color: var(--foreground);
   text-align: left;
@@ -2183,6 +2184,7 @@ details[open] > summary > .tool-row__expand {
   display: flex;
   flex-direction: column;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
 }
 
@@ -2195,7 +2197,9 @@ details[open] > summary > .tool-row__expand {
   align-items: center;
   gap: 6px;
   height: 28px;
-  max-width: 360px;
+  min-width: 0;
+  max-width: min(360px, 100%);
+  overflow: hidden;
   padding: 0 8px;
   border: none;
   border-radius: var(--radius-card, 6px);
@@ -3105,7 +3109,17 @@ details[open] > summary > .tool-row__expand {
   align-items: center;
   justify-content: flex-end;
   pointer-events: none;
-  transition: width 120ms ease;
+  opacity: 0.3;
+  transition: width 120ms ease, opacity 150ms ease;
+}
+
+.conv-prompt-rail:hover .conv-prompt-rail__tick {
+  opacity: 0.78;
+}
+
+.conv-prompt-rail__tick.is-active,
+.conv-prompt-rail__tick.is-highlighted {
+  opacity: 1;
 }
 
 /* 三档亮度全部走语义前景 Token，而不是前景的百分比混色：
@@ -3588,7 +3602,7 @@ details[open] > summary > .tool-row__expand {
   left: calc(100% + 6px);
   top: 0;
   width: 156px;
-  max-height: calc(100vh - var(--geo-titlebar, 32px) - 16px);
+  max-height: calc(100vh - var(--geo-titlebar, 48px) - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 5px;

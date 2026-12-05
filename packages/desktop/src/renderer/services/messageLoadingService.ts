@@ -475,37 +475,41 @@ export class MessageLoadingService {
     sessionId: string,
     resolvedBotName: string,
     omitMessages: boolean,
+    eagerBuild = false,
   ): Promise<Record<string, unknown> | null> {
+    const runAttempt = (includeOmit: boolean, includeEager: boolean, includeProfile: boolean) => {
+      const params: Record<string, unknown> = { session_id: sessionId };
+      if (includeProfile) params.profile = resolvedBotName;
+      if (includeOmit) params.omit_messages = true;
+      if (includeEager) params.eager_build = true;
+      return gatewayClient.call<Record<string, unknown>>('session.resume', params);
+    };
+
     try {
-      if (omitMessages) {
-        return await gatewayClient.call<Record<string, unknown>>('session.resume', {
-          session_id: sessionId,
-          profile: resolvedBotName,
-          omit_messages: true,
-        });
-      }
-      return await gatewayClient.call<Record<string, unknown>>('session.resume', {
-        session_id: sessionId,
-        profile: resolvedBotName,
-      });
+      return await runAttempt(omitMessages, eagerBuild, true);
     } catch (firstErr: unknown) {
       if (!describeRpcError(firstErr).includes('Extra inputs')) {
         throw firstErr;
       }
+      if (eagerBuild) {
+        try {
+          return await runAttempt(omitMessages, false, true);
+        } catch (eagerErr: unknown) {
+          if (!describeRpcError(eagerErr).includes('Extra inputs')) {
+            throw eagerErr;
+          }
+        }
+      }
       if (omitMessages) {
         try {
-          return await gatewayClient.call<Record<string, unknown>>('session.resume', {
-            session_id: sessionId,
-            profile: resolvedBotName,
-          });
+          return await runAttempt(false, false, true);
         } catch (secondErr: unknown) {
           if (!describeRpcError(secondErr).includes('Extra inputs')) {
             throw secondErr;
           }
-          return await gatewayClient.call<Record<string, unknown>>('session.resume', { session_id: sessionId });
         }
       }
-      return await gatewayClient.call<Record<string, unknown>>('session.resume', { session_id: sessionId });
+      return await runAttempt(false, false, false);
     }
   }
 
@@ -836,7 +840,18 @@ export class MessageLoadingService {
       const rpcStartedAt = performance.now();
       const resumeFence = this.deps.onCaptureInteractiveFence?.() ?? 0;
       try {
-        const res = await this.callSessionResume(gatewayClient, sessionId, resolvedBotName, fastLoaded);
+        const shouldEagerBuild =
+          fastLoaded &&
+          !silent &&
+          state.rightPodMode?.kind === 'status' &&
+          !this.deps.activeRunningSessionIds.has(cacheKey);
+        const res = await this.callSessionResume(
+          gatewayClient,
+          sessionId,
+          resolvedBotName,
+          fastLoaded,
+          shouldEagerBuild,
+        );
 
         if (!this.isLoadStillCurrent(sessionId, currentGen, targetGw)) {
           return;
@@ -1331,12 +1346,22 @@ export class MessageLoadingService {
     const visibleMessages = messages.filter((m) => (m.displayKind ?? 'user') === 'user');
     if (visibleMessages.length === 0) return;
 
+    const allowCrossGw = !targetGw || (state.gatewayCount ?? 1) < 2;
+    const sess =
+      state.sessions.find((s) => s.id === sessionId && (!botName || s.botName === botName) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
+      || state.sessions.find((s) => s.id === sessionId && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
+      || (allowCrossGw ? state.sessions.find((s) => s.id === sessionId) : undefined);
+    const isRegularSession = Boolean(sess && !sess.hidden && sess.title !== 'Bot Chat');
+
     // 1. 若当前会话为专职 Bot 的 Forever Chat，委托 core 领域逻辑更新
     const botRes = this.deps.botActivityStore.withActivityMap((activityMap) => syncActiveSessionToBot({
       sessionId,
       messages: visibleMessages,
       foreverChatCache: this.deps.botForeverChatCache,
-      activeFocusBotName: state.activeFocus.type === 'bot' ? state.activeFocus.botName : undefined,
+      activeFocusBotName:
+        !isRegularSession && state.activeFocus.type === 'bot' && state.activeSessionId === sessionId
+          ? state.activeFocus.botName
+          : undefined,
       profiles: state.profiles,
       activityMap,
       formatTime: this.deps.formatSessionTime,
@@ -1348,11 +1373,6 @@ export class MessageLoadingService {
     }
 
     // 2. 若为普通会话，更新该普通会话的预览与时间戳
-    const allowCrossGw = !targetGw || (state.gatewayCount ?? 1) < 2;
-    const sess =
-      state.sessions.find((s) => s.id === sessionId && (!botName || s.botName === botName) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
-      || state.sessions.find((s) => s.id === sessionId && (!targetGw || !s.gatewayId || s.gatewayId === targetGw))
-      || (allowCrossGw ? state.sessions.find((s) => s.id === sessionId) : undefined);
     if (sess) {
       const lastMsg = visibleMessages[visibleMessages.length - 1];
       const lastText = (lastMsg.content || lastMsg.thought || '').slice(0, 100).replace(/\s+/g, ' ').trim();

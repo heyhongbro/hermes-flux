@@ -23,6 +23,7 @@ test('AppState 领域状态模型测试', async (t) => {
     const state = createInitialState({ platform: 'windows' });
     assert.equal(state.platform, 'windows');
     assert.equal(state.isMaximized, false);
+    assert.equal(state.isFullScreen, false);
     assert.equal(state.profilesPhase, 'loading');
     assert.equal(state.sessionsPhase, 'loading');
     assert.equal(state.messagesPhase, 'loading');

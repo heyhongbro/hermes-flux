@@ -228,7 +228,11 @@ test('RightPodRoot & SessionStatusPanel：v3 极简卡片、Agent 头像名、�
   assert.equal(normalHtml.includes('125.4s'), false);
   assert.equal(normalHtml.includes('status-usage-strip'), false, '上下文区只保留紧凑单行条');
   assert.match(normalHtml, /data-testid="status-context-trigger"/);
-  assert.match(normalHtml, /data-testid="status-context-readout"[^>]*>491k \/ 1m</);
+  assert.match(normalHtml, /data-testid="status-context-percent"[^>]*>49%</);
+  assert.match(normalHtml, /data-testid="status-context-readout"[^>]*>491K \/ 1M</);
+  assert.match(normalHtml, /data-testid="status-cache-row"[\s\S]*>80%</);
+  assert.match(normalHtml, /class="sp-agent-status-icon" data-tone="running"/);
+  assert.match(normalHtml, /class="sp-agent-status-icon" data-tone="success"/);
   assert.match(normalHtml, /data-testid="status-compression-tick"[^>]*style="left:50%"/);
   assert.equal(normalHtml.includes('status-compress-btn'), false, '严禁存在任何一键压缩上下文按钮');
   assert.equal(normalHtml.includes('立即压缩'), false);
@@ -342,7 +346,7 @@ test('SubagentDetailView：自绘切换菜单、单色状态点文本、degraded
   assert.match(lockedSteerHtml, /data-testid="subagent-steer-input"[^>]*disabled/);
   assert.match(lockedSteerHtml, /data-testid="subagent-steer-submit"[^>]*disabled/);
   assert.match(lockedSteerHtml, /data-testid="subagent-telemetry-tokens"/);
-  assert.match(lockedSteerHtml, /输入 2k · 输出 420 · 推理 2k/);
+  assert.match(lockedSteerHtml, /输入 2K · 输出 420 · 推理 2K/);
 
   // 耗时格式化与 hXXm 补零、非法 startedAt<=0 守卫
   assert.equal(formatDurationSecondsCompact(125.4), '2m05s');
@@ -443,7 +447,8 @@ test('SubagentDetailView：自绘切换菜单、单色状态点文本、degraded
     })
   );
   assert.match(cachedBreakdownErrHtml, /data-testid="context-breakdown-error"[^>]*>Refresh failed</);
-  assert.match(cachedBreakdownErrHtml, /System Prompt/);
+  assert.match(cachedBreakdownErrHtml, /系统提示词/);
+  assert.match(cachedBreakdownErrHtml, /status-breakdown__pct[^>]*>10%</);
 });
 
 test('StreamRow 外置同级 action（含可展开 details 与静态 running div）、renderToolCapsuleSlot 与 compaction 行', () => {
@@ -656,4 +661,297 @@ test('InspectionPod innerOnly / back-from-files 与 status-pod.css / i18n 静态
   );
   assert.equal(groupNoConstellationHtml.includes('status-open-constellation-btn'), false);
   assert.equal(openedConstellationProfiles.length, 2);
+});
+
+test('A2 仪表盘 StatusPanelGlyph 与 B4 成果收纳盘 InspectionPod 图标守卫', () => {
+  const statusSvg = renderToStaticMarkup(React.createElement(StatusPanelGlyph));
+  assert.ok(statusSvg.includes('M3.2 13.2a5.5 5.5 0 1 1 9.6 0'), 'StatusPanelGlyph 必须使用 A2 仪表盘路径');
+  assert.ok(statusSvg.includes('M8 10.4l2.6-2.6'), 'StatusPanelGlyph 必须包含仪表指针路径');
+
+  const podHtml = renderInspectionPod({
+    collapsed: true,
+    activeTab: 'artifacts',
+    deliverables: [],
+  });
+  assert.ok(podHtml.includes('M5.45 5.11'), 'InspectionPod 成果物竖轨按钮必须使用 B4 收纳盘路径');
+});
+
+test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、统一 20px 图标列与休眠空态文案', async () => {
+  const panelHtml = renderToStaticMarkup(
+    React.createElement(RightPodRoot, {
+      snapshot: makeSnapshot(),
+      actions: { ...NOOP_ACTIONS, onOpenConstellation() {} },
+    }),
+  );
+
+  // 1. 子 Agent 标题使用 4 号 Network 图标，不再残留旧方块机器人 SVG
+  assert.equal(panelHtml.includes('lucide-network'), true, '子 Agent 标题必须使用 Lucide Network 图标');
+  assert.equal(panelHtml.includes('<rect x="3" y="11"'), false, '不得残留旧方块机器人 SVG');
+
+  // 2. 记忆按钮嵌入 Agent 名字行最右侧，不再独占一行
+  const agentRowStart = panelHtml.indexOf('data-testid="status-agent-row"');
+  const cwdBtnStart = panelHtml.indexOf('data-testid="status-cwd-btn"');
+  const memBtnStart = panelHtml.indexOf('data-testid="status-open-constellation-btn"');
+  assert.ok(agentRowStart >= 0 && cwdBtnStart > agentRowStart);
+  assert.ok(memBtnStart > agentRowStart && memBtnStart < cwdBtnStart, '记忆按钮必须在 Agent 行内而非下一行');
+
+  // 3. CSS 统一 20px 图标列、无内部分割线、统一字号与克制悬停反馈
+  const statusCss = fs.readFileSync(path.join(ROOT, 'packages/ui/src/styles/status-pod.css'), 'utf8');
+  assert.match(statusCss, /\.sp-env-icon\s*\{[^}]*width:\s*20px;\s*height:\s*20px;/);
+  assert.match(statusCss, /\.sp-agent-status-icon\s*\{[^}]*width:\s*20px;\s*height:\s*20px;/);
+  assert.match(statusCss, /\.sp-sub-head-left\s*\{[^}]*gap:\s*8px;/);
+  assert.match(statusCss, /\.sp-ctx-title\s*\{[^}]*gap:\s*8px;/);
+  assert.match(statusCss, /\.sp-section--sub\s*\{[^}]*border-top:\s*none;/);
+  assert.match(statusCss, /\.sp-section--bottom\s*\{[^}]*border-top:\s*none;/);
+  assert.match(statusCss, /\.sp-ctx-pct\s*\{[^}]*font-size:\s*var\(--fs-aux\);[^}]*font-weight:\s*500;/);
+  assert.match(statusCss, /\.sp-ctx-nums\s*\{[^}]*font-size:\s*var\(--fs-aux\);/);
+  assert.match(statusCss, /\.sp-env-mono\s*\{[^}]*font-size:\s*var\(--fs-aux\);/);
+  assert.match(statusCss, /\.sp-env-action\s*\{[^}]*font-size:\s*var\(--fs-aux\);/);
+
+  // 4. 空子 Agent 时默认收起不展示“当前会话暂无子 Agent 任务”，有子 Agent 时默认展开
+  assert.match(panelHtml, /aria-expanded="true"[^>]*data-testid="status-subagents-toggle"/);
+  const emptySubagentHtml = renderToStaticMarkup(
+    React.createElement(RightPodRoot, {
+      snapshot: makeSnapshot({ subagents: [] }),
+      actions: NOOP_ACTIONS,
+    }),
+  );
+  assert.match(emptySubagentHtml, /aria-expanded="false"[^>]*data-testid="status-subagents-toggle"/);
+  assert.equal(emptySubagentHtml.includes(zhStatusPod['statusPod.subagentsEmpty']), false, '无子 Agent 时默认收起不得展开空占位');
+
+  // 5. 历史会话休眠态 vs 常规空态文案区分
+  const lazyHtml = renderToStaticMarkup(
+    React.createElement(RightPodRoot, {
+      snapshot: makeSnapshot({
+        scope: {
+          ...makeSnapshot().scope,
+          isLazy: true,
+          usage: null,
+        },
+        subagents: [
+          { ...makeSnapshot().subagents[0], subagentId: 's-q', lifecycleStatus: 'queued', status: 'queued' },
+          { ...makeSnapshot().subagents[1], subagentId: 's-f', lifecycleStatus: 'failed', status: 'failed' },
+          { ...makeSnapshot().subagents[1], subagentId: 's-i', lifecycleStatus: 'interrupted', status: 'interrupted' },
+        ],
+      }),
+      actions: NOOP_ACTIONS,
+    }),
+  );
+  assert.match(lazyHtml, /data-testid="status-context-empty"[^>]*data-lazy="true"/);
+  assert.equal(lazyHtml.includes(zhStatusPod['statusPod.contextLazySleeping']), true);
+  assert.equal(lazyHtml.includes(zhStatusPod['statusPod.contextUnavailable']), false);
+  assert.equal(lazyHtml.includes('data-tone="queued"'), true);
+  assert.equal(lazyHtml.includes('data-tone="danger"'), true);
+  assert.equal(lazyHtml.includes('data-tone="muted"'), true);
+
+  // 6. 上下文明细中文化、百分比、箭头与中性灰进度条
+  assert.match(panelHtml, /sp-env-chevron/);
+  assert.match(panelHtml, /sp-ctx-chevron/);
+  assert.equal(statusCss.includes('color-mix(in oklab, var(--foreground) 65%, transparent)'), true);
+  const { formatTokenShort } = await import('../dist/components-react/status/statusFormatters.js');
+  assert.equal(formatTokenShort(1_500_000), '1.5M');
+});
+
+test('ContextBreakdownDrawer: 未知分类回退、零 token 省略百分比及无压缩阈值元数据分支', () => {
+  const zeroUnknownHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'ready',
+        categories: [{ id: 'custom_ext', label: 'Custom Ext', tokens: 0, color: '#fff' }],
+        contextFiles: [],
+        contextUsed: 0,
+        contextMax: 128000,
+        contextPercent: 0,
+        contextEstimated: false,
+        updatedAt: 1,
+      },
+      effectiveCompressionRatio: null,
+      onOpenFile() {},
+    }),
+  );
+  assert.match(zeroUnknownHtml, /status-breakdown__cat--other/);
+  assert.ok(zeroUnknownHtml.includes('Custom Ext'));
+  assert.doesNotMatch(zeroUnknownHtml, /status-breakdown__pct/);
+  assert.match(zeroUnknownHtml, /sp-bd-meta[^>]*>[^<]*128K/);
+
+  const nanAndNoMaxHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'ready',
+        categories: [
+          { id: 'system_prompt', label: 'Sys', tokens: Number.NaN, color: '' },
+          { id: 'custom_b', label: 'B', tokens: 500, color: '' },
+        ],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 2,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(nanAndNoMaxHtml, /status-breakdown__cat--system/);
+  assert.match(nanAndNoMaxHtml, /status-breakdown__cat--other/);
+  assert.match(nanAndNoMaxHtml, /status-breakdown__pct[^>]*>100%</);
+  assert.equal((nanAndNoMaxHtml.match(/status-breakdown__pct/g) ?? []).length, 1);
+  assert.doesNotMatch(nanAndNoMaxHtml, /sp-bd-meta/);
+
+  const loadingHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'loading',
+        categories: [],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 3,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(loadingHtml, /status-breakdown__state/);
+
+  const emptyErrHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'error',
+        error: '',
+        categories: [],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 4,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(emptyErrHtml, /status-breakdown__state--error/);
+
+  const idleEmptyHtml = renderToStaticMarkup(
+    React.createElement(ContextBreakdownDrawer, {
+      breakdown: {
+        status: 'idle',
+        categories: [],
+        contextFiles: [],
+        contextUsed: null,
+        contextMax: null,
+        contextPercent: null,
+        contextEstimated: false,
+        updatedAt: 5,
+      },
+      onOpenFile() {},
+    }),
+  );
+  assert.match(idleEmptyHtml, /status-breakdown__state/);
+});
+
+test('SessionStatusPanel: 子 Agent 自动展开随会话切换与 0->N 到达联动', () => {
+  const slots = new Map();
+  let pendingEffects = [];
+  const resolve = (node, key = 'root') => {
+    if (node == null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map((c, i) => resolve(c, `${key}[${i}]`));
+    const t = node.type;
+    const inner = t && typeof t === 'object' && t.$$typeof === Symbol.for('react.memo') ? t.type : t;
+    const fn = typeof inner === 'function' ? inner : null;
+    if (fn) {
+      let slot = slots.get(key);
+      if (!slot) {
+        slot = { states: [], refs: [], memos: [], effects: [] };
+        slots.set(key, slot);
+      }
+      let s = 0, r = 0, m = 0, e = 0;
+      const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevH = internals.H;
+      const sched = (eff, deps) => {
+        const i = e++;
+        if (i >= slot.effects.length) slot.effects.push({ deps, hasRun: false });
+        const cur = slot.effects[i];
+        if (!cur.hasRun || !deps || !cur.deps || deps.some((d, k) => !Object.is(d, cur.deps[k]))) {
+          pendingEffects.push(() => { cur.deps = deps; cur.hasRun = true; eff(); });
+        }
+      };
+      internals.H = {
+        useState: (init) => {
+          const i = s++;
+          if (i >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init);
+          return [slot.states[i], (v) => { slot.states[i] = typeof v === 'function' ? v(slot.states[i]) : v; }];
+        },
+        useRef: (init) => {
+          const i = r++;
+          if (i >= slot.refs.length) slot.refs.push({ current: init });
+          return slot.refs[i];
+        },
+        useMemo: (f, d) => {
+          const i = m++;
+          if (i >= slot.memos.length || !d || !slot.memos[i].deps || d.some((x, k) => !Object.is(x, slot.memos[i].deps[k]))) {
+            slot.memos[i] = { value: f(), deps: d };
+          }
+          return slot.memos[i].value;
+        },
+        useCallback: (cb) => cb,
+        useEffect: sched,
+        useLayoutEffect: sched,
+        useInsertionEffect: sched,
+        useContext: (c) => c?._currentValue,
+        useId: () => `id-${key}`,
+      };
+      let out;
+      try { out = fn(node.props); } finally { internals.H = prevH; }
+      return resolve(out, `${key}>${fn.name || 'F'}`);
+    }
+    if (node.props?.children !== undefined) {
+      return { ...node, props: { ...node.props, children: resolve(node.props.children, key) } };
+    }
+    return node;
+  };
+  const renderPanel = (snap) => {
+    pendingEffects = [];
+    const tree = resolve(React.createElement(SessionStatusPanel, { snapshot: snap, actions: NOOP_ACTIONS }));
+    for (const eff of pendingEffects) eff();
+    return tree;
+  };
+  const findByPred = (n, pred, acc = []) => {
+    if (!n || typeof n !== 'object') return acc;
+    if (Array.isArray(n)) {
+      for (const x of n) findByPred(x, pred, acc);
+      return acc;
+    }
+    if (pred(n)) acc.push(n);
+    if (n.props?.children !== undefined) findByPred(n.props.children, pred, acc);
+    return acc;
+  };
+
+  const baseSnap = makeSnapshot();
+  // 1. Start scope s1 with 0 subagents -> collapsed
+  renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: [] });
+  let tree = renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: [] });
+  let toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], false);
+  assert.equal(findByPred(tree, (n) => n.props?.className === 'sp-sub-count').length, 0);
+
+  // 2. Arrive 2 subagents on same scopeKey -> auto-expands & shows .sp-sub-count = 2
+  renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: baseSnap.subagents });
+  tree = renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: baseSnap.subagents });
+  toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], true);
+  assert.equal(findByPred(tree, (n) => n.props?.className === 'sp-sub-count')[0].props.children, 2);
+
+  // 3. Switch scopeKey to s2 with 0 subagents -> collapses
+  renderPanel({ ...baseSnap, activeScopeKey: 's2', subagents: [] });
+  tree = renderPanel({ ...baseSnap, activeScopeKey: 's2', subagents: [] });
+  toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], false);
+
+  // 4. Switch scopeKey to s3 with 1 subagent -> expands
+  renderPanel({ ...baseSnap, activeScopeKey: 's3', subagents: [baseSnap.subagents[0]] });
+  tree = renderPanel({ ...baseSnap, activeScopeKey: 's3', subagents: [baseSnap.subagents[0]] });
+  toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
+  assert.equal(toggle.props['aria-expanded'], true);
 });

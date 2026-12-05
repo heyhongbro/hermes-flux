@@ -214,6 +214,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'about-version', sectionId: 'about', labelKey: 'settings.aboutVersion' },
   { id: 'about-platform', sectionId: 'about', labelKey: 'settings.aboutPlatform' },
   { id: 'about-protocol', sectionId: 'about', labelKey: 'settings.aboutProtocol' },
+  { id: 'about-gateways', sectionId: 'about', labelKey: 'settings.aboutGatewaysTitle' },
 ] as const);
 
 /**
@@ -310,6 +311,8 @@ export interface SettingsGatewayItem {
   profileName?: string;
   enabled: boolean;
   status: SettingsGatewayStatus;
+  version?: string;
+  protocolMode?: 'classic' | 'canonical';
   latencyMs?: number;
   error?: string;
   isDefault?: boolean;

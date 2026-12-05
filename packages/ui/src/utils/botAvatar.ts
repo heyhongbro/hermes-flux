@@ -177,7 +177,7 @@ export function renderBotAvatar(
       border-radius: ${radiusPx};
       object-fit: cover;
       flex-shrink: 0;
-      border: 1px solid var(--border-subtle);
+      border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
       display: block;
     " alt="${escapeHtml(displayName || name)}" />`;
   }

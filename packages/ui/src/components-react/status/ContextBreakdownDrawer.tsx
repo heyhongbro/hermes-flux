@@ -8,28 +8,37 @@
 
 import * as React from 'react';
 import type { ContextBreakdownState } from '@hermes-flux/core';
-import { t } from '../../i18n/index.js';
+import { t, type I18nKey } from '../../i18n/index.js';
 import { formatTokenShort } from './statusFormatters.js';
 
 export { formatTokenShort };
 
+const CATEGORY_CLASS_BY_ID: Readonly<Record<string, string>> = {
+  system_prompt: 'system',
+  tool_definitions: 'tools',
+  rules: 'rules',
+  subagent_definitions: 'subagents',
+  memory: 'memory',
+  conversation: 'conversation',
+};
+
+const CATEGORY_LABEL_KEYS: Readonly<Record<string, I18nKey>> = {
+  system_prompt: 'statusPod.catSystemPrompt',
+  tool_definitions: 'statusPod.catToolDefinitions',
+  rules: 'statusPod.catRules',
+  subagent_definitions: 'statusPod.catSubagentDefinitions',
+  memory: 'statusPod.catMemory',
+  conversation: 'statusPod.catConversation',
+  other: 'statusPod.catOther',
+};
+
 function categoryClassForId(id: string): string {
-  switch (id) {
-    case 'system_prompt':
-      return 'system';
-    case 'tool_definitions':
-      return 'tools';
-    case 'rules':
-      return 'rules';
-    case 'subagent_definitions':
-      return 'subagents';
-    case 'memory':
-      return 'memory';
-    case 'conversation':
-      return 'conversation';
-    default:
-      return 'other';
-  }
+  return CATEGORY_CLASS_BY_ID[id] ?? 'other';
+}
+
+function localizedCategoryLabel(id: string, fallback: string): string {
+  const key = CATEGORY_LABEL_KEYS[id];
+  return key ? t(key) : fallback;
 }
 
 function shortFileName(filePath: string): string {
@@ -75,6 +84,10 @@ export function ContextBreakdownDrawer({
   }
 
   const ctxMax = breakdown.contextMax;
+  const totalCatTokens = breakdown.categories.reduce(
+    (sum, cat) => sum + (typeof cat.tokens === 'number' && Number.isFinite(cat.tokens) ? Math.max(0, cat.tokens) : 0),
+    0,
+  );
   const capText =
     typeof ctxMax === 'number' && ctxMax > 0
       ? effectiveCompressionRatio !== null && effectiveCompressionRatio > 0 && effectiveCompressionRatio < 1
@@ -93,15 +106,25 @@ export function ContextBreakdownDrawer({
         </div>
       ) : null}
       <div className="status-breakdown__rows">
-        {breakdown.categories.map((cat) => (
-          <div key={cat.id} className="status-breakdown__row">
-            <span className="sp-bd-left">
-              <span className={`status-breakdown__dot status-breakdown__cat--${categoryClassForId(cat.id)}`} aria-hidden="true" />
-              <span className="status-breakdown__label" title={cat.label}>{cat.label}</span>
-            </span>
-            <span className="status-breakdown__value">{formatTokenShort(cat.tokens)}</span>
-          </div>
-        ))}
+        {breakdown.categories.map((cat) => {
+          const catLabel = localizedCategoryLabel(cat.id, cat.label);
+          const pct =
+            totalCatTokens > 0 && typeof cat.tokens === 'number' && Number.isFinite(cat.tokens)
+              ? Math.max(0, Math.round((cat.tokens / totalCatTokens) * 100))
+              : null;
+          return (
+            <div key={cat.id} className="status-breakdown__row">
+              <span className="sp-bd-left">
+                <span className={`status-breakdown__dot status-breakdown__cat--${categoryClassForId(cat.id)}`} aria-hidden="true" />
+                <span className="status-breakdown__label" title={catLabel}>{catLabel}</span>
+              </span>
+              <span className="status-breakdown__value">
+                {formatTokenShort(cat.tokens)}
+                {pct !== null ? <span className="status-breakdown__pct">{pct}%</span> : null}
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       {breakdown.contextFiles.length > 0 ? (
@@ -116,7 +139,7 @@ export function ContextBreakdownDrawer({
             >
               <span className="status-file-chip__name">{file.label || shortFileName(file.path)}</span>
               {typeof file.est_tokens === 'number' ? (
-                <span className="status-file-chip__tok">· {formatTokenShort(file.est_tokens)}</span>
+                <span className="status-file-chip__tok">· {formatTokenShort(file.est_tokens)} {t('statusPod.tokensUnit')}</span>
               ) : null}
             </button>
           ))}

@@ -216,4 +216,65 @@ test('Formal Invariant Verifier: Unified Left Rail Orchestration', async (t) => 
       { numRuns: 500 }
     );
   });
+
+  await t.test('定理 17 [canonical_session 编排契约]: 空壳主工位归零，非空主工位与 p.lastMessage 优先级确定', () => {
+    const res = orchestrateUnifiedLeftRail({
+      profiles: [
+        {
+          name: 'empty-live',
+          displayName: 'Empty Live',
+          canonical_session: { preview: '   ', last_active: 1700000000, started_at: 1600000000, live_message_count: 0 },
+        },
+        {
+          name: 'empty-msg-cnt',
+          displayName: 'Empty Cnt',
+          canonical_session: { preview: 123, last_active: 1700000000, message_count: 0 },
+        },
+        {
+          name: 'started-only-has-msg',
+          displayName: 'Started Only',
+          canonical_session: { preview: '', started_at: 1650000000, message_count: 1 },
+        },
+        {
+          name: 'undefined-counts',
+          displayName: 'Undef Cnts',
+          canonical_session: { preview: '', last_active: 1700000010 },
+        },
+        {
+          name: 'active-preview',
+          displayName: 'Active Preview',
+          canonical_session: { preview: '  Hi  ', last_active: 1700000020, started_at: 1600000000, live_message_count: 2 },
+        },
+        {
+          name: 'override-last-msg',
+          displayName: 'Override',
+          lastMessage: 'Cached Line',
+          timestamp: 1700000030000,
+          canonical_session: { preview: 'Server Preview', last_active: 1700000005, live_message_count: 1 },
+        },
+        {
+          name: 'empty-with-local-ts',
+          displayName: 'Local TS',
+          timestamp: 1700000001000,
+          canonical_session: { preview: '', last_active: 1700000999, message_count: 0 },
+        },
+      ],
+      groups: [],
+      sessions: [],
+      authoritative: true,
+    });
+
+    const byName = new Map(res.botCards.map((c) => [c.name, c]));
+    assert.equal(byName.get('empty-live')?.lastActiveTimestamp, 0);
+    assert.equal(byName.get('empty-live')?.lastMessageSnippet, '');
+    assert.equal(byName.get('empty-msg-cnt')?.lastActiveTimestamp, 0);
+    assert.equal(byName.get('empty-msg-cnt')?.lastMessageSnippet, '');
+    assert.equal(byName.get('started-only-has-msg')?.lastActiveTimestamp, 1650000000000);
+    assert.equal(byName.get('started-only-has-msg')?.lastMessageSnippet, '');
+    assert.equal(byName.get('undefined-counts')?.lastActiveTimestamp, 1700000010000);
+    assert.equal(byName.get('active-preview')?.lastActiveTimestamp, 1700000020000);
+    assert.equal(byName.get('active-preview')?.lastMessageSnippet, '  Hi  ');
+    assert.equal(byName.get('override-last-msg')?.lastMessageSnippet, 'Cached Line');
+    assert.equal(byName.get('empty-with-local-ts')?.lastActiveTimestamp, 1700000001000);
+  });
 });

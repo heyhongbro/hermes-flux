@@ -15,6 +15,7 @@
  *   - 仅保留加密成功的条目；解密异常时安全删除/忽略单条损坏密文而非崩溃。
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -211,4 +212,89 @@ export function createSecretStore(deps: SecretStoreDeps): SecretStore {
       return Array.from(new Set([...Object.keys(existing), ...memoryFallback.keys()]));
     },
   };
+}
+
+export interface LocalFileCipher {
+  isEncryptionAvailable(): boolean;
+  encryptString(plainText: string): Buffer;
+  decryptString(encrypted: Buffer): string;
+}
+
+/**
+ * 为未签名 / ad-hoc 签名的 macOS 应用提供本地 `0600` AES-256-GCM 密文加解密器，
+ * 避免调用系统 Keychain (`safeStorage`) 触发“不能验证真实性”的密码授权弹窗。
+ */
+export function createLocalFileCipher(options: { readonly keyFilePath: string }): LocalFileCipher {
+  const { keyFilePath } = options;
+  let cachedKey: Buffer | null = null;
+
+  const ensureKey = (): Buffer => {
+    if (cachedKey) return cachedKey;
+    try {
+      if (fs.existsSync(keyFilePath)) {
+        const hex = fs.readFileSync(keyFilePath, 'utf8').trim();
+        const buf = Buffer.from(hex, 'hex');
+        if (buf.length === 32) {
+          cachedKey = buf;
+          return buf;
+        }
+      }
+    // gate-degrade: 本地密钥文件读取或解析异常时重新生成新密钥
+    } catch {
+      // regenerate below
+    }
+    const fresh = crypto.randomBytes(32);
+    fs.mkdirSync(path.dirname(keyFilePath), { recursive: true });
+    fs.writeFileSync(keyFilePath, fresh.toString('hex'), { encoding: 'utf8', mode: 0o600 });
+    try {
+      fs.chmodSync(keyFilePath, 0o600);
+    // gate-degrade: 非 POSIX 文件系统或只读权限下忽略 chmod 失败
+    } catch {
+      // ignore chmod errors
+    }
+    cachedKey = fresh;
+    return fresh;
+  };
+
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString(plainText: string): Buffer {
+      const key = ensureKey();
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return Buffer.concat([iv, tag, encrypted]);
+    },
+    decryptString(payload: Buffer): string {
+      if (payload.length < 28) {
+        throw new Error('Invalid local secret payload');
+      }
+      const key = ensureKey();
+      const iv = payload.subarray(0, 12);
+      const tag = payload.subarray(12, 28);
+      const ciphertext = payload.subarray(28);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    },
+  };
+}
+
+/**
+ * 判断当前运行时是否应调用 macOS 系统 Keychain (`safeStorage`)。
+ * 非 macOS 平台（Windows DPAPI / Linux libsecret）始终使用系统 `safeStorage`；
+ * macOS 仅在具备 Apple 正式签名证书（Developer ID / Apple Distribution）或显式开启时启用 Keychain。
+ */
+export function shouldUseMacKeychain(probe: {
+  readonly platform: string;
+  readonly isPackaged: boolean;
+  readonly codesignOutput?: string;
+  readonly env?: Record<string, string | undefined>;
+}): boolean {
+  if (probe.platform !== 'darwin') return true;
+  if (probe.env?.FLUX_MAC_USE_KEYCHAIN === '1') return true;
+  if (!probe.isPackaged) return false;
+  const info = probe.codesignOutput ?? '';
+  return /Authority=(Developer ID Application|Apple Distribution|Mac Developer)/i.test(info);
 }

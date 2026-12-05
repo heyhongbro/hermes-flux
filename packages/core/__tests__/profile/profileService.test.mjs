@@ -5,6 +5,7 @@ import { defaultSessionHandleRegistry, SessionHandleRegistry } from '../../dist/
 import {
   botActivityKey,
   applyBotActivity,
+  projectProfileActivity,
   syncBotProfiles,
   syncActiveSessionToBot,
 } from '../../dist/profile/botActivitySync.js';
@@ -517,4 +518,137 @@ test('ProfileService - 专职 Bot 管理与 Forever Chat 终身主工位状态�
       null,
     );
   });
+});
+
+test('botActivitySync - projectProfileActivity 与 syncBotProfiles 裸时间戳自愈、title 过滤及 canonical_session 全分支', () => {
+  const fmt = (ts) => `t:${ts}`;
+
+  // 1. projectProfileActivity: 0-msg Bot Chat placeholder ignored; custom title preserved; bare stub self-heal; tie-breaking
+  const prev = [
+    { name: 'stub-with-ts', displayName: 'Stub', timestamp: 1700000090000, lastMessage: '' },
+    { name: 'prior-msg', displayName: 'Prior', timestamp: 1700000090000, lastMessage: 'Newer Local' },
+    { name: 'tie-bot', displayName: 'Tie', timestamp: 1700000050000, lastMessage: 'Local Tie' },
+    { name: 'no-ts-canonical', displayName: 'NoTs', timestamp: 1700000040000, lastMessage: 'Old Local' },
+  ];
+  const incoming = [
+    {
+      name: 'empty-placeholder',
+      displayName: 'EmptyPlaceholder',
+      canonical_session: { title: 'Bot Chat', preview: '', message_count: 0, last_active: 1700000080 },
+    },
+    {
+      name: 'custom-title-zero',
+      displayName: 'CustomTitle',
+      canonical_session: { title: 'Special Main', preview: '', live_message_count: 0, last_active: 1700000070 },
+    },
+    {
+      name: 'stub-with-ts',
+      displayName: 'Stub',
+      canonical_session: { preview: 'Real Canonical', last_active: 1700000010, started_at: 1700000005 },
+    },
+    {
+      name: 'stub-started-only',
+      displayName: 'StubStarted',
+      timestamp: 1700000090000,
+      lastMessage: '',
+      canonical_session: { preview: 'From Started', started_at: 1700000012 },
+    },
+    {
+      name: 'prior-msg',
+      displayName: 'Prior',
+      lastMessage: '',
+      canonical_session: { preview: 'Older Canonical', last_active: 1700000010 },
+    },
+    {
+      name: 'payload-msg',
+      displayName: 'Payload',
+      timestamp: 1700000095000,
+      lastMessage: 'Payload Newer',
+      canonical_session: { preview: 'Older Canonical2', last_active: 1700000010 },
+    },
+    {
+      name: 'tie-bot',
+      displayName: 'Tie',
+      canonical_session: { preview: 'Canonical Tie Wins', last_active: 1700000050 },
+    },
+    {
+      name: 'no-ts-canonical',
+      displayName: 'NoTs',
+      canonical_session: { preview: 'Canonical NoTs Wins' },
+    },
+  ];
+
+  const projected = projectProfileActivity({ incoming, previous: prev, formatTime: fmt });
+  const pMap = new Map(projected.map((p) => [p.name, p]));
+
+  assert.equal(pMap.get('empty-placeholder')?.lastMessage, undefined);
+  assert.equal(pMap.get('empty-placeholder')?.timestamp, undefined);
+  assert.equal(pMap.get('custom-title-zero')?.lastMessage, 'Special Main');
+  assert.equal(pMap.get('custom-title-zero')?.timestamp, 1700000070000);
+  assert.equal(pMap.get('stub-with-ts')?.lastMessage, 'Real Canonical');
+  assert.equal(pMap.get('stub-with-ts')?.timestamp, 1700000010000);
+  assert.equal(pMap.get('stub-started-only')?.lastMessage, 'From Started');
+  assert.equal(pMap.get('stub-started-only')?.timestamp, 1700000012000);
+  assert.equal(pMap.get('prior-msg')?.lastMessage, 'Newer Local');
+  assert.equal(pMap.get('prior-msg')?.timestamp, 1700000090000);
+  assert.equal(pMap.get('payload-msg')?.lastMessage, 'Payload Newer');
+  assert.equal(pMap.get('tie-bot')?.lastMessage, 'Canonical Tie Wins');
+  assert.equal(pMap.get('no-ts-canonical')?.lastMessage, 'Canonical NoTs Wins');
+  assert.equal(pMap.get('no-ts-canonical')?.timestamp, 1700000040000);
+
+  // 2. syncBotProfiles cold-start fallback & bare-timestamp self-heal + started_at-only + no-ts-preview
+  const synced = syncBotProfiles({
+    profiles: [
+      {
+        name: 'bare-stub',
+        displayName: 'Bare',
+        timestamp: 1700000090000,
+        canonical_session: { preview: 'Healed Preview', last_active: 1700000020 },
+      },
+      {
+        name: 'keep-newer',
+        displayName: 'KeepNewer',
+        lastMessage: 'LocalMsg',
+        timestamp: 1700000090000,
+        canonical_session: { preview: 'OlderServer', last_active: 1700000010 },
+      },
+      {
+        name: 'started-only',
+        displayName: 'StartedOnly',
+        canonical_session: { preview: 'First', started_at: 1700000015 },
+      },
+      {
+        name: 'preview-no-ts',
+        displayName: 'PreviewNoTs',
+        canonical_session: { preview: 'Undated' },
+      },
+    ],
+    activityMap: new Map(),
+    foreverChatCache: new Map(),
+    sessionMessagesCache: new Map(),
+    formatTime: fmt,
+  });
+  const sMap = new Map(synced.map((p) => [p.name, p]));
+  assert.equal(sMap.get('bare-stub')?.lastMessage, 'Healed Preview');
+  assert.equal(sMap.get('bare-stub')?.timestamp, 1700000020000);
+  assert.equal(sMap.get('keep-newer')?.lastMessage, 'LocalMsg');
+  assert.equal(sMap.get('keep-newer')?.timestamp, 1700000090000);
+  assert.equal(sMap.get('started-only')?.timestamp, 1700000015000);
+  assert.equal(sMap.get('started-only')?.lastMessage, 'First');
+  assert.equal(sMap.get('preview-no-ts')?.timestamp, 0);
+  assert.equal(sMap.get('preview-no-ts')?.lastTime, '');
+  assert.equal(sMap.get('preview-no-ts')?.lastMessage, 'Undated');
+
+  // 3. syncActiveSessionToBot self-heals older real timestamp over higher cached timestamp
+  const actMap = new Map([['default', { lastMessage: 'Poisoned', timestamp: 1700000999000 }]]);
+  const healRes = syncActiveSessionToBot({
+    sessionId: 'fc-main',
+    messages: [{ content: 'Real Older', rawTimestamp: 1700000050 }],
+    foreverChatCache: new Map([['default', 'fc-main']]),
+    profiles: [{ name: 'default', displayName: 'D', timestamp: 1700000999000 }],
+    activityMap: actMap,
+    formatTime: fmt,
+  });
+  assert.equal(healRes?.updatedTimestamp, 1700000050000);
+  assert.equal(healRes?.updatedText, 'Real Older');
 });

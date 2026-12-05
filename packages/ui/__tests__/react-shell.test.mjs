@@ -24,6 +24,7 @@ test('Titlebar renders window controls, global toggles and no profile switcher',
     onMinimize: () => calls.push('minimize'), onMaximize: () => calls.push('maximize'), onClose: () => calls.push('close'),
     onToggleLeftRail: () => calls.push('rail'), onToggleInspector: () => calls.push('inspector'),
     onOpenSettings: () => calls.push('settings'),
+    onNewChat: () => calls.push('newChat'),
   }));
   // 产品裁决（2026-11-20）：macOS 交通灯由系统原生绘制，组件严禁自绘（曾双重渲染成 6 个圆点）
   assert.doesNotMatch(markup, /mac-traffic-lights/);
@@ -41,10 +42,21 @@ test('Titlebar renders window controls, global toggles and no profile switcher',
   assert.doesNotMatch(markup, /titlebar-latency/, '顶栏不得再渲染延迟数字读数');
   assert.doesNotMatch(markup, /18ms/, '顶栏不得再渲染 ms 数字');
   assert.doesNotMatch(markup, /titlebar-theme-toggle-btn/, '深浅色切换按钮必须已从顶栏删除');
-  assert.match(markup, /titlebar-connection-indicator/, '连接状态仍以指示点表达');
+  assert.equal(markup.includes('titlebar-gateway-health-btn'), false, '顶栏右上角不再渲染网关状态按钮');
   const leftCluster = /<div class="titlebar-left">([\s\S]*?)<\/div>/.exec(markup)?.[1] ?? '';
   assert.match(leftCluster, /toggle-left-rail-btn/, '左簇必须保留 ☰ 折叠键');
   assert.match(leftCluster, /btn-open-settings/, '设置键必须落在左簇');
+  assert.match(leftCluster, /id="titlebar-new-chat-btn"/, '左簇右缘必须渲染无边框新建会话加号按钮');
+  assert.match(leftCluster, /class="icon-btn titlebar-new-chat-btn"/);
+  assert.match(leftCluster, /data-tooltip="新建会话"/);
+  assert.match(leftCluster, /aria-label="新建会话"/);
+  assert.match(leftCluster, /M8 3\.2v9\.6M3\.2 8h9\.6/);
+  const collapsedWithNewChat = renderToStaticMarkup(React.createElement(Titlebar, {
+    platform: 'windows', title: 'Session', isMaximized: false, gatewayConnected: true, leftRailCollapsed: true,
+    onMinimize: () => {}, onMaximize: () => {}, onClose: () => {},
+    onToggleLeftRail: () => {}, onToggleInspector: () => {}, onOpenSettings: () => {}, onNewChat: () => {},
+  }));
+  assert.equal(collapsedWithNewChat.includes('titlebar-new-chat-btn'), false, '左栏折叠态顶栏不得渲染新建加号按钮');
   // 【必须整段截取】右簇内部含连接点内层 </div>，非贪婪正则会在那里提前结束，
   // 得到的片段永远不含任何按钮 —— 那样这条负向断言就是结构性恒真（审查实测：搬回右簇仍绿）。
   // 这里从右簇起点一直截到 header 收尾，保证覆盖整段右簇 DOM。
@@ -204,4 +216,68 @@ test('React color utilities compile from the theme map, and the probe detects a 
   for (const utility of utilityNames) assert.ok(css.includes(utility), `Tailwind output is missing ${utility}`);
   assert.ok(css.includes('.bg-backdrop\\/80'), 'positive control: the overlay color utility is present');
   assert.equal(css.includes('.bg-not-a-theme-token'), false, 'negative control: an absent utility stays absent');
+});
+
+test('Titlebar collapsed omits gateway online/offline pill and preserves status toggle active indicator', () => {
+  const collapsedMarkup = renderToStaticMarkup(React.createElement(Titlebar, {
+    platform: 'macos',
+    title: 'Session',
+    isMaximized: false,
+    gatewayConnected: true,
+    connectionStatus: 'connected',
+    leftRailCollapsed: true,
+    rightPodMode: 'status',
+    onMinimize() {},
+    onMaximize() {},
+    onClose() {},
+    onToggleLeftRail() {},
+    onToggleInspector() {},
+    onOpenSettings() {},
+  }));
+  assert.equal(collapsedMarkup.includes('titlebar-connection-label'), false, '收起左栏时右上角不得再显示在线/离线文案');
+  assert.equal(collapsedMarkup.includes('titlebar-gateway-health-btn'), false, '收起左栏时右上角不得再渲染网关健康按钮');
+  assert.match(collapsedMarkup, /data-active="true"/);
+});
+
+test('Titlebar derives effectivePodMode fallback and toggles status button attributes across all pod modes', () => {
+  const baseProps = {
+    platform: 'macos',
+    title: 'Session',
+    isMaximized: false,
+    gatewayConnected: true,
+    leftRailCollapsed: false,
+    onMinimize() {},
+    onMaximize() {},
+    onClose() {},
+    onToggleLeftRail() {},
+    onToggleInspector() {},
+    onOpenSettings() {},
+  };
+  const extractStatusBtn = (html) => {
+    const match = html.match(/<button\b[^>]*data-testid="toggle-status-bar-btn"[^>]*>/);
+    assert.ok(match, 'expected toggle-status-bar-btn element');
+    return match[0];
+  };
+
+  const fallbackFiles = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, rightPodMode: undefined, inspectorCollapsed: false }));
+  assert.match(fallbackFiles, /data-right-pod-mode="files"/);
+  assert.match(extractStatusBtn(fallbackFiles), /aria-pressed="false"/);
+  assert.doesNotMatch(extractStatusBtn(fallbackFiles), /data-active="true"/);
+
+  const fallbackClosed = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, rightPodMode: undefined, inspectorCollapsed: true }));
+  assert.match(fallbackClosed, /data-right-pod-mode="closed"/);
+  assert.match(extractStatusBtn(fallbackClosed), /aria-pressed="false"/);
+  assert.doesNotMatch(extractStatusBtn(fallbackClosed), /data-active="true"/);
+
+  const statusHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, inspectorCollapsed: false, rightPodMode: 'status' }));
+  assert.match(extractStatusBtn(statusHtml), /data-active="true"/);
+  assert.match(extractStatusBtn(statusHtml), /aria-pressed="true"/);
+
+  const subagentHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, inspectorCollapsed: false, rightPodMode: 'subagent' }));
+  assert.match(extractStatusBtn(subagentHtml), /data-active="true"/);
+  assert.match(extractStatusBtn(subagentHtml), /aria-pressed="true"/);
+
+  const filesHtml = renderToStaticMarkup(React.createElement(Titlebar, { ...baseProps, inspectorCollapsed: false, rightPodMode: 'files' }));
+  assert.match(extractStatusBtn(filesHtml), /aria-pressed="false"/);
+  assert.doesNotMatch(extractStatusBtn(filesHtml), /data-active="true"/);
 });

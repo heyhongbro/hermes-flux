@@ -274,3 +274,81 @@ test('profileManagementService: 多网关下冷启动无显式 gatewayId 时 ope
   assert.deepEqual(deps.getState().activeFocus, { type: 'bot', botName: 'newmediaboy', gatewayId: '__default__' });
   assert.deepEqual(selectedCalls, [{ id: 'fc-nmb-1', gatewayId: '__default__' }]);
 });
+
+test('profileManagementService: warmBotForeverChats 优先使用 canonical_session.resolved_id 并自愈被污染的活动缓存', async () => {
+  const actMap = new Map([
+    ['default', { lastMessage: '先纠正一个判断：普通会话污染文案', timestamp: 1796313139778 }],
+  ]);
+  const updatedCalls = [];
+  const fetchedSessionIds = [];
+  const deps = createMockProfileDeps({
+    gatewayClient: {
+      listProfiles: async () => [],
+      call: async () => ({ sessions: [] }),
+      request: async (method, params) => {
+        if (method === 'session.list' && params?.profile === 'bot-missing') {
+          return { sessions: [{ id: '', title: 'Bot Chat' }] };
+        }
+        throw new Error('不应回退调用 session.list');
+      },
+      fetchSessionMessages: async (sid) => {
+        fetchedSessionIds.push(sid);
+        return {
+          status: 'success',
+          messages: [{ id: 1, role: 'assistant', content: 'OK', created_at: 1796135213 }],
+        };
+      },
+    },
+  });
+  deps.botActivityStore = {
+    updateLatestActivity: (botName, text, ts, gw) => {
+      updatedCalls.push({ botName, text, ts, gw });
+      actMap.set(botName, { lastMessage: text, timestamp: ts });
+    },
+    withActivityMap: (fn) => fn(actMap),
+  };
+
+  const service = createProfileManagementService(deps);
+  await service.warmBotForeverChats(
+    [
+      {
+        name: 'default',
+        displayName: '大总管',
+        last_session: {
+          title: '普通会话',
+          preview: '先纠正一个判断：普通会话污染文案',
+          last_active: 1796313139.778,
+        },
+        canonical_session: {
+          id: '20261011_145658_fd12d2',
+          resolved_id: '20261011_145658_fd12d2-tip',
+          title: 'Bot Chat',
+          preview: 'OK',
+          last_active: 1796135199,
+        },
+      },
+    ],
+    deps.getGatewayClient(),
+  );
+
+  assert.deepEqual(fetchedSessionIds, ['20261011_145658_fd12d2-tip']);
+  assert.equal(deps.botForeverChatCache.get('default'), '20261011_145658_fd12d2-tip');
+  assert.equal(updatedCalls.length, 1);
+  assert.equal(updatedCalls[0].text, 'OK');
+  assert.equal(updatedCalls[0].ts, 1796135213000);
+
+  // 覆盖 canonical_session 仅带 id（无 resolved_id）以及无任何 foreverSessionId 时的安全跳过分支
+  await service.warmBotForeverChats(
+    [
+      {
+        name: 'bot-id-only',
+        displayName: 'IdOnly',
+        canonical_session: { id: 'fc-id-only', title: 'Bot Chat', preview: 'hi', last_active: 1796135200 },
+      },
+      { name: 'bot-missing', displayName: 'Missing' },
+    ],
+    deps.getGatewayClient(),
+  );
+  assert.equal(deps.botForeverChatCache.get('bot-id-only'), 'fc-id-only');
+  assert.equal(deps.botForeverChatCache.get('bot-missing'), undefined);
+});

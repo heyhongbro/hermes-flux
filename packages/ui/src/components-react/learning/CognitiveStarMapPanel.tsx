@@ -129,6 +129,11 @@ export function CognitiveStarMapPanel({
         data-testid={`${testIdPrefix}-loading`}
       >
         <div className="constellation-card constellation-card--state">
+          <div className="constellation-skeleton" aria-hidden="true">
+            <span className="constellation-skeleton__dot" />
+            <span className="constellation-skeleton__line" />
+            <span className="constellation-skeleton__dot" />
+          </div>
           <p className="constellation-state__text m-constellation__state-text">{t('mobile.memory.loading')}</p>
         </div>
         {footerHint ? <p className="constellation-footer-hint">{footerHint}</p> : null}

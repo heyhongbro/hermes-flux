@@ -174,7 +174,7 @@ export function buildGroupedLeftRailModel(input: GroupedLeftRailModelInput): Gro
         ownerBotName,
         ownerBotDisplayName: owner?.displayName || s.botDisplayName || ownerBotName,
         ownerAvatarUrl: owner?.avatar || s.botAvatar || undefined,
-        timeText: s.time || formatLeftRailTime(s.timestamp, nowDate),
+        timeText: (s.timestamp ? formatLeftRailTime(s.timestamp, nowDate) : '') || s.time || '',
         timestamp: s.timestamp,
         isActive: isSessionFocused(currentFocus, s.id),
         session: s,

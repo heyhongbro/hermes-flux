@@ -73,6 +73,26 @@ export function normalizeAgentProfile(item: unknown): AgentProfile {
       }
     : undefined;
 
+  const canonicalSessionRaw =
+    obj.canonical_session && typeof obj.canonical_session === 'object'
+      ? (obj.canonical_session as Record<string, unknown>)
+      : undefined;
+  const canonicalSession = canonicalSessionRaw
+    ? {
+        ...(typeof canonicalSessionRaw.id === 'string' ? { id: canonicalSessionRaw.id } : {}),
+        ...(typeof canonicalSessionRaw.resolved_id === 'string' ? { resolved_id: canonicalSessionRaw.resolved_id } : {}),
+        ...(typeof canonicalSessionRaw.root_title === 'string' ? { root_title: canonicalSessionRaw.root_title } : {}),
+        ...(typeof canonicalSessionRaw.title === 'string' ? { title: canonicalSessionRaw.title } : {}),
+        ...(typeof canonicalSessionRaw.preview === 'string' ? { preview: canonicalSessionRaw.preview } : {}),
+        ...(typeof canonicalSessionRaw.last_active === 'number' ? { last_active: canonicalSessionRaw.last_active } : {}),
+        ...(typeof canonicalSessionRaw.started_at === 'number' ? { started_at: canonicalSessionRaw.started_at } : {}),
+        ...(typeof canonicalSessionRaw.message_count === 'number' ? { message_count: canonicalSessionRaw.message_count } : {}),
+        ...(canonicalSessionRaw.live_message_count === null || typeof canonicalSessionRaw.live_message_count === 'number'
+          ? { live_message_count: canonicalSessionRaw.live_message_count }
+          : {}),
+      }
+    : undefined;
+
   return {
     name,
     displayName,
@@ -90,5 +110,6 @@ export function normalizeAgentProfile(item: unknown): AgentProfile {
     uiMeta,
     ...(uiMetaRevisions ? { uiMetaRevisions } : {}),
     last_session: lastSession,
+    ...(canonicalSession ? { canonical_session: canonicalSession } : {}),
   };
 }

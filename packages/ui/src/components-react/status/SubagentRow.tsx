@@ -7,6 +7,14 @@
  */
 
 import * as React from 'react';
+import {
+  CheckCircle2,
+  Circle,
+  Clock,
+  Loader2,
+  User,
+  XCircle,
+} from 'lucide-react';
 import { t } from '../../i18n/index.js';
 
 export type SubagentRowVariant = 'active' | 'terminal' | 'room_member';
@@ -22,6 +30,24 @@ export interface SubagentRowProps {
   interruptPending?: boolean;
   onInspect?: () => void;
   onInterrupt?: () => void;
+}
+
+function renderStatusGlyph(variant: SubagentRowVariant, tone: SubagentRowTone): React.ReactElement {
+  if (variant === 'room_member') {
+    return <User size={13} strokeWidth={1.8} />;
+  }
+  switch (tone) {
+    case 'success':
+      return <CheckCircle2 size={14} strokeWidth={1.85} />;
+    case 'running':
+      return <Loader2 size={14} strokeWidth={1.85} />;
+    case 'queued':
+      return <Clock size={14} strokeWidth={1.85} />;
+    case 'danger':
+      return <XCircle size={14} strokeWidth={1.85} />;
+    default:
+      return <Circle size={13} strokeWidth={1.8} />;
+  }
 }
 
 export function SubagentRow({
@@ -42,27 +68,15 @@ export function SubagentRow({
       ? 'sp-agent-state sp-agent-state--running'
       : 'sp-agent-state';
 
-  const avatarGlyph =
-    variant === 'room_member' ? (
-      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-        <circle cx="12" cy="7" r="4" />
-      </svg>
-    ) : (
-      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="11" width="18" height="10" rx="2" />
-        <circle cx="12" cy="5" r="2" />
-        <path d="M12 7v4" />
-      </svg>
-    );
-
   const innerContent = (
     <>
-      <span className="sp-agent-avatar" aria-hidden="true">
-        {avatarGlyph}
-        <span className="sp-status-dot" data-tone={tone} />
+      <span className="sp-agent-status-icon" data-tone={tone} aria-hidden="true">
+        {renderStatusGlyph(variant, tone)}
       </span>
-      <span className="sp-agent-goal">{title}</span>
+      <span className="sp-agent-text">
+        <span className="sp-agent-goal">{title}</span>
+        {subtitle ? <span className="sp-agent-sub">{subtitle}</span> : null}
+      </span>
       <span className={stateClass} data-tone={tone}>
         {statusLabel}
       </span>

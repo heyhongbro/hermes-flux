@@ -109,6 +109,11 @@
   max-height: 100%;
 }
 
+[data-testid="session-status-panel"] {
+  padding: 10px 8px;
+  gap: 6px;
+}
+
 #flux-inspector-pod[data-pod-mode="subagent"] .status-pod-window,
 .subagent-detail-window {
   flex: 1 1 0%;
@@ -137,12 +142,18 @@
   }
 
   #flux-inspector-pod[data-pod-mode="files"] {
-    flex: 0 0 var(--rail-w-right, 640px);
-    width: var(--rail-w-right, 640px);
+    flex: 0 0 min(var(--rail-w-right, 640px), 50vw);
+    width: min(var(--rail-w-right, 640px), 50vw);
     min-width: 380px;
     height: 100%;
     position: relative;
     align-items: stretch;
+  }
+
+  #flux-inspector-pod[data-pod-mode="files"]:has(.inspector-floating-window[data-artifacts-empty="true"]) {
+    flex: 0 0 300px;
+    width: 300px;
+    min-width: 280px;
   }
 
   #flux-inspector-pod.inspector-fullscreen[data-pod-mode] {
@@ -173,9 +184,9 @@
   }
 }
 
-/* 3. 整体状态栏卡片分区：上环境 / 中单行子Agent / 下紧致用量与上下文 */
+/* 3. 整体状态栏卡片分区：无内部横线、一体式轻分组（上环境 / 中子Agent / 下上下文） */
 .sp-section {
-  padding: 10px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -186,19 +197,21 @@
   flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
+  border-top: none;
 }
 
 .sp-section--bottom {
+  border-top: none;
   border-bottom: none;
-  background: color-mix(in oklab, var(--panel) 45%, var(--card));
-  padding: 8px 10px 9px;
+  background: transparent;
+  padding: 0;
   gap: 4px;
 }
 
 /* 上区：无框头像 + 图标引导行 */
 .sp-env-row {
   width: 100%;
-  min-height: 27px;
+  min-height: 28px;
   padding: 0 6px;
   border: none;
   border-radius: var(--radius-inner);
@@ -213,18 +226,22 @@
 }
 
 .sp-env-row--agent {
-  min-height: 30px;
-  margin-bottom: 1px;
+  min-height: 28px;
+  margin-bottom: 0;
 }
 
 .sp-env-row--clickable {
   min-height: 28px;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color 140ms ease;
 }
 
 .sp-env-row--clickable:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+}
+
+.sp-env-row--clickable:active {
+  background: color-mix(in oklab, var(--foreground) 7.5%, transparent);
 }
 
 .sp-agent-head-avatar {
@@ -240,7 +257,7 @@
 
 .sp-env-icon {
   width: 20px;
-  height: 15px;
+  height: 20px;
   color: var(--muted-foreground);
   display: inline-flex;
   align-items: center;
@@ -263,33 +280,47 @@
 }
 
 .sp-env-action {
+  margin-left: auto;
+  margin-right: -6px;
+  flex-shrink: 0;
+  min-height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-inner);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--fs-aux);
+  line-height: 16px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-inner);
-  background: transparent;
-  color: var(--secondary-foreground);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .sp-env-action:hover {
-  background: var(--card-hover);
-  border-color: var(--border-strong);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   color: var(--foreground);
+}
+
+.sp-env-action:active {
+  background: color-mix(in oklab, var(--foreground) 7.5%, transparent);
+}
+
+.sp-env-chevron {
+  color: var(--muted-foreground);
+  opacity: 0.7;
+  flex-shrink: 0;
 }
 
 .sp-env-mono {
   font-family: var(--font-mono);
-  font-size: var(--fs-caption);
+  font-size: var(--fs-aux);
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
-  color: var(--secondary-foreground);
+  color: var(--muted-foreground);
 }
 
 /* 中区：单色纯标题 + 可滚动单行子 Agent */
@@ -303,15 +334,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   cursor: pointer;
   flex-shrink: 0;
   text-align: left;
-  transition: background-color 120ms ease;
+  transition: background-color 140ms ease;
 }
 
 .sp-sub-head:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+}
+
+.sp-sub-head:active {
+  background: color-mix(in oklab, var(--foreground) 7.5%, transparent);
 }
 
 .sp-sub-head--static {
@@ -325,7 +360,7 @@
 .sp-sub-head-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: var(--fs-aux);
   font-weight: 500;
   line-height: 16px;
@@ -337,8 +372,8 @@
   align-items: center;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: var(--fs-caption);
-  line-height: 14px;
+  font-size: var(--fs-aux);
+  line-height: 16px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -368,34 +403,34 @@
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 3px;
+  gap: 4px;
+  margin-top: 0;
 }
 
 /* 单行极简子 Agent 列表行（零卡片边框、零红绿状态框、零秒数杂讯） */
 .sp-agent-row {
   position: relative;
-  min-height: 30px;
-  border-radius: var(--radius-card);
+  min-height: 28px;
+  border-radius: var(--radius-inner);
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  transition: background-color 120ms ease;
+  transition: background-color 140ms ease;
 }
 
 .sp-agent-row:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
 }
 
 .sp-agent-row[data-tone="running"]:hover,
 .sp-agent-row[data-tone="queued"]:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
 }
 
 .status-row__main {
   flex: 1;
   min-width: 0;
-  min-height: 30px;
+  min-height: 28px;
   padding: 4px 6px;
   border: none;
   background: transparent;
@@ -411,62 +446,74 @@
   cursor: default;
 }
 
-.sp-agent-avatar {
+.sp-agent-status-icon {
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-inner);
-  background: var(--card-active);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--secondary-foreground);
-  position: relative;
   flex-shrink: 0;
+  color: var(--muted-foreground);
 }
 
-.sp-status-dot {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid var(--card);
-  background: var(--muted-foreground);
+.sp-agent-status-icon[data-tone="success"] {
+  color: var(--success);
 }
 
-.sp-status-dot[data-tone="running"],
+.sp-agent-status-icon[data-tone="running"] {
+  color: var(--primary);
+}
+
+.sp-agent-status-icon[data-tone="queued"] {
+  color: var(--warning);
+}
+
+.sp-agent-status-icon[data-tone="danger"] {
+  color: var(--destructive);
+}
+
 .dot-inline[data-tone="running"] {
   background: var(--foreground);
 }
 
-.sp-status-dot[data-tone="queued"],
 .dot-inline[data-tone="queued"] {
   background: color-mix(in oklab, var(--warning) 72%, var(--foreground));
 }
 
-.sp-status-dot[data-tone="success"],
 .dot-inline[data-tone="success"] {
   background: color-mix(in oklab, var(--success) 58%, var(--muted-foreground));
 }
 
-.sp-status-dot[data-tone="danger"],
 .dot-inline[data-tone="danger"] {
   background: color-mix(in oklab, var(--destructive) 64%, var(--muted-foreground));
 }
 
-.sp-status-dot[data-tone="muted"],
 .dot-inline[data-tone="muted"] {
   background: var(--muted-foreground);
 }
 
-.sp-agent-goal {
+.sp-agent-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sp-agent-goal {
   font-size: var(--fs-aux);
   line-height: 16px;
   font-weight: 500;
   color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-agent-sub {
+  font-size: var(--fs-caption);
+  line-height: 14px;
+  color: var(--muted-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -532,8 +579,8 @@
 }
 
 .status-empty {
-  padding: 12px 6px;
-  text-align: center;
+  padding: 4px 6px 6px 34px;
+  text-align: left;
   font-size: var(--fs-caption);
   line-height: 16px;
   color: var(--muted-foreground);
@@ -543,7 +590,7 @@
   width: 100%;
   min-height: 28px;
   padding: 0 6px;
-  margin-top: 2px;
+  margin-top: 0;
   border: none;
   border-radius: var(--radius-inner);
   background: transparent;
@@ -552,14 +599,14 @@
   line-height: 14px;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
 .sp-more-btn:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   color: var(--foreground);
 }
 
@@ -598,21 +645,52 @@
 .sp-ctx-trigger {
   width: 100%;
   min-height: 28px;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border: none;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-inner);
   background: transparent;
   cursor: pointer;
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   text-align: left;
-  transition: background-color 120ms ease;
+  transition: background-color 140ms ease;
 }
 
 .sp-ctx-trigger:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+}
+
+.sp-ctx-trigger:active {
+  background: color-mix(in oklab, var(--foreground) 7.5%, transparent);
+}
+
+.sp-ctx-head {
+  min-height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sp-ctx-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sp-ctx-icon {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.sp-ctx-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .sp-ctx-label {
@@ -623,19 +701,50 @@
   color: var(--secondary-foreground);
 }
 
+.sp-ctx-pct {
+  font-family: var(--font-mono);
+  font-size: var(--fs-aux);
+  line-height: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
 .sp-ctx-nums {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: var(--fs-caption);
-  color: var(--foreground);
+  font-size: var(--fs-aux);
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
+}
+
+.sp-ctx-chevron {
+  color: var(--muted-foreground);
+  opacity: 0.72;
+  flex-shrink: 0;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.sp-ctx-chevron[data-expanded="true"] {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+
+.sp-cache-row {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px;
 }
 
 .sp-bar-wrap {
   position: relative;
-  flex: 1 1 0%;
-  min-width: 0;
-  height: 10px;
+  width: 100%;
+  height: 6px;
   display: flex;
   align-items: center;
   overflow: visible;
@@ -645,14 +754,14 @@
   width: 100%;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--card-active);
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
   overflow: hidden;
 }
 
 .sp-bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 65%, transparent);
   transition: width 220ms var(--ease-spring);
 }
 
@@ -700,19 +809,20 @@
 }
 
 .status-context-empty {
-  padding: 4px 5px;
-  font-size: var(--fs-caption);
+  padding: 4px 6px;
+  font-size: var(--fs-aux);
+  line-height: 16px;
   color: var(--muted-foreground);
 }
 
-/* 内嵌只读上下文构成明细（纯哑光去框化托盘，零 rgb/hex 字面量） */
+/* 内嵌只读上下文构成明细（轻隔断透明托盘，零脏灰重框） */
 .sp-breakdown {
-  margin-top: 4px;
-  padding: 8px 9px;
-  border-radius: var(--radius-card);
-  background: var(--card);
-  background: color-mix(in oklab, var(--card) 92%, var(--foreground) 8%);
+  margin-top: 2px;
+  padding: 8px 6px 4px;
+  border-radius: 0;
+  background: transparent;
   border: none;
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -730,28 +840,29 @@
   justify-content: space-between;
   gap: 6px;
   font-size: var(--fs-caption);
+  line-height: 16px;
   color: var(--secondary-foreground);
 }
 
 .sp-bd-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
 }
 
 .status-breakdown__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 2px;
+  width: 3px;
+  height: 10px;
+  border-radius: var(--radius-pill);
   flex-shrink: 0;
 }
 
 .status-breakdown__cat--system { background: var(--muted-foreground); }
-.status-breakdown__cat--tools { background: var(--secondary-foreground); }
-.status-breakdown__cat--rules { background: color-mix(in oklab, var(--warning) 70%, var(--muted-foreground)); }
-.status-breakdown__cat--subagents { background: color-mix(in oklab, var(--primary) 65%, var(--muted-foreground)); }
-.status-breakdown__cat--memory { background: color-mix(in oklab, var(--success) 58%, var(--muted-foreground)); }
+.status-breakdown__cat--tools { background: var(--hl-string); }
+.status-breakdown__cat--rules { background: var(--warning); }
+.status-breakdown__cat--subagents { background: var(--hl-number); }
+.status-breakdown__cat--memory { background: var(--secondary-foreground); }
 .status-breakdown__cat--conversation { background: var(--foreground); }
 .status-breakdown__cat--other { background: var(--faint); }
 
@@ -769,9 +880,17 @@
   flex-shrink: 0;
 }
 
+.status-breakdown__pct {
+  margin-left: 5px;
+  font-size: var(--fs-caption);
+  color: var(--muted-foreground);
+  opacity: 0.72;
+}
+
 .sp-bd-files {
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -779,9 +898,8 @@
 
 .sp-bd-meta {
   margin-top: 2px;
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  line-height: 13px;
+  font-size: var(--fs-caption);
+  line-height: 16px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -790,27 +908,32 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
+  min-height: 22px;
   max-width: 100%;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: var(--radius-inner);
-  border: none;
-  background: var(--popover);
+  border: 1px solid var(--border-subtle);
+  background: var(--background);
   color: var(--secondary-foreground);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-caption);
-  line-height: 14px;
+  line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .status-file-chip:hover {
-  background: var(--card-hover);
+  background: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  border-color: var(--border);
   color: var(--foreground);
+}
+
+.status-file-chip__tok {
+  color: var(--muted-foreground);
 }
 
 .status-breakdown__state {
@@ -1131,14 +1254,14 @@
 }
 
 .sp-btn-xs--primary {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: color-mix(in oklab, var(--foreground) 72%, var(--background));
+  color: var(--card);
   border-color: transparent;
 }
 
 .sp-btn-xs--primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  color: var(--primary-foreground);
+  background: color-mix(in oklab, var(--foreground) 84%, var(--background));
+  color: var(--card);
 }
 
 .sp-btn-xs:disabled {

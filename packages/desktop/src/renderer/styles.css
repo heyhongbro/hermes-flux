@@ -77,11 +77,9 @@
   /* 几何单源。设计意图(Why)：微轨/抽屉/检查舱/状态栏的尺寸被 TS(DIMENSIONS)、CSS fallback
      与组件 utility 三处引用；不定义真值就会永远走 fallback，改一处不生效。
      约束与规则(Rules)：本段是 CSS 侧唯一定义面，数值必须与 tokens.ts 的 DIMENSIONS 一致。 */
-  /* 顶栏内容高。用户 2026-11-20 二次裁决：36px 仍偏高，压到 32px。
-     32px = 28px 图标按钮 + 上下各 2px 呼吸，正好"容纳下按钮高度"；
-     再往下就必须同时缩小按钮热区（低于 28px 触控下限），不得只改这一处。
+  /* 顶栏内容高（48px）：给足红绿灯、左簇与右簇图标上呼吸留白（对齐 OpenChamber 头部空间）。
      依赖顶栏高度的 fixed 定位一律走 calc(var(--geo-titlebar) + 1px)。 */
-  --geo-titlebar: 32px;
+  --geo-titlebar: 48px;
   /* 顶栏左段几何拆成两个正交量：
      content = 折叠态需要容纳的按钮组宽度（☰ 28px + gap 8px + ⚙️ 28px = 64px）
      inset   = 左侧让位（Windows 8px / macOS 88px 给系统交通灯）
@@ -313,7 +311,7 @@
   --hl-type: #8250DF;
   --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
   --theme-thumb-color: #FFFFFF;
-  --chat-user-message-bg: #FFFFFF;
+  --chat-user-message-bg: #F3F5F7;
   --badge-ts-bg: rgba(37, 99, 235, 0.08);
   --badge-ts-text: #1D4ED8;
   --badge-ts-border: rgba(37, 99, 235, 0.24);
@@ -343,8 +341,8 @@
   --bg-elevated: #FFFFFF;
   --sidebar: #F4F4F1;
   --bg-rail: #F4F4F1;
-  --panel: #EEEDE8;
-  --bg-panel: #EEEDE8;
+  --panel: #FFFFFF;
+  --bg-panel: #FFFFFF;
   --input: #FFFFFF;
   --bg-input: #FFFFFF;
   --code: #F6F8FA;
@@ -631,16 +629,16 @@
 .status-location { opacity: 0.7; }
 /* 延迟读数走 caption 档 muted 前景：同字号同色系，只靠等宽数字与间距区分层级 */
 .status-latency { font-variant-numeric: tabular-nums; }
-/* 设计意图 (Why)：顶栏主体操作与窗控区必须完整锁定 --geo-titlebar（现 32px）物理内容高度。
+/* 设计意图 (Why)：顶栏主体操作与窗控区必须完整锁定 --geo-titlebar（现 48px）物理内容高度。
    防范的历史坑 (Pitfall)：box-sizing: border-box 下直接写死 `height: <内容高>px`，1px 下边框会
    吃掉内容区，窗控三键与图标相对整栏视觉中心发生 1px 垂直偏心；写死数值还会与 Token 漂移。
    约束与规则 (Rules)：内部元素 height: 100% 精准对应 --geo-titlebar；含边框的外围总高为
-   calc(var(--geo-titlebar) + 1px) = 33px，所有依赖顶栏高度的 fixed 定位必须同步该表达式。 */
+   calc(var(--geo-titlebar) + 1px) = 49px，所有依赖顶栏高度的 fixed 定位必须同步该表达式。 */
 /* 设计意图(Why)：无边框一体化顶栏（用户 2026-11-20 裁决：顶栏底色与内容区一致取 var(--panel)，
    彻底去除底部分割线，呈现现代极客无边框一体化透通美学）。
    约束与规则(Rules)：
      1. background 恒取 var(--panel)，与下方主内容区纯色贯通，消除视觉接缝；
-     2. border-bottom 保持 1px solid transparent 凑齐外围总高 33px 几何规范；
+     2. border-bottom 保持 1px solid transparent 凑齐外围总高 49px 几何规范；
      3. 展开态左段 .titlebar-left 使用 var(--sidebar) 与左栏顶天立地贯通；
      4. 折叠态左段保持 transparent，横向通栏纯净一体化。 */
 .flux-titlebar {
@@ -701,6 +699,16 @@
    （1.25x/2x 屏放大为 1.25~2px 缺口）。这里补一个 1px×1px 的同色方块把接缝焊死。
    约束与规则(Rules)：颜色必须读 --titlebar-divider，禁止另写色值；只补 1px，不得改用
    height:100%+1px 撑高左段（会让图标中线偏 0.5px，破坏三簇共线）。 */
+.titlebar-left::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  background: var(--sidebar);
+  pointer-events: none;
+}
 .titlebar-left::after {
   content: '';
   position: absolute;
@@ -712,6 +720,8 @@
 }
 /* 展开方向：与左栏同用 enter 时长（120ms），否则展开时左栏 120ms 到位、左段 200ms 未到，中间出现错位窗口 */
 .flux-titlebar:not([data-left-rail-collapsed="true"]) .titlebar-left {
+  box-sizing: border-box;
+  padding-right: 8px;
   transition-duration: var(--duration-enter);
 }
 /* 折叠态：收起后顶栏转为上下通栏整体架构，去除截断竖线，底色透出顶栏 --panel；
@@ -721,6 +731,7 @@
   background: transparent;
   border-right: none;
 }
+.flux-titlebar[data-left-rail-collapsed="true"] .titlebar-left::before,
 .flux-titlebar[data-left-rail-collapsed="true"] .titlebar-left::after {
   display: none;
 }
@@ -729,6 +740,10 @@
 .flux-titlebar[data-left-rail-collapsed="true"] #btn-open-settings {
   display: inline-flex;
 }
+/* 展开态下设置已收敛至左下角 RailBrandFooter，顶栏隐藏重复入口；折叠态保留设置键兜底。 */
+.flux-titlebar:not([data-left-rail-collapsed="true"]) #btn-open-settings {
+  display: none;
+}
 /* macOS：系统交通灯让位。
    真值来源：openchamber 实测源码 Header.tsx:1047-1052 —— macOS 桌面应用非全屏时
      硬编码 padding-left: 88px（未使用 getWindowButtonPosition()，因该 API 只回显
@@ -736,6 +751,12 @@
    展开态与折叠态都要让位——删除 DOM 自绘交通灯后，展开态 ☰ 起始 x=8 同样落在交通灯区间内。 */
 html[data-platform="macos"] {
   --geo-titlebar-left-inset: var(--geo-titlebar-left-inset-macos, 88px);
+}
+/* macOS 原生全屏下系统交通灯收进顶部自动隐藏菜单栏，顶栏左侧不再需要 88px 让位，
+   收敛回标准 8px（与 Windows/Linux 一致，使按钮左缘与下方侧栏搜索框对齐）。 */
+html[data-platform="macos"][data-fullscreen="true"],
+html[data-platform="macos"]:fullscreen {
+  --geo-titlebar-left-inset: 8px;
 }
 .titlebar-right { justify-content: flex-end; flex-shrink: 0; z-index: 2; }
 /* 非 Windows 平台右簇没有窗控三键，检查舱图标不得贴死窗口右缘：
@@ -800,10 +821,15 @@ html[data-platform="web"] .titlebar-right {
 }
 .win-caption-controls { display: flex; align-items: center; height: 100%; -webkit-app-region: no-drag; }
 .win-cap-btn { width: 46px; height: 100%; border: 0; background: transparent; color: var(--secondary-foreground); display: flex; align-items: center; justify-content: center; cursor: pointer; -webkit-app-region: no-drag; }
+/* 光学基线对齐：右侧监控仪表盘字形（StatusPanelGlyph）底部开口且下移 1.1px 补偿重心，
+   窗控三键字形同步下移 1.1px 与之共线，同时保持 46px×100% 按钮热区贴顶满高。 */
+.win-cap-btn svg { transform: translateY(1.1px); }
 .win-cap-btn:hover { background: var(--card-hover); }
 .win-cap-close:hover { background: var(--destructive); color: var(--foreground); }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border: 1px solid transparent; border-radius: var(--radius-card); background: transparent; color: var(--secondary-foreground); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease; }
-#toggle-inspector-btn { position: relative; }
+.titlebar-new-chat-btn { margin-left: auto; }
+#toggle-inspector-btn { position: relative; color: var(--muted-foreground); }
+#toggle-inspector-btn[data-active="true"] { background: var(--card-active); color: var(--foreground); }
 .icon-btn:hover { background: var(--card-hover); color: var(--foreground); }
 .flux-titlebar .icon-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
@@ -1067,8 +1093,8 @@ html[data-rail-resizing="right"] .status-pod-window {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 0;
-  gap: 8px;
+  padding: 6px 0;
+  gap: 10px;
   flex-shrink: 0;
   z-index: 62;
 }
@@ -1105,15 +1131,15 @@ html[data-rail-resizing="right"] .status-pod-window {
 
 .vertical-tab-badge {
   position: absolute;
-  top: -3px;
-  right: -4px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--panel);
-  background: var(--primary);
-  color: var(--primary-foreground);
+  border: 2px solid var(--background);
+  background: var(--secondary-foreground);
+  color: var(--card);
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
   line-height: 12px;
@@ -1182,12 +1208,13 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 .inspector-tree-header {
   height: 40px;
   min-height: 40px;
+  box-sizing: border-box;
   padding: 0 10px 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .inspector-tree-title {
@@ -1224,14 +1251,14 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
   align-items: center;
   width: 100%;
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
-  background: var(--input);
+  border: 1px solid var(--border-subtle);
+  background: var(--card);
   transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
 }
 
 .inspector-tree-search-box:focus-within {
   border-color: var(--border-strong);
-  background: var(--input);
+  background: var(--card);
 }
 
 .inspector-tree-search-icon {
@@ -1339,10 +1366,35 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
   gap: 8px;
 }
 
+.inspector-tree-row.is-hidden-entry {
+  opacity: 0.58;
+}
+
+.inspector-artifacts-empty-icon {
+  color: var(--muted-foreground);
+  opacity: 0.45;
+  margin-bottom: 2px;
+}
+
 .inspector-tree-error-detail {
   font-size: var(--fs-caption);
   color: var(--muted-foreground);
+  max-width: 220px;
+  line-height: 1.5;
   word-break: break-word;
+}
+
+.inspector-floating-window[data-artifacts-empty="true"] .inspector-tree-resize-handle,
+.inspector-floating-window[data-artifacts-empty="true"] .inspector-work-pane {
+  display: none;
+}
+
+.inspector-floating-window[data-artifacts-empty="true"] .inspector-artifacts-pane {
+  width: 100%;
+  max-width: none;
+  flex: 1;
+  border-right: none;
+  background: var(--card);
 }
 
 .inspector-artifact-count {
@@ -1809,13 +1861,15 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 }
 
 .inspector-tabs-bar {
-  height: 36px;
-  min-height: 36px;
-  background: var(--panel);
+  height: 40px;
+  min-height: 40px;
+  box-sizing: border-box;
+  background: var(--card);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px;
+  padding: 4px 8px;
   gap: 4px;
   overflow: hidden;
 }
@@ -1950,9 +2004,13 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 }
 
 .inspector-toolbar-actions .active-tool-btn {
-  background: var(--primary-subtle);
-  color: var(--primary);
-  border-color: var(--primary-border);
+  background: var(--card-active);
+  color: var(--foreground);
+  border-color: transparent;
+}
+.inspector-toolbar-actions .active-tool-btn:hover {
+  background: var(--card-hover);
+  color: var(--foreground);
 }
 
 .inspector-search-bar {
@@ -2009,7 +2067,8 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 .inspector-empty-preview-sub {
   font-size: var(--fs-caption);
   line-height: 1.5;
-  max-width: 280px;
+  max-width: 240px;
+  text-wrap: balance;
 }
 
 .inspector-nonpreview-card {
@@ -2519,6 +2578,9 @@ button {
   .titlebar-right {
     gap: 16px;
   }
+  .titlebar-new-chat-btn {
+    display: none;
+  }
   .flux-titlebar .icon-btn {
     position: relative;
     min-width: 28px !important;
@@ -3003,13 +3065,17 @@ blockquote {
 @media (min-width: 769px) {
   .flux-left-rail[data-rail-layout="grouped"] .flux-grouped-top-actions,
   .flux-left-rail[data-rail-layout="grouped"] .session-scroll-area,
-  .flux-left-rail .flux-rail-done-footer {
+  .flux-left-rail .flux-rail-done-footer,
+  .flux-left-rail .flux-rail-brand-footer {
     margin-right: var(--geo-resize-handle);
+  }
+  .flux-body-container:has(#flux-left-rail.rail-collapsed):has(#flux-inspector-pod[data-pod-mode="closed"]) .middle-conversation-pod {
+    padding-left: 44px;
   }
 }
 /* 全局 `--spacing: 4px` 已由 `packages/ui/src/tailwind-entry.css` @theme 单点锁定，无需再局部覆写。 */
 .flux-grouped-section__chevron {
-  transition: transform var(--duration-fast) var(--ease-spring);
+  transition: transform var(--duration-fast) var(--ease-spring), opacity var(--duration-fast) ease;
 }
 .flux-grouped-section[data-expanded="true"] .flux-grouped-section__chevron {
   transform: rotate(90deg);
