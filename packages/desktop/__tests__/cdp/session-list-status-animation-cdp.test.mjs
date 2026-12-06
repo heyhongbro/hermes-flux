@@ -77,7 +77,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
       sessionListError: '',
       leftRailCollapsed: false,
       editingGroupRoomId: undefined,
-      activityVariant: 'cloud',
+      activityVariant: 'surf-ribbon',
     };
 
     const snapshotManager = new LeftRailSnapshotManager({
@@ -370,12 +370,11 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   const lightMetrics = await evaluate(`(() => {
     const sessRow = document.querySelector('.session-item[data-id="s-running"]');
     const sessRun = sessRow ? sessRow.querySelector('.activity-pulse-indicator') : null;
-    const sessRunStreams = sessRun ? Array.from(sessRun.querySelectorAll('.flux-cloud-stream')) : [];
-    const sessRunGlint = sessRun ? sessRun.querySelector('.flux-cloud-glint') : null;
+    const sessRunDots = sessRun ? Array.from(sessRun.querySelectorAll('.flux-pc-dot')) : [];
     const sessRunHasSvg = Boolean(sessRow && sessRow.querySelector('svg'));
     const sessHistUnread = document.querySelector('.session-item[data-id="s-unread-hist"] .activity-unread-badge');
-    const sessHistDoneRing = sessHistUnread ? sessHistUnread.querySelector('.flux-cloud-done-ring') : null;
-    const sessHistCheck = sessHistUnread ? sessHistUnread.querySelector('.flux-cloud-check') : null;
+    const sessHistDoneRing = sessHistUnread ? sessHistUnread.querySelector('.flux-pc-done-ring') : null;
+    const sessHistCheck = sessHistUnread ? sessHistUnread.querySelector('.flux-pc-done-tick') : null;
     const sessHistDoneLabel = sessHistUnread ? sessHistUnread.querySelector('.flux-cloud-label--done') : null;
     const sessRead = document.querySelector('.session-item[data-id="s-read"]');
 
@@ -388,11 +387,10 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     const groupRunRow = document.querySelector('.rail-group-item[data-room-id="g-running"]');
     const groupRowRead = document.querySelector('.rail-group-item[data-room-id="g-read"]');
 
-    const firstStream = sessRunStreams[0] || null;
+    const firstDot = sessRunDots[0] || null;
     const csCorner = stationBotRun ? getComputedStyle(stationBotRun) : null;
     const csCornerAfter = stationBotRun ? getComputedStyle(stationBotRun, '::after') : null;
-    const csFirstStream = firstStream ? getComputedStyle(firstStream) : null;
-    const csGlint = sessRunGlint ? getComputedStyle(sessRunGlint) : null;
+    const csFirstDot = firstDot ? getComputedStyle(firstDot) : null;
     const csDoneRing = sessHistDoneRing ? getComputedStyle(sessHistDoneRing) : null;
     const csDoneLabel = sessHistDoneLabel ? getComputedStyle(sessHistDoneLabel) : null;
     const sessRunLabel = sessRun ? sessRun.querySelector('.flux-cloud-label--running') : null;
@@ -409,7 +407,6 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     const readTimeRight = readTimeEl ? readTimeEl.getBoundingClientRect().right : 0;
     const readRowRight = sessRead ? sessRead.getBoundingClientRect().right : 0;
     const rowRight = sessRow ? sessRow.getBoundingClientRect().right : 0;
-    const harmonicDurations = [...sessRunStreams, sessRunGlint].filter(Boolean).map((el) => getComputedStyle(el).animationDuration);
 
     return {
       hasAllRunning: Boolean(sessRun && botCardRun && stationBotRun && groupRowRun),
@@ -418,16 +415,14 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
         sessRead && !sessRead.querySelector('.activity-pulse-indicator, .activity-unread-badge, .activity-settle-fade')
         && groupRowRead && !groupRowRead.querySelector('.activity-pulse-indicator, .activity-unread-badge, .activity-settle-fade')
       ),
-      cloudStreamCount: sessRunStreams.length,
-      hasGlint: Boolean(sessRunGlint),
+      dotCount: sessRunDots.length,
       hasDoneCheck: Boolean(sessHistDoneRing && sessHistCheck),
-      harmonicDurations,
       sessRunHasSvg,
-      cornerIsSimple: Boolean(stationBotRun && !stationBotRun.querySelector('.flux-cloud-canvas')),
+      cornerIsSimple: Boolean(stationBotRun && !stationBotRun.querySelector('.flux-pc-canvas')),
       cornerSize: csCorner ? [csCorner.width, csCorner.height] : null,
       cornerAfterAnim: csCornerAfter ? csCornerAfter.animationName : null,
-      runInkBg: csGlint ? csGlint.backgroundColor : null,
-      cloudStreamAnim: csFirstStream ? csFirstStream.animationName : null,
+      runInkBg: csFirstDot ? csFirstDot.backgroundColor : null,
+      firstDotAnim: csFirstDot ? csFirstDot.animationName : null,
       doneRingColor: csDoneRing ? csDoneRing.borderTopColor : null,
       runLabelDisplay: csSessRunLabel ? csSessRunLabel.display : null,
       runLabelColor: csSessRunLabel ? csSessRunLabel.color : null,
@@ -454,15 +449,13 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   assert.equal(lightMetrics.hasAllRunning, true, '三类列表与微轨 Bot 必须全部渲染 running 指示器');
   assert.equal(lightMetrics.hasUnread, true, '历史未读必须渲染已完成指示器');
   assert.equal(lightMetrics.readHasZeroDots, true, '静态已读会话与群聊必须零特殊状态节点');
-  assert.equal(lightMetrics.cloudStreamCount, 3, '流云必须精确渲染 3 条渐变丝带');
-  assert.equal(lightMetrics.hasGlint, true, '流云必须包含 1 颗微星流光');
-  assert.equal(lightMetrics.hasDoneCheck, true, '流云完成态必须渲染完成环与对勾');
-  assert.equal(new Set(lightMetrics.harmonicDurations).size, 4, `流云四层运动周期必须互不相同，实测 ${JSON.stringify(lightMetrics.harmonicDurations)}`);
+  assert.equal(lightMetrics.dotCount, 72, '默认极光绸浪必须精确渲染 72 颗星尘粒子');
+  assert.equal(lightMetrics.hasDoneCheck, true, '点云完成态必须渲染完成环与对勾');
   assert.equal(lightMetrics.sessRunHasSvg, false, '普通会话行内严禁出现 <svg> 标签');
-  assert.equal(lightMetrics.cornerIsSimple, true, '头像角标必须保持简洁圆点，不含云朵画布');
+  assert.equal(lightMetrics.cornerIsSimple, true, '头像角标必须保持简洁圆点，不含点云画布');
   assert.deepEqual(lightMetrics.cornerSize, ['8px', '8px'], '头像角标必须保持 8x8');
   assert.equal(lightMetrics.cornerAfterAnim, 'fluxActivityPulseRing', '头像角标脉冲环动画必须生效');
-  assert.equal(lightMetrics.cloudStreamAnim, 'fluxCloudRibbonTop', '流云丝带必须运行渐变漂移动画');
+  assert.ok(lightMetrics.firstDotAnim && lightMetrics.firstDotAnim.startsWith('fluxPcJ'), '默认极光绸浪必须运行 3D 关键帧动画');
   assert.equal(lightMetrics.histUnreadTransition, 'none', '超过窗口的历史未读必须回落 none');
   assert.equal(lightMetrics.histUnreadDoneRingAnim, 'none', '历史未读不得重播完成环动画');
   assert.equal(lightMetrics.botCornerInside, true, '微轨 Bot 角标必须落在按钮边界内');
@@ -481,9 +474,9 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   const labelRgb = parseRgb(lightMetrics.runLabelColor);
   assert.ok(runRgb && runRgb.b > runRgb.g && runRgb.b > runRgb.r, `运行态必须为纯蓝色系，实测 ${lightMetrics.runInkBg}`);
   assert.ok(doneRgb && doneRgb.b > doneRgb.g && doneRgb.b > doneRgb.r, `完成态必须为纯蓝色系（严禁绿色），实测 ${lightMetrics.doneRingColor}`);
-  assert.ok(labelRgb && labelRgb.b > labelRgb.g && labelRgb.b > labelRgb.r, `流光状态文字必须为纯蓝色系，实测 ${lightMetrics.runLabelColor}`);
-  assert.notEqual(lightMetrics.runLabelDisplay, 'none', '普通会话行在默认宽度下必须展示流光状态文字');
-  assert.equal(lightMetrics.runLabelAnim, 'fluxCloudLabelPulse', '流光状态文字必须走纯 GPU opacity 呼吸');
+  assert.ok(labelRgb && labelRgb.b > labelRgb.g && labelRgb.b > labelRgb.r, `状态文字必须为纯蓝色系，实测 ${lightMetrics.runLabelColor}`);
+  assert.notEqual(lightMetrics.runLabelDisplay, 'none', '普通会话行在默认宽度下必须展示状态文字');
+  assert.equal(lightMetrics.runLabelAnim, 'fluxCloudLabelPulse', '状态文字必须走纯 GPU opacity 呼吸');
   assert.equal(lightMetrics.runLabelFontWeight, '400', '运行状态文字必须保持轻盈 regular (400) 字重');
   assert.equal(lightMetrics.runLabelFontSize, '11px', '运行状态文字必须对齐 11px caption 阶梯');
   assert.equal(lightMetrics.doneLabelFontWeight, '400', '已完成文字必须保持轻盈 regular (400) 字重');
@@ -503,7 +496,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   await new Promise((r) => setTimeout(r, 150));
 
   const darkBlue = await evaluate(`(() => {
-    const dot = document.querySelector('.session-item[data-id="s-running"] .flux-cloud-glint');
+    const dot = document.querySelector('.session-item[data-id="s-running"] .flux-pc-dot');
     return dot ? getComputedStyle(dot).backgroundColor : null;
   })()`);
   const darkRgb = parseRgb(darkBlue);
@@ -524,10 +517,10 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     window.__fluxRender();
   })()`);
   const pausedState = await evaluate(`(() => {
-    const els = Array.from(document.querySelectorAll('.session-item[data-id="s-running"] .flux-cloud-stream, .session-item[data-id="s-running"] .flux-cloud-glint'));
-    return els.length > 0 && els.every((el) => getComputedStyle(el).animationPlayState === 'paused');
+    const els = Array.from(document.querySelectorAll('.session-item[data-id="s-running"] .flux-pc-dot'));
+    return els.length === 72 && els.every((el) => getComputedStyle(el).animationPlayState === 'paused');
   })()`);
-  assert.equal(pausedState, true, '页面隐藏时流云丝带与微星流光动画必须自动暂停');
+  assert.equal(pausedState, true, '页面隐藏时极光绸浪点云动画必须自动暂停');
 
   await evaluate(`(() => {
     delete document.documentElement.dataset.pageHidden;
@@ -540,7 +533,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     const sBadge = document.querySelector('.session-item[data-id="s-running"] .activity-unread-badge');
     const bCorner = document.querySelector('#flux-station-rail [data-station-profile="arch-wang"] .activity-unread-badge');
     const gBadge = document.querySelector('.rail-group-item[data-room-id="g-running"] .activity-unread-badge');
-    const doneRing = sBadge ? sBadge.querySelector('.flux-cloud-done-ring') : null;
+    const doneRing = sBadge ? sBadge.querySelector('.flux-pc-done-ring') : null;
     const ripple = sBadge ? sBadge.querySelector('.flux-cloud-ripple') : null;
     return {
       allJustCompleted: [sBadge, bCorner, gBadge].every((el) => el && el.getAttribute('data-transition') === 'just-completed'),
@@ -555,7 +548,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   await new Promise((r) => setTimeout(r, 950));
   const afterWindow = await evaluate(`(() => {
     const sBadge = document.querySelector('.session-item[data-id="s-running"] .activity-unread-badge');
-    const doneRing = sBadge ? sBadge.querySelector('.flux-cloud-done-ring') : null;
+    const doneRing = sBadge ? sBadge.querySelector('.flux-pc-done-ring') : null;
     return {
       transition: sBadge ? sBadge.getAttribute('data-transition') : null,
       animation: doneRing ? getComputedStyle(doneRing).animationName : null,
@@ -599,25 +592,25 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     window.__fluxActivity.startTurn('session', 's-running');
   })()`);
   const railRunning = await evaluate(`(() => {
-    const el = document.querySelector('#session-list-container .session-item[data-id="s-running"] .activity-pulse-indicator .flux-cloud-stream');
+    const el = document.querySelector('#session-list-container .session-item[data-id="s-running"] .activity-pulse-indicator .flux-pc-canvas--wide');
     return Boolean(el);
   })()`);
-  assert.equal(railRunning, true, '会话甲板内的会话必须实时透传流云三态状态动画');
+  assert.equal(railRunning, true, '会话甲板内的会话必须实时透传点云三态状态动画');
   const projectsDeckGone = await evaluate(`(() => document.getElementById('rail-projects-deck') === null)()`);
   assert.equal(projectsDeckGone, true, '项目甲板已随微轨项目入口移除，任何状态切换都不得把它渲染回来');
 
-  // 切换为 30×16 宽幅 3D 点云「abyss-whale」，实测物理尺寸、26 颗动画粒子、pageHidden 与 reduced-motion
+  // 切换为 30×16 宽幅 3D 点云「torus-mesh」，实测物理尺寸、72 颗动画粒子与 pageHidden
   await evaluate(`(() => {
-    window.__fluxState.activityVariant = 'abyss-whale';
+    window.__fluxState.activityVariant = 'torus-mesh';
     window.__fluxRender();
   })()`);
   await new Promise((r) => setTimeout(r, 80));
 
-  const whaleMetrics = await evaluate(`(() => {
+  const torusMetrics = await evaluate(`(() => {
     const canvas = document.querySelector('.session-item[data-id="s-running"] .flux-pc-canvas--wide');
     const dots = canvas ? Array.from(canvas.querySelectorAll('.flux-pc-dot')) : [];
     const csCanvas = canvas ? getComputedStyle(canvas) : null;
-    const activeAnim = dots.filter((d) => getComputedStyle(d).animationName.startsWith('fluxPcG')).length;
+    const activeAnim = dots.filter((d) => getComputedStyle(d).animationName.startsWith('fluxPcB')).length;
     const xs = dots.map((d) => d.getBoundingClientRect().left);
     const spanX = xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
     return {
@@ -628,31 +621,30 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
       spanX,
     };
   })()`);
-  assert.equal(whaleMetrics.hasCanvas, true, 'abyss-whale 必须挂载 .flux-pc-canvas--wide');
-  assert.deepEqual(whaleMetrics.canvasSize, ['30px', '16px'], '宽幅 3D 点云画布必须严格为 30px×16px');
-  assert.equal(whaleMetrics.dotCount, 26, '深海光鲸必须精确挂载 26 颗点云粒子');
-  assert.equal(whaleMetrics.activeAnim, 26, '深海光鲸全部 26 颗粒子必须运行独立关键帧动画');
-  assert.ok(whaleMetrics.spanX >= 14, `点云粒子必须在 30px 画布上舒展分布，实测 spanX=${whaleMetrics.spanX}`);
+  assert.equal(torusMetrics.hasCanvas, true, 'torus-mesh 必须挂载 .flux-pc-canvas--wide');
+  assert.deepEqual(torusMetrics.canvasSize, ['30px', '16px'], '宽幅 3D 点云画布必须严格为 30px×16px');
+  assert.equal(torusMetrics.dotCount, 72, '霍普夫星环必须精确挂载 72 颗点云粒子');
+  assert.equal(torusMetrics.activeAnim, 72, '霍普夫星环全部 72 颗粒子必须运行关键帧动画');
+  assert.ok(torusMetrics.spanX >= 14, `点云粒子必须在 30px 画布上舒展分布，实测 spanX=${torusMetrics.spanX}`);
 
   await evaluate(`(() => {
     document.documentElement.dataset.pageHidden = 'true';
   })()`);
-  const whalePaused = await evaluate(`(() => {
+  const torusPaused = await evaluate(`(() => {
     const dots = Array.from(document.querySelectorAll('.session-item[data-id="s-running"] .flux-pc-dot'));
-    return dots.length === 26 && dots.every((d) => getComputedStyle(d).animationPlayState === 'paused');
+    return dots.length === 72 && dots.every((d) => getComputedStyle(d).animationPlayState === 'paused');
   })()`);
-  assert.equal(whalePaused, true, '页面隐藏时全部 26 颗点云粒子动画必须暂停');
+  assert.equal(torusPaused, true, '页面隐藏时全部 72 颗点云粒子动画必须暂停');
   await evaluate(`(() => {
     delete document.documentElement.dataset.pageHidden;
   })()`);
 
-  // 验证三套负 delay 共享轨道变体（torus-mesh / sphere-mesh / mobius-band）与宽幅变体（abyss-whale）在 reduced-motion 下全部停动且保持舒展分布
+  // 验证全部三套旗舰变体（surf-ribbon / torus-mesh / mobius-band）在 reduced-motion 下全部停动且保持舒展分布
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   const reducedPointClouds = [
-    { variant: 'abyss-whale', count: 26, minSpanX: 20, minSpanY: 6.5 },
-    { variant: 'torus-mesh', count: 20, minSpanX: 10, minSpanY: 7.5 },
-    { variant: 'sphere-mesh', count: 20, minSpanX: 10, minSpanY: 10.5 },
-    { variant: 'mobius-band', count: 18, minSpanX: 9.5, minSpanY: 6.5 },
+    { variant: 'surf-ribbon', count: 72, minSpanX: 20, minSpanY: 8 },
+    { variant: 'torus-mesh', count: 72, minSpanX: 19, minSpanY: 8 },
+    { variant: 'mobius-band', count: 72, minSpanX: 19, minSpanY: 8 },
   ];
   for (const item of reducedPointClouds) {
     await evaluate(`(() => {

@@ -233,7 +233,7 @@ function snapshot(theme, data) {
     theme,
     locale: 'zh',
     fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'cloud',
+    activityVariant: 'surf-ribbon',
     profiles: { status: 'ready', data: data.profiles.map((profile) => ({ name: profile.name, displayName: profile.displayName, isDefault: profile.isDefault })) },
     bots: roster.map((item) => ({ profile: item.id, displayName: item.displayName })),
     botManagement: {

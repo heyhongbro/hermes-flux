@@ -2762,12 +2762,10 @@ button {
 
 .session-item,
 .rail-group-item,
-.rail-primary-agent-card,
 .rail-grouped-bot-row {
   /* 视觉净化：列表行不画边框，选中态只用对比底色表达（历史 1px transparent 占位已无对应 hover 边框，属冗余） */
   border: none !important;
 }
-.rail-primary-agent-card:not(.active):not(:hover),
 .rail-grouped-bot-row:not(.active):not(:hover),
 .rail-group-item:not(.active):not(:hover),
 .session-item:not(.active):not(:hover) {
@@ -2777,36 +2775,20 @@ button {
 }
 .session-item:hover,
 .rail-group-item:hover,
-.rail-primary-agent-card:hover,
 .rail-grouped-bot-row:hover {
   background: var(--card-hover) !important;
 }
 .session-item.active,
 .rail-group-item.active,
-.rail-primary-agent-card.active,
 .rail-grouped-bot-row.active {
   background: var(--bg-card-active, var(--card-active)) !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
 
-#flux-station-rail button.active {
-  border-color: transparent !important;
-  background: var(--card-active) !important;
-  box-shadow: none !important;
-}
-
 [data-theme="jade-white"] .session-item.active,
 [data-theme="suet-jade"] .session-item.active,
 [data-variant="light"] .session-item.active {
-  background: var(--bg-card-active) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
-[data-theme="jade-white"] .rail-primary-agent-card.active,
-[data-theme="suet-jade"] .rail-primary-agent-card.active,
-[data-variant="light"] .rail-primary-agent-card.active {
   background: var(--bg-card-active) !important;
   border: none !important;
   box-shadow: none !important;
@@ -2896,12 +2878,6 @@ blockquote {
   box-shadow: none !important;
 }
 
-[data-theme="warm-paper"] .rail-primary-agent-card.active {
-  background: var(--bg-card-active) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
 /* 抽屉搜索框的静止/聚焦两态由 LeftRail 的 utility 类单点表达（透明 → 1px --border），
    此处不得再按皮肤挂 `!important` 补丁：那会让"静止态无边框"在浅色皮肤上永远失效。 */
 
@@ -2921,12 +2897,6 @@ blockquote {
 }
 
 [data-theme="ayu-light"] .session-item.active {
-  background: var(--bg-card-active) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
-
-[data-theme="ayu-light"] .rail-primary-agent-card.active {
   background: var(--bg-card-active) !important;
   border: none !important;
   box-shadow: none !important;

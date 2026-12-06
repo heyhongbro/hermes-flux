@@ -119,7 +119,7 @@ test('LeftRailController: 动作派发与状态更新验证', async () => {
 
   const snapshot = controller.getLeftRailSnapshot();
   assert.ok(snapshot);
-  assert.ok(snapshot.model);
+  assert.ok(snapshot.groupedModel);
 });
 
 test('LeftRailController: confirmGroupRename 乐观更新、成功通知与回滚防线', async () => {
@@ -156,12 +156,12 @@ test('LeftRailController: grouped 模式下 onToggleBots 持久化分组展开�
     };
 
     const { state, deps, calls } = createMockDeps({
-      initialState: { leftRailLayout: 'grouped', isBotsGroupExpanded: true },
+      initialState: { isBotsGroupExpanded: true, orgPrefs: { showRowSubtitle: true } },
     });
     const controller = createLeftRailController(deps);
     const actions = controller.createLeftRailActions();
 
-    assert.equal(controller.getLeftRailSnapshot().layout, 'grouped');
+    assert.equal(controller.getLeftRailSnapshot().groupedModel?.showRowSubtitle, true);
     assert.equal(controller.getLeftRailSnapshot().groupedModel?.botsSection.isCollapsed, false);
     assert.equal(controller.getLeftRailSnapshot().groupedModel?.botsSection.effectiveExpanded, true);
 

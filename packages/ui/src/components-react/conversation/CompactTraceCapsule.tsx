@@ -330,7 +330,7 @@ export function CompactTraceCapsule({
                 state="running"
                 placement="inline"
                 entityKind="session"
-                variant="prolate-lattice"
+                variant="surf-ribbon"
                 className="m-trace-pill__indicator"
               />
             ) : null}
@@ -425,7 +425,7 @@ export function CompactTraceCapsule({
               state="running"
               placement="inline"
               entityKind="bot"
-              variant="prolate-lattice"
+              variant="surf-ribbon"
             />
           ) : (
             <ChevronRight size={14} className="m-trace-pill__chevron" aria-hidden="true" />

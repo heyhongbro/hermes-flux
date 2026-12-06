@@ -95,6 +95,7 @@ export const zhDock = {
   'dock.compressExecuting': '正在压缩上下文（大模型提炼中，预计需要 20~40 秒，请稍候）...',
   'dock.compressCompleted': '上下文压缩完成',
   'dock.imageTooLarge': '图片大小超过 10MB 上限，已自动拦截',
+  'dock.fileTooLarge': '文件大小超过 50MB 上限，已自动拦截',
   'dock.attachmentHeader': '附件列表',
   'dock.skillCodeReview': '代码架构质量审查',
 };
@@ -186,6 +187,7 @@ export const enDock = {
   'dock.compressExecuting': 'Compressing context (summarizing with LLM, ~20-40s, please wait)...',
   'dock.compressCompleted': 'Context compressed successfully',
   'dock.imageTooLarge': 'Image exceeds 10MB limit and was blocked',
+  'dock.fileTooLarge': 'File exceeds 50MB limit and was blocked',
   'dock.attachmentHeader': 'Attachment List',
   'dock.skillCodeReview': 'Code architecture quality review',
 };

@@ -4,17 +4,17 @@ import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
-import { buildLeftRailModel } from '../../dist/components-react/leftRailModel.js';
+import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
 import { renderNewTaskModal } from '../../dist/components/TaskModal/NewTaskModal.js';
 import { renderInputDock } from '../../dist/components/InputDock/InputDock.js';
 import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
 import { BotManagerView } from '../../dist/components-react/settings/BotManagerView.js';
 
-/** 左轨 React 岛的测试渲染入口，语义与旧 renderLeftRail(props) 一一对应。 */
+/** 左轨 React 岛的测试渲染入口，统一使用 GroupedLeftRail。 */
 function renderLeftRail(props = {}) {
   const noop = () => {};
   return renderToStaticMarkup(React.createElement(LeftRail, {
-    model: buildLeftRailModel({
+    groupedModel: buildGroupedLeftRailModel({
       activeSessionId: props.activeSessionId || '',
       activeFocus: props.activeFocus,
       sessions: props.sessions || [],
@@ -22,6 +22,8 @@ function renderLeftRail(props = {}) {
       profiles: props.profiles || [],
       groups: props.groups || [],
       searchQuery: props.searchQuery || '',
+      showRowSubtitle: props.showRowSubtitle,
+      isBotsGroupExpanded: props.isBotsGroupExpanded,
       isSessionsGroupExpanded: props.isSessionsGroupExpanded,
       isGroupsGroupExpanded: props.isGroupsGroupExpanded,
       error: props.error,
@@ -413,13 +415,12 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
     );
   });
 
-  await t.test('9. 左轨双轨架构：微轨头像常驻与抽屉第一行大卡片三态与最新对话副标题联动', () => {
+  await t.test('9. 单栏分组架构：BOT 列表行三态与最新对话摘要在开启副标题时联动，默认单行模式清爽展示', () => {
     const railHtml = renderLeftRail({
       collapsed: false,
       activeSessionId: 'sess-1',
       profileName: 'default',
-      gatewayOnline: true,
-      gatewayLatencyMs: 20,
+      showRowSubtitle: true,
       sessions: [],
       profiles: [
         {
@@ -440,12 +441,11 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
       ],
     });
 
-    assert.ok(railHtml.includes('flux-station-rail'), '必须包含左侧常驻微轨');
-    assert.ok(!railHtml.includes('rail-bots-accordion-trigger'), '抽屉内严格禁止再出现智能体(N)折叠行');
-    assert.ok(railHtml.includes('rail-primary-agent-card'), '抽屉第一行必须渲染当前选中的核心 Agent 大卡片');
+    assert.equal(railHtml.includes('flux-station-rail'), false, '必须彻底移除左侧双轨微轨');
+    assert.ok(railHtml.includes('rail-bots-accordion-trigger'), '必须渲染 BOT 分组');
     assert.ok(railHtml.includes('赫尔墨斯'), '必须展示当前智能体显示名称');
-    assert.ok(railHtml.includes('已为您重构完架构模块'), '必须联动展示智能体名下最新一条真实对话记录');
-    assert.equal(railHtml.includes('10分钟前'), false, '运行态主工位卡必须让出时间，不得再显示相对时间戳');
+    assert.ok(railHtml.includes('已为您重构完架构模块'), '开启副标题时必须展示智能体最新消息摘要');
+    assert.equal(railHtml.includes('10分钟前'), false, '运行态 BOT 行必须让出时间，不得再显示相对时间戳');
     assert.ok(railHtml.includes('activity-pulse-indicator'), '运行中智能体必须包含运行态指示器');
     assert.ok(railHtml.includes('activity-unread-badge'), '未读智能体必须包含未读指示器');
   });

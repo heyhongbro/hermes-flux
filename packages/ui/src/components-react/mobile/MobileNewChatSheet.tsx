@@ -25,6 +25,7 @@ import {
   makeNewChatProfileKey,
   resolveActiveNewChatProjects,
   resolveNewChatProfileGatewayMeta,
+  sortNewChatProfiles,
   type NewChatGatewayOption,
 } from '../newChatModel.js';
 import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
@@ -55,6 +56,7 @@ export interface MobileNewChatSheetProps {
   availableModels: string[];
   modelDetails: MobileModelOption[];
   attachments: InputAttachmentItem[];
+  dockNotice?: string;
   onClose: () => void;
   onSetStep: (step: MobileNewChatStep) => void;
   onSelectBot: (botName: string, gatewayId?: string) => void;
@@ -93,6 +95,7 @@ export function MobileNewChatSheet({
   availableModels,
   modelDetails,
   attachments,
+  dockNotice,
   onClose,
   onSetStep,
   onSelectBot,
@@ -134,18 +137,19 @@ export function MobileNewChatSheet({
 
   if (!open) return null;
 
-  const isMultiGateway = isMultiGatewayProfiles(gateways, allProfiles);
+  const sortedProfiles = sortNewChatProfiles(allProfiles, gateways);
+  const isMultiGateway = isMultiGatewayProfiles(gateways, sortedProfiles);
   const targetGwTrimmed = (selectedGatewayId || '').trim();
 
   const activeProfile =
     (isMultiGateway && targetGwTrimmed
-      ? allProfiles.find(
+      ? sortedProfiles.find(
           (p) => p.name.toLowerCase() === targetBot.toLowerCase() && (p.gatewayId || '') === targetGwTrimmed,
         )
       : undefined) ||
-    allProfiles.find((p) => p.name.toLowerCase() === targetBot.toLowerCase()) ||
-    allProfiles.find((p) => p.isDefault) ||
-    allProfiles[0] || {
+    sortedProfiles.find((p) => p.name.toLowerCase() === targetBot.toLowerCase()) ||
+    sortedProfiles.find((p) => p.isDefault) ||
+    sortedProfiles[0] || {
       name: targetBot || 'default',
       displayName: targetBot || t('rail.defaultAssistant'),
       avatar: '',
@@ -270,7 +274,7 @@ export function MobileNewChatSheet({
               <div className="m-target-dropdown" role="menu">
                 <div className="m-target-dropdown__title">{t('mobile.newChat.switchTarget')}</div>
                 <div className="m-target-dropdown__list">
-                  {allProfiles.map((profile) => {
+                  {sortedProfiles.map((profile) => {
                     const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
                     const selected =
                       !isGroupMode &&
@@ -447,6 +451,8 @@ export function MobileNewChatSheet({
               </div>
             ) : null}
 
+            {dockNotice ? <div className="m-stage__notice" role="status">{dockNotice}</div> : null}
+
             <div className="m-newchat__composer-wrap">
               <MobileMorphingComposer
                 placeholder={t('mobile.newChat.composerPlaceholder', { target: heroTitle })}
@@ -500,7 +506,7 @@ export function MobileNewChatSheet({
               </p>
 
               <div className="m-newchat__member-list">
-                {allProfiles.map((profile) => {
+                {sortedProfiles.map((profile) => {
                   const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
                   const rowGw = meta.gatewayId || '';
                   const picked =

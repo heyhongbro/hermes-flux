@@ -103,13 +103,13 @@ export class LeftRailController {
       getHiddenProjectIds: () => deps.getState().orgPrefs?.hiddenProjectIds ?? [],
       getShowDoneSection: () => deps.getState().orgPrefs?.showDoneSection ?? true,
       getShowGatewayBadge: () => deps.getState().orgPrefs?.showGatewayBadge ?? false,
+      getShowRowSubtitle: () => deps.getState().orgPrefs?.showRowSubtitle ?? false,
       getDoneLoading: () => Boolean(deps.getState().doneLoading),
       getDoneError: () => deps.getState().doneError ?? '',
       getActiveSessionId: () => deps.getState().activeSessionId,
       getActiveFocus: () => deps.getState().activeFocus,
       getProfileName: () => deps.getState().profileName,
       getSearchQuery: () => deps.getState().sessionSearchQuery,
-      getLayout: () => deps.getState().leftRailLayout,
       getGatewayCount: () => deps.getState().gatewayCount ?? 1,
       isBotsGroupExpanded: () => deps.getState().isBotsGroupExpanded !== false,
       isSessionsGroupExpanded: () => deps.getState().isSessionsGroupExpanded !== false,
@@ -143,7 +143,6 @@ export class LeftRailController {
     const { deps } = this;
     const state = deps.getState();
     const persistGroupedSections = (): void => {
-      if (state.leftRailLayout !== 'grouped') return;
       saveGroupedRailSections({
         bots: state.isBotsGroupExpanded !== false,
         groups: state.isGroupsGroupExpanded !== false,

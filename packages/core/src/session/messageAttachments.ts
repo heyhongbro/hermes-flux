@@ -27,10 +27,12 @@ export interface MessageAttachmentItem {
   type: 'image' | 'file' | 'pdf';
   previewUrl?: string;
   sizeBytes?: number;
+  refText?: string;
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i;
 const ATTACHMENT_MANIFEST_RE = /^\[(附件列表|Attachment List)\]\r?\n((?:- [^\r\n]+(?:\r?\n|$))+)(?:\r?\n)?/;
+const TRAILING_FILE_REF_RE = /\s+\|\s+(@file:(?:`[^`\r\n]+`|\S+))$/;
 
 /**
  * 依据 MIME 类型与文件名扩展名归一化附件类别（图片 / PDF / 普通文件）。
@@ -62,7 +64,8 @@ export function formatAttachmentPromptText(
     const isImg = att.type === 'image';
     const fallbackLabel = isImg ? `Image ${++imgIndex}` : `Doc ${++docIndex}`;
     const label = att.label || fallbackLabel;
-    return `- ${label}: ${att.name}`;
+    const refText = att.refText?.trim();
+    return refText ? `- ${label}: ${att.name} | ${refText}` : `- ${label}: ${att.name}`;
   });
 
   const manifest = `[${headerLabel}]\n${lines.join('\n')}`;
@@ -103,7 +106,12 @@ export function extractMessageAttachments(
     const linesBlock = manifestMatch[2];
     const rawLines = linesBlock.split(/\r?\n/).filter((line) => line.startsWith('- '));
     rawLines.forEach((line, idx) => {
-      const body = line.slice(2).trim();
+      let body = line.slice(2).trim();
+      const refMatch = TRAILING_FILE_REF_RE.exec(body);
+      const refText = refMatch ? refMatch[1] : undefined;
+      if (refMatch) {
+        body = body.slice(0, refMatch.index).trim();
+      }
       const kvMatch = /^([^:\r\n]+):(?:\s*(.*))?$/.exec(body);
       const label = kvMatch ? kvMatch[1].trim() : '';
       const name = kvMatch ? (kvMatch[2] ?? '').trim() : body;
@@ -113,6 +121,7 @@ export function extractMessageAttachments(
         name: name || `attachment_${idx + 1}`,
         ...(label ? { label } : {}),
         type,
+        ...(refText ? { refText } : {}),
       });
     });
     cleanText = rawText.slice(manifestMatch[0].length).replace(/^\r?\n+/, '');

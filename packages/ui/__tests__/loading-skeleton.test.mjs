@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
-import { buildLeftRailModel } from '../dist/components-react/leftRailModel.js';
+import { buildGroupedLeftRailModel } from '../dist/components-react/groupedLeftRailModel.js';
 import { ConversationMessageList, ConversationStage } from '../dist/components-react/conversation/index.js';
 import { renderConversationCanvas } from '../dist/components/MiddlePod/MiddlePod.js';
 
@@ -29,7 +29,7 @@ const SESSIONS = [
 
 function rail(overrides = {}) {
   const noop = () => {};
-  const model = buildLeftRailModel({
+  const groupedModel = buildGroupedLeftRailModel({
     activeSessionId: '',
     activeFocus: { type: 'bot', botName: 'default' },
     sessions: [],
@@ -40,7 +40,7 @@ function rail(overrides = {}) {
     ...overrides,
   });
   return renderToStaticMarkup(React.createElement(LeftRail, {
-    model,
+    groupedModel,
     collapsed: false,
     searchQuery: '',
     onSelectSession: noop,
@@ -62,26 +62,24 @@ function rail(overrides = {}) {
 
 const countOf = (html, marker) => (html.match(new RegExp(marker, 'g')) || []).length;
 
-test('Agent 域未就绪：微轨与主工位卡只出骨架，绝不伪造默认助理', () => {
+test('BOT 域未就绪：BOT 分组只出骨架，绝不伪造默认助理', () => {
   const html = rail({ profilesPhase: 'loading', sessionsPhase: 'loading' });
-  assert.equal(countOf(html, 'data-skeleton="agent"'), 3, '微轨必须给 3 个 Agent 骨架');
-  assert.ok(html.includes('data-skeleton="agent-card"'), '抽屉主工位卡必须是骨架行');
-  assert.ok(!html.includes('data-station-profile'), '加载中不得渲染任何真实 Agent 站点');
-  assert.ok(!html.includes('data-primary-bot'), '加载中不得渲染主工位身份行');
+  assert.equal(countOf(html, 'data-skeleton="bot"'), 2, 'BOT 分组必须给 2 个骨架行');
+  assert.ok(!html.includes('data-profile='), '加载中不得渲染任何真实 BOT 行');
   assert.ok(!html.includes('Default 助理'), '加载中不得出现默认助理称呼');
 });
 
 test('会话域未就绪：只出骨架行，不说"暂无历史会话"', () => {
   const html = rail({ profilesPhase: 'ready', profiles: PROFILES, sessionsPhase: 'loading' });
-  assert.equal(countOf(html, 'data-skeleton="session"'), 4, '会话区必须给 4 行骨架');
+  assert.equal(countOf(html, 'data-skeleton="session"'), 3, '会话区必须给 3 行骨架');
   assert.ok(!html.includes('暂无历史会话'), '加载中不得断言没有会话');
-  assert.ok(html.includes('data-station-profile="default"'), 'Agent 已就绪时微轨必须显示真实站点');
+  assert.ok(html.includes('data-profile="default"'), 'BOT 已就绪时必须显示真实 BOT 行');
 });
 
 test('两域就绪且确实为空：骨架消失，原有空态文案回来', () => {
   const html = rail({ profilesPhase: 'ready', profiles: PROFILES, sessionsPhase: 'ready' });
   assert.equal(countOf(html, 'data-skeleton="session"'), 0, '数据到达后不得残留会话骨架');
-  assert.equal(countOf(html, 'data-skeleton="agent"'), 0, '数据到达后不得残留 Agent 骨架');
+  assert.equal(countOf(html, 'data-skeleton="bot"'), 0, '数据到达后不得残留 BOT 骨架');
   assert.ok(html.includes('暂无历史会话'), '真实空列表必须保留原空态');
 });
 

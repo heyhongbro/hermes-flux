@@ -73,7 +73,7 @@ export function MobileSubagentSheet({
                         state="running"
                         placement="inline"
                         entityKind="bot"
-                        variant="prolate-lattice"
+                        variant="surf-ribbon"
                       />
                     ) : (
                       statusText

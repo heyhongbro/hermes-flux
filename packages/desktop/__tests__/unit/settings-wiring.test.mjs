@@ -325,22 +325,15 @@ test('扩展新增/删除/探活与技能市场浏览/搜索/安装动作必须�
   }
 });
 
-test('左侧栏样式切换与新建会话 React 岛必须完成设置面板 -> 状态服务 -> 快照判等 -> 根节点同步闭环接线', () => {
-  assert.ok(settingsUi.includes('anchorId="left-rail-layout"'), '外观页必须提供 left-rail-layout 锚点');
-  assert.ok(settingsUi.includes('onLeftRailLayoutChange(layout)'), '左侧栏分段开关必须把选项透传给动作回调');
+test('列表副标题开关与新建会话 React 岛必须完成设置面板 -> 组织偏好 -> 快照判等 -> 根节点同步闭环接线', () => {
+  assert.equal(settingsUi.includes('anchorId="left-rail-layout"'), false, '已移除左侧栏样式开关');
+  assert.ok(settingsUi.includes('anchorId="show-row-subtitle"'), '通用页必须提供 show-row-subtitle 锚点');
+  assert.ok(settingsUi.includes('onConversationOrgPrefsChange'), '副标题开关必须派发组织偏好变更');
 
-  const actionStart = source.indexOf('onLeftRailLayoutChange:');
-  assert.ok(actionStart !== -1, '必须存在 onLeftRailLayoutChange 动作');
-  const actionBlock = source.slice(actionStart, actionStart + 400);
-  assert.ok(actionBlock.includes('resolveLeftRailLayout('), '写入前必须通过白名单收敛 leftRailLayout');
-  assert.ok(actionBlock.includes('saveLeftRailLayout('), '切换后必须持久化 leftRailLayout');
-  assert.ok(actionBlock.includes('applyLeftRailLayout('), '切换后必须实时同步根节点 data-left-rail-layout');
-  assert.ok(actionBlock.includes('render()'), '切换后必须触发重渲染');
-
-  assert.ok(source.includes('applyLeftRailLayout(state.leftRailLayout, rootEl)'), 'render() 必须兜底同步根节点 leftRailLayout');
+  assert.ok(source.includes("applyLeftRailLayout('grouped', rootEl)"), 'render() 必须兜底同步根节点 data-left-rail-layout=grouped');
   assert.ok(source.includes('id="react-newchat-host" data-flux-island'), '骨架必须挂载 React 新建会话弹窗宿主岛');
 
-  assert.ok(leftRailDomain.includes('prev.layout === next.layout'), 'sameLeftRailInputs 必须比较 layout 避免切换无刷新');
+  assert.ok(leftRailDomain.includes('prev.showRowSubtitle === next.showRowSubtitle'), 'sameLeftRailInputs 必须比较 showRowSubtitle 避免切换无刷新');
   assert.ok(
     leftRailDomain.includes('prev.isBotsGroupExpanded === next.isBotsGroupExpanded'),
     'sameLeftRailInputs 必须比较 isBotsGroupExpanded 避免分组折叠失效',

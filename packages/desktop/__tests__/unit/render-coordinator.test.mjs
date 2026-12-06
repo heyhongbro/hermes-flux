@@ -1007,15 +1007,7 @@ test('RenderCoordinator - 渲染装配与协调管线领域纯行为测试', asy
       coordinator.render();
       assert.equal(dom.rootAttrs.get('data-chat-layout'), 'wide', '非法档位必须收敛为 wide');
       assert.equal(dom.rootProps.get('--chat-column-max'), '72rem');
-      assert.equal(dom.rootAttrs.get('data-left-rail-layout'), 'dual-rail');
-
-      state.leftRailLayout = 'grouped';
-      coordinator.render();
-      assert.equal(dom.rootAttrs.get('data-left-rail-layout'), 'grouped');
-
-      state.leftRailLayout = 'bogus-rail';
-      coordinator.render();
-      assert.equal(dom.rootAttrs.get('data-left-rail-layout'), 'dual-rail', '非法左轨布局必须收敛为 dual-rail');
+      assert.equal(dom.rootAttrs.get('data-left-rail-layout'), 'grouped', '左轨布局恒定同步为 grouped');
     } finally {
       dom.restore();
     }

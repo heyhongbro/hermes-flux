@@ -509,6 +509,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         availableModels={snapshot.availableModels}
         modelDetails={snapshot.modelDetails}
         attachments={snapshot.attachments}
+        dockNotice={snapshot.dockNotice}
         onClose={actions.onCloseNewChat}
         onSetStep={actions.onSetNewChatStep}
         onSelectBot={actions.onSelectNewChatBot}

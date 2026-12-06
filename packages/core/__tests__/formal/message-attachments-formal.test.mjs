@@ -15,6 +15,10 @@ test('INV-MSG-01: formatAttachmentPromptText -> extractMessageAttachments 在任
           id: fc.stringMatching(/^a[0-9]{1,4}$/),
           name: safeNameArb,
           type: fc.constantFrom('image', 'file', 'pdf'),
+          refText: fc.option(
+            fc.constantFrom('@file:attachments/doc.pdf', '@file:`attachments/中文 (1).pdf`'),
+            { nil: undefined },
+          ),
         }),
         { minLength: 1, maxLength: 5 },
       ),
@@ -26,6 +30,7 @@ test('INV-MSG-01: formatAttachmentPromptText -> extractMessageAttachments 在任
         assert.equal(decoded.attachments.length, attachments.length);
         for (let i = 0; i < attachments.length; i++) {
           assert.equal(decoded.attachments[i].name, attachments[i].name);
+          assert.equal(decoded.attachments[i].refText, attachments[i].refText);
         }
       },
     ),

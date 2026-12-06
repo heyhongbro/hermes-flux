@@ -1,13 +1,11 @@
 /**
- * 双轨架构、Agent 微轨常驻、三态独立性与抽屉第一行联动（React 实现）。
- *
- * 断言口径从"模板字符串 substring"升级为"真实渲染结果"，但守护的不变量不变：
- * 微轨永不消失、三态严格互斥且按域隔离、主工位卡只吃 Bot 快照、点击契约完整。
+ * 桌面端单栏分组左侧栏（GroupedLeftRail）与三态独立性端到端渲染契约测试（React 实现）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderLeftRailHtml } from '../../../../packages/ui/dist/index.js';
 import { assertCollapsedRailGeometry } from '../../../../packages/ui/__tests__/helpers/rail-geometry.mjs';
+
 const NOW = new Date(2026, 10, 3, 15, 30).getTime();
 
 function renderRail(props = {}) {
@@ -19,10 +17,15 @@ function renderRail(props = {}) {
     profiles: props.profiles || [],
     groups: props.groups || [],
     searchQuery: props.searchQuery || '',
+    showRowSubtitle: props.showRowSubtitle,
     error: props.error,
     collapsed: Boolean(props.collapsed),
     editingGroupRoomId: props.editingGroupRoomId,
   });
+}
+
+function botButton(markup, name) {
+  return markup.match(new RegExp(`<button[^>]*data-profile="${name}"[\\s\\S]*?<\\/button>`))?.[0] ?? '';
 }
 
 function between(markup, startMarker, endMarker) {
@@ -32,22 +35,7 @@ function between(markup, startMarker, endMarker) {
   return markup.slice(start, end === -1 ? markup.length : end);
 }
 
-/**
- * 按工位名截取单个微轨条目，不依赖相邻工位的文档顺序。
- * 站位顺序已改为确定性稳定序（默认 → 网关 → 名称），不再按活跃时间排序，
- * 因此测试不得再用「A 到 B 之间」这种相邻假设。
- */
-function stationRow(markup, name) {
-  const marker = `data-station-profile="${name}"`;
-  const at = markup.indexOf(marker);
-  if (at === -1) return '';
-  const start = markup.lastIndexOf('<button', at);
-  const from = start === -1 ? at : start;
-  const close = markup.indexOf('</button>', from);
-  return markup.slice(from, close === -1 ? markup.length : close + '</button>'.length);
-}
-
-test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
+test('Grouped Left Rail Architecture & State Invariants (React)', async (t) => {
   const baseProfiles = [
     { name: 'default', displayName: 'Default 助理', isDefault: true, activityState: 'read', lastMessage: '主中枢已就绪', lastTime: '10:00' },
     { name: 'arch-wang', displayName: '架构老王', activityState: 'running', lastMessage: '已完成 SQLite WAL 锁模型复查', lastTime: '10:42', avatar: 'data:image/png;base64,mock-avatar' },
@@ -55,80 +43,81 @@ test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
     { name: 'qa-li', displayName: '测试小李', activityState: 'read', lastMessage: '全量门禁回归测试已跑通', lastTime: '08:15' },
   ];
 
-  await t.test('1. 物理微轨常驻与独立平滑滚动容器 - 支持无限 Agent 列表自由滑动', () => {
+  await t.test('1. 单栏分组容器完整渲染，彻底无双轨微轨残留', () => {
     const html = renderRail({ profiles: baseProfiles });
 
-    assert.ok(html.includes('id="flux-station-rail"'), '必须包含 52px 物理微轨容器');
-    assert.ok(html.includes('station-agents-scroll'), '微轨必须具备独立的垂直平滑滚动容器');
-    assert.ok(html.includes('overflow-y-auto'), '微轨滚动容器必须配置 overflow-y: auto');
-    assert.ok(html.includes('scrollbar-width:none'), '微轨必须隐藏原生粗糙滚动条');
-
-    assert.ok(html.includes('data-station-profile="arch-wang"'));
-    assert.ok(html.includes('data-station-profile="fe-zhang"'));
-    assert.ok(html.includes('data-station-profile="qa-li"'));
+    assert.equal(html.includes('id="flux-station-rail"'), false, '必须彻底移除双轨物理微轨');
+    assert.ok(html.includes('data-rail-layout="grouped"'), '容器必须标记 grouped');
+    assert.ok(html.includes('id="rail-bots-nested-list"'));
+    assert.ok(html.includes('data-profile="arch-wang"'));
+    assert.ok(html.includes('data-profile="fe-zhang"'));
+    assert.ok(html.includes('data-profile="qa-li"'));
   });
 
-  await t.test('2. 三态指示器在微轨中的精准映射（running 脉冲 / unread 绿点 / read 纯净）', () => {
+  await t.test('2. 三态指示器在分组 BOT 行中的精准映射（running 点云 / unread 已完成 / read 时间）', () => {
     const html = renderRail({ profiles: baseProfiles, profileName: 'arch-wang', activeFocus: { type: 'bot', botName: 'arch-wang' } });
 
-    const wang = stationRow(html, 'arch-wang');
+    const wang = between(html, 'data-profile="arch-wang"', '</button>');
     assert.ok(wang.includes('activity-pulse-indicator'), '执行中 Agent 必须含脉冲');
-    assert.equal(wang.includes('activity-unread-badge'), false, '执行中严禁展示未读绿点');
+    assert.equal(wang.includes('activity-unread-badge'), false, '执行中严禁展示未读徽标');
+    assert.equal(wang.includes('<time'), false, '执行中时间让位');
 
-    const zhang = stationRow(html, 'fe-zhang');
-    assert.ok(zhang.includes('activity-unread-badge'), '未读 Agent 必须含绿点');
-    assert.equal(zhang.includes('activity-pulse-indicator'), false, '未读态严禁展示脉冲');
+    const zhang = between(html, 'data-profile="fe-zhang"', '</button>');
+    assert.ok(zhang.includes('activity-unread-badge'), '未读 Agent 必须含已完成指示器');
+    assert.equal(zhang.includes('activity-pulse-indicator'), false, '未读态严禁展示运行脉冲');
 
-    const li = stationRow(html, 'qa-li');
+    const li = between(html, 'data-profile="qa-li"', '</button>');
     assert.equal(li.includes('activity-pulse-indicator'), false, '已读 Agent 严禁脉冲');
-    assert.equal(li.includes('activity-unread-badge'), false, '已读 Agent 严禁绿点');
+    assert.equal(li.includes('activity-unread-badge'), false, '已读 Agent 严禁未读徽标');
+    assert.ok(li.includes('<time'), '已读 Agent 必须保留最后活跃时间');
   });
 
-  await t.test('3. 抽屉第一行主工位卡 - 展示当前 Agent 头像、名称、摘要与最后活跃时间', () => {
-    const html = renderRail({
+  await t.test('3. 列表副标题默认隐藏（单行 40px），开启 showRowSubtitle 后展示副标题与 48px 行高', () => {
+    const singleHtml = renderRail({
       activeFocus: { type: 'bot', botName: 'arch-wang' },
       profileName: 'arch-wang',
       profiles: baseProfiles,
-      sessions: [{ id: 'sess-wang-1', title: '老王的旁聊分支', botName: 'arch-wang', timestamp: 9500, preview: '局部重排优化中' }],
     });
+    assert.equal(singleHtml.includes('已完成 SQLite WAL 锁模型复查'), false, '默认单行模式隐藏副标题');
+    assert.ok(singleHtml.includes('min-h-10'));
 
-    const card = between(html, 'rail-primary-agent-card', 'rail-groups-accordion-trigger');
-    assert.ok(card.length > 0, '抽屉第一行必须渲染核心工位大卡片');
+    const dualHtml = renderRail({
+      activeFocus: { type: 'bot', botName: 'arch-wang' },
+      profileName: 'arch-wang',
+      profiles: baseProfiles,
+      showRowSubtitle: true,
+    });
+    const card = botButton(dualHtml, 'arch-wang');
     assert.ok(card.includes('架构老王'), '必须包含当前 Agent 显示名称');
-    assert.ok(card.includes('已完成 SQLite WAL 锁模型复查'), '必须包含最新消息摘要');
-    assert.ok(card.includes('<time'), '必须包含最后活跃时间元素');
-    assert.ok(card.includes('activity-pulse-indicator'), '必须呈现该 Agent 正在运行的指示器');
+    assert.ok(card.includes('已完成 SQLite WAL 锁模型复查'), '开启副标题后必须包含最新消息摘要');
+    assert.ok(card.includes('min-h-12'));
   });
 
-  await t.test('4. 折叠不变量 - 微轨 52px 永远常驻，折叠后无抽屉残留', () => {
+  await t.test('4. 折叠不变量 - 折叠态彻底收拢至 0px，抽屉与把手不渲染', () => {
     const collapsed = renderRail({ collapsed: true, profiles: baseProfiles, profileName: 'default' });
 
-    assert.ok(collapsed.includes('id="flux-station-rail"'), '折叠态下 52px 物理微轨绝对禁止被移除');
+    assert.equal(collapsed.includes('id="flux-station-rail"'), false);
     assertCollapsedRailGeometry(collapsed);
-    assert.ok(collapsed.includes('data-station-profile="arch-wang"'), '折叠态下微轨头像必须依然可点击');
     assert.equal(collapsed.includes('flux-context-drawer'), false, '折叠态抽屉必须整体不渲染');
 
     const normal = renderRail({ profiles: baseProfiles, profileName: 'arch-wang', activeFocus: { type: 'bot', botName: 'arch-wang' } });
-    assert.ok(normal.includes('data-station-profile="arch-wang"'), '微轨点击契约必须保留');
-    assert.ok(normal.includes('rail-primary-agent-card'), '主工位卡必须存在');
-    assert.ok(/rail-primary-agent-card[^"]*\bactive\b/.test(normal), '当前 Agent 的主工位卡必须处于激活态');
-    assert.ok(normal.includes('data-primary-bot="arch-wang"'), '主工位卡必须带与微轨等价的点击契约');
+    const wang = botButton(normal, 'arch-wang');
+    assert.ok(/\bactive\b/.test(wang), '当前 Agent 行必须处于激活态');
   });
 
   await t.test('5. 网关真实头像优先渲染 img，无资产时安全回退 SVG', () => {
     const html = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang', profiles: baseProfiles });
     assert.ok(html.includes('src="data:image/png;base64,mock-avatar"'), '有自定义头像必须渲染真实 img');
 
-    const zhang = stationRow(html, 'fe-zhang');
+    const zhang = between(html, 'data-profile="fe-zhang"', '</button>');
     assert.equal(zhang.includes('<img'), false, '无自定义头像严禁渲染 img');
     assert.ok(zhang.includes('<svg'), '无自定义头像必须回退几何图腾');
   });
 
-  await t.test('6. 抽屉会话与群聊严格上下文隔离（老王视角与 Default 视角双向）', () => {
+  await t.test('6. 跨 Bot 普通会话与群聊在单栏全览展示且可通过搜索隔离过滤', () => {
     const mixedSessions = [
       { id: 's-default', title: 'Default 的主任务', botName: 'default', timestamp: 1000 },
       { id: 's-wang-1', title: '老王专属架构评审', botName: 'arch-wang', timestamp: 3000 },
-      { id: 's-wang-2', title: '老王专属数据库调优', botName: 'arch-wang', timestamp: 4000 },
       { id: 's-zhang-1', title: '小张的前端改动', botName: 'fe-zhang', timestamp: 5000 },
     ];
     const mixedGroups = [
@@ -136,28 +125,28 @@ test('Station Rail Dual Architecture & State Invariants (React)', async (t) => {
       { roomId: 'g-zhang', name: '前端攻坚群', members: ['fe-zhang'], updatedAt: 9000 },
     ];
 
-    const wangHtml = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang', profiles: baseProfiles, sessions: mixedSessions, groups: mixedGroups });
-    assert.ok(wangHtml.includes('老王专属架构评审'));
-    assert.ok(wangHtml.includes('老王专属数据库调优'));
-    assert.equal(wangHtml.includes('小张的前端改动'), false, '小张的会话绝对禁止出现在老王抽屉');
-    assert.equal(wangHtml.includes('Default 的主任务'), false, 'Default 的会话绝对禁止出现在老王抽屉');
-    assert.ok(wangHtml.includes('老王架构专班'));
-    assert.equal(wangHtml.includes('前端攻坚群'), false, '老王未参与的群绝对禁止出现');
+    const allHtml = renderRail({ profiles: baseProfiles, sessions: mixedSessions, groups: mixedGroups });
+    assert.ok(allHtml.includes('老王专属架构评审'));
+    assert.ok(allHtml.includes('小张的前端改动'));
+    assert.ok(allHtml.includes('Default 的主任务'));
+    assert.ok(allHtml.includes('老王架构专班'));
+    assert.ok(allHtml.includes('前端攻坚群'));
 
-    const defaultHtml = renderRail({ activeFocus: { type: 'bot', botName: 'default' }, profileName: 'default', profiles: baseProfiles, sessions: mixedSessions, groups: mixedGroups });
-    assert.ok(defaultHtml.includes('Default 的主任务'));
-    assert.equal(defaultHtml.includes('老王专属架构评审'), false);
-    assert.equal(defaultHtml.includes('小张的前端改动'), false);
+    const wangSearch = renderRail({ profiles: baseProfiles, sessions: mixedSessions, groups: mixedGroups, searchQuery: '老王' });
+    assert.ok(wangSearch.includes('老王专属架构评审'));
+    assert.ok(wangSearch.includes('老王架构专班'));
+    assert.equal(wangSearch.includes('小张的前端改动'), false);
+    assert.equal(wangSearch.includes('前端攻坚群'), false);
   });
 
-  await t.test('7. 变异检验：三态渲染若串域必然被检出', () => {
+  await t.test('7. 变异检验：纯已读行不得出现任何脉冲/未读指示器', () => {
     const html = renderRail({
       profiles: [{ name: 'only-read', displayName: '纯已读', activityState: 'read', timestamp: NOW }],
       activeFocus: { type: 'bot', botName: 'only-read' },
       profileName: 'only-read',
     });
-    const station = stationRow(html, 'only-read');
-    assert.equal(station.includes('activity-pulse-indicator'), false);
-    assert.equal(station.includes('activity-unread-badge'), false);
+    const bot = between(html, 'data-profile="only-read"', '</button>');
+    assert.equal(bot.includes('activity-pulse-indicator'), false);
+    assert.equal(bot.includes('activity-unread-badge'), false);
   });
 });

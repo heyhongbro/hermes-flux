@@ -125,6 +125,8 @@ export interface RailEntityRowProps {
   className?: string;
   active: boolean;
   compact?: boolean;
+  /** 单行清爽模式：隐藏第二行副标题并将行高收敛为 40px（`min-h-10`）；已完成行（`compact`）仍维持 32px（`min-h-8`）。 */
+  hideSubtitle?: boolean;
   avatar?: React.ReactNode;
   title: string;
   subtitle?: string;
@@ -216,6 +218,7 @@ export function RailEntityRow({
   className = '',
   active,
   compact,
+  hideSubtitle = false,
   avatar,
   title,
   subtitle,
@@ -239,9 +242,11 @@ export function RailEntityRow({
 }: RailEntityRowProps): React.ReactElement {
   const isOffline = Boolean(gatewayOffline || gatewayBadge?.offline);
   const badgePill = gatewayBadge ? <EntityGatewayBadgePill badge={gatewayBadge} /> : null;
-  const hasSecondRow = !compact && Boolean(badgePill || subtitle);
+  const singleLine = Boolean(compact || hideSubtitle);
+  const hasSecondRow = !singleLine && Boolean(badgePill || subtitle);
   const hasHoverAction = Boolean(hoverAction) && !loading;
   const hoverPositionClass = hasSecondRow ? 'top-1' : 'top-1/2 -translate-y-1/2';
+  const rowMinHeightClass = compact ? 'min-h-8' : hideSubtitle ? 'min-h-10' : 'min-h-12';
   // Why: 行尾只留一个信息——有活动状态时状态独占右缘、时间让位，避免"状态在时间左边"的挤叠。
   //       会话、群聊与 Bot 行（含主工位卡）统一遵守，已读行仍显示时间。
   const hideTimeForActivity = Boolean(activityState) && (activityState !== 'read' || activityTransition === 'just-completed');
@@ -262,9 +267,7 @@ export function RailEntityRow({
       type="button"
       disabled={loading}
       aria-busy={loading}
-      className={`${className} ${hasHoverAction ? '' : 'group '}relative flex w-full items-center gap-2 rounded-card px-2 py-1 text-left transition-colors duration-150 ${
-        compact ? 'min-h-8' : 'min-h-12'
-      } ${
+      className={`${className} ${hasHoverAction ? '' : 'group '}relative flex w-full items-center gap-2 rounded-card px-2 py-1 text-left transition-colors duration-150 ${rowMinHeightClass} ${
         loading
           ? ''
           : active
@@ -276,6 +279,7 @@ export function RailEntityRow({
       title={titleAttr}
       onClick={loading ? undefined : onClick}
       onContextMenu={loading ? undefined : onContextMenu}
+      {...(hideSubtitle && !compact ? { 'data-single-line': 'true' } : {})}
       {...(loading
         ? { 'data-skeleton': skeletonSlot }
         : {
@@ -289,7 +293,7 @@ export function RailEntityRow({
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           {/* h-5 / h-4 对齐真实行的 text-body(20px) 与 text-aux(18px) 行盒，骨架→真实行不跳动。 */}
           <Skeleton className="h-5 w-2/3 rounded-full" />
-          <Skeleton className="h-4 w-1/2 rounded-full" />
+          {!singleLine ? <Skeleton className="h-4 w-1/2 rounded-full" /> : null}
         </span>
       ) : (
         <span className="flux-rail-entity-col flex min-w-0 flex-1 flex-col gap-1">
@@ -310,8 +314,8 @@ export function RailEntityRow({
               ) : (
                 <RowTime timestamp={timestamp} fallback={timeFallback} />
               )}
-              {/* compact 行无 Row 2，网关徽标回落到 Row 1 行尾（时间/状态右侧），与非紧凑行"徽标贴右缘"语义一致。 */}
-              {compact && badgePill ? (
+              {/* 单行/紧凑行无 Row 2，网关徽标回落到 Row 1 行尾（时间/状态右侧），与双行行"徽标贴右缘"语义一致。 */}
+              {singleLine && badgePill ? (
                 hoverAction ? (
                   <span className="group-hover:invisible group-focus-within:invisible">{badgePill}</span>
                 ) : (
@@ -320,7 +324,7 @@ export function RailEntityRow({
               ) : null}
             </span>
           </span>
-          {!compact && (badgePill || subtitle) && (
+          {!singleLine && (badgePill || subtitle) && (
             <span className="flex min-w-0 items-center gap-1">
               {subtitle ? (
                 <span className="min-w-0 flex-1 truncate text-aux font-normal text-muted-foreground/90">

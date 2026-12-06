@@ -282,7 +282,6 @@ test('样式契约: 对话区/设置/弹窗/会话列表滚动条默认透明且
   const tailwindEntry = fs.readFileSync(path.resolve(here, '../src/tailwind-entry.css'), 'utf8');
   const conversationCss = fs.readFileSync(path.resolve(here, '../src/styles/conversation.css'), 'utf8');
   const statusPodCss = fs.readFileSync(path.resolve(here, '../src/styles/status-pod.css'), 'utf8');
-  const leftRailTsx = fs.readFileSync(path.resolve(here, '../src/components-react/LeftRail.tsx'), 'utf8');
   const groupedRailTsx = fs.readFileSync(path.resolve(here, '../src/components-react/GroupedLeftRail.tsx'), 'utf8');
 
   assert.ok(desktopCss.includes('--flux-sb-alpha: 0%;'), 'desktop styles.css :root 必须定义 --flux-sb-alpha');
@@ -292,7 +291,6 @@ test('样式契约: 对话区/设置/弹窗/会话列表滚动条默认透明且
   assert.equal(tailwindEntry.includes('&:hover::-webkit-scrollbar-thumb'), false, 'scrollbar-thin 不得仅因 hover 常驻显影');
   assert.ok(conversationCss.includes('[data-flux-scrolling]::-webkit-scrollbar-thumb'), 'conversation.css 滚动条必须由 [data-flux-scrolling] 显影');
   assert.ok(statusPodCss.includes('[data-flux-scrolling]::-webkit-scrollbar-thumb'), 'status-pod.css 滚动条必须由 [data-flux-scrolling] 显影');
-  assert.match(leftRailTsx, /id="session-list-container"[^>]*scrollbar-thin/, 'LeftRail 会话列表必须启用 scrollbar-thin');
   assert.match(groupedRailTsx, /id="session-list-container"[\s\S]{0,120}scrollbar-thin/, 'GroupedLeftRail 会话列表必须启用 scrollbar-thin');
 
   for (const [label, cssText] of [

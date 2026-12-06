@@ -90,24 +90,9 @@ const THEME_LABEL_KEY: Record<(typeof THEME_ORDER)[number], I18nKey> = {
  *   两张并列的表一旦少改一张，画面上就会出现「名称正确、描述是 key」的不对称缺陷。
  */
 const ACTIVITY_VARIANT_TEXT: Record<ActivityIndicatorVariant, { label: I18nKey; hint: I18nKey }> = {
-  cloud: { label: 'settings.activityCloud', hint: 'settings.activityCloudHint' },
-  gyro: { label: 'settings.activityGyro', hint: 'settings.activityGyroHint' },
-  orbit: { label: 'settings.activityOrbit', hint: 'settings.activityOrbitHint' },
-  synapse: { label: 'settings.activitySynapse', hint: 'settings.activitySynapseHint' },
-  spring: { label: 'settings.activitySpring', hint: 'settings.activitySpringHint' },
-  matrix: { label: 'settings.activityMatrix', hint: 'settings.activityMatrixHint' },
-  'abyss-whale': { label: 'settings.activityAbyssWhale', hint: 'settings.activityAbyssWhaleHint' },
-  'prolate-lattice': { label: 'settings.activityProlateLattice', hint: 'settings.activityProlateLatticeHint' },
-  'infinity-knot': { label: 'settings.activityInfinityKnot', hint: 'settings.activityInfinityKnotHint' },
   'surf-ribbon': { label: 'settings.activitySurfRibbon', hint: 'settings.activitySurfRibbonHint' },
-  'twin-vortex': { label: 'settings.activityTwinVortex', hint: 'settings.activityTwinVortexHint' },
-  'kinetic-helix': { label: 'settings.activityKineticHelix', hint: 'settings.activityKineticHelixHint' },
-  'whale-compact': { label: 'settings.activityWhaleCompact', hint: 'settings.activityWhaleCompactHint' },
   'torus-mesh': { label: 'settings.activityTorusMesh', hint: 'settings.activityTorusMeshHint' },
-  'wave-net': { label: 'settings.activityWaveNet', hint: 'settings.activityWaveNetHint' },
-  'sphere-mesh': { label: 'settings.activitySphereMesh', hint: 'settings.activitySphereMeshHint' },
   'mobius-band': { label: 'settings.activityMobiusBand', hint: 'settings.activityMobiusBandHint' },
-  'dipole-vortex': { label: 'settings.activityDipoleVortex', hint: 'settings.activityDipoleVortexHint' },
 };
 
 function AppearancePanel({

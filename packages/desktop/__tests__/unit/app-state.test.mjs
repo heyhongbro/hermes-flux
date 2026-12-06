@@ -31,7 +31,7 @@ test('AppState 领域状态模型测试', async (t) => {
     assert.equal(state.messages.length, 0);
     assert.equal(state.isStreaming, false);
     assert.equal(state.conversationWidth, 'wide');
-    assert.equal(state.leftRailLayout, 'dual-rail');
+    assert.equal('leftRailLayout' in state, false, '双轨布局状态已移除');
     assert.equal(state.isBotsGroupExpanded, true);
     assert.equal(state.artifactsCategoryFilter, 'all');
     assert.equal(state.artifactsViewMode, 'list');
@@ -96,7 +96,7 @@ test('AppState 领域状态模型测试', async (t) => {
       assert.deepEqual(state.recentModels, []);
       assert.equal(state.presenceLayout, 'stage');
       assert.equal(state.conversationWidth, 'wide');
-      assert.equal(state.leftRailLayout, 'dual-rail');
+      assert.equal('leftRailLayout' in state, false);
       assert.equal(state.isBotsGroupExpanded, true);
       assert.ok(warns.length > 0, '降级必须可观测，禁止静默吞掉失败');
     } finally {
@@ -106,7 +106,7 @@ test('AppState 领域状态模型测试', async (t) => {
     }
   });
 
-  await t.test('1d. leftRailLayout 与 groupedRailSections 冷启动经 localStorage 加载并收敛脏值', () => {
+  await t.test('1d. groupedRailSections 冷启动经 localStorage 加载并收敛脏值', () => {
     const hadStorage = 'localStorage' in globalThis;
     const savedStorage = globalThis.localStorage;
     const installStorage = (map) => {
@@ -118,25 +118,20 @@ test('AppState 领域状态模型测试', async (t) => {
     try {
       delete globalThis.localStorage;
       const fallback = createInitialState({ platform: 'windows' });
-      assert.equal(fallback.leftRailLayout, 'dual-rail');
       assert.equal(fallback.isBotsGroupExpanded, true);
 
       installStorage({
-        hermes_flux_left_rail_layout: 'grouped',
         hermes_flux_grouped_rail_sections: JSON.stringify({ bots: false, groups: false, sessions: false }),
       });
       const groupedState = createInitialState({ platform: 'windows' });
-      assert.equal(groupedState.leftRailLayout, 'grouped');
       assert.equal(groupedState.isBotsGroupExpanded, false);
       assert.equal(groupedState.isGroupsGroupExpanded, false);
       assert.equal(groupedState.isSessionsGroupExpanded, false);
 
       installStorage({
-        hermes_flux_left_rail_layout: 'bogus-layout',
         hermes_flux_grouped_rail_sections: '{broken-json',
       });
       const sanitized = createInitialState({ platform: 'windows' });
-      assert.equal(sanitized.leftRailLayout, 'dual-rail', '脏布局偏好必须收敛为 dual-rail');
       assert.equal(sanitized.isBotsGroupExpanded, true, '损坏的分段折叠 JSON 必须安全回退为展开');
       assert.equal(sanitized.isGroupsGroupExpanded, true);
       assert.equal(sanitized.isSessionsGroupExpanded, true);

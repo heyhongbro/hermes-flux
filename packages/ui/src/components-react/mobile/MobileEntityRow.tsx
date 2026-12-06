@@ -3,12 +3,12 @@
  *
  * 【设计意图 (Why)】
  *   严格遵守 UI 高度抽象与组件复用铁律：首屏智能体、群聊与普通会话全部共用单一列表行原语，
- *   确保高度、内边距、头像槽位、`prolate-lattice` 状态指示器与时间列排版 100% 一致。
+ *   确保高度、内边距、头像槽位、`surf-ribbon` 状态指示器与时间列排版 100% 一致。
  *   普通会话强制传入归属 Bot 头像（由 `mobileShellModel` 解析），群聊传入成员拼贴头像。
  *
  * 【约束与规则 (Rules)】
  *   - 无底部分割线、静息态纯平无背景框与发光边；
- *   - 右侧状态动画固定复用 `ActivityIndicator variant="prolate-lattice"`，运行态紧随状态文案；
+ *   - 右侧状态动画固定复用 `ActivityIndicator variant="surf-ribbon"`，运行态紧随状态文案；
  *   - 有活动状态时状态独占行尾，时间让位，避免“状态在时间左边”的挤叠。
  */
 
@@ -33,6 +33,7 @@ export interface MobileEntityRowProps {
   activityTransitionToken?: number;
   gatewayBadge?: RailEntityGatewayBadge;
   gatewayOffline?: boolean;
+  showRowSubtitle?: boolean;
   onSelect: () => void;
   onLongPress?: () => void;
 }
@@ -55,11 +56,13 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
   activityTransitionToken,
   gatewayBadge,
   gatewayOffline,
+  showRowSubtitle = true,
   onSelect,
   onLongPress,
 }: MobileEntityRowProps): React.ReactElement {
   const isOffline = Boolean(gatewayOffline || gatewayBadge?.offline);
   const badgePill = gatewayBadge ? <EntityGatewayBadgePill badge={gatewayBadge} /> : null;
+  const singleLine = !showRowSubtitle;
   // Why: 有活动状态时状态独占行尾，时间让位；已读行仍保留时间，与桌面 RailEntityRow 会话行同构。
   const hasActivityState = Boolean(activityState) && (activityState !== 'read' || activityTransition === 'just-completed');
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,14 +115,21 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
     onLongPress();
   };
 
+  const rowClassName = [
+    'm-entity-row',
+    singleLine ? 'm-entity-row--single-line' : '',
+    isOffline ? 'opacity-60' : '',
+  ].filter(Boolean).join(' ');
+
   return (
     <button
       type="button"
-      className={isOffline ? 'm-entity-row opacity-60' : 'm-entity-row'}
+      className={rowClassName}
       data-kind={kind}
       data-entity-id={entityId}
       data-active={isActive ? 'true' : 'false'}
       data-pinned={isPinned ? 'true' : 'false'}
+      data-row-density={singleLine ? 'single-line' : 'detailed'}
       data-gateway-offline={isOffline ? 'true' : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -136,6 +146,7 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
       <span className="m-entity-row__body">
         <span className="m-entity-row__top">
           <span className="m-entity-row__title">{title}</span>
+          {singleLine && badgePill ? badgePill : null}
           <span className="m-entity-row__right">
             <ActivityIndicator
               state={activityState}
@@ -144,13 +155,13 @@ export const MobileEntityRow = React.memo(function MobileEntityRow({
               transitionToken={activityTransitionToken}
               placement="inline"
               entityKind={kind}
-              variant="prolate-lattice"
+              variant="surf-ribbon"
               className="m-entity-row__indicator"
             />
             {timeText && !hasActivityState ? <time className="m-entity-row__time">{timeText}</time> : null}
           </span>
         </span>
-        {(badgePill || subtitle) ? (
+        {!singleLine && (badgePill || subtitle) ? (
           <span className="flex min-w-0 items-center gap-1">
             {subtitle ? <span className="m-entity-row__subtitle min-w-0 flex-1">{subtitle}</span> : null}
             {/* 网关徽标贴 Row 2 右缘（与桌面 RailEntityRow 同构）：副标题 flex-1 占满左侧，徽标靠右。 */}

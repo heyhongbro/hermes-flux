@@ -17,7 +17,7 @@ const ROOT = path.resolve(import.meta.dirname, '../../..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const styles = read('packages/desktop/src/renderer/styles.css');
-const leftRail = read('packages/ui/src/components-react/LeftRail.tsx');
+const leftRail = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
 const pod = read('packages/ui/src/components/InspectionPod/InspectionPod.ts');
 
 test('把手真值源：styles.css 定义 --geo-resize-handle 且 .rail-resize-handle 消费它', () => {
@@ -37,18 +37,22 @@ test('把手高亮禁止硬编码色值，必须经皮肤 Token 派生', () => {
 });
 
 test('React 左把手禁止自带宽度/偏移类，且必须 right-0 完整落在轨道内', () => {
-  const handleLine = leftRail.split('\n').find((line) => line.includes('data-rail-handle="left"'));
-  assert.ok(handleLine, '左把手必须存在');
-  assert.ok(!/\bw-/.test(handleLine) && !/\bbg-/.test(handleLine) && !/-right-\d/.test(handleLine), '左把手不得再写 Tailwind 宽度/背景/偏移类（w-*/bg-*/-right-*）');
-  assert.ok(/right-0/.test(handleLine), '左把手必须 right-0，完整落在 aside 内');
+  const handleIdx = leftRail.indexOf('className="rail-resize-handle');
+  assert.ok(handleIdx > -1, '左把手必须存在');
+  const handleBlock = leftRail.slice(handleIdx, leftRail.indexOf('/>', handleIdx));
+  assert.ok(handleBlock.includes('data-rail-handle="left"'), '左把手必须声明 data-rail-handle="left"');
+  assert.ok(!/\bw-/.test(handleBlock) && !/\bbg-/.test(handleBlock) && !/-right-\d/.test(handleBlock), '左把手不得再写 Tailwind 宽度/背景/偏移类（w-*/bg-*/-right-*）');
+  assert.ok(/\bright-0\b/.test(handleBlock), '左把手必须 right-0，完整落在 aside 内');
 });
 
 test('滚动容器必须让出把手带（命中竞态守卫：全局滚动条 6px 与把手全量重叠会劫走滑块拖拽）', () => {
-  for (const id of ['session-list-container']) {
-    const line = leftRail.split('\n').find((l) => l.includes(id));
-    assert.ok(line, `${id} 必须存在`);
-    assert.ok(line.includes('mr-[var(--geo-resize-handle)]'), `${id} 必须 mr-[var(--geo-resize-handle)]，把滚动条移出把手命中带`);
-  }
+  assert.ok(leftRail.includes('id="session-list-container"'), 'session-list-container 必须存在');
+  assert.ok(leftRail.includes('session-scroll-area'), 'session-list-container 必须携带 session-scroll-area');
+  assert.match(
+    styles,
+    /\.flux-left-rail\[data-rail-layout="grouped"\] \.session-scroll-area[\s\S]*?margin-right:\s*var\(--geo-resize-handle\)/,
+    'styles.css 必须为 session-scroll-area 声明 margin-right: var(--geo-resize-handle)，把滚动条移出把手命中带',
+  );
   // 项目甲板随微轨项目入口一并移除，其滚动容器不得残留（残留会重新引入把手命中竞态面）。
   assert.equal(leftRail.includes('rail-projects-deck'), false, '项目甲板滚动容器必须随入口一并删除');
 });

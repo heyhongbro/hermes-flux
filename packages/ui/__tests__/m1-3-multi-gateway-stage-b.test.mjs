@@ -253,8 +253,8 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
     globalThis.document = prevDoc;
   }
 
-  // 2. LeftRail uses scrollbar-none and localized gatewayRouteLabel in Tooltip
-  const localizedLeftModel = buildLeftRailModel({
+  // 2. LeftRail renders GroupedLeftRail with gateway badges when showGatewayBadge is enabled
+  const localizedGroupedModel = buildGroupedLeftRailModel({
     activeSessionId: '',
     activeFocus: { type: 'bot', botName: 'arch', gatewayId: 'gw-a' },
     profiles: [
@@ -265,20 +265,29 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
     sessions: [],
     profileName: 'arch',
     gatewayCount: 2,
+    showGatewayBadge: true,
   });
   const railHtml = renderToStaticMarkup(React.createElement(LeftRail, {
-    model: localizedLeftModel,
-    layout: 'dual-rail',
+    groupedModel: localizedGroupedModel,
     collapsed: false,
+    searchQuery: '',
     onSelectSession: () => {},
     onSelectBot: () => {},
     onSelectGroup: () => {},
+    onOpenSessionMenu: () => {},
+    onOpenBotMenu: () => {},
+    onOpenGroupMenu: () => {},
+    onSearchChange: () => {},
     onNewChat: () => {},
+    onToggleSessions: () => {},
+    onToggleGroups: () => {},
+    onStartGroupRename: () => {},
+    onConfirmGroupRename: () => {},
+    onCancelGroupRename: () => {},
+    onResizeStart: () => {},
   }));
-  assert.match(railHtml, /station-agents-scroll[^"]*scrollbar-none/);
-  assert.doesNotMatch(railHtml, /station-agents-scroll[^"]*\[scrollbar-width:none\]/);
-  assert.match(railHtml, /NodeA \(局域网\)/);
-  assert.match(railHtml, /NodeB \(中继\)/);
+  assert.match(railHtml, /data-gateway-badge="NodeA"/);
+  assert.match(railHtml, /data-gateway-badge="NodeB"/);
 
   // 3. MobileEntityRow online/offline badges + subtitle combinations
   const mobileRowOnline = renderToStaticMarkup(React.createElement(MobileEntityRow, {
@@ -333,7 +342,7 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
     theme: 'obsidian-gold',
     locale: 'zh',
     fontPrefs: { uiFont: 'system', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'prolate-lattice',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     leftRailLayout: 'dual-rail',
     presenceLayout: 'stage',
@@ -534,34 +543,6 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
     { id: 'sess-done', title: 'Done Session', model: 'm', time: '08:00', timestamp: 30, botName: 'default', gatewayId: 'gw-a', gatewayLabel: 'Alpha', isDone: true },
   ];
 
-  const dualGroups = [
-    { roomId: 'grp-fold', name: 'Folder Group', members: ['default'], createdAt: 1, updatedAt: 70, gatewayId: 'gw-a', gatewayLabel: 'Alpha' },
-    { roomId: 'grp-free', name: 'Free Group', members: ['default'], createdAt: 1, updatedAt: 60, gatewayId: 'gw-a', gatewayLabel: 'Alpha' },
-    { roomId: 'grp-done', name: 'Done Group', members: ['default'], createdAt: 1, updatedAt: 40, gatewayId: 'gw-a', gatewayLabel: 'Alpha', isDone: true },
-  ];
-  const dualSessions = [
-    { id: 'sess-proj', title: 'Proj Session', model: 'm', time: '10:00', timestamp: 80, botName: 'default', cwd: '/proj-a', gatewayId: 'gw-a', gatewayLabel: 'Alpha' },
-    { id: 'sess-free', title: 'Free Session', model: 'm', time: '09:00', timestamp: 50, botName: 'default', gatewayId: 'gw-a', gatewayLabel: 'Alpha' },
-    { id: 'sess-done', title: 'Done Session', model: 'm', time: '08:00', timestamp: 30, botName: 'default', gatewayId: 'gw-a', gatewayLabel: 'Alpha', isDone: true },
-  ];
-
-  const dualLeftModel = buildLeftRailModel({
-    activeSessionId: '',
-    activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-a' },
-    sessions: dualSessions,
-    profileName: 'default',
-    profiles: railProfiles,
-    groups: dualGroups,
-    projects: railProjects,
-    folders: railFolders,
-    assignments: railAssignments,
-    containerCollapsed: { done: false },
-    showDoneSection: true,
-    searchQuery: '',
-    gatewayCount: 2,
-    isGroupsGroupExpanded: true,
-    isSessionsGroupExpanded: true,
-  });
   const groupedLeftModel = buildGroupedLeftRailModel({
     activeSessionId: '',
     activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-a' },
@@ -604,25 +585,24 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
     onRestoreDone: (kind, id, profile, gatewayId) => doneRestoreCalls.push(['restore', kind, id, profile, gatewayId]),
   };
 
-  const dualDriver = createReactDriver();
+  const leftDriver = createReactDriver();
   try {
-    const dualTree = dualDriver.render(React.createElement(LeftRail, {
+    const leftTree = leftDriver.render(React.createElement(LeftRail, {
       ...sharedRailHandlers,
-      model: dualLeftModel,
-      layout: 'dual-rail',
+      groupedModel: groupedLeftModel,
     }));
-    const dualBtns = findElements(dualTree, (el) => el.type === 'button' && Boolean(el.props?.['data-row-hover-action']));
-    assert.equal(dualBtns.length, 6);
-    for (const btn of dualBtns) btn.props.onClick({ stopPropagation() {} });
+    const leftBtns = findElements(leftTree, (el) => el.type === 'button' && Boolean(el.props?.['data-row-hover-action']));
+    assert.equal(leftBtns.length, 6);
+    for (const btn of leftBtns) btn.props.onClick({ stopPropagation() {} });
   } finally {
-    dualDriver.cleanupAll();
+    leftDriver.cleanupAll();
   }
   assert.deepEqual(doneRestoreCalls, [
-    ['mark', 'session', 'sess-proj', 'default', 'gw-a'],
+    ['mark', 'session', 'sess-proj', 'default', 'gw-b'],
     ['mark', 'group', 'grp-fold', undefined, 'gw-a'],
-    ['mark', 'group', 'grp-free', undefined, 'gw-a'],
+    ['mark', 'group', 'grp-free', undefined, 'gw-b'],
     ['mark', 'session', 'sess-free', 'default', 'gw-a'],
-    ['restore', 'group', 'grp-done', undefined, 'gw-a'],
+    ['restore', 'group', 'grp-done', undefined, 'gw-b'],
     ['restore', 'session', 'sess-done', 'default', 'gw-a'],
   ]);
 
@@ -631,7 +611,6 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
   try {
     const groupedTree = groupedDriver.render(React.createElement(GroupedLeftRail, {
       ...sharedRailHandlers,
-      model: dualLeftModel,
       groupedModel: groupedLeftModel,
       onRequestMarkDone: (kind, id, _title, profile, gatewayId) => groupedCalls.push(['mark', kind, id, profile, gatewayId]),
       onRestoreDone: (kind, id, profile, gatewayId) => groupedCalls.push(['restore', kind, id, profile, gatewayId]),
@@ -764,21 +743,22 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     forms[0].props.onSubmit({ preventDefault() {} });
   };
 
-  // 3. Colliding group roomId inline rename isolation (LeftRail & GroupedLeftRail)
+  // 3. LeftRail & GroupedLeftRail inline group rename scopes editingGroupGatewayId and passes gatewayId
   const renameConfirms = [];
   const collideGroups = [
     { roomId: 'room-shared', name: 'AlphaRoom', members: ['default'], updatedAt: 20, gatewayId: 'gw-a', gatewayLabel: 'Alpha' },
     { roomId: 'room-shared', name: 'BetaRoom', members: ['default'], updatedAt: 10, gatewayId: 'gw-b', gatewayLabel: 'Beta' },
   ];
-  const collideModel = buildLeftRailModel({
+  const grpRenModel = buildGroupedLeftRailModel({
     activeSessionId: '', activeFocus: { type: 'bot', botName: 'default' },
     sessions: [], profileName: 'default', profiles: [], groups: collideGroups,
-    gatewayCount: 2, isSessionsGroupExpanded: true, isGroupsGroupExpanded: true, profilesPhase: 'ready', sessionsPhase: 'ready', error: '',
+    gatewayCount: 2, isBotsGroupExpanded: true, isGroupsGroupExpanded: true, isSessionsGroupExpanded: true,
+    profilesPhase: 'ready', sessionsPhase: 'ready', error: '',
   });
-  const dualRenDriver = createReactDriver();
+  const leftRailRenDriver = createReactDriver();
   try {
-    submitRenameViaDriver(dualRenDriver, () => React.createElement(LeftRail, {
-      model: collideModel, layout: 'dual-rail', collapsed: false, searchQuery: '',
+    submitRenameViaDriver(leftRailRenDriver, () => React.createElement(LeftRail, {
+      groupedModel: grpRenModel, collapsed: false, searchQuery: '',
       editingGroupRoomId: 'room-shared', editingGroupGatewayId: 'gw-b', groupAvatars: [],
       onSelectSession: noop, onSelectBot: noop, onSelectGroup: noop,
       onOpenSessionMenu: noop, onOpenBotMenu: noop, onOpenGroupMenu: noop,
@@ -788,18 +768,12 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
       onCancelGroupRename: noop, onResizeStart: noop,
     }), 'BetaRoom', 'BetaRenamed');
   } finally {
-    dualRenDriver.cleanupAll();
+    leftRailRenDriver.cleanupAll();
   }
-  const grpRenModel = buildGroupedLeftRailModel({
-    activeSessionId: '', activeFocus: { type: 'bot', botName: 'default' },
-    sessions: [], profileName: 'default', profiles: [], groups: collideGroups,
-    gatewayCount: 2, isBotsGroupExpanded: true, isGroupsGroupExpanded: true, isSessionsGroupExpanded: true,
-    profilesPhase: 'ready', sessionsPhase: 'ready', error: '',
-  });
   const grpRenDriver = createReactDriver();
   try {
     submitRenameViaDriver(grpRenDriver, () => React.createElement(GroupedLeftRail, {
-      model: collideModel, groupedModel: grpRenModel, collapsed: false, searchQuery: '',
+      groupedModel: grpRenModel, collapsed: false, searchQuery: '',
       editingGroupRoomId: 'room-shared', editingGroupGatewayId: 'gw-a', groupAvatars: [],
       onSelectSession: noop, onSelectBot: noop, onSelectGroup: noop,
       onOpenSessionMenu: noop, onOpenBotMenu: noop, onOpenGroupMenu: noop,
@@ -818,7 +792,7 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     { roomId: 'room-done', name: 'DoneRoom', members: ['default'], updatedAt: 25, gatewayId: 'gw-b', gatewayLabel: 'Beta' },
     { roomId: 'room-plain', name: 'PlainRoom', members: ['default'], updatedAt: 5 },
   ];
-  const orgRenameModel = buildLeftRailModel({
+  const orgRenameModel = buildGroupedLeftRailModel({
     activeSessionId: '', activeFocus: { type: 'bot', botName: 'default' },
     sessions: [], profileName: 'default', profiles: [], groups: orgGroups,
     folders: [{ id: 'fld-1', name: 'WorkFolder', order: 0 }],
@@ -827,7 +801,7 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     doneRoomsMap: { 'room-done': 25 },
     containerCollapsed: { 'fld-1': false, done: false },
     showDoneSection: true,
-    gatewayCount: 2, isSessionsGroupExpanded: true, isGroupsGroupExpanded: true, profilesPhase: 'ready', sessionsPhase: 'ready', error: '',
+    gatewayCount: 2, isBotsGroupExpanded: true, isSessionsGroupExpanded: true, isGroupsGroupExpanded: true, profilesPhase: 'ready', sessionsPhase: 'ready', error: '',
   });
   for (const [roomId, gwId, expected, next] of [
     ['room-fld', 'gw-b', 'FolderRoom', 'FolderRenamed'],
@@ -838,7 +812,7 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     const d = createReactDriver();
     try {
       submitRenameViaDriver(d, () => React.createElement(LeftRail, {
-        model: orgRenameModel, layout: 'dual-rail', collapsed: false, searchQuery: '',
+        groupedModel: orgRenameModel, collapsed: false, searchQuery: '',
         editingGroupRoomId: roomId, editingGroupGatewayId: gwId, groupAvatars: [],
         onSelectSession: noop, onSelectBot: noop, onSelectGroup: noop,
         onOpenSessionMenu: noop, onOpenBotMenu: noop, onOpenGroupMenu: noop,

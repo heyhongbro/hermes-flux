@@ -1334,9 +1334,9 @@ export async function runFeature(featureId) {
         });
       })()`);
       console.log('     · 卡片统计:', JSON.stringify(cards));
-      const expectedVariants = ['cloud', 'gyro', 'orbit', 'synapse', 'spring', 'matrix', 'abyss-whale', 'prolate-lattice', 'infinity-knot', 'surf-ribbon', 'twin-vortex', 'kinetic-helix', 'whale-compact', 'torus-mesh', 'wave-net', 'sphere-mesh', 'mobius-band', 'dipole-vortex'];
+      const expectedVariants = ['surf-ribbon', 'torus-mesh', 'mobius-band'];
       if (JSON.stringify(cards.map((card) => card.variant)) !== JSON.stringify(expectedVariants)) {
-        throw new Error(`十八张卡顺序必须与真值表一致，实测 ${cards.map((card) => card.variant).join(',')}`);
+        throw new Error(`三张卡顺序必须与真值表一致，实测 ${cards.map((card) => card.variant).join(',')}`);
       }
       for (const card of cards) {
         if (card.previewStatus !== 'running') throw new Error(`${card.variant} 预览必须是运行态，实测 ${card.previewStatus}`);
@@ -1346,15 +1346,15 @@ export async function runFeature(featureId) {
       }
       if (cards.filter((card) => card.checked === 'true').length !== 1) throw new Error('变体选中态必须互斥');
 
-      console.log('  2. 点击「深海光鲸」：必须立即生效并落盘...');
-      await session.click('[data-activity-variant=abyss-whale]');
-      await session.waitFor('document.querySelector("[data-activity-variant=abyss-whale]").getAttribute("aria-checked") === "true"', 5000, 'abyss-whale checked');
+      console.log('  2. 点击「霍普夫星环」：必须立即生效并落盘...');
+      await session.click('[data-activity-variant=torus-mesh]');
+      await session.waitFor('document.querySelector("[data-activity-variant=torus-mesh]").getAttribute("aria-checked") === "true"', 5000, 'torus-mesh checked');
       const applied = await session.evaluate(`(() => ({
         stored: localStorage.getItem('hermes_flux_activity_variant'),
         checked: Array.from(document.querySelectorAll('[data-activity-variant][aria-checked=true]')).map((el) => el.getAttribute('data-activity-variant')),
       }))()`);
-      if (applied.stored !== 'abyss-whale') throw new Error(`偏好必须落盘为 abyss-whale，实测 ${applied.stored}`);
-      if (JSON.stringify(applied.checked) !== '["abyss-whale"]') throw new Error(`选中态必须唯一切到 abyss-whale，实测 ${JSON.stringify(applied.checked)}`);
+      if (applied.stored !== 'torus-mesh') throw new Error(`偏好必须落盘为 torus-mesh，实测 ${applied.stored}`);
+      if (JSON.stringify(applied.checked) !== '["torus-mesh"]') throw new Error(`选中态必须唯一切到 torus-mesh，实测 ${JSON.stringify(applied.checked)}`);
 
       console.log('  3. 切到 English：卡片名称与描述不得被截断...');
       const switched = await session.evaluate(`(() => {
@@ -1410,8 +1410,8 @@ export async function runFeature(featureId) {
         stored: localStorage.getItem('hermes_flux_activity_variant'),
         checked: Array.from(document.querySelectorAll('[data-activity-variant][aria-checked=true]')).map((el) => el.getAttribute('data-activity-variant')),
       }))()`);
-      if (restored.stored !== 'abyss-whale' || JSON.stringify(restored.checked) !== '["abyss-whale"]') {
-        throw new Error(`刷新后必须仍选中 abyss-whale，实测 ${JSON.stringify(restored)}`);
+      if (restored.stored !== 'torus-mesh' || JSON.stringify(restored.checked) !== '["torus-mesh"]') {
+        throw new Error(`刷新后必须仍选中 torus-mesh，实测 ${JSON.stringify(restored)}`);
       }
 
       const evidence = {

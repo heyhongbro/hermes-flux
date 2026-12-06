@@ -197,48 +197,23 @@ test('settingsDataService: onConversationWidthChange 持久化偏好并写入根
   }
 });
 
-test('settingsDataService: onLeftRailLayoutChange 持久化偏好并同步根节点布局契约', () => {
-  const hadStorage = 'localStorage' in globalThis;
-  const savedStorage = globalThis.localStorage;
-  const hadDocument = 'document' in globalThis;
-  const savedDocument = globalThis.document;
-  try {
-    const writes = [];
-    globalThis.localStorage = {
-      getItem: () => null,
-      setItem: (key, value) => { writes.push([key, value]); },
-    };
-    const attrs = new Map();
-    globalThis.document = {
-      documentElement: {
-        setAttribute: (name, value) => { attrs.set(name, value); },
-        style: { setProperty() {} },
+test('settingsDataService: 快照不再暴露已移除的 leftRailLayout，并透传 orgPrefs.showRowSubtitle', () => {
+  const deps = createMockSettingsDeps({
+    state: {
+      orgPrefs: {
+        showDoneSection: true,
+        autoReopenOnSend: true,
+        showGatewayBadge: false,
+        showRowSubtitle: true,
+        hiddenProjectIds: [],
       },
-    };
-
-    const deps = createMockSettingsDeps({ state: { leftRailLayout: 'dual-rail' } });
-    const service = createSettingsDataService(deps);
-    assert.equal(service.getSettingsSnapshot().leftRailLayout, 'dual-rail');
-    const actions = service.createSettingsActions();
-
-    actions.onLeftRailLayoutChange('grouped');
-    assert.equal(deps.getState().leftRailLayout, 'grouped');
-    assert.equal(service.getSettingsSnapshot().leftRailLayout, 'grouped');
-    assert.deepEqual(writes, [['hermes_flux_left_rail_layout', 'grouped']]);
-    assert.equal(attrs.get('data-left-rail-layout'), 'grouped');
-    assert.equal(deps.getRenderCount(), 1);
-
-    actions.onLeftRailLayoutChange('bogus-layout');
-    assert.equal(deps.getState().leftRailLayout, 'dual-rail', '非法布局档位必须收敛为 dual-rail');
-    assert.deepEqual(writes.at(-1), ['hermes_flux_left_rail_layout', 'dual-rail']);
-    assert.equal(attrs.get('data-left-rail-layout'), 'dual-rail');
-    assert.equal(deps.getRenderCount(), 2);
-  } finally {
-    if (hadStorage) globalThis.localStorage = savedStorage;
-    else delete globalThis.localStorage;
-    if (hadDocument) globalThis.document = savedDocument;
-    else delete globalThis.document;
-  }
+    },
+  });
+  const service = createSettingsDataService(deps);
+  const snap = service.getSettingsSnapshot();
+  assert.equal('leftRailLayout' in snap, false);
+  assert.equal(snap.orgPrefs?.showRowSubtitle, true);
+  assert.equal('onLeftRailLayoutChange' in service.createSettingsActions(), false);
 });
 
 test('settingsDataService: 隐私模式下主题/语言/网关草稿写盘失败不得中断 render（P-032）', () => {

@@ -89,7 +89,7 @@ test('改名锚点：幽灵旧名在组件文件清零，新槽名计数稳定�
   const dock = read('packages/ui/src/components/InputDock/InputDock.ts');
   const mid = read('packages/ui/src/components/MiddlePod/MiddlePod.ts');
   // 左舵迁 React 后模板文件已删除，锚点改到新组件与其视图模型
-  const railReact = read('packages/ui/src/components-react/LeftRail.tsx');
+  const railReact = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
   const railModel = read('packages/ui/src/components-react/leftRailModel.ts');
   for (const [name, src] of [['--bg-hover', dock], ['--bg-surface-1', dock], ['--bg-surface-1', mid], ['--bg-main', railReact], ['--bg-main', railModel]]) {
     assert.equal((src.match(new RegExp('var\\(' + name, 'g')) ?? []).length, 0, `幽灵旧名 ${name} 复活`);

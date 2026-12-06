@@ -134,6 +134,8 @@ export {
   filterProfilesForGateway,
   filterProjectsForGateway,
   makeNewChatProfileKey,
+  sortNewChatProfiles,
+  stabilizeNewChatProfileOrder,
   isMultiGatewayProfiles,
   resolveNewChatProfileGatewayMeta,
   hasAnyConnectedGateway,

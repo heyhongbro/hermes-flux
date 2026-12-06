@@ -21,6 +21,7 @@ function renderLeftRail(props = {}) {
     profiles: props.profiles || [],
     groups: props.groups || [],
     searchQuery: props.searchQuery || '',
+    showRowSubtitle: props.showRowSubtitle,
     error: props.error,
     collapsed: Boolean(props.collapsed),
     editingGroupRoomId: props.editingGroupRoomId,
@@ -406,25 +407,22 @@ test('Bot Primary Station & Session Isolation Invariants', async (t) => {
       profileName: 'aura',
       profiles,
       sessions: regularSessions,
+      showRowSubtitle: true,
       gatewayOnline: true,
       gatewayLatencyMs: 12,
     });
 
-    // 3. Assert：主工位卡区间以抽屉内下一个区块（群聊或会话手风琴）为界
-    const cardStartIndex = html.indexOf('rail-primary-agent-card');
-    assert.ok(cardStartIndex > -1, '必须渲染主工位卡');
-    const boundaries = ['rail-groups-accordion-trigger', 'rail-sessions-accordion-trigger']
-      .map((marker) => html.indexOf(marker, cardStartIndex))
-      .filter((index) => index > -1);
-    const cardEndIndex = boundaries.length > 0 ? Math.min(...boundaries) : html.length;
+    // 3. Assert：aura BOT 行与普通会话严格隔离，且仅吃 profile 快照
+    const cardStartIndex = html.indexOf('data-profile="aura"');
+    assert.ok(cardStartIndex > -1, '必须渲染 aura BOT 行');
+    const cardEndIndex = html.indexOf('</button>', cardStartIndex);
     const cardHtml = html.slice(cardStartIndex, cardEndIndex);
 
-    assert.ok(cardHtml.includes('已收到 Flux E2E 第 2 轮自动化验证消息。'), '主卡片副标题必须匹配生产同步产物');
-    assert.ok(cardHtml.includes(EXPECTED_LOCAL_TIME), `主卡片时间必须匹配生产同步产物「${EXPECTED_LOCAL_TIME}」`);
-    // 主工位卡的时间只来自 profile 快照；普通会话的 23:54 若出现在卡片区间即为污染
+    assert.ok(cardHtml.includes('已收到 Flux E2E 第 2 轮自动化验证消息。'), 'BOT 副标题必须匹配生产同步产物');
+    assert.ok(cardHtml.includes(EXPECTED_LOCAL_TIME), `BOT 时间必须匹配生产同步产物「${EXPECTED_LOCAL_TIME}」`);
     const cardTime = /<time[^>]*>([^<]*)<\/time>/.exec(cardHtml);
-    assert.ok(cardTime, '主卡片必须渲染时间元素');
-    assert.equal(cardTime[1].includes('23:54'), false, '主卡片时间绝对未被普通会话池覆盖');
-    assert.equal(cardHtml.includes('奥特曼反差猫'), false, '主卡片绝对未包含普通会话标题');
+    assert.ok(cardTime, 'BOT 行必须渲染时间元素');
+    assert.equal(cardTime[1].includes('23:54'), false, 'BOT 行时间绝对未被普通会话池覆盖');
+    assert.equal(cardHtml.includes('奥特曼反差猫'), false, 'BOT 行绝对未包含普通会话标题');
   });
 });

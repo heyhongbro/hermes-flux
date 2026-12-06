@@ -129,6 +129,7 @@ export interface MobileWorkspaceSnapshot {
   folders?: LeftRailFolder[];
   showDoneSection?: boolean;
   showGatewayBadge?: boolean;
+  showRowSubtitle?: boolean;
   doneLoading?: boolean;
   doneError?: string;
   activePane: MobilePaneId;

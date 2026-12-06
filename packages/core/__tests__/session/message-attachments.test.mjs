@@ -75,4 +75,35 @@ test('formatAttachmentPromptText 与 extractMessageAttachments 往返解析中�
   const plain = extractMessageAttachments('just text');
   assert.equal(plain.cleanText, 'just text');
   assert.deepEqual(plain.attachments, []);
+
+  // refText 往返：含反引号中文/空格文件名、含竖线与冒号文件名、无前缀裸行及 .pdf 类型保持
+  const refItems = [
+    { id: 'r1', name: '中文 报告 (2026).pdf', type: 'pdf', refText: '@file:`attachments/中文 报告 (2026).pdf`' },
+    { id: 'r2', name: 'a | b:v2.bin', type: 'file', refText: '@file:`attachments/a | b:v2.bin`' },
+    { id: 'r3', name: 'simple.pdf', type: 'pdf', refText: '@file:attachments/simple.pdf' },
+  ];
+  const encodedRef = formatAttachmentPromptText('请核对这批大文件', refItems, '附件列表');
+  assert.match(encodedRef, /- Doc 1: 中文 报告 \(2026\)\.pdf \| @file:`attachments\/中文 报告 \(2026\)\.pdf`/);
+  assert.match(encodedRef, /- Doc 2: a \| b:v2\.bin \| @file:`attachments\/a \| b:v2\.bin`/);
+  assert.match(encodedRef, /- Doc 3: simple\.pdf \| @file:attachments\/simple\.pdf/);
+  const decodedRef = extractMessageAttachments(encodedRef);
+  assert.equal(decodedRef.cleanText, '请核对这批大文件');
+  assert.equal(decodedRef.attachments.length, 3);
+  assert.equal(decodedRef.attachments[0].name, '中文 报告 (2026).pdf');
+  assert.equal(decodedRef.attachments[0].type, 'pdf');
+  assert.equal(decodedRef.attachments[0].refText, '@file:`attachments/中文 报告 (2026).pdf`');
+  assert.equal(decodedRef.attachments[1].name, 'a | b:v2.bin');
+  assert.equal(decodedRef.attachments[1].type, 'file');
+  assert.equal(decodedRef.attachments[1].refText, '@file:`attachments/a | b:v2.bin`');
+  assert.equal(decodedRef.attachments[2].name, 'simple.pdf');
+  assert.equal(decodedRef.attachments[2].type, 'pdf');
+  assert.equal(decodedRef.attachments[2].refText, '@file:attachments/simple.pdf');
+
+  // 裸行（无 Doc 前缀）且带冒号与 | @file: 也不得误把 refText 当作名字或破坏扩展名判断
+  const bareRef = extractMessageAttachments('[Attachment List]\n- raw.pdf | @file:attachments/raw.pdf\n\nCheck');
+  assert.equal(bareRef.cleanText, 'Check');
+  assert.equal(bareRef.attachments[0].name, 'raw.pdf');
+  assert.equal(bareRef.attachments[0].type, 'pdf');
+  assert.equal(bareRef.attachments[0].label, undefined);
+  assert.equal(bareRef.attachments[0].refText, '@file:attachments/raw.pdf');
 });

@@ -633,7 +633,6 @@ test('M1.3 LeftRailSnapshotManager & LeftRailController: 同名多网关防覆�
     getActiveFocus: () => ({ type: 'session', sessionId: 'same-id', gatewayId: 'gw-b' }),
     getProfileName: () => 'default',
     getSearchQuery: () => '',
-    getLayout: () => 'dual-rail',
     getGatewayCount: () => gatewayCount,
     isSessionsGroupExpanded: () => true,
     isGroupsGroupExpanded: () => true,
@@ -642,9 +641,7 @@ test('M1.3 LeftRailSnapshotManager & LeftRailController: 同名多网关防覆�
     getEditingGroupRoomId: () => undefined,
     getProfilesPhase: () => 'ready',
     getSessionsPhase: () => 'ready',
-    getActivityVariant: () => 'cloud',
-    getProfilesPhase: () => 'ready',
-    getSessionsPhase: () => 'ready',
+    getActivityVariant: () => 'surf-ribbon',
     getActiveRunningSessionIds: () => new Set(),
     getUnreadSessionIds: () => new Set(),
     getActiveStreamingStoredSessionId: () => null,
@@ -657,8 +654,8 @@ test('M1.3 LeftRailSnapshotManager & LeftRailController: 同名多网关防覆�
   });
 
   const snapMulti = manager.getSnapshot(1000);
-  assert.equal(snapMulti.model.isMultiGateway, true);
-  assert.equal(snapMulti.model.allAgents.length, 2);
+  assert.equal(snapMulti.groupedModel.isMultiGateway, true);
+  assert.equal(snapMulti.groupedModel.botsSection.items.length, 2);
 
   // Changing only gatewayOffline / gatewayLabel must invalidate decorated objects
   sessionB.gatewayOffline = false;
@@ -670,7 +667,7 @@ test('M1.3 LeftRailSnapshotManager & LeftRailController: 同名多网关防覆�
   // Changing gatewayCount flips sameLeftRailInputs -> grouped model updates cleanly
   gatewayCount = 1;
   const snapSingle = manager.getSnapshot(3000);
-  assert.equal(snapSingle.model.isMultiGateway, false);
+  assert.equal(snapSingle.groupedModel.isMultiGateway, false);
 
   // LeftRailController forwards gatewayId on select and menu callbacks
   const forwarded = [];
