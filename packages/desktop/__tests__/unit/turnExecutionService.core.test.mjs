@@ -334,3 +334,70 @@ test('纯附件发送、普通文件 file.attach 上传、Fail-Fast 中止恢复
   assert.equal(state.groupRooms[0].lastMessage, 'hello group');
   service.getGroupPollerManager().stopAll();
 });
+
+test('turnExecutionService: uploadOutcome aborted / ctx 切换隔离与可选 logStream.warn 守卫', async () => {
+  // 1. deps.logStream = {}（无 .warn 方法）遇到附件上传失败时不得抛 TypeError
+  {
+    const { deps, state } = createMockTurnDeps({
+      state: {
+        activeSessionId: 'sess-warn-opt',
+        attachments: [{ id: 'a-warn', name: 'warn.bin', type: 'file', contentBase64: 'QQ==' }],
+      },
+      gatewayClient: { call: async () => ({ attached: false }) },
+    });
+    deps.logStream = {};
+    await createTurnExecutionService(deps).sendMessage('missing logStream.warn');
+    assert.equal(state.isStreaming, false);
+    assert.equal(state.attachments.length, 1);
+  }
+
+  // 2. uploadOutcome.status === "aborted" 且 activeStreamingMessageId 未变、client 已恢复 -> 仍须中止，严禁续发 prompt.submit
+  {
+    let dropOnce = false;
+    const rpcCalls = [];
+    const client = {
+      call: async (method) => {
+        rpcCalls.push(method);
+        if (method === 'file.attach') {
+          dropOnce = true;
+          return { attached: true };
+        }
+        return { status: 'streaming', user_row_id: 1 };
+      },
+    };
+    const { deps, state } = createMockTurnDeps({
+      state: {
+        activeSessionId: 'sess-abort-only',
+        attachments: [{ id: 'a-abt', name: 'abt.bin', type: 'file', contentBase64: 'QQ==' }],
+      },
+    });
+    deps.getGatewayClient = () => {
+      if (dropOnce) {
+        dropOnce = false;
+        return null;
+      }
+      return client;
+    };
+    await createTurnExecutionService(deps).sendMessage('aborted with same ctx');
+    assert.equal(rpcCalls.includes('prompt.submit'), false, 'aborted 状态即使流式上下文与连接已恢复也不得续发 prompt.submit');
+    assert.equal(state.isStreaming, false);
+  }
+
+  // 3. uploadOutcome.status === "ok"（无附件）但上传前后 activeStreamingMessageId 已被切走 -> 仍须中止，严禁续发 prompt.submit
+  {
+    const { deps, rpcCalls } = createMockTurnDeps({
+      state: { activeSessionId: 'sess-ctx-only', attachments: [] },
+    });
+    const origRender = deps.render;
+    let renderCalls = 0;
+    deps.render = () => {
+      renderCalls += 1;
+      origRender();
+      if (renderCalls === 1) {
+        deps.setActiveStreamingContext({ activeStreamingMessageId: 'ast-swapped-mid-turn' });
+      }
+    };
+    await createTurnExecutionService(deps).sendMessage('ctx swapped while upload ok');
+    assert.equal(rpcCalls.some((c) => c.method === 'prompt.submit'), false, 'ctxAfterUpload 变更后即使 uploadOutcome=ok 也不得提交 prompt.submit');
+  }
+});

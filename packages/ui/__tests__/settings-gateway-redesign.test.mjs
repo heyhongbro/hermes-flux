@@ -1116,17 +1116,18 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   assert.match(aboutHtml, /macOS/);
   assert.match(aboutHtml, /rounded-full/);
 
-  // MobileNewChatSheet 大小写忽略精确命中与 isDefault 兜底（区分 Alpha Bot 与 index-1 默认 BetaBot）
+  // MobileNewChatSheet 大小写忽略精确命中与 isDefault 兜底（区分 Option 1A 索引 0 与末位/异网关默认 Bot）
   const caseProfiles = [
-    { name: 'Alpha', displayName: 'Alpha Bot' },
-    { name: 'BetaBot', displayName: 'Beta Display', isDefault: true },
+    { name: 'DefaultFirst', displayName: 'Default First', isDefault: true },
+    { name: 'AlphaBot', displayName: 'Alpha Display' },
+    { name: 'GammaBot', displayName: 'Gamma Display' },
   ];
   const matchedSheetHtml = renderToStaticMarkup(
     React.createElement(MobileNewChatSheet, {
       open: true,
       step: 'compose',
       targetKind: 'bot',
-      targetBot: 'betabot',
+      targetBot: 'gammabot',
       groupMembers: [],
       groupName: '',
       allProfiles: caseProfiles,
@@ -1146,17 +1147,26 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
       onRemoveAttachment: () => {},
     }),
   );
-  assert.match(matchedSheetHtml, /class="m-target-pill__name">Beta Display<\/span>/);
+  assert.match(matchedSheetHtml, /class="m-target-pill__name">Gamma Display<\/span>/);
 
+  const multiGwFallbackProfiles = [
+    { name: 'Alpha', displayName: 'Alpha Display', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+    { name: 'Beta', displayName: 'Beta Display', isDefault: true, gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
+  ];
   const fallbackSheetHtml = renderToStaticMarkup(
     React.createElement(MobileNewChatSheet, {
       open: true,
       step: 'compose',
       targetKind: 'bot',
       targetBot: 'missing-bot',
+      selectedGatewayId: '',
+      gateways: [
+        { id: 'gw-1', label: 'NodeA', connected: true },
+        { id: 'gw-2', label: 'NodeB', connected: true },
+      ],
       groupMembers: [],
       groupName: '',
-      allProfiles: caseProfiles,
+      allProfiles: multiGwFallbackProfiles,
       gatewayConnected: true,
       selectedModel: 'gpt-4o',
       availableModels: ['gpt-4o'],
