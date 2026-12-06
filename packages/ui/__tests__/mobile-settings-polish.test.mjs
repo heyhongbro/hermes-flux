@@ -13,6 +13,7 @@ import {
   SettingsGatewayScopeBar,
   MobileSettingsPage,
   MobileHomeScreen,
+  MobileNewChatSheet,
   buildMobileHomeModel,
   Switch,
 } from '../dist/index.js';
@@ -273,4 +274,33 @@ test('MobileHomeScreen 默认单行模式隐藏列表副标题并用 32px 头像
   assert.match(detailedHtml, /m-entity-row__subtitle/);
   assert.match(detailedHtml, /隐藏掉这段摘要/);
   assert.match(detailedHtml, /width:\s*40px;\s*height:\s*40px/);
+
+  const newChatHtml = renderToStaticMarkup(
+    React.createElement(MobileNewChatSheet, {
+      open: true,
+      step: 'compose',
+      targetKind: 'bot',
+      targetBot: 'default',
+      groupMembers: [],
+      groupName: '',
+      allProfiles: profiles,
+      gatewayConnected: true,
+      selectedModel: 'gpt-4o',
+      availableModels: ['gpt-4o'],
+      modelDetails: [],
+      attachments: [],
+      dockNotice: '文件大小超过 50MB 上限，已自动拦截',
+      onClose: () => {},
+      onSetStep: () => {},
+      onSelectBot: () => {},
+      onSetGroupMembers: () => {},
+      onSetGroupName: () => {},
+      onSubmitFirstMessage: () => {},
+      onSelectModel: () => {},
+      onOpenAttachmentPicker: () => {},
+      onRemoveAttachment: () => {},
+    }),
+  );
+  assert.match(newChatHtml, /class="m-stage__notice" role="status"/);
+  assert.match(newChatHtml, /文件大小超过 50MB 上限/);
 });

@@ -191,4 +191,92 @@ test('HermesGatewayClient Lifecycle, Heartbeat & Failover Suite', async (t) => {
     assert.equal(client['reconnectTimer'], null, '重连定时器必须被清除置 null');
     assert.equal(client.getState(), 'DISCONNECTED');
   });
+
+  await t.test('6. 大附件上传护航：file.attach 等长耗时配置为 120s，且上传期间暂缓心跳 ping 防误杀，完成后恢复', async () => {
+    assert.equal(HermesGatewayClient.LONG_RUNNING_METHOD_TIMEOUT_MS['file.attach'], 120_000);
+    assert.equal(HermesGatewayClient.LONG_RUNNING_METHOD_TIMEOUT_MS['image.attach_bytes'], 120_000);
+    assert.equal(HermesGatewayClient.LONG_RUNNING_METHOD_TIMEOUT_MS['pdf.attach'], 120_000);
+    assert.equal(HermesGatewayClient.LONG_RUNNING_METHOD_TIMEOUT_MS['groups.attachment.upload'], 120_000);
+
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+    const sentFrames = [];
+    let closeCalls = 0;
+    let client;
+    const mockWs = {
+      readyState: 1,
+      send(data) {
+        const frame = JSON.parse(data);
+        sentFrames.push(frame);
+        if (frame.method === 'ping' && frame.id) {
+          client['handleMessage'](
+            JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: { pong: true } }),
+          );
+        }
+      },
+      close() {
+        closeCalls += 1;
+        this.readyState = 3;
+      },
+    };
+
+    client = new HermesGatewayClient({
+      url: 'ws://127.0.0.1:9119/api/ws',
+      enableHeartbeat: true,
+      heartbeatIntervalMs: 25,
+      heartbeatTimeoutMs: 20,
+      enableLifecycleWake: false,
+    });
+
+    try {
+      client['ws'] = mockWs;
+      client['fsm'].transitionTo('CONNECTED');
+      client['startHeartbeat']();
+
+      const attachPromise = client.call('file.attach', {
+        session_id: 's-big',
+        name: 'archive.zip',
+        data_url: 'data:application/zip;base64,AAAA',
+      });
+      const attachId = sentFrames.find((f) => f.method === 'file.attach')?.id;
+      assert.ok(attachId);
+
+      // 推进多个心跳+超时窗口：大附件在途期间不得发 ping，更不得关闭连接
+      t.mock.timers.tick(120);
+      await Promise.resolve();
+      assert.equal(
+        sentFrames.filter((f) => f.method === 'ping').length,
+        0,
+        'bulk upload 在途期间不得触发心跳 ping',
+      );
+      assert.equal(closeCalls, 0);
+
+      client['handleMessage'](
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: attachId,
+          result: {
+            attached: true,
+            name: 'archive.zip',
+            path: '/tmp/archive.zip',
+            ref_path: 'attachments/archive.zip',
+            ref_text: '@file:attachments/archive.zip',
+            uploaded: true,
+          },
+        }),
+      );
+      await attachPromise;
+
+      // 上传结束后，下一个心跳周期必须恢复正常 ping
+      t.mock.timers.tick(30);
+      await Promise.resolve();
+      assert.ok(
+        sentFrames.filter((f) => f.method === 'ping').length >= 1,
+        'bulk upload 完成后心跳必须自动恢复',
+      );
+      assert.equal(closeCalls, 0);
+    } finally {
+      client.disconnect();
+      t.mock.timers.reset();
+    }
+  });
 });

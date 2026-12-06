@@ -1095,3 +1095,270 @@ test('TurnExecutionService: 提交/失败回滚/竞态与游标清理全分支�
     t.mock.timers.reset();
   }
 });
+
+test('D5: turnAttachmentUploader 与 sendMessage 覆盖 11MB 懒读取、watchdog 续命、停止中断与聚焦隔离恢复', async (t) => {
+  const { uploadTurnAttachments } = await import('../../dist/renderer/services/turnAttachmentUploader.mjs');
+  const prevFR = globalThis.FileReader;
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  try {
+    globalThis.FileReader = class MockReader {
+      readAsDataURL(file) {
+        if (file.fail) {
+          this.onerror();
+          return;
+        }
+        this.result = `data:${file.type || 'application/octet-stream'};base64,TEFSREVB`;
+        this.onload();
+      }
+    };
+
+    // 1. 多附件（11MB rawFile + 普通文档 + rawFile 图片）顺序上传 + feedTurnWatchdog
+    const watchdogFeeds = [];
+    const calls = [];
+    const resOk = await uploadTurnAttachments({
+      attachments: [
+        { id: 'big', name: 'video-11mb.bin', type: 'file', sizeBytes: 11 * 1024 * 1024, rawFile: { name: 'video-11mb.bin', size: 11 * 1024 * 1024 } },
+        { id: 'doc', name: '中文 报告 (2026).pdf', type: 'pdf', sizeBytes: 200, rawFile: { name: '中文 报告 (2026).pdf', type: 'application/pdf', size: 200 } },
+        { id: 'img', name: 'photo.png', type: 'image', sizeBytes: 100, rawFile: { name: 'photo.png', type: 'image/png', size: 100 } },
+      ],
+      client: {
+        call: async (method, params) => {
+          calls.push({ method, params });
+          if (method === 'file.attach') {
+            return { attached: true, name: params.name, ref_text: `@file:\`attachments/${params.name}\`` };
+          }
+          return { attached: true, filename: params.filename };
+        },
+      },
+      liveId: 'live-multi',
+      profile: 'flux-probe-bot',
+      shouldAbort: () => false,
+      onFileUploaded: () => watchdogFeeds.push(calls.length),
+    });
+    assert.equal(resOk.status, 'ok');
+    assert.equal(watchdogFeeds.length, 3, '每完成一个附件必须喂养一次看门狗');
+    assert.equal(resOk.manifestAttachments[0].refText, '@file:`attachments/video-11mb.bin`');
+    assert.equal(resOk.manifestAttachments[1].refText, '@file:`attachments/中文 报告 (2026).pdf`');
+    assert.equal(calls[2].method, 'image.attach_bytes');
+
+    // 1b. 循环前中止 + label/sizeBytes 可选分支 + 无 profile 图片上传
+    const preAborted = await uploadTurnAttachments({
+      attachments: [{ id: 'p0', name: 'pre.png', type: 'image', previewUrl: 'data:image/png;base64,QQ==' }],
+      client: { call: async () => ({ attached: true }) },
+      liveId: 'live-pre',
+      shouldAbort: () => true,
+    });
+    assert.equal(preAborted.status, 'aborted');
+
+    let capturedNoProfImg = null;
+    const okLabeled = await uploadTurnAttachments({
+      attachments: [
+        { id: 'img-labeled', label: 'Image 1', name: 'l.png', type: 'image', previewUrl: 'data:image/png;base64,QQ==' },
+        { id: 'doc-nolabel', name: 'plain.bin', type: 'file', contentBase64: 'QQ==' },
+      ],
+      client: {
+        call: async (method, params) => {
+          if (method === 'image.attach_bytes') capturedNoProfImg = params;
+          return { attached: true, ref_text: '   ' };
+        },
+      },
+      liveId: 'live-lbl',
+      shouldAbort: () => false,
+    });
+    assert.equal(okLabeled.status, 'ok');
+    assert.equal('profile' in capturedNoProfImg, false, '未传 profile 时不得附加 profile 字段');
+    assert.equal(okLabeled.manifestAttachments[0].label, 'Image 1');
+    assert.equal(okLabeled.manifestAttachments[1].refText, undefined);
+
+    // 1c. 图片分支异常：缺数据、无逗号 dataUrl、attached:false (带/不带 message)、读取后中止、RPC 后中止
+    const missingImg = await uploadTurnAttachments({
+      attachments: [{ id: 'mi', name: 'empty.png', type: 'image' }],
+      client: { call: async () => ({ attached: true }) },
+      liveId: 'live-mi',
+      shouldAbort: () => false,
+    });
+    assert.equal(missingImg.status, 'failed');
+
+    const badCommaImg = await uploadTurnAttachments({
+      attachments: [{ id: 'bc', name: 'bad.png', type: 'image', rawFile: { name: 'bad.png', type: 'image/png', size: 10 } }],
+      client: { call: async () => ({ attached: true }) },
+      liveId: 'live-bc',
+      shouldAbort: () => false,
+      readFileAsDataUrl: async () => 'invalid-data-url-without-comma',
+    });
+    assert.equal(badCommaImg.status, 'failed');
+
+    const rejImgWithMsg = await uploadTurnAttachments({
+      attachments: [{ id: 'ri1', name: 'r1.png', type: 'image', previewUrl: 'data:image/png;base64,QQ==' }],
+      client: { call: async () => ({ attached: false, message: 'bad img' }) },
+      liveId: 'live-ri1',
+      shouldAbort: () => false,
+    });
+    assert.equal(rejImgWithMsg.status, 'failed');
+
+    const rejImgNoMsg = await uploadTurnAttachments({
+      attachments: [{ id: 'ri2', name: 'r2.png', type: 'image', previewUrl: 'data:image/png;base64,QQ==' }],
+      client: { call: async () => ({ attached: false }) },
+      liveId: 'live-ri2',
+      shouldAbort: () => false,
+    });
+    assert.equal(rejImgNoMsg.status, 'failed');
+
+    let abortAfterImgRead = false;
+    const abImgRead = await uploadTurnAttachments({
+      attachments: [{ id: 'air', name: 'air.png', type: 'image', rawFile: { name: 'air.png', size: 8 } }],
+      client: { call: async () => ({ attached: true }) },
+      liveId: 'live-air',
+      shouldAbort: () => abortAfterImgRead,
+      readFileAsDataUrl: async () => {
+        abortAfterImgRead = true;
+        return 'data:image/png;base64,QQ==';
+      },
+    });
+    assert.equal(abImgRead.status, 'aborted');
+
+    let abortAfterImgRpc = false;
+    const abImgRpc = await uploadTurnAttachments({
+      attachments: [{ id: 'air2', name: 'air2.png', type: 'image', previewUrl: 'data:image/png;base64,QQ==' }],
+      client: {
+        call: async () => {
+          abortAfterImgRpc = true;
+          return { attached: true };
+        },
+      },
+      liveId: 'live-air2',
+      shouldAbort: () => abortAfterImgRpc,
+    });
+    assert.equal(abImgRpc.status, 'aborted');
+
+    let abortAfterFileRead = false;
+    const abFileRead = await uploadTurnAttachments({
+      attachments: [{ id: 'afr', name: 'afr.bin', type: 'file', rawFile: { name: 'afr.bin', size: 8 } }],
+      client: { call: async () => ({ attached: true }) },
+      liveId: 'live-afr',
+      shouldAbort: () => abortAfterFileRead,
+      readFileAsDataUrl: async () => {
+        abortAfterFileRead = true;
+        return 'data:application/octet-stream;base64,QQ==';
+      },
+    });
+    assert.equal(abFileRead.status, 'aborted');
+
+    let abortOnThrow = false;
+    const abThrow = await uploadTurnAttachments({
+      attachments: [{ id: 'at', name: 'at.bin', type: 'file', contentBase64: 'QQ==' }],
+      client: {
+        call: async () => {
+          abortOnThrow = true;
+          throw new Error('aborted mid-call');
+        },
+      },
+      liveId: 'live-at',
+      shouldAbort: () => abortOnThrow,
+    });
+    assert.equal(abThrow.status, 'aborted');
+
+    // 2. 第 1 个文件上传后触发中止 -> 绝不读取或上传第 2 个文件
+    let abortedNow = false;
+    const callsOnAbort = [];
+    const resAborted = await uploadTurnAttachments({
+      attachments: [
+        { id: 'f1', name: 'first.bin', type: 'file', contentBase64: 'QQ==' },
+        { id: 'f2', name: 'second.bin', type: 'file', contentBase64: 'Qg==' },
+      ],
+      client: {
+        call: async (method, params) => {
+          callsOnAbort.push(params.name);
+          abortedNow = true;
+          return { attached: true, name: params.name, ref_text: `@file:${params.name}` };
+        },
+      },
+      liveId: 'live-abort',
+      shouldAbort: () => abortedNow,
+    });
+    assert.equal(resAborted.status, 'aborted');
+    assert.deepEqual(callsOnAbort, ['first.bin']);
+
+    // 3. attached: false 与缺失数据源触发 fail-fast
+    const resRejected = await uploadTurnAttachments({
+      attachments: [{ id: 'f-rej', name: 'rej.bin', type: 'file', contentBase64: 'QQ==' }],
+      client: { call: async () => ({ attached: false }) },
+      liveId: 'live-rej',
+      shouldAbort: () => false,
+    });
+    assert.equal(resRejected.status, 'failed');
+
+    const resMissing = await uploadTurnAttachments({
+      attachments: [{ id: 'f-none', name: 'lost.bin', type: 'file' }],
+      client: { call: async () => ({ attached: true }) },
+      liveId: 'live-none',
+      shouldAbort: () => false,
+    });
+    assert.equal(resMissing.status, 'failed');
+
+    // 4a. sendMessage: 上传途中切换会话 + 回滚武装 -> 不得将附件泄漏到新会话，同时向原会话缓存恢复原快照
+    const snap = [
+      { id: 's1', role: 'user', content: 'old q' },
+      { id: 's2', role: 'assistant', content: 'old a' },
+    ];
+    let releaseUpload;
+    const uploadGate = createGate();
+    const { deps, state, interactiveService } = createMockTurnDeps({
+      gatewayClient: {
+        call: async (method) => {
+          if (method === 'file.attach') {
+            uploadGate.notify();
+            return new Promise((_, reject) => {
+              releaseUpload = reject;
+            });
+          }
+          return { status: 'streaming' };
+        },
+      },
+      state: {
+        rollbackArmed: {
+          sessionId: 'sess-1',
+          anchor: { kind: 'row', rowId: 5 },
+          snapshot: snap,
+        },
+        attachments: [{ id: 'a1', name: '11mb.bin', type: 'file', rawFile: { name: '11mb.bin', size: 11 * 1024 * 1024 } }],
+      },
+    });
+    const svc = createTurnExecutionService(deps);
+    try {
+      const sendPromise = svc.sendMessage('retry with file');
+      await uploadGate.promise;
+      // 模拟用户中途切到另一个会话
+      state.activeSessionId = 'sess-other';
+      state.attachments = [];
+      releaseUpload(new Error('network reset'));
+      await sendPromise;
+
+      assert.equal(state.attachments.length, 0, '切走会话后不得将旧会话附件恢复到当前新会话');
+      assert.equal(deps.getSessionMessagesCache().get('sess-1')?.length, 2, '切走会话时仍必须向原会话缓存恢复原快照');
+
+      // 4b. 仍在当前会话下上传失败且武装了回滚 -> 必须恢复附件并原子恢复 state.messages 快照
+      state.activeSessionId = 'sess-1';
+      state.isStreaming = false;
+      state.messages = [...snap];
+      state.rollbackArmed = {
+        sessionId: 'sess-1',
+        anchor: { kind: 'row', rowId: 5 },
+        snapshot: snap,
+      };
+      state.attachments = [{ id: 'a2', name: '11mb-retry.bin', type: 'file', rawFile: { name: '11mb-retry.bin', size: 11 * 1024 * 1024 } }];
+      const focusedFailPromise = svc.sendMessage('retry focused');
+      await new Promise((r) => setImmediate(r));
+      releaseUpload(new Error('upload 502'));
+      await focusedFailPromise;
+      assert.equal(state.attachments.length, 1, '仍在原会话失败时必须恢复原附件供重试');
+      assert.equal(state.messages.length, 2, '聚焦原会话 rollbackArmed 下上传失败必须原子恢复原消息快照');
+      void interactiveService;
+    } finally {
+      svc.disarmTurnWatchdog(true);
+    }
+  } finally {
+    globalThis.FileReader = prevFR;
+    t.mock.timers.reset();
+  }
+});

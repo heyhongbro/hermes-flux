@@ -55,6 +55,7 @@ export interface MobileNewChatSheetProps {
   availableModels: string[];
   modelDetails: MobileModelOption[];
   attachments: InputAttachmentItem[];
+  dockNotice?: string;
   onClose: () => void;
   onSetStep: (step: MobileNewChatStep) => void;
   onSelectBot: (botName: string, gatewayId?: string) => void;
@@ -93,6 +94,7 @@ export function MobileNewChatSheet({
   availableModels,
   modelDetails,
   attachments,
+  dockNotice,
   onClose,
   onSetStep,
   onSelectBot,
@@ -446,6 +448,8 @@ export function MobileNewChatSheet({
                 </div>
               </div>
             ) : null}
+
+            {dockNotice ? <div className="m-stage__notice" role="status">{dockNotice}</div> : null}
 
             <div className="m-newchat__composer-wrap">
               <MobileMorphingComposer

@@ -990,17 +990,23 @@ test('InputDockController 领域行为测试', async (t) => {
         { name: 'doc.pdf', type: '', size: 128 },
         { name: 'notes.txt', type: 'text/plain', size: 64, fail: true },
         { name: 'archive.bin', type: '', size: 6 * 1024 * 1024 },
+        { name: 'oversize-archive.zip', type: 'application/zip', size: 51 * 1024 * 1024 },
       ]);
       assert.ok(notices.includes('dock.imageTooLarge'));
+      assert.ok(notices.includes('dock.fileTooLarge'));
       const atts = getState().attachments;
       assert.equal(atts.length, 4);
       assert.equal(atts[0].name, 'image_1.png');
       assert.equal(atts[0].type, 'image');
+      assert.ok(atts[0].rawFile);
       assert.equal(atts[1].type, 'pdf');
-      assert.ok(atts[1].contentBase64?.startsWith('data:'));
+      assert.equal(atts[1].contentBase64, undefined, '非图片拾取阶段延迟到发送时读取，保留 rawFile');
+      assert.equal(atts[1].rawFile?.name, 'doc.pdf');
       assert.equal(atts[2].type, 'file');
       assert.equal(atts[2].contentBase64, undefined);
+      assert.equal(atts[3].name, 'archive.bin');
       assert.equal(atts[3].contentBase64, undefined);
+      assert.equal(atts[3].rawFile?.size, 6 * 1024 * 1024);
 
       // submitDraft 允许仅附件不打字发送，且无 DOM document.body 时 picker 安全退出
       const ta = { value: '', style: {}, selectionStart: 0 };

@@ -199,13 +199,27 @@ test('D5: turnExecutionService - setTimedDockNotice 定时自动消失、覆盖�
   }
 });
 
-test('纯附件发送、普通文件 file.attach 上传、图片与文件错误降级及群聊附件送达', async () => {
+test('纯附件发送、普通文件 file.attach 上传、Fail-Fast 中止恢复及群聊附件送达', async () => {
+  let rejectAttach = false;
   const { deps, state, rpcCalls } = createMockTurnDeps({
     gatewayClient: {
       call: async (method, params) => {
         rpcCalls.push({ method, params });
-        if (method === 'image.attach_bytes' || method === 'file.attach') {
+        if (rejectAttach && (method === 'image.attach_bytes' || method === 'file.attach')) {
           throw new Error(`${method} rejected`);
+        }
+        if (method === 'file.attach') {
+          return {
+            attached: true,
+            name: params.name,
+            path: `/opt/data/attachments/${params.name}`,
+            ref_path: `attachments/${params.name}`,
+            ref_text: `@file:attachments/${params.name}`,
+            uploaded: true,
+          };
+        }
+        if (method === 'image.attach_bytes') {
+          return { attached: true, name: params.filename };
         }
         if (method === 'prompt.submit') {
           return { status: 'streaming', user_row_id: 99 };
@@ -215,29 +229,7 @@ test('纯附件发送、普通文件 file.attach 上传、图片与文件错误�
     },
     state: {
       activeFocus: { type: 'bot', botName: 'default' },
-      attachments: [
-        {
-          id: 'att-img',
-          name: 'shot.png',
-          type: 'image',
-          previewUrl: 'data:image/png;base64,QUJD',
-          sizeBytes: 120,
-        },
-        {
-          id: 'att-doc',
-          name: 'spec.md',
-          type: 'file',
-          contentBase64: 'IyBTcGVj',
-          sizeBytes: 64,
-        },
-        {
-          id: 'att-pdf',
-          name: 'report.pdf',
-          type: 'pdf',
-          contentBase64: 'data:application/pdf;base64,JVBERg==',
-          sizeBytes: 256,
-        },
-      ],
+      attachments: [],
     },
   });
   const service = createTurnExecutionService(deps);
@@ -247,16 +239,26 @@ test('纯附件发送、普通文件 file.attach 上传、图片与文件错误�
   await service.sendMessage('   ');
   assert.equal(rpcCalls.length, 0);
 
-  // 0b. 注入 logStream 验证 warn/info 分支与后续无 logStream 降级
-  deps.logStream = { info() {}, warn() {} };
+  // 0b. 附件上传失败必须 Fail-Fast：写日志与 dockNotice、回填 attachments、绝不发出假清单 prompt.submit
+  const warns = [];
+  deps.logStream = { info() {}, warn(msg, meta) { warns.push({ msg, meta }); } };
+  rejectAttach = true;
   state.attachments = [
     { id: 'log-img', name: 'log.png', type: 'image', previewUrl: 'data:image/png;base64,QQ', sizeBytes: 10 },
     { id: 'log-doc', name: 'log.txt', type: 'file', contentBase64: 'QQ', sizeBytes: 10 },
   ];
   await service.sendMessage('with log');
+  assert.equal(rpcCalls.some((c) => c.method === 'prompt.submit'), false, '附件上传失败绝不能继续发送 prompt.submit');
+  assert.equal(state.attachments.length, 2, '聚焦态且未改动草稿时必须恢复原附件供重试');
+  assert.equal(state.presenceTerminal?.kind, 'failed');
+  assert.ok(warns.some((w) => w.msg === 'attachment upload failed'));
+
+  // 1. 多附件（图片 + Markdown + PDF + filePath 文件）串行上传成功并把 ref_text 注入 prompt.submit
+  rejectAttach = false;
   deps.logStream = undefined;
   rpcCalls.length = 0;
   state.isStreaming = false;
+  state.messages = [];
   state.attachments = [
     {
       id: 'att-img',
@@ -279,22 +281,33 @@ test('纯附件发送、普通文件 file.attach 上传、图片与文件错误�
       contentBase64: 'data:application/pdf;base64,JVBERg==',
       sizeBytes: 256,
     },
+    {
+      id: 'att-path',
+      name: 'disk.bin',
+      type: 'file',
+      filePath: '/tmp/disk.bin',
+      sizeBytes: 1024,
+    },
   ];
   await service.sendMessage('   ');
   assert.equal(state.attachments.length, 0);
-  const pushedUser = state.messages.find((m) => m.role === 'user' && m.attachments?.length === 3);
+  const pushedUser = state.messages.find((m) => m.role === 'user' && m.attachments?.length === 4);
   assert.ok(pushedUser, '纯附件发送必须保留 userMsg.attachments');
   assert.equal(pushedUser.content, '');
-  assert.equal(state.sessions[0].preview, 'shot.png, spec.md, report.pdf');
-  assert.equal(rpcCalls.find((c) => c.method === 'image.attach_bytes')?.params.filename, 'shot.png');
+  assert.equal(state.sessions[0].preview, 'shot.png, spec.md, report.pdf, disk.bin');
+  const imgCall = rpcCalls.find((c) => c.method === 'image.attach_bytes');
+  assert.equal(imgCall?.params.filename, 'shot.png');
+  assert.equal(imgCall?.params.profile, 'default');
   const fileCalls = rpcCalls.filter((c) => c.method === 'file.attach');
-  assert.equal(fileCalls.length, 2);
+  assert.equal(fileCalls.length, 3);
   assert.equal(fileCalls[0].params.data_url, 'data:application/octet-stream;base64,IyBTcGVj');
   assert.equal(fileCalls[1].params.data_url, 'data:application/pdf;base64,JVBERg==');
-  assert.ok(
-    rpcCalls.find((c) => c.method === 'prompt.submit')?.params.text.includes('- Image 1: shot.png'),
-    '发送网关的正文必须含标准附件清单',
-  );
+  assert.equal(fileCalls[2].params.path, '/tmp/disk.bin');
+  const submitText = rpcCalls.find((c) => c.method === 'prompt.submit')?.params.text || '';
+  assert.ok(submitText.includes('- Image 1: shot.png'), '发送网关的正文必须含标准附件清单');
+  assert.ok(submitText.includes('- Doc 1: spec.md | @file:attachments/spec.md'));
+  assert.ok(submitText.includes('- Doc 2: report.pdf | @file:attachments/report.pdf'));
+  assert.ok(submitText.includes('- Doc 3: disk.bin | @file:attachments/disk.bin'));
 
   // 2. 群聊模式：纯附件送达 + 空发送阻断 + 文本+附件混合送达
   state.isStreaming = false;

@@ -5,9 +5,9 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `session.transcript` | `profile` `session_id` `subagent_id` `cursor` `limit` `order` `inline_images` | `session_id` `rows` `next_cursor` `reset` `subagent_id` `available` `running` `child_session_id` | `packages/core/src/rpc/client.ts:1200`<br>`packages/core/src/subagent/subagentTranscriptLog.ts:428` | Skipped: Tested gateway 0.23.2 returns -32601; client falls back to REST fetchSessionMessages and subagent.tail; explicitly skipped in offline probes and guarded by fallback invariant unit tests. |
-| `spawn_tree.list` | `profile` `session_id` `cross_session` `limit` | `entries` | `packages/core/src/rpc/client.ts:1212` | Skipped: Historical spawn-tree index relies on persisted disk records; explicitly skipped in offline probes and guarded by inactive-session 4001 isolation unit tests and invariant proofs. |
-| `spawn_tree.load` | `profile` `path` | `session_id` `started_at` `finished_at` `label` `subagents` | `packages/core/src/rpc/client.ts:1220` | Skipped: Loading historical spawn trees by path relies on disk tree files; explicitly skipped in offline probes and guarded by normalized merge unit tests and formal invariants. |
+| `session.transcript` | `profile` `session_id` `subagent_id` `cursor` `limit` `order` `inline_images` | `session_id` `rows` `next_cursor` `reset` `subagent_id` `available` `running` `child_session_id` | `packages/core/src/rpc/client.ts:1238`<br>`packages/core/src/subagent/subagentTranscriptLog.ts:428` | Skipped: Tested gateway 0.23.2 returns -32601; client falls back to REST fetchSessionMessages and subagent.tail; explicitly skipped in offline probes and guarded by fallback invariant unit tests. |
+| `spawn_tree.list` | `profile` `session_id` `cross_session` `limit` | `entries` | `packages/core/src/rpc/client.ts:1250` | Skipped: Historical spawn-tree index relies on persisted disk records; explicitly skipped in offline probes and guarded by inactive-session 4001 isolation unit tests and invariant proofs. |
+| `spawn_tree.load` | `profile` `path` | `session_id` `started_at` `finished_at` `label` `subagents` | `packages/core/src/rpc/client.ts:1258` | Skipped: Loading historical spawn trees by path relies on disk tree files; explicitly skipped in offline probes and guarded by normalized merge unit tests and formal invariants. |
 | `subagent.interrupt` | `session_id` `profile` `subagent_id` | `found` `subagent_id` | `packages/core/src/subagent/subagentStore.ts:859` | ✅ 0.22.5 |
 | `subagent.list` | `session_id` `profile` | `subagents` `delegations` | `packages/core/src/subagent/subagentStore.ts:951` | ✅ 0.22.5 |
 | `subagent.steer` | `session_id` `profile` `subagent_id` `text` | `status` `subagent_id` `text` | `packages/core/src/subagent/subagentStore.ts:781` | ✅ 0.22.5 |
@@ -21,7 +21,7 @@
 - Result type: `StoredTranscriptResult`
 - Live probe: Skipped — Tested gateway 0.23.2 returns -32601; client falls back to REST fetchSessionMessages and subagent.tail; explicitly skipped in offline probes and guarded by fallback invariant unit tests.
 - Call sites:
-  - `packages/core/src/rpc/client.ts:1200`
+  - `packages/core/src/rpc/client.ts:1238`
   - `packages/core/src/subagent/subagentTranscriptLog.ts:428`
 
 ### `spawn_tree.list`
@@ -30,7 +30,7 @@
 - Result type: `SpawnTreeListResult`
 - Live probe: Skipped — Historical spawn-tree index relies on persisted disk records; explicitly skipped in offline probes and guarded by inactive-session 4001 isolation unit tests and invariant proofs.
 - Call sites:
-  - `packages/core/src/rpc/client.ts:1212`
+  - `packages/core/src/rpc/client.ts:1250`
 
 ### `spawn_tree.load`
 
@@ -38,7 +38,7 @@
 - Result type: `SpawnTreeLoadResult`
 - Live probe: Skipped — Loading historical spawn trees by path relies on disk tree files; explicitly skipped in offline probes and guarded by normalized merge unit tests and formal invariants.
 - Call sites:
-  - `packages/core/src/rpc/client.ts:1220`
+  - `packages/core/src/rpc/client.ts:1258`
 
 ### `subagent.interrupt`
 

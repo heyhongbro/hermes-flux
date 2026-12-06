@@ -151,4 +151,31 @@ test('redactInteractivePayload 覆盖所有交互方法、嵌套 env map 掩码�
   });
   assert.deepEqual(mcpAdd.env, { OPENAI_API_KEY: '[REDACTED]' });
   assert.equal(mcpAdd.bearer_token, '[REDACTED]');
+
+  // 发送前对大附件二进制载荷做长度摘要，避免 15~60MB base64 撑爆 debug 日志与 safeSerialize。
+  for (const methodName of ['file.attach', 'image.attach_bytes', 'pdf.attach', 'groups.attachment.upload']) {
+    const bigStr = 'A'.repeat(512);
+    const raw = {
+      session_id: 's1',
+      name: 'big.bin',
+      data_url: `data:application/octet-stream;base64,${bigStr}`,
+      content_base64: bigStr,
+      data: bigStr,
+      data_base64: bigStr,
+    };
+    const out = redactInteractivePayload(methodName, raw);
+    assert.match(out.data_url, /^\[BinaryPayload \d+ chars\]$/);
+    assert.equal(out.content_base64, '[BinaryPayload 512 chars]');
+    assert.equal(out.data, '[BinaryPayload 512 chars]');
+    assert.equal(out.data_base64, '[BinaryPayload 512 chars]');
+    assert.equal(out.name, 'big.bin');
+    assert.equal(raw.content_base64, bigStr, '摘要脱敏绝不能篡改原始请求对象');
+  }
+
+  const shortPayload = redactInteractivePayload('file.attach', {
+    session_id: 's1',
+    name: 'small.txt',
+    data_url: 'data:text/plain;base64,SGVsbG8=',
+  });
+  assert.equal(shortPayload.data_url, 'data:text/plain;base64,SGVsbG8=');
 });

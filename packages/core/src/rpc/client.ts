@@ -209,6 +209,7 @@ export class HermesGatewayClient {
   private heartbeatTimeoutMs: number;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  private activeBulkTransfers = 0;
 
   // 移动端/跨端前后台生命周期唤醒
   private enableLifecycleWake: boolean;
@@ -595,6 +596,11 @@ export class HermesGatewayClient {
       if (!this.ws || this.ws.readyState !== RPC_SOCKET_READY_STATE.OPEN || this.fsm.getState() !== 'CONNECTED') {
         return;
       }
+      // Why: WS 帧在同一条 TCP 流上 FIFO 排队；10~50MB 附件上传期间阻塞链路超过 5s 时，
+      // 触发心跳 ping 只会在队尾等待并误判连接半开而主动 ws.close() 杀掉正在上传的通道。
+      if (this.activeBulkTransfers > 0) {
+        return;
+      }
 
       this.heartbeatTimeoutHandle = setTimeout(() => {
         log.warn('heartbeat watchdog timeout, terminating half-open connection', {
@@ -813,6 +819,7 @@ export class HermesGatewayClient {
   }
 
   private clearPendingRequests(reason = 'Connection closed'): void {
+    this.activeBulkTransfers = 0;
     for (const [, req] of this.pendingRequests.entries()) {
       clearTimeout(req.timer);
       req.reject(new Error(reason));
@@ -921,7 +928,18 @@ export class HermesGatewayClient {
     'session.compress': 120_000,
     'prompt.submit': 180_000,
     'cli.exec': 120_000,
+    'file.attach': 120_000,
+    'image.attach_bytes': 120_000,
+    'pdf.attach': 120_000,
+    'groups.attachment.upload': 120_000,
   };
+
+  private static readonly BULK_TRANSFER_METHODS: ReadonlySet<string> = new Set([
+    'file.attach',
+    'image.attach_bytes',
+    'pdf.attach',
+    'groups.attachment.upload',
+  ]);
 
   public call<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T> {
     // 契约校验失败必须以 rejected promise 形式返回，保证调用方的
@@ -956,8 +974,21 @@ export class HermesGatewayClient {
         return reject(new Error(`WebSocket is not connected (current state: ${this.fsm.getState()})`));
       }
 
+      let bulkReleased = false;
+      const isBulkTransfer = HermesGatewayClient.BULK_TRANSFER_METHODS.has(method);
+      if (isBulkTransfer) {
+        this.activeBulkTransfers += 1;
+      }
+      const releaseBulkTransfer = (): void => {
+        if (isBulkTransfer && !bulkReleased) {
+          bulkReleased = true;
+          this.activeBulkTransfers = Math.max(0, this.activeBulkTransfers - 1);
+        }
+      };
+
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id);
+        releaseBulkTransfer();
         log.warn('rpc call timed out', { id, method, timeoutMs: effectiveTimeout });
         reject(new Error(`RPC request '${method}' with id ${id} timed out after ${effectiveTimeout}ms`));
       }, effectiveTimeout);
@@ -966,8 +997,14 @@ export class HermesGatewayClient {
       }
 
       this.pendingRequests.set(id, {
-        resolve: resolve as (result: unknown) => void,
-        reject,
+        resolve: (result: unknown) => {
+          releaseBulkTransfer();
+          resolve(result as T);
+        },
+        reject: (err: unknown) => {
+          releaseBulkTransfer();
+          reject(err);
+        },
         timer,
       });
 
@@ -976,6 +1013,7 @@ export class HermesGatewayClient {
       } catch (sendErr) {
         clearTimeout(timer);
         this.pendingRequests.delete(id);
+        releaseBulkTransfer();
         reject(sendErr instanceof Error ? sendErr : new Error(String(sendErr)));
       }
     });
