@@ -377,14 +377,14 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                     >
                       <Avatar profile={profile} size={36} shape="circle" />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="min-w-0 truncate text-body font-medium text-foreground">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
                             {profile.displayName || profile.name}
                           </span>
                           {isMultiGateway && meta.gatewayLabel ? (
                             <EntityGatewayBadgePill
                               badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                              className="max-w-28"
+                              className="max-w-28 shrink-0"
                             />
                           ) : null}
                         </span>
@@ -550,14 +550,14 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                     >
                       <Avatar profile={profile} size={36} shape="circle" />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="min-w-0 truncate text-body font-medium text-foreground">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
                             {profile.displayName || profile.name}
                           </span>
                           {isMultiGateway && meta.gatewayLabel ? (
                             <EntityGatewayBadgePill
                               badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                              className="max-w-28"
+                              className="max-w-28 shrink-0"
                             />
                           ) : null}
                         </span>

@@ -600,6 +600,23 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   assert.ok(html.includes('data-gateway-badge="NodeA"'));
   assert.ok(html.includes('data-gateway-badge="NodeB"'));
   assert.equal(html.includes('@NodeA'), false);
+  assert.match(html, /flex items-center justify-between gap-2"><span class="min-w-0 flex-1 truncate[^"]*">大总管<\/span><span[^>]*data-gateway-badge="NodeA"/);
+
+  const groupHtml = renderToStaticMarkup(
+    React.createElement(NewChatDialog, {
+      snapshot: {
+        isOpen: true,
+        initialMode: 'group',
+        profiles: multiProfiles,
+        projects: [],
+        selectedProfile: 'default',
+        gatewayConnected: true,
+        gateways: multiGateways,
+      },
+      actions: { onClose: () => {}, onSubmit: () => {} },
+    }),
+  );
+  assert.match(groupHtml, /flex items-center justify-between gap-2"><span class="min-w-0 flex-1 truncate[^"]*">大总管<\/span><span[^>]*data-gateway-badge="NodeB"/);
 
   const states = [];
   const refs = [];
