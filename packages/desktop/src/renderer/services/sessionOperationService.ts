@@ -1234,17 +1234,13 @@ export class SessionOperationService {
     if (!this.deps.sessionPreviewCache) return;
     const gen = ++this.enrichPreviewGeneration;
     const state = this.deps.getState();
-    const isMultiGw = state.gatewayCount >= 2;
-    const currentBot = state.profileName || 'default';
-    const showAllBots = state.leftRailLayout === 'grouped';
     const targets = state.sessions
       .filter(
         (s) =>
           !s.isArchived &&
           !s.hidden &&
           !s.isSubagent &&
-          s.source !== 'subagent' &&
-          (showAllBots || isMultiGw || s.botName === currentBot || (!s.botName && currentBot === 'default')),
+          s.source !== 'subagent',
       )
       .filter((s) => {
         const key = resolveScopedEntityRuntimeKey(s.id, s.gatewayId, state.gatewayCount);

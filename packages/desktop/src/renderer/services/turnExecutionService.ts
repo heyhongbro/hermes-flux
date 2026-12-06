@@ -37,8 +37,6 @@ import {
   type TokenCoalescer,
   type SessionHandleRegistry,
   type HandoffService,
-  type AttachedImageResult,
-  type FileAttachResult,
   type PromptSubmitResult,
   type LiveStreamRegistry,
   type WatchdogTimeoutReason,
@@ -66,6 +64,7 @@ import {
   executeAskSideAgent,
   safeUnrefTimer as safeUnref,
 } from './turnSideAgentHelper.js';
+import { uploadTurnAttachments } from './turnAttachmentUploader.js';
 export { describeRpcError };
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import type { SessionDraftStore } from '../persistence/sessionDrafts.js';
@@ -1026,7 +1025,6 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     // 处理附件
     const currentAttachments = [...state.attachments];
     state.attachments = [];
-    const finalText = formatAttachmentPromptText(trimmed, currentAttachments, deps.t('dock.attachmentHeader'));
     const previewText = trimmed || currentAttachments.map((a) => a.name).join(', ');
     const sentAttachments = toMessageAttachments(currentAttachments);
 
@@ -1134,7 +1132,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     deps.setPendingScrollToBottom(true);
     deps.render();
     deps.scrollStreamToBottom('message sent');
-    deps.logStream?.info?.('turn started', { session: state.activeLiveSessionId, chars: finalText.length });
+    deps.logStream?.info?.('turn started', { session: state.activeLiveSessionId, chars: trimmed.length });
 
     const getOwnedSessionId = (): string =>
       targetStoredSessionId &&
@@ -1200,48 +1198,54 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     };
 
     try {
-      // 挂载图片与文件附件（若存在）
-      for (const att of currentAttachments) {
-        if (att.type === 'image' && att.previewUrl?.startsWith('data:')) {
-          const base64Data = att.previewUrl.split(',')[1];
-          if (base64Data) {
-            try {
-              await client.call<AttachedImageResult>('image.attach_bytes', {
-                session_id: liveId,
-                content_base64: base64Data,
-                filename: att.name,
-              });
-            } catch (e) {
-              deps.logStream?.warn?.('image.attach_bytes failed, continuing with prompt manifest', { error: String(e) });
-            }
-          }
-        } else if (att.type !== 'image' && att.contentBase64) {
-          const dataUrl = att.contentBase64.startsWith('data:')
-            ? att.contentBase64
-            : `data:application/octet-stream;base64,${att.contentBase64}`;
-          try {
-            await client.call<FileAttachResult>('file.attach', {
-              session_id: liveId,
-              profile: submittedProfile || undefined,
-              name: att.name,
-              data_url: dataUrl,
-            });
-          } catch (e) {
-            deps.logStream?.warn?.('file.attach failed, continuing with prompt manifest', { error: String(e) });
-          }
-        }
-      }
+      const uploadOutcome = await uploadTurnAttachments({
+        attachments: currentAttachments,
+        client,
+        liveId,
+        profile: submittedProfile || undefined,
+        shouldAbort: () =>
+          resolveTargetClient(turnGatewayId) !== client ||
+          deps.getActiveStreamingContext().activeStreamingMessageId !== assistantMsgId,
+        onFileUploaded: () => feedTurnWatchdog(),
+      });
 
       if (resolveTargetClient(turnGatewayId) !== client) {
         return;
       }
       const ctxAfterUpload = deps.getActiveStreamingContext();
-      if (ctxAfterUpload.activeStreamingMessageId !== assistantMsgId) {
+      if (ctxAfterUpload.activeStreamingMessageId !== assistantMsgId || uploadOutcome.status === 'aborted') {
         if (getOwnedSessionId() || getOwnedBotName()) {
           failSubmittedTurn(deps.t('chat.interruptedEmpty'), 'superseded', 'superseded');
         }
         return;
       }
+      if (uploadOutcome.status === 'failed') {
+        const reason = describeRpcError(uploadOutcome.error);
+        const errMsg = deps.t('chat.attachmentUploadFailed', {
+          name: uploadOutcome.failedName,
+          reason,
+        });
+        deps.logStream?.warn?.('attachment upload failed', {
+          name: uploadOutcome.failedName,
+          error: reason,
+        });
+        const focusCheckState = state.activeSessionId ? state : { ...state, activeSessionId: '__draft__' };
+        if (
+          isFocusedGatewaySession(focusCheckState, targetStoredSessionId || '__draft__', turnGatewayId) &&
+          state.attachments.length === 0
+        ) {
+          state.attachments = currentAttachments;
+        }
+        setTimedDockNotice(errMsg, 6000, { skipRender: true });
+        failSubmittedTurn(errMsg, reason, reason);
+        return;
+      }
+
+      const finalText = formatAttachmentPromptText(
+        trimmed,
+        uploadOutcome.manifestAttachments,
+        deps.t('dock.attachmentHeader'),
+      );
 
       let submitResult: PromptSubmitResult;
       if (armedRowId !== null) {

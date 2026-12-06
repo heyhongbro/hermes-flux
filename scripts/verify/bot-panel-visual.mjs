@@ -103,7 +103,7 @@ function snapshot(theme) {
     theme,
     locale: 'zh',
     fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'cloud',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     presenceLayout: 'stage',
     profiles: { status: 'ready', data: roster.map((row) => ({ name: row.id, displayName: row.displayName, isDefault: row.isDefault })) },
@@ -199,7 +199,7 @@ async function getDialogScrollBundle() {
               theme: 'ayu-light',
               locale: 'zh',
               fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-              activityVariant: 'cloud',
+              activityVariant: 'surf-ribbon',
               conversationWidth: 'wide',
               presenceLayout: 'stage',
               profiles: {

@@ -44,6 +44,8 @@ import {
   resolveActiveNewChatProjects,
   resolveNewChatProfileGatewayMeta,
   resolveValidProjectId,
+  sortNewChatProfiles,
+  stabilizeNewChatProfileOrder,
   toggleGroupMember,
   type NewChatDialogActions,
   type NewChatDialogSnapshot,
@@ -76,7 +78,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
   const [groupGatewayId, setGroupGatewayId] = React.useState<string>('');
   const isGroup = mode === 'group';
 
-  const displayProfiles: LeftRailProfile[] = React.useMemo(
+  const rawProfiles: LeftRailProfile[] = React.useMemo(
     () =>
       profiles.length > 0
         ? profiles
@@ -89,6 +91,21 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
             },
           ],
     [profiles],
+  );
+
+  const sortedProfiles: LeftRailProfile[] = React.useMemo(
+    () => sortNewChatProfiles(rawProfiles, gateways),
+    [rawProfiles, gateways],
+  );
+
+  const lockedOrderRef = React.useRef<string[]>([]);
+  if (lockedOrderRef.current.length === 0 && sortedProfiles.length > 0) {
+    lockedOrderRef.current = sortedProfiles.map((p) => makeNewChatProfileKey(p));
+  }
+
+  const displayProfiles: LeftRailProfile[] = React.useMemo(
+    () => stabilizeNewChatProfileOrder(sortedProfiles, lockedOrderRef.current),
+    [sortedProfiles],
   );
 
   const groupScopedProfiles = React.useMemo(
@@ -239,7 +256,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
   const renderProjectSelector = (forGroup: boolean): React.ReactNode => {
     if (activeProjects.length === 0 && !selectedCustomFolder) return null;
     return (
-      <div className="flex flex-col gap-1 px-1">
+      <div className="flex flex-col gap-1">
         {activeProjects.length > 0 ? (
           <div className="flex items-center gap-2">
             <label
@@ -329,42 +346,43 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                   size="icon-xs"
                   aria-label={t('newChat.close')}
                   onClick={actions.onClose}
-                  className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                  className="-mr-1 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <X size={14} aria-hidden="true" />
                 </Button>
               </Tooltip>
             </header>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3">
+            <div className="flex min-h-0 flex-1 flex-col gap-2 px-5 pb-4">
               {submitError ? (
                 <div
                   role="alert"
                   data-testid="new-chat-error"
-                  className="mx-2 rounded-panel bg-input px-3 py-2 text-caption text-destructive"
+                  className="rounded-panel bg-input px-3 py-2 text-caption text-destructive"
                 >
                   {submitError}
                 </div>
               ) : null}
 
               {!anyGatewayConnected ? (
-                <div data-testid="new-chat-offline-hint" className="mx-2 rounded-panel bg-input px-3 py-2 text-caption text-warning">
+                <div data-testid="new-chat-offline-hint" className="rounded-panel bg-input px-3 py-2 text-caption text-warning">
                   {gateways.length > 0 ? t('newChat.gatewayOfflineHint') : t('newChat.offlineHint')}
                 </div>
               ) : null}
 
               {renderProjectSelector(false)}
 
-              <div className="px-2 pt-1 text-caption font-medium text-muted-foreground">
+              <div className="pt-1 text-caption font-medium text-muted-foreground">
                 {t('newChat.chooseAgent')}
               </div>
 
               <div
                 role="list"
-                className="scrollbar-thin flex max-h-picker-menu flex-col gap-1 overflow-y-auto"
+                className="scrollbar-thin -mr-2 flex max-h-picker-menu flex-col gap-1 overflow-y-auto pr-2"
               >
                 {displayProfiles.map((profile) => {
                   const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+                  const desc = (profile.description || '').trim();
                   return (
                     <button
                       key={makeNewChatProfileKey(profile)}
@@ -377,26 +395,21 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                     >
                       <Avatar profile={profile} size={36} shape="circle" />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="min-w-0 truncate text-body font-medium text-foreground">
-                            {profile.displayName || profile.name}
+                        <span className="block truncate text-body font-medium text-foreground">
+                          {profile.displayName || profile.name}
+                        </span>
+                        {desc ? (
+                          <span className="block truncate text-caption text-muted-foreground">
+                            {desc}
                           </span>
-                          {isMultiGateway && meta.gatewayLabel ? (
-                            <EntityGatewayBadgePill
-                              badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                              className="max-w-28"
-                            />
-                          ) : null}
-                        </span>
-                        <span className="block truncate text-caption text-muted-foreground">
-                          {(profile.description || '').trim() || t('newChat.noDescription')}
-                        </span>
+                        ) : null}
                       </span>
-                      <ChevronRight
-                        size={15}
-                        aria-hidden="true"
-                        className="shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
-                      />
+                      {isMultiGateway && meta.gatewayLabel ? (
+                        <EntityGatewayBadgePill
+                          badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
+                          className="max-w-28 shrink-0"
+                        />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -550,16 +563,8 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                     >
                       <Avatar profile={profile} size={36} shape="circle" />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="min-w-0 truncate text-body font-medium text-foreground">
-                            {profile.displayName || profile.name}
-                          </span>
-                          {isMultiGateway && meta.gatewayLabel ? (
-                            <EntityGatewayBadgePill
-                              badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                              className="max-w-28"
-                            />
-                          ) : null}
+                        <span className="block truncate text-body font-medium text-foreground">
+                          {profile.displayName || profile.name}
                         </span>
                         {(profile.description || '').trim() ? (
                           <span className="block truncate text-caption text-muted-foreground">
@@ -567,6 +572,12 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                           </span>
                         ) : null}
                       </span>
+                      {isMultiGateway && meta.gatewayLabel ? (
+                        <EntityGatewayBadgePill
+                          badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
+                          className="max-w-28 shrink-0"
+                        />
+                      ) : null}
                       <span
                         className={`flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
                           picked

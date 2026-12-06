@@ -17,7 +17,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildLeftRailModel } from '@hermes-flux/ui';
+import { buildGroupedLeftRailModel } from '@hermes-flux/ui';
 import { createRenderCoordinator } from '../../dist/renderer/renderCoordinator.mjs';
 
 function createHarness(overrides = {}) {
@@ -47,7 +47,7 @@ function createHarness(overrides = {}) {
     fileWordWrap: false, inspectorCollapsed: true, inspectorFullscreen: false, isMaximized: false,
     isSettingsOpen: false, leftRailCollapsed: false, mentionPopperOpen: false, modelMenuOpen: false,
     modelSearchQuery: '', selectedModel: 'auto', reasoningLevel: 'medium', settingsSection: 'appearance',
-    conversationWidth: 'wide', leftRailLayout: 'dual-rail',
+    conversationWidth: 'wide',
     slashPopperOpen: false, theme: 'obsidian-gold', username: '', gatewayUrl: 'http://localhost', modelCatalogHash: '',
   };
 
@@ -845,7 +845,7 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
         origHtmlSetAttr(k, v);
       };
       const stableLeftSnap = {
-        model: buildLeftRailModel({
+        groupedModel: buildGroupedLeftRailModel({
           activeSessionId: 'sess-test',
           sessions: [],
           profileName: 'default',

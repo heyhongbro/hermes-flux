@@ -25,6 +25,7 @@ export interface InputAttachmentItem {
   sizeBytes?: number;
   filePath?: string;
   contentBase64?: string;
+  rawFile?: File;
 }
 
 export type InputQueueControl = 'edit' | 'steer' | 'cancel';

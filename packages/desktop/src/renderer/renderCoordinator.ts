@@ -985,7 +985,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
     document.documentElement.dataset.maximized = state.isMaximized ? 'true' : 'false';
     applyConversationWidthMode(state.conversationWidth, rootEl);
-    applyLeftRailLayout(state.leftRailLayout, rootEl);
+    applyLeftRailLayout('grouped', rootEl);
 
     const currentLastMsg = state.messages.length > 0 ? state.messages[state.messages.length - 1] : null;
     const currentMessagesSnapshot: RenderMessagesSnapshot = {

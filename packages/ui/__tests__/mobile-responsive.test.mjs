@@ -17,7 +17,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Titlebar } from '../dist/components-react/Titlebar.js';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
-import { buildLeftRailModel } from '../dist/components-react/leftRailModel.js';
+import { buildGroupedLeftRailModel } from '../dist/components-react/groupedLeftRailModel.js';
 import {
   MobileHomeScreen,
   buildMobileHomeModel,
@@ -55,7 +55,7 @@ function renderTitlebar(props = {}) {
 function renderLeftRail(props = {}) {
   const noop = () => {};
   return renderToStaticMarkup(React.createElement(LeftRail, {
-    model: buildLeftRailModel({
+    groupedModel: buildGroupedLeftRailModel({
       activeSessionId: props.activeSessionId || '',
       activeFocus: props.activeFocus,
       sessions: props.sessions || [],

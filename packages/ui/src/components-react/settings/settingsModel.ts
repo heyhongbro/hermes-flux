@@ -24,7 +24,6 @@ import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import type { ConversationWidthMode } from '../../tokens/conversationWidth.js';
 import type { FollowUpMode } from '../../tokens/followUpMode.js';
-import type { LeftRailLayoutMode } from '../../tokens/leftRailLayout.js';
 import type { ConversationOrgPrefs } from '../../tokens/conversationOrgPrefs.js';
 import type { SkinId } from '../../tokens/skins.js';
 import type {
@@ -186,7 +185,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'show-done-section', sectionId: 'general', labelKey: 'settings.showDoneSection' },
   { id: 'auto-reopen-on-send', sectionId: 'general', labelKey: 'settings.autoReopenOnSend' },
   { id: 'show-gateway-badge', sectionId: 'general', labelKey: 'settings.showGatewayBadge' },
-  { id: 'left-rail-layout', sectionId: 'general', labelKey: 'settings.leftRailLayout' },
+  { id: 'show-row-subtitle', sectionId: 'general', labelKey: 'settings.showRowSubtitle' },
   { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceLayout' },
   { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpMode' },
   { id: 'theme', sectionId: 'appearance', labelKey: 'settings.themeTitle' },
@@ -393,8 +392,6 @@ export interface SettingsSnapshot {
   activityVariant: ActivityIndicatorVariant;
   /** 对话区列宽档位：narrow (48rem) / wide (72rem) / full (100%)。 */
   conversationWidth: ConversationWidthMode;
-  /** 左侧栏样式：dual-rail（经典双轨分栏）/ grouped（移动端风格单栏分组列表）。 */
-  leftRailLayout: LeftRailLayoutMode;
   /** 工作台会话组织偏好（位于外观/通用分组，不放在项目页）。 */
   orgPrefs?: ConversationOrgPrefs;
   /** 网关原生项目列表（已过滤 archived===true）。 */
@@ -619,8 +616,6 @@ export interface SettingsActions {
   onActivityVariantChange: (variant: ActivityIndicatorVariant) => void;
   /** 切换对话区列宽档位；壳层负责持久化并写入根节点样式与属性。 */
   onConversationWidthChange: ConversationWidthChangeHandler;
-  /** 切换左侧栏样式（dual-rail / grouped）；壳层负责持久化并同步顶栏与左轨视图。 */
-  onLeftRailLayoutChange: (layout: LeftRailLayoutMode) => void;
   /** 更新工作台显示「已完成」区 / 自动恢复进行中偏好。 */
   onConversationOrgPrefsChange?: (patch: Partial<ConversationOrgPrefs>) => void;
   /** 刷新网关原生项目列表。 */

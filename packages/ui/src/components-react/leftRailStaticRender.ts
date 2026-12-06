@@ -9,20 +9,19 @@
  */
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { LeftRailLayoutMode } from '../tokens/leftRailLayout.js';
 import { LeftRail, type LeftRailProps } from './LeftRail.js';
-import { buildLeftRailModel, type LeftRailModelInput } from './leftRailModel.js';
+import type { LeftRailModelInput } from './leftRailModel.js';
 import { buildGroupedLeftRailModel } from './groupedLeftRailModel.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
 
 /** 快照输入：壳层需要提供的原始数据 + 少量交互态。 */
 export interface LeftRailHtmlSnapshot extends LeftRailModelInput {
   collapsed: boolean;
-  layout?: LeftRailLayoutMode;
+  showRowSubtitle?: boolean;
   isBotsGroupExpanded?: boolean;
   editingGroupRoomId?: string;
   editingGroupGatewayId?: string;
-  /** 活动指示器变体；缺省时组件回落到 cloud，与客户端挂载的默认值一致。 */
+  /** 活动指示器变体；缺省时组件回落到默认极光绸浪点阵。 */
   activityVariant?: ActivityIndicatorVariant;
 }
 
@@ -32,40 +31,35 @@ export interface LeftRailHtmlSnapshot extends LeftRailModelInput {
  */
 export function renderLeftRailHtml(snapshot: LeftRailHtmlSnapshot): string {
   const noop = (): void => {};
-  const layout: LeftRailLayoutMode = snapshot.layout === 'grouped' ? 'grouped' : 'dual-rail';
-  const groupedModel =
-    layout === 'grouped'
-      ? buildGroupedLeftRailModel({
-          activeSessionId: snapshot.activeSessionId,
-          activeFocus: snapshot.activeFocus,
-          sessions: snapshot.sessions,
-          profileName: snapshot.profileName,
-          profiles: snapshot.profiles,
-          groups: snapshot.groups,
-          projects: snapshot.projects,
-          folders: snapshot.folders,
-          assignments: snapshot.assignments,
-          doneRoomIds: snapshot.doneRoomIds,
-          doneRoomsMap: snapshot.doneRoomsMap,
-          containerCollapsed: snapshot.containerCollapsed,
-          hiddenProjectIds: snapshot.hiddenProjectIds,
-          showDoneSection: snapshot.showDoneSection,
-          showGatewayBadge: snapshot.showGatewayBadge,
-          doneLoading: snapshot.doneLoading,
-          doneError: snapshot.doneError,
-          searchQuery: snapshot.searchQuery,
-          gatewayCount: snapshot.gatewayCount,
-          isBotsGroupExpanded: snapshot.isBotsGroupExpanded,
-          isGroupsGroupExpanded: snapshot.isGroupsGroupExpanded,
-          isSessionsGroupExpanded: snapshot.isSessionsGroupExpanded,
-          profilesPhase: snapshot.profilesPhase,
-          sessionsPhase: snapshot.sessionsPhase,
-          error: snapshot.error,
-        })
-      : undefined;
+  const groupedModel = buildGroupedLeftRailModel({
+    activeSessionId: snapshot.activeSessionId,
+    activeFocus: snapshot.activeFocus,
+    sessions: snapshot.sessions,
+    profileName: snapshot.profileName,
+    profiles: snapshot.profiles,
+    groups: snapshot.groups,
+    projects: snapshot.projects,
+    folders: snapshot.folders,
+    assignments: snapshot.assignments,
+    doneRoomIds: snapshot.doneRoomIds,
+    doneRoomsMap: snapshot.doneRoomsMap,
+    containerCollapsed: snapshot.containerCollapsed,
+    hiddenProjectIds: snapshot.hiddenProjectIds,
+    showDoneSection: snapshot.showDoneSection,
+    showGatewayBadge: snapshot.showGatewayBadge,
+    showRowSubtitle: snapshot.showRowSubtitle,
+    doneLoading: snapshot.doneLoading,
+    doneError: snapshot.doneError,
+    searchQuery: snapshot.searchQuery,
+    gatewayCount: snapshot.gatewayCount,
+    isBotsGroupExpanded: snapshot.isBotsGroupExpanded,
+    isGroupsGroupExpanded: snapshot.isGroupsGroupExpanded,
+    isSessionsGroupExpanded: snapshot.isSessionsGroupExpanded,
+    profilesPhase: snapshot.profilesPhase,
+    sessionsPhase: snapshot.sessionsPhase,
+    error: snapshot.error,
+  });
   const props: LeftRailProps = {
-    model: buildLeftRailModel(snapshot),
-    layout,
     groupedModel,
     collapsed: snapshot.collapsed,
     searchQuery: snapshot.searchQuery,

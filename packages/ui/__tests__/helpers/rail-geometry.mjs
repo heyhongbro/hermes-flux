@@ -2,14 +2,8 @@
  * 左轨折叠态几何断言助手（跨包测试共用）。
  *
  * 设计意图 (Why)：
- *   折叠态总宽必须在"外层轨"与"微轨内层"两处完全同源，且必须补偿 1px 右边框。
- *   历史断言只做 markup.includes(...)，同一表达式在两处各出现一次，改回任一处断言仍绿，
- *   属于无法杀死变异的假测试。这里按 DOM 标签逐个提取 style 做精确比对。
- *
- * 约束与规则 (Rules)：
- *   1) 只依赖渲染产物字符串，不引入 DOM 环境；
- *   2) 不锁死 --geo-micro-rail 的 fallback 数值，只断言"引用变量 + 补偿 1px + 两处同源"；
- *   3) 断言失败信息必须指出是哪一条几何不变量被破坏。
+ *   单栏分组左侧栏（GroupedLeftRail）折叠态必须彻底收拢至 0px（width / flex / min-width / max-width），
+ *   不渲染抽屉上下文与任何双轨微轨残留，保证折叠后舞台最大化且零像素偏差。
  */
 import assert from 'node:assert/strict';
 
@@ -24,24 +18,18 @@ function readStyleProp(tag, prop) {
 }
 
 /**
- * 断言折叠态左轨几何：外层轨宽与微轨内层宽精确同源，且补偿 1px 右边框。
+ * 断言折叠态左轨几何：收拢为 0px，且无微轨与抽屉残留。
  *
  * @param {string} markup 左轨渲染产物
  */
 export function assertCollapsedRailGeometry(markup) {
   const aside = markup.match(/<aside[^>]*data-testid="react-left-rail"[^>]*>/)?.[0];
-  const station = markup.match(/<div id="flux-station-rail"[^>]*>/)?.[0];
   assert.ok(aside, '折叠态必须渲染外层轨 <aside data-testid="react-left-rail">');
-  assert.ok(station, '折叠态必须常驻微轨 #flux-station-rail');
+  assert.equal(markup.includes('id="flux-station-rail"'), false, '折叠态不得渲染已废弃的双轨微轨');
+  assert.equal(markup.includes('flux-context-drawer'), false, '折叠态不得渲染抽屉容器');
 
   const outerWidth = readStyleProp(aside, 'width');
-  const innerWidth = readStyleProp(station, 'width');
-  assert.ok(outerWidth, '外层轨必须显式声明 width');
-  assert.ok(innerWidth, '微轨内层必须显式声明 width');
-
-  assert.equal(innerWidth, outerWidth, '微轨内层宽度必须与外层轨宽完全同源');
-  assert.match(outerWidth, /--geo-micro-rail/, '折叠态总宽必须引用微轨几何变量，禁止写死像素');
-  assert.match(outerWidth, /\+ 1px\)$/, '折叠态总宽必须补偿 1px 右边框，否则内容区被 border-box 吃掉');
+  assert.equal(outerWidth, '0px', '折叠态外层轨宽必须严格收敛为 0px');
 
   const flex = readStyleProp(aside, 'flex');
   assert.equal(flex?.replace(/^0 0 /, ''), outerWidth, '折叠态 flex-basis 必须与 width 完全一致');

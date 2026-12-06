@@ -655,6 +655,17 @@
   flex-shrink: 0;
 }
 
+.m-entity-row--single-line {
+  min-height: 48px;
+  padding: 8px 10px;
+  gap: 10px;
+}
+
+.m-entity-row--single-line .m-entity-row__avatar {
+  width: 32px;
+  height: 32px;
+}
+
 .m-entity-row__body {
   flex: 1;
   min-width: 0;

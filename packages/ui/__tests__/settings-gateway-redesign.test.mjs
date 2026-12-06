@@ -340,7 +340,7 @@ function makeBaseSnapshot(overrides = {}) {
     theme: 'obsidian-gold',
     locale: 'zh',
     fontPrefs: { uiFont: 'default', codeFont: 'default', sizeScale: 'medium' },
-    activityVariant: 'prolate-lattice',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     leftRailLayout: 'dual-rail',
     orgPrefs: { showDoneSection: true, autoReopenOnSend: true, collapsedIds: [], hiddenProjectIds: [] },
@@ -852,7 +852,8 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   sheet.rerender();
   const dropItems = findAll(sheet.tree, (n) => n.props?.className === 'm-target-dropdown__item');
   assert.equal(dropItems.length, 3, 'all profiles across gateways appear flat in mobile dropdown');
-  dropItems[1].props.onClick();
+  // Option 1A 排序：gw-a 在前，gw-b 内按显示名字母顺序 Beta 2 在 Beta Bot 之前
+  dropItems[2].props.onClick();
   assert.deepEqual(mobBotChanges[0], ['beta-bot', 'gw-b']);
   // Switch to Step 2 group-members & verify same-gateway locking
   mobStep = 'group-members';
@@ -860,7 +861,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gateway-select').length, 0);
   const memberRows = findAll(sheet.tree, (n) => n.props?.className === 'm-member-pick-row');
   assert.equal(memberRows.length, 3);
-  memberRows[1].props.onClick();
+  memberRows[2].props.onClick();
   sheet.rerender();
   assert.deepEqual(mobGroupChanges[0], [['beta-bot'], 'gw-b']);
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gw-hint').length, 1);
@@ -1114,4 +1115,73 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   assert.match(aboutHtml, /macOS/);
   assert.match(aboutHtml, /rounded-full/);
+
+  // MobileNewChatSheet 大小写忽略精确命中与 isDefault 兜底（区分 Option 1A 索引 0 与末位/异网关默认 Bot）
+  const caseProfiles = [
+    { name: 'DefaultFirst', displayName: 'Default First', isDefault: true },
+    { name: 'AlphaBot', displayName: 'Alpha Display' },
+    { name: 'GammaBot', displayName: 'Gamma Display' },
+  ];
+  const matchedSheetHtml = renderToStaticMarkup(
+    React.createElement(MobileNewChatSheet, {
+      open: true,
+      step: 'compose',
+      targetKind: 'bot',
+      targetBot: 'gammabot',
+      groupMembers: [],
+      groupName: '',
+      allProfiles: caseProfiles,
+      gatewayConnected: true,
+      selectedModel: 'gpt-4o',
+      availableModels: ['gpt-4o'],
+      modelDetails: [],
+      attachments: [],
+      onClose: () => {},
+      onSetStep: () => {},
+      onSelectBot: () => {},
+      onSetGroupMembers: () => {},
+      onSetGroupName: () => {},
+      onSubmitFirstMessage: () => {},
+      onSelectModel: () => {},
+      onOpenAttachmentPicker: () => {},
+      onRemoveAttachment: () => {},
+    }),
+  );
+  assert.match(matchedSheetHtml, /class="m-target-pill__name">Gamma Display<\/span>/);
+
+  const multiGwFallbackProfiles = [
+    { name: 'Alpha', displayName: 'Alpha Display', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+    { name: 'Beta', displayName: 'Beta Display', isDefault: true, gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
+  ];
+  const fallbackSheetHtml = renderToStaticMarkup(
+    React.createElement(MobileNewChatSheet, {
+      open: true,
+      step: 'compose',
+      targetKind: 'bot',
+      targetBot: 'missing-bot',
+      selectedGatewayId: '',
+      gateways: [
+        { id: 'gw-1', label: 'NodeA', connected: true },
+        { id: 'gw-2', label: 'NodeB', connected: true },
+      ],
+      groupMembers: [],
+      groupName: '',
+      allProfiles: multiGwFallbackProfiles,
+      gatewayConnected: true,
+      selectedModel: 'gpt-4o',
+      availableModels: ['gpt-4o'],
+      modelDetails: [],
+      attachments: [],
+      onClose: () => {},
+      onSetStep: () => {},
+      onSelectBot: () => {},
+      onSetGroupMembers: () => {},
+      onSetGroupName: () => {},
+      onSubmitFirstMessage: () => {},
+      onSelectModel: () => {},
+      onOpenAttachmentPicker: () => {},
+      onRemoveAttachment: () => {},
+    }),
+  );
+  assert.match(fallbackSheetHtml, /class="m-target-pill__name">Beta Display<\/span>/);
 });

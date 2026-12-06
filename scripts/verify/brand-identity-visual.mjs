@@ -56,9 +56,8 @@ function createSettingsSnapshot(theme) {
     theme,
     locale: 'zh',
     fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'cloud',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
-    leftRailLayout: 'dual-rail',
     profiles: { status: 'ready', data: [] },
     bots: [],
     botManagement: {

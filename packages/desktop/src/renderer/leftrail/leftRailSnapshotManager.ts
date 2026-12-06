@@ -20,10 +20,7 @@
  */
 
 import {
-  buildLeftRailModel,
   buildGroupedLeftRailModel,
-  resolveLeftRailLayout,
-  type LeftRailLayoutMode,
   type LeftRailFolder,
   type LeftRailProject,
   type LeftRailSession,
@@ -67,13 +64,13 @@ export interface LeftRailSnapshotInputs {
   hiddenProjectIds?: readonly string[];
   showDoneSection?: boolean;
   showGatewayBadge?: boolean;
+  showRowSubtitle?: boolean;
   doneLoading?: boolean;
   doneError?: string;
   activeSessionId: string;
   activeFocus: LeftRailActiveFocus;
   profileName: string;
   searchQuery: string;
-  layout?: LeftRailLayoutMode;
   gatewayCount?: number;
   isBotsGroupExpanded?: boolean;
   isSessionsGroupExpanded: boolean;
@@ -100,13 +97,13 @@ export interface LeftRailSnapshotHost {
   readonly getHiddenProjectIds?: () => readonly string[];
   readonly getShowDoneSection?: () => boolean;
   readonly getShowGatewayBadge?: () => boolean;
+  readonly getShowRowSubtitle?: () => boolean;
   readonly getDoneLoading?: () => boolean;
   readonly getDoneError?: () => string;
   readonly getActiveSessionId: () => string;
   readonly getActiveFocus: () => LeftRailActiveFocus;
   readonly getProfileName: () => string;
   readonly getSearchQuery: () => string;
-  readonly getLayout?: () => LeftRailLayoutMode;
   readonly getGatewayCount?: () => number;
   readonly isBotsGroupExpanded?: () => boolean;
   readonly isSessionsGroupExpanded: () => boolean;
@@ -164,7 +161,6 @@ export function sameLeftRailInputs(
     prev.activeFocus === next.activeFocus &&
     prev.profileName === next.profileName &&
     prev.searchQuery === next.searchQuery &&
-    prev.layout === next.layout &&
     prev.gatewayCount === next.gatewayCount &&
     prev.isBotsGroupExpanded === next.isBotsGroupExpanded &&
     prev.isSessionsGroupExpanded === next.isSessionsGroupExpanded &&
@@ -184,6 +180,7 @@ export function sameLeftRailInputs(
     sameShallowArray(prev.hiddenProjectIds, next.hiddenProjectIds) &&
     prev.showDoneSection === next.showDoneSection &&
     prev.showGatewayBadge === next.showGatewayBadge &&
+    prev.showRowSubtitle === next.showRowSubtitle &&
     prev.doneLoading === next.doneLoading &&
     prev.doneError === next.doneError
   );
@@ -424,7 +421,6 @@ export class LeftRailSnapshotManager {
     const sessions = this.decorateSessions(nowMs);
     const groups = this.decorateGroups(nowMs);
     const profiles = this.decorateProfiles(nowMs);
-    const layout = resolveLeftRailLayout(this.host.getLayout?.());
     const gatewayCount = this.host.getGatewayCount?.() ?? 1;
     const isBotsGroupExpanded = this.host.isBotsGroupExpanded ? this.host.isBotsGroupExpanded() : true;
 
@@ -440,13 +436,13 @@ export class LeftRailSnapshotManager {
       hiddenProjectIds: this.host.getHiddenProjectIds ? [...(this.host.getHiddenProjectIds() ?? [])] : undefined,
       showDoneSection: this.host.getShowDoneSection?.(),
       showGatewayBadge: this.host.getShowGatewayBadge?.(),
+      showRowSubtitle: this.host.getShowRowSubtitle?.(),
       doneLoading: this.host.getDoneLoading?.(),
       doneError: this.host.getDoneError?.(),
       activeSessionId: this.host.getActiveSessionId(),
       activeFocus: this.host.getActiveFocus(),
       profileName: this.host.getProfileName(),
       searchQuery: this.host.getSearchQuery(),
-      layout,
       gatewayCount,
       isBotsGroupExpanded,
       isSessionsGroupExpanded: this.host.isSessionsGroupExpanded(),
@@ -469,64 +465,36 @@ export class LeftRailSnapshotManager {
     }
 
     this.lastLeftRailInputs = inputs;
-    const groupedModel =
-      layout === 'grouped'
-        ? buildGroupedLeftRailModel({
-            activeSessionId: inputs.activeSessionId,
-            activeFocus: inputs.activeFocus,
-            sessions,
-            profileName: inputs.profileName,
-            profiles,
-            groups,
-            projects: inputs.projects,
-            folders: inputs.folders,
-            assignments: inputs.assignments,
-            doneRoomsMap: inputs.doneRoomsMap,
-            containerCollapsed: inputs.containerCollapsed,
-            hiddenProjectIds: inputs.hiddenProjectIds,
-            showDoneSection: inputs.showDoneSection,
-            showGatewayBadge: inputs.showGatewayBadge,
-            doneLoading: inputs.doneLoading,
-            doneError: inputs.doneError,
-            searchQuery: inputs.searchQuery,
-            isBotsGroupExpanded,
-            isGroupsGroupExpanded: inputs.isGroupsGroupExpanded,
-            isSessionsGroupExpanded: inputs.isSessionsGroupExpanded,
-            profilesPhase: inputs.profilesPhase,
-            sessionsPhase: inputs.sessionsPhase,
-            error: inputs.error,
-            gatewayCount: inputs.gatewayCount,
-            nowMs,
-          })
-        : undefined;
+    const groupedModel = buildGroupedLeftRailModel({
+      activeSessionId: inputs.activeSessionId,
+      activeFocus: inputs.activeFocus,
+      sessions,
+      profileName: inputs.profileName,
+      profiles,
+      groups,
+      projects: inputs.projects,
+      folders: inputs.folders,
+      assignments: inputs.assignments,
+      doneRoomsMap: inputs.doneRoomsMap,
+      containerCollapsed: inputs.containerCollapsed,
+      hiddenProjectIds: inputs.hiddenProjectIds,
+      showDoneSection: inputs.showDoneSection,
+      showGatewayBadge: inputs.showGatewayBadge,
+      showRowSubtitle: inputs.showRowSubtitle,
+      doneLoading: inputs.doneLoading,
+      doneError: inputs.doneError,
+      searchQuery: inputs.searchQuery,
+      isBotsGroupExpanded,
+      isGroupsGroupExpanded: inputs.isGroupsGroupExpanded,
+      isSessionsGroupExpanded: inputs.isSessionsGroupExpanded,
+      profilesPhase: inputs.profilesPhase,
+      sessionsPhase: inputs.sessionsPhase,
+      error: inputs.error,
+      gatewayCount: inputs.gatewayCount,
+      nowMs,
+    });
 
     this.lastLeftRailSnapshot = {
-      model: buildLeftRailModel({
-        activeSessionId: inputs.activeSessionId,
-        activeFocus: inputs.activeFocus,
-        sessions,
-        profileName: inputs.profileName,
-        profiles,
-        groups,
-        projects: inputs.projects,
-        folders: inputs.folders,
-        assignments: inputs.assignments,
-        doneRoomsMap: inputs.doneRoomsMap,
-        containerCollapsed: inputs.containerCollapsed,
-        hiddenProjectIds: inputs.hiddenProjectIds,
-        showDoneSection: inputs.showDoneSection,
-        showGatewayBadge: inputs.showGatewayBadge,
-        doneLoading: inputs.doneLoading,
-        doneError: inputs.doneError,
-        searchQuery: inputs.searchQuery,
-        isSessionsGroupExpanded: inputs.isSessionsGroupExpanded,
-        isGroupsGroupExpanded: inputs.isGroupsGroupExpanded,
-        profilesPhase: inputs.profilesPhase,
-        sessionsPhase: inputs.sessionsPhase,
-        error: inputs.error,
-        gatewayCount: inputs.gatewayCount,
-      }),
-      layout,
       groupedModel,
       collapsed: inputs.collapsed,
       searchQuery: inputs.searchQuery,

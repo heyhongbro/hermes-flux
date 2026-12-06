@@ -31,7 +31,7 @@ const leftRailSnapshotSource = read('packages/desktop/src/renderer/leftrail/left
 const profileRefreshSource = read('packages/desktop/src/renderer/profileRefresh.ts');
 const messageListSource = read('packages/ui/src/components-react/conversation/ConversationMessageList.tsx');
 const messageRowSource = read('packages/ui/src/components-react/conversation/MessageRow.tsx');
-const leftRailSource = read('packages/ui/src/components-react/LeftRail.tsx');
+const leftRailSource = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
 const buildSource = read('packages/desktop/scripts/build.mjs');
 
 test('Agent 切换 - 缓存命中路径不得重复全量 render', () => {
@@ -107,9 +107,9 @@ test('Agent 切换 - 消息行与左轨行必须 memo，knownFiles 必须保持�
   assert.match(messageRowSource, /export const MessageRow = React\.memo\(function MessageRow/, 'MessageRow 必须 memo');
   assert.match(messageListSource, /const knownFilesRef = React\.useRef/, 'knownFiles 必须有跨渲染缓存');
   assert.match(messageListSource, /tools\.every\(\(tool, index\) => tool === previous\.tools\[index\]\)/, 'knownFiles 必须按工具数组引用判断是否重算');
-  assert.match(leftRailSource, /const SessionRow = React\.memo\(function SessionRow/, 'SessionRow 必须 memo');
-  assert.match(leftRailSource, /const AgentStationItem = React\.memo\(function AgentStationItem/, 'AgentStationItem 必须 memo');
-  assert.match(leftRailSource, /const GroupRow = React\.memo\(function GroupRow/, 'GroupRow 必须 memo');
+  assert.match(leftRailSource, /const GroupedSessionRow = React\.memo\(function GroupedSessionRow/, 'GroupedSessionRow 必须 memo');
+  assert.match(leftRailSource, /const GroupedBotRow = React\.memo\(function GroupedBotRow/, 'GroupedBotRow 必须 memo');
+  assert.match(leftRailSource, /const GroupedGroupRow = React\.memo\(function GroupedGroupRow/, 'GroupedGroupRow 必须 memo');
 });
 
 test('Agent 切换 - 渲染层构建必须使用 React production', () => {

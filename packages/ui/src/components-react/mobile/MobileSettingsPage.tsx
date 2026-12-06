@@ -103,12 +103,9 @@ const MOBILE_ACTIVITY_OPTIONS: ReadonlyArray<{
   id: ActivityIndicatorVariant;
   labelKey: I18nKey;
 }> = [
-  { id: 'prolate-lattice', labelKey: 'settings.activityProlateLattice' },
-  { id: 'orbit', labelKey: 'settings.activityOrbit' },
-  { id: 'synapse', labelKey: 'settings.activitySynapse' },
-  { id: 'cloud', labelKey: 'settings.activityCloud' },
-  { id: 'gyro', labelKey: 'settings.activityGyro' },
-  { id: 'matrix', labelKey: 'settings.activityMatrix' },
+  { id: 'surf-ribbon', labelKey: 'settings.activitySurfRibbon' },
+  { id: 'torus-mesh', labelKey: 'settings.activityTorusMesh' },
+  { id: 'mobius-band', labelKey: 'settings.activityMobiusBand' },
 ];
 
 const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> = {
@@ -328,6 +325,21 @@ export function MobileSettingsPage({
               data-testid="mobile-org-show-gateway-badge-switch"
               className="m-toggle-switch"
               onClick={() => updateOrgPrefs({ showGatewayBadge: !orgPrefs.showGatewayBadge })}
+            >
+              <span className="m-toggle-switch__thumb" />
+            </button>
+          </div>
+          <div className="m-settings-kv-row">
+            <span className="m-settings-kv-row__label">{t('mobile.settings.showRowSubtitle')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={orgPrefs.showRowSubtitle}
+              data-state={orgPrefs.showRowSubtitle ? 'checked' : 'unchecked'}
+              aria-label={t('mobile.settings.showRowSubtitle')}
+              data-testid="mobile-org-show-row-subtitle-switch"
+              className="m-toggle-switch"
+              onClick={() => updateOrgPrefs({ showRowSubtitle: !orgPrefs.showRowSubtitle })}
             >
               <span className="m-toggle-switch__thumb" />
             </button>

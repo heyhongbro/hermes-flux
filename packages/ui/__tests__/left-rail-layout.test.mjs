@@ -19,20 +19,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   LEFT_RAIL_LAYOUTS,
   DEFAULT_LEFT_RAIL_LAYOUT,
-  LEFT_RAIL_LAYOUT_STORAGE_KEY,
   GROUPED_RAIL_SECTIONS_STORAGE_KEY,
   DEFAULT_GROUPED_RAIL_SECTIONS,
   resolveLeftRailLayout,
-  loadLeftRailLayout,
-  saveLeftRailLayout,
   applyLeftRailLayout,
   loadGroupedRailSections,
   saveGroupedRailSections,
   buildGroupedLeftRailModel,
-  buildLeftRailModel,
+  DEFAULT_CONVERSATION_ORG_PREFS,
+  resolveConversationOrgPrefs,
   renderContextMenu,
   renderLeftRailHtml,
   ReactLeftRail,
+  GroupedLeftRail,
   setLocale,
 } from '../dist/index.js';
 import { RailEntityRow, RowTime } from '../dist/components-react/RailEntityRow.js';
@@ -141,21 +140,18 @@ const SESSIONS = [
   },
 ];
 
-test('leftRailLayout token：合法值收敛、存储往返、损坏 JSON 恢复与根节点属性写入', () => {
-  assert.deepEqual([...LEFT_RAIL_LAYOUTS], ['dual-rail', 'grouped']);
-  assert.equal(DEFAULT_LEFT_RAIL_LAYOUT, 'dual-rail');
+test('leftRailLayout token：统一收敛为 grouped、分组折叠存储往返与损坏 JSON 恢复', () => {
+  assert.deepEqual([...LEFT_RAIL_LAYOUTS], ['grouped']);
+  assert.equal(DEFAULT_LEFT_RAIL_LAYOUT, 'grouped');
   assert.equal(resolveLeftRailLayout('grouped'), 'grouped');
-  assert.equal(resolveLeftRailLayout('dual-rail'), 'dual-rail');
-  for (const bogus of [null, undefined, '', 'classic', 'mobile', 123]) {
-    assert.equal(resolveLeftRailLayout(bogus), 'dual-rail');
+  for (const bogus of [null, undefined, '', 'dual-rail', 'classic', 'mobile']) {
+    assert.equal(resolveLeftRailLayout(bogus), 'grouped');
   }
 
   const hadStorage = 'localStorage' in globalThis;
   const prevStorage = globalThis.localStorage;
   try {
     delete globalThis.localStorage;
-    assert.equal(loadLeftRailLayout(), 'dual-rail');
-    assert.doesNotThrow(() => saveLeftRailLayout('grouped'));
     assert.deepEqual(loadGroupedRailSections(), DEFAULT_GROUPED_RAIL_SECTIONS);
     assert.doesNotThrow(() => saveGroupedRailSections({ bots: false, groups: true, sessions: false }));
 
@@ -166,12 +162,6 @@ test('leftRailLayout token：合法值收敛、存储往返、损坏 JSON 恢复
         store.set(k, v);
       },
     };
-    saveLeftRailLayout('grouped');
-    assert.equal(store.get(LEFT_RAIL_LAYOUT_STORAGE_KEY), 'grouped');
-    assert.equal(loadLeftRailLayout(), 'grouped');
-    saveLeftRailLayout('dirty-val');
-    assert.equal(loadLeftRailLayout(), 'dual-rail');
-
     saveGroupedRailSections({ bots: false, groups: true, sessions: false });
     assert.deepEqual(loadGroupedRailSections(), { bots: false, groups: true, sessions: false });
     store.set(GROUPED_RAIL_SECTIONS_STORAGE_KEY, '{corrupt-json');
@@ -187,8 +177,6 @@ test('leftRailLayout token：合法值收敛、存储往返、损坏 JSON 恢复
         throw new Error('QuotaExceededError');
       },
     };
-    assert.equal(loadLeftRailLayout(), 'dual-rail');
-    assert.doesNotThrow(() => saveLeftRailLayout('grouped'));
     assert.deepEqual(loadGroupedRailSections(), { bots: true, groups: true, sessions: true });
     assert.doesNotThrow(() => saveGroupedRailSections({ bots: false, groups: false, sessions: true }));
   } finally {
@@ -200,8 +188,8 @@ test('leftRailLayout token：合法值收敛、存储往返、损坏 JSON 恢复
   const root = { setAttribute: (k, v) => attrs.set(k, v) };
   assert.equal(applyLeftRailLayout('grouped', root), 'grouped');
   assert.equal(attrs.get('data-left-rail-layout'), 'grouped');
-  assert.equal(applyLeftRailLayout('invalid', root), 'dual-rail');
-  assert.equal(attrs.get('data-left-rail-layout'), 'dual-rail');
+  assert.equal(applyLeftRailLayout('invalid', root), 'grouped');
+  assert.equal(attrs.get('data-left-rail-layout'), 'grouped');
   assert.equal(applyLeftRailLayout('grouped', null), 'grouped');
 });
 
@@ -437,22 +425,71 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
   });
   assert.ok(renamingHtml.includes('id="rail-group-rename-input-room-1"'));
 
-  const classicHtml = renderLeftRailHtml({
-    layout: 'dual-rail',
-    activeSessionId: 's-default',
+  // 缺省 showRowSubtitle=false：舒朗单行模式（40px 行高 / 28px 头像 / 隐藏第二行摘要 / 单条骨架）
+  const singleLineDefault = renderLeftRailHtml({
+    activeSessionId: 's-wang',
+    activeFocus: { type: 'session', sessionId: 's-wang' },
     sessions: SESSIONS,
     profileName: 'default',
     profiles: PROFILES,
     groups: GROUPS,
     searchQuery: '',
     collapsed: false,
+    gatewayCount: 2,
+    showGatewayBadge: true,
   });
-  assert.ok(classicHtml.includes('id="flux-station-rail"'), '经典双轨模式必须完全保持原样可用');
+  assert.ok(singleLineDefault.includes('data-show-subtitle="false"'));
+  assert.ok(singleLineDefault.includes('data-single-line="true"'));
+  assert.ok(singleLineDefault.includes('min-h-10'));
+  assert.equal(singleLineDefault.includes('min-h-12'), false, '单行模式下常规列表行不得残留 48px 高度');
+  assert.match(singleLineDefault, /width="28" height="28"|width:\s*28px;\s*height:\s*28px/, '单行模式头像必须缩小至 28px');
+  assert.equal(singleLineDefault.includes('主中枢待命中'), false, '单行模式 BOT 行不得渲染副标题');
+  assert.equal(singleLineDefault.includes('收敛最终接口方案'), false, '单行模式群聊行不得渲染副标题');
+  assert.equal(singleLineDefault.includes('查看日志堆栈'), false, '单行模式会话行不得渲染副标题');
+  assert.ok(loadingHtml.includes('size-7'), '单行模式骨架头像必须为 28px (size-7)');
+  assert.equal(loadingHtml.includes('h-4 w-1/2'), false, '单行模式骨架不得渲染第二条副标题占位条');
 
-  // 无 groupedModel 传参即使传 grouped 也安全回落经典双轨不崩
-  const safeFallback = renderToStaticMarkup(
+  // showRowSubtitle=true：恢复双行展示（48px 行高 / 36px 头像 / 显示第二行摘要 / 双条骨架）
+  const dualLineEnabled = renderLeftRailHtml({
+    activeSessionId: 's-wang',
+    activeFocus: { type: 'session', sessionId: 's-wang' },
+    sessions: SESSIONS,
+    profileName: 'default',
+    profiles: PROFILES,
+    groups: GROUPS,
+    searchQuery: '',
+    collapsed: false,
+    showRowSubtitle: true,
+  });
+  assert.ok(dualLineEnabled.includes('data-show-subtitle="true"'));
+  assert.ok(dualLineEnabled.includes('min-h-12'));
+  assert.match(dualLineEnabled, /width="36" height="36"|width:\s*36px;\s*height:\s*36px/);
+  assert.ok(dualLineEnabled.includes('主中枢待命中'), '开启副标题开关后 BOT 行必须恢复摘要');
+  assert.ok(dualLineEnabled.includes('收敛最终接口方案'), '开启副标题开关后群聊行必须恢复摘要');
+  assert.ok(dualLineEnabled.includes('查看日志堆栈'), '开启副标题开关后会话行必须恢复摘要');
+
+  const dualLineLoadingHtml = renderLeftRailHtml({
+    activeSessionId: '',
+    sessions: [],
+    profileName: 'default',
+    profiles: [],
+    groups: [],
+    searchQuery: '',
+    collapsed: false,
+    profilesPhase: 'loading',
+    sessionsPhase: 'loading',
+    showRowSubtitle: true,
+  });
+  assert.ok(dualLineLoadingHtml.includes('size-9'));
+  assert.ok(dualLineLoadingHtml.includes('h-4 w-1/2'));
+
+  assert.equal(DEFAULT_CONVERSATION_ORG_PREFS.showRowSubtitle, false);
+  assert.equal(resolveConversationOrgPrefs({ showRowSubtitle: true }).showRowSubtitle, true);
+  assert.equal(resolveConversationOrgPrefs({ showRowSubtitle: 'invalid' }).showRowSubtitle, false);
+
+  const viaLeftRailHtml = renderToStaticMarkup(
     React.createElement(ReactLeftRail, {
-      model: buildLeftRailModel({
+      groupedModel: buildGroupedLeftRailModel({
         activeSessionId: '',
         sessions: [],
         profileName: 'default',
@@ -460,7 +497,6 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
         groups: [],
         searchQuery: '',
       }),
-      layout: 'grouped',
       collapsed: false,
       searchQuery: '',
       onSelectSession: () => {},
@@ -479,7 +515,8 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
       onResizeStart: () => {},
     }),
   );
-  assert.ok(safeFallback.includes('id="flux-station-rail"'));
+  assert.ok(viaLeftRailHtml.includes('data-rail-layout="grouped"'));
+  assert.equal(viaLeftRailHtml.includes('id="flux-station-rail"'), false);
 
   // 错误态横幅 / 三段空态 / 搜索无果态 / 无障碍与异常时间戳守卫
   const emptyErrorHtml = renderLeftRailHtml({
@@ -522,8 +559,8 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
 test('桌面左轨扁平顶级组织、行内 hover 完成/恢复胶囊（Bot 免疫）与底部无计数已完成抽屉', () => {
   setLocale('zh-CN');
   const orgInput = {
-    layout: 'grouped',
     activeSessionId: 's-default',
+    showRowSubtitle: true,
     sessions: [
       ...SESSIONS,
       { id: 's-proj', title: '项目自动匹配会话', preview: 'cwd test', botName: 'default', cwd: '/work/flux/sub', timestamp: NOW - 5_000, activityState: 'read' },
@@ -815,4 +852,79 @@ test('groupedLeftRailModel 已完成行时间回退与 RailEntityRow 悬停操�
   );
   assert.match(singleRowHtml, /data-row-hover-action="restore"/);
   assert.match(singleRowHtml, /top-1\/2 -translate-y-1\/2/);
+
+  // GroupedBotRow / GroupedGroupRow / GroupedSessionRow memo compare 覆盖全部比较字段
+  const groupedModel = buildGroupedLeftRailModel({
+    activeSessionId: 's-wang',
+    sessions: SESSIONS,
+    profileName: 'default',
+    profiles: PROFILES,
+    groups: GROUPS,
+    searchQuery: '',
+    gatewayCount: 2,
+    showGatewayBadge: true,
+    showRowSubtitle: false,
+    collapsed: { bots: false, groups: false, sessions: false },
+    nowMs: NOW,
+  });
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals.H;
+  let railElTree;
+  internals.H = {
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useMemo: (f) => f(),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (f) => f,
+  };
+  try {
+    railElTree = GroupedLeftRail({
+      groupedModel,
+      collapsed: false,
+      searchQuery: '',
+      groupAvatars: PROFILES,
+      activityVariant: 'surf-ribbon',
+      onSearchChange: () => {},
+      onToggleBots: () => {},
+      onToggleGroups: () => {},
+      onToggleSessions: () => {},
+      onSelectBot: () => {},
+      onSelectGroup: () => {},
+      onSelectSession: () => {},
+      onOpenBotMenu: () => {},
+      onOpenGroupMenu: () => {},
+      onOpenSessionMenu: () => {},
+      onConfirmGroupRename: () => {},
+      onCancelGroupRename: () => {},
+    });
+  } finally {
+    internals.H = prevH;
+  }
+  const memoNodes = [];
+  const walkMemo = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(walkMemo); return; }
+    if (typeof n.type === 'object' && n.type?.$$typeof === Symbol.for('react.memo') && typeof n.type.compare === 'function') {
+      memoNodes.push(n);
+    }
+    if (n.props?.children) walkMemo(n.props.children);
+  };
+  walkMemo(railElTree);
+  const botEl = memoNodes.find((n) => n.props?.row?.kind === 'bot' || 'isDefault' in (n.props?.row?.profile ?? {}));
+  const grpEl = memoNodes.find((n) => n.props?.row?.kind === 'group');
+  const sesEl = memoNodes.find((n) => n.props?.row?.kind === 'session');
+  assert.ok(botEl && grpEl && sesEl, '必须渲染 GroupedBotRow / GroupedGroupRow / GroupedSessionRow memo 节点');
+
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props }), true);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, row: { ...botEl.props.row } }), false);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, isMultiGateway: !botEl.props.isMultiGateway }), false);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, showRowSubtitle: !botEl.props.showRowSubtitle }), false);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, activityVariant: 'torus-mesh' }), false);
+
+  assert.equal(grpEl.type.compare({ ...grpEl.props }, { ...grpEl.props }), true);
+  assert.equal(grpEl.type.compare({ ...grpEl.props }, { ...grpEl.props, showRowSubtitle: !grpEl.props.showRowSubtitle }), false);
+
+  assert.equal(sesEl.type.compare({ ...sesEl.props }, { ...sesEl.props }), true);
+  assert.equal(sesEl.type.compare({ ...sesEl.props }, { ...sesEl.props, showRowSubtitle: !sesEl.props.showRowSubtitle }), false);
 });

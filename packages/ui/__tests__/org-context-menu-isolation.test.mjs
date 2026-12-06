@@ -279,21 +279,24 @@ test('RailEntityRow / LeftRail / GroupedLeftRail 右键事件隔离与 data-enti
   const sessions = [{ id: 's-1', title: '普通会话', botName: 'default', activityState: 'read' }];
   const groups = [{ roomId: 'r-1', name: '研讨群', members: ['default'] }];
 
-  const dualModel = buildLeftRailModel({
+  const groupedModel = buildGroupedLeftRailModel({
     activeSessionId: 's-1',
     activeFocus: { type: 'session', sessionId: 's-1' },
     sessions,
-    profileName: 'default',
     profiles,
     groups,
+    profileName: 'default',
     searchQuery: '',
+    isBotsGroupExpanded: true,
+    isGroupsGroupExpanded: true,
+    isSessionsGroupExpanded: true,
+    containerCollapsed: { done: true },
     showDoneSection: true,
     doneError: 'HTTP 400',
-    containerCollapsed: { done: false },
   });
 
   const baseProps = {
-    model: dualModel,
+    groupedModel,
     collapsed: false,
     searchQuery: '',
     onSelectSession: () => {},
@@ -314,22 +317,9 @@ test('RailEntityRow / LeftRail / GroupedLeftRail 右键事件隔离与 data-enti
     onResizeStart: () => {},
   };
 
-  const dualHtml = renderToStaticMarkup(React.createElement(LeftRail, baseProps));
-  assert.ok(dualHtml.includes('data-entity-row="session"'));
-  assert.ok(dualHtml.includes('data-entity-row="group"'));
-
-  const groupedModel = buildGroupedLeftRailModel({
-    activeSessionId: 's-1',
-    activeFocus: { type: 'session', sessionId: 's-1' },
-    sessions,
-    profiles,
-    groups,
-    profileName: 'default',
-    searchQuery: '',
-    collapsed: { bots: false, groups: false, sessions: false, done: true },
-    showDoneSection: true,
-    doneError: 'HTTP 400',
-  });
+  const railHtml = renderToStaticMarkup(React.createElement(LeftRail, baseProps));
+  assert.ok(railHtml.includes('data-entity-row="session"'));
+  assert.ok(railHtml.includes('data-entity-row="group"'));
   const prevWin = globalThis.window;
   globalThis.window = {
     addEventListener() {},
@@ -443,7 +433,7 @@ test('移动端 Done 重试按钮与 Move-to-Folder 项目/解绑列表渲染', 
         theme: 'obsidian-gold',
         locale: 'zh',
         fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-        activityVariant: 'cloud',
+        activityVariant: 'surf-ribbon',
         conversationWidth: 'wide',
         leftRailLayout: 'dual-rail',
         profiles: { status: 'ready', data: [] },
@@ -575,7 +565,7 @@ test('移动端 Done 重试按钮与 Move-to-Folder 项目/解绑列表渲染', 
         theme: 'obsidian-gold',
         locale: 'zh',
         fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-        activityVariant: 'cloud',
+        activityVariant: 'surf-ribbon',
         conversationWidth: 'wide',
         leftRailLayout: 'dual-rail',
         profiles: { status: 'ready', data: [] },

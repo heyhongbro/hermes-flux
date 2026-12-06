@@ -526,15 +526,25 @@ export class InputDockController {
    */
   public async addInputAttachments(fileList: FileList | File[]): Promise<void> {
     const state = this.deps.getState();
-    const newItems = await buildInputAttachmentsFromFiles(fileList, state.attachments, () => {
-      if (this.deps.setTimedDockNotice) {
-        this.deps.setTimedDockNotice(this.deps.t('dock.imageTooLarge'));
-      }
-    });
+    const newItems = await buildInputAttachmentsFromFiles(
+      fileList,
+      state.attachments,
+      () => {
+        if (this.deps.setTimedDockNotice) {
+          this.deps.setTimedDockNotice(this.deps.t('dock.imageTooLarge'));
+        }
+      },
+      () => {
+        if (this.deps.setTimedDockNotice) {
+          this.deps.setTimedDockNotice(this.deps.t('dock.fileTooLarge'));
+        }
+      },
+    );
 
     if (newItems.length > 0) {
+      const latestState = this.deps.getState();
       this.deps.commitState({
-        attachments: [...state.attachments, ...newItems],
+        attachments: [...latestState.attachments, ...newItems],
       });
       this.syncSendAvailability();
       this.syncQueueButtonVisibility();

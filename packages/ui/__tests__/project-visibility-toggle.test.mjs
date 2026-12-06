@@ -254,6 +254,7 @@ test('conversationOrgPrefs: hiddenProjectIds 默认值、归一化去重、持�
     showDoneSection: false,
     autoReopenOnSend: true,
     showGatewayBadge: false,
+    showRowSubtitle: false,
     hiddenProjectIds: ['p-1', 'p-2'],
   });
 
@@ -400,7 +401,7 @@ test('Desktop ProjectsPanel 与 MobileSettingsPage 渲染每个项目的显隐�
     theme: 'obsidian-gold',
     locale: 'zh',
     fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'cloud',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     leftRailLayout: 'dual-rail',
     orgPrefs: { showDoneSection: true, autoReopenOnSend: true, hiddenProjectIds: ['p-2'] },

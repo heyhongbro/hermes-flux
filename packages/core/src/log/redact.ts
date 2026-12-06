@@ -41,6 +41,22 @@ const INTERACTIVE_VALUE_SECRET_METHODS: ReadonlySet<string> = new Set([
   'vault.save_login',
 ]);
 
+const ATTACHMENT_BINARY_METHODS: ReadonlySet<string> = new Set([
+  'file.attach',
+  'image.attach_bytes',
+  'pdf.attach',
+  'groups.attachment.upload',
+]);
+
+const ATTACHMENT_BINARY_KEYS: ReadonlySet<string> = new Set([
+  'data_url',
+  'content_base64',
+  'data',
+  'data_base64',
+]);
+
+const BINARY_LOG_SUMMARY_THRESHOLD = 256;
+
 export function isSensitiveKey(key: string): boolean {
   return SENSITIVE_SUFFIX.test(key.replace(/[_-]/g, '').toLowerCase());
 }
@@ -108,7 +124,24 @@ export function redactInteractivePayload(method: string, payload: unknown): unkn
     return redactSensitive(payload, { extraKeys: ['value', 'identifier'] });
   }
 
-  return redactSensitive(payload);
+  const sanitized = redactSensitive(payload);
+  if (ATTACHMENT_BINARY_METHODS.has(method) && sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)) {
+    return summarizeAttachmentBinaryFields(sanitized as Record<string, unknown>);
+  }
+
+  return sanitized;
+}
+
+function summarizeAttachmentBinaryFields(record: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...record };
+  for (const key of Object.keys(out)) {
+    if (!ATTACHMENT_BINARY_KEYS.has(key.toLowerCase())) continue;
+    const val = out[key];
+    if (typeof val === 'string' && val.length > BINARY_LOG_SUMMARY_THRESHOLD) {
+      out[key] = `[BinaryPayload ${val.length} chars]`;
+    }
+  }
+  return out;
 }
 
 function maskNestedEnvMaps(node: unknown, depth: number): unknown {

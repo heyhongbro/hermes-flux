@@ -64,9 +64,6 @@ import {
   applyConversationWidthMode,
   resolveConversationWidthMode,
   saveConversationWidthMode,
-  applyLeftRailLayout,
-  resolveLeftRailLayout,
-  saveLeftRailLayout,
   resolveFollowUpMode,
   saveFollowUpMode,
   safeSetItem,
@@ -885,7 +882,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       fontPrefs: deps.getFontPreferences(),
       activityVariant: deps.getActivityIndicatorVariant(),
       conversationWidth: state.conversationWidth,
-      leftRailLayout: state.leftRailLayout,
       orgPrefs: state.orgPrefs,
       projects: state.settingsProjects,
       profiles: state.settingsProfiles,
@@ -1004,13 +1000,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         state.conversationWidth = nextWidth;
         saveConversationWidthMode(nextWidth);
         applyConversationWidthMode(nextWidth);
-        deps.render();
-      },
-      onLeftRailLayoutChange: (layout) => {
-        const nextLayout = resolveLeftRailLayout(layout);
-        state.leftRailLayout = nextLayout;
-        saveLeftRailLayout(nextLayout);
-        applyLeftRailLayout(nextLayout);
         deps.render();
       },
       onConversationOrgPrefsChange: (patch) => deps.onOrgPrefsChange?.(patch),

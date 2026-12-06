@@ -80,7 +80,7 @@ function GroupedSection({
   children,
 }: GroupedSectionProps): React.ReactElement {
   return (
-    <section className="flux-grouped-section mb-2" data-section={section} data-expanded={expanded ? 'true' : 'false'}>
+    <section className="flux-grouped-section mb-3" data-section={section} data-expanded={expanded ? 'true' : 'false'}>
       <button
         type="button"
         id={triggerId}
@@ -126,12 +126,14 @@ function GroupedSection({
 const GroupedBotRow = React.memo(function GroupedBotRow({
   row,
   isMultiGateway = false,
+  showRowSubtitle,
   activityVariant,
   onSelect,
   onMenu,
 }: {
   row: MobileBotRowVM;
   isMultiGateway?: boolean;
+  showRowSubtitle?: boolean;
   activityVariant?: ActivityIndicatorVariant;
   onSelect: () => void;
   onMenu: (x: number, y: number) => void;
@@ -140,7 +142,8 @@ const GroupedBotRow = React.memo(function GroupedBotRow({
     <RailEntityRow
       className="rail-pinned-bot-row rail-grouped-bot-row"
       active={row.isActive}
-      avatar={<Avatar profile={row.profile} size={36} shape="circle" />}
+      hideSubtitle={!showRowSubtitle}
+      avatar={<Avatar profile={row.profile} size={showRowSubtitle ? 36 : 28} shape="circle" />}
       title={row.title}
       subtitle={row.subtitle || t('rail.defaultBotSnippet')}
       gatewayBadge={buildEntityGatewayBadge(isMultiGateway, row.gatewayLabel, row.gatewayOffline)}
@@ -166,13 +169,18 @@ const GroupedBotRow = React.memo(function GroupedBotRow({
       }}
     />
   );
-}, (prev, next) => prev.row === next.row && prev.isMultiGateway === next.isMultiGateway && prev.activityVariant === next.activityVariant);
+}, (prev, next) =>
+  prev.row === next.row &&
+  prev.isMultiGateway === next.isMultiGateway &&
+  prev.showRowSubtitle === next.showRowSubtitle &&
+  prev.activityVariant === next.activityVariant);
 
 const GroupedGroupRow = React.memo(function GroupedGroupRow({
   row,
   profiles,
   editing,
   isMultiGateway = false,
+  showRowSubtitle,
   activityVariant,
   hoverAction,
   className,
@@ -185,6 +193,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
   profiles: LeftRailProfile[];
   editing: boolean;
   isMultiGateway?: boolean;
+  showRowSubtitle?: boolean;
   activityVariant?: ActivityIndicatorVariant;
   hoverAction?: RailRowHoverAction;
   className?: string;
@@ -196,7 +205,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
   if (editing) {
     return (
       <div
-        className="rail-group-item rail-group-inline-rename-wrap active flex min-h-12 items-center rounded-card bg-card-active px-2"
+        className={`rail-group-item rail-group-inline-rename-wrap active flex ${showRowSubtitle ? 'min-h-12' : 'min-h-10'} items-center rounded-card bg-card-active px-2`}
         data-room-id={row.id}
       >
         <RenameGroup
@@ -212,7 +221,8 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
     <RailEntityRow
       className={className ? `rail-group-item ${className}` : 'rail-group-item'}
       active={row.isActive}
-      avatar={<CollageAvatar members={row.members} profiles={profiles} size={36} gatewayId={row.gatewayId} />}
+      hideSubtitle={!showRowSubtitle}
+      avatar={<CollageAvatar members={row.members} profiles={profiles} size={showRowSubtitle ? 36 : 28} gatewayId={row.gatewayId} />}
       title={row.title}
       subtitle={row.subtitle || t('rail.groupsMembers', { count: String(row.members.length) })}
       gatewayBadge={buildEntityGatewayBadge(isMultiGateway, row.gatewayLabel, row.gatewayOffline, row.crossGateway)}
@@ -243,6 +253,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
   prev.profiles === next.profiles &&
   prev.editing === next.editing &&
   prev.isMultiGateway === next.isMultiGateway &&
+  prev.showRowSubtitle === next.showRowSubtitle &&
   prev.activityVariant === next.activityVariant &&
   prev.hoverAction?.label === next.hoverAction?.label &&
   prev.className === next.className);
@@ -251,6 +262,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
   row,
   compact = false,
   isMultiGateway = false,
+  showRowSubtitle,
   activityVariant,
   hoverAction,
   className,
@@ -260,6 +272,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
   row: MobileSessionRowVM;
   compact?: boolean;
   isMultiGateway?: boolean;
+  showRowSubtitle?: boolean;
   activityVariant?: ActivityIndicatorVariant;
   hoverAction?: RailRowHoverAction;
   className?: string;
@@ -271,6 +284,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
       className={className ? `session-item ${className}` : 'session-item'}
       active={row.isActive}
       compact={compact}
+      hideSubtitle={!showRowSubtitle}
       avatar={
         <Avatar
           profile={{
@@ -278,7 +292,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
             displayName: row.ownerBotDisplayName,
             avatar: row.ownerAvatarUrl,
           }}
-          size={36}
+          size={showRowSubtitle ? 36 : 28}
           shape="circle"
         />
       }
@@ -313,6 +327,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
 }, (prev, next) =>
   prev.row === next.row &&
   prev.isMultiGateway === next.isMultiGateway &&
+  prev.showRowSubtitle === next.showRowSubtitle &&
   prev.activityVariant === next.activityVariant &&
   prev.hoverAction?.label === next.hoverAction?.label &&
   prev.className === next.className);
@@ -333,6 +348,8 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
   } = groupedModel;
   const profilesLoading = groupedModel.profilesPhase === 'loading';
   const sessionsLoading = groupedModel.sessionsPhase === 'loading';
+  const showRowSubtitle = groupedModel.showRowSubtitle === true;
+  const skeletonAvatarClass = showRowSubtitle ? 'size-9' : 'size-7';
   const drawerPresence = useMotionPresence(!props.collapsed);
   const railWidth = props.collapsed ? '0px' : 'var(--rail-w-left, 264px)';
 
@@ -352,6 +369,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
             (!props.editingGroupGatewayId || !item.gatewayId || props.editingGroupGatewayId === item.gatewayId)
           }
           isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
+          showRowSubtitle={showRowSubtitle}
           activityVariant={props.activityVariant}
           className={rowClass}
           hoverAction={buildDoneHoverAction({
@@ -377,6 +395,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
         row={item}
         compact={isDoneRow}
         isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
+        showRowSubtitle={showRowSubtitle}
         activityVariant={props.activityVariant}
         className={rowClass}
         hoverAction={buildDoneHoverAction({
@@ -400,6 +419,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
       id="flux-left-rail"
       data-testid="react-left-rail"
       data-rail-layout="grouped"
+      data-show-subtitle={showRowSubtitle ? 'true' : 'false'}
       className={`flux-left-rail relative flex h-full flex-col overflow-hidden bg-sidebar ${
         props.collapsed ? 'rail-collapsed border-r-0' : 'border-r border-border-subtle'
       }`}
@@ -489,9 +509,10 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                     <RailEntityRow
                       key={`bot-skeleton-${slot}`}
                       active={false}
+                      hideSubtitle={!showRowSubtitle}
                       loading
                       skeletonSlot="bot"
-                      avatar={<Skeleton className="size-9 shrink-0 rounded-full" />}
+                      avatar={<Skeleton className={`${skeletonAvatarClass} shrink-0 rounded-full`} />}
                       title=""
                     />
                   ))}
@@ -506,6 +527,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                     key={`bot-${row.gatewayId || 'default'}-${row.id}`}
                     row={row}
                     isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
+                    showRowSubtitle={showRowSubtitle}
                     activityVariant={props.activityVariant}
                     onSelect={() => props.onSelectBot(row.id, row.gatewayId)}
                     onMenu={(x, y) => props.onOpenBotMenu(row.id, x, y, row.gatewayId)}
@@ -576,9 +598,10 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                       key={`session-skeleton-${slot}`}
                       className="session-item"
                       active={false}
+                      hideSubtitle={!showRowSubtitle}
                       loading
                       skeletonSlot="session"
-                      avatar={<Skeleton className="size-9 shrink-0 rounded-full" />}
+                      avatar={<Skeleton className={`${skeletonAvatarClass} shrink-0 rounded-full`} />}
                       title=""
                     />
                   ))}

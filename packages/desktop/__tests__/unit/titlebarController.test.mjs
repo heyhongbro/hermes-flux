@@ -111,11 +111,7 @@ test('TitlebarController: 快照必须透传左栏与检查舱折叠态（顶栏
   const withStatus = subagentController.getTitlebarSnapshot();
   assert.equal(withStatus.rightPodMode, 'status');
   assert.equal(withStatus.runningSubagentCount, 2);
-
-  state.leftRailLayout = 'grouped';
-  assert.equal(controller.getTitlebarSnapshot().leftRailLayout, 'grouped', '必须透传 grouped leftRailLayout');
-  state.leftRailLayout = 'dual-rail';
-  assert.equal(controller.getTitlebarSnapshot().leftRailLayout, 'dual-rail', '必须透传 dual-rail leftRailLayout');
+  assert.equal('leftRailLayout' in withStatus, false);
 });
 
 test('TitlebarController: 窗口最小化与关闭委托给 desktopApi', () => {

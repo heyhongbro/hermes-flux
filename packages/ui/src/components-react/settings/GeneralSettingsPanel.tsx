@@ -92,21 +92,22 @@ export function GeneralSettingsPanel({
               }
             />
           </SettingRow>
-        </SettingInset>
-      </SettingSection>
-
-      <SettingSection>
-        <SettingsSectionHeading title={t('settings.sidebarLayoutTitle')} hint={t('settings.sidebarLayoutHint')} />
-        <SettingInset>
-          <SettingRow label={t('settings.leftRailLayout')} anchorId="left-rail-layout">
-            <SegmentedControl
-              ariaLabel={t('settings.leftRailLayout')}
-              value={snapshot.leftRailLayout}
-              onChange={(layout) => actions.onLeftRailLayoutChange(layout)}
-              options={[
-                { value: 'dual-rail', label: t('settings.leftRailLayoutDual') },
-                { value: 'grouped', label: t('settings.leftRailLayoutGrouped') },
-              ]}
+          <SettingRow
+            label={t('settings.showRowSubtitle')}
+            hint={t('settings.showRowSubtitleDesc')}
+            anchorId="show-row-subtitle"
+            onLabelActivate={() =>
+              actions.onConversationOrgPrefsChange?.({
+                showRowSubtitle: !orgPrefs.showRowSubtitle,
+              })
+            }
+          >
+            <Switch
+              checked={orgPrefs.showRowSubtitle}
+              aria-label={t('settings.showRowSubtitle')}
+              onCheckedChange={(checked) =>
+                actions.onConversationOrgPrefsChange?.({ showRowSubtitle: checked })
+              }
             />
           </SettingRow>
         </SettingInset>

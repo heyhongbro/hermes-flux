@@ -151,4 +151,57 @@ test('redactInteractivePayload 覆盖所有交互方法、嵌套 env map 掩码�
   });
   assert.deepEqual(mcpAdd.env, { OPENAI_API_KEY: '[REDACTED]' });
   assert.equal(mcpAdd.bearer_token, '[REDACTED]');
+
+  // 发送前对大附件二进制载荷做长度摘要，避免 15~60MB base64 撑爆 debug 日志与 safeSerialize。
+  for (const methodName of ['file.attach', 'image.attach_bytes', 'pdf.attach', 'groups.attachment.upload']) {
+    const bigStr = 'A'.repeat(512);
+    const raw = {
+      session_id: 's1',
+      name: 'big.bin',
+      data_url: `data:application/octet-stream;base64,${bigStr}`,
+      content_base64: bigStr,
+      data: bigStr,
+      data_base64: bigStr,
+    };
+    const out = redactInteractivePayload(methodName, raw);
+    assert.match(out.data_url, /^\[BinaryPayload \d+ chars\]$/);
+    assert.equal(out.content_base64, '[BinaryPayload 512 chars]');
+    assert.equal(out.data, '[BinaryPayload 512 chars]');
+    assert.equal(out.data_base64, '[BinaryPayload 512 chars]');
+    assert.equal(out.name, 'big.bin');
+    assert.equal(raw.content_base64, bigStr, '摘要脱敏绝不能篡改原始请求对象');
+  }
+
+  const shortPayload = redactInteractivePayload('file.attach', {
+    session_id: 's1',
+    name: 'small.txt',
+    data_url: 'data:text/plain;base64,SGVsbG8=',
+  });
+  assert.equal(shortPayload.data_url, 'data:text/plain;base64,SGVsbG8=');
+
+  // 非附件上传方法、非对象入参、非二进制键与长度边界 256 vs 257 验证
+  const bigStr512 = 'A'.repeat(512);
+  const nonBinaryOut = redactInteractivePayload('session.list', { data_url: bigStr512 });
+  assert.equal(nonBinaryOut.data_url, bigStr512, '非附件方法不得触发二进制长度摘要');
+
+  assert.equal(redactInteractivePayload('file.attach', null), null);
+  assert.equal(redactInteractivePayload('file.attach', bigStr512), bigStr512);
+  const arrPayload = [bigStr512];
+  const arrOut = redactInteractivePayload('file.attach', arrPayload);
+  assert.equal(Array.isArray(arrOut), true, '数组入参必须保持数组形态');
+  assert.equal(arrOut[0], bigStr512);
+
+  const nonKeyOut = redactInteractivePayload('file.attach', {
+    filename: bigStr512,
+    data_url: { length: 512 },
+  });
+  assert.equal(nonKeyOut.filename, bigStr512, '非二进制白名单键不得被摘要替换');
+  assert.deepEqual(nonKeyOut.data_url, { length: 512 }, '非字符串值不得按 .length 触发摘要');
+
+  const exact256 = 'B'.repeat(256);
+  const exact257 = 'B'.repeat(257);
+  const boundary256 = redactInteractivePayload('file.attach', { data_url: exact256 });
+  const boundary257 = redactInteractivePayload('file.attach', { data_url: exact257 });
+  assert.equal(boundary256.data_url, exact256, '恰好 256 字符不得摘要');
+  assert.equal(boundary257.data_url, '[BinaryPayload 257 chars]', '超过 256 字符必须摘要');
 });

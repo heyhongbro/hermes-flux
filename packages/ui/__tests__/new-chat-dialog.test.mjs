@@ -19,6 +19,8 @@ import {
   resolveInitialGroupMembers,
   resolveValidProjectId,
   shouldSubmitNewChatComposerKey,
+  sortNewChatProfiles,
+  stabilizeNewChatProfileOrder,
   syncDialogSelectionOnProfiles,
   toggleGroupMember,
   buildNewChatSubmitPayload,
@@ -164,6 +166,8 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
   assert.equal(soloWithProjects.includes('id="new-chat-title-input"'), false, '不再要求填写会话名称');
   assert.equal(soloWithProjects.includes('id="new-chat-composer-input"'), false, '不再在弹窗内放置额外输入框');
   assert.equal(soloWithProjects.includes('data-testid="new-chat-submit-btn"'), false, '点击 Agent 即生效，不得有确认按钮');
+  assert.equal(soloWithProjects.includes('点击即可开启新对话'), false, '不得渲染冗余点击引导文案');
+  assert.ok(soloWithProjects.includes('全能中枢'), '真实自定义简介必须保留展示');
 
   const soloOfflineEmpty = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -233,6 +237,7 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
   assert.ok(enSoloHtml.includes('New conversation'));
   assert.ok(enSoloHtml.includes('Choose an agent'));
   assert.ok(enSoloHtml.includes('Start group chat'));
+  assert.equal(enSoloHtml.includes('Click to start a new conversation'), false, '英文模式同样不得渲染冗余占位文案');
 
   const enGroupHtml = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -575,12 +580,12 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   const submitted = [];
   const multiProfiles = [
     { name: 'default', displayName: '大总管', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
-    { name: 'default', displayName: '大总管', gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
+    { name: 'default', displayName: '大总管', description: '   ', gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
     { name: 'arch', displayName: '架构师', gatewayId: 'gw-2', gatewayLabel: 'NodeB' },
   ];
   const multiGateways = [
     { id: 'gw-1', label: 'NodeA', connected: true },
-    { id: 'gw-2', label: 'NodeB', connected: true },
+    { id: 'gw-2', label: 'NodeB', connected: false },
   ];
   const html = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -600,6 +605,96 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   assert.ok(html.includes('data-gateway-badge="NodeA"'));
   assert.ok(html.includes('data-gateway-badge="NodeB"'));
   assert.equal(html.includes('@NodeA'), false);
+  assert.equal(html.includes('点击即可开启新对话'), false, '多网关无简介 BOT 也不得显示“点击即可开启新对话”');
+  assert.equal(html.includes('>   <'), false, '纯空白 description 裁剪后不得渲染空白副标题节点');
+  const nodeABadgeStart = html.indexOf('data-gateway-badge="NodeA"');
+  const nodeABadgeEnd = html.indexOf('</button>', nodeABadgeStart);
+  assert.equal(html.slice(nodeABadgeStart, nodeABadgeEnd).includes('lucide-wifi-off'), false, '在线网关 NodeA 微标不得标为离线');
+  const nodeBBadgeStart = html.indexOf('data-gateway-badge="NodeB"');
+  const nodeBBadgeEnd = html.indexOf('</button>', nodeBBadgeStart);
+  assert.ok(html.slice(nodeBBadgeStart, nodeBBadgeEnd).includes('lucide-wifi-off'), '离线网关 NodeB 微标必须标为离线');
+
+  // 单网关（即使 gateways 带 label）在单聊与群聊模式下都不渲染网关微标
+  for (const singleMode of ['solo', 'group']) {
+    const singleGwHtml = renderToStaticMarkup(
+      React.createElement(NewChatDialog, {
+        snapshot: {
+          isOpen: true,
+          initialMode: singleMode,
+          profiles: [{ name: 'only', displayName: 'OnlyBot', gatewayId: 'gw-1', gatewayLabel: 'NodeA' }],
+          projects: [],
+          selectedProfile: 'only',
+          gatewayConnected: true,
+          gateways: [{ id: 'gw-1', label: 'NodeA', connected: true }],
+        },
+        actions: { onClose: () => {}, onSubmit: () => {} },
+      }),
+    );
+    assert.equal(singleGwHtml.includes('data-gateway-badge='), false, `${singleMode} 单网关不得显示网关微标`);
+  }
+
+  // 方案 1A 确定性排序：不受 timestamp 与离线状态干扰，NodeA 在 NodeB 前、default 置顶
+  const ordered = sortNewChatProfiles(
+    [
+      { name: 'zoe', displayName: 'Zoe', gatewayId: 'gw-2', gatewayLabel: 'NodeB', timestamp: 9999 },
+      { name: 'default', displayName: '大总管', isDefault: true, gatewayId: 'gw-2', gatewayLabel: 'NodeB', timestamp: 10 },
+      { name: 'alpha', displayName: 'Alpha', gatewayId: 'gw-1', gatewayLabel: 'NodeA', timestamp: 50, gatewayOffline: true },
+      { name: 'default', displayName: '大总管', isDefault: true, gatewayId: 'gw-1', gatewayLabel: 'NodeA', timestamp: 1 },
+    ],
+    [
+      { id: 'gw-1', label: 'NodeA', connected: false },
+      { id: 'gw-2', label: 'NodeB', connected: true },
+    ],
+  );
+  assert.deepEqual(
+    ordered.map((p) => `${p.gatewayId}:${p.name}`),
+    ['gw-1:default', 'gw-1:alpha', 'gw-2:default', 'gw-2:zoe'],
+  );
+  const fallbackOrdered = sortNewChatProfiles([
+    { name: 'b', gatewayId: 'gw-z', gatewayLabel: 'Zeta' },
+    { name: 'a', gatewayId: 'gw-a', gatewayLabel: 'Alpha' },
+    { name: 'b2', gatewayId: 'gw-z2', gatewayLabel: 'Alpha' },
+  ]);
+  assert.equal(fallbackOrdered[0].gatewayId, 'gw-a');
+  const frozen = stabilizeNewChatProfileOrder(
+    [
+      { name: 'a', gatewayId: 'gw-1' },
+      { name: 'b', gatewayId: 'gw-1' },
+      { name: 'newbie', gatewayId: 'gw-1' },
+    ],
+    ['gw-1::b', 'gw-1::a'],
+  );
+  assert.deepEqual(frozen.map((p) => p.name), ['b', 'a', 'newbie']);
+  assert.deepEqual(stabilizeNewChatProfileOrder(ordered, []).length, 4);
+
+  // 单聊智能体行不含右箭头（只有底部群聊入口保留右箭头），且网关标识居中作为行尾兄弟节点贴右对齐
+  assert.match(html, /class="block truncate text-body font-medium text-foreground">大总管<\/span><\/span><span[^>]*data-gateway-badge="NodeA"/);
+  const startGroupIdx = html.indexOf('data-testid="new-chat-start-group"');
+  const listSectionHtml = html.slice(0, startGroupIdx);
+  assert.equal(listSectionHtml.includes('lucide-chevron-right'), false, '单聊智能体行不得再渲染右箭头');
+  assert.ok(html.slice(startGroupIdx).includes('lucide-chevron-right'), '底部发起多智能体群聊仍应保留右箭头');
+
+  const groupHtml = renderToStaticMarkup(
+    React.createElement(NewChatDialog, {
+      snapshot: {
+        isOpen: true,
+        initialMode: 'group',
+        profiles: multiProfiles,
+        projects: [],
+        selectedProfile: 'default',
+        gatewayConnected: true,
+        gateways: multiGateways,
+      },
+      actions: { onClose: () => {}, onSubmit: () => {} },
+    }),
+  );
+  assert.match(groupHtml, /class="block truncate text-body font-medium text-foreground">大总管<\/span><\/span><span[^>]*data-gateway-badge="NodeB"/);
+  const gNodeAStart = groupHtml.indexOf('data-gateway-badge="NodeA"');
+  const gNodeAEnd = groupHtml.indexOf('</button>', gNodeAStart);
+  assert.equal(groupHtml.slice(gNodeAStart, gNodeAEnd).includes('lucide-wifi-off'), false);
+  const gNodeBStart = groupHtml.indexOf('data-gateway-badge="NodeB"');
+  const gNodeBEnd = groupHtml.indexOf('</button>', gNodeBStart);
+  assert.ok(groupHtml.slice(gNodeBStart, gNodeBEnd).includes('lucide-wifi-off'));
 
   const states = [];
   const refs = [];
@@ -623,7 +718,13 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       },
       useMemo: (f, d) => {
         const i = mIdx++;
-        if (i >= memos.length) memos.push({ val: f(), deps: d });
+        if (i >= memos.length) {
+          memos.push({ val: f(), deps: d });
+        } else {
+          const prev = memos[i].deps;
+          const changed = !d || !prev || d.length !== prev.length || d.some((v, idx) => !Object.is(v, prev[idx]));
+          if (changed) memos[i] = { val: f(), deps: d };
+        }
         return memos[i].val;
       },
       useEffect() {},
@@ -646,7 +747,77 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
     if (node.props?.children) collectElements(node.props.children, pred, out);
     return out;
   };
-  const tree = renderOnce({
+  // 1) 独立状态渲染初始非空列表并锁定顺序；2) 重命名后按 1A 原本会倒序但锁序使其保持初版顺序
+  const lockableProfiles = [
+    { name: 'a', displayName: 'Alpha', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+    { name: 'b', displayName: 'Beta', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+  ];
+  const lockStates = [];
+  const lockRefs = [];
+  const lockMemos = [];
+  const renderLockCase = (profilesInput) => {
+    let si = 0; let ri = 0; let mi = 0;
+    const savedH = internals.H;
+    internals.H = {
+      useState: (init) => {
+        const idx = si++;
+        if (idx >= lockStates.length) lockStates.push(typeof init === 'function' ? init() : init);
+        return [lockStates[idx], (v) => { lockStates[idx] = typeof v === 'function' ? v(lockStates[idx]) : v; }];
+      },
+      useRef: (init) => {
+        const idx = ri++;
+        if (idx >= lockRefs.length) lockRefs.push({ current: init });
+        return lockRefs[idx];
+      },
+      useMemo: (f, d) => {
+        const idx = mi++;
+        if (idx >= lockMemos.length) lockMemos.push({ val: f(), deps: d });
+        else {
+          const prev = lockMemos[idx].deps;
+          const changed = !d || !prev || d.length !== prev.length || d.some((v, k) => !Object.is(v, prev[k]));
+          if (changed) lockMemos[idx] = { val: f(), deps: d };
+        }
+        return lockMemos[idx].val;
+      },
+      useEffect() {},
+      useCallback: (f) => f,
+    };
+    try {
+      let node = NewChatDialog({
+        snapshot: {
+          isOpen: true,
+          initialMode: 'solo',
+          profiles: profilesInput,
+          projects: [],
+          selectedProfile: 'a',
+          gatewayConnected: true,
+          gateways: multiGateways,
+        },
+        actions: { onClose: () => {}, onSubmit: async () => ({ ok: true }) },
+      });
+      if (node && typeof node.type === 'function') {
+        node = node.type(node.props);
+      }
+      return node;
+    } finally {
+      internals.H = savedH;
+    }
+  };
+  const lockedFirstTree = renderLockCase(lockableProfiles);
+  const lockedOrder = collectElements(lockedFirstTree, (n) => Boolean(n.props?.['data-new-chat-bot']))
+    .map((n) => n.props['data-new-chat-bot']);
+  assert.deepEqual(lockedOrder, ['a', 'b'], '首次到达的非空列表必须正常渲染并锁定 [a, b]');
+
+  const renamedProfiles = [
+    { name: 'a', displayName: 'Zeta', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+    { name: 'b', displayName: 'Beta', gatewayId: 'gw-1', gatewayLabel: 'NodeA' },
+  ];
+  const rerenderLockedTree = renderLockCase(renamedProfiles);
+  const rerenderBotOrder = collectElements(rerenderLockedTree, (n) => Boolean(n.props?.['data-new-chat-bot']))
+    .map((n) => n.props['data-new-chat-bot']);
+  assert.deepEqual(rerenderBotOrder, ['a', 'b'], '显示名从 Alpha 改为 Zeta 后锁定顺序仍必须保持 [a, b]');
+
+  const t2 = renderOnce({
     snapshot: {
       isOpen: true,
       initialMode: 'solo',
@@ -654,7 +825,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       projects: [],
       selectedProfile: 'default',
       gatewayConnected: true,
-      gateways: multiGateways,
+      gateways: multiGateways.map((g) => ({ ...g, connected: true })),
     },
     actions: {
       onClose: () => {},
@@ -665,7 +836,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
     },
   });
   const nodeBBot = collectElements(
-    tree,
+    t2,
     (n) => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-2',
   )[0];
   assert.ok(nodeBBot);

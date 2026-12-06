@@ -29,6 +29,25 @@ export function createGate() {
   return { promise, notify };
 }
 
+/**
+ * 等待 gate 触发；若被守护的异步任务先一步 settle 则立即抛错，
+ * 避免在变异体短路异步步骤时触发全套测 wallClock 超时。
+ */
+export async function waitForGateOrFail(gate, pendingPromise, label = 'gate') {
+  const winner = await Promise.race([
+    gate.promise.then(() => 'gate'),
+    pendingPromise.then(
+      () => 'settled-early',
+      (err) => ({ status: 'rejected-early', err }),
+    ),
+  ]);
+  if (winner !== 'gate') {
+    throw new Error(
+      `Expected ${label} before pending operation settled (${typeof winner === 'string' ? winner : winner.status})`,
+    );
+  }
+}
+
 export function createMockTurnDeps(overrides = {}) {
   const rendered = [];
   const state = {

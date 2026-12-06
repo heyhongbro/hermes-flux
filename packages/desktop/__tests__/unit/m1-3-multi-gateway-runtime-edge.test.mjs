@@ -405,7 +405,7 @@ test('M1.3 Desktop Full Edge Coverage: store/runtime/coordinator/snapshot/media/
     resolveAgentAvatar: () => '',
     resolveTransition: (_s, _id, st) => ({ state: st, transition: 'none' }),
   });
-  assert.equal(snapMgrBare.getSnapshot().model.isMultiGateway, false);
+  assert.equal(snapMgrBare.getSnapshot().groupedModel.isMultiGateway, false);
 
   // 5. mediaResolver & deliverables with both activeGatewayId & gatewayUrl omitted
   const bareMediaState = {
