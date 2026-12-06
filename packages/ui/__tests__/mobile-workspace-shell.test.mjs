@@ -402,7 +402,7 @@ function createSampleData() {
       theme: 'obsidian-gold',
       locale: 'zh',
       fontPrefs: { uiFont: 'system', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-      activityVariant: 'prolate-lattice',
+      activityVariant: 'surf-ribbon',
       conversationWidth: 'wide',
       leftRailLayout: 'dual-rail',
       presenceLayout: 'stage',

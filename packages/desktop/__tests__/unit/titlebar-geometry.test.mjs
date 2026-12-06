@@ -81,21 +81,14 @@ test('styles.css：移动端检查舱 Sheet 必须真实生效（非死规则）
   assert.ok(sheet.includes('z-index: 110'), 'Sheet 必须覆盖对话区并保留既有层级');
 });
 
-test('微轨真值：组件 fallback 必须与 styles.css 的 :root 定义完全一致', () => {
-  const css = read('packages/desktop/src/renderer/styles.css');
-  const rail = read('packages/ui/src/components-react/LeftRail.tsx');
-
-  const defined = /--geo-micro-rail:\s*([^;]+);/.exec(css)?.[1].trim();
-  assert.ok(defined, ':root 必须定义 --geo-micro-rail');
-  assert.ok(
-    rail.includes(`calc(var(--geo-micro-rail, ${defined}) + 1px)`),
-    `LeftRail 的 fallback 必须与 :root 真值「${defined}」逐字一致，否则变量缺失时几何静默漂移`,
-  );
-  assert.equal(rail.includes('--geo-micro-rail, 52px'), false, 'LeftRail 不得残留 52px 旧 fallback');
+test('单栏分组折叠几何：折叠时彻底收拢至 0px，无微轨残留', () => {
+  const rail = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
+  assert.ok(rail.includes("const railWidth = props.collapsed ? '0px' : 'var(--rail-w-left, 264px)';"), '折叠态必须收拢至 0px');
+  assert.equal(rail.includes('flux-station-rail'), false, '不得残留双轨微轨 #flux-station-rail');
 });
 
-test('展开态真值：LeftRail 的 --rail-w-left fallback 必须等于 LEFT_RAIL_WIDTH.defaultValue', () => {
-  const rail = read('packages/ui/src/components-react/LeftRail.tsx');
+test('展开态真值：GroupedLeftRail 的 --rail-w-left fallback 必须等于 LEFT_RAIL_WIDTH.defaultValue', () => {
+  const rail = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
   const renderer = read('packages/desktop/src/renderer/index.ts');
   const bootstrap = read('packages/desktop/src/renderer/bootstrap/appBootstrap.ts');
 
@@ -364,30 +357,11 @@ test('折叠态：设置键必须常驻可见，不得隐藏（用户 2026-11-20
   assert.equal(rule.includes('display: none'), false, '折叠态禁止隐藏设置键');
 });
 
-test('微轨站点卡与头像必须随微轨宽度等比缩放（禁止写回死像素）', () => {
-  const css = read('packages/desktop/src/renderer/styles.css');
-  const rail = read('packages/ui/src/components-react/LeftRail.tsx');
-
-  // 数值链路：clamp(下界, 微轨宽 × 系数, 上界) —— 上下界次序写反会让 clamp 恒取上界，
-  // 只断言"引用了 --geo-micro-rail"抓不到这种变异，必须把三段拆开核对。
-  const card = /--geo-station-card:\s*clamp\((\d+(?:\.\d+)?)px,\s*calc\(var\(--geo-micro-rail[^)]*\)\s*\*\s*([\d.]+)\),\s*(\d+(?:\.\d+)?)px\)/.exec(css);
-  assert.ok(card, '站点卡必须是 clamp(下界px, calc(--geo-micro-rail * 系数), 上界px) 形态');
-  const lower = Number(card[1]);
-  const factor = Number(card[2]);
-  const upper = Number(card[3]);
-  assert.ok(lower > 0, '站点卡下界必须为正，否则极窄视口会塌成 0');
-  assert.ok(lower < upper, `站点卡下界必须小于上界，实际 ${lower} / ${upper}`);
-  assert.ok(factor > 0 && factor < 1, '站点卡系数必须落在 (0,1)，否则会撑破微轨');
-  // 微轨下限（clamp 下界 58px）代入后必须仍 ≥ 28px 触控下限且 ≤ 上界
-  const microLower = Number(/--geo-micro-rail:\s*clamp\((\d+(?:\.\d+)?)px/.exec(css)?.[1]);
-  assert.ok(microLower >= 56, '微轨 clamp 下界必须存在且合理');
-  const atMin = Math.min(Math.max(microLower * factor, lower), upper);
-  assert.ok(atMin >= 28, `微轨最窄时站点卡 ${atMin}px 不得低于 28px 触控下限`);
-
-  assert.match(css, /--geo-station-avatar:\s*calc\(var\(--geo-station-card\)/, '头像必须由站点卡派生');
-  assert.ok(rail.includes('size-station-card'), '站点卡与骨架必须共用 size-station-card 具名 utility');
-  assert.equal(rail.includes('size-[42px]'), false, 'LeftRail 不得回落到 42px 死尺寸');
-  assert.match(rail, /size="var\(--geo-station-avatar/, '站点头像必须由 --geo-station-avatar 派生尺寸');
+test('分组列表行高与头像尺寸必须跟随 showRowSubtitle 切换（28px 单行 / 36px 双行）', () => {
+  const groupedRail = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
+  const row = read('packages/ui/src/components-react/RailEntityRow.tsx');
+  assert.ok(groupedRail.includes('showRowSubtitle ? 36 : 28'), 'GroupedLeftRail 头像尺寸必须随 showRowSubtitle 在 36px 与 28px 间切换');
+  assert.ok(row.includes("compact ? 'min-h-8' : hideSubtitle ? 'min-h-10' : 'min-h-12'"), 'RailEntityRow 行高必须在 32px / 40px / 48px 间切换');
 });
 
 test('顶栏高度：DIMENSIONS 与 :root 真值必须同源（跨语言单一真值）', () => {

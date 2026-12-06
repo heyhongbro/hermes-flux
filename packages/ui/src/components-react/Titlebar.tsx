@@ -1,6 +1,5 @@
 import * as React from 'react';
 import type { RightPodMode, TitlebarConnectionStatus } from '@hermes-flux/core';
-import type { LeftRailLayoutMode } from '../tokens/leftRailLayout.js';
 import { t } from '../i18n/index.js';
 import {
   CloseGlyph,
@@ -26,8 +25,6 @@ export interface TitlebarProps {
   gateways?: readonly TitlebarGatewayHealthItem[];
   /** 左栏折叠态：驱动顶栏左段宽度与折叠按钮呈现（快照单一供给，不读 DOM 属性）。 */
   leftRailCollapsed: boolean;
-  /** 左侧栏布局模式：grouped 模式无微轨，折叠态顶栏左段只保留按钮容量宽度。 */
-  leftRailLayout?: LeftRailLayoutMode;
   /** 检查舱折叠态：驱动标题居中基准（折叠时右舱不占位，标题不得再减 420px）。 */
   inspectorCollapsed: boolean;
   /** 右侧停靠舱四态标识（closed / status / subagent / files） */
@@ -67,11 +64,11 @@ export interface TitlebarProps {
  *   5. 左簇图标（☰ / 设置 / 新建 +）与右簇图标（检查舱 / 窗控三键）共用同一 28px 热区与同一字形网格，
  *      保证顶栏内所有元素共享一条垂直中线。
  */
-export function Titlebar({ platform, isMaximized, gatewayConnected, leftRailCollapsed, leftRailLayout = 'dual-rail', inspectorCollapsed, rightPodMode, runningSubagentCount = 0, onMinimize, onMaximize, onClose, onToggleLeftRail, onToggleInspector, onOpenSettings, onNewChat }: TitlebarProps): React.ReactElement {
+export function Titlebar({ platform, isMaximized, gatewayConnected, leftRailCollapsed, inspectorCollapsed, rightPodMode, runningSubagentCount = 0, onMinimize, onMaximize, onClose, onToggleLeftRail, onToggleInspector, onOpenSettings, onNewChat }: TitlebarProps): React.ReactElement {
   const isWindows = platform === 'windows';
   const effectivePodMode = rightPodMode ?? (inspectorCollapsed === false ? 'files' : 'closed');
 
-  return <header className="flux-titlebar" data-testid="react-titlebar" data-left-rail-layout={leftRailLayout} data-left-rail-collapsed={leftRailCollapsed ? 'true' : 'false'} data-inspector-collapsed={inspectorCollapsed === false ? 'false' : 'true'} data-right-pod-mode={effectivePodMode}>
+  return <header className="flux-titlebar" data-testid="react-titlebar" data-left-rail-layout="grouped" data-left-rail-collapsed={leftRailCollapsed ? 'true' : 'false'} data-inspector-collapsed={inspectorCollapsed === false ? 'false' : 'true'} data-right-pod-mode={effectivePodMode}>
     <div className="titlebar-left">
       {/* macOS 交通灯由系统原生绘制（titleBarStyle: 'hiddenInset'），此处严禁再画一套。
           历史上系统三键与本组件自绘的三键同时存在，屏幕上出现 6 个圆点错位重叠。 */}

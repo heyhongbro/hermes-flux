@@ -502,13 +502,12 @@ test('pinSession 切换 pinned 状态、排到首位、落盘持久化并安全�
   assert.equal(persisted.length, 2);
 });
 
-test('enrichVisibleSessionPreviews 在 grouped 模式下跨 Bot 预热会话预览', async () => {
+test('enrichVisibleSessionPreviews 跨 Bot 预热全量可见会话预览', async () => {
   const fetched = [];
   const previewCache = new Map();
   const { deps, state } = createMockDeps({
     state: {
       profileName: 'bot-a',
-      leftRailLayout: 'dual-rail',
       sessions: [
         { id: 's-a', title: 'A 任务', botName: 'bot-a', timestamp: 2000, isArchived: false },
         { id: 's-b', title: 'B 任务', botName: 'bot-b', timestamp: 2000, isArchived: false },
@@ -529,21 +528,11 @@ test('enrichVisibleSessionPreviews 在 grouped 模式下跨 Bot 预热会话预�
   await service.enrichVisibleSessionPreviews();
   assert.deepEqual(
     fetched,
-    [{ sessionId: 's-a', profile: 'bot-a' }],
-    'dual-rail 模式只预热当前选中的 Bot 会话',
-  );
-
-  fetched.length = 0;
-  previewCache.clear();
-  state.leftRailLayout = 'grouped';
-  await service.enrichVisibleSessionPreviews();
-  assert.deepEqual(
-    fetched,
     [
       { sessionId: 's-a', profile: 'bot-a' },
       { sessionId: 's-b', profile: 'bot-b' },
     ],
-    'grouped 模式必须跨 Bot 预热全量可见会话预览',
+    '单栏分组列表必须跨 Bot 预热全量可见会话预览',
   );
 
   // grouped 模式必须在 slice(0, 10) 前先按置顶 + timestamp 倒序排序

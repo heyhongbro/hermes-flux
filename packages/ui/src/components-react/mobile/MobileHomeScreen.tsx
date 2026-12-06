@@ -216,6 +216,8 @@ export function MobileHomeScreen({
     doneSection,
   } = model;
   const showDone = model.showDoneSection ?? false;
+  const showRowSubtitle = model.showRowSubtitle === true;
+  const avatarSize = showRowSubtitle ? 40 : 32;
 
   const renderOrgRow = (row: MobileHomeContainerEntryVM, keyPrefix: string): React.ReactElement => {
     if (row.kind === 'group') {
@@ -226,8 +228,9 @@ export function MobileHomeScreen({
           entityId={row.id}
           title={row.title}
           subtitle={row.subtitle || t('mobile.home.groupMembersCount', { count: row.members.length })}
+          showRowSubtitle={showRowSubtitle}
           timeText={row.timeText}
-          avatarHtml={renderGroupCollageAvatar(row.members, groupAvatars, 40, row.gatewayId)}
+          avatarHtml={renderGroupCollageAvatar(row.members, groupAvatars, avatarSize, row.gatewayId)}
           isActive={false}
           gatewayBadge={buildEntityGatewayBadge(
             model.isMultiGateway && model.showGatewayBadge,
@@ -261,12 +264,13 @@ export function MobileHomeScreen({
         entityId={row.id}
         title={row.title}
         subtitle={row.subtitle}
+        showRowSubtitle={showRowSubtitle}
         timeText={row.timeText}
         avatarHtml={renderBotAvatar(
           row.ownerBotName,
           row.ownerBotDisplayName,
           row.ownerAvatarUrl,
-          40,
+          avatarSize,
           'circle',
         )}
         isActive={false}
@@ -463,7 +467,7 @@ export function MobileHomeScreen({
                   waitingReason={botsSection.headerStatus.waitingReason}
                   placement="inline"
                   entityKind="bot"
-                  variant="prolate-lattice"
+                  variant="surf-ribbon"
                 />
               ) : null}
               <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
@@ -482,8 +486,9 @@ export function MobileHomeScreen({
                     entityId={row.id}
                     title={row.title}
                     subtitle={row.subtitle}
+                    showRowSubtitle={showRowSubtitle}
                     timeText={row.timeText}
-                    avatarHtml={renderBotAvatar(row.profile.name, row.profile.displayName, row.avatarUrl, 40, 'circle')}
+                    avatarHtml={renderBotAvatar(row.profile.name, row.profile.displayName, row.avatarUrl, avatarSize, 'circle')}
                     isActive={false}
                     gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway && model.showGatewayBadge, row.gatewayLabel, row.gatewayOffline)}
                     gatewayOffline={row.gatewayOffline}
@@ -551,7 +556,7 @@ export function MobileHomeScreen({
                     waitingReason={groupsSection.headerStatus.waitingReason}
                     placement="inline"
                     entityKind="group"
-                    variant="prolate-lattice"
+                    variant="surf-ribbon"
                   />
                 ) : null}
                 <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />

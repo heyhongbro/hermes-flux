@@ -45,14 +45,13 @@ import {
   MessageViewModel,
   resolveSkinId,
   loadConversationWidthMode,
-  loadLeftRailLayout,
   loadGroupedRailSections,
   loadConversationOrgPrefs,
   loadOrgContainerCollapseState,
   loadFollowUpMode,
   type FollowUpMode,
 } from '@hermes-flux/ui';
-import type { ConversationWidthMode, LeftRailLayoutMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
+import type { ConversationWidthMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
 
 import {
   normalizeWorkspacePath,
@@ -164,7 +163,6 @@ export interface AppState {
   settingsGatewayId: string;
   presenceLayout: 'stage' | 'dock';
   conversationWidth: ConversationWidthMode;
-  leftRailLayout: LeftRailLayoutMode;
   settingsProjects: SettingsLoadable<SettingsProjectRow[]>;
   settingsProfiles: SettingsLoadable<SettingsProfileRow[]>;
   botManagementStatus: BotManagementStatus;
@@ -409,7 +407,6 @@ export function createInitialState(params: InitialStateParams): AppState {
     settingsGatewayId: '',
     presenceLayout: readPresenceLayout(),
     conversationWidth: loadConversationWidthMode(),
-    leftRailLayout: loadLeftRailLayout(),
     settingsProjects: { status: 'idle' },
     settingsProfiles: { status: 'idle' },
     botManagementStatus: { status: 'uninitialized' },

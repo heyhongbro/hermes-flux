@@ -286,7 +286,7 @@ test('1. 群聊列表为空时桌面端分组左轨与移动端首屏均隐藏�
           skills: { status: 'idle', data: [] },
           providerViews: { status: 'idle', data: [] },
           fontPrefs: { uiFont: 'system', monoFont: 'system', sizeScale: 'medium' },
-          activityVariant: 'prolate-lattice',
+          activityVariant: 'surf-ribbon',
         },
         modelDetails: [],
         onSelectHomeTab: NOOP,

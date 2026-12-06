@@ -112,13 +112,10 @@ test('Titlebar 检查舱折叠态经 data 属性驱动标题居中基准', () =>
   assert.match(open, /data-inspector-collapsed="false"/, '检查舱展开必须输出 false，否则 CSS 不让位');
   assert.match(collapsed, /data-inspector-collapsed="true"/, '检查舱折叠必须输出 true，否则标题偏左 210px');
 
-  // 缺省（不传）必须视为「折叠」，与 appState.inspectorCollapsed 默认值 true 一致
+  // 缺省（不传）必须视为「折叠」，与 appState.inspectorCollapsed 默认值 true 一致；左侧栏统一恒为 grouped
   const omitted = renderToStaticMarkup(React.createElement(Titlebar, base));
   assert.match(omitted, /data-inspector-collapsed="true"/, '未传 inspectorCollapsed 时必须按折叠处理（与 appState 默认值一致）');
-  assert.match(omitted, /data-left-rail-layout="dual-rail"/, '缺省 leftRailLayout 时必须默认 dual-rail');
-
-  const groupedTitlebar = renderToStaticMarkup(React.createElement(Titlebar, { ...base, leftRailLayout: 'grouped' }));
-  assert.match(groupedTitlebar, /data-left-rail-layout="grouped"/, 'Titlebar 必须序列化 data-left-rail-layout="grouped"');
+  assert.match(omitted, /data-left-rail-layout="grouped"/, 'Titlebar 必须固定序列化 data-left-rail-layout="grouped"');
   assert.equal(typeof mountNewChatDialog, 'function');
   assert.throws(
     () =>

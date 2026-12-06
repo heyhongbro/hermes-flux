@@ -21,7 +21,7 @@ function createStubSnapshot() {
     theme: 'obsidian',
     locale: 'zh',
     fontPrefs: { uiFont: 'system', codeFont: 'jetbrains-mono', fontSize: 14 },
-    activityVariant: 'pulse',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'standard',
     leftRailLayout: 'grouped',
     orgPrefs: { showTags: true, showArchived: false },

@@ -340,7 +340,7 @@ function makeBaseSnapshot(overrides = {}) {
     theme: 'obsidian-gold',
     locale: 'zh',
     fontPrefs: { uiFont: 'default', codeFont: 'default', sizeScale: 'medium' },
-    activityVariant: 'prolate-lattice',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     leftRailLayout: 'dual-rail',
     orgPrefs: { showDoneSection: true, autoReopenOnSend: true, collapsedIds: [], hiddenProjectIds: [] },

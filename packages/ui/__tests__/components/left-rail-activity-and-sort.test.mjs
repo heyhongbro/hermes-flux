@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
+import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
 import { buildLeftRailModel } from '../../dist/components-react/leftRailModel.js';
 import { setLocale } from '../../dist/i18n/index.js';
 import { assertCollapsedRailGeometry } from '../helpers/rail-geometry.mjs';
@@ -32,10 +33,11 @@ function renderRail(overrides = {}) {
     sessions: [],
     groups: [],
     searchQuery: '',
+    showRowSubtitle: overrides.showRowSubtitle ?? true,
     ...overrides,
   };
   return renderToStaticMarkup(React.createElement(LeftRail, {
-    model: buildLeftRailModel(input),
+    groupedModel: buildGroupedLeftRailModel(input),
     collapsed: Boolean(overrides.collapsed),
     searchQuery: input.searchQuery,
     editingGroupRoomId: overrides.editingGroupRoomId,
@@ -48,6 +50,7 @@ function renderRail(overrides = {}) {
     onOpenGroupMenu: noop,
     onSearchChange: noop,
     onNewChat: noop,
+    onToggleBots: noop,
     onToggleSessions: noop,
     onToggleGroups: noop,
     onStartGroupRename: noop,
@@ -65,62 +68,58 @@ function between(markup, startMarker, endMarker) {
   return markup.slice(start, end === -1 ? markup.length : end);
 }
 
-test('双轨架构：52px 微轨常驻且可无限滚动', async (t) => {
-  await t.test('微轨始终渲染，抽屉展开时与微轨并排', () => {
+test('单栏分组架构：BOT / 群聊 / 普通会话全览、无双轨微轨与 0px 折叠', async (t) => {
+  await t.test('渲染分组抽屉且彻底无双轨微轨残留', () => {
     const markup = renderRail();
-    assert.ok(markup.includes('id="flux-station-rail"'), '必须存在 52px 物理微轨');
-    assert.ok(markup.includes('station-agents-scroll'), '微轨必须具备独立滚动容器');
-    assert.ok(markup.includes('overflow-y-auto'), '微轨滚动容器必须可滚动');
-    assert.ok(markup.includes('scrollbar-width:none'), '微轨必须隐藏原生滚动条');
+    assert.equal(markup.includes('id="flux-station-rail"'), false, '必须彻底移除双轨物理微轨');
     assert.ok(markup.includes('flux-context-drawer'), '展开态必须有抽屉');
+    assert.ok(markup.includes('rail-bots-accordion-trigger'), '必须渲染 BOT 分组');
   });
 
-  await t.test('所有专职 Agent 都挂进微轨且带点击契约', () => {
+  await t.test('所有专职 Agent 都挂载于 BOT 分组且带点击契约', () => {
     const markup = renderRail();
-    for (const name of ['arch-wang', 'fe-zhang', 'qa-li']) {
-      assert.ok(markup.includes(`data-station-profile="${name}"`), `${name} 必须挂载于微轨`);
+    for (const name of ['default', 'arch-wang', 'fe-zhang', 'qa-li']) {
+      assert.ok(markup.includes(`data-profile="${name}"`), `${name} 必须挂载于 BOT 分组`);
     }
-    assert.ok(markup.includes('data-station-profile="default"'), 'Default 助手必须常驻顶部');
   });
 
-  await t.test('折叠态：微轨仍在，抽屉与把手整体不渲染', () => {
+  await t.test('折叠态：彻底收拢为 0px，抽屉与把手整体不渲染', () => {
     const markup = renderRail({ collapsed: true });
     assert.ok(markup.includes('rail-collapsed'));
-    assert.ok(markup.includes('id="flux-station-rail"'), '折叠态微轨绝不可消失');
     assertCollapsedRailGeometry(markup);
     assert.equal(markup.includes('flux-context-drawer'), false);
   });
 });
 
-test('三态指示器在微轨与主工位卡上精准映射', async (t) => {
+test('三态指示器在分组 BOT 行上精准映射', async (t) => {
   await t.test('running 只出运行指示器，unread 只出已完成指示器，read 两者皆无', () => {
     const markup = renderRail({ activeFocus: { type: 'bot', botName: 'default' }, profileName: 'default' });
-    const wang = between(markup, 'data-station-profile="arch-wang"', 'data-station-profile="fe-zhang"');
+    const wang = between(markup, 'data-profile="arch-wang"', '</button>');
     assert.ok(wang.includes('activity-pulse-indicator'), '执行中 Agent 必须有运行指示器');
     assert.equal(wang.includes('activity-unread-badge'), false, '执行中严禁再出未读角标');
+    assert.equal(wang.includes('<time'), false, '运行态 BOT 行不得再显示时间');
 
-    const zhang = between(markup, 'data-station-profile="fe-zhang"', 'data-station-profile="qa-li"');
+    const zhang = between(markup, 'data-profile="fe-zhang"', '</button>');
     assert.ok(zhang.includes('activity-unread-badge'), '未读 Agent 必须有已完成指示器');
     assert.equal(zhang.includes('activity-pulse-indicator'), false, '未读严禁出运行指示器');
 
-    const li = markup.slice(markup.indexOf('data-station-profile="qa-li"'));
-    const liBadge = li.slice(0, li.indexOf('</button>'));
-    assert.equal(liBadge.includes('activity-pulse-indicator'), false, '已读严禁运行指示器');
-    assert.equal(liBadge.includes('activity-unread-badge'), false, '已读严禁已完成指示器');
+    const li = between(markup, 'data-profile="qa-li"', '</button>');
+    assert.equal(li.includes('activity-pulse-indicator'), false, '已读严禁运行指示器');
+    assert.equal(li.includes('activity-unread-badge'), false, '已读严禁已完成指示器');
+    assert.ok(li.includes('<time'), '已读 BOT 行必须保留时间');
   });
 
-  await t.test('主工位卡展示当前 Agent 的名称、最新摘要与运行态，运行态时时间让位', () => {
-    const markup = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang' });
-    const card = between(markup, 'rail-primary-agent-card', 'rail-groups-accordion-trigger');
+  await t.test('BOT 行展示名称、最新摘要与运行态（开启副标题时）', () => {
+    const markup = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang', showRowSubtitle: true });
+    const card = between(markup, 'data-profile="arch-wang"', '</button>');
     assert.ok(card.includes('架构老王'), '必须展示当前 Agent 名称');
     assert.ok(card.includes('已完成 SQLite WAL 锁模型复查'), '必须展示最新消息摘要');
-    assert.equal(card.includes('<time'), false, '运行态主工位卡不得再显示时间');
+    assert.equal(card.includes('<time'), false, '运行态 BOT 行不得再显示时间');
     assert.ok(card.includes('activity-pulse-indicator'), '必须呈现该 Agent 的运行态');
-    assert.ok(card.includes('data-primary-bot="arch-wang"'), '必须带主工位点击契约');
   });
 });
 
-test('抽屉严格上下文隔离：绝不展示其他 Agent 的会话与群聊', async (t) => {
+test('分组左轨跨 Bot 实体全览与过滤', async (t) => {
   const sessions = [
     { id: 's-default', title: 'Default 的主任务', botName: 'default', timestamp: 1000 },
     { id: 's-wang-1', title: '老王专属架构评审', botName: 'arch-wang', timestamp: 3000 },
@@ -132,21 +131,18 @@ test('抽屉严格上下文隔离：绝不展示其他 Agent 的会话与群聊'
     { roomId: 'g-zhang', name: '前端攻坚群', members: ['fe-zhang'], updatedAt: 9000 },
   ];
 
-  await t.test('老王视角只看到自己的会话与群聊', () => {
+  await t.test('单栏分组视图全览跨 Bot 会话与群聊，搜索可精准过滤', () => {
     const markup = renderRail({ activeFocus: { type: 'bot', botName: 'arch-wang' }, profileName: 'arch-wang', sessions, groups });
     assert.ok(markup.includes('老王专属架构评审'));
-    assert.ok(markup.includes('老王专属数据库调优'));
-    assert.equal(markup.includes('小张的前端改动'), false, '小张的会话严禁出现在老王抽屉');
-    assert.equal(markup.includes('Default 的主任务'), false, 'Default 会话严禁出现在老王抽屉');
-    assert.ok(markup.includes('老王架构专班'));
-    assert.equal(markup.includes('前端攻坚群'), false, '老王未参与的群严禁出现');
-  });
-
-  await t.test('Default 视角只看到通用会话，专职会话严格排除', () => {
-    const markup = renderRail({ activeFocus: { type: 'bot', botName: 'default' }, profileName: 'default', sessions, groups });
     assert.ok(markup.includes('Default 的主任务'));
-    assert.equal(markup.includes('老王专属架构评审'), false);
-    assert.equal(markup.includes('小张的前端改动'), false);
+    assert.ok(markup.includes('老王架构专班'));
+    assert.ok(markup.includes('前端攻坚群'));
+
+    const filtered = renderRail({ searchQuery: '架构', sessions, groups });
+    assert.ok(filtered.includes('老王专属架构评审'));
+    assert.equal(filtered.includes('小张的前端改动'), false);
+    assert.ok(filtered.includes('老王架构专班'));
+    assert.equal(filtered.includes('前端攻坚群'), false);
   });
 });
 
@@ -266,7 +262,7 @@ test('头像资产：自定义头像渲染真实 img，无资产时回退确定�
 
   await t.test('无 avatar 的 Agent 回退 SVG 图腾，绝不渲染空 img', () => {
     const markup = renderRail();
-    const zhang = between(markup, 'data-station-profile="fe-zhang"', 'data-station-profile="qa-li"');
+    const zhang = between(markup, 'data-profile="fe-zhang"', '</button>');
     assert.equal(zhang.includes('<img'), false, '无资产严禁渲染 img');
     assert.ok(zhang.includes('<svg') || zhang.includes('viewBox'), '必须回退 SVG 兜底头像');
   });
@@ -281,7 +277,7 @@ test('头像资产：自定义头像渲染真实 img，无资产时回退确定�
       ],
     });
     const signatures = ['bot-alpha', 'bot-beta', 'bot-gamma'].map((name) => {
-      const chunk = between(markup, `data-station-profile="${name}"`, 'data-station-profile=');
+      const chunk = between(markup, `data-profile="${name}"`, '</button>');
       const tone = /stop-color="var\((--[a-z-]+)\)"/.exec(chunk)?.[1] ?? '?';
       const initial = /<text[^>]*>([^<]+)<\/text>/.exec(chunk)?.[1] ?? '?';
       return `${tone}|${initial}`;
@@ -333,16 +329,16 @@ test('变异检验：把状态预期改错必然变红', async (t) => {
     assert.equal(row.includes('activity-unread-badge'), false);
   });
 
-  await t.test('隔离断言具备杀伤力：故意放错 botName 会被检出', () => {
-    const markup = renderRail({ sessions: [{ id: 's-leak', title: '错域会话', botName: 'fe-zhang', timestamp: NOW }] });
-    assert.equal(markup.includes('错域会话'), false, 'Default 视角下不得出现小张会话');
+  await t.test('搜索不命中时会精确排除不匹配的会话', () => {
+    const markup = renderRail({ searchQuery: '不存在的关键字', sessions: [{ id: 's-leak', title: '错域会话', botName: 'fe-zhang', timestamp: NOW }] });
+    assert.equal(markup.includes('错域会话'), false, '搜索不命中时不得出现无关会话');
   });
 });
 
-test('全挂点统一三态与完成瞬态跃迁契约（微轨/主工位卡/会话/项目内会话/群聊/群聊汇总）', async (t) => {
+test('全挂点统一三态与完成瞬态跃迁契约（BOT/会话/群聊）', async (t) => {
   const countMatches = (text, re) => (text.match(re) || []).length;
 
-  await t.test('corner 保持简洁角标，inline 渲染流云丝带与对应 entityKind 状态词，零 SVG 且三态互斥', () => {
+  await t.test('inline 渲染点云与对应 entityKind 状态词，三态互斥', () => {
     const markup = renderRail({
       activeFocus: { type: 'bot', botName: 'bot-run' },
       profileName: 'bot-run',
@@ -367,61 +363,45 @@ test('全挂点统一三态与完成瞬态跃迁契约（微轨/主工位卡/会
       ],
     });
 
-    const botRunStation = between(markup, 'data-station-profile="bot-run"', '</button>');
-    assert.ok(botRunStation.includes('flux-activity-dot--running'));
-    assert.ok(botRunStation.includes('activity-pulse-indicator'));
-    assert.ok(botRunStation.includes('data-placement="corner"'));
-    assert.ok(botRunStation.includes('ring-2 ring-sidebar'));
-    assert.equal(botRunStation.includes('flux-cloud-canvas'), false, 'corner 态绝不可渲染云朵画布');
-    assert.equal(botRunStation.includes('activity-unread-badge'), false);
-
-    const botUnreadNewStation = between(markup, 'data-station-profile="bot-unread-new"', '</button>');
-    assert.ok(botUnreadNewStation.includes('flux-activity-dot--unread'));
-    assert.ok(botUnreadNewStation.includes('data-transition="just-completed"'));
-    assert.ok(botUnreadNewStation.includes('data-placement="corner"'));
-    assert.equal(botUnreadNewStation.includes('flux-cloud-canvas'), false, 'corner 态绝不可渲染云朵画布');
-    assert.equal(botUnreadNewStation.includes('activity-pulse-indicator'), false);
-
-    const botUnreadOldStation = between(markup, 'data-station-profile="bot-unread-old"', '</button>');
-    assert.ok(botUnreadOldStation.includes('flux-activity-dot--unread'));
-    assert.ok(botUnreadOldStation.includes('data-transition="none"'), '缺省未读必须为 none，避免重挂载集体闪动');
-    assert.equal(botUnreadOldStation.includes('flux-cloud-canvas'), false);
-
-    const botReadStation = between(markup, 'data-station-profile="bot-read"', '</button>');
-    assert.equal(botReadStation.includes('flux-activity-dot'), false, '静态已读 BOT 微轨严禁渲染指示器');
-    assert.equal(botReadStation.includes('flux-cloud-indicator'), false);
-
-    const primaryCard = between(markup, 'rail-primary-agent-card', '</button>');
+    const primaryCard = between(markup, 'data-profile="bot-run"', '</button>');
     assert.ok(primaryCard.includes('flux-cloud-indicator--running'));
     assert.ok(primaryCard.includes('data-placement="inline"'));
-    assert.equal(countMatches(primaryCard, /flux-cloud-stream--/g), 3, '主工位卡运行态必须渲染 3 条渐变流云丝带');
-    assert.equal(countMatches(primaryCard, /class="flux-cloud-glint"/g), 1, '主工位卡运行态必须渲染 1 颗微星流光');
-    assert.ok(primaryCard.includes('思考中'), 'Bot 主工位卡运行态必须显示「思考中」');
+    assert.ok(primaryCard.includes('flux-pc-canvas--wide'), 'BOT 行运行态必须渲染宽幅点云画布');
+    assert.equal(countMatches(primaryCard, /class="flux-pc-dot /g), 72, 'BOT 行运行态必须渲染 72 颗极光绸浪细点');
+    assert.ok(primaryCard.includes('思考中'), 'BOT 行运行态必须显示「思考中」');
+
+    const botUnreadNew = between(markup, 'data-profile="bot-unread-new"', '</button>');
+    assert.ok(botUnreadNew.includes('flux-cloud-indicator--unread'));
+    assert.ok(botUnreadNew.includes('data-transition="just-completed"'));
+
+    const botUnreadOld = between(markup, 'data-profile="bot-unread-old"', '</button>');
+    assert.ok(botUnreadOld.includes('data-transition="none"'));
+
+    const botRead = between(markup, 'data-profile="bot-read"', '</button>');
+    assert.equal(botRead.includes('flux-cloud-indicator'), false);
 
     const sRun = between(markup, 'data-id="s-run"', '</button>');
     assert.ok(sRun.includes('flux-cloud-indicator--running'));
     assert.ok(sRun.includes('data-placement="inline"'));
-    assert.equal(countMatches(sRun, /flux-cloud-stream--/g), 3, '会话运行态必须渲染 3 条渐变流云丝带');
-    assert.equal(countMatches(sRun, /class="flux-cloud-glint"/g), 1, '会话运行态必须渲染 1 颗微星流光');
+    assert.ok(sRun.includes('flux-pc-canvas--wide'), '会话运行态必须渲染宽幅点云画布');
+    assert.equal(countMatches(sRun, /class="flux-pc-dot /g), 72, '会话运行态必须渲染 72 颗极光绸浪细点');
     assert.ok(sRun.includes('执行中'), '会话运行态必须显示「执行中」');
-    assert.equal(sRun.includes('<svg'), false, 'SessionRow 运行态严禁包含 <svg');
     assert.equal(sRun.includes('activity-unread-badge'), false);
 
     const sUnreadNew = between(markup, 'data-id="s-unread-new"', '</button>');
     assert.ok(sUnreadNew.includes('flux-cloud-indicator--unread'));
     assert.ok(sUnreadNew.includes('data-transition="just-completed"'));
     assert.ok(sUnreadNew.includes('flux-cloud-ripple'), 'just-completed 必须渲染散开波纹');
-    assert.ok(sUnreadNew.includes('flux-cloud-done-ring'), '会话完成态必须渲染完成环');
-    assert.ok(sUnreadNew.includes('flux-cloud-check'), '会话完成态必须渲染对勾');
+    assert.ok(sUnreadNew.includes('flux-pc-done-ring'), '会话完成态必须渲染完成环');
+    assert.ok(sUnreadNew.includes('flux-pc-done-tick'), '会话完成态必须渲染对勾');
     assert.ok(sUnreadNew.includes('已完成'), '未读态必须显示「已完成」');
-    assert.equal(sUnreadNew.includes('<svg'), false, 'SessionRow 未读态严禁包含 <svg');
     assert.equal(sUnreadNew.includes('activity-pulse-indicator'), false);
 
     const sUnreadOld = between(markup, 'data-id="s-unread-old"', '</button>');
     assert.ok(sUnreadOld.includes('flux-cloud-indicator--unread'));
     assert.ok(sUnreadOld.includes('data-transition="none"'));
     assert.equal(sUnreadOld.includes('flux-cloud-ripple'), false, '静态历史未读不得渲染波纹');
-    assert.ok(sUnreadOld.includes('flux-cloud-done-ring'));
+    assert.ok(sUnreadOld.includes('flux-pc-done-ring'));
     assert.ok(sUnreadOld.includes('已完成'));
 
     const sRead = between(markup, 'data-id="s-read"', '</button>');
@@ -432,7 +412,7 @@ test('全挂点统一三态与完成瞬态跃迁契约（微轨/主工位卡/会
     const gRun = between(markup, 'data-room-id="g-run"', '</button>');
     assert.ok(gRun.includes('flux-cloud-indicator--running'));
     assert.ok(gRun.includes('data-placement="inline"'));
-    assert.equal(countMatches(gRun, /flux-cloud-stream--/g), 3, '群聊运行态必须渲染 3 条渐变流云丝带');
+    assert.equal(countMatches(gRun, /class="flux-pc-dot /g), 72, '群聊运行态必须渲染 72 颗极光绸浪细点');
     assert.ok(gRun.includes('协作中'), '群聊运行态必须显示「协作中」');
 
     const gUnreadNew = between(markup, 'data-room-id="g-unread-new"', '</button>');
@@ -446,8 +426,6 @@ test('全挂点统一三态与完成瞬态跃迁契约（微轨/主工位卡/会
     const gRead = between(markup, 'data-room-id="g-read"', '</button>');
     assert.equal(gRead.includes('flux-activity-dot'), false);
     assert.equal(gRead.includes('flux-cloud-indicator'), false);
-
-    assert.equal(markup.includes('rail-station-groups-btn'), false, '微轨群聊汇总按钮已拔除，角标聚合不得残留死层');
   });
 
   await t.test('read 瞬态窗口仅在 just-completed 时渲染 .activity-settle-fade 且绝不带脉冲/未读类', () => {
@@ -467,19 +445,7 @@ test('全挂点统一三态与完成瞬态跃迁契约（微轨/主工位卡/会
     });
 
     for (const chunk of [
-      between(markup, 'data-station-profile="default"', '</button>'),
-    ]) {
-      assert.ok(chunk.includes('activity-settle-fade'), 'corner just-completed read 必须渲染收敛淡出元素');
-      assert.ok(chunk.includes('flux-activity-dot--settle'));
-      assert.ok(chunk.includes('data-status="read"'));
-      assert.ok(chunk.includes('data-transition="just-completed"'));
-      assert.ok(chunk.includes('aria-hidden="true"'));
-      assert.equal(chunk.includes('activity-pulse-indicator'), false, 'settle 绝不可含 running 类名');
-      assert.equal(chunk.includes('activity-unread-badge'), false, 'settle 绝不可含 unread 类名');
-    }
-
-    for (const chunk of [
-      between(markup, 'rail-primary-agent-card', '</button>'),
+      between(markup, 'data-profile="default"', '</button>'),
       between(markup, 'data-id="s-settle"', '</button>'),
       between(markup, 'data-room-id="g-settle"', '</button>'),
     ]) {

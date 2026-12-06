@@ -33,8 +33,8 @@ function createMockLeftRailHost(overrides = {}) {
   let activeFocus = overrides.activeFocus ?? { type: 'session', sessionId: 's1' };
   let profileName = overrides.profileName ?? 'default';
   let searchQuery = overrides.searchQuery ?? '';
-  let layout = overrides.layout ?? 'dual-rail';
   let botsExpanded = overrides.isBotsGroupExpanded ?? true;
+  let showRowSubtitle = overrides.showRowSubtitle ?? false;
   let projects = overrides.projects ?? [];
   let folders = overrides.folders ?? [];
   let assignments = overrides.assignments ?? {};
@@ -60,7 +60,7 @@ function createMockLeftRailHost(overrides = {}) {
     getActiveFocus: () => activeFocus,
     getProfileName: () => profileName,
     getSearchQuery: () => searchQuery,
-    getLayout: () => layout,
+    getShowRowSubtitle: () => showRowSubtitle,
     isBotsGroupExpanded: () => botsExpanded,
     isSessionsGroupExpanded: () => true,
     isGroupsGroupExpanded: () => true,
@@ -82,7 +82,7 @@ function createMockLeftRailHost(overrides = {}) {
     _setSessions: (s) => { sessions = s; },
     _setSearchQuery: (q) => { searchQuery = q; },
     _setActiveFocus: (f) => { activeFocus = f; },
-    _setLayout: (next) => { layout = next; },
+    _setShowRowSubtitle: (next) => { showRowSubtitle = next; },
     _setBotsExpanded: (next) => { botsExpanded = next; },
     _setHiddenProjectIds: (next) => { hiddenProjectIds = next; },
   };
@@ -124,7 +124,7 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
     const snap2 = manager.getSnapshot();
 
     assert.equal(snap1, snap2, '未发生任何状态变迁时必须直接返回前序快照对象');
-    assert.equal(snap1.model.activeSessions.length, 1);
+    assert.equal(snap1.groupedModel.sessionsSection.items.length, 1);
 
     // 修改搜索条件
     host._setSearchQuery('会话 1');
@@ -132,28 +132,27 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
     assert.notEqual(snap1, snap3, '搜索词变迁后必须产生新快照引用');
   });
 
-  await t.test('4. grouped 模式生成 groupedModel 并响应 layout / isBotsGroupExpanded 失效', () => {
-    const host = createMockLeftRailHost({ layout: 'dual-rail' });
+  await t.test('4. 始终生成 groupedModel 并响应 isBotsGroupExpanded / showRowSubtitle 失效', () => {
+    const host = createMockLeftRailHost();
     const manager = new LeftRailSnapshotManager(host);
 
-    const dualSnap = manager.getSnapshot();
-    assert.equal(dualSnap.layout, 'dual-rail');
-    assert.equal(dualSnap.groupedModel, undefined, 'dual-rail 模式不应构建 groupedModel');
-
-    host._setLayout('grouped');
     const groupedSnap = manager.getSnapshot();
-    assert.notEqual(groupedSnap, dualSnap, '切换左侧栏布局必须使快照失效并重算');
-    assert.equal(groupedSnap.layout, 'grouped');
-    assert.ok(groupedSnap.groupedModel, 'grouped 模式必须产出 groupedModel');
+    assert.ok(groupedSnap.groupedModel, '必须始终产出 groupedModel');
+    assert.equal(groupedSnap.groupedModel.showRowSubtitle, false, 'showRowSubtitle 缺省必须为 false');
     assert.equal(groupedSnap.groupedModel.botsSection.isCollapsed, false);
     assert.equal(groupedSnap.groupedModel.botsSection.effectiveExpanded, true);
     assert.equal(groupedSnap.groupedModel.botsSection.items.length, 1);
     assert.equal(groupedSnap.groupedModel.groupsSection.items.length, 1);
     assert.equal(groupedSnap.groupedModel.sessionsSection.items.length, 1);
 
+    host._setShowRowSubtitle(true);
+    const subtitleSnap = manager.getSnapshot();
+    assert.notEqual(subtitleSnap, groupedSnap, '切换 showRowSubtitle 必须使左轨快照失效并重算');
+    assert.equal(subtitleSnap.groupedModel.showRowSubtitle, true);
+
     host._setBotsExpanded(false);
     const collapsedSnap = manager.getSnapshot();
-    assert.notEqual(collapsedSnap, groupedSnap, '折叠 BOT 分组必须推进新快照');
+    assert.notEqual(collapsedSnap, subtitleSnap, '折叠 BOT 分组必须推进新快照');
     assert.equal(collapsedSnap.groupedModel.botsSection.isCollapsed, true);
     assert.equal(collapsedSnap.groupedModel.botsSection.effectiveExpanded, false);
   });
@@ -178,7 +177,7 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
     );
   });
 
-  await t.test('6. hiddenProjectIds 驱动快照失效、内容相等复用，以及双轨/分组模型项目显示切换', () => {
+  await t.test('6. hiddenProjectIds 驱动快照失效、内容相等复用，以及分组模型项目显示切换', () => {
     const host = createMockLeftRailHost({
       projects: [
         { id: 'p1', name: '项目 Alpha', path: '/repo/alpha', archived: false },
@@ -197,22 +196,21 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
         'session:default:s-p1-custom': 'f1',
       },
       hiddenProjectIds: ['p1'],
-      layout: 'dual-rail',
     });
     const manager = new LeftRailSnapshotManager(host);
 
-    const hiddenDual1 = manager.getSnapshot();
-    assert.deepEqual(hiddenDual1.model.projectContainers.map((c) => c.id), ['p2']);
-    assert.deepEqual(hiddenDual1.model.unassignedSessions.map((s) => s.id), ['s-p1-detached']);
+    const hiddenGrouped1 = manager.getSnapshot();
+    assert.deepEqual(hiddenGrouped1.groupedModel.projectSections.map((s) => s.id), ['p2']);
+    assert.deepEqual(hiddenGrouped1.groupedModel.sessionsSection.items.map((s) => s.id), ['s-p1-detached']);
     assert.deepEqual(
-      hiddenDual1.model.folderContainers[0].items.map((i) => i.session.id),
+      hiddenGrouped1.groupedModel.folderSections[0].items.map((i) => i.session.id),
       ['s-p1-custom'],
     );
 
     // 传入值相同但新引用的 ['p1']，sameLeftRailInputs 必须命中缓存并返回前序快照
     host._setHiddenProjectIds(['p1']);
-    const hiddenDual2 = manager.getSnapshot();
-    assert.equal(hiddenDual2, hiddenDual1, 'hiddenProjectIds 内容一致时不得使左轨快照失效');
+    const hiddenGrouped2 = manager.getSnapshot();
+    assert.equal(hiddenGrouped2, hiddenGrouped1, 'hiddenProjectIds 内容一致时不得使左轨快照失效');
     const baseProject = { id: 'p1', name: '项目 Alpha', path: '/repo/alpha', archived: false };
     const baseFolder = { id: 'f1', name: '自建目录', order: 0 };
     const baseInputs = {
@@ -223,7 +221,6 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
       activeFocus: { type: 'bot', botName: 'default' },
       profileName: 'default',
       searchQuery: '',
-      layout: 'dual-rail',
       isBotsGroupExpanded: true,
       isSessionsGroupExpanded: true,
       isGroupsGroupExpanded: true,
@@ -240,6 +237,7 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
       containerCollapsed: undefined,
       hiddenProjectIds: ['p1'],
       showDoneSection: true,
+      showRowSubtitle: false,
       doneLoading: false,
       doneError: '',
     };
@@ -253,24 +251,14 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
       true,
     );
     assert.equal(sameLeftRailInputs(baseInputs, { ...baseInputs, hiddenProjectIds: [] }), false);
+    assert.equal(sameLeftRailInputs(baseInputs, { ...baseInputs, showRowSubtitle: true }), false);
 
-    // grouped 布局同样隐藏 p1 项目分组，但保留项目外关联会话
-    host._setLayout('grouped');
-    const hiddenGrouped = manager.getSnapshot();
-    assert.notEqual(hiddenGrouped, hiddenDual1);
-    assert.deepEqual(hiddenGrouped.groupedModel.projectSections.map((s) => s.id), ['p2']);
-    assert.deepEqual(hiddenGrouped.groupedModel.sessionsSection.items.map((s) => s.id), ['s-p1-detached']);
-
-    // 取消隐藏 p1 后，dual-rail 与 grouped 都恢复显示 p1 项目目录及其内部会话
+    // 取消隐藏 p1 后，恢复显示 p1 项目目录及其内部会话
     host._setHiddenProjectIds([]);
     const restoredGrouped = manager.getSnapshot();
-    assert.notEqual(restoredGrouped, hiddenGrouped, 'hiddenProjectIds 变更必须使左轨快照失效');
+    assert.notEqual(restoredGrouped, hiddenGrouped1, 'hiddenProjectIds 变更必须使左轨快照失效');
     assert.deepEqual(restoredGrouped.groupedModel.projectSections.map((s) => s.id), ['p1', 'p2']);
-
-    host._setLayout('dual-rail');
-    const restoredDual = manager.getSnapshot();
-    assert.deepEqual(restoredDual.model.projectContainers.map((c) => c.id), ['p1', 'p2']);
-    assert.deepEqual(restoredDual.model.projectContainers[0].items.map((i) => i.session.id), ['s-p1-in']);
+    assert.deepEqual(restoredGrouped.groupedModel.projectSections[0].items.map((i) => i.session.id), ['s-p1-in']);
   });
 
   await t.test('7. getGatewayCount 可选回退：存在返回多网关，缺省回退单网关', () => {
@@ -280,7 +268,7 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
       groupRooms: [{ roomId: 'g-gw', name: 'G', members: ['bot-a'], gatewayId: 'gw-a' }],
     });
     const noGwMgr = new LeftRailSnapshotManager(noGwHost);
-    assert.equal(noGwMgr.getSnapshot(1000).model.isMultiGateway, false);
+    assert.equal(noGwMgr.getSnapshot(1000).groupedModel.isMultiGateway, false);
 
     let gwCount = 2;
     const withGwHost = createMockLeftRailHost({
@@ -290,6 +278,6 @@ test('LeftRailSnapshotManager 领域单测', async (t) => {
     });
     withGwHost.getGatewayCount = () => gwCount;
     const withGwMgr = new LeftRailSnapshotManager(withGwHost);
-    assert.equal(withGwMgr.getSnapshot(1000).model.isMultiGateway, true);
+    assert.equal(withGwMgr.getSnapshot(1000).groupedModel.isMultiGateway, true);
   });
 });

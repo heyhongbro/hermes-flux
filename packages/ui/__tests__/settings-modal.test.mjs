@@ -99,7 +99,7 @@ function snapshot(overrides = {}) {
     theme: 'obsidian-gold',
     locale: 'zh',
     fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'cloud',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     leftRailLayout: 'dual-rail',
     providers: { status: 'idle' },
@@ -214,28 +214,13 @@ test('外观页渲染真实皮肤真值表：五张皮肤卡，激活态互斥',
   assert.ok(html.includes('id="settings-mono-font"'));
 });
 
-test('外观页的活动指示器：十八张变体卡互斥选中，且每张卡内渲染真实运行态动效与完整文案', () => {
+test('外观页的活动指示器：三张旗舰变体卡互斥选中，且每张卡内渲染真实运行态动效与完整文案', () => {
   setLocale('zh-CN');
-  const html = render({ section: 'appearance', activityVariant: 'abyss-whale' });
+  const html = render({ section: 'appearance', activityVariant: 'torus-mesh' });
   const expected = [
-    'cloud',
-    'gyro',
-    'orbit',
-    'synapse',
-    'spring',
-    'matrix',
-    'abyss-whale',
-    'prolate-lattice',
-    'infinity-knot',
     'surf-ribbon',
-    'twin-vortex',
-    'kinetic-helix',
-    'whale-compact',
     'torus-mesh',
-    'wave-net',
-    'sphere-mesh',
     'mobius-band',
-    'dipole-vortex',
   ];
   for (const variant of expected) {
     assert.ok(html.includes(`data-activity-variant="${variant}"`), `缺少变体卡 ${variant}`);
@@ -247,14 +232,13 @@ test('外观页的活动指示器：十八张变体卡互斥选中，且每张�
     assert.ok(positions[index] > positions[index - 1], `变体卡顺序必须与真值表一致，${expected[index]} 位置错误`);
   }
   assert.equal((html.match(/aria-checked="true" data-activity-variant=/g) || []).length, 1, '变体选中态必须互斥');
-  assert.ok(html.includes('aria-checked="true" data-activity-variant="abyss-whale"'), '选中态必须来自快照而不是默认值');
+  assert.ok(html.includes('aria-checked="true" data-activity-variant="torus-mesh"'), '选中态必须来自快照而不是默认值');
   // 预览必须是真实组件：运行态标记与变体类名都要出现在卡片里，不能是静态占位图。
-  assert.equal((html.match(/data-status="running"/g) || []).length, 18, '十八张卡必须各自渲染运行态指示器');
-  assert.ok(html.includes('flux-variant-synapse'));
+  assert.equal((html.match(/data-status="running"/g) || []).length, 3, '三张卡必须各自渲染运行态指示器');
+  assert.ok(html.includes('flux-variant-surf-ribbon'));
   assert.ok(html.includes('flux-pc-canvas--wide'));
-  assert.ok(html.includes('flux-pc-canvas--sq'));
   assert.equal(html.includes('settings.activity'), false, '中文设置页不得泄漏未翻译的 settings.activity* i18n key');
-  for (const anchor of ['深海光鲸', '律动星茧', '翻滚环网', '经纬点球', '莫比乌斯']) {
+  for (const anchor of ['极光绸浪', '霍普夫星环', '莫比乌斯星带']) {
     assert.ok(html.includes(anchor), `中文外观页缺少变体锚点文案「${anchor}」`);
   }
 
@@ -269,9 +253,9 @@ test('外观页的活动指示器：十八张变体卡互斥选中，且每张�
   };
 
   setLocale('en-US');
-  const enHtml = render({ section: 'appearance', activityVariant: 'orbit' });
+  const enHtml = render({ section: 'appearance', activityVariant: 'mobius-band' });
   assert.equal(enHtml.includes('settings.activity'), false, '英文设置页不得泄漏未翻译的 settings.activity* i18n key');
-  for (const anchor of ['Abyss Whale', 'Kinetic Cocoon', 'Torus Mesh', 'Dot Sphere', 'Möbius Cloud']) {
+  for (const anchor of ['Aurora Ribbon', 'Hopf Torus', 'Möbius Ribbon']) {
     assert.ok(enHtml.includes(anchor), `英文外观页缺少变体锚点文案 "${anchor}"`);
   }
   for (const variant of expected) {
@@ -1091,20 +1075,17 @@ test('对话区宽度：外观分区渲染窄/较宽/全宽三档选项，选中
   assert.deepEqual(renderedModes('对话区宽度', wideHtml), [...CONVERSATION_WIDTH_MODES], 'zh 档位必须与真值表同序同集');
   assert.deepEqual(renderedModes('Conversation width', enHtml), [...CONVERSATION_WIDTH_MODES], 'en 档位必须与真值表同序同集');
 
-  // 左侧栏样式分段开关（双轨分栏 / 分组列表，位于通用分区）
+  // 通用分区移除左侧栏双轨切换，新增「显示列表副标题」开关
   setLocale('zh-CN');
-  const dualHtml = render({ section: 'general', locale: 'zh', leftRailLayout: 'dual-rail' });
-  assert.ok(dualHtml.includes('左侧栏样式'));
-  assert.equal(pressedOf(dualHtml, '双轨分栏'), 'true');
-  assert.equal(pressedOf(dualHtml, '分组列表'), 'false');
-  assert.deepEqual(renderedModes('左侧栏样式', dualHtml), [...LEFT_RAIL_LAYOUTS], 'zh 左侧栏档位必须与真值表同序同集');
+  const generalZhHtml = render({ section: 'general', locale: 'zh' });
+  assert.equal(generalZhHtml.includes('左侧栏样式'), false, '已移除 dual-rail/grouped 布局切换项');
+  assert.ok(generalZhHtml.includes('显示列表副标题'), '必须渲染「显示列表副标题」开关');
+  assert.ok(generalZhHtml.includes('data-settings-anchor="show-row-subtitle"'));
 
   setLocale('en-US');
-  const groupedEnHtml = render({ section: 'general', locale: 'en', leftRailLayout: 'grouped' });
-  assert.ok(groupedEnHtml.includes('Sidebar style'));
-  assert.equal(pressedOf(groupedEnHtml, 'Dual Rail'), 'false');
-  assert.equal(pressedOf(groupedEnHtml, 'Grouped'), 'true');
-  assert.deepEqual(renderedModes('Sidebar style', groupedEnHtml), [...LEFT_RAIL_LAYOUTS], 'en 左侧栏档位必须与真值表同序同集');
+  const generalEnHtml = render({ section: 'general', locale: 'en' });
+  assert.equal(generalEnHtml.includes('Sidebar style'), false, 'en 版不得残留双轨布局切换项');
+  assert.ok(generalEnHtml.includes('Show list subtitles'));
 
   setLocale('zh-CN');
 });
@@ -2595,7 +2576,8 @@ test('设置项检索：真实配置项名可命中，且空查询不干扰导�
 
   assert.deepEqual(hitsOf('字号'), ['font-size'], '「字号」必须命中文字大小');
   assert.deepEqual(hitsOf('对话区宽度'), ['conversation-width'], '「对话区宽度」必须命中对话区宽度');
-  assert.deepEqual(hitsOf('左侧栏样式'), ['left-rail-layout'], '「左侧栏样式」必须命中左侧栏样式');
+  assert.deepEqual(hitsOf('显示列表副标题'), ['show-row-subtitle'], '「显示列表副标题」必须命中副标题开关');
+  assert.deepEqual(hitsOf('左侧栏样式'), [], '已删除的左侧栏样式开关不得保留检索索引');
   assert.deepEqual(hitsOf('密码'), ['gateway-password'], '「密码」必须命中登录密码');
   assert.deepEqual(hitsOf('语言'), ['language']);
   assert.deepEqual(hitsOf('SOUL'), ['bot-soul'], '大小写无关');
@@ -2616,9 +2598,9 @@ test('设置项检索：真实配置项名可命中，且空查询不干扰导�
     '英文查询必须命中对话区宽度',
   );
   assert.deepEqual(
-    filterSettingsEntries(SETTINGS_SEARCH_ENTRIES, 'Sidebar style', (key) => t(key)).map((entry) => entry.id),
-    ['left-rail-layout'],
-    '英文查询必须命中左侧栏样式',
+    filterSettingsEntries(SETTINGS_SEARCH_ENTRIES, 'Show list subtitles', (key) => t(key)).map((entry) => entry.id),
+    ['show-row-subtitle'],
+    '英文查询必须命中列表副标题开关',
   );
   setLocale('zh-CN');
 });

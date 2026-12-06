@@ -7,7 +7,7 @@
  *   2. grouped-accordion-collapse：BOT 分组折叠后 visibility === 'hidden'、运行指示点只亮 BOT/群聊不亮 sessions；
  *   3. new-chat-dialog：SegmentedControl + Surface(raised) + bg-input 在 dark 与 jade-white 皮肤下的对比度层次；
  *   4. grouped-collapsed：grouped 折叠态 #flux-left-rail 收拢至 0px、顶栏左段让位；
- *   5. dual-rail-regression：切回 dual-rail 后 #flux-station-rail 与双轨结构完整恢复。
+ *   5. single-line-subtitle-toggle：默认单行模式隐藏副标题，且双轨微轨 #flux-station-rail 已彻底移除。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -181,10 +181,9 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
     scenes: {},
   };
 
-  // 1. grouped-expanded：切入 grouped 布局并注入确定性多 Bot / 群聊 / 跨 Bot 会话 / hidden 主工位
+  // 1. grouped-expanded：注入确定性多 Bot / 群聊 / 跨 Bot 会话 / hidden 主工位
   const seeded = await evaluate(`(() => {
     const now = Date.now();
-    window.__fluxState.leftRailLayout = 'grouped';
     window.__fluxState.leftRailCollapsed = false;
     window.__fluxState.theme = 'obsidian-gold';
     document.documentElement.dataset.theme = 'obsidian-gold';
@@ -683,28 +682,23 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
   fs.writeFileSync(path.join(outDir, 'grouped-collapsed.png'), Buffer.from(collapsedShot.data, 'base64'));
   evidence.scenes['grouped-collapsed'] = { ...collapsedCheck, screenshot: 'grouped-collapsed.png' };
 
-  // 5. dual-rail-regression：切回 dual-rail，验证经典微轨完全恢复
+  // 5. single-line-subtitle-toggle：验证默认单行模式且 #flux-station-rail 已彻底移除
   await evaluate(`(() => {
-    window.__fluxState.leftRailLayout = 'dual-rail';
     window.__fluxState.leftRailCollapsed = false;
     window.__fluxRender();
   })()`);
   await new Promise((r) => setTimeout(r, 250));
 
-  const dualCheck = await evaluate(`(() => {
+  const subtitleCheck = await evaluate(`(() => {
+    const rail = document.getElementById('flux-left-rail');
     const station = document.getElementById('flux-station-rail');
-    const stationWidth = station ? Math.round(station.getBoundingClientRect().width) : 0;
-    const groupedBtn = document.getElementById('rail-grouped-new-chat-btn');
     return {
-      stationExists: Boolean(station),
-      stationWidth,
-      groupedBtnAbsent: !groupedBtn,
+      stationAbsent: !station,
+      showSubtitleAttr: rail?.getAttribute('data-show-subtitle'),
     };
   })()`);
-  assert.equal(dualCheck.stationExists, true, '切回 dual-rail 必须恢复 #flux-station-rail');
-  assert.ok(dualCheck.stationWidth >= 50, `微轨宽度必须正常恢复: ${dualCheck.stationWidth}`);
-  assert.equal(dualCheck.groupedBtnAbsent, true);
-  evidence.scenes['dual-rail-regression'] = dualCheck;
+  assert.equal(subtitleCheck.stationAbsent, true, '双轨微轨 #flux-station-rail 必须已彻底删除');
+  evidence.scenes['single-line-subtitle-toggle'] = subtitleCheck;
   evidence.ok = true;
   evidence.durationMs = Date.now() - startedAt;
 

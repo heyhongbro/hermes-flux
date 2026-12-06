@@ -85,7 +85,7 @@ export function RailOrgContainerSection({
 
   return (
     <section
-      className="flux-grouped-section mb-2"
+      className="flux-grouped-section mb-3"
       data-container-id={containerId}
       data-container-kind={kind}
       data-folder-id={kind === 'folder' ? id : undefined}

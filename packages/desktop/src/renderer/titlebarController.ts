@@ -133,7 +133,6 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
       connectionStatus: resolvedStatus,
       ...(gateways ? { gateways } : {}),
       leftRailCollapsed: state.leftRailCollapsed,
-      leftRailLayout: state.leftRailLayout,
       inspectorCollapsed: state.inspectorCollapsed,
       rightPodMode: state.rightPodMode?.kind ?? (state.inspectorCollapsed ? 'closed' : 'files'),
       runningSubagentCount: deps.getRunningSubagentCount?.() ?? 0,

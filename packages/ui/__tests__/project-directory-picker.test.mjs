@@ -407,7 +407,7 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
     theme: 'obsidian-gold',
     locale: 'zh',
     fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
-    activityVariant: 'cloud',
+    activityVariant: 'surf-ribbon',
     conversationWidth: 'wide',
     leftRailLayout: 'dual-rail',
     projects: {

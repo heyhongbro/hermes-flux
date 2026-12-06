@@ -347,10 +347,10 @@ test('M1.3 UI RailEntityRow: 非紧凑行来源微标固定在 Row 2 左侧，�
   assert.ok(compactHtml.includes('data-gateway-badge="Office"'), 'compact 行无 Row 2 时回落 Row 1 展示短标');
 });
 
-test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用纯扁平混排、取消微轨置顶锁、显示宿主首字符徽标与 Tooltip', () => {
+test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关按设置显隐网关徽标、支持按网关检索并正确标记聚焦行', () => {
   setLocale('zh-CN');
 
-  // Single gateway baseline: fixed top defaultAgent stays outside .station-agents-scroll, zero badges
+  // Single gateway baseline: zero badges
   const singleHtml = renderLeftRailHtml({
     activeSessionId: 'sess-1',
     activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-a' },
@@ -362,13 +362,10 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
     collapsed: false,
     gatewayCount: 1,
   });
-  const stationScrollStartSingle = singleHtml.indexOf('station-agents-scroll');
-  const defaultOutsideIdx = singleHtml.indexOf('data-station-profile="default"');
-  assert.ok(defaultOutsideIdx > 0 && defaultOutsideIdx < stationScrollStartSingle, '单网关必须保留 default 置顶在滚动区之外');
   assert.equal(singleHtml.includes('data-station-host-badge='), false);
   assert.equal(singleHtml.includes('data-gateway-badge='), false);
 
-  // Multi gateway dual-rail (default showGatewayBadge=false): hides data-gateway-badge while keeping station monogram
+  // Multi gateway grouped (default showGatewayBadge=false): hides data-gateway-badge
   const multiDefaultOffHtml = renderLeftRailHtml({
     activeSessionId: 'sess-1',
     activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-b' },
@@ -382,45 +379,8 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
   });
   assert.equal(multiDefaultOffHtml.includes('data-gateway-badge='), false, '默认关闭显示网关来源标识');
 
-  // Multi gateway dual-rail (showGatewayBadge=true): allAgents inside scroll container, host monogram, Tooltip, Row 2 badge
-  const multiHtml = renderLeftRailHtml({
-    activeSessionId: 'sess-1',
-    activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-b' },
-    sessions: MULTI_SESSIONS,
-    profileName: 'default',
-    profiles: MULTI_PROFILES,
-    groups: MULTI_GROUPS,
-    searchQuery: '',
-    collapsed: false,
-    gatewayCount: 2,
-    showGatewayBadge: true,
-  });
-  const scrollIdx = multiHtml.indexOf('station-agents-scroll');
-  assert.ok(multiHtml.indexOf('data-station-profile="default"') > scrollIdx, '多网关取消默认置顶，所有站点卡同入滚动区');
-  assert.ok(multiHtml.includes('data-station-host-badge="O"'));
-  assert.ok(multiHtml.includes('data-station-host-badge="H"'));
-  assert.ok(multiHtml.includes('data-tooltip="Default B · Home (LAN)"'));
-  assert.ok(multiHtml.includes('data-tooltip="Coder A · Office"'), '缺少 gatewayRouteLabel 时回退仅显示节点短标');
-  assert.equal(multiHtml.includes('data-gateway-badge="Home"'), true);
-
-  // Dual-rail focus switched to gw-a shows Office badge in drawer and marks gw-a station active
-  const multiGwAHtml = renderLeftRailHtml({
-    activeSessionId: 'sess-1',
-    activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-a' },
-    sessions: MULTI_SESSIONS,
-    profileName: 'default',
-    profiles: MULTI_PROFILES,
-    groups: MULTI_GROUPS,
-    searchQuery: '',
-    collapsed: false,
-    gatewayCount: 2,
-    showGatewayBadge: true,
-  });
-  assert.equal(multiGwAHtml.includes('data-gateway-badge="Office"'), true);
-
-  // Grouped flat mode (unfiltered) displays both Office and Home badges side-by-side without gateway tabs
+  // Multi gateway grouped (showGatewayBadge=true): renders both Office and Home badges side-by-side
   const groupedFlatHtml = renderLeftRailHtml({
-    layout: 'grouped',
     activeSessionId: 'sess-1',
     activeFocus: { type: 'session', sessionId: 'sess-1', gatewayId: 'gw-a' },
     sessions: MULTI_SESSIONS,
@@ -435,7 +395,19 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
   assert.equal(groupedFlatHtml.includes('data-gateway-badge="Office"'), true);
   assert.equal(groupedFlatHtml.includes('data-gateway-badge="Home"'), true);
 
-  // Scoped active state: gw-b:default focused -> gw-b station active, gw-a station NOT active
+  // Scoped active state: gw-b:default focused -> gw-b bot row active, gw-a bot row NOT active
+  const multiHtml = renderLeftRailHtml({
+    activeSessionId: 'sess-1',
+    activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-b' },
+    sessions: MULTI_SESSIONS,
+    profileName: 'default',
+    profiles: MULTI_PROFILES,
+    groups: MULTI_GROUPS,
+    searchQuery: '',
+    collapsed: false,
+    gatewayCount: 2,
+    showGatewayBadge: true,
+  });
   const gwADefaultPos = multiHtml.indexOf('data-gateway-id="gw-a"');
   const gwBDefaultPos = multiHtml.indexOf('data-gateway-id="gw-b"');
   const gwAClassChunk = multiHtml.slice(Math.max(0, gwADefaultPos - 260), gwADefaultPos);
@@ -445,7 +417,6 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
 
   // Search by gateway short label filters across entities cleanly without a filter bar
   const searchByHostHtml = renderLeftRailHtml({
-    layout: 'grouped',
     activeSessionId: 'sess-1',
     activeFocus: { type: 'session', sessionId: 'sess-1', gatewayId: 'gw-b' },
     sessions: MULTI_SESSIONS,
@@ -511,7 +482,7 @@ test('M1.3 UI LeftRail & GroupedLeftRail: 单网关零变化，>=2 网关启用�
   );
 });
 
-test('M1.3 UI DualRailLeftRail & GroupedLeftRail: 点击与右键菜单回调透传 gatewayId', () => {
+test('M1.3 UI LeftRail & GroupedLeftRail: 点击与右键菜单回调透传 gatewayId', () => {
   const driver = createReactHookDriver();
   const captured = [];
   const baseHandlers = {
@@ -534,7 +505,7 @@ test('M1.3 UI DualRailLeftRail & GroupedLeftRail: 点击与右键菜单回调透
   };
 
   try {
-    const dualModel = buildLeftRailModel({
+    const groupedModelA = buildGroupedLeftRailModel({
       activeSessionId: 'sess-1',
       activeFocus: { type: 'session', sessionId: 'sess-1', gatewayId: 'gw-a' },
       profiles: MULTI_PROFILES,
@@ -544,20 +515,19 @@ test('M1.3 UI DualRailLeftRail & GroupedLeftRail: 点击与右键菜单回调透
       searchQuery: '',
       gatewayCount: 2,
     });
-    const dualTree = driver.render(
+    const leftTree = driver.render(
       React.createElement(LeftRail, {
         ...baseHandlers,
-        model: dualModel,
-        layout: 'dual-rail',
+        groupedModel: groupedModelA,
       }),
     );
-    const stationBtnA = findElements(
-      dualTree,
-      (el) => el.props?.['data-station-profile'] === 'default' && el.props?.['data-gateway-id'] === 'gw-a',
+    const botBtnA = findElements(
+      leftTree,
+      (el) => el.props?.['data-profile'] === 'default' && el.props?.['data-gateway-id'] === 'gw-a',
     )[0];
-    assert.ok(stationBtnA);
-    stationBtnA.props.onClick();
-    stationBtnA.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 5, clientY: 6 });
+    assert.ok(botBtnA);
+    botBtnA.props.onClick();
+    botBtnA.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 5, clientY: 6 });
 
     const groupedModel = buildGroupedLeftRailModel({
       activeSessionId: 'sess-1',
@@ -572,7 +542,6 @@ test('M1.3 UI DualRailLeftRail & GroupedLeftRail: 点击与右键菜单回调透
     const groupedTree = driver.render(
       React.createElement(GroupedLeftRail, {
         ...baseHandlers,
-        model: dualModel,
         groupedModel,
       }),
     );
@@ -886,7 +855,7 @@ test('M1.3 UI Titlebar & GatewayHealthPopover Edge Branches: 空列表/鉴权报
   }
 });
 
-test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无 gatewayId 分支、React.memo 比较与模型边界', () => {
+test('M1.3 UI Coverage Matrix: GroupedLeftRail 容器/已完成行回调、单网关无 gatewayId 分支、React.memo 比较与模型边界', () => {
   setLocale('zh-CN');
   const driver = createReactHookDriver();
   const captured = [];
@@ -901,6 +870,7 @@ test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无
     onOpenGroupMenu: (roomId, name, x, y, gw) => captured.push(['menu-group', roomId, gw]),
     onSearchChange: () => {},
     onNewChat: () => {},
+    onToggleBots: () => {},
     onToggleSessions: () => {},
     onToggleGroups: () => {},
     onStartGroupRename: () => {},
@@ -932,82 +902,6 @@ test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无
     const doneRoomsMap = { 'room-done': 1000 };
     const containerCollapsed = { 'prj:p1': false, done: false };
 
-    const dualRichModel = buildLeftRailModel({
-      activeSessionId: 'sess-proj',
-      activeFocus: { type: 'session', sessionId: 'sess-proj', gatewayId: 'gw-a' },
-      profiles: richProfiles,
-      groups: richGroups,
-      sessions: richSessions,
-      projects,
-      assignments,
-      doneRoomsMap,
-      containerCollapsed,
-      profileName: 'default',
-      searchQuery: '',
-      gatewayCount: 2,
-    });
-
-    // First render, identical re-render, and single-prop transitions to exercise every React.memo branch
-    const richHandlers = { ...handlers, groupAvatars: richProfiles };
-    driver.render(React.createElement(LeftRail, { ...richHandlers, model: dualRichModel, layout: 'dual-rail', activityVariant: 'halo' }));
-    driver.render(React.createElement(LeftRail, { ...richHandlers, model: dualRichModel, layout: 'dual-rail', activityVariant: 'halo' }));
-    const treeDual3 = driver.render(
-      React.createElement(LeftRail, { ...richHandlers, model: dualRichModel, layout: 'dual-rail', activityVariant: 'orbit' }),
-    );
-    driver.render(
-      React.createElement(LeftRail, {
-        ...richHandlers,
-        model: {
-          ...dualRichModel,
-          currentFocus: { type: 'bot', botName: 'coder', gatewayId: 'gw-b' },
-          selectedAgent: dualRichModel.allAgents[1] || dualRichModel.selectedAgent,
-        },
-        layout: 'dual-rail',
-        activityVariant: 'orbit',
-      }),
-    );
-    driver.render(
-      React.createElement(LeftRail, {
-        ...richHandlers,
-        model: {
-          ...dualRichModel,
-          allAgents: dualRichModel.allAgents.map((agent) => ({ ...agent })),
-        },
-        layout: 'dual-rail',
-        activityVariant: 'orbit',
-      }),
-    );
-    const treeDual2 = driver.render(
-      React.createElement(LeftRail, { ...richHandlers, model: { ...dualRichModel, isMultiGateway: false }, layout: 'dual-rail', activityVariant: 'orbit' }),
-    );
-    driver.render(React.createElement(LeftRail, { ...richHandlers, model: dualRichModel, layout: 'dual-rail', activityVariant: 'orbit' }));
-    driver.render(
-      React.createElement(LeftRail, {
-        ...richHandlers,
-        model: {
-          ...dualRichModel,
-          isMultiGateway: true,
-          allAgents: [...dualRichModel.allAgents, { name: 'unscoped-bot', displayName: 'Unscoped' }],
-        },
-        layout: 'dual-rail',
-        activityVariant: 'orbit',
-      }),
-    );
-
-    for (const el of findElements(treeDual3, (n) => n.props?.['data-room-id'] === 'room-proj' || n.props?.['data-room-id'] === 'room-done')) {
-      el.props.onClick?.();
-      el.props.onContextMenu?.({ preventDefault() {}, stopPropagation() {}, clientX: 1, clientY: 2 });
-    }
-    for (const el of findElements(treeDual3, (n) => n.props?.['data-id'] === 'sess-proj' || n.props?.['data-id'] === 'sess-done')) {
-      el.props.onClick?.();
-      el.props.onContextMenu?.({ preventDefault() {}, stopPropagation() {}, clientX: 3, clientY: 4 });
-    }
-    for (const el of findElements(treeDual2, (n) => n.props?.['data-station-profile'] === 'default' || n.props?.['data-station-profile'] === 'coder')) {
-      el.props.onClick?.();
-      el.props.onContextMenu?.({ preventDefault() {}, stopPropagation() {}, clientX: 5, clientY: 6 });
-    }
-
-    // Grouped re-render to exercise React.memo comparators on GroupedBotRow / GroupedGroupRow / GroupedSessionRow
     const groupedRichModel = buildGroupedLeftRailModel({
       activeSessionId: 'sess-proj',
       activeFocus: { type: 'session', sessionId: 'sess-proj', gatewayId: 'gw-a' },
@@ -1022,14 +916,19 @@ test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无
       searchQuery: '',
       gatewayCount: 2,
     });
-    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, model: dualRichModel, groupedModel: groupedRichModel, activityVariant: 'halo' }));
-    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, model: dualRichModel, groupedModel: groupedRichModel, activityVariant: 'halo' }));
-    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, model: dualRichModel, groupedModel: groupedRichModel, activityVariant: 'orbit' }));
-    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, model: dualRichModel, groupedModel: { ...groupedRichModel, isMultiGateway: false }, activityVariant: 'orbit' }));
+
+    // Exercise React.memo comparators on GroupedBotRow / GroupedGroupRow / GroupedSessionRow (including showRowSubtitle transition)
+    const richHandlers = { ...handlers, groupAvatars: richProfiles };
+    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, groupedModel: groupedRichModel, activityVariant: 'surf-ribbon' }));
+    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, groupedModel: groupedRichModel, activityVariant: 'surf-ribbon' }));
+    const treeGrouped = driver.render(
+      React.createElement(GroupedLeftRail, { ...richHandlers, groupedModel: groupedRichModel, activityVariant: 'torus-mesh' }),
+    );
+    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, groupedModel: { ...groupedRichModel, isMultiGateway: false }, activityVariant: 'torus-mesh' }));
+    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, groupedModel: { ...groupedRichModel, showRowSubtitle: true }, activityVariant: 'torus-mesh' }));
     driver.render(
       React.createElement(GroupedLeftRail, {
         ...richHandlers,
-        model: dualRichModel,
         groupedModel: {
           ...groupedRichModel,
           botsSection: {
@@ -1037,51 +936,23 @@ test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无
             items: groupedRichModel.botsSection.items.map((row) => ({ ...row })),
           },
         },
-        activityVariant: 'orbit',
+        activityVariant: 'torus-mesh',
       }),
     );
-    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, model: dualRichModel, groupedModel: groupedRichModel, activityVariant: 'orbit' }));
+    driver.render(React.createElement(GroupedLeftRail, { ...richHandlers, groupedModel: groupedRichModel, activityVariant: 'torus-mesh' }));
 
-    // Single-gateway DualRail without and with gatewayId on profiles
-    const singleNoGwModel = buildLeftRailModel({
-      activeSessionId: '',
-      activeFocus: { type: 'bot', botName: 'ghost-missing-bot', gatewayId: 'gw-z' },
-      profiles: [
-        { name: 'default', displayName: 'Def Plain', isDefault: true },
-        { name: 'coder', displayName: 'Coder Plain' },
-      ],
-      groups: [],
-      sessions: [],
-      profileName: 'default',
-      searchQuery: '',
-      gatewayCount: 1,
-    });
-    const singleTree = driver.render(React.createElement(LeftRail, { ...handlers, model: singleNoGwModel, layout: 'dual-rail' }));
-    for (const btn of findElements(singleTree, (n) => n.props?.['data-station-profile'] === 'default' || n.props?.['data-station-profile'] === 'coder')) {
-      btn.props.onClick?.();
+    for (const el of findElements(treeGrouped, (n) => n.props?.['data-room-id'] === 'room-proj' || n.props?.['data-room-id'] === 'room-done')) {
+      el.props.onClick?.();
+      el.props.onContextMenu?.({ preventDefault() {}, stopPropagation() {}, clientX: 1, clientY: 2 });
     }
-
-    const singleWithGwModel = buildLeftRailModel({
-      activeSessionId: '',
-      activeFocus: { type: 'bot', botName: 'default', gatewayId: 'gw-a' },
-      profiles: [
-        { name: 'default', displayName: 'Default A', isDefault: true, gatewayId: 'gw-a' },
-        { name: 'coder', displayName: 'Coder A', gatewayId: 'gw-a' },
-      ],
-      groups: [],
-      sessions: [],
-      profileName: 'default',
-      searchQuery: '',
-      gatewayCount: 1,
-    });
-    const singleGwTree = driver.render(React.createElement(LeftRail, { ...handlers, model: singleWithGwModel, layout: 'dual-rail' }));
-    for (const btn of findElements(singleGwTree, (n) => n.props?.['data-station-profile'] === 'default' || n.props?.['data-station-profile'] === 'coder')) {
-      btn.props.onClick?.();
+    for (const el of findElements(treeGrouped, (n) => n.props?.['data-id'] === 'sess-proj' || n.props?.['data-id'] === 'sess-done')) {
+      el.props.onClick?.();
+      el.props.onContextMenu?.({ preventDefault() {}, stopPropagation() {}, clientX: 3, clientY: 4 });
     }
 
     const noGwDriver = createReactHookDriver();
     try {
-      const noGwDefaultModel = buildLeftRailModel({
+      const noGwDefaultModel = buildGroupedLeftRailModel({
         activeSessionId: '',
         activeFocus: { type: 'bot', botName: 'default' },
         profiles: [{ name: 'default', displayName: 'Default Local' }],
@@ -1091,8 +962,8 @@ test('M1.3 UI Coverage Matrix: DualRail 容器/已完成行回调、单网关无
         searchQuery: '',
         gatewayCount: 1,
       });
-      const noGwTree = noGwDriver.render(React.createElement(LeftRail, { ...handlers, model: noGwDefaultModel, layout: 'dual-rail' }));
-      for (const btn of findElements(noGwTree, (n) => n.props?.['data-station-profile'] === 'default')) {
+      const noGwTree = noGwDriver.render(React.createElement(LeftRail, { ...handlers, groupedModel: noGwDefaultModel }));
+      for (const btn of findElements(noGwTree, (n) => n.props?.['data-profile'] === 'default')) {
         btn.props.onClick?.();
       }
       assert.ok(captured.some((c) => c[0] === 'sel-bot' && c[1] === 'default' && c[2] === undefined));

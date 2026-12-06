@@ -25,29 +25,14 @@
  *   单向推导后，新增变体只改这一行，类型与展示面同时收敛。
  */
 export const ACTIVITY_INDICATOR_VARIANTS = [
-  'cloud',
-  'gyro',
-  'orbit',
-  'synapse',
-  'spring',
-  'matrix',
-  'abyss-whale',
-  'prolate-lattice',
-  'infinity-knot',
   'surf-ribbon',
-  'twin-vortex',
-  'kinetic-helix',
-  'whale-compact',
   'torus-mesh',
-  'wave-net',
-  'sphere-mesh',
   'mobius-band',
-  'dipole-vortex',
 ] as const;
 
 export type ActivityIndicatorVariant = (typeof ACTIVITY_INDICATOR_VARIANTS)[number];
 
-export type PointCloudShape = 'wide' | 'sq';
+export type PointCloudShape = 'wide';
 
 export interface PointCloudSpec {
   readonly id: ActivityIndicatorVariant;
@@ -57,7 +42,7 @@ export interface PointCloudSpec {
 }
 
 /**
- * 12 套 3D 点云动态装置规格真值表（6 套 30×16 宽幅 + 6 套 18×18 紧凑）。
+ * 3 套旗舰 30×16 极细星尘 3D 点云动态装置规格真值表（极光绸浪 / 霍普夫星环 / 莫比乌斯星带）。
  *
  * 设计意图 (Why)：
  *   点云粒子数量、画布宽高比与 CSS 类前缀由单一规格表驱动，
@@ -68,18 +53,9 @@ export interface PointCloudSpec {
  *   code 与 CSS 类 `.flux-pc-<code>-<i>` 绑定；修改点数须同步重跑 generate-point-cloud-css.mjs。
  */
 export const POINT_CLOUD_SPECS: readonly PointCloudSpec[] = [
-  { id: 'abyss-whale', code: 'g', shape: 'wide', dotCount: 26 },
-  { id: 'prolate-lattice', code: 'h', shape: 'wide', dotCount: 28 },
-  { id: 'infinity-knot', code: 'i', shape: 'wide', dotCount: 26 },
-  { id: 'surf-ribbon', code: 'j', shape: 'wide', dotCount: 24 },
-  { id: 'twin-vortex', code: 'k', shape: 'wide', dotCount: 26 },
-  { id: 'kinetic-helix', code: 'l', shape: 'wide', dotCount: 24 },
-  { id: 'whale-compact', code: 'a', shape: 'sq', dotCount: 18 },
-  { id: 'torus-mesh', code: 'b', shape: 'sq', dotCount: 20 },
-  { id: 'wave-net', code: 'c', shape: 'sq', dotCount: 16 },
-  { id: 'sphere-mesh', code: 'd', shape: 'sq', dotCount: 20 },
-  { id: 'mobius-band', code: 'e', shape: 'sq', dotCount: 18 },
-  { id: 'dipole-vortex', code: 'f', shape: 'sq', dotCount: 18 },
+  { id: 'surf-ribbon', code: 'j', shape: 'wide', dotCount: 72 },
+  { id: 'torus-mesh', code: 'b', shape: 'wide', dotCount: 72 },
+  { id: 'mobius-band', code: 'e', shape: 'wide', dotCount: 72 },
 ] as const;
 
 export const POINT_CLOUD_SPEC_MAP: Readonly<Partial<Record<ActivityIndicatorVariant, PointCloudSpec>>> = (() => {

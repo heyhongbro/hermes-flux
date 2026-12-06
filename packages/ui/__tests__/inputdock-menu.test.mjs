@@ -4,13 +4,13 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { renderInputDock } from '../dist/components/InputDock/InputDock.js';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
-import { buildLeftRailModel } from '../dist/components-react/leftRailModel.js';
+import { buildGroupedLeftRailModel } from '../dist/components-react/groupedLeftRailModel.js';
 
 /** 左舵 React 岛测试渲染入口，语义与旧 renderLeftRail(props) 一一对应。 */
 function renderLeftRail(props = {}) {
   const noop = () => {};
   return renderToStaticMarkup(React.createElement(LeftRail, {
-    model: buildLeftRailModel({
+    groupedModel: buildGroupedLeftRailModel({
       activeSessionId: props.activeSessionId || '',
       activeFocus: props.activeFocus,
       sessions: props.sessions || [],
