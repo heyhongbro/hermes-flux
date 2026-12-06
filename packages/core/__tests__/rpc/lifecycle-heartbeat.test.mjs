@@ -266,14 +266,71 @@ test('HermesGatewayClient Lifecycle, Heartbeat & Failover Suite', async (t) => {
       );
       await attachPromise;
 
-      // 上传结束后，下一个心跳周期必须恢复正常 ping
-      t.mock.timers.tick(30);
+      // 上传结束后，下一个心跳周期必须恢复正常 ping（分步推进并在微任务中清理 pong 看门狗）
+      t.mock.timers.tick(10);
+      await Promise.resolve();
       await Promise.resolve();
       assert.ok(
         sentFrames.filter((f) => f.method === 'ping').length >= 1,
         'bulk upload 完成后心跳必须自动恢复',
       );
       assert.equal(closeCalls, 0);
+
+      // 非大附件 RPC 不得暂缓心跳且 activeBulkTransfers 保持 0
+      const pingBeforeNonBulk = sentFrames.filter((f) => f.method === 'ping').length;
+      const normalPromise = client.call('session.list', {});
+      assert.equal(client['activeBulkTransfers'], 0, '非大附件 RPC 不得增加 activeBulkTransfers');
+      const normalId = sentFrames.find((f) => f.method === 'session.list')?.id;
+      t.mock.timers.tick(25);
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.ok(
+        sentFrames.filter((f) => f.method === 'ping').length > pingBeforeNonBulk,
+        '普通 RPC 在途期间不得暂缓心跳 ping',
+      );
+      client['handleMessage'](JSON.stringify({ jsonrpc: '2.0', id: normalId, result: { sessions: [] } }));
+      await normalPromise;
+
+      // 并发 2 个大附件：完成第 1 个后 activeBulkTransfers 仍为 1（不可归零）且继续暂缓心跳
+      const bulk1 = client.call('file.attach', { session_id: 's-big', name: '1.bin' });
+      const bulk2 = client.call('image.attach_bytes', { session_id: 's-big', filename: '2.png', content_base64: 'QQ==' });
+      assert.equal(client['activeBulkTransfers'], 2);
+      const id1 = sentFrames.find((f) => f.method === 'file.attach' && f.params?.name === '1.bin')?.id;
+      const id2 = sentFrames.find((f) => f.method === 'image.attach_bytes')?.id;
+      client['handleMessage'](JSON.stringify({ jsonrpc: '2.0', id: id1, result: { attached: true } }));
+      await bulk1;
+      assert.equal(client['activeBulkTransfers'], 1, '双并发完成其一后计数必须精准减为 1');
+      const pingWhileOneBulk = sentFrames.filter((f) => f.method === 'ping').length;
+      t.mock.timers.tick(60);
+      await Promise.resolve();
+      assert.equal(sentFrames.filter((f) => f.method === 'ping').length, pingWhileOneBulk, '仍有 1 个大附件在途时必须继续暂缓心跳');
+      client['handleMessage'](JSON.stringify({ jsonrpc: '2.0', id: id2, result: { attached: true } }));
+      await bulk2;
+      assert.equal(client['activeBulkTransfers'], 0);
+
+      // 超时 / RPC error / ws.send 抛错三类失败出口均须精准释放 activeBulkTransfers
+      const timeoutCall = client.call('file.attach', { session_id: 's-big', name: 'to.bin' }, 15);
+      assert.equal(client['activeBulkTransfers'], 1);
+      t.mock.timers.tick(20);
+      await assert.rejects(timeoutCall, /timed out/);
+      assert.equal(client['activeBulkTransfers'], 0, '超时后必须释放 activeBulkTransfers');
+
+      const errCall = client.call('file.attach', { session_id: 's-big', name: 'err.bin' });
+      assert.equal(client['activeBulkTransfers'], 1);
+      const errId = sentFrames.find((f) => f.method === 'file.attach' && f.params?.name === 'err.bin')?.id;
+      client['handleMessage'](JSON.stringify({ jsonrpc: '2.0', id: errId, error: { code: -32000, message: 'reject' } }));
+      await assert.rejects(errCall, { code: -32000, message: 'reject' });
+      assert.equal(client['activeBulkTransfers'], 0, 'RPC 错误返回后必须释放 activeBulkTransfers');
+
+      const origSend = mockWs.send;
+      mockWs.send = () => { throw new Error('send boom'); };
+      try {
+        const sendFailCall = client.call('file.attach', { session_id: 's-big', name: 'send.bin' });
+        await assert.rejects(sendFailCall, /send boom/);
+        assert.equal(client['activeBulkTransfers'], 0, 'ws.send 同步抛错后必须释放 activeBulkTransfers');
+      } finally {
+        mockWs.send = origSend;
+      }
     } finally {
       client.disconnect();
       t.mock.timers.reset();

@@ -1085,6 +1085,29 @@ test('mobileShellCoordinator: onActionDisband 回退 home 屏与异常处理', a
     ['s-outside-folder'],
     '关联项目但处于自定义文件夹的会话应正常显示在自定义文件夹中',
   );
+
+  // 6. orgPrefs (showDoneSection / showGatewayBadge / showRowSubtitle) 缺省回退与显式真假透传至 snap 与 snap.homeModel
+  const hDefaultOrg = createHarness({
+    state: { orgPrefs: undefined },
+  });
+  const defaultOrgSnap = hDefaultOrg.coordinator.buildSnapshot();
+  assert.equal(defaultOrgSnap.showDoneSection, true);
+  assert.equal(defaultOrgSnap.showGatewayBadge, false);
+  assert.equal(defaultOrgSnap.showRowSubtitle, false);
+  assert.equal(defaultOrgSnap.homeModel.showDoneSection, true);
+  assert.equal(defaultOrgSnap.homeModel.showGatewayBadge, false);
+  assert.equal(defaultOrgSnap.homeModel.showRowSubtitle, false);
+
+  const hCustomOrg = createHarness({
+    state: { orgPrefs: { showDoneSection: false, showGatewayBadge: true, showRowSubtitle: true } },
+  });
+  const customOrgSnap = hCustomOrg.coordinator.buildSnapshot();
+  assert.equal(customOrgSnap.showDoneSection, false);
+  assert.equal(customOrgSnap.showGatewayBadge, true);
+  assert.equal(customOrgSnap.showRowSubtitle, true);
+  assert.equal(customOrgSnap.homeModel.showDoneSection, false);
+  assert.equal(customOrgSnap.homeModel.showGatewayBadge, true);
+  assert.equal(customOrgSnap.homeModel.showRowSubtitle, true);
 });
 
 test('移动端检查舱成果物自动聚合与正文路径唤起阅读器/灯箱', async () => {

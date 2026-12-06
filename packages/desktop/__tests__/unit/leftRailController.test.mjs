@@ -210,6 +210,19 @@ test('LeftRailController: grouped 模式下 onToggleBots 持久化分组展开�
 
     menuActions.onRetryDoneSection?.();
     assert.equal(retriedDone, 1);
+
+    // 5. getLeftRailSnapshot 默认 orgPrefs.showRowSubtitle=false、searchQuery 透传与 gatewayCount 边界
+    state.orgPrefs = undefined;
+    state.sessionSearchQuery = 'alpha-filter';
+    state.gatewayCount = undefined;
+    const snapSingle = controller.getLeftRailSnapshot();
+    assert.equal(snapSingle.groupedModel?.showRowSubtitle, false);
+    assert.equal(snapSingle.searchQuery, 'alpha-filter');
+    assert.equal(snapSingle.groupedModel?.isMultiGateway, false);
+
+    state.gatewayCount = 3;
+    const snapMulti = controller.getLeftRailSnapshot();
+    assert.equal(snapMulti.groupedModel?.isMultiGateway, true);
   } finally {
     if (hadStorage) globalThis.localStorage = savedStorage;
     else delete globalThis.localStorage;

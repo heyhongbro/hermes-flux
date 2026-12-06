@@ -18,6 +18,7 @@ import {
   Switch,
 } from '../dist/index.js';
 import { EntityGatewayBadgePill } from '../dist/components-react/RailEntityRow.js';
+import { SettingRow } from '../dist/components-react/settings/SettingRow.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 
 test('ConversationOrgPrefs.showGatewayBadge 默认关闭并支持持久化往返', () => {
@@ -76,6 +77,32 @@ test('GeneralSettingsPanel 与 MobileSettingsPage 均暴露工作台展示开关
   desktopSwitches[3].props.onCheckedChange(true);
   assert.deepEqual(desktopChanges, [{ showGatewayBadge: true }, { showRowSubtitle: true }]);
   desktopMount.unmount();
+
+  // GeneralSettingsPanel SettingRow#show-row-subtitle onLabelActivate 双向翻转切换
+  for (const initialSubtitle of [false, true]) {
+    const labelChanges = [];
+    const labelDriver = createHookDriver({}, { shallowComponents: [Switch, SettingRow] });
+    const labelMount = labelDriver.mount(() =>
+      React.createElement(GeneralSettingsPanel, {
+        snapshot: {
+          locale: 'zh',
+          presenceLayout: 'stage',
+          followUpMode: 'steer',
+          orgPrefs: { ...DEFAULT_CONVERSATION_ORG_PREFS, showRowSubtitle: initialSubtitle },
+        },
+        actions: {
+          onLocaleChange: () => {},
+          onPresenceLayoutChange: () => {},
+          onConversationOrgPrefsChange: (patch) => labelChanges.push(patch),
+        },
+      }),
+    );
+    const subtitleRow = findAll(labelMount.tree, (n) => n.props?.anchorId === 'show-row-subtitle')[0];
+    assert.ok(subtitleRow?.props?.onLabelActivate, 'show-row-subtitle 行必须提供 onLabelActivate');
+    subtitleRow.props.onLabelActivate();
+    assert.deepEqual(labelChanges, [{ showRowSubtitle: !initialSubtitle }]);
+    labelMount.unmount();
+  }
 
   const mobileChanges = [];
   const mobileDriver = createHookDriver();
@@ -303,4 +330,44 @@ test('MobileHomeScreen 默认单行模式隐藏列表副标题并用 32px 头像
   );
   assert.match(newChatHtml, /class="m-stage__notice" role="status"/);
   assert.match(newChatHtml, /文件大小超过 50MB 上限/);
+
+  // MobileSettingsPage appearance 子页三大旗舰点云选项完整渲染与点击派发
+  setLocale('zh-CN');
+  const activityVariants = [];
+  const appearanceDriver = createHookDriver();
+  const appearanceMount = appearanceDriver.mount(() =>
+    React.createElement(MobileSettingsPage, {
+      open: true,
+      subpage: 'appearance',
+      snapshot: {
+        locale: 'zh',
+        platform: 'android',
+        appVersion: '0.1.0',
+        gateway: { status: 'connected', url: 'https://gw.example', latencyMs: 12 },
+        providerViews: { status: 'ready', data: [] },
+        fontPrefs: { uiFont: 'system', codeFont: 'system', sizeScale: 'default' },
+        activityVariant: 'surf-ribbon',
+      },
+      appearancePref: 'dark',
+      gatewayForm: {
+        draft: { url: '', username: '', password: '', profileName: 'default' },
+        onDraftChange: () => {},
+        testedDraft: null,
+        onTested: () => {},
+      },
+      settingsActions: {
+        onLocaleChange: () => {},
+        onFontPrefsChange: () => {},
+        onActivityVariantChange: (variant) => activityVariants.push(variant),
+      },
+      onSetAppearancePreference: () => {},
+      onSelectSubpage: () => {},
+      onClose: () => {},
+    }),
+  );
+  const chipButtons = findAll(appearanceMount.tree, (n) => n.props?.className === 'm-settings-chip-btn');
+  assert.equal(chipButtons.length, 3);
+  chipButtons.forEach((btn) => btn.props.onClick());
+  assert.deepEqual(activityVariants, ['surf-ribbon', 'torus-mesh', 'mobius-band']);
+  appearanceMount.unmount();
 });

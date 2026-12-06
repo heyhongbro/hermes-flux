@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveStreamRegistry } from '@hermes-flux/core';
 import { createTurnExecutionService } from '../../dist/renderer/services/turnExecutionService.mjs';
-import { advanceTimers, createGate, createMockTurnDeps } from './helpers/turnExecutionHarness.mjs';
+import { advanceTimers, createGate, createMockTurnDeps, waitForGateOrFail } from './helpers/turnExecutionHarness.mjs';
 
 test('D5: turnExecutionService - sendMessage 发送单聊并挂载流式上下文', async () => {
   const { deps, state, rpcCalls, activeStreamingContext, depsRecorded } = createMockTurnDeps();
@@ -73,7 +73,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     deps.getGatewayClient = () => currentClient;
     const service = createTurnExecutionService(deps);
     const sendPromise = service.sendMessage('hello');
-    await uploadGate.promise;
+    await waitForGateOrFail(uploadGate, sendPromise, 'uploadGate');
 
     if (mode === 'disconnectClient') {
       currentClient = null;
@@ -129,7 +129,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     });
     const service = createTurnExecutionService(deps);
     const sendP = service.sendMessage('bg truncate prompt');
-    await uploadGate.promise;
+    await waitForGateOrFail(uploadGate, sendP, 'uploadGate');
 
     state.activeSessionId = 'sess-other';
     state.isStreaming = false;
@@ -189,7 +189,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     };
     const service = createTurnExecutionService(deps);
     const sendP = service.sendMessage('bg fail prompt');
-    await uploadGate.promise;
+    await waitForGateOrFail(uploadGate, sendP, 'uploadGate');
 
     state.activeSessionId = 'sess-other';
     state.isStreaming = false;
@@ -275,7 +275,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     });
     const service = createTurnExecutionService(deps);
     const sendP = service.sendMessage('sup upload');
-    await uploadGate.promise;
+    await waitForGateOrFail(uploadGate, sendP, 'uploadGate');
 
     // Session B 覆盖活跃流式上下文，A 仍持有 sess-a & bot-a 归属 -> 仅清理 A 并回滚 sess-a 缓存
     state.activeSessionId = 'sess-b';
@@ -322,7 +322,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     });
     const service = createTurnExecutionService(deps);
     const sendP = service.sendMessage('bot only sup');
-    await uploadGate.promise;
+    await waitForGateOrFail(uploadGate, sendP, 'uploadGate');
 
     deps.setActiveStreamingContext({ activeStreamingMessageId: 'ast-other' });
     deps.getActiveRunningSessionIds().delete('sess-bo');
@@ -360,7 +360,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     deps.getGatewayClient = () => currentClient;
     const service = createTurnExecutionService(deps);
     const p = service.sendMessage('disc mid rpc');
-    await rpcGate.promise;
+    await waitForGateOrFail(rpcGate, p, 'rpcGate');
 
     currentClient = null;
     state.presenceTerminal = undefined;
@@ -396,7 +396,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     });
     const service = createTurnExecutionService(deps);
     const p = service.sendMessage('sup mid rpc reject');
-    await supGate.promise;
+    await waitForGateOrFail(supGate, p, 'supGate');
 
     state.activeSessionId = 'sess-b';
     deps.setActiveStreamingContext({
@@ -441,7 +441,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     };
     const service = createTurnExecutionService(deps);
     const p = service.sendMessage('profile lock');
-    await truncGate.promise;
+    await waitForGateOrFail(truncGate, p, 'truncGate');
 
     // 等待期间外部切走 profileName，cacheService.truncate 仍须收到提交期锁定的 profile
     state.profileName = 'mutated-other-profile';
@@ -522,7 +522,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     };
     const service = createTurnExecutionService(deps);
     const p = service.sendMessage('abort during ensureLive');
-    await liveGate.promise;
+    await waitForGateOrFail(liveGate, p, 'liveGate');
     currentClient = null;
     releaseLive('live-x');
     await p;
@@ -566,7 +566,7 @@ test('D5: turnExecutionService - sendMessage 附件上传期间断连与切会�
     });
     const service = createTurnExecutionService(deps);
     const p = service.sendMessage('multi file profile');
-    await firstAttachGate.promise;
+    await waitForGateOrFail(firstAttachGate, p, 'firstAttachGate');
     state.profileName = 'drifted-later';
     releaseFirstAttach({ ok: true });
     await p;
@@ -1327,7 +1327,7 @@ test('D5: turnAttachmentUploader 与 sendMessage 覆盖 11MB 懒读取、watchdo
     const svc = createTurnExecutionService(deps);
     try {
       const sendPromise = svc.sendMessage('retry with file');
-      await uploadGate.promise;
+      await waitForGateOrFail(uploadGate, sendPromise, 'uploadGate');
       // 模拟用户中途切到另一个会话
       state.activeSessionId = 'sess-other';
       state.attachments = [];
@@ -1359,6 +1359,128 @@ test('D5: turnAttachmentUploader 与 sendMessage 覆盖 11MB 懒读取、watchdo
     }
   } finally {
     globalThis.FileReader = prevFR;
+    t.mock.timers.reset();
+  }
+});
+
+test('turnExecutionService: 草稿附件失败恢复、二次添加保护、分段 abort、logStream/t 参数与看门狗喂狗', async (t) => {
+  // 1. 草稿态 (activeSessionId === '') 上传失败：恢复附件、校验 t/logStream 元数据及 setTimedDockNotice({ skipRender: true }) 单次渲染
+  const tCalls = [];
+  const warnLogs = [];
+  const { deps, state, rendered } = createMockTurnDeps({
+    state: {
+      activeSessionId: '',
+      attachments: [{ id: 'draft-a1', name: 'draft.bin', type: 'file', contentBase64: 'QQ==' }],
+    },
+    gatewayClient: {
+      call: async (method) => (method === 'file.attach' ? { attached: false } : {}),
+    },
+  });
+  const origT = deps.t;
+  deps.t = (k, p) => {
+    tCalls.push({ k, p });
+    return origT(k, p);
+  };
+  deps.logStream = { warn: (msg, meta) => warnLogs.push({ msg, meta }) };
+  const svc = createTurnExecutionService(deps);
+  await svc.sendMessage('draft fail');
+  assert.equal(state.attachments.length, 1, '草稿态上传失败必须恢复附件');
+  assert.equal(rendered.length, 2, '仅 start+failSubmittedTurn 两次 render，skipRender:true 不得重复渲染');
+  assert.ok(tCalls.some((c) => c.k === 'chat.attachmentUploadFailed' && c.p?.name === 'draft.bin' && typeof c.p?.reason === 'string'));
+  assert.ok(warnLogs.some((l) => l.msg === 'attachment upload failed' && l.meta?.name === 'draft.bin' && typeof l.meta?.error === 'string'));
+
+  // 2. 上传失败时用户已追加新附件 (state.attachments.length > 0)：不得覆写用户新附件
+  const { deps: depsKeep, state: stateKeep } = createMockTurnDeps({
+    state: { activeSessionId: 'sess-1', attachments: [{ id: 'old-a', name: 'old.bin', type: 'file', contentBase64: 'QQ==' }] },
+    gatewayClient: {
+      call: async () => {
+        stateKeep.attachments = [{ id: 'new-a', name: 'new.bin', type: 'file' }];
+        return { attached: false };
+      },
+    },
+  });
+  await createTurnExecutionService(depsKeep).sendMessage('keep new att');
+  assert.deepEqual(stateKeep.attachments.map((a) => a.id), ['new-a']);
+
+  // 3. 多文件上传途中：断连(不改 streamingId) 或 切换流式Id(不断连) 都必须立即中止后续文件上传
+  for (const abortKind of ['disconnectOnly', 'switchMsgOnly']) {
+    let releaseFirst;
+    const gate = createGate();
+    const attachedNames = [];
+    let currentClient = {
+      call: async (method, params) => {
+        if (method === 'file.attach') {
+          attachedNames.push(params.name);
+          if (attachedNames.length === 1) {
+            gate.notify();
+            return new Promise((r) => { releaseFirst = r; });
+          }
+          return { attached: true };
+        }
+        return { status: 'streaming' };
+      },
+    };
+    const { deps: dAbort } = createMockTurnDeps({
+      state: {
+        activeSessionId: 'sess-1',
+        attachments: [
+          { id: 'm1', name: 'first.txt', type: 'file', contentBase64: 'QQ==' },
+          { id: 'm2', name: 'second.txt', type: 'file', contentBase64: 'Qg==' },
+        ],
+      },
+    });
+    dAbort.getGatewayClient = () => currentClient;
+    const pAbort = createTurnExecutionService(dAbort).sendMessage('mid abort');
+    await waitForGateOrFail(gate, pAbort, 'firstFileGate');
+    if (abortKind === 'disconnectOnly') currentClient = null;
+    else dAbort.setActiveStreamingContext({ activeStreamingMessageId: 'other-msg' });
+    releaseFirst({ attached: true });
+    await pAbort;
+    assert.deepEqual(attachedNames, ['first.txt'], `${abortKind} 后不得继续上传第二个文件`);
+  }
+
+  // 4. onFileUploaded 喂狗：每传完一个文件刷新看门狗窗口，超过首轮窗口不误超时
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let watchdogSvc;
+  try {
+    let rel1;
+    let rel2;
+    const g1 = createGate();
+    const g2 = createGate();
+    let idx = 0;
+    const { deps: dWd, state: sWd } = createMockTurnDeps({
+      state: {
+        attachments: [
+          { id: 'w1', name: 'w1.bin', type: 'file', contentBase64: 'QQ==' },
+          { id: 'w2', name: 'w2.bin', type: 'file', contentBase64: 'Qg==' },
+        ],
+      },
+      gatewayClient: {
+        call: async (method) => {
+          if (method === 'file.attach') {
+            idx += 1;
+            if (idx === 1) { g1.notify(); return new Promise((r) => { rel1 = r; }); }
+            g2.notify();
+            return new Promise((r) => { rel2 = r; });
+          }
+          if (method === 'session.resume') return { running: false };
+          return { status: 'streaming', user_row_id: 55 };
+        },
+      },
+    });
+    dWd.watchdogIdleTimeoutMs = 1_000;
+    watchdogSvc = createTurnExecutionService(dWd);
+    const pWd = watchdogSvc.sendMessage('watchdog feed');
+    await waitForGateOrFail(g1, pWd, 'g1');
+    await advanceTimers(t, 700);
+    rel1({ attached: true });
+    await waitForGateOrFail(g2, pWd, 'g2');
+    await advanceTimers(t, 700); // 合计 1400ms > 1000ms 原始看门狗，未喂狗必超时
+    assert.equal(sWd.isStreaming, true, 'onFileUploaded 喂狗后不得误触发看门狗超时');
+    rel2({ attached: true });
+    await pWd;
+  } finally {
+    watchdogSvc?.disarmTurnWatchdog(true);
     t.mock.timers.reset();
   }
 });

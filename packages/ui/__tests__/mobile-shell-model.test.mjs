@@ -685,4 +685,18 @@ test('Bot 站位顺序由应用语言决定，不随运行环境 locale 变化',
 
   assert.deepEqual(zhOrder, ['default', 'alpha', 'arch', 'beta']);
   assert.deepEqual(enOrder, ['default', 'beta', 'arch', 'alpha']);
+
+  const subtitleBase = {
+    activeSessionId: '',
+    profiles: [{ name: 'default', displayName: 'Default 助理', isDefault: true }],
+    groups: [],
+    sessions: [],
+    profileName: 'default',
+    searchQuery: '',
+    collapsed: DEFAULT_MOBILE_SECTIONS_COLLAPSED,
+    nowMs: NOW_MS,
+  };
+  assert.equal(buildMobileHomeModel(subtitleBase).showRowSubtitle, false);
+  assert.equal(buildMobileHomeModel({ ...subtitleBase, showRowSubtitle: false }).showRowSubtitle, false);
+  assert.equal(buildMobileHomeModel({ ...subtitleBase, showRowSubtitle: true }).showRowSubtitle, true);
 });

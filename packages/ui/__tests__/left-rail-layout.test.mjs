@@ -31,6 +31,7 @@ import {
   renderContextMenu,
   renderLeftRailHtml,
   ReactLeftRail,
+  GroupedLeftRail,
   setLocale,
 } from '../dist/index.js';
 import { RailEntityRow, RowTime } from '../dist/components-react/RailEntityRow.js';
@@ -851,4 +852,79 @@ test('groupedLeftRailModel 已完成行时间回退与 RailEntityRow 悬停操�
   );
   assert.match(singleRowHtml, /data-row-hover-action="restore"/);
   assert.match(singleRowHtml, /top-1\/2 -translate-y-1\/2/);
+
+  // GroupedBotRow / GroupedGroupRow / GroupedSessionRow memo compare 覆盖全部比较字段
+  const groupedModel = buildGroupedLeftRailModel({
+    activeSessionId: 's-wang',
+    sessions: SESSIONS,
+    profileName: 'default',
+    profiles: PROFILES,
+    groups: GROUPS,
+    searchQuery: '',
+    gatewayCount: 2,
+    showGatewayBadge: true,
+    showRowSubtitle: false,
+    collapsed: { bots: false, groups: false, sessions: false },
+    nowMs: NOW,
+  });
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals.H;
+  let railElTree;
+  internals.H = {
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useMemo: (f) => f(),
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback: (f) => f,
+  };
+  try {
+    railElTree = GroupedLeftRail({
+      groupedModel,
+      collapsed: false,
+      searchQuery: '',
+      groupAvatars: PROFILES,
+      activityVariant: 'surf-ribbon',
+      onSearchChange: () => {},
+      onToggleBots: () => {},
+      onToggleGroups: () => {},
+      onToggleSessions: () => {},
+      onSelectBot: () => {},
+      onSelectGroup: () => {},
+      onSelectSession: () => {},
+      onOpenBotMenu: () => {},
+      onOpenGroupMenu: () => {},
+      onOpenSessionMenu: () => {},
+      onConfirmGroupRename: () => {},
+      onCancelGroupRename: () => {},
+    });
+  } finally {
+    internals.H = prevH;
+  }
+  const memoNodes = [];
+  const walkMemo = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(walkMemo); return; }
+    if (typeof n.type === 'object' && n.type?.$$typeof === Symbol.for('react.memo') && typeof n.type.compare === 'function') {
+      memoNodes.push(n);
+    }
+    if (n.props?.children) walkMemo(n.props.children);
+  };
+  walkMemo(railElTree);
+  const botEl = memoNodes.find((n) => n.props?.row?.kind === 'bot' || 'isDefault' in (n.props?.row?.profile ?? {}));
+  const grpEl = memoNodes.find((n) => n.props?.row?.kind === 'group');
+  const sesEl = memoNodes.find((n) => n.props?.row?.kind === 'session');
+  assert.ok(botEl && grpEl && sesEl, '必须渲染 GroupedBotRow / GroupedGroupRow / GroupedSessionRow memo 节点');
+
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props }), true);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, row: { ...botEl.props.row } }), false);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, isMultiGateway: !botEl.props.isMultiGateway }), false);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, showRowSubtitle: !botEl.props.showRowSubtitle }), false);
+  assert.equal(botEl.type.compare({ ...botEl.props }, { ...botEl.props, activityVariant: 'torus-mesh' }), false);
+
+  assert.equal(grpEl.type.compare({ ...grpEl.props }, { ...grpEl.props }), true);
+  assert.equal(grpEl.type.compare({ ...grpEl.props }, { ...grpEl.props, showRowSubtitle: !grpEl.props.showRowSubtitle }), false);
+
+  assert.equal(sesEl.type.compare({ ...sesEl.props }, { ...sesEl.props }), true);
+  assert.equal(sesEl.type.compare({ ...sesEl.props }, { ...sesEl.props, showRowSubtitle: !sesEl.props.showRowSubtitle }), false);
 });

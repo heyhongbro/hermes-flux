@@ -1364,3 +1364,15 @@ test('settingsDataService: update actions delegate to desktopApi with locale', (
     ['openUrl', 'https://hermesflux.com/releases'],
   ]);
 });
+
+test('settingsDataService: onConversationOrgPrefsChange 透传补丁至 deps.onOrgPrefsChange', () => {
+  const patches = [];
+  const deps = {
+    ...createMockSettingsDeps(),
+    onOrgPrefsChange: (patch) => patches.push(patch),
+  };
+  const actions = createSettingsDataService(deps).createSettingsActions();
+  actions.onConversationOrgPrefsChange?.({ showRowSubtitle: true });
+  actions.onConversationOrgPrefsChange?.({ showRowSubtitle: false });
+  assert.deepEqual(patches, [{ showRowSubtitle: true }, { showRowSubtitle: false }]);
+});

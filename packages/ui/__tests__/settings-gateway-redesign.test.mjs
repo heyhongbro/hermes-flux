@@ -1115,4 +1115,63 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   assert.match(aboutHtml, /macOS/);
   assert.match(aboutHtml, /rounded-full/);
+
+  // MobileNewChatSheet 大小写忽略精确命中与 isDefault 兜底（区分 Alpha Bot 与 index-1 默认 BetaBot）
+  const caseProfiles = [
+    { name: 'Alpha', displayName: 'Alpha Bot' },
+    { name: 'BetaBot', displayName: 'Beta Display', isDefault: true },
+  ];
+  const matchedSheetHtml = renderToStaticMarkup(
+    React.createElement(MobileNewChatSheet, {
+      open: true,
+      step: 'compose',
+      targetKind: 'bot',
+      targetBot: 'betabot',
+      groupMembers: [],
+      groupName: '',
+      allProfiles: caseProfiles,
+      gatewayConnected: true,
+      selectedModel: 'gpt-4o',
+      availableModels: ['gpt-4o'],
+      modelDetails: [],
+      attachments: [],
+      onClose: () => {},
+      onSetStep: () => {},
+      onSelectBot: () => {},
+      onSetGroupMembers: () => {},
+      onSetGroupName: () => {},
+      onSubmitFirstMessage: () => {},
+      onSelectModel: () => {},
+      onOpenAttachmentPicker: () => {},
+      onRemoveAttachment: () => {},
+    }),
+  );
+  assert.match(matchedSheetHtml, /class="m-target-pill__name">Beta Display<\/span>/);
+
+  const fallbackSheetHtml = renderToStaticMarkup(
+    React.createElement(MobileNewChatSheet, {
+      open: true,
+      step: 'compose',
+      targetKind: 'bot',
+      targetBot: 'missing-bot',
+      groupMembers: [],
+      groupName: '',
+      allProfiles: caseProfiles,
+      gatewayConnected: true,
+      selectedModel: 'gpt-4o',
+      availableModels: ['gpt-4o'],
+      modelDetails: [],
+      attachments: [],
+      onClose: () => {},
+      onSetStep: () => {},
+      onSelectBot: () => {},
+      onSetGroupMembers: () => {},
+      onSetGroupName: () => {},
+      onSubmitFirstMessage: () => {},
+      onSelectModel: () => {},
+      onOpenAttachmentPicker: () => {},
+      onRemoveAttachment: () => {},
+    }),
+  );
+  assert.match(fallbackSheetHtml, /class="m-target-pill__name">Beta Display<\/span>/);
 });

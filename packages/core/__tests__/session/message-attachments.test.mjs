@@ -106,4 +106,20 @@ test('formatAttachmentPromptText 与 extractMessageAttachments 往返解析中�
   assert.equal(bareRef.attachments[0].type, 'pdf');
   assert.equal(bareRef.attachments[0].label, undefined);
   assert.equal(bareRef.attachments[0].refText, '@file:attachments/raw.pdf');
+
+  // trim 边界验证：refText 两侧空白须裁剪、纯空白 refText 不输出 | 、行首行尾空白裁剪
+  const trimmedPrompt = formatAttachmentPromptText('hi', [
+    { id: 'tr-1', name: 'a.pdf', type: 'pdf', refText: '  @file:attachments/a.pdf  ' },
+    { id: 'tr-2', name: 'b.pdf', type: 'pdf', refText: '   ' },
+  ], '附件列表');
+  assert.ok(trimmedPrompt.includes('- Doc 1: a.pdf | @file:attachments/a.pdf\n'));
+  assert.ok(trimmedPrompt.includes('- Doc 2: b.pdf\n\nhi'));
+
+  const paddedExtract = extractMessageAttachments('[附件列表]\n-   Doc 1: report.pdf   \n\nhi');
+  assert.equal(paddedExtract.attachments[0].label, 'Doc 1');
+  assert.equal(paddedExtract.attachments[0].name, 'report.pdf');
+
+  const paddedBareRef = extractMessageAttachments('[附件列表]\n- bare.pdf   | @file:attachments/bare.pdf\n\nhi');
+  assert.equal(paddedBareRef.attachments[0].name, 'bare.pdf');
+  assert.equal(paddedBareRef.attachments[0].refText, '@file:attachments/bare.pdf');
 });
