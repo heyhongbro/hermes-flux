@@ -171,6 +171,79 @@ export function makeNewChatProfileKey(
   return `${(profile.gatewayId || '').trim()}::${profile.name.toLowerCase()}`;
 }
 
+/**
+ * 新建会话弹窗智能体确定性排序（方案 1A）：
+ *   按网关配置顺序固定归组（绝不因后端 timestamp 刷新或短暂离线而跳位）→ 同网关内默认助手置顶 → 按展示名称字母序固定排列。
+ */
+export function sortNewChatProfiles(
+  profiles: readonly LeftRailProfile[],
+  gateways?: readonly NewChatGatewayOption[],
+): LeftRailProfile[] {
+  const gatewayOrder = new Map<string, number>();
+  (gateways ?? []).forEach((gw, idx) => {
+    const id = (gw.id || '').trim();
+    if (id && !gatewayOrder.has(id)) gatewayOrder.set(id, idx);
+  });
+
+  return [...profiles].sort((a, b) => {
+    const aGw = (a.gatewayId || '').trim();
+    const bGw = (b.gatewayId || '').trim();
+    const aIdx = aGw && gatewayOrder.has(aGw) ? gatewayOrder.get(aGw)! : Number.MAX_SAFE_INTEGER;
+    const bIdx = bGw && gatewayOrder.has(bGw) ? gatewayOrder.get(bGw)! : Number.MAX_SAFE_INTEGER;
+    if (aIdx !== bIdx) return aIdx - bIdx;
+
+    if (aGw !== bGw) {
+      const aLabel = (a.gatewayLabel || aGw).trim();
+      const bLabel = (b.gatewayLabel || bGw).trim();
+      const labelDiff = aLabel.localeCompare(bLabel, 'zh-CN');
+      if (labelDiff !== 0) return labelDiff;
+      return aGw.localeCompare(bGw);
+    }
+
+    const aDefault = Boolean(a.isDefault || a.name.toLowerCase() === 'default');
+    const bDefault = Boolean(b.isDefault || b.name.toLowerCase() === 'default');
+    if (aDefault !== bDefault) return aDefault ? -1 : 1;
+
+    const aName = (a.displayName || a.name).trim();
+    const bName = (b.displayName || b.name).trim();
+    const nameDiff = aName.localeCompare(bName, 'zh-CN');
+    if (nameDiff !== 0) return nameDiff;
+
+    return makeNewChatProfileKey(a).localeCompare(makeNewChatProfileKey(b));
+  });
+}
+
+/**
+ * 弹窗打开期间冻结列表顺序：已出现条目按初次锁定键序原地更新状态，绝不在用户浏览时上下跳位；新到达条目按有序顺序追加至末尾。
+ */
+export function stabilizeNewChatProfileOrder(
+  sortedProfiles: readonly LeftRailProfile[],
+  lockedKeys: readonly string[],
+): LeftRailProfile[] {
+  if (lockedKeys.length === 0) return [...sortedProfiles];
+  const byKey = new Map<string, LeftRailProfile>();
+  for (const profile of sortedProfiles) {
+    byKey.set(makeNewChatProfileKey(profile), profile);
+  }
+  const seen = new Set<string>();
+  const ordered: LeftRailProfile[] = [];
+  for (const key of lockedKeys) {
+    const hit = byKey.get(key);
+    if (hit && !seen.has(key)) {
+      seen.add(key);
+      ordered.push(hit);
+    }
+  }
+  for (const profile of sortedProfiles) {
+    const key = makeNewChatProfileKey(profile);
+    if (!seen.has(key)) {
+      seen.add(key);
+      ordered.push(profile);
+    }
+  }
+  return ordered;
+}
+
 /** 判断新建会话上下文是否处于多网关实例模式。 */
 export function isMultiGatewayProfiles(
   gateways?: readonly NewChatGatewayOption[],

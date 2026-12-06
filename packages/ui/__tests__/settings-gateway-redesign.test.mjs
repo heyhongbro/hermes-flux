@@ -852,7 +852,8 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   sheet.rerender();
   const dropItems = findAll(sheet.tree, (n) => n.props?.className === 'm-target-dropdown__item');
   assert.equal(dropItems.length, 3, 'all profiles across gateways appear flat in mobile dropdown');
-  dropItems[1].props.onClick();
+  // Option 1A 排序：gw-a 在前，gw-b 内按显示名字母顺序 Beta 2 在 Beta Bot 之前
+  dropItems[2].props.onClick();
   assert.deepEqual(mobBotChanges[0], ['beta-bot', 'gw-b']);
   // Switch to Step 2 group-members & verify same-gateway locking
   mobStep = 'group-members';
@@ -860,7 +861,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gateway-select').length, 0);
   const memberRows = findAll(sheet.tree, (n) => n.props?.className === 'm-member-pick-row');
   assert.equal(memberRows.length, 3);
-  memberRows[1].props.onClick();
+  memberRows[2].props.onClick();
   sheet.rerender();
   assert.deepEqual(mobGroupChanges[0], [['beta-bot'], 'gw-b']);
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gw-hint').length, 1);
