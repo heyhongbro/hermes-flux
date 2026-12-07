@@ -41,6 +41,8 @@ import {
   type SaveFilesBatchResult,
   type ShareFilesResult,
 } from '@hermes-flux/core';
+import { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
+export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
 
 export type PlatformType = 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
 
@@ -184,6 +186,10 @@ export interface HermesMobileBridge {
   deleteGatewaySecret?(key: string): Promise<boolean>;
   hasGatewaySecret?(key: string): Promise<boolean>;
   listGatewaySecretKeys?(): Promise<string[]>;
+  getUpdateState?(): Promise<MobileUpdateState>;
+  checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
+  openUpdateUrl?(url: string): Promise<boolean>;
+  onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
 }
 
 export interface CapacitorBridgePluginOverrides {
@@ -1164,7 +1170,40 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const stored = await readSecretStoreFile();
       return Array.from(new Set([...Object.keys(stored), ...secretMemoryCache.keys()]));
     },
+
+    // 15. 移动端软件更新检查（官网主源 + GitHub Releases 兜底）
+    async getUpdateState(): Promise<MobileUpdateState> {
+      return mobileUpdater.getUpdateState();
+    },
+
+    async checkForUpdates(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState> {
+      return mobileUpdater.checkForUpdates(options);
+    },
+
+    async openUpdateUrl(url: string): Promise<boolean> {
+      return mobileUpdater.openUpdateUrl(url);
+    },
+
+    onUpdateStateChange(listener: (state: MobileUpdateState) => void): () => void {
+      return mobileUpdater.onUpdateStateChange(listener);
+    },
   };
+
+  const mobileUpdater = createMobileUpdater({
+    platform: currentPlatform,
+    getAppVersion: async () => {
+      try {
+        const info = await capApp.getInfo();
+        return info.version || '0.1.0';
+      } catch (err) {
+        // gate-degrade: 原生版本插件不可用时安全回落默认版本号
+        console.warn('[Mobile PAL] App.getInfo unavailable for updater:', describeError(err, 'unknown'));
+        return '0.1.0';
+      }
+    },
+    fetchImpl: (...args: Parameters<typeof fetch>) => fetchWithTimeout(String(args[0]), args[1] ?? {}, 12000),
+    openExternal: (url: string) => bridge.openExternal(url),
+  });
 
   const logBridgeDegrade = (err: unknown): void => {
     // gate-degrade: Web 或宿主不支持原生生命周期/键盘/返回键监听时安全降级

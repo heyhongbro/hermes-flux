@@ -730,6 +730,24 @@ export function MobileSettingsPage({
             <span className="m-settings-kv-row__val">{snapshot.gateway.latencyMs} ms</span>
           </div>
         ) : null}
+        <button
+          type="button"
+          className="m-settings-kv-row w-full text-left"
+          data-testid="mobile-about-website"
+          onClick={() => settingsActions.onOpenExternalUrl?.('https://www.hermesflux.com')}
+        >
+          <span className="m-settings-kv-row__label">{t('settings.aboutWebsite')}</span>
+          <span className="m-settings-kv-row__val underline underline-offset-2">www.hermesflux.com</span>
+        </button>
+        <button
+          type="button"
+          className="m-settings-kv-row w-full text-left"
+          data-testid="mobile-about-github"
+          onClick={() => settingsActions.onOpenExternalUrl?.('https://github.com/heyhongbro/hermes-flux')}
+        >
+          <span className="m-settings-kv-row__label">{t('settings.aboutGithub')}</span>
+          <span className="m-settings-kv-row__val underline underline-offset-2">heyhongbro/hermes-flux</span>
+        </button>
       </div>
       {(settingsActions.onCheckForUpdates || (snapshot.appUpdate && snapshot.appUpdate.status !== 'idle')) ? (
         <div className="mt-3">
