@@ -868,26 +868,40 @@ test('M1.3 coverage closure Part 3: single-gateway pool ownership 401->recover, 
     await flushMicrotasks();
     assert.equal(state.gatewayConnected, false);
     assert.ok(primaryClients.length > beforeDisconn);
+    assert.equal(primaryClients.at(-1)?.getState(), 'DISCONNECTED');
 
-    // 2 gateways -> 1 connected gateway via syncConfiguredGateways preserves pool ownership
-    const twoCfgs = [
-      { id: '__default__', name: 'gw1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' },
-      { id: 'gw-2', name: 'gw2', url: 'http://127.0.0.1:9120', enabled: true, routeKind: 'direct' },
-    ];
-    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(twoCfgs));
-    await wiring.syncConfiguredGateways({ configs: twoCfgs, connectIds: ['__default__', 'gw-2'] });
-    await flushMicrotasks(24);
-    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
-    await wiring.syncConfiguredGateways({ configs: singleCfg, disconnectIds: ['gw-2'] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), true);
-
-    // Clearing all configs resets poolOwnsSingleGateway to false, and syncPoolToState with totalCount === 0 resets it too
+    // Clearing all configs resets poolOwnsSingleGateway to false via syncPoolToState, and totalCount === 0 resets it too
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify([]));
     await wiring.syncConfiguredGateways({ configs: [], connectIds: [] });
     assert.equal(wiring.isPoolOwningSingleGateway(), false);
     wiring.coordinator.setPoolOwnsSingleGateway(true);
     wiring.coordinator.syncPoolToState();
     assert.equal(wiring.isPoolOwningSingleGateway(), false);
+
+    // Fresh wiring: 2 gateways -> 1 connected gateway via syncConfiguredGateways transitions poolOwnsSingleGateway false -> true
+    const twoCfgs = [
+      { id: '__default__', name: 'gw1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' },
+      { id: 'gw-2', name: 'gw2', url: 'http://127.0.0.1:9120', enabled: true, routeKind: 'direct' },
+    ];
+    const state2 = createInitialState({ platform: 'android' });
+    const wiring2 = createDesktopMultiGatewayWiring({
+      getState: () => state2,
+      getDesktopApi: () => ({
+        authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 5, ticket: 'tk-2' }),
+      }),
+      render: () => {},
+    });
+    try {
+      ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(twoCfgs));
+      await wiring2.syncConfiguredGateways({ configs: twoCfgs, connectIds: ['__default__', 'gw-2'] });
+      await flushMicrotasks(24);
+      assert.equal(wiring2.isPoolOwningSingleGateway(), false);
+      ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
+      await wiring2.syncConfiguredGateways({ configs: singleCfg, disconnectIds: ['gw-2'] });
+      assert.equal(wiring2.isPoolOwningSingleGateway(), true);
+    } finally {
+      wiring2.runtime.dispose();
+    }
 
     // createAppBootstrapGatewayHandlers.onWakeOrRetry
     let wakeAll = 0;

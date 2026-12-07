@@ -1053,9 +1053,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   }): Promise<void> {
     started = true;
     const configured = [...(options?.configs ?? loadGatewayConfigs())];
-    if (configured.length === 0) {
-      coordinator.setPoolOwnsSingleGateway(false);
-    } else if (configured.length === 1 && runtime.getSlot(configured[0].id)?.connected) {
+    if (configured.length === 1 && runtime.getSlot(configured[0].id)?.connected) {
       coordinator.setPoolOwnsSingleGateway(true);
     }
     const migrationPromise = ensureLegacyMigration(configured);
