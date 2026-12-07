@@ -755,6 +755,7 @@ test('Stage 2B coverage top-up: registry upsert invalid, gateway actions fallbac
   assert.ok(gwCtrlBare.getSelectedGatewayId());
   await gwCtrlBare.actions.onUpdateGateway('explicit-gw', { name: 'E2', url: 'http://127.0.0.1:18655', username: 'bob2', password: '', profileName: '', enabled: false });
   await gwCtrlBare.actions.onConnectGatewayInstance('explicit-gw'); // hits connectGatewayInstance omitted
+  assert.ok(syncCalls.some((c) => Array.isArray(c.connectIds) && c.connectIds.includes('explicit-gw')));
   bareState.settingsGatewayId = stored[0].id;
   stored[0].username = 'keepuser';
   await gwCtrlBare.actions.onRemoveGateway(stored.at(-1).id);
