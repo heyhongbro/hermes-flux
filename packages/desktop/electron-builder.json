@@ -70,6 +70,7 @@
   },
   "linux": {
     "artifactName": "Hermes-Flux-${version}-linux-${arch}.${ext}",
+    "executableName": "hermes-flux",
     "target": [
       {
         "target": "AppImage",

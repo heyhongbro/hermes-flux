@@ -237,7 +237,7 @@ jobs:
           WIN_CSC_SHA1: ${{ secrets.WIN_CSC_SHA1 }}
           WIN_CSC_SUBJECT_NAME: ${{ secrets.WIN_CSC_SUBJECT_NAME }}
           FLUX_UPDATE_FEED_URL: ${{ vars.FLUX_UPDATE_FEED_URL || '' }}
-        run: npm run package:desktop:win -- --nsis
+        run: npm --workspace=@hermes-flux/desktop run package:win:nsis
 
       - name: Package & sign Windows Portable binary
         env:
@@ -253,11 +253,12 @@ jobs:
           WIN_CSC_SHA1: ${{ secrets.WIN_CSC_SHA1 }}
           WIN_CSC_SUBJECT_NAME: ${{ secrets.WIN_CSC_SUBJECT_NAME }}
           FLUX_UPDATE_FEED_URL: ${{ vars.FLUX_UPDATE_FEED_URL || '' }}
-        run: npm run package:desktop:win -- --portable
+        run: npm --workspace=@hermes-flux/desktop run package:win:portable
 
       - uses: actions/upload-artifact@v4
         with:
           name: hermes-flux-windows-setup
+          if-no-files-found: error
           path: |
             packages/desktop/release/app-win/*.exe
             packages/desktop/release/app-win/*.blockmap
