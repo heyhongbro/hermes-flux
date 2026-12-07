@@ -134,7 +134,7 @@ export function parseApkCertInfo(output) {
   let owner = null;
   const ownerMatch =
     /^[ \t]*(?:Owner|所有者)[ \t]*:[ \t]*([^\r\n]*)$/mi.exec(output) ||
-    /^[ \t]*Signer #\d+ certificate DN[ \t]*:[ \t]*([^\r\n]*)$/mi.exec(output);
+    /^[ \t]*Signer #\d+(?:[ \t]*\([^)\r\n]*\))?[ \t]+certificate DN[ \t]*:[ \t]*([^\r\n]*)$/mi.exec(output);
   if (ownerMatch) {
     owner = ownerMatch[1].trim() || null;
   }

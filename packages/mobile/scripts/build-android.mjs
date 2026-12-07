@@ -140,6 +140,14 @@ if (certCheck.certInfo) {
   console.log(`  [android:build] APK SHA-256 指纹: ${certCheck.certInfo.sha256 ?? '未解析'}`);
 }
 if (!certCheck.ok) {
+  const sampleLines = String(inspectRes.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  if (sampleLines.length > 0) {
+    console.error(`  [android:build] 证书核验输出摘要:\n    ${sampleLines.join('\n    ')}`);
+  }
   console.error(`\n✖ ${certCheck.error}\n`);
   process.exit(1);
 }
