@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUX_REQUIRE_SIGNING: ${{ github.event_name != 'workflow_dispatch' || inputs.require_signing }}
+  FLUX_REQUIRE_SIGNING: ${{ (github.event_name != 'workflow_dispatch' || inputs.require_signing) && vars.FLUX_ALLOW_UNSIGNED_DESKTOP != 'true' }}
 
 jobs:
   verify-version:
@@ -51,6 +51,8 @@ jobs:
     needs: [verify-version]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FLUX_REQUIRE_SIGNING: ${{ github.event_name != 'workflow_dispatch' || inputs.require_signing }}
     steps:
       - uses: actions/checkout@v4
 
