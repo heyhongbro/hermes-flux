@@ -591,6 +591,38 @@ function AboutPanel({
         <div className="flex flex-col gap-2 text-body text-secondary-foreground">
           <span data-settings-anchor="about-platform">{t('settings.aboutPlatform', { platform: displayPlatform })}</span>
           <span data-settings-anchor="about-protocol">{t('settings.aboutProtocol')}</span>
+          <div className="flex flex-wrap items-center gap-4 pt-1 text-caption">
+            <a
+              href="https://www.hermesflux.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-foreground underline underline-offset-4 hover:text-primary"
+              data-testid="settings-about-website"
+              onClick={(e) => {
+                if (actions.onOpenExternalUrl) {
+                  e.preventDefault();
+                  actions.onOpenExternalUrl('https://www.hermesflux.com');
+                }
+              }}
+            >
+              {t('settings.aboutWebsite')}: hermesflux.com
+            </a>
+            <a
+              href="https://github.com/heyhongbro/hermes-flux"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-foreground underline underline-offset-4 hover:text-primary"
+              data-testid="settings-about-github"
+              onClick={(e) => {
+                if (actions.onOpenExternalUrl) {
+                  e.preventDefault();
+                  actions.onOpenExternalUrl('https://github.com/heyhongbro/hermes-flux');
+                }
+              }}
+            >
+              {t('settings.aboutGithub')}: heyhongbro/hermes-flux
+            </a>
+          </div>
         </div>
       </Surface>
 
