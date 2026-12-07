@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="packages/ui/src/icons/brand/hermes-flux-badge.svg" alt="Hermes Flux" width="120" />
+  <img src="packages/ui/src/icons/brand/hermes-flux-badge.svg" alt="Hermes Flux" width="88" />
 </p>
 
 <h1 align="center">Hermes Flux</h1>
 
 <p align="center">
-  Cross-platform desktop and mobile workspace for Hermes Agent
+  Cross-platform desktop &amp; mobile GUI client for Hermes Agent (Windows, macOS, Linux, iOS, Android)
 </p>
 
 <p align="center">
@@ -15,46 +15,54 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/heyhongbro/hermes-flux/releases">GitHub Releases</a>
 </p>
 
-<!-- Preview screenshots will be embedded here once media assets are ready -->
+> Local-first **Hermes desktop &amp; mobile client** for your local or remote **Hermes Agent Gateway** — direct connection, zero cloud middleman, and memory-only secrets.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/en-US/hero-composite-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/en-US/hero-composite-light.webp" />
+  <img src="assets/readme/en-US/hero-composite-dark.webp" alt="Hermes Flux desktop and mobile workbench showing multi-agent sessions, inline deliverables, and native mobile companion" width="100%" />
+</picture>
 
 ---
 
-## Features
+## Why Hermes Flux
 
-- **Cross-Platform Desktop & Mobile**: Native desktop (Electron 34: Windows, macOS, Linux) and mobile (Capacitor 8: iOS, Android) shells sharing the same TypeScript core (`@hermes-flux/core`) and React 19 UI (`@hermes-flux/ui`), connecting to local or remote Hermes Gateways.
-- **Workspace File Tree, Multi-Format Preview & Download**: Live workspace file tree (filter, refresh, collapse) and session deliverables/artifacts list; multi-tab preview with Raw/Rendered Markdown toggle, in-file search (`Ctrl+F`), line numbers, fullscreen view, image lightbox, and streaming video playback; one-click save/download locally, open in default app, copy path/content, plus binary and >1 MB safe-download guards (including remote gateway workspaces).
-- **Flexible Conversations & Organization**: Standalone sessions and multi-agent group rooms; message rollback and session forking from any turn; prompt queueing while a turn is running and instant turn interruption; isolated `/btw` side consultations (no main-context pollution, one-click quote to composer); prompt navigator timeline, session search, pin/rename/archive/done states, project & folder grouping, and Markdown export.
-- **Subagent Monitoring & Live Steering**: Real-time subagent spawn tree, execution stream and terminal output inspection, live mid-flight steering instructions to active subagents, manual interruption, and one-click quoting of subagent summaries back into the main conversation.
-- **Interactive Approvals & Memory-Only Credentials**: Native cards for command and file-edit approvals (with diff preview and `Once / Session / Workspace / Always / Deny` scopes) plus `Manual / Smart / Off` approval modes; multi-question clarification forms; memory-only secret, `sudo`, and 2FA/vault prompts (never written to disk or logs); external OAuth/connector authorization with security scan status; and background waiting banners that jump straight to blocked conversations.
-- **Cognitive Memory & Skill Constellation**: Interactive constellation map on both desktop and mobile to browse, inspect, edit, and clean up long-term agent memories and learned skills.
-- **Context Telemetry & Composer Ergonomics**: Real-time token usage (input, output, reasoning, cache hits), generation throughput (TPS), context window gauge with injected-file breakdown, manual and threshold-based context compaction; model picker with favorites/recents, reasoning effort controls (`Off / Low / High / Max`), `@` mentions, `/` slash-command and file-path autocomplete, plus drag-and-drop and clipboard image/file attachments.
-- **Model Providers, Custom Endpoints, MCP & Skills**: In-app configuration for model providers and OpenAI-compatible custom endpoints (reachability probe and automatic model discovery), MCP server management (add, test, remove, inline OAuth, hot-reload), and Skills installation/reload.
-- **Offline Snapshot Cache, Themes & Bilingual UI**: Startup snapshot cache for instant launch and offline reading, resilient WebSocket reconnection with foreground sync, system tray and sleep/wake awareness, 5 built-in dark/light themes (`obsidian-gold`, `ayu-dark`, `ayu-light`, `warm-paper`, `jade-white`), customizable fonts/reading width/activity indicators, and instant English / Simplified Chinese switching.
+- **Diff Approvals & Zero-Disk Secrets**: Native command and file-edit approval cards with diff preview (`Once / Session / Workspace / Always / Deny`) and `Manual / Smart / Off` modes; multi-question clarification forms; memory-only `sudo`, secret, and 2FA/vault prompts (never written to disk or logs); external OAuth/connector authorization with security scan status; and background waiting banners that jump straight to blocked sessions.
+- **Mid-Flight Agent Control**: Real-time subagent spawn tree, execution stream, and live mid-flight steering (plus manual interruption and one-click summary quoting); isolated `/btw` side consultations (no main-context pollution); turn rollback, session forking, prompt queueing while running, multi-agent group rooms, prompt timeline, search, pin/rename/archive/done states, project & folder grouping, and Markdown export.
+- **Workspace & Deliverables Workbench**: Live workspace file tree (filter, refresh, collapse) and session deliverables list; inline image/chart grids, image lightbox, and streaming video playback; multi-tab code and Raw/Rendered Markdown preview (`Ctrl+F`, line numbers, fullscreen); one-click local save, open in default app, copy path/content, plus binary and >1 MB safe-download guards (including remote gateway workspaces).
+- **Native Cross-Platform & Offline-Resilient**: Electron 34 (Windows, macOS, Linux) and Capacitor 8 (iOS, Android) shells sharing `@hermes-flux/core` and `@hermes-flux/ui`; connect to local or remote Gateways (LAN, Tailscale, or HTTPS) with startup snapshot cache for instant launch and offline reading, resilient WebSocket reconnection, system tray, and sleep/wake awareness.
+- **Context Telemetry, Memory & Extensions**: Real-time input/output/reasoning/cache-hit tokens, generation throughput (TPS), context window gauge with injected-file breakdown, and manual/threshold compaction; interactive **Cognitive Memory & Skill Constellation** on desktop and mobile; model picker with favorites/recents and reasoning effort (`Off / Low / High / Max`), `@` / `/` autocomplete, and drag-and-drop/clipboard attachments; in-app model providers, OpenAI-compatible custom endpoints, MCP servers (inline OAuth & hot-reload), Skills, 5 built-in dark/light themes (`obsidian-gold`, `ayu-dark`, `ayu-light`, `warm-paper`, `jade-white`), and instant English / Simplified Chinese switching.
 
 ---
 
-## Platform Support
+## Workspace Preview
 
-| Platform | Runtime | Package Targets | Command |
-| --- | --- | --- | --- |
-| Windows (`x64`) | Electron 34 | NSIS setup, portable, zip | `npm run package:desktop:win` |
-| macOS (`arm64` / `x64`) | Electron 34 | `.dmg`, `.zip` (Hardened Runtime) | `npm run package:desktop:mac` |
-| Linux (`x64`) | Electron 34 | `AppImage`, `tar.gz` | `npm --workspace=@hermes-flux/desktop run package:linux` |
-| Android | Capacitor 8 | APK / AAB | `npm run package:mobile:android` |
-| iOS | Capacitor 8 | Xcode archive / IPA | `npm run package:mobile:ios` |
+### Workspace Deliverables & Multi-Format Preview
 
-Run `npm run signing:check` for cross-platform release signing preflight checks. See the [Cross-Platform Release Signing Guide](docs/testing/cross-platform-release-signing.md) for signing configuration and strict release flags.
+Inspect generated charts, replay videos, diffs, and source files side by side in a multi-tab workbench instead of copying raw paths out of a terminal.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/en-US/desktop-deliverables-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/readme/en-US/desktop-deliverables-light.webp" />
+  <img src="assets/readme/en-US/desktop-deliverables-dark.webp" alt="Hermes Flux desktop deliverables workbench with 2x2 inline charts, file tree, and multi-format preview" width="100%" />
+</picture>
+
+### Native Mobile Companion (Hermes Android &amp; iOS)
+
+Triage active sessions, inspect inline deliverables, browse the memory constellation, and respond to approvals from anywhere over LAN, Tailscale, or HTTPS.
+
+<img src="assets/readme/en-US/mobile-home-pair.webp" alt="Hermes Flux mobile companion showing dark session list and light conversation stage" width="100%" />
 
 ---
 
-## Getting Started
+## Quick Start
 
 ### Prerequisites
 
-- A running Hermes Agent Gateway.
+- A running **Hermes Agent Gateway**.
 - Prebuilt binaries will be published on [GitHub Releases](https://github.com/heyhongbro/hermes-flux/releases).
 - For building from source: **Node.js** `>= 22.18.0` and **npm** (`package-lock.json` is the single authoritative lockfile).
 
@@ -68,11 +76,15 @@ npm --workspace=@hermes-flux/desktop run start
 
 ### Connect to a Gateway
 
-Enter your Hermes Gateway URL and credentials in **Settings -> Connection**, or copy [`.env.example`](.env.example) to `.env` for local development and live gateway testing (`.env` is gitignored and must never be committed).
+Open **Settings → Connection** and enter your local or remote Hermes Gateway URL and credentials (both desktop and mobile connect over LAN, Tailscale, or HTTPS). For local development and live gateway testing, copy [`.env.example`](.env.example) to `.env` (`.env` is gitignored and must never be committed).
 
 ---
 
-## Monorepo Structure
+## Architecture, Packaging & Verification
+
+### Monorepo Structure
+
+`Hermes Gateway ⇄ @hermes-flux/core → @hermes-flux/ui → @hermes-flux/desktop & @hermes-flux/mobile`
 
 ```text
 hermes-flux/
@@ -85,9 +97,22 @@ hermes-flux/
 └── docs/           # Quality gates guide, formal invariants map, release signing guide, and gateway contract docs
 ```
 
----
+<details>
+<summary>Platform Support, Packaging &amp; Release Signing</summary>
 
-## Verification & Documentation
+| Platform | Runtime | Package Targets | Command |
+| --- | --- | --- | --- |
+| Windows (`x64`) | Electron 34 | NSIS setup, portable, zip | `npm run package:desktop:win` |
+| macOS (`arm64` / `x64`) | Electron 34 | `.dmg`, `.zip` (Hardened Runtime) | `npm run package:desktop:mac` |
+| Linux (`x64`) | Electron 34 | `AppImage`, `tar.gz` | `npm --workspace=@hermes-flux/desktop run package:linux` |
+| Android | Capacitor 8 | APK / AAB | `npm run package:mobile:android` |
+| iOS | Capacitor 8 | Xcode archive / IPA | `npm run package:mobile:ios` |
+
+Run `npm run signing:check` for cross-platform release signing preflight checks. See the [Cross-Platform Release Signing Guide](docs/testing/cross-platform-release-signing.md) for signing configuration and strict release flags.
+
+</details>
+
+### Verification & Documentation
 
 Run the full quality gates, invariant checks, gateway contract verification, typecheck, test suite, formal checks, and performance benchmark with:
 
@@ -104,14 +129,8 @@ Engineering documentation under `docs/`:
 - [Canonical Dual-Protocol Roadmap](docs/roadmap.md)
 - [Cross-Platform Release Signing Guide](docs/testing/cross-platform-release-signing.md)
 
----
-
-## Contributing
+### Contributing & License
 
 Issues and pull requests are welcome. Please ensure `npm run verify` passes before opening a pull request.
-
----
-
-## License
 
 Licensed under the [MIT License](LICENSE).
