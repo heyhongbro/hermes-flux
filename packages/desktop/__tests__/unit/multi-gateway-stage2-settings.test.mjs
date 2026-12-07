@@ -756,6 +756,45 @@ test('Stage 2B coverage top-up: registry upsert invalid, gateway actions fallbac
   await gwCtrlBare.actions.onUpdateGateway('explicit-gw', { name: 'E2', url: 'http://127.0.0.1:18655', username: 'bob2', password: '', profileName: '', enabled: false });
   await gwCtrlBare.actions.onConnectGatewayInstance('explicit-gw'); // hits connectGatewayInstance omitted
   assert.ok(syncCalls.some((c) => Array.isArray(c.connectIds) && c.connectIds.includes('explicit-gw')));
+
+  // Verify all onConnectGatewayInstance routing branches (single gw, missing slot, present slot)
+  const routeEvents = [];
+  let routeConfigs = [{ id: 'gw-1', name: 'G1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' }];
+  let slotPresent = false;
+  const gwCtrlRoute = createSettingsGatewayController({
+    getState: () => makeBaseState(),
+    getGatewayConfigs: () => routeConfigs,
+    saveGatewayConfigs: () => ({ ok: true }),
+    getGatewaySlot: (id) => (slotPresent ? { gatewayId: id } : undefined),
+    testConnection: async () => ({ ok: true, latency: 1 }),
+    connect: async () => {},
+    disconnect: () => {},
+    syncConfiguredGateways: async (o) => routeEvents.push(['sync', o.connectIds, o.configs?.length]),
+    connectGatewayInstance: async (id) => { routeEvents.push(['connect', id]); return true; },
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (fn) => { await fn(); },
+    applyLegacyGatewayDraft: () => {},
+  });
+  // Single gateway (configs.length <= 1): must route via syncConfiguredGateways even when connectGatewayInstance exists & slotPresent=true
+  slotPresent = true;
+  await gwCtrlRoute.actions.onConnectGatewayInstance('gw-1');
+  assert.deepEqual(routeEvents.at(-1), ['sync', ['gw-1'], 1]);
+  // Two gateways with missing slot: must route via syncConfiguredGateways
+  routeConfigs = [
+    { id: 'gw-1', name: 'G1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' },
+    { id: 'gw-2', name: 'G2', url: 'http://127.0.0.1:9120', enabled: true, routeKind: 'direct' },
+  ];
+  slotPresent = false;
+  await gwCtrlRoute.actions.onConnectGatewayInstance('gw-2');
+  assert.deepEqual(routeEvents.at(-1), ['sync', ['gw-2'], 2]);
+  // Two gateways with existing slot: must route via connectGatewayInstance
+  slotPresent = true;
+  await gwCtrlRoute.actions.onConnectGatewayInstance('gw-2');
+  assert.deepEqual(routeEvents.at(-1), ['connect', 'gw-2']);
+
   bareState.settingsGatewayId = stored[0].id;
   stored[0].username = 'keepuser';
   await gwCtrlBare.actions.onRemoveGateway(stored.at(-1).id);
