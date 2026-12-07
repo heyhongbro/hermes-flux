@@ -318,6 +318,27 @@ export function buildSha256Sums(artifacts) {
     .concat(artifacts.length > 0 ? '\n' : '');
 }
 
+/** 递归扫描暂存目录产物，兼容 upload-artifact@v4 保留的 app-win/ 等子目录。 */
+export function collectStagingFiles(rootDir) {
+  if (!fs.existsSync(rootDir)) return [];
+  const results = [];
+  const walk = (dir) => {
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        results.push({ name: entry.name, filePath: fullPath });
+      }
+    }
+  };
+  walk(rootDir);
+  return results;
+}
+
 /** 扫描暂存目录产物并写出完整发布元数据（manifest.json、altstore-source.json、SHA256SUMS.txt 与重写后的 latest*.yml）。 */
 export function generateReleaseOutputs({
   stagingDir,
@@ -337,13 +358,13 @@ export function generateReleaseOutputs({
   const downloadBase = `https://github.com/${repo}/releases/download/${tag}`;
 
   fs.mkdirSync(outDir, { recursive: true });
-  const entries = fs.readdirSync(stagingDir, { withFileTypes: true }).filter((e) => e.isFile());
+  const entries = collectStagingFiles(stagingDir);
 
   const artifacts = [];
   const rewrittenYmlFiles = [];
 
   for (const entry of entries) {
-    const srcPath = path.join(stagingDir, entry.name);
+    const srcPath = entry.filePath;
     if (/^latest.*\.yml$/i.test(entry.name)) {
       const rawYml = fs.readFileSync(srcPath, 'utf8');
       const rewritten = rewriteElectronUpdaterYml(rawYml, downloadBase);

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_RELEASE_REPO,
+  collectStagingFiles,
   generateReleaseOutputs,
   verifyRepoVersionAlignment,
 } from './release-manifests.mjs';
@@ -94,9 +95,9 @@ async function main() {
 
   // 合并二进制文件（不含未重写的 yml）与生成的元数据文件到统一上传列表
   const uploadFiles = [];
-  for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
-    if (entry.isFile() && !/^latest.*\.yml$/i.test(entry.name)) {
-      uploadFiles.push(path.join(stagingDir, entry.name));
+  for (const entry of collectStagingFiles(stagingDir)) {
+    if (!/^latest.*\.yml$/i.test(entry.name)) {
+      uploadFiles.push(entry.filePath);
     }
   }
   for (const entry of fs.readdirSync(outDir, { withFileTypes: true })) {

@@ -157,3 +157,48 @@ test('triggerCloudflareDeployHook skips when unset, validates https, and retries
   assert.equal(ok.triggered, true);
   assert.equal(ok.attempts, 2);
 });
+
+test('generateReleaseOutputs recursively collects nested Windows artifacts under app-win/ and app-win-portable/', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-release-nested-'));
+  try {
+    const stagingDir = path.join(tmpDir, 'staging');
+    const outDir = path.join(tmpDir, 'meta');
+    fs.mkdirSync(path.join(stagingDir, 'app-win'), { recursive: true });
+    fs.mkdirSync(path.join(stagingDir, 'app-win-portable'), { recursive: true });
+
+    fs.writeFileSync(path.join(stagingDir, 'app-win', 'Hermes-Flux-0.1.0-win-x64-setup.exe'), 'setup-exe');
+    fs.writeFileSync(
+      path.join(stagingDir, 'app-win', 'latest.yml'),
+      'version: 0.1.0\nfiles:\n  - url: Hermes-Flux-0.1.0-win-x64-setup.exe\npath: Hermes-Flux-0.1.0-win-x64-setup.exe\n',
+    );
+    fs.writeFileSync(
+      path.join(stagingDir, 'app-win-portable', 'Hermes-Flux-0.1.0-win-x64-portable.exe'),
+      'portable-exe',
+    );
+    fs.writeFileSync(path.join(stagingDir, 'Hermes-Flux-0.1.0-release.apk'), 'apk');
+
+    const result = generateReleaseOutputs({
+      stagingDir,
+      outDir,
+      version: '0.1.0',
+      repo: 'heyhongbro/hermes-flux',
+      updateOrigin: 'https://www.hermesflux.com',
+      publishedAt: '2026-12-07T12:00:00.000Z',
+    });
+
+    assert.equal(result.artifactCount, 3);
+    assert.ok(result.manifest.platforms['win-x64-nsis']);
+    assert.ok(result.manifest.platforms['win-x64-portable']);
+    assert.ok(result.manifest.platforms['android-apk']);
+    assert.ok(result.rewrittenYmlFiles.includes('latest.yml'));
+
+    const latestYml = fs.readFileSync(path.join(outDir, 'latest.yml'), 'utf8');
+    assert.match(latestYml, /https:\/\/github\.com\/heyhongbro\/hermes-flux\/releases\/download\/v0\.1\.0\/Hermes-Flux-0\.1\.0-win-x64-setup\.exe/);
+
+    const shaSums = fs.readFileSync(result.shaSumsPath, 'utf8');
+    assert.match(shaSums, /Hermes-Flux-0\.1\.0-win-x64-setup\.exe/);
+    assert.match(shaSums, /Hermes-Flux-0\.1\.0-win-x64-portable\.exe/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
