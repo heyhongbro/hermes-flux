@@ -313,6 +313,23 @@ test('Android 严格正式签名门禁与 APK 证书指纹解析', () => {
     warning: null,
   });
 
+  // 4b. 新版 apksigner 在 Signer #N 与 certificate DN 之间附带 SDK 范围括号
+  const sdkRangeApksignerOut = [
+    'Signer #1 (minSdkVersion=24, maxSdkVersion=2147483647) certificate DN: CN=Hermes Flux, O=Hermes Flux Studio, C=CN',
+    'Signer #1 (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: 324796f4e9ec791ab93a9a79f1c9e0c67bc5835a974f2444c5fdd784493b6ebf',
+  ].join('\n');
+  const sdkRangeCheck = evaluateAndroidApkCertCheck({
+    keytoolExitCode: 0,
+    stdout: sdkRangeApksignerOut,
+    signingRequired: true,
+  });
+  assert.equal(sdkRangeCheck.ok, true);
+  assert.equal(sdkRangeCheck.certInfo?.owner, 'CN=Hermes Flux, O=Hermes Flux Studio, C=CN');
+  assert.equal(
+    sdkRangeCheck.certInfo?.sha256,
+    '32:47:96:F4:E9:EC:79:1A:B9:3A:9A:79:F1:C9:E0:C6:7B:C5:83:5A:97:4F:24:44:C5:FD:D7:84:49:3B:6E:BF',
+  );
+
   // 7. findAndroidApksignerPath 探测 SDK build-tools 中最新版 apksigner
   assert.equal(findAndroidApksignerPath(''), null);
   assert.equal(findAndroidApksignerPath('/missing', { existsSync: () => false }), null);
