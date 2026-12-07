@@ -93,6 +93,7 @@ export type MultiGatewayCoordState = Pick<
   connectionReconnectAttempt?: number;
   connectionAuthError?: boolean;
   connectionReason?: string;
+  manualDisconnected?: boolean;
 };
 
 const mgwLog = createLogger('gateway');
@@ -152,6 +153,8 @@ export type CachedSliceSeedSnapshot = {
 
 export interface MultiGatewayCoordinator {
   syncPoolToState(): AggregatedMultiGatewayView;
+  setPoolOwnsSingleGateway(owned: boolean): void;
+  isPoolOwningSingleGateway(): boolean;
   seedCachedSlicesFromState(snapshot?: CachedSliceSeedSnapshot): boolean;
   refreshActiveOfflineState(): boolean;
   getClientForGateway(gatewayId?: string): HermesGatewayClient | null;
@@ -232,6 +235,7 @@ export function createMultiGatewayCoordinator(
 ): MultiGatewayCoordinator {
   const { runtime, getState, render } = deps;
   let hadMultiGatewayState = false;
+  let poolOwnsSingleGateway = false;
   const fallbackHandleRegistry = new SessionHandleRegistry();
   const handleRegistries = new Map<string, SessionHandleRegistry>();
   const streamRegistries = new Map<string, LiveStreamRegistry>();
@@ -289,7 +293,7 @@ export function createMultiGatewayCoordinator(
     health: GatewayPoolHealthSummary,
   ): void {
     const hasAuthError = health.slots.some((s) => Boolean(s.authError));
-    if (health.totalCount < 2 && !hadMultiGatewayState && !hasAuthError) {
+    if (health.totalCount < 2 && !hadMultiGatewayState && !poolOwnsSingleGateway && !hasAuthError) {
       return;
     }
     const prevPhase = state.connectionPhase;
@@ -410,6 +414,15 @@ export function createMultiGatewayCoordinator(
       state.sessions = view.sessions;
       state.groupRooms = view.groups;
       state.gatewayConnected = health.onlineCount > 0;
+    } else if (poolOwnsSingleGateway) {
+      if (health.totalCount === 0) {
+        poolOwnsSingleGateway = false;
+      } else {
+        state.profiles = projectProfileRows(state, view.profiles);
+        state.sessions = view.sessions;
+        state.groupRooms = view.groups;
+        state.gatewayConnected = health.onlineCount > 0;
+      }
     }
 
     if (health.totalCount === 1 && state.activeFocus && !state.activeFocus.gatewayId) {
@@ -610,6 +623,10 @@ export function createMultiGatewayCoordinator(
 
   return {
     syncPoolToState,
+    setPoolOwnsSingleGateway: (owned: boolean): void => {
+      poolOwnsSingleGateway = owned;
+    },
+    isPoolOwningSingleGateway: (): boolean => poolOwnsSingleGateway,
     seedCachedSlicesFromState,
     refreshActiveOfflineState,
     getClientForGateway: resolveClient,
@@ -832,6 +849,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     disconnectIds?: readonly string[];
   }): Promise<void>;
   isMultiGatewayConfigured(): boolean;
+  isPoolOwningSingleGateway(): boolean;
   wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult>;
 } {
   let coordinatorRef: MultiGatewayCoordinator | null = null;
@@ -922,7 +940,7 @@ export function createDesktopMultiGatewayWiring(deps: {
         deps.onMultiGatewayDisconnected?.(gwId);
       }
       coordinatorRef?.syncPoolToState();
-      if (isMultiGatewayConfigured()) {
+      if (isMultiGatewayConfigured() || coordinatorRef?.isPoolOwningSingleGateway()) {
         if (summary.onlineCount > 0) {
           deps.onRetireLegacyClient?.();
         }
@@ -1035,6 +1053,9 @@ export function createDesktopMultiGatewayWiring(deps: {
   }): Promise<void> {
     started = true;
     const configured = [...(options?.configs ?? loadGatewayConfigs())];
+    if (configured.length === 1 && runtime.getSlot(configured[0].id)?.connected) {
+      coordinator.setPoolOwnsSingleGateway(true);
+    }
     const migrationPromise = ensureLegacyMigration(configured);
     runtime.syncGateways(configured);
     if (options?.disconnectIds) {
@@ -1054,7 +1075,12 @@ export function createDesktopMultiGatewayWiring(deps: {
       st.profilesPhase = 'ready';
       st.sessionsPhase = 'ready';
     } else if (connectTargets.length > 0 && options?.connectIds && options.connectIds.length > 0) {
+      coordinator.setPoolOwnsSingleGateway(true);
       await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
+      const st = deps.getState();
+      st.manualDisconnected = false;
+      st.profilesPhase = 'ready';
+      st.sessionsPhase = 'ready';
       deps.onRetireLegacyClient?.();
       deps.onPrimaryClientChange?.(runtime.getClient());
     }
@@ -1101,7 +1127,15 @@ export function createDesktopMultiGatewayWiring(deps: {
     return 'alive';
   }
 
-  return { runtime, coordinator, bootstrap, syncConfiguredGateways, isMultiGatewayConfigured, wakeAllSlots };
+  return {
+    runtime,
+    coordinator,
+    bootstrap,
+    syncConfiguredGateways,
+    isMultiGatewayConfigured,
+    isPoolOwningSingleGateway: () => coordinator.isPoolOwningSingleGateway(),
+    wakeAllSlots,
+  };
 }
 
 /** 读取已配置的多网关 ID 列表（供冷启动缓存恢复与分桶持久化复用）。 */
@@ -1370,6 +1404,7 @@ export function resolveSessionEnterPhase(
 export function createAppBootstrapGatewayHandlers(deps: {
   readonly multiGateway: {
     isMultiGatewayConfigured(): boolean;
+    isPoolOwningSingleGateway?: () => boolean;
     bootstrap(): Promise<void>;
     wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult | void>;
   };
@@ -1392,7 +1427,7 @@ export function createAppBootstrapGatewayHandlers(deps: {
       void deps.connectLegacy();
     },
     async onWakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
-      if (deps.multiGateway.isMultiGatewayConfigured()) {
+      if (deps.multiGateway.isMultiGatewayConfigured() || deps.multiGateway.isPoolOwningSingleGateway?.()) {
         const res = (await deps.multiGateway.wakeAllSlots(reason)) ?? 'alive';
         if (res !== 'disconnected') {
           await deps.syncOnResumeAlive();

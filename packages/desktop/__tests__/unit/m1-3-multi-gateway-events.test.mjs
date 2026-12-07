@@ -38,6 +38,7 @@ import {
   resolveBotNameForSession,
 } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
 import {
+  createAppBootstrapGatewayHandlers,
   createDesktopMultiGatewayWiring,
   createMultiGatewayCoordinator,
   resolveActiveLiveSessionId,
@@ -1114,6 +1115,225 @@ test('M1.3 syncConfiguredGateways: 单网关运行中新增第二台网关时退
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
     assert.ok(retireCalls >= 1, '单网关显式 connectIds 也应触发 onRetireLegacyClient');
+  } finally {
+    wiring?.runtime.dispose();
+    globalThis.WebSocket = origWs;
+    if (origLsDesc) Object.defineProperty(globalThis, 'localStorage', origLsDesc);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('M1.3 syncConfiguredGateways: 单网关 401 后通过设置连接池 slot 恢复时必须清除 401 横幅并同步智能体列表', async () => {
+  const origWs = globalThis.WebSocket;
+  const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const ls = createMemoryStorage({
+    hermes_flux_gateway_url: 'http://127.0.0.1:9119',
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+  globalThis.WebSocket = class extends MockSocket {
+    constructor(url) {
+      super(url);
+      queueMicrotask(() => this.open());
+    }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      if (frame.id == null) return;
+      let result = { ok: true };
+      if (frame.method === 'profiles.list') {
+        result = { profiles: [{ name: 'default', display_name: 'Default', active: true }] };
+      } else if (frame.method === 'sessions.list') {
+        result = { sessions: [] };
+      } else if (frame.method === 'groups.list') {
+        result = { rooms: [] };
+      }
+      queueMicrotask(() => {
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result }) });
+      });
+    }
+  };
+
+  let wiring;
+  try {
+    const state = createInitialState({ platform: 'android' });
+    state.gatewayUrl = 'http://127.0.0.1:9119';
+    state.gatewayConnected = false;
+    state.connectionAuthError = true;
+    state.connectionReason = '认证失败: 用户名或密码错误 (HTTP 401)';
+    state.connectionPhase = 'offline';
+    state.profiles = [];
+    let retireCalls = 0;
+
+    wiring = createDesktopMultiGatewayWiring({
+      getState: () => state,
+      getDesktopApi: () => ({
+        authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 12, ticket: 'tk-ok' }),
+      }),
+      isLegacyClientConnected: () => false,
+      onRetireLegacyClient: () => {
+        retireCalls += 1;
+      },
+      render: () => {},
+    });
+
+    const singleCfg = [{ id: '__default__', name: '127.0.0.1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' }];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
+
+    // Pure legacy mode without explicit pool connectIds should not clobber legacy state while slot is offline
+    await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: [] });
+    assert.equal(state.connectionAuthError, true);
+    assert.equal(state.profiles.length, 0);
+
+    // Updating/connecting the sole gateway via pool slot must clear 401 banner and sync profiles
+    await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
+    await flushMicrotasks();
+
+    assert.ok(retireCalls >= 1, '单网关池接管后应退役 legacy 客户端');
+    assert.equal(state.gatewayConnected, true);
+    assert.equal(state.connectionAuthError, false);
+    assert.equal(state.connectionReason, '');
+    assert.ok(state.connectionPhase === 'connected' || state.connectionPhase === 'synced');
+    assert.ok(
+      state.profiles.some((p) => p.name === 'default'),
+      '单网关池连接后首页必须同步出 default 智能体，不能显示暂无可用智能体',
+    );
+  } finally {
+    wiring?.runtime.dispose();
+    globalThis.WebSocket = origWs;
+    if (origLsDesc) Object.defineProperty(globalThis, 'localStorage', origLsDesc);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('M1.3 single-gateway pool lifecycle: disconnect clears primary client, 2->1->0 ownership, 401->recover, wakeAllSlots', async () => {
+  const origWs = globalThis.WebSocket;
+  const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const ls = createMemoryStorage({
+    hermes_flux_gateway_url: 'http://127.0.0.1:9119',
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+  globalThis.WebSocket = class extends MockSocket {
+    constructor(url) {
+      super(url);
+      queueMicrotask(() => this.open());
+    }
+    send(raw) {
+      const frame = JSON.parse(raw);
+      if (frame.id == null) return;
+      let result = { ok: true };
+      if (frame.method === 'profiles.list') {
+        result = { profiles: [{ name: 'default', display_name: 'Default', active: true }] };
+      } else if (frame.method === 'sessions.list') {
+        result = { sessions: [] };
+      } else if (frame.method === 'groups.list') {
+        result = { rooms: [] };
+      }
+      queueMicrotask(() => {
+        this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: frame.id, result }) });
+      });
+    }
+  };
+
+  let wiring;
+  try {
+    const state = createInitialState({ platform: 'android' });
+    state.gatewayUrl = 'http://127.0.0.1:9119';
+    state.manualDisconnected = true;
+    let authShouldFail = true;
+    const primaryClients = [];
+
+    wiring = createDesktopMultiGatewayWiring({
+      getState: () => state,
+      getDesktopApi: () => ({
+        authenticateGateway: async () =>
+          authShouldFail
+            ? { ok: false, authError: true, message: '认证失败: 用户名或密码错误 (HTTP 401)', latency: 8 }
+            : { ok: true, message: 'ok', latency: 9, ticket: 'tk-ok' },
+      }),
+      isLegacyClientConnected: () => false,
+      onPrimaryClientChange: (client) => {
+        primaryClients.push(client);
+      },
+      render: () => {},
+    });
+
+    const singleCfg = [{ id: '__default__', name: '127.0.0.1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' }];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
+
+    // 1. Single-gateway connectIds failing with 401 projects auth error and clears manualDisconnected
+    await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
+    await flushMicrotasks();
+    assert.equal(state.manualDisconnected, false);
+    assert.equal(state.connectionAuthError, true);
+    assert.match(state.connectionReason, /401/);
+    assert.equal(wiring.isPoolOwningSingleGateway(), true);
+
+    // 2. Retry succeeds -> clears 401, populates profiles, sets non-null primary client
+    authShouldFail = false;
+    await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
+    await flushMicrotasks();
+    assert.equal(state.gatewayConnected, true);
+    assert.equal(state.connectionAuthError, false);
+    assert.equal(state.connectionReason, '');
+    assert.ok(primaryClients.at(-1) !== null);
+
+    // 3. Disconnecting the pool-owned single gateway updates onPrimaryClientChange & gatewayConnected
+    const primaryCountBeforeDisconnect = primaryClients.length;
+    wiring.coordinator.disconnectGateway('__default__');
+    await flushMicrotasks();
+    assert.equal(state.gatewayConnected, false);
+    assert.ok(primaryClients.length > primaryCountBeforeDisconnect);
+    assert.equal(primaryClients.at(-1), wiring.runtime.getClient());
+    assert.equal(primaryClients.at(-1)?.getState(), 'DISCONNECTED');
+
+    // 4. Clearing all configs resets poolOwnsSingleGateway to false
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify([]));
+    await wiring.syncConfiguredGateways({ configs: [], connectIds: [] });
+    assert.equal(wiring.isPoolOwningSingleGateway(), false);
+
+    // 5. Removing 2nd gateway down to 1 preserves pool ownership across subsequent disconnect
+    const twoCfgs = [
+      { id: '__default__', name: 'gw1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' },
+      { id: 'gw-2', name: 'gw2', url: 'http://127.0.0.1:9120', enabled: true, routeKind: 'direct' },
+    ];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(twoCfgs));
+    await wiring.syncConfiguredGateways({ configs: twoCfgs, connectIds: ['__default__', 'gw-2'] });
+    await flushMicrotasks();
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
+    await wiring.syncConfiguredGateways({ configs: singleCfg, disconnectIds: ['gw-2'] });
+    assert.equal(wiring.isPoolOwningSingleGateway(), true);
+    const primaryCountBeforeSingleDisconnect = primaryClients.length;
+    wiring.coordinator.disconnectGateway('__default__');
+    await flushMicrotasks();
+    assert.equal(state.gatewayConnected, false);
+    assert.ok(primaryClients.length > primaryCountBeforeSingleDisconnect);
+    assert.equal(primaryClients.at(-1), wiring.runtime.getClient());
+    assert.equal(primaryClients.at(-1)?.getState(), 'DISCONNECTED');
+
+    // 6. createAppBootstrapGatewayHandlers.onWakeOrRetry uses wakeAllSlots when pool owns single gateway
+    let wakeAllCount = 0;
+    let wakeLegacyCount = 0;
+    const handlers = createAppBootstrapGatewayHandlers({
+      multiGateway: {
+        isMultiGatewayConfigured: () => false,
+        isPoolOwningSingleGateway: () => true,
+        bootstrap: async () => {},
+        wakeAllSlots: async () => {
+          wakeAllCount += 1;
+          return 'alive';
+        },
+      },
+      connectLegacy: () => {},
+      wakeLegacy: async () => {
+        wakeLegacyCount += 1;
+        return 'alive';
+      },
+      syncOnConnected: () => {},
+      syncOnResumeAlive: () => {},
+    });
+    const wakeRes = await handlers.onWakeOrRetry('resume');
+    assert.equal(wakeRes, 'alive');
+    assert.equal(wakeAllCount, 1);
+    assert.equal(wakeLegacyCount, 0);
   } finally {
     wiring?.runtime.dispose();
     globalThis.WebSocket = origWs;

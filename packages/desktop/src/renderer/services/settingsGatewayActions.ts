@@ -415,10 +415,15 @@ export function createSettingsGatewayController(
       },
 
       onConnectGatewayInstance: async (gatewayId: string) => {
-        if (deps.connectGatewayInstance) {
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
+        const missingSingleOrSlot =
+          configs.length <= 1 || (Boolean(deps.getGatewaySlot) && !deps.getGatewaySlot?.(gatewayId));
+        if (deps.syncConfiguredGateways && missingSingleOrSlot) {
+          await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
+        } else if (deps.connectGatewayInstance) {
           await deps.connectGatewayInstance(gatewayId);
         } else {
-          await deps.syncConfiguredGateways?.({ connectIds: [gatewayId] });
+          await deps.syncConfiguredGateways?.({ configs, connectIds: [gatewayId] });
         }
         deps.render();
       },
