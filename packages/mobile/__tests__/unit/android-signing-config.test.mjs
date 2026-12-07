@@ -330,6 +330,26 @@ test('Android 严格正式签名门禁与 APK 证书指纹解析', () => {
     '32:47:96:F4:E9:EC:79:1A:B9:3A:9A:79:F1:C9:E0:C6:7B:C5:83:5A:97:4F:24:44:C5:FD:D7:84:49:3B:6E:BF',
   );
 
+  // 4c. Android Build-Tools 36 apksigner 输出 `V3.0 Signer: certificate DN: ...`
+  const v3SignerApksignerOut = [
+    'V3.0 Signer: certificate DN: CN=Hermes Flux, OU=Mobile, O=Hermes Flux, L=Unknown, ST=Unknown, C=CN',
+    'V3.0 Signer: certificate SHA-256 digest: 324796f4e9ec791ab93a9a79f1c9e0c67bc5835a974f2444c5fdd784493b6ebf',
+  ].join('\n');
+  const v3SignerCheck = evaluateAndroidApkCertCheck({
+    keytoolExitCode: 0,
+    stdout: v3SignerApksignerOut,
+    signingRequired: true,
+  });
+  assert.equal(v3SignerCheck.ok, true);
+  assert.equal(
+    v3SignerCheck.certInfo?.owner,
+    'CN=Hermes Flux, OU=Mobile, O=Hermes Flux, L=Unknown, ST=Unknown, C=CN',
+  );
+  assert.equal(
+    v3SignerCheck.certInfo?.sha256,
+    '32:47:96:F4:E9:EC:79:1A:B9:3A:9A:79:F1:C9:E0:C6:7B:C5:83:5A:97:4F:24:44:C5:FD:D7:84:49:3B:6E:BF',
+  );
+
   // 7. findAndroidApksignerPath 探测 SDK build-tools 中最新版 apksigner
   assert.equal(findAndroidApksignerPath(''), null);
   assert.equal(findAndroidApksignerPath('/missing', { existsSync: () => false }), null);
