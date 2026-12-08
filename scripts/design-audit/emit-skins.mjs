@@ -55,6 +55,7 @@ const SLOTS = [
   { final: '--success', extractFrom: ['--jade-pulse'], aliases: ['--jade-pulse'] },
   { final: '--success-glow', extractFrom: ['--jade-glow'], aliases: ['--jade-glow'] },
   { final: '--warning', extractFrom: [], fallback: '#F59E0B', aliases: [] },
+  { final: '--info', extractFrom: [], fallback: '#3B82F6', aliases: [] },
   { final: '--destructive', extractFrom: ['--danger-color'], fallback: '#EF4444', aliases: ['--danger-color'] },
   { final: '--border', extractFrom: ['--border-medium'], aliases: ['--border-medium'] },
   { final: '--border-subtle', extractFrom: ['--border-subtle'], aliases: [] },
