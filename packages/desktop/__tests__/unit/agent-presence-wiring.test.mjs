@@ -147,8 +147,8 @@ test('在场指示器宿主接线守卫', async (t) => {
     const readStart = readSrc.indexOf('function readPresenceLayout');
     const readBody = readSrc.slice(readStart, readSrc.indexOf('\n}', readStart));
     assert.ok(readBody.includes('console.warn'), '读取失败必须留痕，禁止空 catch 吞掉');
-    assert.ok(readBody.includes("'dock'"), '必须识别 dock');
-    assert.ok(readBody.includes("'stage'"), '缺省必须回落 stage');
+    assert.ok(readBody.includes("'stage'"), '必须识别 stage');
+    assert.ok(readBody.includes("'dock'"), '缺省必须回落 dock');
   });
 
   await t.test('10. host 定位：dock 必须插进输入舱首位，stage 必须回到 pod 的流之后', () => {

@@ -284,13 +284,13 @@ export interface AppState {
 export const PRESENCE_LAYOUT_STORAGE_KEY = 'hermes_flux_presence_layout';
 
 export function readPresenceLayout(): 'stage' | 'dock' {
-  if (typeof localStorage === 'undefined') return 'stage';
+  if (typeof localStorage === 'undefined') return 'dock';
   try {
     const raw = localStorage.getItem(PRESENCE_LAYOUT_STORAGE_KEY);
-    return raw === 'dock' ? 'dock' : 'stage';
+    return raw === 'stage' ? 'stage' : 'dock';
   } catch (error) {
-    console.warn('[presence] failed to read layout preference; falling back to stage', error);
-    return 'stage';
+    console.warn('[presence] failed to read layout preference; falling back to dock', error);
+    return 'dock';
   }
 }
 

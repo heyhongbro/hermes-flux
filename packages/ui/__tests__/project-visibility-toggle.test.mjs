@@ -254,7 +254,7 @@ test('conversationOrgPrefs: hiddenProjectIds 默认值、归一化去重、持�
     showDoneSection: false,
     autoReopenOnSend: true,
     showGatewayBadge: false,
-    showRowSubtitle: false,
+    showRowSubtitle: true,
     hiddenProjectIds: ['p-1', 'p-2'],
   });
 

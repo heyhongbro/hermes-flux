@@ -966,7 +966,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         deps.render();
       },
       onPresenceLayoutChange: (layout) => {
-        state.presenceLayout = layout === 'dock' ? 'dock' : 'stage';
+        state.presenceLayout = layout === 'stage' ? 'stage' : 'dock';
         deps.writePresenceLayout(state.presenceLayout);
         deps.onPresenceLayoutChanged();
         deps.render();

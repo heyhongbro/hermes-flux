@@ -180,6 +180,14 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
         state.username = (doc.getElementById('onboarding-username') as HTMLInputElement)?.value || '';
         state.password = (doc.getElementById('onboarding-password') as HTMLInputElement)?.value || '';
         state.profileName = (doc.getElementById('onboarding-profile-name') as HTMLInputElement)?.value || 'default';
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('hermes_flux_gateway_url', state.gatewayUrl);
+          localStorage.setItem('hermes_aura_gateway_url', state.gatewayUrl);
+          localStorage.setItem('hermes_flux_username', state.username);
+          localStorage.setItem('hermes_aura_username', state.username);
+          localStorage.setItem('hermes_flux_profile', state.profileName);
+          localStorage.setItem('hermes_aura_profile', state.profileName);
+        }
         syncGatewaySecret(urlInput, state.password);
         connect();
       };

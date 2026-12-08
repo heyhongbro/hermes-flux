@@ -425,8 +425,8 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
   });
   assert.ok(renamingHtml.includes('id="rail-group-rename-input-room-1"'));
 
-  // 缺省 showRowSubtitle=false：舒朗单行模式（40px 行高 / 28px 头像 / 隐藏第二行摘要 / 单条骨架）
-  const singleLineDefault = renderLeftRailHtml({
+  // 默认 showRowSubtitle=true：双行展示（48px 行高 / 36px 头像 / 显示第二行摘要 / 双条骨架）
+  const dualLineDefault = renderLeftRailHtml({
     activeSessionId: 's-wang',
     activeFocus: { type: 'session', sessionId: 's-wang' },
     sessions: SESSIONS,
@@ -438,19 +438,17 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
     gatewayCount: 2,
     showGatewayBadge: true,
   });
-  assert.ok(singleLineDefault.includes('data-show-subtitle="false"'));
-  assert.ok(singleLineDefault.includes('data-single-line="true"'));
-  assert.ok(singleLineDefault.includes('min-h-10'));
-  assert.equal(singleLineDefault.includes('min-h-12'), false, '单行模式下常规列表行不得残留 48px 高度');
-  assert.match(singleLineDefault, /width="28" height="28"|width:\s*28px;\s*height:\s*28px/, '单行模式头像必须缩小至 28px');
-  assert.equal(singleLineDefault.includes('主中枢待命中'), false, '单行模式 BOT 行不得渲染副标题');
-  assert.equal(singleLineDefault.includes('收敛最终接口方案'), false, '单行模式群聊行不得渲染副标题');
-  assert.equal(singleLineDefault.includes('查看日志堆栈'), false, '单行模式会话行不得渲染副标题');
-  assert.ok(loadingHtml.includes('size-7'), '单行模式骨架头像必须为 28px (size-7)');
-  assert.equal(loadingHtml.includes('h-4 w-1/2'), false, '单行模式骨架不得渲染第二条副标题占位条');
+  assert.ok(dualLineDefault.includes('data-show-subtitle="true"'));
+  assert.ok(dualLineDefault.includes('min-h-12'));
+  assert.match(dualLineDefault, /width="36" height="36"|width:\s*36px;\s*height:\s*36px/);
+  assert.ok(dualLineDefault.includes('主中枢待命中'), '默认双行模式 BOT 行必须渲染副标题');
+  assert.ok(dualLineDefault.includes('收敛最终接口方案'), '默认双行模式群聊行必须渲染副标题');
+  assert.ok(dualLineDefault.includes('查看日志堆栈'), '默认双行模式会话行必须渲染副标题');
+  assert.ok(loadingHtml.includes('size-9'), '默认双行模式骨架头像必须为 36px (size-9)');
+  assert.ok(loadingHtml.includes('h-4 w-1/2'), '默认双行模式骨架必须渲染第二条副标题占位条');
 
-  // showRowSubtitle=true：恢复双行展示（48px 行高 / 36px 头像 / 显示第二行摘要 / 双条骨架）
-  const dualLineEnabled = renderLeftRailHtml({
+  // showRowSubtitle=false：舒朗单行模式（40px 行高 / 28px 头像 / 隐藏第二行摘要 / 单条骨架）
+  const singleLineDisabled = renderLeftRailHtml({
     activeSessionId: 's-wang',
     activeFocus: { type: 'session', sessionId: 's-wang' },
     sessions: SESSIONS,
@@ -459,16 +457,18 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
     groups: GROUPS,
     searchQuery: '',
     collapsed: false,
-    showRowSubtitle: true,
+    showRowSubtitle: false,
   });
-  assert.ok(dualLineEnabled.includes('data-show-subtitle="true"'));
-  assert.ok(dualLineEnabled.includes('min-h-12'));
-  assert.match(dualLineEnabled, /width="36" height="36"|width:\s*36px;\s*height:\s*36px/);
-  assert.ok(dualLineEnabled.includes('主中枢待命中'), '开启副标题开关后 BOT 行必须恢复摘要');
-  assert.ok(dualLineEnabled.includes('收敛最终接口方案'), '开启副标题开关后群聊行必须恢复摘要');
-  assert.ok(dualLineEnabled.includes('查看日志堆栈'), '开启副标题开关后会话行必须恢复摘要');
+  assert.ok(singleLineDisabled.includes('data-show-subtitle="false"'));
+  assert.ok(singleLineDisabled.includes('data-single-line="true"'));
+  assert.ok(singleLineDisabled.includes('min-h-10'));
+  assert.equal(singleLineDisabled.includes('min-h-12'), false, '单行模式下常规列表行不得残留 48px 高度');
+  assert.match(singleLineDisabled, /width="28" height="28"|width:\s*28px;\s*height:\s*28px/, '单行模式头像必须缩小至 28px');
+  assert.equal(singleLineDisabled.includes('主中枢待命中'), false, '单行模式 BOT 行不得渲染副标题');
+  assert.equal(singleLineDisabled.includes('收敛最终接口方案'), false, '单行模式群聊行不得渲染副标题');
+  assert.equal(singleLineDisabled.includes('查看日志堆栈'), false, '单行模式会话行不得渲染副标题');
 
-  const dualLineLoadingHtml = renderLeftRailHtml({
+  const singleLineLoadingHtml = renderLeftRailHtml({
     activeSessionId: '',
     sessions: [],
     profileName: 'default',
@@ -478,14 +478,14 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
     collapsed: false,
     profilesPhase: 'loading',
     sessionsPhase: 'loading',
-    showRowSubtitle: true,
+    showRowSubtitle: false,
   });
-  assert.ok(dualLineLoadingHtml.includes('size-9'));
-  assert.ok(dualLineLoadingHtml.includes('h-4 w-1/2'));
+  assert.ok(singleLineLoadingHtml.includes('size-7'));
+  assert.equal(singleLineLoadingHtml.includes('h-4 w-1/2'), false);
 
-  assert.equal(DEFAULT_CONVERSATION_ORG_PREFS.showRowSubtitle, false);
-  assert.equal(resolveConversationOrgPrefs({ showRowSubtitle: true }).showRowSubtitle, true);
-  assert.equal(resolveConversationOrgPrefs({ showRowSubtitle: 'invalid' }).showRowSubtitle, false);
+  assert.equal(DEFAULT_CONVERSATION_ORG_PREFS.showRowSubtitle, true);
+  assert.equal(resolveConversationOrgPrefs({ showRowSubtitle: false }).showRowSubtitle, false);
+  assert.equal(resolveConversationOrgPrefs({ showRowSubtitle: 'invalid' }).showRowSubtitle, true);
 
   const viaLeftRailHtml = renderToStaticMarkup(
     React.createElement(ReactLeftRail, {

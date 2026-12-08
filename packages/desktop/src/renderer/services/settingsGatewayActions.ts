@@ -127,7 +127,7 @@ export function buildSettingsGatewayItems(input: {
       slotHealth?.latencyMs ??
       (configs.length <= 1 && state.gatewayConnected ? state.gatewayLatencyMs : undefined);
     const knownPassword =
-      hasPasswordByGateway?.get(cfg.id) ?? (index === 0 ? Boolean(state.password) : false);
+      hasPasswordByGateway?.get(cfg.id) ?? (Boolean(cfg.credentialRef) || (index === 0 && Boolean(state.password)));
     return {
       id: cfg.id,
       name: cfg.name,
@@ -333,7 +333,9 @@ export function createSettingsGatewayController(
           }
           hasPasswordByGateway.set(gatewayId, true);
         } else if (normalizeGatewayOriginUrl(existing.url) !== normalizeGatewayOriginUrl(cleanUrl)) {
-          hasPasswordByGateway.delete(gatewayId);
+          const { credentialRef: _droppedRef, ...withoutRef } = updated;
+          updated = withoutRef;
+          hasPasswordByGateway.set(gatewayId, false);
         }
         const nextConfigs = upsertGatewayConfig(configs, updated);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
