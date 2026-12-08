@@ -52,6 +52,7 @@ import { MobileNewChatSheet } from './MobileNewChatSheet.js';
 import { MobileSubagentSheet } from './MobileSubagentSheet.js';
 import { MobileSettingsPage } from './MobileSettingsPage.js';
 import { MobileBotSubpagePanel, MobileBotWizardSheet } from './MobileBotSubpage.js';
+import type { MobileAutomationOverlayState } from '../automation/MobileAutomationScreen.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
 import { MediaLightbox } from '../conversation/MediaLightbox.js';
 
@@ -84,6 +85,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [approvalPickerOpen, setApprovalPickerOpen] = React.useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
+  const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
 
   const dragRef = React.useRef<{
     active: boolean;
@@ -118,6 +120,12 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
       setProjectPickerOpen(false);
     }
   }, [snapshot.newChatOpen]);
+
+  React.useEffect(() => {
+    if (snapshot.homeTab !== 'automation') {
+      setAutomationOverlay(null);
+    }
+  }, [snapshot.homeTab]);
 
   const botWizardOpen = Boolean(snapshot.settingsSnapshot.botManagement?.wizard?.open);
   const mediaLightboxOpen = Boolean(snapshot.mediaLightbox && snapshot.mediaLightbox.items.length > 0);
@@ -155,6 +163,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         settingsOpen: snapshot.settingsOpen,
         settingsSubpage: snapshot.settingsSubpage,
         botSubpage: snapshot.botSubpage,
+        automationOverlayOpen: Boolean(automationOverlay),
         inspectorReaderOpen: snapshot.inspectorReaderOpen,
       });
 
@@ -208,6 +217,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         case 'botBackToRoot':
           actions.onSelectBotSubpage(null);
           break;
+        case 'closeAutomationOverlay':
+          setAutomationOverlay(null);
+          break;
         case 'closeInspectorReader':
           actions.onCloseInspectorReader();
           break;
@@ -222,10 +234,10 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (anySheetOpen || snapshot.settingsOpen || snapshot.searchOpen || snapshot.botSubpage !== null) return;
+    if (anySheetOpen || snapshot.settingsOpen || snapshot.searchOpen || snapshot.botSubpage !== null || automationOverlay !== null) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     if (shouldIgnoreSwipeTarget(event.target)) return;
 
@@ -389,6 +401,11 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             backgroundWaitingSummaries={snapshot.backgroundWaitingSummaries}
             resolveWaitingEntityLabel={resolveWaitingEntityLabel}
             onSelectWaitingSummary={actions.onSelectWaitingSummary}
+            automationSnapshot={snapshot.automationSnapshot}
+            automationActions={actions.automationActions}
+            automationOverlay={automationOverlay}
+            onChangeAutomationOverlay={setAutomationOverlay}
+            onOpenBotAutomation={actions.onOpenBotAutomation}
           />
 
           <MobileConversationScreen

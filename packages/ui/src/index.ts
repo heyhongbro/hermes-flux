@@ -221,6 +221,7 @@ export {
 } from './components-react/ConnectionStatusPill.js';
 export * from './components-react/settings/index.js';
 export * from './components-react/learning/index.js';
+export * from './components-react/automation/index.js';
 export { getStatusBarSnapshot, getTitlebarSnapshot } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';

@@ -18,7 +18,7 @@
 
 import * as React from 'react';
 import type { BackgroundWaitingSummary, GatewayConnectionPhase } from '@hermes-flux/core';
-import { ChevronRight, MessageSquare, Plus, Search, Settings } from 'lucide-react';
+import { CalendarClock, ChevronRight, MessageSquare, Plus, Search, Settings } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
@@ -33,6 +33,11 @@ import type {
 } from './mobileShellModel.js';
 import { MobileEntityRow } from './MobileEntityRow.js';
 import { MobileBotHubScreen } from './MobileBotHubScreen.js';
+import {
+  MobileAutomationScreen,
+  type MobileAutomationOverlayState,
+} from '../automation/MobileAutomationScreen.js';
+import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '../automation/types.js';
 import type { MobileActionSheetState, MobileModelOption } from './types.js';
 
 export interface MobileHomeScreenProps {
@@ -68,6 +73,11 @@ export interface MobileHomeScreenProps {
   backgroundWaitingSummaries?: readonly BackgroundWaitingSummary[];
   resolveWaitingEntityLabel?: (summary: BackgroundWaitingSummary) => string;
   onSelectWaitingSummary?: (summary: BackgroundWaitingSummary) => void;
+  automationSnapshot?: AutomationDashboardSnapshot;
+  automationActions?: AutomationDashboardActions;
+  automationOverlay?: MobileAutomationOverlayState;
+  onChangeAutomationOverlay?: (next: MobileAutomationOverlayState) => void;
+  onOpenBotAutomation?: (botName: string) => void;
 }
 
 const FOLDER_LONG_PRESS_MS = 480;
@@ -198,8 +208,65 @@ export function MobileHomeScreen({
   backgroundWaitingSummaries = [],
   resolveWaitingEntityLabel,
   onSelectWaitingSummary,
+  automationSnapshot,
+  automationActions,
+  automationOverlay = null,
+  onChangeAutomationOverlay,
+  onOpenBotAutomation,
 }: MobileHomeScreenProps): React.ReactElement {
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [localOverlay, setLocalOverlay] = React.useState<MobileAutomationOverlayState>(null);
+  const effectiveOverlay = onChangeAutomationOverlay ? automationOverlay : localOverlay;
+  const setEffectiveOverlay = onChangeAutomationOverlay ?? setLocalOverlay;
+
+  const fallbackAutomationSnapshot: AutomationDashboardSnapshot = React.useMemo(
+    () =>
+      automationSnapshot ?? {
+        isOpen: true,
+        activeTab: 'jobs',
+        gatewayConnected,
+        profileFilter: 'all',
+        profiles: allProfiles.map((p) => ({
+          id: p.name,
+          displayName: p.displayName || p.name,
+          avatar: p.avatar,
+          isDefault: p.isDefault,
+        })),
+        jobsState: { status: 'ready', data: [] },
+        blueprintsState: { status: 'ready', data: [] },
+        runStatesByJobId: {},
+        pendingJobIds: [],
+      },
+    [automationSnapshot, gatewayConnected, allProfiles],
+  );
+
+  const fallbackAutomationActions: AutomationDashboardActions = React.useMemo(
+    () =>
+      automationActions ?? {
+        onClose: () => onSelectHomeTab('chats'),
+        onOpenGatewaySettings: onOpenSettingsGateway,
+        onRefresh: () => {},
+        onCreateJob: async () => ({ ok: false }),
+        onTogglePauseJob: async () => ({ ok: false }),
+        onDeleteJob: async () => ({ ok: false }),
+        onRunJobNow: async () => ({ ok: false }),
+        onPrefillChatCommand: () => {},
+        onCopyText: async () => false,
+        onNotify: () => {},
+      },
+    [automationActions, onSelectHomeTab, onOpenSettingsGateway],
+  );
+
+  const automationJobs =
+    fallbackAutomationSnapshot.jobsState.status === 'ready'
+      ? fallbackAutomationSnapshot.jobsState.data
+      : [];
+  const activeBotCronCount = React.useMemo(() => {
+    const viewBotId = settingsSnapshot?.botManagement?.activeBotId || activeBotName;
+    if (!viewBotId) return 0;
+    const lower = viewBotId.toLowerCase();
+    return automationJobs.filter((j) => j.enabled && j.profile.toLowerCase() === lower).length;
+  }, [automationJobs, settingsSnapshot?.botManagement?.activeBotId, activeBotName]);
 
   React.useEffect(() => {
     if (searchOpen) {
@@ -352,6 +419,18 @@ export function MobileHomeScreen({
               >
                 <BotHubDotsIcon />
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={homeTab === 'automation'}
+                aria-label={t('automation.navLabel')}
+                data-testid="mobile-tab-automation"
+                className="m-float-seg__btn"
+                data-active={homeTab === 'automation' ? 'true' : 'false'}
+                onClick={() => onSelectHomeTab('automation')}
+              >
+                <CalendarClock size={17} strokeWidth={1.9} />
+              </button>
             </div>
 
             <div className="m-float-topbar__right m-no-swipe">
@@ -376,6 +455,16 @@ export function MobileHomeScreen({
                     <Plus size={20} strokeWidth={1.95} />
                   </button>
                 </>
+              ) : homeTab === 'automation' ? (
+                <button
+                  type="button"
+                  className="m-float-circle-btn"
+                  data-testid="mobile-automation-create-trigger"
+                  aria-label={t('automation.newJobBtn')}
+                  onClick={() => setEffectiveOverlay({ kind: 'create' })}
+                >
+                  <Plus size={20} strokeWidth={1.95} />
+                </button>
               ) : (
                 <button
                   type="button"
@@ -412,8 +501,18 @@ export function MobileHomeScreen({
           onSelectBotSubpage={onSelectBotSubpage}
           onOpenBotChat={onSelectBot}
           onOpenSettingsGateway={onOpenSettingsGateway}
+          onOpenBotAutomation={onOpenBotAutomation}
+          botCronCount={activeBotCronCount}
           onHapticSelection={onHapticSelection}
           settingsActions={settingsActions}
+        />
+      ) : homeTab === 'automation' ? (
+        <MobileAutomationScreen
+          snapshot={fallbackAutomationSnapshot}
+          actions={fallbackAutomationActions}
+          overlay={effectiveOverlay}
+          onChangeOverlay={setEffectiveOverlay}
+          onOpenSettingsGateway={onOpenSettingsGateway}
         />
       ) : (
         <div className="m-home__scroll">

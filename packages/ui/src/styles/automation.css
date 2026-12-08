@@ -1,0 +1,22 @@
+/* ==========================================================================
+   定时任务与自动化蓝图看板样式 (Automation Dashboard · Shared Tokens Only)
+   严禁出现硬编码色相、scroll-behavior: smooth 或未消费动画。
+   ========================================================================== */
+
+.flux-automation-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+}
+
+.flux-auto-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.flux-auto-dialog-scroll {
+  max-height: 86vh;
+  overflow-y: auto;
+}

@@ -22,6 +22,7 @@ import { zhGallery, enGallery } from './messages/gallery.js';
 import { zhStatusPod, enStatusPod } from './messages/statusPod.js';
 import { zhMobile, enMobile } from './messages/mobile.js';
 import { zhInteractive, enInteractive } from './messages/interactive.js';
+import { zhAutomation, enAutomation } from './messages/automation.js';
 
 export const zhDict = {
   ...zhChrome,
@@ -36,6 +37,7 @@ export const zhDict = {
   ...zhStatusPod,
   ...zhMobile,
   ...zhInteractive,
+  ...zhAutomation,
 } as const;
 
 export type I18nKey = keyof typeof zhDict;
@@ -53,6 +55,7 @@ export const enDict: Record<I18nKey, string> = {
   ...enStatusPod,
   ...enMobile,
   ...enInteractive,
+  ...enAutomation,
 };
 export type Locale = 'zh-CN' | 'en-US';
 export const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = {
