@@ -1745,6 +1745,34 @@
       "ok": false,
       "skipped": true,
       "reason": "MCP OAuth cancellation requires an in-flight authorization session_id; explicitly skipped in offline probes and guarded by service and inline panel unit tests."
+    },
+    {
+      "module": "cron",
+      "method": "cron.manage",
+      "ok": false,
+      "skipped": true,
+      "reason": "Cron schedule management mutates persisted scheduler jobs on a live gateway (including pause/resume/remove using name as job identifier and -32601 REST fallback); explicitly skipped in offline probes and guarded by automationService and core cron normalizer unit tests."
+    },
+    {
+      "module": "cron",
+      "method": "cron.submit",
+      "ok": false,
+      "skipped": true,
+      "reason": "Ad-hoc cron execution queues a background turn on a live gateway; explicitly skipped in offline probes and guarded by automationService and -32601 REST fallback unit tests."
+    },
+    {
+      "module": "cron",
+      "method": "cron.status",
+      "ok": false,
+      "skipped": true,
+      "reason": "Cron run status polling requires an active admission_id and session_id from a live cron.submit call; explicitly skipped in offline probes and guarded by automationService polling unit tests."
+    },
+    {
+      "module": "cron",
+      "method": "cron.cancel",
+      "ok": false,
+      "skipped": true,
+      "reason": "Cron run cancellation requires an in-flight admission_id and session_id on a live gateway; explicitly skipped in offline probes and guarded by automationService unit tests."
     }
   ],
   "note": "Main baseline recorded from 0.22.5; extensions module (mcp.servers.status / skills.manage / skills.reload) recorded from 0.21.6 @ 2026-11-08T13:22:20.724Z, annotated per entry with gatewayVersion."

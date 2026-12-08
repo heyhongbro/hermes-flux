@@ -9,7 +9,7 @@
 | Contract source | `apps/shared/src/gateway-contract.generated.ts` (generated from gateway Pydantic models) |
 | Contract fingerprint | `e3cf16a3d9832437…` |
 | Synced at | 2026-11-12T09:29:35.736Z |
-| Total contract methods | 290 (85 used in this repo; only used methods are documented) |
+| Total contract methods | 290 (89 used in this repo; only used methods are documented) |
 | Total contract events | 74 |
 | Probed gateway version | 0.22.5 |
 | Probe recorded at | 2026-11-01T01:59:35.303Z |
