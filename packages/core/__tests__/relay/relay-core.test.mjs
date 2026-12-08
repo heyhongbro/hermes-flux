@@ -966,7 +966,10 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
             }
           });
         },
-        close: (code = 1000, reason = '') => onCloseCb(code, reason),
+        close: (code = 1000, reason = '') => {
+          onCloseCb(code, reason);
+          globalThis.__relayTestOnClose?.(code);
+        },
         onOpen: (h) => { queueMicrotask(() => h()); return () => {}; },
         onBinaryMessage: (h) => { onMsgCb = h; return () => {}; },
         onClose: (h) => { onCloseCb = h; return () => {}; },
@@ -989,5 +992,22 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
   const res = await reqPromise;
   assert.equal(res.status, 200);
   assert.ok(encryptedCount >= 2);
+
+  // Corrupted post-handshake NoiseData must tear down tunnel instead of silently wedging
+  const closedPromise = new Promise((resolve) => {
+    globalThis.__relayTestOnClose = resolve;
+  });
+  onMsgCb(
+    encodeTunnelFrame({
+      version: 1,
+      clientId: 'c1',
+      transportEpoch: 0,
+      body: { kind: 'noiseData', value: { ciphertext: new Uint8Array(32).fill(0xff) } },
+    }),
+  );
+  await closedPromise;
+  delete globalThis.__relayTestOnClose;
+  assert.equal(client.isConnected(), false);
+
   mgr.disposeAll();
 });

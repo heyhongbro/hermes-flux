@@ -508,11 +508,13 @@ async function start() {
     }
 
     // 1c. 浏览器直跑内存密钥库接口（严格同源 + Host + Sec-Fetch-Site + 启动期 CSRF Token 校验）
+    const isReservedRelaySecretKey = (k) => typeof k === 'string' && k.trim().toLowerCase().startsWith('relay:');
     if (url.pathname === '/__secret/set') {
       if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
       const body = await readBody(req);
       const key = typeof body?.key === 'string' ? body.key.trim() : '';
       if (!key) return sendJson({ ok: false });
+      if (isReservedRelaySecretKey(key)) return sendJson({ error: 'Forbidden' }, 403);
       secretStore.set(key, String(body?.value ?? ''));
       return sendJson({ ok: true });
     }
@@ -522,6 +524,7 @@ async function start() {
       const body = await readBody(req);
       const key = typeof body?.key === 'string' ? body.key.trim() : '';
       if (!key) return sendJson({ value: null });
+      if (isReservedRelaySecretKey(key)) return sendJson({ error: 'Forbidden' }, 403);
       return sendJson({ value: secretStore.has(key) ? secretStore.get(key) : null });
     }
 
@@ -530,6 +533,7 @@ async function start() {
       const body = await readBody(req);
       const key = typeof body?.key === 'string' ? body.key.trim() : '';
       if (!key) return sendJson({ ok: false });
+      if (isReservedRelaySecretKey(key)) return sendJson({ error: 'Forbidden' }, 403);
       return sendJson({ ok: secretStore.delete(key) });
     }
 
@@ -538,12 +542,13 @@ async function start() {
       const body = await readBody(req);
       const key = typeof body?.key === 'string' ? body.key.trim() : '';
       if (!key) return sendJson({ has: false });
+      if (isReservedRelaySecretKey(key)) return sendJson({ error: 'Forbidden' }, 403);
       return sendJson({ has: secretStore.has(key) });
     }
 
     if (url.pathname === '/__secret/list') {
       if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
-      return sendJson({ keys: Array.from(secretStore.keys()) });
+      return sendJson({ keys: Array.from(secretStore.keys()).filter((k) => !isReservedRelaySecretKey(k)) });
     }
 
     // 2. 网关 REST 代理

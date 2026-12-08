@@ -189,12 +189,36 @@ test('DesktopRelayAccountService persists client identity & session in SecretSto
   assert.equal(svc.disconnectInstance('inst_demo'), true);
   connected = false;
 
+  const connMismatch = await svc.connectInstance({
+    instanceId: 'inst_demo',
+    gwPubKeyHex: '11'.repeat(32),
+    label: 'explicit-label',
+  });
+  assert.equal(connMismatch.ok, false);
+  assert.match(connMismatch.error, /gwPubKey mismatch/i);
+
   const connExplicit = await svc.connectInstance({
     instanceId: 'inst_demo',
     gwPubKeyHex: '22'.repeat(32),
     label: 'explicit-label',
   });
   assert.equal(connExplicit.ok, true);
+
+  // Persisted gwPubKey pin survives service restart
+  svc.disconnectInstance('inst_demo');
+  connected = false;
+  const svcRestarted = createDesktopRelayAccountService({
+    relayBridge: fakeBridge,
+    getSecretStore: () => store,
+    accountClient,
+    hostname: 'win-test',
+  });
+  const afterRestartSwap = await svcRestarted.connectInstance({
+    instanceId: 'inst_demo',
+    gwPubKeyHex: '33'.repeat(32),
+  });
+  assert.equal(afterRestartSwap.ok, false);
+  assert.match(afterRestartSwap.error, /gwPubKey mismatch/i);
 
   // Corrupted secret store JSON + network error branch
   await store.setSecret('relay:account-session:v1', '{broken-json');

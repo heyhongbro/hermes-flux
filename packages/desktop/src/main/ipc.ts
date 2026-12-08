@@ -160,29 +160,47 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
     return lazySecretStore;
   };
 
+  const isReservedMainSecretKey = (key: string): boolean =>
+    typeof key === 'string' && key.trim().toLowerCase().startsWith('relay:');
+
   ipcMain.removeHandler('secret:set');
-  ipcMain.handle('secret:set', (_event, key: string, value: string) =>
-    getSecretStore().setSecret(key, value),
-  );
+  ipcMain.handle('secret:set', (_event, key: string, value: string) => {
+    if (isReservedMainSecretKey(key)) {
+      throw new Error('Access denied to reserved main-process secret key');
+    }
+    return getSecretStore().setSecret(key, value);
+  });
   ipcMain.removeHandler('secret:get');
-  ipcMain.handle('secret:get', (_event, key: string) =>
-    getSecretStore().getSecret(key),
-  );
+  ipcMain.handle('secret:get', (_event, key: string) => {
+    if (isReservedMainSecretKey(key)) {
+      throw new Error('Access denied to reserved main-process secret key');
+    }
+    return getSecretStore().getSecret(key);
+  });
   ipcMain.removeHandler('secret:get-status');
-  ipcMain.handle('secret:get-status', (_event, key: string) =>
-    getSecretStore().getSecretWithStatus(key),
-  );
+  ipcMain.handle('secret:get-status', (_event, key: string) => {
+    if (isReservedMainSecretKey(key)) {
+      throw new Error('Access denied to reserved main-process secret key');
+    }
+    return getSecretStore().getSecretWithStatus(key);
+  });
   ipcMain.removeHandler('secret:delete');
-  ipcMain.handle('secret:delete', (_event, key: string) =>
-    getSecretStore().deleteSecret(key),
-  );
+  ipcMain.handle('secret:delete', (_event, key: string) => {
+    if (isReservedMainSecretKey(key)) {
+      throw new Error('Access denied to reserved main-process secret key');
+    }
+    return getSecretStore().deleteSecret(key);
+  });
   ipcMain.removeHandler('secret:has');
-  ipcMain.handle('secret:has', (_event, key: string) =>
-    getSecretStore().hasSecret(key),
-  );
+  ipcMain.handle('secret:has', (_event, key: string) => {
+    if (isReservedMainSecretKey(key)) {
+      throw new Error('Access denied to reserved main-process secret key');
+    }
+    return getSecretStore().hasSecret(key);
+  });
   ipcMain.removeHandler('secret:list');
-  ipcMain.handle('secret:list', () =>
-    getSecretStore().listSecretKeys(),
+  ipcMain.handle('secret:list', async () =>
+    (await getSecretStore().listSecretKeys()).filter((k) => !isReservedMainSecretKey(k)),
   );
 
   const relayAccountService = createDesktopRelayAccountService({

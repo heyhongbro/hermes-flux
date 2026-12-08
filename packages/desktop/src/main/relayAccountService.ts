@@ -22,6 +22,7 @@ import type { SecretStore } from './secretStore.js';
 
 const RELAY_IDENTITY_SECRET_KEY = 'relay:client-identity:v1';
 const RELAY_SESSION_SECRET_KEY = 'relay:account-session:v1';
+const RELAY_PINNED_GW_KEYS_SECRET_KEY = 'relay:pinned-gw-keys:v1';
 
 interface StoredClientIdentity {
   deviceId: string;
@@ -139,6 +140,25 @@ export function createDesktopRelayAccountService(deps: {
   async function readStoredSession(): Promise<StoredAccountSession | null> {
     const store = deps.getSecretStore();
     return parseJsonSafe<StoredAccountSession>(await store.getSecret(RELAY_SESSION_SECRET_KEY));
+  }
+
+  async function readPinnedGwKeys(): Promise<Record<string, string>> {
+    const store = deps.getSecretStore();
+    const parsed = parseJsonSafe<Record<string, unknown>>(
+      await store.getSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY),
+    );
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v)) {
+        out[k.trim().toLowerCase()] = v.toLowerCase();
+      }
+    }
+    return out;
+  }
+
+  async function savePinnedGwKeys(pins: Record<string, string>): Promise<void> {
+    await deps.getSecretStore().setSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY, JSON.stringify(pins));
   }
 
   function closeAllRpcSockets(): void {
@@ -317,6 +337,15 @@ export function createDesktopRelayAccountService(deps: {
             gwPubKeyHex = found.gwPubKeyHex;
           }
 
+          const normGwHex = gwPubKeyHex.trim().toLowerCase();
+          const pins = await readPinnedGwKeys();
+          if (pins[normId] && pins[normId] !== normGwHex) {
+            return {
+              ok: false,
+              error: `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
+            };
+          }
+
           await accountClient.authorizeDevice({
             controlPlaneUrl: session.controlPlaneUrl,
             sessionToken: session.sessionToken,
@@ -344,6 +373,10 @@ export function createDesktopRelayAccountService(deps: {
             transportFactory,
           });
           await client.connect();
+          if (!pins[normId]) {
+            pins[normId] = normGwHex;
+            await savePinnedGwKeys(pins);
+          }
           activePopMeta.set(normId, {
             popId: assign.primaryPop.popId,
             regionId: assign.primaryPop.regionId,

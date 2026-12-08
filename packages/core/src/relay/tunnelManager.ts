@@ -213,6 +213,25 @@ export class RelayTunnelClient {
       let handshakeDone = false;
       let inboundQueue: Promise<void> = Promise.resolve();
 
+      const abortTunnel = (err: Error): void => {
+        const msg = err.message || 'TUNNEL_PROTOCOL_ERROR';
+        this.mux?.closeAllStreams(msg);
+        this.ws = null;
+        this.txPair = null;
+        this.mux = null;
+        this.wakeSendCreditWaiters();
+        try {
+          ws.close(1002, 'TUNNEL_PROTOCOL_ERROR');
+          // gate-degrade: ws.close may throw if transport is already closed
+        } catch {
+          // ignore
+        }
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
@@ -223,7 +242,7 @@ export class RelayTunnelClient {
         reject(err);
       };
 
-      ws.onError((err) => fail(err));
+      ws.onError((err) => abortTunnel(err));
       ws.onClose((code, reason) => {
         if (code === WS_CLOSE_SESSION_DISPLACED) {
           this.displaced = true;
@@ -393,7 +412,7 @@ export class RelayTunnelClient {
           })
           .catch((err) => {
             const error = err instanceof Error ? err : new Error(String(err));
-            fail(error);
+            abortTunnel(error);
           });
       });
     });
