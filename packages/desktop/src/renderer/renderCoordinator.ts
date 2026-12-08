@@ -178,8 +178,9 @@ export interface RenderCoordinatorDeps {
   syncPromptNavigatorMeta: () => void;
   syncPromptNavigator: () => void;
 
-  // 设置中心
+  // 设置中心与自动化看板
   syncReactSettings: () => void;
+  syncReactAutomation?: () => void;
   ensureSettingsSectionData: (section: SettingsSectionId) => void;
 
   // 在场指示器与连接胶囊
@@ -881,6 +882,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
     }
     deps.syncReactSettings();
+    deps.syncReactAutomation?.();
     syncReactNewChat();
     syncReactMessageList();
     deps.syncAgentPresenceHost();
@@ -1165,6 +1167,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           })}
 
           ${renderInspectionPod(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
+          <div id="react-automation-host" data-flux-island style="display: contents;"></div>
           </div><!-- /.flux-main-block -->
         </div>
 
@@ -1421,16 +1424,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
 
     logRender.debug('render', {
-      ms:
-        Math.round(
-          ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - renderStartedAt) * 10,
-        ) / 10,
-      messages: state.messages.length,
-      messagesChanged,
-      session: state.activeSessionId || '(none)',
-      forcedBottom,
-      pinBottom,
-      anchor: streamAnchor.id,
+      ms: Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - renderStartedAt) * 10) / 10,
+      messages: state.messages.length, messagesChanged, session: state.activeSessionId || '(none)', forcedBottom, pinBottom, anchor: streamAnchor.id,
     });
     lastRenderedScopeKey = currentScopeKey;
   }

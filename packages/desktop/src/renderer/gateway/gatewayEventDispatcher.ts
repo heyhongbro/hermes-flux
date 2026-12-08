@@ -141,6 +141,7 @@ export interface GatewayEventDispatcherDeps {
   readonly fetchModelOptions: () => Promise<void>;
   readonly fetchProjects: () => Promise<void>;
   readonly prefetchSlashCatalog: () => Promise<void>;
+  readonly onCronChanged?: (gatewayId?: string) => void;
 
   readonly armTurnWatchdog: () => void;
   feedTurnWatchdog?: TurnWatchdogFeeder;
@@ -1028,7 +1029,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     if (frameType === 'projects.changed' && focusMatchesSource) {
       void deps.fetchProjects();
     }
-
+    if (frameType === 'cron.changed') deps.onCronChanged?.(sourceGatewayId);
     handleInspectorEvent(params, sourceGatewayId);
   }
 

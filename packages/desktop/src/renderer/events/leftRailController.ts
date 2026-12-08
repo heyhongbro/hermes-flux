@@ -77,6 +77,8 @@ export interface LeftRailControllerDeps {
   onRequestMarkDone?: (entityKind: 'session' | 'group', id: string, title: string, profile?: string, gatewayId?: string) => void;
   onRestoreDone?: (entityKind: 'session' | 'group', id: string, profile?: string, gatewayId?: string) => void;
   onSearchQueryChanged?: (query: string) => void;
+  onOpenAutomation?: () => void;
+  onCloseAutomation?: () => void;
   getMoveEntityContext?: (entityKind: 'session' | 'group', id: string, profile?: string, gatewayId?: string) => {
     isDone: boolean;
     currentContainerId: string | null;
@@ -87,6 +89,9 @@ export interface LeftRailControllerDeps {
 export class LeftRailController {
   private readonly deps: LeftRailControllerDeps;
   private readonly snapshotManager: LeftRailSnapshotManager;
+  private lastBaseSnapshot: LeftRailSnapshot | null = null;
+  private lastAutomationKey = '';
+  private lastMergedSnapshot: LeftRailSnapshot | null = null;
 
   constructor(deps: LeftRailControllerDeps) {
     this.deps = deps;
@@ -152,14 +157,17 @@ export class LeftRailController {
     return {
       onSelectSession: (sessionId: string, botName?: string, gatewayId?: string) => {
         deps.cancelColdStartFocus();
+        deps.onCloseAutomation?.();
         void deps.selectSession(sessionId, { botName, ...(gatewayId ? { gatewayId } : {}) });
       },
       onSelectBot: (profileName: string, gatewayId?: string) => {
         deps.cancelColdStartFocus();
+        deps.onCloseAutomation?.();
         void (gatewayId ? deps.openBotChat(profileName, gatewayId) : deps.openBotChat(profileName));
       },
       onSelectGroup: (roomId: string, gatewayId?: string) => {
         deps.cancelColdStartFocus();
+        deps.onCloseAutomation?.();
         void (gatewayId ? deps.openGroupRoom(roomId, gatewayId) : deps.openGroupRoom(roomId));
       },
       onOpenSessionMenu: (sessionId: string, title: string, x: number, y: number, profile?: string, gatewayId?: string) => {
@@ -283,6 +291,7 @@ export class LeftRailController {
       onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => {
         deps.beginLeftRailResize(event);
       },
+      ...(deps.onOpenAutomation ? { onOpenAutomation: () => deps.onOpenAutomation?.() } : {}),
     };
   }
 
@@ -336,7 +345,30 @@ export class LeftRailController {
   }
 
   getLeftRailSnapshot(): LeftRailSnapshot {
-    return this.snapshotManager.getSnapshot();
+    const base = this.snapshotManager.getSnapshot();
+    if (!this.deps.onOpenAutomation) return base;
+    const state = this.deps.getState();
+    const automationActive = Boolean(state.isAutomationOpen);
+    let automationActiveCount: number | undefined;
+    let automationErrorCount: number | undefined;
+    if (state.automationJobsState?.status === 'ready') {
+      const jobs = state.automationJobsState.data;
+      automationActiveCount = jobs.filter((j) => j.status === 'active').length;
+      automationErrorCount = jobs.filter((j) => j.status === 'error').length;
+    }
+    const autoKey = `${automationActive ? 1 : 0}:${automationActiveCount ?? ''}:${automationErrorCount ?? ''}`;
+    if (this.lastMergedSnapshot && this.lastBaseSnapshot === base && this.lastAutomationKey === autoKey) {
+      return this.lastMergedSnapshot;
+    }
+    this.lastBaseSnapshot = base;
+    this.lastAutomationKey = autoKey;
+    this.lastMergedSnapshot = {
+      ...base,
+      automationActive,
+      ...(automationActiveCount !== undefined ? { automationActiveCount } : {}),
+      ...(automationErrorCount !== undefined ? { automationErrorCount } : {}),
+    };
+    return this.lastMergedSnapshot;
   }
 }
 

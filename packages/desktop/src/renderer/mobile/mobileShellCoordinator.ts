@@ -59,6 +59,7 @@ import {
   type SettingsSectionId,
   type SettingsSnapshot,
 } from '@hermes-flux/ui';
+import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '@hermes-flux/ui';
 import {
   extractPathBasename,
   extractSessionDeliverables,
@@ -189,6 +190,7 @@ export interface MobileShellCoordinatorDeps {
     actions: MobileWorkspaceActions,
   ) => MobileWorkspaceMount;
   now?: () => number;
+  automationBridge?: { getSnapshot: () => AutomationDashboardSnapshot; getActions: () => AutomationDashboardActions; ensureLoaded: () => void; setProfileFilter: (profile: string) => void };
 }
 
 export interface MobileShellCoordinator {
@@ -647,16 +649,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
         answer: c.answer,
         status: c.status,
       })),
+      ...(deps.automationBridge ? { automationSnapshot: deps.automationBridge.getSnapshot() } : {}),
     };
   }
-
-  /**
-   * 按需加载 Bot Hub 配置域；若上次因离线停留在 `list_error`，则强制重拉花名册。
-   *
-   * 【设计意图 (Why)】防止用户断线停留在 Bot Hub 时连上网关后仍卡在旧 `list_error` 状态无法恢复。
-   * 【防范的历史坑 (Pitfall)】仅在 Tab 切换传 `force` 会遗漏“留在 Bot Hub 点击离线横幅连网 -> 关设置”与直接进子页两条路径。
-   * 【约束与规则 (Rules)】仅当 `botManagementStatus?.status === 'list_error'` 时传递 `force = true`，避免正常态重复拉取。
-   */
   const ensureBotHubData = (): void => {
     const shouldRetryList = deps.getState().botManagementStatus?.status === 'list_error';
     deps.ensureSettingsSectionData('agents', shouldRetryList);
@@ -698,12 +693,14 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     onSelectHomeTab: (tab) => {
       homeTab = tab;
       botSubpage = null;
-      if (tab === 'bots') {
-        searchOpen = false;
-        ensureBotHubData();
-      }
+      if (tab === 'bots') { searchOpen = false; ensureBotHubData(); }
+      else if (tab === 'automation') { searchOpen = false; deps.automationBridge?.ensureLoaded(); }
       deps.render();
     },
+    ...(deps.automationBridge ? {
+      automationActions: deps.automationBridge.getActions(),
+      onOpenBotAutomation: (botName: string) => { deps.automationBridge?.setProfileFilter(botName); homeTab = 'automation'; botSubpage = null; searchOpen = false; deps.automationBridge?.ensureLoaded(); deps.render(); },
+    } : {}),
     onSelectBotSubpage: (subpage) => {
       botSubpage = subpage;
       if (subpage !== null) {

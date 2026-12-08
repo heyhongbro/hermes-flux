@@ -31,6 +31,7 @@ export interface DropdownKeybindControllerDeps {
   getState: () => AppState;
   render: () => void;
   onToggleInspector?: () => void;
+  onCloseAutomation?: () => void;
   switchModel: (model: string, provider?: string) => Promise<void>;
   switchReasoning: (level: AppState['reasoningLevel']) => Promise<void>;
   modalInteractionController: {
@@ -348,6 +349,9 @@ export function createDropdownKeybindController(
         }
         if (state.isSettingsOpen) {
           deps.requestSettingsExit();
+        } else if (state.isAutomationOpen) {
+          if (deps.onCloseAutomation) deps.onCloseAutomation();
+          else { state.isAutomationOpen = false; deps.render(); }
         } else if (state.modelMenuOpen) {
           closeModelMenu();
         }
