@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { UpdatePanel, MobileHomeScreen, buildMobileHomeModel, setLocale } from '../dist/index.js';
 import { SettingsModal } from '../dist/components-react/settings/SettingsModal.js';
 import { hasPendingAppUpdate } from '../dist/components-react/settings/settingsModel.js';
+import { MobileMenuRow } from '../dist/components-react/mobile/MobileMenuPrimitives.js';
 import { MobileSettingsPage } from '../dist/components-react/mobile/MobileSettingsPage.js';
 
 function createReactHookDriver() {
@@ -594,4 +595,46 @@ test('MobileSettingsPage Option A About row shows blue update badge and hides st
   } finally {
     setLocale('zh-CN');
   }
+});
+
+test('MobileMenuRow renders default badge without dot and info badge with dot and testId', () => {
+  const defaultBadgeHtml = renderToStaticMarkup(
+    React.createElement(MobileMenuRow, {
+      icon: React.createElement('span', null, 'i'),
+      title: 'Row',
+      badge: '3',
+      testId: 'row-default',
+      onClick: () => {},
+    }),
+  );
+  assert.match(defaultBadgeHtml, /class="m-menu-row__badge"/);
+  assert.doesNotMatch(defaultBadgeHtml, /m-menu-row__badge--info/);
+  assert.doesNotMatch(defaultBadgeHtml, /m-menu-row__badge-dot/);
+
+  const infoBadgeHtml = renderToStaticMarkup(
+    React.createElement(MobileMenuRow, {
+      icon: React.createElement('span', null, 'i'),
+      title: 'Row',
+      badge: 'New v0.1.3',
+      badgeTone: 'info',
+      badgeDot: true,
+      badgeTestId: 'about-update-pill',
+      testId: 'row-info',
+      onClick: () => {},
+    }),
+  );
+  assert.match(infoBadgeHtml, /class="m-menu-row__badge m-menu-row__badge--info"/);
+  assert.match(infoBadgeHtml, /data-testid="about-update-pill"/);
+  assert.match(infoBadgeHtml, /m-menu-row__badge-dot/);
+
+  const noBadgeHtml = renderToStaticMarkup(
+    React.createElement(MobileMenuRow, {
+      icon: React.createElement('span', null, 'i'),
+      title: 'Row',
+      badge: undefined,
+      testId: 'row-empty',
+      onClick: () => {},
+    }),
+  );
+  assert.doesNotMatch(noBadgeHtml, /m-menu-row__badge/);
 });
