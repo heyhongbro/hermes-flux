@@ -91,6 +91,20 @@ function sanitizeGatewayConfig(raw: unknown): GatewayInstanceConfig | null {
       ? (rec.routeKind as GatewayRouteKind)
       : 'direct';
 
+  let relay: GatewayInstanceConfig['relay'];
+  if (rec.relay && typeof rec.relay === 'object' && !Array.isArray(rec.relay)) {
+    const rObj = rec.relay as Record<string, unknown>;
+    const instanceId = typeof rObj.instanceId === 'string' ? rObj.instanceId.trim() : '';
+    const gwPubKey = typeof rObj.gwPubKey === 'string' ? rObj.gwPubKey.trim() : '';
+    const regionHint =
+      typeof rObj.regionHint === 'string' && rObj.regionHint.trim()
+        ? rObj.regionHint.trim()
+        : undefined;
+    if (instanceId && gwPubKey) {
+      relay = { instanceId, gwPubKey, ...(regionHint ? { regionHint } : {}) };
+    }
+  }
+
   return {
     id,
     name,
@@ -102,6 +116,7 @@ function sanitizeGatewayConfig(raw: unknown): GatewayInstanceConfig | null {
     ...(credentialRef ? { credentialRef } : {}),
     ...(installId ? { installId } : {}),
     ...(fingerprint ? { fingerprint } : {}),
+    ...(relay ? { relay } : {}),
   };
 }
 

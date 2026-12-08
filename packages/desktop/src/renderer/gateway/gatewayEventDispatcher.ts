@@ -61,6 +61,7 @@ import {
   isSameActiveGateway,
 } from './liveStreamCoordinator.js';
 import { saveSingleGatewaySecret, loadGatewayConfigs } from './gatewayRegistryStore.js';
+import { createDesktopRelaySocketFactory } from './relayRpcSocket.js';
 import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
 export {
@@ -1229,6 +1230,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
 
       const client = new GatewayClientImpl({
         url: buildWsUrl(test.ticket),
+        socketFactory: createDesktopRelaySocketFactory(deps.getDesktopApi),
         resolveUrl: createGatewayReconnectResolver({
           epoch,
           getCurrentEpoch: () => connectionEpoch,
@@ -1490,9 +1492,6 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     attachLiveTurnFromResume: liveCoord.attachLiveTurnFromResume,
     reconcileActiveTurnFromResume: liveCoord.reconcileActiveTurnFromResume,
     syncFocusedStreamingProjection: liveCoord.syncFocusedStreamingProjection,
-    getConnectionEpoch: () => connectionEpoch,
-    handleGatewayEvent,
-    applyTurnActions,
-    handleInspectorEvent,
+    getConnectionEpoch: () => connectionEpoch, handleGatewayEvent, applyTurnActions, handleInspectorEvent,
   };
 }

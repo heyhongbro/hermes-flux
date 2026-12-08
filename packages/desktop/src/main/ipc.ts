@@ -19,7 +19,12 @@ import {
 import { createLocalFileCipher, createSecretStore, shouldUseMacKeychain } from './secretStore';
 import { createStateBackupStore, type BackupSnapshotInput } from './stateBackupStore';
 import { createAppUpdater, type AppUpdateState, type ElectronAutoUpdaterLike } from './appUpdater';
-import { DEFAULT_UPDATE_ORIGIN, isTrustedDownloadUrl, type UpdateLocale } from '@hermes-flux/core';
+import {
+  DEFAULT_UPDATE_ORIGIN,
+  isTrustedDownloadUrl,
+  parseRelaySyntheticOrigin,
+  type UpdateLocale,
+} from '@hermes-flux/core';
 import {
   createWorkspaceDirectory,
   listWorkspaceDirectory,
@@ -36,6 +41,8 @@ import {
   HERMES_PREVIEW_SCHEME,
   type PreviewProtocolController,
 } from './previewProtocol';
+import { createDesktopRelayHostBridge } from './relayHostBridge';
+import { createDesktopRelayAccountService } from './relayAccountService';
 import {
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
@@ -118,6 +125,7 @@ export interface RegisterIpcOptions {
 
 export function registerIpcHandlers(mainWindow: BrowserWindow, options?: RegisterIpcOptions): void {
   const cookiePool = new GatewayCookiePool();
+  const relayBridge = createDesktopRelayHostBridge();
 
   let lazySecretStore: ReturnType<typeof createSecretStore> | null = null;
   const getSecretStore = () => {
@@ -175,6 +183,49 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   ipcMain.removeHandler('secret:list');
   ipcMain.handle('secret:list', () =>
     getSecretStore().listSecretKeys(),
+  );
+
+  const relayAccountService = createDesktopRelayAccountService({
+    relayBridge,
+    getSecretStore,
+  });
+  ipcMain.removeHandler('relay:account-status');
+  ipcMain.handle('relay:account-status', () => relayAccountService.getStatus());
+  ipcMain.removeHandler('relay:account-login');
+  ipcMain.handle(
+    'relay:account-login',
+    (_event, input: { controlPlaneUrl?: string; email: string; password: string }) =>
+      relayAccountService.login(input),
+  );
+  ipcMain.removeHandler('relay:account-logout');
+  ipcMain.handle('relay:account-logout', () => relayAccountService.logout());
+  ipcMain.removeHandler('relay:refresh-instances');
+  ipcMain.handle('relay:refresh-instances', () => relayAccountService.refreshInstances());
+  ipcMain.removeHandler('relay:connect-instance');
+  ipcMain.handle(
+    'relay:connect-instance',
+    (_event, input: { instanceId: string; gwPubKeyHex?: string; label?: string }) =>
+      relayAccountService.connectInstance(input),
+  );
+  ipcMain.removeHandler('relay:disconnect-instance');
+  ipcMain.handle('relay:disconnect-instance', (_event, instanceId: string) =>
+    relayAccountService.disconnectInstance(instanceId),
+  );
+  ipcMain.removeHandler('relay:rpc-open');
+  ipcMain.handle('relay:rpc-open', (_event, wsUrl: string) =>
+    relayAccountService.openRpcSocket(wsUrl, (ev) => {
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('relay:rpc-event', ev);
+      }
+    }),
+  );
+  ipcMain.removeHandler('relay:rpc-send');
+  ipcMain.handle('relay:rpc-send', (_event, socketId: number, data: string) =>
+    relayAccountService.sendRpcSocket(socketId, data),
+  );
+  ipcMain.removeHandler('relay:rpc-close');
+  ipcMain.handle('relay:rpc-close', (_event, socketId: number, code?: number, reason?: string) =>
+    relayAccountService.closeRpcSocket(socketId, code, reason),
   );
   let lazyStateBackupStore: ReturnType<typeof createStateBackupStore> | null = null;
   const getStateBackupStore = () => {
@@ -246,6 +297,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   const mediaStreamController = createMediaStreamController({
     getGatewayAuth: (targetOrigin?: string) => cookiePool.getSnapshot(targetOrigin),
     getFallbackCwd: () => process.cwd(),
+    fetchImpl: relayBridge.fetchImpl,
   });
   if (activeMediaSlot) {
     activeMediaSlot.controller = mediaStreamController;
@@ -262,6 +314,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   const previewProtocolController = createPreviewProtocolController({
     getGatewayAuth: (targetOrigin?: string) => cookiePool.getSnapshot(targetOrigin),
     getFallbackCwd: () => process.cwd(),
+    fetchImpl: relayBridge.fetchImpl,
   });
   if (activePreviewSlot) {
     activePreviewSlot.controller = previewProtocolController;
@@ -429,6 +482,19 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
       }
 
       const start = Date.now();
+      const parsedRelay = parseRelaySyntheticOrigin(baseUrl);
+      if (parsedRelay && !relayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+        const relayRes = await relayAccountService.connectInstance({
+          instanceId: parsedRelay.instanceId,
+        });
+        if (!relayRes.ok) {
+          return {
+            ok: false,
+            message: relayRes.error || 'Relay 隧道连接失败',
+            latency: Date.now() - start,
+          };
+        }
+      }
       try {
         // Dashboard flow: GET /api/status
         const statusRes = await fetchWithTimeout(
@@ -437,6 +503,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
             headers: { Accept: 'application/json' },
           },
           10_000,
+          relayBridge.fetchImpl,
         );
         const latency = Date.now() - start;
         if (!statusRes.ok) {
@@ -490,6 +557,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
             }),
           },
           10_000,
+          relayBridge.fetchImpl,
         );
 
         if (loginRes.status === 401 || loginRes.status === 403) {
@@ -520,6 +588,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
             },
           },
           10_000,
+          relayBridge.fetchImpl,
         );
 
         if (!ticketRes.ok) {
@@ -603,7 +672,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
       fetchOptions.body = JSON.stringify(options.body);
     }
 
-    const res = await fetch(fullUrl, fetchOptions);
+    const res = await relayBridge.fetchImpl(fullUrl, fetchOptions);
     if (res.status >= 300 && res.status < 400) {
       await cancelResponseBody(res);
       assertNoProxyRedirect(fullUrl, res);
@@ -922,7 +991,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
         fetchHeaders['Cookie'] = scopedSaveCookies;
       }
       const fetchSaveTarget = async (url: string): Promise<Response> => {
-        const resp = await fetch(url, {
+        const resp = await relayBridge.fetchImpl(url, {
           headers: fetchHeaders,
           redirect: 'manual',
           signal: AbortSignal.timeout(60_000),

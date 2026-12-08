@@ -309,6 +309,7 @@ export interface SettingsGatewayItem {
   username?: string;
   profileName?: string;
   enabled: boolean;
+  routeKind?: 'direct' | 'lan' | 'relay';
   status: SettingsGatewayStatus;
   version?: string;
   protocolMode?: 'classic' | 'canonical';
@@ -378,6 +379,35 @@ export interface SettingsProjectRow {
   gatewayId?: string;
 }
 
+export interface RelayAccountInstanceView {
+  readonly instanceId: string;
+  readonly hostname: string;
+  readonly gwPubKeyHex: string;
+  readonly activePopId: string | null;
+  readonly activePopRegion: string | null;
+  readonly activePopHealthy: boolean;
+  readonly deviceCount: number;
+}
+
+export interface RelayAccountSnapshot {
+  readonly status: 'idle' | 'signed_out' | 'signed_in';
+  readonly controlPlaneUrl: string;
+  readonly email?: string;
+  readonly displayName?: string | null;
+  readonly policyId?: string;
+  readonly deviceId?: string;
+  readonly instances: readonly RelayAccountInstanceView[];
+  readonly busy: boolean;
+  readonly connectingInstanceId?: string;
+  readonly error?: string;
+}
+
+export interface RelayLoginDraft {
+  readonly controlPlaneUrl: string;
+  readonly email: string;
+  readonly password: string;
+}
+
 export interface SettingsSnapshot {
   isOpen: boolean;
   section: SettingsSectionId;
@@ -385,6 +415,8 @@ export interface SettingsSnapshot {
   gateways?: readonly SettingsGatewayItem[];
   /** 当前在设置作用域中选中的网关实例 ID。 */
   selectedGatewayId?: string;
+  /** 云端中继账号及名下绑定网关快照。 */
+  relayAccount?: RelayAccountSnapshot;
   theme: SkinId;
   locale: 'zh' | 'en';
   fontPrefs: FontPreferences;
@@ -749,6 +781,10 @@ export interface SettingsActions {
   onConnectGatewayInstance?: (gatewayId: string) => Promise<void>;
   onDisconnectGatewayInstance?: (gatewayId: string) => void;
   onTestGatewayInstance?: (draft: GatewayInstanceDraft) => Promise<{ ok: boolean; message?: string; latency?: number }>;
+  onRelayLogin?: (draft: RelayLoginDraft) => Promise<SettingsActionResult>;
+  onRelayLogout?: () => Promise<void>;
+  onRelayRefreshInstances?: () => Promise<void>;
+  onRelayConnectInstance?: (instanceId: string) => Promise<SettingsActionResult & { gatewayId?: string }>;
 
   /** 切换操作作用的 Agent（删除 / 设为默认 / 登录都作用于它）。 */
   onScopeProfileChange: (profile: string) => void;

@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachGatewayWsProxy } from '../lib/ws-proxy.mjs';
+import { createRelayBrowserBridge } from '../lib/relay-browser-bridge.mjs';
 
 /**
  * 浏览器直跑服务鉴权链路的真实子进程集成测试
@@ -861,4 +862,99 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     await postJson('/__gw/proxy', { baseUrl: gwOrigin, path: '/api/probe', method: 'GET' });
     assert.equal(seen.proxy.at(-1).headers.cookie, undefined, 'ws-ticket 401 后必须清除失效 cookie');
   });
+});
+
+test('createRelayBrowserBridge handles /__relay/* HTTP routes and custom WS upgrade over attachGatewayWsProxy', async () => {
+  const sent = [];
+  let closedId = null;
+  let openCb = null;
+  const fakeRelay = createRelayBrowserBridge({
+    secretStore: new Map(),
+    serviceOverride: {
+      relayBridge: {
+        manager: { getClient: (id) => (id === 'inst_ok' ? { isConnected: () => true } : undefined) },
+        fetchImpl: async (u) => new Response(JSON.stringify({ proxied: String(u) }), { status: 200 }),
+      },
+      svc: {
+        getStatus: async () => ({ loggedIn: false, instances: [] }),
+        login: async (b) => ({ ok: true, email: b.email }),
+        logout: async () => ({ ok: true }),
+        refreshInstances: async () => ({ ok: true }),
+        connectInstance: async (b) =>
+          b.instanceId === 'inst_fail'
+            ? { ok: false, error: 'offline' }
+            : { ok: true, instanceId: b.instanceId },
+        disconnectInstance: (id) => id === 'inst_ok',
+        openRpcSocket: (_url, emit) => {
+          openCb = emit;
+          setTimeout(() => emit({ socketId: 1, kind: 'open' }), 10);
+          return 1;
+        },
+        sendRpcSocket: (_id, d) => {
+          sent.push(d);
+          openCb?.({ socketId: 1, kind: 'message', data: `echo:${d}` });
+          return true;
+        },
+        closeRpcSocket: (id) => {
+          closedId = id;
+        },
+        disposeAll: () => {},
+      },
+    },
+  });
+
+  // HTTP routes & tunnel check
+  const results = [];
+  const sendJson = (obj) => results.push(obj);
+  assert.equal(await fakeRelay.handleHttpRoute('/other', {}, sendJson), false);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/status', {}, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/login', { email: 'a@b' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/refresh', {}, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/connect', { instanceId: 'inst_ok' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/disconnect', { instanceId: 'inst_ok' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/logout', {}, sendJson), true);
+  assert.equal(results.length, 6);
+
+  await fakeRelay.ensureRelayTunnelForUrl('https://inst_ok.relay.hermes.internal');
+  await assert.rejects(() => fakeRelay.ensureRelayTunnelForUrl('https://inst_fail.relay.hermes.internal'));
+  const relRes = await fakeRelay.fetchImpl('https://inst_ok.relay.hermes.internal/api/status');
+  assert.equal(relRes.status, 200);
+
+  // WS upgrade through attachGatewayWsProxy
+  const srv = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.end('ok');
+  });
+  attachGatewayWsProxy(
+    srv,
+    () => '',
+    undefined,
+    (req, sock, target) => fakeRelay.handleWsUpgrade(req, sock, target),
+  );
+  const port = await listenDynamic(srv);
+  try {
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/__gw/ws?target=${encodeURIComponent('wss://inst_ok.relay.hermes.internal/api/ws')}`,
+    );
+    const echo = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('ws echo timeout')), 5000);
+      ws.addEventListener('open', () => ws.send('hello-relay'));
+      ws.addEventListener('message', (ev) => {
+        clearTimeout(t);
+        resolve(String(ev.data));
+      });
+      ws.addEventListener('error', () => {
+        clearTimeout(t);
+        reject(new Error('ws error'));
+      });
+    });
+    assert.equal(echo, 'echo:hello-relay');
+    assert.deepEqual(sent, ['hello-relay']);
+    ws.close();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(closedId, 1);
+    await fakeRelay.disposeAll();
+  } finally {
+    await new Promise((r) => srv.close(r));
+  }
 });

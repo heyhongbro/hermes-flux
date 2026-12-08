@@ -1,0 +1,707 @@
+import { RPC_SOCKET_READY_STATE, type IRpcSocket, type RpcSocketEventInput } from '../rpc/socket.js';
+import {
+  encodeCanonicalPrologue,
+  MAX_NOISE_PLAINTEXT_LEN,
+  NoiseInitiatorHandshake,
+  type NoiseTransportPair,
+} from './noise.js';
+import { parseRelaySyntheticOrigin } from './origin.js';
+import {
+  decodeTunnelFrame,
+  encodeTunnelFrame,
+  type HttpHeaderWire,
+  type QuotaStateWire,
+  type SubstreamFrameWire,
+} from './proto.js';
+import { PrioritizedYamuxMux, YamuxParser } from './yamux.js';
+
+export const WS_CLOSE_AUTH_FAILED = 4001;
+export const WS_CLOSE_DEVICE_REVOKED = 4003;
+export const WS_CLOSE_SESSION_DISPLACED = 4009;
+export const WS_CLOSE_CREDIT_VIOLATION = 4010;
+
+export interface IBinaryWsTransport {
+  sendBinary(data: Uint8Array): void;
+  close(code?: number, reason?: string): void;
+  onOpen(handler: () => void): () => void;
+  onBinaryMessage(handler: (data: Uint8Array) => void): () => void;
+  onClose(handler: (code: number, reason: string) => void): () => void;
+  onError(handler: (err: Error) => void): () => void;
+}
+
+export type BinaryWsTransportFactory = (url: string) => IBinaryWsTransport;
+
+export function createGlobalBinaryWsTransport(url: string): IBinaryWsTransport {
+  if (typeof WebSocket === 'undefined') {
+    throw new Error('WebSocket runtime is unavailable for Relay transport');
+  }
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+
+  return {
+    sendBinary(data: Uint8Array): void {
+      ws.send(data);
+    },
+    close(code?: number, reason?: string): void {
+      ws.close(code, reason);
+    },
+    onOpen(handler: () => void): () => void {
+      const fn = (): void => handler();
+      ws.addEventListener('open', fn);
+      return () => ws.removeEventListener('open', fn);
+    },
+    onBinaryMessage(handler: (data: Uint8Array) => void): () => void {
+      const fn = (ev: MessageEvent): void => {
+        if (ev.data instanceof ArrayBuffer) {
+          handler(new Uint8Array(ev.data));
+        } else if (ArrayBuffer.isView(ev.data)) {
+          handler(new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength));
+        }
+      };
+      ws.addEventListener('message', fn);
+      return () => ws.removeEventListener('message', fn);
+    },
+    onClose(handler: (code: number, reason: string) => void): () => void {
+      const fn = (ev: CloseEvent): void => handler(ev.code, ev.reason || '');
+      ws.addEventListener('close', fn);
+      return () => ws.removeEventListener('close', fn);
+    },
+    onError(handler: (err: Error) => void): () => void {
+      const fn = (): void => handler(new Error('Relay WebSocket transport error'));
+      ws.addEventListener('error', fn);
+      return () => ws.removeEventListener('error', fn);
+    },
+  };
+}
+
+export interface RelayClientSessionConfig {
+  readonly instanceId: string;
+  readonly popWsUrl: string;
+  readonly popTicket: Uint8Array;
+  readonly clientPrivKey: Uint8Array;
+  readonly clientPubKey: Uint8Array;
+  readonly gwPubKey: Uint8Array;
+  readonly tunnelKind?: 'client_admin';
+  readonly transportFactory?: BinaryWsTransportFactory;
+  readonly onQuotaState?: (state: QuotaStateWire) => void;
+  readonly onDisplaced?: () => void;
+  readonly onRevoked?: () => void;
+}
+
+export interface ClampedQuotaState {
+  readonly throttled: boolean;
+  readonly sustainedBps: number;
+  readonly throttledBps: number;
+  readonly recommendedChunkBytes: number;
+  readonly recommendedWindowBytes: number;
+  readonly monthlyRemainingBytes: number;
+  readonly attachmentWarnBytes: number;
+}
+
+function clampQuotaState(raw: QuotaStateWire): ClampedQuotaState {
+  return {
+    throttled: raw.throttled,
+    sustainedBps: Math.max(0, raw.sustainedBps),
+    throttledBps: Math.max(0, raw.throttledBps),
+    recommendedChunkBytes: Math.min(Math.max(raw.recommendedChunkBytes || 16_384, 1024), MAX_NOISE_PLAINTEXT_LEN),
+    recommendedWindowBytes: Math.min(Math.max(raw.recommendedWindowBytes || 65_536, 8_192), 262_144),
+    monthlyRemainingBytes: Math.max(0, raw.monthlyRemainingBytes),
+    attachmentWarnBytes: Math.max(0, raw.attachmentWarnBytes),
+  };
+}
+
+function uint8ToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export class RelayTunnelClient {
+  private ws: IBinaryWsTransport | null = null;
+  private txPair: NoiseTransportPair | null = null;
+  private mux: PrioritizedYamuxMux | null = null;
+  private readonly parser = new YamuxParser();
+  private quotaState: ClampedQuotaState | null = null;
+  private displaced = false;
+  private revoked = false;
+  private connectPromise: Promise<void> | null = null;
+  private consumedSinceCredit = 0;
+  private readonly creditWindowBytes = 65_536;
+  private sendCreditTrackingActive = false;
+  private sendCreditBytes = 0;
+  private uplinkHandshakeBytes = 0;
+  private sendCreditWaiters: Array<() => void> = [];
+  private readonly pinnedGwPubKeyHex: string;
+
+  constructor(private readonly config: RelayClientSessionConfig) {
+    if (config.gwPubKey.length !== 32 || config.clientPubKey.length !== 32 || config.clientPrivKey.length !== 32) {
+      throw new Error('RelayClientSessionConfig keys must be 32 bytes');
+    }
+    this.pinnedGwPubKeyHex = uint8ToHex(config.gwPubKey);
+  }
+
+  public getPinnedGwPubKeyHex(): string {
+    return this.pinnedGwPubKeyHex;
+  }
+
+  public isDisplaced(): boolean {
+    return this.displaced;
+  }
+
+  public isRevoked(): boolean {
+    return this.revoked;
+  }
+
+  public getQuotaState(): ClampedQuotaState | null {
+    return this.quotaState;
+  }
+
+  public isConnected(): boolean {
+    return this.ws !== null && this.txPair !== null && this.mux !== null && !this.displaced && !this.revoked;
+  }
+
+  public async connect(): Promise<void> {
+    if (this.isConnected()) return;
+    if (this.displaced) {
+      throw new Error('4009 SESSION_DISPLACED: Relay session displaced by newer device');
+    }
+    if (this.revoked) {
+      throw new Error('4003 DEVICE_REVOKED: Relay device revoked');
+    }
+    if (this.connectPromise) return this.connectPromise;
+
+    this.connectPromise = this.performConnect().finally(() => {
+      this.connectPromise = null;
+    });
+    return this.connectPromise;
+  }
+
+  private wakeSendCreditWaiters(): void {
+    const waiters = this.sendCreditWaiters;
+    this.sendCreditWaiters = [];
+    for (const wake of waiters) {
+      wake();
+    }
+  }
+
+  private async performConnect(): Promise<void> {
+    this.consumedSinceCredit = 0;
+    this.sendCreditTrackingActive = false;
+    this.sendCreditBytes = 0;
+    this.uplinkHandshakeBytes = 0;
+    this.wakeSendCreditWaiters();
+    const factory = this.config.transportFactory ?? createGlobalBinaryWsTransport;
+    const ws = factory(this.config.popWsUrl);
+    this.ws = ws;
+
+    const tunnelKind = this.config.tunnelKind ?? 'client_admin';
+    const prologue = encodeCanonicalPrologue({
+      version: '1',
+      instanceId: this.config.instanceId,
+      clientPubKey: this.config.clientPubKey,
+      gwPubKey: this.config.gwPubKey,
+      tunnelKind,
+    });
+    const hs = new NoiseInitiatorHandshake(
+      this.config.clientPrivKey,
+      this.config.clientPubKey,
+      this.config.gwPubKey,
+      prologue,
+    );
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let authenticated = false;
+      let handshakeDone = false;
+      let inboundQueue: Promise<void> = Promise.resolve();
+
+      const fail = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        this.ws = null;
+        this.txPair = null;
+        this.mux = null;
+        this.wakeSendCreditWaiters();
+        reject(err);
+      };
+
+      ws.onError((err) => fail(err));
+      ws.onClose((code, reason) => {
+        if (code === WS_CLOSE_SESSION_DISPLACED) {
+          this.displaced = true;
+          this.config.onDisplaced?.();
+        } else if (code === WS_CLOSE_DEVICE_REVOKED) {
+          this.revoked = true;
+          this.config.onRevoked?.();
+        }
+        const closeErrMsg = `Relay closed (${code}): ${reason || 'disconnected'}`;
+        this.mux?.closeAllStreams(closeErrMsg);
+        this.ws = null;
+        this.txPair = null;
+        this.mux = null;
+        this.wakeSendCreditWaiters();
+        if (!settled) {
+          fail(new Error(closeErrMsg));
+        }
+      });
+
+      ws.onOpen(() => {
+        const hello = encodeTunnelFrame({
+          version: 1,
+          clientId: '',
+          transportEpoch: 0,
+          body: { kind: 'authHello', value: { popTicket: this.config.popTicket } },
+        });
+        ws.sendBinary(hello);
+      });
+
+      ws.onBinaryMessage((raw) => {
+        inboundQueue = inboundQueue
+          .then(async () => {
+            const frame = decodeTunnelFrame(raw);
+            if (!frame.body) return;
+
+            if (frame.body.kind === 'quotaState') {
+              const clamped = clampQuotaState(frame.body.value);
+              this.quotaState = clamped;
+              this.mux?.setThrottledProfile(
+                clamped.throttled,
+                clamped.recommendedChunkBytes,
+                clamped.recommendedWindowBytes,
+              );
+              this.config.onQuotaState?.(clamped);
+              return;
+            }
+
+            if (frame.body.kind === 'sessionCredit') {
+              if (!this.sendCreditTrackingActive) {
+                this.sendCreditTrackingActive = true;
+                this.sendCreditBytes += frame.body.value.creditBytes - this.uplinkHandshakeBytes;
+              } else {
+                this.sendCreditBytes += frame.body.value.creditBytes;
+              }
+              this.wakeSendCreditWaiters();
+              return;
+            }
+
+            if (!authenticated && frame.body.kind === 'authAck') {
+              if (!frame.body.value.ok) {
+                fail(new Error(`AUTH_FAILED: ${frame.body.value.errorCode}`));
+                return;
+              }
+              authenticated = true;
+              ws.sendBinary(
+                encodeTunnelFrame({
+                  version: 1,
+                  clientId: '',
+                  transportEpoch: 0,
+                  body: {
+                    kind: 'connectReq',
+                    value: {
+                      instanceId: this.config.instanceId,
+                      clientPubKey: this.config.clientPubKey,
+                      tunnelKind,
+                    },
+                  },
+                }),
+              );
+              const msg1 = await hs.writeMsg1();
+              if (this.sendCreditTrackingActive) {
+                this.sendCreditBytes -= msg1.length;
+              } else {
+                this.uplinkHandshakeBytes = msg1.length;
+              }
+              ws.sendBinary(
+                encodeTunnelFrame({
+                  version: 1,
+                  clientId: '',
+                  transportEpoch: 0,
+                  body: { kind: 'noiseData', value: { ciphertext: msg1 } },
+                }),
+              );
+              return;
+            }
+
+            if (!handshakeDone && frame.body.kind === 'connectAck') {
+              if (!frame.body.value.ok) {
+                fail(new Error(`CONNECT_FAILED: ${frame.body.value.errorCode}`));
+              }
+              return;
+            }
+
+            if (!handshakeDone && frame.body.kind === 'noiseData') {
+              const pair = await hs.readMsg2(frame.body.value.ciphertext);
+              this.txPair = pair;
+              const mux = new PrioritizedYamuxMux(async (plainBytes) => {
+                while (this.sendCreditTrackingActive && this.sendCreditBytes < 0 && this.ws === ws) {
+                  await new Promise<void>((wake) => {
+                    this.sendCreditWaiters.push(wake);
+                  });
+                }
+                if (this.ws !== ws) {
+                  throw new Error('Relay tunnel disconnected');
+                }
+                const ct = await pair.send.encrypt(plainBytes);
+                if (this.sendCreditTrackingActive) {
+                  this.sendCreditBytes -= ct.length;
+                }
+                ws.sendBinary(
+                  encodeTunnelFrame({
+                    version: 1,
+                    clientId: '',
+                    transportEpoch: 0,
+                    body: { kind: 'noiseData', value: { ciphertext: ct } },
+                  }),
+                );
+              });
+              if (this.quotaState) {
+                mux.setThrottledProfile(
+                  this.quotaState.throttled,
+                  this.quotaState.recommendedChunkBytes,
+                  this.quotaState.recommendedWindowBytes,
+                );
+              }
+              this.mux = mux;
+              handshakeDone = true;
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+              return;
+            }
+
+            if (handshakeDone && frame.body.kind === 'noiseData' && this.txPair && this.mux) {
+              const ct = frame.body.value.ciphertext;
+              this.consumedSinceCredit += ct.length;
+              const activeCreditThreshold = this.quotaState?.throttled ? 4_096 : 16_384;
+              if (this.consumedSinceCredit >= activeCreditThreshold) {
+                const delta = this.consumedSinceCredit;
+                this.consumedSinceCredit = 0;
+                ws.sendBinary(
+                  encodeTunnelFrame({
+                    version: 1,
+                    clientId: '',
+                    transportEpoch: 0,
+                    body: { kind: 'sessionCredit', value: { creditBytes: delta } },
+                  }),
+                );
+              }
+              const pt = await this.txPair.recv.decrypt(ct);
+              const yframes = this.parser.push(pt);
+              for (const yf of yframes) {
+                this.mux.handleInboundYamuxFrame(yf);
+              }
+            }
+          })
+          .catch((err) => {
+            const error = err instanceof Error ? err : new Error(String(err));
+            fail(error);
+          });
+      });
+    });
+  }
+
+  public async fetch(path: string, query: string, init?: RequestInit): Promise<Response> {
+    await this.connect();
+    const mux = this.mux;
+    if (!mux) throw new Error('Relay tunnel is not connected');
+
+    const method = (init?.method || 'GET').toUpperCase();
+    const headers: HttpHeaderWire[] = [];
+    if (init?.headers) {
+      const h = new Headers(init.headers);
+      h.forEach((value, name) => {
+        headers.push({ name, value });
+      });
+    }
+
+    let bodyBytes: Uint8Array | null = null;
+    if (typeof init?.body === 'string') {
+      bodyBytes = new TextEncoder().encode(init.body);
+    } else if (init?.body instanceof Uint8Array) {
+      bodyBytes = init.body;
+    } else if (init?.body instanceof ArrayBuffer) {
+      bodyBytes = new Uint8Array(init.body);
+    }
+
+    return new Promise<Response>((resolveHead, rejectHead) => {
+      let headResolved = false;
+      let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+      let closed = false;
+
+      const readable = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller;
+        },
+        cancel() {
+          closed = true;
+          mux.closeStream(streamId);
+        },
+      });
+
+      const streamId = mux.allocateStream({
+        onFrame: (sf: SubstreamFrameWire) => {
+          if (!sf.payload) return;
+          if (sf.payload.kind === 'httpResHead') {
+            if (!headResolved) {
+              headResolved = true;
+              const resHeaders = new Headers();
+              for (const h of sf.payload.value.headers) {
+                try {
+                  resHeaders.append(h.name, h.value);
+                // gate-degrade: 忽略非法响应头名，防止阻断合法流式响应
+                } catch {
+                  // skip invalid header
+                }
+              }
+              resolveHead(new Response(readable, { status: sf.payload.value.status, headers: resHeaders }));
+            }
+          } else if (sf.payload.kind === 'httpBodyChunk') {
+            const chunk = sf.payload.value;
+            if (chunk.data.length > 0 && !closed && streamController) {
+              streamController.enqueue(Uint8Array.from(chunk.data));
+            }
+            if (chunk.eof && !closed && streamController) {
+              closed = true;
+              streamController.close();
+            }
+          } else if (sf.payload.kind === 'streamError') {
+            const err = new Error(`${sf.payload.value.code}: ${sf.payload.value.message}`);
+            if (!headResolved) {
+              headResolved = true;
+              rejectHead(err);
+            } else if (!closed && streamController) {
+              closed = true;
+              streamController.error(err);
+            }
+          }
+        },
+        onClose: (reason?: string) => {
+          if (!headResolved) {
+            headResolved = true;
+            rejectHead(new Error(reason || 'Relay HTTP stream closed before headers'));
+          } else if (!closed && streamController) {
+            closed = true;
+            if (reason) streamController.error(new Error(reason));
+            else streamController.close();
+          }
+        },
+      });
+
+      const hasBody = Boolean(bodyBytes && bodyBytes.length > 0);
+      mux.enqueueSubstreamFrame(
+        streamId,
+        false,
+        {
+          payload: {
+            kind: 'httpReqHead',
+            value: { method, path, query, headers, hasBody },
+          },
+        },
+        { syn: true, fin: !hasBody },
+      );
+
+      if (bodyBytes && bodyBytes.length > 0) {
+        const chunkLen = mux.getLimits().maxChunkBytes;
+        let off = 0;
+        while (off < bodyBytes.length) {
+          const end = Math.min(off + chunkLen, bodyBytes.length);
+          const eof = end === bodyBytes.length;
+          mux.enqueueSubstreamFrame(
+            streamId,
+            false,
+            {
+              payload: {
+                kind: 'httpBodyChunk',
+                value: { data: bodyBytes.subarray(off, end), eof },
+              },
+            },
+            { fin: eof },
+          );
+          off = end;
+        }
+      }
+    });
+  }
+
+  public openRpcSocket(path: string, query: string): IRpcSocket {
+    let readyState: number = RPC_SOCKET_READY_STATE.CONNECTING;
+    let streamId = -1;
+    let closedByPeer = false;
+
+    const socket: IRpcSocket = {
+      get readyState() {
+        return readyState;
+      },
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+      send: (data: string) => {
+        if (readyState !== RPC_SOCKET_READY_STATE.OPEN || !this.mux || streamId < 0) {
+          throw new Error('Relay RPC socket is not open');
+        }
+        this.mux.enqueueSubstreamFrame(
+          streamId,
+          true,
+          {
+            payload: {
+              kind: 'wsFrame',
+              value: { isBinary: false, data: new TextEncoder().encode(data) },
+            },
+          },
+          {},
+        );
+      },
+      close: (code = 1000, reason = '') => {
+        if (readyState === RPC_SOCKET_READY_STATE.CLOSED) return;
+        readyState = RPC_SOCKET_READY_STATE.CLOSED;
+        if (this.mux && streamId >= 0 && !closedByPeer) {
+          this.mux.enqueueSubstreamFrame(
+            streamId,
+            true,
+            { payload: { kind: 'wsClose', value: { code, reason } } },
+            { fin: true },
+          );
+          this.mux.closeStream(streamId);
+        }
+        socket.onclose?.({} as RpcSocketEventInput);
+      },
+    };
+
+    void this.connect()
+      .then(() => {
+        const mux = this.mux;
+        if (!mux) throw new Error('Relay tunnel disconnected');
+        streamId = mux.allocateStream({
+          onFrame: (sf) => {
+            if (!sf.payload) return;
+            if (sf.payload.kind === 'wsOpenAck') {
+              if (sf.payload.value.ok) {
+                readyState = RPC_SOCKET_READY_STATE.OPEN;
+                socket.onopen?.({} as RpcSocketEventInput);
+              } else {
+                readyState = RPC_SOCKET_READY_STATE.CLOSED;
+                socket.onerror?.({} as RpcSocketEventInput);
+                socket.onclose?.({} as RpcSocketEventInput);
+              }
+            } else if (sf.payload.kind === 'wsFrame') {
+              const payload = sf.payload.value.isBinary
+                ? sf.payload.value.data
+                : new TextDecoder().decode(sf.payload.value.data);
+              socket.onmessage?.({ data: payload } as { data: unknown } & RpcSocketEventInput);
+            } else if (sf.payload.kind === 'wsClose') {
+              closedByPeer = true;
+              readyState = RPC_SOCKET_READY_STATE.CLOSED;
+              socket.onclose?.({} as RpcSocketEventInput);
+            }
+          },
+          onClose: () => {
+            if (readyState !== RPC_SOCKET_READY_STATE.CLOSED) {
+              closedByPeer = true;
+              readyState = RPC_SOCKET_READY_STATE.CLOSED;
+              socket.onclose?.({} as RpcSocketEventInput);
+            }
+          },
+        });
+
+        mux.enqueueSubstreamFrame(
+          streamId,
+          true,
+          { payload: { kind: 'wsOpen', value: { path, query } } },
+          { syn: true },
+        );
+      })
+      .catch(() => {
+        readyState = RPC_SOCKET_READY_STATE.CLOSED;
+        socket.onerror?.({} as RpcSocketEventInput);
+        socket.onclose?.({} as RpcSocketEventInput);
+      });
+
+    return socket;
+  }
+
+  public dispose(): void {
+    this.ws?.close(1000, 'dispose');
+    this.ws = null;
+    this.txPair = null;
+    this.mux = null;
+    this.wakeSendCreditWaiters();
+  }
+}
+
+export class RelayTunnelManager {
+  private readonly clients = new Map<string, RelayTunnelClient>();
+  private readonly pinnedGwPubKeys = new Map<string, string>();
+
+  public registerSession(config: RelayClientSessionConfig): RelayTunnelClient {
+    const normId = config.instanceId.trim().toLowerCase();
+    const nextGwHex = uint8ToHex(config.gwPubKey);
+    const existingPin = this.pinnedGwPubKeys.get(normId);
+    if (existingPin && existingPin !== nextGwHex) {
+      throw new Error(
+        `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
+      );
+    }
+    this.pinnedGwPubKeys.set(normId, nextGwHex);
+
+    const prev = this.clients.get(normId);
+    if (prev) prev.dispose();
+
+    const client = new RelayTunnelClient({ ...config, instanceId: normId });
+    this.clients.set(normId, client);
+    return client;
+  }
+
+  public getClient(instanceId: string): RelayTunnelClient | undefined {
+    return this.clients.get(instanceId.trim().toLowerCase());
+  }
+
+  public disposeSession(instanceId: string): boolean {
+    const norm = instanceId.trim().toLowerCase();
+    const existing = this.clients.get(norm);
+    if (!existing) return false;
+    existing.dispose();
+    this.clients.delete(norm);
+    return true;
+  }
+
+  public createFetchAdapter(fallbackFetch: typeof fetch): typeof fetch {
+    return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const rawUrl =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const parsedRelay = parseRelaySyntheticOrigin(rawUrl);
+      if (!parsedRelay) {
+        return fallbackFetch(input, init);
+      }
+      const client = this.clients.get(parsedRelay.instanceId);
+      if (!client) {
+        throw new Error(`No active RelayTunnelClient registered for instance "${parsedRelay.instanceId}"`);
+      }
+      const u = new URL(rawUrl);
+      const query = u.search.startsWith('?') ? u.search.slice(1) : u.search;
+      return client.fetch(u.pathname, query, init);
+    };
+  }
+
+  public openRpcSocketForUrl(wsUrl: string): IRpcSocket {
+    const parsedRelay = parseRelaySyntheticOrigin(wsUrl);
+    if (!parsedRelay) {
+      throw new Error(`Not a synthetic relay URL: ${wsUrl}`);
+    }
+    const client = this.clients.get(parsedRelay.instanceId);
+    if (!client) {
+      throw new Error(`No active RelayTunnelClient registered for instance "${parsedRelay.instanceId}"`);
+    }
+    const u = new URL(wsUrl.replace(/^ws(s?):\/\//i, 'http$1://'));
+    const query = u.search.startsWith('?') ? u.search.slice(1) : u.search;
+    return client.openRpcSocket(u.pathname, query);
+  }
+
+  public disposeAll(): void {
+    for (const c of this.clients.values()) c.dispose();
+    this.clients.clear();
+  }
+}

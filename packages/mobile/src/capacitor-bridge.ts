@@ -31,6 +31,8 @@ import { Browser } from '@capacitor/browser';
 import { Share } from '@capacitor/share';
 import { App } from '@capacitor/app';
 import { Keyboard } from '@capacitor/keyboard';
+import { createMobileRelayBridge } from './mobileRelayBridge';
+export { createMobileRelayBridge, parseDeepLinkCallback } from './mobileRelayBridge';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
@@ -337,6 +339,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const wsProxyMatch = /hermeswsproxy\/(\d+)(?:\/([a-f0-9]+))?/i.exec(ua);
   const wsProxyPort = wsProxyMatch ? Number(wsProxyMatch[1]) : 0;
   const wsProxyNonce = wsProxyMatch?.[2] || '';
+  const mobileRelayBridge = createMobileRelayBridge();
 
   const fetchWithTimeout = async (url: string, init: RequestInit, timeoutMs = authTimeoutMs): Promise<Response> => {
     const controller = new AbortController();
@@ -1299,6 +1302,9 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   // 前后台生命周期与 Android 物理返回键监听 (安全检查与异步未捕获异常防御)
   if (checkPlugin('App')) {
     capApp.addListener('appStateChange', (state) => {
+      if (state.isActive) {
+        void mobileRelayBridge.handleAppResume().catch(logBridgeDegrade);
+      }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(state.isActive ? 'hermes-mobile-resume' : 'hermes-mobile-pause'));
       }

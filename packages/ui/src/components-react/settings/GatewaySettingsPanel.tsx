@@ -7,6 +7,7 @@ import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import { SettingField, SettingInset, SettingTwoColumn } from './SettingRow.js';
+import { RelayAccountSection } from './RelayAccountSection.js';
 import {
   isGatewayTestStale,
   type GatewayDraft,
@@ -324,6 +325,9 @@ export function GatewaySettingsPanel({
     } = actions;
     return (
       <div className="flex flex-col gap-5">
+        {snapshot.relayAccount ? (
+          <RelayAccountSection snapshot={snapshot.relayAccount} actions={actions} />
+        ) : null}
         <div className="flex items-center justify-between gap-3">
           <span className="text-caption text-muted-foreground">{t('settings.sectionGatewayDesc')}</span>
           {onAddGateway ? (
@@ -355,6 +359,9 @@ export function GatewaySettingsPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`size-2 shrink-0 rounded-full ${meta.dotClass}`} aria-hidden="true" />
                       <span className="truncate text-body font-medium text-foreground">{item.name}</span>
+                      {item.routeKind === 'relay' ? (
+                        <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge>
+                      ) : null}
                       {item.isDefault ? <Badge variant="secondary">{t('settings.gatewayDefaultBadge')}</Badge> : null}
                       <span className="text-aux text-muted-foreground">{t(meta.labelKey)}</span>
                       {item.version || item.protocolMode ? (
@@ -375,7 +382,9 @@ export function GatewaySettingsPanel({
                         <span className="font-code text-micro text-muted-foreground">{item.latencyMs}ms</span>
                       ) : null}
                     </div>
-                    <span className="truncate font-code text-micro text-muted-foreground">{item.url}</span>
+                    <span className="truncate font-code text-micro text-muted-foreground">
+                      {item.routeKind === 'relay' ? t('settings.gatewayCloudSubtitle') : item.url}
+                    </span>
                     {item.error ? <span className="text-caption text-destructive">{item.error}</span> : null}
                   </div>
 
@@ -421,7 +430,7 @@ export function GatewaySettingsPanel({
                         <Pencil size={13} aria-hidden="true" />
                       </Button>
                     ) : null}
-                    {onRemoveGateway ? (
+                    {onRemoveGateway && item.routeKind !== 'relay' ? (
                       <Button
                         type="button"
                         variant="ghost"
@@ -493,6 +502,9 @@ export function GatewaySettingsPanel({
 
   return (
     <div className="flex flex-col gap-5">
+      {snapshot.relayAccount ? (
+        <RelayAccountSection snapshot={snapshot.relayAccount} actions={actions} />
+      ) : null}
       <div className="flex items-center justify-between gap-3 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`size-2 shrink-0 rounded-full ${dotTone}`} aria-hidden="true" />

@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { attachGatewayWsProxy } from './lib/ws-proxy.mjs';
+import { createRelayBrowserBridge } from './lib/relay-browser-bridge.mjs';
 import { buildStoreZip } from './lib/zip-store.mjs';
 import {
   assessDistFreshness,
@@ -36,6 +37,7 @@ const PORT = Number(process.env.PORT) || 9120;
 const cookieByOrigin = new Map();
 const secretStore = new Map();
 const SECRET_CSRF_TOKEN = crypto.randomBytes(32).toString('hex');
+const relayLive = createRelayBrowserBridge({ secretStore });
 let lastKnownBaseUrl = '';
 
 function getUrlOrigin(rawUrl) {
@@ -94,11 +96,12 @@ function normalizeGatewayUrl(rawUrl) {
 async function authenticateWithCredentials(baseUrl, username, password) {
   const base = normalizeGatewayUrl(baseUrl);
   if (!base) throw new Error('未配置网关地址，请先在连接面板填写');
+  await relayLive.ensureRelayTunnelForUrl(base);
 
   // 1. 先探测 /api/status：判断是否免密或者服务是否正常
   let statusData = {};
   try {
-    const statusRes = await fetch(`${base}/api/status`, { headers: { Accept: 'application/json' } });
+    const statusRes = await relayLive.fetchImpl(`${base}/api/status`, { headers: { Accept: 'application/json' } });
     if (statusRes.ok) {
       statusData = await statusRes.json().catch(() => ({}));
     }
@@ -116,7 +119,7 @@ async function authenticateWithCredentials(baseUrl, username, password) {
   const existingCookie = getOriginCookie(base);
   if (existingCookie && !password) {
     try {
-      const ticketRes = await fetch(`${base}/api/auth/ws-ticket`, {
+      const ticketRes = await relayLive.fetchImpl(`${base}/api/auth/ws-ticket`, {
         method: 'POST',
         headers: { Accept: 'application/json', Cookie: existingCookie, Origin: base },
       });
@@ -139,7 +142,7 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     return null;
   }
 
-  const loginRes = await fetch(`${base}/auth/password-login`, {
+  const loginRes = await relayLive.fetchImpl(`${base}/auth/password-login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: base },
     body: JSON.stringify({ username, password, provider: 'basic' }),
@@ -161,7 +164,7 @@ async function authenticateWithCredentials(baseUrl, username, password) {
   }
   setOriginCookie(base, nextCookie);
 
-  const ticketRes = await fetch(`${base}/api/auth/ws-ticket`, {
+  const ticketRes = await relayLive.fetchImpl(`${base}/api/auth/ws-ticket`, {
     method: 'POST',
     headers: { Accept: 'application/json', Cookie: nextCookie, Origin: base },
   });
@@ -211,7 +214,7 @@ async function httpProxy(cookie, { baseUrl, path: p = '', method = 'GET', params
     fetchOptions.body = JSON.stringify(body);
   }
 
-  const res = await fetch(fullUrl, fetchOptions);
+  const res = await relayLive.fetchImpl(fullUrl, fetchOptions);
   if (!res.ok) {
     let detail = res.statusText || '';
     try {
@@ -440,7 +443,7 @@ async function start() {
           return { cookies: origin ? (cookieByOrigin.get(origin) || '') : '', origin };
         },
         getFallbackCwd: () => ROOT,
-        fetchImpl: fetch,
+        fetchImpl: relayLive.fetchImpl,
         resolveLocalFile: (rawPath) =>
           !rawPath || isEnvSecretPath(rawPath) ? null : resolveInsideRoot(rawPath),
       });
@@ -485,6 +488,14 @@ async function start() {
         const isAuthOrConfig = /40[13]|安全拦截|用户名|密码|认证失败|Cookie|ticket|请先填写网关地址/i.test(msg);
         return sendJson({ ok: false, ...(isAuthOrConfig ? { authError: true } : {}), message: msg, latency: Date.now() - startAt });
       }
+    }
+
+    // 1a. 云端中继账号与 E2EE 隧道管理
+    if (url.pathname.startsWith('/__relay/')) {
+      if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
+      const body = req.method === 'POST' ? await readBody(req) : {};
+      const handled = await relayLive.handleHttpRoute(url.pathname, body, sendJson);
+      if (handled) return;
     }
 
     // 1b. 清理指定网关 Origin Cookie
@@ -746,6 +757,7 @@ async function start() {
         return sendJson({ error: 'Missing gateway baseUrl or path' }, 400);
       }
       try {
+        await relayLive.ensureRelayTunnelForUrl(base);
         const qPrimary = new URLSearchParams({ path: filePath });
         if (profile) qPrimary.set('profile', profile);
         if (sessionId) qPrimary.set('session_id', sessionId);
@@ -755,13 +767,13 @@ async function start() {
           ...(cookie ? { Cookie: cookie } : {}),
         };
         const upstreamMethod = req.method === 'HEAD' ? 'HEAD' : 'GET';
-        let dlRes = await fetch(`${base}/api/fs/download?${qPrimary.toString()}`, {
+        let dlRes = await relayLive.fetchImpl(`${base}/api/fs/download?${qPrimary.toString()}`, {
           method: upstreamMethod,
           headers: upstreamHeaders,
         });
         if (dlRes.status === 404) {
           await dlRes.body?.cancel?.();
-          dlRes = await fetch(`${base}/api/files/download?path=${encodeURIComponent(filePath)}`, {
+          dlRes = await relayLive.fetchImpl(`${base}/api/files/download?path=${encodeURIComponent(filePath)}`, {
             method: upstreamMethod,
             headers: upstreamHeaders,
           });
@@ -832,17 +844,18 @@ async function start() {
               errors.push(`${rawName}: 非法远程下载地址`);
               continue;
             }
+            await relayLive.ensureRelayTunnelForUrl(parsedRemote.origin);
             const cookie = getOriginCookie(parsedRemote.origin);
             const upstreamHeaders = {
               Origin: parsedRemote.origin,
               ...(cookie ? { Cookie: cookie } : {}),
             };
-            let dlRes = await fetch(remoteTarget, { headers: upstreamHeaders });
+            let dlRes = await relayLive.fetchImpl(remoteTarget, { headers: upstreamHeaders });
             if (dlRes.status === 404 && parsedRemote.pathname.endsWith('/api/fs/download')) {
               await dlRes.body?.cancel?.();
               const pathParam = parsedRemote.searchParams.get('path') || '';
               const fallbackUrl = `${parsedRemote.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
-              dlRes = await fetch(fallbackUrl, { headers: upstreamHeaders });
+              dlRes = await relayLive.fetchImpl(fallbackUrl, { headers: upstreamHeaders });
             }
             if (!dlRes.ok) {
               await dlRes.body?.cancel?.();
@@ -1186,6 +1199,43 @@ async function start() {
             const data = await r.json().catch(() => null);
             return Boolean(data && data.ok);
           },
+          relayGetAccountStatus: async () => {
+            const r = await fetch('/__relay/status');
+            return await r.json();
+          },
+          relayLogin: async (input) => {
+            const r = await fetch('/__relay/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(input || {}),
+            });
+            return await r.json();
+          },
+          relayLogout: async () => {
+            const r = await fetch('/__relay/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            return await r.json();
+          },
+          relayRefreshInstances: async () => {
+            const r = await fetch('/__relay/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            return await r.json();
+          },
+          relayConnectInstance: async (input) => {
+            const r = await fetch('/__relay/connect', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(input || {}),
+            });
+            return await r.json();
+          },
+          relayDisconnectInstance: async (instanceId) => {
+            const r = await fetch('/__relay/disconnect', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ instanceId }),
+            });
+            const data = await r.json().catch(() => null);
+            return Boolean(data && data.ok);
+          },
         };
         try {
           // 网关地址与用户名只能由用户在连接面板填写，首次启动不注入任何默认值
@@ -1257,7 +1307,12 @@ async function start() {
     fs.createReadStream(fullPath).pipe(res);
   });
 
-  attachGatewayWsProxy(server, (upstreamOrigin) => getOriginCookie(upstreamOrigin));
+  attachGatewayWsProxy(
+    server,
+    (upstreamOrigin) => getOriginCookie(upstreamOrigin),
+    undefined,
+    (req, sock, rawTarget) => relayLive.handleWsUpgrade(req, sock, rawTarget),
+  );
 
   /**
    * 启动自检（Preflight）：端口占用与产物新鲜度。

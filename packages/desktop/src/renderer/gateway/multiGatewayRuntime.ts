@@ -118,6 +118,23 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       if (!desktopApi?.authenticateGateway) {
         return { ok: false, message: 'Gateway auth bridge unavailable', authError: false };
       }
+      if (
+        config.routeKind === 'relay' &&
+        config.relay?.instanceId &&
+        desktopApi.relayConnectInstance
+      ) {
+        const relayRes = await desktopApi.relayConnectInstance({
+          instanceId: config.relay.instanceId,
+          gwPubKeyHex: config.relay.gwPubKey,
+        });
+        if (!relayRes.ok) {
+          return {
+            ok: false,
+            message: relayRes.error || 'Relay tunnel connect failed',
+            authError: false,
+          };
+        }
+      }
       const password = await deps.resolvePassword(config);
       const res = await desktopApi.authenticateGateway({
         url: config.url,

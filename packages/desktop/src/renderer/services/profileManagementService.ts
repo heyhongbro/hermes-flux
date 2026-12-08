@@ -276,20 +276,33 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     }
   };
 
-  const startAvatarRefresh = (
+  const AVATAR_REFRESH_CONCURRENCY = 2;
+
+  const startAvatarRefresh = async (
     targets: readonly AvatarRefreshTarget[],
-  ): Promise<void> => Promise.allSettled(
-    targets.map((target) => {
-      const key = avatarIdentityKey(target.profile, target.gatewayId);
-      const inFlight = avatarTasksInFlight.get(key);
-      if (inFlight) return inFlight;
-      const task = runAvatarRefresh(target).finally(() => {
-        avatarTasksInFlight.delete(key);
-      });
-      avatarTasksInFlight.set(key, task);
-      return task;
-    }),
-  ).then(() => undefined);
+  ): Promise<void> => {
+    if (targets.length === 0) return;
+    let cursor = 0;
+    const workerCount = Math.min(AVATAR_REFRESH_CONCURRENCY, targets.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < targets.length) {
+        const target = targets[cursor];
+        cursor += 1;
+        const key = avatarIdentityKey(target.profile, target.gatewayId);
+        const inFlight = avatarTasksInFlight.get(key);
+        if (inFlight) {
+          await inFlight;
+          continue;
+        }
+        const task = runAvatarRefresh(target).finally(() => {
+          avatarTasksInFlight.delete(key);
+        });
+        avatarTasksInFlight.set(key, task);
+        await task;
+      }
+    });
+    await Promise.allSettled(workers);
+  };
 
   const PROFILE_REFRESH_INTERVAL_MS = 60_000;
   const PROFILE_REFRESH_MIN_GAP_MS = 15_000;

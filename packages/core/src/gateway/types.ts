@@ -33,6 +33,12 @@ export type GatewayHealthStatus = 'connected' | 'reconnecting' | 'syncing' | 'of
 
 export type AggregateGatewayHealth = 'connected' | 'partial' | 'reconnecting' | 'syncing' | 'offline';
 
+export interface GatewayRelayConfig {
+  readonly instanceId: string;
+  readonly gwPubKey: string;
+  readonly regionHint?: string;
+}
+
 export interface GatewayInstanceConfig {
   id: GatewayInstanceId;
   name: string;
@@ -44,6 +50,7 @@ export interface GatewayInstanceConfig {
   fingerprint?: string;
   enabled?: boolean;
   routeKind?: GatewayRouteKind;
+  relay?: GatewayRelayConfig;
 }
 
 export interface GatewaySlotHealth {

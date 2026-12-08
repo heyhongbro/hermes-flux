@@ -15,6 +15,7 @@ export * from './gateway/types.js';
 export * from './gateway/credential.js';
 export * from './gateway/GatewayConnectionPool.js';
 export * from './gateway/MultiGatewayAggregator.js';
+export * from './relay/index.js';
 export * from './coalesce/tokenCoalescer.js';
 export * from './models/types.js';
 export * from './models/modelNaming.js';

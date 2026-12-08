@@ -16,6 +16,7 @@ import {
   isSelectedSettingsGatewayConnected,
   SettingsModal,
   GatewaySettingsPanel,
+  RelayAccountSection,
   SettingsGatewayScopeBar,
   GeneralSettingsPanel,
   NewChatDialog,
@@ -482,7 +483,11 @@ test('SettingsModal flat nav, untranslated literal BOT title in zh/en, unknown s
     const html = renderToStaticMarkup(
       React.createElement(SettingsModal, {
         snapshot: makeBaseSnapshot({ locale: locale === 'en-US' ? 'en' : 'zh', section: 'agents' }),
-        actions: makeBaseActions(),
+        actions: {
+        ...makeBaseActions(),
+        onToggleGatewayEnabled: async () => {},
+        onRemoveGateway: async () => ({ ok: true }),
+      },
       }),
     );
     assert.ok(html.includes('>BOT<'), `sectionAgents must render literal BOT in ${locale}`);
@@ -495,7 +500,11 @@ test('SettingsModal flat nav, untranslated literal BOT title in zh/en, unknown s
   const view = driver.mount(() =>
     React.createElement(SettingsModal, {
       snapshot: makeBaseSnapshot({ section: 'unknown-legacy-section' }),
-      actions: makeBaseActions(),
+      actions: {
+        ...makeBaseActions(),
+        onToggleGatewayEnabled: async () => {},
+        onRemoveGateway: async () => ({ ok: true }),
+      },
     }),
   );
   assert.ok(findAll(view.tree, (n) => n.props?.['data-settings-anchor'] === 'language').length > 0);
@@ -1004,7 +1013,11 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   const noCrud = driver.mount(() =>
     React.createElement(GatewaySettingsPanel, {
       snapshot: makeBaseSnapshot({ gateways: gws }),
-      actions: makeBaseActions(),
+      actions: {
+        ...makeBaseActions(),
+        onToggleGatewayEnabled: async () => {},
+        onRemoveGateway: async () => ({ ok: true }),
+      },
       gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
     }),
   );
@@ -1086,7 +1099,11 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
         ],
       }),
       gateway: { draft: { url: '', username: '', password: '', profileName: '' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
-      actions: makeBaseActions(),
+      actions: {
+        ...makeBaseActions(),
+        onToggleGatewayEnabled: async () => {},
+        onRemoveGateway: async () => ({ ok: true }),
+      },
     }),
   );
   assert.match(gwBareAndProtoOnlyHtml, /v2\.0\.0/);
@@ -1110,7 +1127,11 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
           { id: 'g1', name: 'Classic GW', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: '0.23.2', protocolMode: 'classic', latencyMs: 12 },
         ],
       }),
-      actions: makeBaseActions(),
+      actions: {
+        ...makeBaseActions(),
+        onToggleGatewayEnabled: async () => {},
+        onRemoveGateway: async () => ({ ok: true }),
+      },
     }),
   );
   assert.match(aboutHtml, /macOS/);
@@ -1184,4 +1205,162 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
   assert.match(fallbackSheetHtml, /class="m-target-pill__name">Beta Display<\/span>/);
+});
+
+test('RelayAccountSection renders borderless inline row, login/register dialog, and signed-in states', async () => {
+  setLocale('zh');
+  const signedOutHtml = renderToStaticMarkup(
+    React.createElement(RelayAccountSection, {
+      snapshot: {
+        status: 'signed_out',
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        instances: [],
+        busy: false,
+        error: 'auth failed',
+      },
+      actions: {
+        onRelayLogin: async () => ({ ok: true }),
+      },
+    }),
+  );
+  assert.match(signedOutHtml, /data-testid="relay-account-section"/);
+  assert.match(signedOutHtml, /data-testid="relay-open-auth-btn"/);
+  assert.equal(signedOutHtml.includes('data-atom="surface"'), false);
+  assert.match(signedOutHtml, /auth failed/);
+
+  const driver = createReactHookDriver();
+  let loginResult = { ok: false, message: 'bad creds' };
+  const loginPayloads = [];
+  const mounted = driver.mount(() =>
+    React.createElement(RelayAccountSection, {
+      snapshot: {
+        status: 'signed_out',
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        instances: [],
+        busy: false,
+      },
+      actions: {
+        onRelayLogin: async (draft) => {
+          loginPayloads.push(draft);
+          return loginResult;
+        },
+      },
+    }),
+  );
+  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-auth-dialog').length, 0);
+  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-open-auth-btn')[0].props.onClick();
+  mounted.rerender();
+  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-auth-dialog').length, 1);
+
+  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-toggle-server-btn')[0].props.onClick();
+  mounted.rerender();
+  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-cp-url-input').length, 1);
+
+  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-tab-register')[0].props.onClick();
+  mounted.rerender();
+  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-register-notice').length, 1);
+  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-back-to-login-btn')[0].props.onClick();
+  mounted.rerender();
+
+  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-email-input')[0].props.onChange({ target: { value: 'demo@hermesflux.com' } });
+  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-password-input')[0].props.onChange({ target: { value: 'pass123' } });
+  mounted.rerender();
+  const formNode = findAll(mounted.tree, (n) => typeof n.props?.onSubmit === 'function')[0];
+  await formNode.props.onSubmit({ preventDefault: () => {} });
+  mounted.rerender();
+  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-dialog-error').length, 1);
+
+  loginResult = { ok: true };
+  const formNode2 = findAll(mounted.tree, (n) => typeof n.props?.onSubmit === 'function')[0];
+  await formNode2.props.onSubmit({ preventDefault: () => {} });
+  mounted.rerender();
+  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'relay-auth-dialog').length, 0);
+  assert.equal(loginPayloads.length, 2);
+
+  const signedInEmptyHtml = renderToStaticMarkup(
+    React.createElement(RelayAccountSection, {
+      snapshot: {
+        status: 'signed_in',
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        email: 'u@test.com',
+        policyId: 'default',
+        instances: [],
+        busy: false,
+      },
+      actions: {
+        onRelayRefreshInstances: async () => {},
+        onRelayLogout: async () => {},
+      },
+    }),
+  );
+  assert.match(signedInEmptyHtml, /data-testid="relay-empty-instances"/);
+  assert.match(signedInEmptyHtml, /u@test\.com/);
+
+  const signedInListHtml = renderToStaticMarkup(
+    React.createElement(RelayAccountSection, {
+      snapshot: {
+        status: 'signed_in',
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        email: 'u@test.com',
+        policyId: 'pro',
+        instances: [
+          {
+            instanceId: 'inst_1',
+            hostname: 'home-mac',
+            gwPubKeyHex: '11'.repeat(32),
+            activePopId: 'pop-cn-1',
+            activePopRegion: 'cn-east',
+            activePopHealthy: true,
+            deviceCount: 1,
+          },
+          {
+            instanceId: 'inst_2',
+            hostname: '',
+            gwPubKeyHex: '22'.repeat(32),
+            activePopId: null,
+            activePopRegion: null,
+            activePopHealthy: false,
+            deviceCount: 0,
+          },
+        ],
+        busy: false,
+      },
+      actions: {},
+    }),
+  );
+  assert.match(signedInListHtml, /data-testid="relay-synced-summary"/);
+  assert.match(signedInListHtml, /2/);
+  assert.match(signedInListHtml, /1/);
+
+  const cloudPanelHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({
+        gateways: [
+          {
+            id: 'relay_inst_1',
+            name: 'home-mac',
+            url: 'https://inst_1.relay.hermes.internal',
+            enabled: true,
+            routeKind: 'relay',
+            status: 'connected',
+          },
+        ],
+      }),
+      actions: {
+        ...makeBaseActions(),
+        onToggleGatewayEnabled: async () => {},
+        onRemoveGateway: async () => ({ ok: true }),
+      },
+      gateway: {
+        draft: { url: '', username: '', password: '', profileName: 'default' },
+        onDraftChange: () => {},
+        testedDraft: null,
+      },
+    }),
+  );
+  assert.match(cloudPanelHtml, /云端加密/);
+  assert.match(cloudPanelHtml, /Hermes Cloud · 端到端加密/);
+  assert.match(cloudPanelHtml, /data-testid="gateway-enable-switch-relay_inst_1"/);
+  assert.equal(cloudPanelHtml.includes('gateway-remove-btn-relay_inst_1'), false);
+  assert.equal(cloudPanelHtml.includes('relay.hermes.internal'), false);
 });

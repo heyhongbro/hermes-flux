@@ -59,7 +59,7 @@ function rejectUpgrade(clientSocket, statusCode, statusText) {
  * @param {() => string} [getCookie] 获取当前会话 Cookie 字符串的回调
  * @param {() => string} [getAllowedCookieOrigin] 获取当前允许附带 Cookie 的目标网关 Origin
  */
-export function attachGatewayWsProxy(server, getCookie, getAllowedCookieOrigin) {
+export function attachGatewayWsProxy(server, getCookie, getAllowedCookieOrigin, onCustomUpgrade) {
   server.on('upgrade', (req, clientSocket, head) => {
     clientSocket.on('error', () => {});
 
@@ -101,6 +101,10 @@ export function attachGatewayWsProxy(server, getCookie, getAllowedCookieOrigin) 
     }
     if (targetUrl.pathname === '/__gw/ws') {
       rejectUpgrade(clientSocket, 400, 'Bad Request');
+      return;
+    }
+
+    if (typeof onCustomUpgrade === 'function' && onCustomUpgrade(req, clientSocket, rawTarget, head)) {
       return;
     }
 

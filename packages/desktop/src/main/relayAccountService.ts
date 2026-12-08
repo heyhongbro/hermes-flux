@@ -1,0 +1,427 @@
+import crypto from 'node:crypto';
+import os from 'node:os';
+import {
+  base64ToBytes,
+  buildRelaySyntheticOrigin,
+  bytesToHex,
+  createRelayAccountClient,
+  DEFAULT_RELAY_CONTROL_PLANE_URL,
+  generateX25519KeyPairRaw,
+  hexToBytes,
+  normalizeControlPlaneUrl,
+  RelayAccountError,
+  type BinaryWsTransportFactory,
+  type IRpcSocket,
+  type RelayAccountClient,
+  type RelayAccountInstance,
+  type RelayAccountUser,
+} from '@hermes-flux/core';
+import { createNodeBinaryWsTransport } from './nodeBinaryWsTransport.js';
+import type { DesktopRelayHostBridge } from './relayHostBridge.js';
+import type { SecretStore } from './secretStore.js';
+
+const RELAY_IDENTITY_SECRET_KEY = 'relay:client-identity:v1';
+const RELAY_SESSION_SECRET_KEY = 'relay:account-session:v1';
+
+interface StoredClientIdentity {
+  deviceId: string;
+  privKeyHex: string;
+  pubKeyHex: string;
+}
+
+interface StoredAccountSession {
+  controlPlaneUrl: string;
+  sessionToken: string;
+  userId: string;
+  email: string;
+  displayName: string | null;
+  policyId: string;
+  expiresAtMs: number;
+}
+
+export interface RelayAccountStatusView {
+  readonly loggedIn: boolean;
+  readonly controlPlaneUrl: string;
+  readonly user?: RelayAccountUser;
+  readonly deviceId: string;
+  readonly clientPubKeyHex: string;
+  readonly instances: readonly RelayAccountInstance[];
+  readonly error?: string;
+}
+
+export interface RelayConnectResult {
+  readonly ok: boolean;
+  readonly instanceId?: string;
+  readonly gatewayUrl?: string;
+  readonly popId?: string;
+  readonly regionId?: string;
+  readonly error?: string;
+}
+
+export interface RelayRpcEventPayload {
+  readonly socketId: number;
+  readonly kind: 'open' | 'message' | 'error' | 'close';
+  readonly data?: string;
+  readonly message?: string;
+}
+
+export interface DesktopRelayAccountService {
+  getStatus(): Promise<RelayAccountStatusView>;
+  login(input: {
+    controlPlaneUrl?: string;
+    email: string;
+    password: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  logout(): Promise<{ ok: boolean }>;
+  refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  connectInstance(input: {
+    instanceId: string;
+    gwPubKeyHex?: string;
+    label?: string;
+  }): Promise<RelayConnectResult>;
+  disconnectInstance(instanceId: string): boolean;
+  openRpcSocket(wsUrl: string, emitEvent: (ev: RelayRpcEventPayload) => void): number;
+  sendRpcSocket(socketId: number, data: string): boolean;
+  closeRpcSocket(socketId: number, code?: number, reason?: string): void;
+  disposeAll(): void;
+}
+
+function parseJsonSafe<T>(raw: string | null): T | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  // gate-degrade: 密钥库中损坏的 JSON 条目安全忽略并触发重新登录/生成
+  } catch {
+    return null;
+  }
+}
+
+export function createDesktopRelayAccountService(deps: {
+  relayBridge: DesktopRelayHostBridge;
+  getSecretStore: () => SecretStore;
+  accountClient?: RelayAccountClient;
+  transportFactory?: BinaryWsTransportFactory;
+  hostname?: string;
+}): DesktopRelayAccountService {
+  const accountClient = deps.accountClient ?? createRelayAccountClient();
+  const transportFactory = deps.transportFactory ?? createNodeBinaryWsTransport;
+  const deviceLabel = (deps.hostname ?? os.hostname()) || 'hermes-desktop';
+  const rpcSockets = new Map<number, IRpcSocket>();
+  const activePopMeta = new Map<string, { popId: string; regionId: string }>();
+  const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
+  let nextSocketId = 1;
+
+  async function ensureClientIdentity(): Promise<StoredClientIdentity> {
+    const store = deps.getSecretStore();
+    const existing = parseJsonSafe<StoredClientIdentity>(
+      await store.getSecret(RELAY_IDENTITY_SECRET_KEY),
+    );
+    if (
+      existing &&
+      typeof existing.deviceId === 'string' &&
+      typeof existing.privKeyHex === 'string' &&
+      existing.privKeyHex.length === 64 &&
+      typeof existing.pubKeyHex === 'string' &&
+      existing.pubKeyHex.length === 64
+    ) {
+      return existing;
+    }
+    const kp = await generateX25519KeyPairRaw();
+    const created: StoredClientIdentity = {
+      deviceId: `dev_${crypto.randomBytes(6).toString('hex')}`,
+      privKeyHex: bytesToHex(kp.privateKeyRaw),
+      pubKeyHex: bytesToHex(kp.publicKeyRaw),
+    };
+    await store.setSecret(RELAY_IDENTITY_SECRET_KEY, JSON.stringify(created));
+    return created;
+  }
+
+  async function readStoredSession(): Promise<StoredAccountSession | null> {
+    const store = deps.getSecretStore();
+    return parseJsonSafe<StoredAccountSession>(await store.getSecret(RELAY_SESSION_SECRET_KEY));
+  }
+
+  function closeAllRpcSockets(): void {
+    for (const sock of rpcSockets.values()) {
+      try {
+        sock.close(1000, 'logout');
+      // gate-degrade: 退出清理时单个已关闭 socket 抛错不阻断其余清理
+      } catch {
+        // ignore close error
+      }
+    }
+    rpcSockets.clear();
+  }
+
+  async function buildStatusFromSession(
+    session: StoredAccountSession | null,
+    identity: StoredClientIdentity,
+  ): Promise<RelayAccountStatusView> {
+    if (!session) {
+      return {
+        loggedIn: false,
+        controlPlaneUrl: DEFAULT_RELAY_CONTROL_PLANE_URL,
+        deviceId: identity.deviceId,
+        clientPubKeyHex: identity.pubKeyHex,
+        instances: [],
+      };
+    }
+    try {
+      const me = await accountClient.getMe({
+        controlPlaneUrl: session.controlPlaneUrl,
+        sessionToken: session.sessionToken,
+      });
+      return {
+        loggedIn: true,
+        controlPlaneUrl: session.controlPlaneUrl,
+        user: me.user,
+        deviceId: identity.deviceId,
+        clientPubKeyHex: identity.pubKeyHex,
+        instances: me.instances,
+      };
+    } catch (err) {
+      if (err instanceof RelayAccountError && err.status === 401) {
+        await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+        return {
+          loggedIn: false,
+          controlPlaneUrl: session.controlPlaneUrl,
+          deviceId: identity.deviceId,
+          clientPubKeyHex: identity.pubKeyHex,
+          instances: [],
+        };
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        loggedIn: true,
+        controlPlaneUrl: session.controlPlaneUrl,
+        user: {
+          userId: session.userId,
+          email: session.email,
+          displayName: session.displayName,
+          policyId: session.policyId,
+          disabled: false,
+          hasPassword: true,
+          createdAtMs: 0,
+        },
+        deviceId: identity.deviceId,
+        clientPubKeyHex: identity.pubKeyHex,
+        instances: [],
+        error: msg,
+      };
+    }
+  }
+
+  return {
+    async getStatus() {
+      const [identity, session] = await Promise.all([
+        ensureClientIdentity(),
+        readStoredSession(),
+      ]);
+      return buildStatusFromSession(session, identity);
+    },
+
+    async login(input) {
+      const identity = await ensureClientIdentity();
+      try {
+        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
+        const loginRes = await accountClient.login({
+          controlPlaneUrl,
+          email: input.email,
+          password: input.password,
+        });
+        const session: StoredAccountSession = {
+          controlPlaneUrl,
+          sessionToken: loginRes.sessionToken,
+          userId: loginRes.user.userId,
+          email: loginRes.user.email,
+          displayName: loginRes.user.displayName,
+          policyId: loginRes.user.policyId,
+          expiresAtMs: loginRes.expiresAtMs,
+        };
+        await deps.getSecretStore().setSecret(RELAY_SESSION_SECRET_KEY, JSON.stringify(session));
+        const status = await buildStatusFromSession(session, identity);
+        return { ok: true, status };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+
+    async logout() {
+      const session = await readStoredSession();
+      if (session) {
+        try {
+          await accountClient.logout({
+            controlPlaneUrl: session.controlPlaneUrl,
+            sessionToken: session.sessionToken,
+          });
+        // gate-degrade: 控制面离线时仍必须清理本地会话凭据与隧道
+        } catch {
+          // ignore remote logout error
+        }
+      }
+      await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+      closeAllRpcSockets();
+      activePopMeta.clear();
+      connectingByInstance.clear();
+      deps.relayBridge.disposeAll();
+      return { ok: true };
+    },
+
+    async refreshInstances() {
+      const [identity, session] = await Promise.all([
+        ensureClientIdentity(),
+        readStoredSession(),
+      ]);
+      const status = await buildStatusFromSession(session, identity);
+      return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
+    },
+
+    async connectInstance(input) {
+      const [identity, session] = await Promise.all([
+        ensureClientIdentity(),
+        readStoredSession(),
+      ]);
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in' };
+      }
+      const normId = input.instanceId.trim().toLowerCase();
+      const existing = deps.relayBridge.manager.getClient?.(normId);
+      if (existing?.isConnected()) {
+        return {
+          ok: true,
+          instanceId: input.instanceId,
+          gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
+          ...(activePopMeta.get(normId) ?? {}),
+        };
+      }
+      const inflight = connectingByInstance.get(normId);
+      if (inflight) {
+        return inflight;
+      }
+
+      const task = (async (): Promise<RelayConnectResult> => {
+        try {
+          let gwPubKeyHex = input.gwPubKeyHex?.trim() || '';
+          if (!gwPubKeyHex) {
+            const me = await accountClient.getMe({
+              controlPlaneUrl: session.controlPlaneUrl,
+              sessionToken: session.sessionToken,
+            });
+            const found = me.instances.find((i) => i.instanceId === input.instanceId);
+            if (!found) {
+              return { ok: false, error: `Gateway instance not found: ${input.instanceId}` };
+            }
+            gwPubKeyHex = found.gwPubKeyHex;
+          }
+
+          await accountClient.authorizeDevice({
+            controlPlaneUrl: session.controlPlaneUrl,
+            sessionToken: session.sessionToken,
+            instanceId: input.instanceId,
+            deviceId: identity.deviceId,
+            clientPubKeyHex: identity.pubKeyHex,
+            label: input.label?.trim() || deviceLabel,
+          });
+
+          const assign = await accountClient.assignClientTicket({
+            controlPlaneUrl: session.controlPlaneUrl,
+            sessionToken: session.sessionToken,
+            instanceId: input.instanceId,
+            deviceId: identity.deviceId,
+            clientPubKeyHex: identity.pubKeyHex,
+          });
+
+          const client = deps.relayBridge.registerSession({
+            instanceId: input.instanceId,
+            popWsUrl: assign.primaryPop.wsUrl,
+            popTicket: base64ToBytes(assign.popTicketB64),
+            clientPrivKey: hexToBytes(identity.privKeyHex),
+            clientPubKey: hexToBytes(identity.pubKeyHex),
+            gwPubKey: hexToBytes(gwPubKeyHex),
+            transportFactory,
+          });
+          await client.connect();
+          activePopMeta.set(normId, {
+            popId: assign.primaryPop.popId,
+            regionId: assign.primaryPop.regionId,
+          });
+
+          return {
+            ok: true,
+            instanceId: input.instanceId,
+            gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
+            popId: assign.primaryPop.popId,
+            regionId: assign.primaryPop.regionId,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
+      })().finally(() => {
+        if (connectingByInstance.get(normId) === task) {
+          connectingByInstance.delete(normId);
+        }
+      });
+
+      connectingByInstance.set(normId, task);
+      return task;
+    },
+
+    disconnectInstance(instanceId) {
+      const normId = instanceId.trim().toLowerCase();
+      connectingByInstance.delete(normId);
+      activePopMeta.delete(normId);
+      return deps.relayBridge.manager.disposeSession(instanceId);
+    },
+
+    openRpcSocket(wsUrl, emitEvent) {
+      const socketId = nextSocketId;
+      nextSocketId += 1;
+      const sock = deps.relayBridge.manager.openRpcSocketForUrl(wsUrl);
+      rpcSockets.set(socketId, sock);
+
+      sock.onopen = () => {
+        emitEvent({ socketId, kind: 'open' });
+      };
+      sock.onmessage = (ev) => {
+        const msg: { data?: unknown } = ev;
+        const data = typeof msg.data === 'string' ? msg.data : String(msg.data ?? '');
+        emitEvent({ socketId, kind: 'message', data });
+      };
+      sock.onerror = () => {
+        emitEvent({ socketId, kind: 'error', message: 'Relay RPC socket error' });
+      };
+      sock.onclose = () => {
+        rpcSockets.delete(socketId);
+        emitEvent({ socketId, kind: 'close' });
+      };
+      return socketId;
+    },
+
+    sendRpcSocket(socketId, data) {
+      const sock = rpcSockets.get(socketId);
+      if (!sock) return false;
+      sock.send(data);
+      return true;
+    },
+
+    closeRpcSocket(socketId, code, reason) {
+      const sock = rpcSockets.get(socketId);
+      if (!sock) return;
+      rpcSockets.delete(socketId);
+      sock.close(code, reason);
+    },
+
+    disposeAll() {
+      closeAllRpcSockets();
+      activePopMeta.clear();
+      connectingByInstance.clear();
+      deps.relayBridge.disposeAll();
+    },
+  };
+}

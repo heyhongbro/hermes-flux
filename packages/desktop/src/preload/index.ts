@@ -132,6 +132,31 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   onUpdateStateChange?: (listener: (state: unknown) => void) => () => void;
   /** 清理指定网关 origin 的主进程会话 Cookie */
   clearGatewayCookie?: (originOrUrl: string) => Promise<boolean>;
+  /** 云端中继账号与 E2EE 隧道管理 */
+  relayGetAccountStatus?: () => Promise<import('../main/relayAccountService.js').RelayAccountStatusView>;
+  relayLogin?: (input: {
+    controlPlaneUrl?: string;
+    email: string;
+    password: string;
+  }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayLogout?: () => Promise<{ ok: boolean }>;
+  relayRefreshInstances?: () => Promise<{
+    ok: boolean;
+    status?: import('../main/relayAccountService.js').RelayAccountStatusView;
+    error?: string;
+  }>;
+  relayConnectInstance?: (input: {
+    instanceId: string;
+    gwPubKeyHex?: string;
+    label?: string;
+  }) => Promise<import('../main/relayAccountService.js').RelayConnectResult>;
+  relayDisconnectInstance?: (instanceId: string) => Promise<boolean>;
+  relayRpcOpen?: (wsUrl: string) => Promise<number>;
+  relayRpcSend?: (socketId: number, data: string) => Promise<boolean>;
+  relayRpcClose?: (socketId: number, code?: number, reason?: string) => Promise<void>;
+  onRelayRpcEvent?: (
+    listener: (ev: import('../main/relayAccountService.js').RelayRpcEventPayload) => void,
+  ) => () => void;
 }
 
 const bridge: HermesDesktopBridge = {
@@ -202,6 +227,26 @@ const bridge: HermesDesktopBridge = {
     return () => ipcRenderer.removeListener('update:state-changed', handler);
   },
   clearGatewayCookie: (originOrUrl: string) => ipcRenderer.invoke('gateway:clear-cookie', originOrUrl),
+  relayGetAccountStatus: () => ipcRenderer.invoke('relay:account-status'),
+  relayLogin: (input) => ipcRenderer.invoke('relay:account-login', input),
+  relayLogout: () => ipcRenderer.invoke('relay:account-logout'),
+  relayRefreshInstances: () => ipcRenderer.invoke('relay:refresh-instances'),
+  relayConnectInstance: (input) => ipcRenderer.invoke('relay:connect-instance', input),
+  relayDisconnectInstance: (instanceId: string) =>
+    ipcRenderer.invoke('relay:disconnect-instance', instanceId),
+  relayRpcOpen: (wsUrl: string) => ipcRenderer.invoke('relay:rpc-open', wsUrl),
+  relayRpcSend: (socketId: number, data: string) =>
+    ipcRenderer.invoke('relay:rpc-send', socketId, data),
+  relayRpcClose: (socketId: number, code?: number, reason?: string) =>
+    ipcRenderer.invoke('relay:rpc-close', socketId, code, reason),
+  onRelayRpcEvent: (listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: import('../main/relayAccountService.js').RelayRpcEventPayload,
+    ) => listener(payload);
+    ipcRenderer.on('relay:rpc-event', handler);
+    return () => ipcRenderer.removeListener('relay:rpc-event', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('hermesDesktop', bridge);

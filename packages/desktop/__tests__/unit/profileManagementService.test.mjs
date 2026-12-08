@@ -352,3 +352,44 @@ test('profileManagementService: warmBotForeverChats 优先使用 canonical_sessi
   assert.equal(deps.botForeverChatCache.get('bot-id-only'), 'fc-id-only');
   assert.equal(deps.botForeverChatCache.get('bot-missing'), undefined);
 });
+
+test('profileManagementService: startAvatarRefresh caps concurrent profiles.get_asset calls at 2', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let completed = 0;
+  const fetched = [];
+  let resolveAll = () => {};
+  const allDone = new Promise((resolve) => {
+    resolveAll = resolve;
+  });
+  const bots = ['b1', 'b2', 'b3', 'b4', 'b5'].map((name) => ({ name, displayName: name }));
+  const deps = createMockProfileDeps({
+    state: { profiles: bots, sessions: [] },
+    gatewayClient: {
+      listProfiles: async () => bots,
+      call: async () => ({ sessions: [] }),
+      request: async (method, params) => {
+        if (method === 'profiles.get_asset') {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          fetched.push(params.name);
+          await Promise.resolve();
+          await Promise.resolve();
+          inFlight -= 1;
+          completed += 1;
+          if (completed === 5) resolveAll();
+          return { data: 'YWJj' };
+        }
+        return null;
+      },
+      fetchSessionMessages: async () => ({ status: 'success', messages: [] }),
+    },
+  });
+
+  const service = createProfileManagementService(deps);
+  await service.fetchProfiles();
+  await allDone;
+
+  assert.equal(fetched.length, 5);
+  assert.equal(maxInFlight <= 2, true, `expected <=2 concurrent avatar fetches, got ${maxInFlight}`);
+});

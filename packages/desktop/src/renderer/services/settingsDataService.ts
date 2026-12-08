@@ -85,6 +85,7 @@ import { loadGatewayConfigs, saveGatewayConfigs } from '../gateway/gatewayRegist
 import { createProjectDirectoryActions } from './projectDirectoryActions.js';
 import { createMcpOAuthActions } from './mcpOAuthService.js';
 import { createSettingsGatewayController } from './settingsGatewayActions.js';
+import { createSettingsRelayController } from './settingsRelayActions.js';
 import { createSettingsExtensionsActions } from './settingsExtensionsActions.js';
 import { createSettingsProviderActions, type BindingFlightResult } from './settingsProviderActions.js';
 import type { LearningService } from './learningService.js';
@@ -236,6 +237,20 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     showToast: deps.showToast,
     runBusy: (task) => getSettingsController().runBusy(task),
     applyLegacyGatewayDraft: applyGatewayDraft,
+  });
+
+  const relayController = createSettingsRelayController({
+    getState: deps.getState,
+    getDesktopApi: () => deps.getDesktopApi?.(),
+    getGatewayConfigs: getGatewayConfigsFn,
+    saveGatewayConfigs: saveGatewayConfigsFn,
+    syncConfiguredGateways: deps.syncConfiguredGateways,
+    applyLegacyGatewayDraft: applyGatewayDraft,
+    connect: deps.connect,
+    render: deps.render,
+    bootLog: deps.bootLog,
+    showToast: deps.showToast,
+    t: deps.t,
   });
 
   const resolveSelectedGatewayId = (): string => gatewayController.getSelectedGatewayId();
@@ -900,6 +915,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       mcp: state.settingsMcp,
       skills: state.settingsSkills,
       gateway: gatewayView,
+      relayAccount: relayController.getSnapshot(),
       appVersion: state.appVersion,
       appUpdate: state.appUpdate,
       platform: state.platform,
@@ -917,6 +933,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const effectiveForce = force || gatewayChanged;
     if (isMultiGatewayConfigMode() && isSettingsGatewayConnected()) {
       loadedGatewayBySection.set(section, gwKey);
+    }
+    if (section === 'gateway') {
+      void relayController.ensureLoaded(effectiveForce);
+      return;
     }
     if (section === 'projects') {
       if (gatewayChanged) state.settingsProjects = { status: 'idle' };
@@ -1347,6 +1367,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         return gw ? deps.learningService.deleteLearningNode(id, profile, gw) : deps.learningService.deleteLearningNode(id, profile);
       },
       ...gatewayController.actions,
+      ...relayController.actions,
       onCheckForUpdates: () => {
         const api = deps.getDesktopApi?.();
         void api?.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });

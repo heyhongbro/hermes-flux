@@ -59,10 +59,18 @@ export interface AggregatedMultiGatewayView {
   readonly groups: GroupRoomSummary[];
 }
 
+function routeRank(routeKind?: GatewayRouteKind): number {
+  if (routeKind === 'direct') return 2;
+  if (routeKind === 'lan') return 1;
+  return 0;
+}
+
 function compareSlicePriority(a: GatewaySnapshotSlice, b: GatewaySnapshotSlice): number {
   const aOnline = a.connected && !a.offline ? 1 : 0;
   const bOnline = b.connected && !b.offline ? 1 : 0;
   if (aOnline !== bOnline) return bOnline - aOnline;
+  const routeDiff = routeRank(b.routeKind) - routeRank(a.routeKind);
+  if (routeDiff !== 0) return routeDiff;
   const aHasInstall = (a.installId || '').trim() ? 1 : 0;
   const bHasInstall = (b.installId || '').trim() ? 1 : 0;
   if (aHasInstall !== bHasInstall) return bHasInstall - aHasInstall;

@@ -135,6 +135,7 @@ export function buildSettingsGatewayItems(input: {
       username: cfg.username,
       profileName: profileNamesByGateway?.get(cfg.id) || (index === 0 ? state.profileName || 'default' : 'default'),
       enabled: cfg.enabled !== false,
+      ...(cfg.routeKind ? { routeKind: cfg.routeKind } : {}),
       status,
       ...(slotHealth?.version ? { version: slotHealth.version } : {}),
       ...(slotHealth?.protocolMode ? { protocolMode: slotHealth.protocolMode } : {}),
@@ -366,6 +367,9 @@ export function createSettingsGatewayController(
         const nextConfigs = removeGatewayConfig(configs, gatewayId);
         // 强制顺序：先断连，再清内存与磁盘，最后删配置（防止配置已删但连接还在写缓存）
         deps.disconnectGatewayInstance?.(gatewayId);
+        if (target.routeKind === 'relay' && target.relay?.instanceId) {
+          await deps.getDesktopApi?.()?.relayDisconnectInstance?.(target.relay.instanceId);
+        }
         if (deps.purgeGateway) {
           await deps.purgeGateway(gatewayId, target, nextConfigs);
         } else {
@@ -401,6 +405,7 @@ export function createSettingsGatewayController(
 
       onToggleGatewayEnabled: async (gatewayId: string, enabled: boolean) => {
         const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
+        const target = configs.find((c) => c.id === gatewayId);
         const nextConfigs = setGatewayEnabled(configs, gatewayId, enabled);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
         if (nextConfigs.length <= 1 && !enabled) {
@@ -411,14 +416,24 @@ export function createSettingsGatewayController(
           connectIds: enabled ? [gatewayId] : [],
           disconnectIds: enabled ? [] : [gatewayId],
         });
+        if (!enabled && target?.routeKind === 'relay' && target.relay?.instanceId) {
+          await deps.getDesktopApi?.()?.relayDisconnectInstance?.(target.relay.instanceId);
+        } else if (nextConfigs.length <= 1 && enabled && !deps.syncConfiguredGateways) {
+          await deps.connect();
+        }
         deps.render();
       },
 
       onConnectGatewayInstance: async (gatewayId: string) => {
-        if (deps.connectGatewayInstance) {
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
+        const missingSingleOrSlot =
+          configs.length <= 1 || (Boolean(deps.getGatewaySlot) && !deps.getGatewaySlot?.(gatewayId));
+        if (deps.syncConfiguredGateways && missingSingleOrSlot) {
+          await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
+        } else if (deps.connectGatewayInstance) {
           await deps.connectGatewayInstance(gatewayId);
         } else {
-          await deps.syncConfiguredGateways?.({ connectIds: [gatewayId] });
+          await deps.syncConfiguredGateways?.({ configs, connectIds: [gatewayId] });
         }
         deps.render();
       },

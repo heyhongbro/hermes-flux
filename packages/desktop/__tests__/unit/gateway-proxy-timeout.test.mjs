@@ -60,5 +60,9 @@ test('signal 必须写在 fetchOptions 对象字面量内部，声明在外部�
     /signal:\s*AbortSignal\.timeout\(/.test(literal),
     `signal 必须属于 fetchOptions 自身字段，实测字面量为 ${literal}`,
   );
-  assert.notEqual(body.indexOf('fetch(fullUrl, fetchOptions)'), -1, '必须把 fetchOptions 交给 fetch');
+  assert.ok(
+    body.indexOf('fetch(fullUrl, fetchOptions)') !== -1
+      || body.indexOf('relayBridge.fetchImpl(fullUrl, fetchOptions)') !== -1,
+    '必须把 fetchOptions 交给 fetch',
+  );
 });

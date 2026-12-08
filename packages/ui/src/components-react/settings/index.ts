@@ -118,4 +118,8 @@ export {
   type GatewayDraft,
   type McpServerRow,
   type SkillRow,
+  type RelayAccountInstanceView,
+  type RelayAccountSnapshot,
+  type RelayLoginDraft,
 } from './settingsModel.js';
+export { RelayAccountSection } from './RelayAccountSection.js';
