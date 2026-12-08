@@ -6,8 +6,8 @@ import path from 'node:path';
 test('Design System Tokens & Architectural Invariant Guardrails (Gate 4)', async (t) => {
   const { SKINS, SLOT_IDS, BADGE_LANGS, BADGE_PALETTES } = await import('../dist/tokens/skins.js');
 
-  await t.test('All built-in skins must provide the complete 43-slot token contract', () => {
-    assert.equal(SLOT_IDS.length, 43, 'SLOT_IDS must have exactly 43 semantic slots');
+  await t.test('All built-in skins must provide the complete 44-slot token contract', () => {
+    assert.equal(SLOT_IDS.length, 44, 'SLOT_IDS must have exactly 44 semantic slots');
 
     const skinIds = Object.keys(SKINS);
     assert.ok(skinIds.length >= 2, 'Must have at least dark and light skins registered');
@@ -68,6 +68,7 @@ test('Design System Tokens & Architectural Invariant Guardrails (Gate 4)', async
       '--shadow-dock',
       '--success',
       '--success-glow',
+      '--info',
     ];
 
     for (const [id, skin] of Object.entries(SKINS)) {

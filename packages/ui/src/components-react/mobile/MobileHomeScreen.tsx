@@ -23,7 +23,7 @@ import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { buildEntityGatewayBadge, type LeftRailProfile } from '../leftRailModel.js';
-import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
+import { hasPendingAppUpdate, type SettingsActions, type SettingsSnapshot } from '../settings/settingsModel.js';
 import type {
   MobileBotSubpage,
   MobileHomeContainerEntryVM,
@@ -199,6 +199,7 @@ export function MobileHomeScreen({
   resolveWaitingEntityLabel,
   onSelectWaitingSummary,
 }: MobileHomeScreenProps): React.ReactElement {
+  const hasAppUpdate = hasPendingAppUpdate(settingsSnapshot?.appUpdate);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
@@ -391,10 +392,17 @@ export function MobileHomeScreen({
                 type="button"
                 className="m-float-circle-btn"
                 data-testid="mobile-settings-trigger"
-                aria-label={t('mobile.home.settingsAria')}
+                aria-label={hasAppUpdate ? t('mobile.home.settingsUpdateAria') : t('mobile.home.settingsAria')}
                 onClick={onOpenSettings}
               >
                 <Settings size={18} strokeWidth={1.85} />
+                {hasAppUpdate ? (
+                  <span
+                    className="m-float-circle-btn__update-dot"
+                    data-testid="mobile-settings-update-dot"
+                    aria-hidden="true"
+                  />
+                ) : null}
               </button>
             </div>
           </>

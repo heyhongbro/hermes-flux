@@ -48,6 +48,9 @@ export interface MobileMenuRowProps {
   title: string;
   summary?: string;
   badge?: string;
+  badgeTone?: 'default' | 'info';
+  badgeDot?: boolean;
+  badgeTestId?: string;
   onClick: () => void;
   testId?: string;
   disabled?: boolean;
@@ -58,6 +61,9 @@ export function MobileMenuRow({
   title,
   summary,
   badge,
+  badgeTone = 'default',
+  badgeDot = false,
+  badgeTestId,
   onClick,
   testId,
   disabled = false,
@@ -74,7 +80,15 @@ export function MobileMenuRow({
         {icon}
       </span>
       <span className="m-menu-row__title">{title}</span>
-      {badge ? <span className="m-menu-row__badge">{badge}</span> : null}
+      {badge ? (
+        <span
+          className={badgeTone === 'info' ? 'm-menu-row__badge m-menu-row__badge--info' : 'm-menu-row__badge'}
+          data-testid={badgeTestId}
+        >
+          {badgeDot ? <span className="m-menu-row__badge-dot" aria-hidden="true" /> : null}
+          <span>{badge}</span>
+        </span>
+      ) : null}
       {summary ? <span className="m-menu-row__summary">{summary}</span> : null}
       <ChevronRight size={16} className="m-menu-row__chevron" aria-hidden="true" />
     </button>
