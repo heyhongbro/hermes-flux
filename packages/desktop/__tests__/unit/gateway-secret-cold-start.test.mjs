@@ -597,3 +597,243 @@ test('hydrateSingleGatewaySecret 边界与降级分支: 空 URL、无 bridge、s
     '',
   );
 });
+
+test('Stryker 变异杀死: settingsGatewayActions.hasStoredPassword 区分首节点内存态与无凭据多节点', () => {
+  const lsMap = new Map([
+    [
+      GATEWAY_REGISTRY_STORAGE_KEY,
+      JSON.stringify([
+        { id: 'gw-1', name: 'One', url: 'http://one.local:9119', enabled: true, routeKind: 'direct' },
+        { id: 'gw-2', name: 'Two', url: 'http://two.local:9119', enabled: true, routeKind: 'direct' },
+      ]),
+    ],
+  ]);
+  const storage = createPersistentLocalStorage(lsMap);
+  const state = {
+    gatewayUrl: 'http://one.local:9119',
+    username: '',
+    password: '',
+    profileName: 'default',
+    settingsGatewayId: '',
+    gatewayConnected: false,
+    gatewayConnecting: false,
+    gatewayLatencyMs: 0,
+  };
+  const controller = createSettingsGatewayController({
+    getState: () => state,
+    getGatewayConfigs: () => loadGatewayConfigs(storage),
+    saveGatewayConfigs: (cfgs) => saveGatewayConfigs(cfgs, storage),
+    getDesktopApi: () => undefined,
+    testConnection: async () => ({ ok: true, latency: 1 }),
+    connect: async () => {},
+    disconnect: () => {},
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (task) => task(),
+    applyLegacyGatewayDraft: () => {},
+  });
+
+  const noPwItems = controller.getItems();
+  assert.equal(noPwItems[0].hasStoredPassword, false);
+  assert.equal(noPwItems[1].hasStoredPassword, false);
+
+  state.password = 'legacy-mem-pw';
+  const memPwItems = controller.getItems();
+  assert.equal(memPwItems[0].hasStoredPassword, true);
+  assert.equal(memPwItems[1].hasStoredPassword, false);
+});
+
+test('Stryker 变异杀死: saveSingleGatewaySecret 写入失败禁写注册表、幂等去重写、用户名变更写与空删无命中守卫', async () => {
+  clearRuntimeGatewaySecrets();
+  const lsMap = new Map();
+  let setCalls = 0;
+  const countingStorage = {
+    getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+    setItem: (k, v) => {
+      setCalls += 1;
+      lsMap.set(k, String(v));
+    },
+    removeItem: (k) => lsMap.delete(k),
+  };
+
+  // 1. 密钥库返回 false 时不得将 credentialRef 写入 localStorage
+  const falseRes = await saveSingleGatewaySecret({
+    gatewayUrl: 'http://10.0.0.9:9119',
+    password: 'pw',
+    secretBridge: { setGatewaySecret: async () => false },
+    storage: countingStorage,
+  });
+  assert.equal(falseRes.ok, false);
+  assert.deepEqual(loadGatewayConfigs(countingStorage), []);
+  assert.equal(setCalls, 0);
+
+  // 2. 空库传空密码不写盘不抛错
+  const emptyClear = await saveSingleGatewaySecret({
+    gatewayUrl: 'http://10.0.0.9:9119',
+    password: '',
+    secretBridge: { deleteGatewaySecret: async () => true },
+    storage: countingStorage,
+  });
+  assert.equal(emptyClear.ok, true);
+  assert.equal(setCalls, 0);
+
+  // 3. 首次保存写 1 次；同字段重复保存写 0 次；仅 username 变更写 1 次
+  const okBridge = { setGatewaySecret: async () => true, deleteGatewaySecret: async () => true };
+  const firstSave = await saveSingleGatewaySecret({
+    gatewayUrl: 'http://10.0.0.9:9119',
+    password: 'pw-1',
+    username: 'u1',
+    secretBridge: okBridge,
+    storage: countingStorage,
+  });
+  assert.equal(firstSave.ok, true);
+  assert.equal(setCalls, 1);
+
+  await saveSingleGatewaySecret({
+    gatewayUrl: 'http://10.0.0.9:9119',
+    password: 'pw-1',
+    username: 'u1',
+    secretBridge: okBridge,
+    storage: countingStorage,
+  });
+  assert.equal(setCalls, 1);
+
+  await saveSingleGatewaySecret({
+    gatewayUrl: 'http://10.0.0.9:9119',
+    password: 'pw-1',
+    username: 'u2',
+    secretBridge: okBridge,
+    storage: countingStorage,
+  });
+  assert.equal(setCalls, 2);
+  assert.equal(loadGatewayConfigs(countingStorage)[0].username, 'u2');
+});
+
+test('Stryker 变异杀死: hydrateSingleGatewaySecret 空白 URL 短路、同源多网关按 id 精确命中与用户名绑定裁剪', async () => {
+  clearRuntimeGatewaySecrets();
+  let bridgeCalls = 0;
+  const spyBridge = {
+    setGatewaySecret: async () => {
+      bridgeCalls += 1;
+      return true;
+    },
+    getGatewaySecret: async () => {
+      bridgeCalls += 1;
+      return 'should-not-read';
+    },
+  };
+  assert.equal(
+    await hydrateSingleGatewaySecret({ gatewayUrl: '   ', initialPassword: 'init', secretBridge: spyBridge }),
+    'init',
+  );
+  assert.equal(await hydrateSingleGatewaySecret({ gatewayUrl: '   ', secretBridge: spyBridge }), '');
+  assert.equal(bridgeCalls, 0);
+
+  // 同源两台网关：指定 gatewayId='gw-2' 必须命中 gw-2 而非同源首个 gw-1
+  const fileStore = new Map();
+  const bridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    filesystem: createPersistentFilesystem(fileStore),
+  });
+  const lsMap = new Map();
+  const storage = createPersistentLocalStorage(lsMap);
+  const env1 = JSON.stringify({
+    v: 1,
+    gatewayId: 'gw-1',
+    material: { kind: 'password', username: 'alice', password: 'pw-gw-1' },
+    binding: { origin: 'http://shared.local:9119' },
+    updatedAt: 1,
+    source: 'user',
+  });
+  const env2 = JSON.stringify({
+    v: 1,
+    gatewayId: 'gw-2',
+    material: { kind: 'password', username: 'bob', password: 'pw-gw-2' },
+    binding: { origin: 'http://shared.local:9119' },
+    updatedAt: 1,
+    source: 'user',
+  });
+  await bridge.setGatewaySecret?.('cred1_shared0001', env1);
+  await bridge.setGatewaySecret?.('cred1_shared0002', env2);
+  saveGatewayConfigs(
+    [
+      { id: 'gw-1', name: 'G1', url: 'http://shared.local:9119', enabled: true, routeKind: 'direct', username: 'alice', credentialRef: 'cred1_shared0001' },
+      { id: 'gw-2', name: 'G2', url: 'http://shared.local:9119', enabled: true, routeKind: 'direct', credentialRef: 'cred1_shared0002' },
+    ],
+    storage,
+  );
+  clearRuntimeGatewaySecrets();
+  assert.equal(
+    await hydrateSingleGatewaySecret({
+      gatewayUrl: 'http://shared.local:9119',
+      gatewayId: 'gw-2',
+      storage,
+      secretBridge: bridge,
+    }),
+    'pw-gw-2',
+  );
+  // matched 有 username='alice'，传入空白 username 应回退 matched.username
+  assert.equal(
+    await hydrateSingleGatewaySecret({
+      gatewayUrl: 'http://shared.local:9119',
+      gatewayId: 'gw-1',
+      username: '   ',
+      storage,
+      secretBridge: bridge,
+    }),
+    'pw-gw-1',
+  );
+  // matched 无 username，传入不匹配的 username='alice' 应因信封绑定拒绝而返回 ''
+  assert.equal(
+    await hydrateSingleGatewaySecret({
+      gatewayUrl: 'http://shared.local:9119',
+      gatewayId: 'gw-2',
+      username: 'alice',
+      storage,
+      secretBridge: bridge,
+    }),
+    '',
+  );
+
+  // 未匹配配置 (storage=null) 时，legacy 信封按 trimmed username 校验绑定
+  const legacyEnv = JSON.stringify({
+    v: 1,
+    gatewayId: '__default__',
+    material: { kind: 'password', username: 'alice', password: 'legacy-env-pw' },
+    binding: { origin: 'http://127.0.0.1:9119' },
+    updatedAt: 1,
+    source: 'user',
+  });
+  const legacyBridge = {
+    getGatewaySecret: async (k) => (k === 'gw-id:__default__' ? legacyEnv : null),
+  };
+  assert.equal(
+    await hydrateSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: '  bob  ',
+      storage: null,
+      secretBridge: legacyBridge,
+    }),
+    '',
+  );
+  assert.equal(
+    await hydrateSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: '  alice  ',
+      storage: null,
+      secretBridge: legacyBridge,
+    }),
+    'legacy-env-pw',
+  );
+  assert.equal(
+    await hydrateSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: '   ',
+      storage: null,
+      secretBridge: legacyBridge,
+    }),
+    'legacy-env-pw',
+  );
+});

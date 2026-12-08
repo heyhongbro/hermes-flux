@@ -1376,3 +1376,30 @@ test('settingsDataService: onConversationOrgPrefsChange 透传补丁至 deps.onO
   actions.onConversationOrgPrefsChange?.({ showRowSubtitle: false });
   assert.deepEqual(patches, [{ showRowSubtitle: true }, { showRowSubtitle: false }]);
 });
+
+test('settingsDataService: onPresenceLayoutChange 正确切换 stage/dock 并将未知值收敛为默认 dock', () => {
+  const written = [];
+  let changed = 0;
+  let rendered = 0;
+  const deps = {
+    ...createMockSettingsDeps(),
+    writePresenceLayout: (layout) => written.push(layout),
+    onPresenceLayoutChanged: () => {
+      changed += 1;
+    },
+    render: () => {
+      rendered += 1;
+    },
+  };
+  const actions = createSettingsDataService(deps).createSettingsActions();
+  actions.onPresenceLayoutChange('stage');
+  assert.equal(deps.getState().presenceLayout, 'stage');
+  actions.onPresenceLayoutChange('dock');
+  assert.equal(deps.getState().presenceLayout, 'dock');
+  actions.onPresenceLayoutChange('stage');
+  actions.onPresenceLayoutChange('invalid');
+  assert.equal(deps.getState().presenceLayout, 'dock');
+  assert.deepEqual(written, ['stage', 'dock', 'stage', 'dock']);
+  assert.equal(changed, 4);
+  assert.equal(rendered, 4);
+});
