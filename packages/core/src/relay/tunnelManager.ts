@@ -209,17 +209,29 @@ export class RelayTunnelClient {
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let aborted = false;
       let authenticated = false;
       let handshakeDone = false;
       let inboundQueue: Promise<void> = Promise.resolve();
+      const disposers: Array<() => void> = [];
+      const cleanupListeners = (): void => {
+        while (disposers.length > 0) {
+          disposers.pop()?.();
+        }
+      };
 
       const abortTunnel = (err: Error): void => {
+        if (aborted) return;
+        aborted = true;
+        cleanupListeners();
         const msg = err.message || 'TUNNEL_PROTOCOL_ERROR';
-        this.mux?.closeAllStreams(msg);
-        this.ws = null;
-        this.txPair = null;
-        this.mux = null;
-        this.wakeSendCreditWaiters();
+        if (this.ws === ws) {
+          this.mux?.closeAllStreams(msg);
+          this.ws = null;
+          this.txPair = null;
+          this.mux = null;
+          this.wakeSendCreditWaiters();
+        }
         try {
           ws.close(1002, 'TUNNEL_PROTOCOL_ERROR');
           // gate-degrade: ws.close may throw if transport is already closed
@@ -235,15 +247,20 @@ export class RelayTunnelClient {
       const fail = (err: Error): void => {
         if (settled) return;
         settled = true;
-        this.ws = null;
-        this.txPair = null;
-        this.mux = null;
-        this.wakeSendCreditWaiters();
+        cleanupListeners();
+        if (this.ws === ws) {
+          this.ws = null;
+          this.txPair = null;
+          this.mux = null;
+          this.wakeSendCreditWaiters();
+        }
         reject(err);
       };
 
-      ws.onError((err) => abortTunnel(err));
-      ws.onClose((code, reason) => {
+      disposers.push(ws.onError((err) => abortTunnel(err)));
+      disposers.push(ws.onClose((code, reason) => {
+        if (aborted) return;
+        cleanupListeners();
         if (code === WS_CLOSE_SESSION_DISPLACED) {
           this.displaced = true;
           this.config.onDisplaced?.();
@@ -252,17 +269,19 @@ export class RelayTunnelClient {
           this.config.onRevoked?.();
         }
         const closeErrMsg = `Relay closed (${code}): ${reason || 'disconnected'}`;
-        this.mux?.closeAllStreams(closeErrMsg);
-        this.ws = null;
-        this.txPair = null;
-        this.mux = null;
-        this.wakeSendCreditWaiters();
+        if (this.ws === ws) {
+          this.mux?.closeAllStreams(closeErrMsg);
+          this.ws = null;
+          this.txPair = null;
+          this.mux = null;
+          this.wakeSendCreditWaiters();
+        }
         if (!settled) {
           fail(new Error(closeErrMsg));
         }
-      });
+      }));
 
-      ws.onOpen(() => {
+      disposers.push(ws.onOpen(() => {
         const hello = encodeTunnelFrame({
           version: 1,
           clientId: '',
@@ -270,9 +289,9 @@ export class RelayTunnelClient {
           body: { kind: 'authHello', value: { popTicket: this.config.popTicket } },
         });
         ws.sendBinary(hello);
-      });
+      }));
 
-      ws.onBinaryMessage((raw) => {
+      disposers.push(ws.onBinaryMessage((raw) => {
         inboundQueue = inboundQueue
           .then(async () => {
             const frame = decodeTunnelFrame(raw);
@@ -414,7 +433,7 @@ export class RelayTunnelClient {
             const error = err instanceof Error ? err : new Error(String(err));
             abortTunnel(error);
           });
-      });
+      }));
     });
   }
 

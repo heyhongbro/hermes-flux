@@ -144,11 +144,11 @@ export function createDesktopRelayAccountService(deps: {
 
   async function readPinnedGwKeys(): Promise<Record<string, string>> {
     const store = deps.getSecretStore();
-    const parsed = parseJsonSafe<Record<string, unknown>>(
+    const parsed = parseJsonSafe<unknown>(
       await store.getSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY),
     );
-    if (!parsed || typeof parsed !== 'object') return {};
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = Object.create(null);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v)) {
         out[k.trim().toLowerCase()] = v.toLowerCase();
@@ -159,6 +159,30 @@ export function createDesktopRelayAccountService(deps: {
 
   async function savePinnedGwKeys(pins: Record<string, string>): Promise<void> {
     await deps.getSecretStore().setSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY, JSON.stringify(pins));
+  }
+
+  let pinWriteQueue: Promise<void> = Promise.resolve();
+
+  function commitPinnedGwKey(normId: string, normGwHex: string): Promise<void> {
+    const run = async (): Promise<void> => {
+      const latest = await readPinnedGwKeys();
+      const existing = latest[normId];
+      if (existing && existing !== normGwHex) {
+        throw new Error(
+          `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
+        );
+      }
+      if (!existing) {
+        latest[normId] = normGwHex;
+        await savePinnedGwKeys(latest);
+      }
+    };
+    const next = pinWriteQueue.then(run, run);
+    pinWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   function closeAllRpcSockets(): void {
@@ -338,6 +362,9 @@ export function createDesktopRelayAccountService(deps: {
           }
 
           const normGwHex = gwPubKeyHex.trim().toLowerCase();
+          if (!/^[0-9a-f]{64}$/.test(normGwHex)) {
+            return { ok: false, error: `Invalid gwPubKeyHex for instance "${normId}"` };
+          }
           const pins = await readPinnedGwKeys();
           if (pins[normId] && pins[normId] !== normGwHex) {
             return {
@@ -373,10 +400,7 @@ export function createDesktopRelayAccountService(deps: {
             transportFactory,
           });
           await client.connect();
-          if (!pins[normId]) {
-            pins[normId] = normGwHex;
-            await savePinnedGwKeys(pins);
-          }
+          await commitPinnedGwKey(normId, normGwHex);
           activePopMeta.set(normId, {
             popId: assign.primaryPop.popId,
             regionId: assign.primaryPop.regionId,

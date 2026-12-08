@@ -896,6 +896,7 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
   });
 
   const mgr = new RelayTunnelManager();
+  let onTestClose = null;
   const client = mgr.registerSession({
     instanceId: 'inst_credit',
     popWsUrl: 'ws://mock.credit',
@@ -968,7 +969,7 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
         },
         close: (code = 1000, reason = '') => {
           onCloseCb(code, reason);
-          globalThis.__relayTestOnClose?.(code);
+          onTestClose?.(code);
         },
         onOpen: (h) => { queueMicrotask(() => h()); return () => {}; },
         onBinaryMessage: (h) => { onMsgCb = h; return () => {}; },
@@ -995,7 +996,7 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
 
   // Corrupted post-handshake NoiseData must tear down tunnel instead of silently wedging
   const closedPromise = new Promise((resolve) => {
-    globalThis.__relayTestOnClose = resolve;
+    onTestClose = resolve;
   });
   onMsgCb(
     encodeTunnelFrame({
@@ -1006,7 +1007,6 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
     }),
   );
   await closedPromise;
-  delete globalThis.__relayTestOnClose;
   assert.equal(client.isConnected(), false);
 
   mgr.disposeAll();
