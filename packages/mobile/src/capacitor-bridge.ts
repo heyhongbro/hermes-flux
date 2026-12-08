@@ -39,10 +39,28 @@ import { Network } from '@capacitor/network';
 import {
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
+  type BinaryWsTransportFactory,
+  type RelayAccountClient,
   type SaveFileItemOptions,
   type SaveFilesBatchResult,
   type ShareFilesResult,
 } from '@hermes-flux/core';
+import {
+  assertNonReservedRelaySecretKey,
+  createMobileRelayRuntime,
+  isReservedRelaySecretKey,
+  type MobileRelayAccountService,
+  type RelayAccountStatusView,
+  type RelayConnectResult,
+  type RelayRpcEventPayload,
+} from './mobileRelayAccountService';
+export {
+  createMobileRelayAccountService,
+  type MobileRelayAccountService,
+  type RelayAccountStatusView,
+  type RelayConnectResult,
+  type RelayRpcEventPayload,
+} from './mobileRelayAccountService';
 import { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
 export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
 
@@ -192,6 +210,25 @@ export interface HermesMobileBridge {
   checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
   onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
+  clearGatewayCookie?(originOrUrl: string): Promise<boolean>;
+  relayGetAccountStatus?(): Promise<RelayAccountStatusView>;
+  relayLogin?(input: {
+    controlPlaneUrl?: string;
+    email: string;
+    password: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  relayLogout?(): Promise<{ ok: boolean }>;
+  relayRefreshInstances?(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  relayConnectInstance?(input: {
+    instanceId: string;
+    gwPubKeyHex?: string;
+    label?: string;
+  }): Promise<RelayConnectResult>;
+  relayDisconnectInstance?(instanceId: string): Promise<boolean>;
+  relayRpcOpen?(wsUrl: string): Promise<number>;
+  relayRpcSend?(socketId: number, data: string): Promise<boolean>;
+  relayRpcClose?(socketId: number, code?: number, reason?: string): Promise<void>;
+  onRelayRpcEvent?(listener: (payload: RelayRpcEventPayload) => void): () => void;
 }
 
 export interface CapacitorBridgePluginOverrides {
@@ -208,6 +245,8 @@ export interface CapacitorBridgePluginOverrides {
   share?: Pick<typeof Share, 'share'>;
   authTimeoutMs?: number;
   httpProxyTimeoutMs?: number;
+  relayAccountClient?: RelayAccountClient;
+  relayTransportFactory?: BinaryWsTransportFactory;
 }
 
 /**
@@ -339,12 +378,21 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const wsProxyMatch = /hermeswsproxy\/(\d+)(?:\/([a-f0-9]+))?/i.exec(ua);
   const wsProxyPort = wsProxyMatch ? Number(wsProxyMatch[1]) : 0;
   const wsProxyNonce = wsProxyMatch?.[2] || '';
-  const mobileRelayBridge = createMobileRelayBridge();
+  const relayRuntime = createMobileRelayRuntime({
+    filesystemApi,
+    deviceLabel: isAndroid ? 'hermes-android' : isIos ? 'hermes-ios' : 'hermes-mobile',
+    accountClient: overrides?.relayAccountClient,
+    transportFactory: overrides?.relayTransportFactory,
+  });
+  const mobileRelayBridge = relayRuntime.mobileRelayBridge;
 
   const fetchWithTimeout = async (url: string, init: RequestInit, timeoutMs = authTimeoutMs): Promise<Response> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      if (relayRuntime.isRelayUrl(url)) {
+        return await relayRuntime.fetchRelay(url, init, controller.signal);
+      }
       return await fetch(url, {
         ...init,
         signal: controller.signal,
@@ -414,13 +462,15 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         return { writeData: '', isRawBase64: false, error: 'Unsupported download URL protocol' };
       }
       try {
-        let resp = await fetch(options.remoteUrl);
+        const fetchDownloadTarget = (targetUrl: string): Promise<Response> =>
+          mobileRelayBridge.isRelayUrl(targetUrl) ? fetchWithTimeout(targetUrl, {}, 60_000) : fetch(targetUrl);
+        let resp = await fetchDownloadTarget(options.remoteUrl);
         if (resp.status === 404) {
           const parsedUrl = new URL(options.remoteUrl);
           if (parsedUrl.pathname.endsWith('/api/fs/download')) {
             const pathParam = parsedUrl.searchParams.get('path') || '';
             const fallbackUrl = `${parsedUrl.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
-            resp = await fetch(fallbackUrl);
+            resp = await fetchDownloadTarget(fallbackUrl);
           }
         }
         if (!resp.ok) {
@@ -563,6 +613,14 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       baseUrl = baseUrl.replace(/\/+$/, '');
 
       const start = Date.now();
+      const relayCheck = await relayRuntime.ensureRelayConnected(baseUrl);
+      if (!relayCheck.ok) {
+        return {
+          ok: false,
+          message: relayCheck.error || 'Relay 隧道连接失败',
+          latency: Date.now() - start,
+        };
+      }
       try {
         // 第一跳：探测 /api/status
         const statusRes = await fetchWithTimeout(`${baseUrl}/api/status`, {
@@ -685,6 +743,11 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       if (base.startsWith('wss://')) base = base.replace('wss://', 'https://');
       if (!base.startsWith('http://') && !base.startsWith('https://')) base = `https://${base}`;
       base = base.replace(/\/+$/, '');
+
+      const relayCheck = await relayRuntime.ensureRelayConnected(base);
+      if (!relayCheck.ok) {
+        throw new Error(relayCheck.error || 'Relay tunnel connect failed');
+      }
 
       let fullUrl = `${base}${options.path.startsWith('/') ? '' : '/'}${options.path}`;
       if (options.params && typeof options.params === 'object') {
@@ -1103,6 +1166,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
     // 14. 移动端安全密钥库 (App 沙箱隔离持久化存储，串行写队列防止并发读改写覆盖)
     async setGatewaySecret(key: string, value: string): Promise<boolean> {
+      assertNonReservedRelaySecretKey(key);
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
       secretMemoryCache.set(normalizedKey, value);
@@ -1121,6 +1185,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     },
 
     async getGatewaySecret(key: string): Promise<string | null> {
+      assertNonReservedRelaySecretKey(key);
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return null;
       const memVal = secretMemoryCache.get(normalizedKey);
@@ -1141,6 +1206,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     },
 
     async deleteGatewaySecret(key: string): Promise<boolean> {
+      assertNonReservedRelaySecretKey(key);
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
       return enqueueSecretWrite(async () => {
@@ -1162,6 +1228,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     },
 
     async hasGatewaySecret(key: string): Promise<boolean> {
+      assertNonReservedRelaySecretKey(key);
       const normalizedKey = (key || '').trim();
       if (!normalizedKey) return false;
       if (secretMemoryCache.has(normalizedKey)) return true;
@@ -1171,8 +1238,12 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
     async listGatewaySecretKeys(): Promise<string[]> {
       const stored = await readSecretStoreFile();
-      return Array.from(new Set([...Object.keys(stored), ...secretMemoryCache.keys()]));
+      return Array.from(new Set([...Object.keys(stored), ...secretMemoryCache.keys()])).filter(
+        (k) => !isReservedRelaySecretKey(k),
+      );
     },
+
+    ...relayRuntime.bridgeMethods,
 
     // 15. 移动端软件更新检查（官网主源 + GitHub Releases 兜底）
     async getUpdateState(): Promise<MobileUpdateState> {

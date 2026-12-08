@@ -4,14 +4,259 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { buildRelaySyntheticOrigin } from '@hermes-flux/core';
 import {
+  buildRelaySyntheticOrigin,
+  createRelayAccountClient,
+  decodeTunnelFrame,
+  encodeCanonicalPrologue,
+  encodeLengthPrefixedSubstream,
+  encodeNoiseNonce,
+  encodeTunnelFrame,
+  encodeYamuxFrame,
+  generateX25519KeyPairRaw,
+  NOISE_PROTOCOL_NAME,
+  NoiseCipherState,
+  SubstreamFrameAccumulator,
+  x25519DhRaw,
+  YAMUX_FLAG_FIN,
+  YAMUX_TYPE_DATA,
+  YamuxParser,
+} from '@hermes-flux/core';
+import {
+  createCapacitorPlatformBridge,
   createMobileRelayBridge,
   parseDeepLinkCallback,
 } from '../../dist/capacitor-bridge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mobileRoot = path.resolve(__dirname, '../..');
+
+function bytesToHex(bytes) {
+  return Buffer.from(bytes).toString('hex');
+}
+
+function createMemoryFilesystem() {
+  const files = new Map();
+  return {
+    files,
+    async readFile({ path: filePath }) {
+      if (!files.has(filePath)) {
+        throw new Error(`ENOENT: ${filePath}`);
+      }
+      return { data: files.get(filePath) };
+    },
+    async writeFile({ path: filePath, data }) {
+      files.set(filePath, String(data));
+      return { uri: `file://${filePath}` };
+    },
+  };
+}
+
+function createNoiseResponderTransportFactory({ instanceId, gwKp, getClientPubKey, onHttpRequest }) {
+  const subtle = globalThis.crypto.subtle;
+  const toAb = (u8) => Uint8Array.from(u8).buffer;
+  const sha = async (d) => new Uint8Array(await subtle.digest('SHA-256', toAb(d)));
+  const hk2 = async (ck, ikm) => {
+    const prkKey = await subtle.importKey('raw', toAb(ck), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const prk = new Uint8Array(await subtle.sign('HMAC', prkKey, toAb(ikm)));
+    const okmKey = await subtle.importKey('raw', toAb(prk), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const t1 = new Uint8Array(await subtle.sign('HMAC', okmKey, toAb(Uint8Array.of(1))));
+    const t2In = new Uint8Array(t1.length + 1);
+    t2In.set(t1);
+    t2In[t1.length] = 2;
+    const t2 = new Uint8Array(await subtle.sign('HMAC', okmKey, toAb(t2In)));
+    return [t1, t2];
+  };
+  const aesEnc = async (k, n, ad, pt) => {
+    const key = await subtle.importKey('raw', toAb(k), { name: 'AES-GCM' }, false, ['encrypt']);
+    return new Uint8Array(
+      await subtle.encrypt({ name: 'AES-GCM', iv: toAb(n), additionalData: toAb(ad), tagLength: 128 }, key, toAb(pt)),
+    );
+  };
+  const aesDec = async (k, n, ad, ct) => {
+    const key = await subtle.importKey('raw', toAb(k), { name: 'AES-GCM' }, false, ['decrypt']);
+    return new Uint8Array(
+      await subtle.decrypt({ name: 'AES-GCM', iv: toAb(n), additionalData: toAb(ad), tagLength: 128 }, key, toAb(ct)),
+    );
+  };
+
+  return () => {
+    let onOpenCb = () => {};
+    let onMsgCb = () => {};
+    let onCloseCb = () => {};
+    let respSend = null;
+    let respRecv = null;
+    let clientPubKey = null;
+    const respParser = new YamuxParser();
+    let msgQueue = Promise.resolve();
+
+    const sendPlainYamux = async (streamId, subFrame, flags = 0) => {
+      const yf = encodeYamuxFrame({
+        frameType: YAMUX_TYPE_DATA,
+        flags,
+        streamId,
+        length: 0,
+        data: encodeLengthPrefixedSubstream(subFrame),
+      });
+      const ct = await respSend.encrypt(yf);
+      onMsgCb(
+        encodeTunnelFrame({
+          version: 1,
+          clientId: 'c_mob',
+          transportEpoch: 0,
+          body: { kind: 'noiseData', value: { ciphertext: ct } },
+        }),
+      );
+    };
+
+    const sendJsonResponse = async (streamId, status, headers, bodyObj) => {
+      const bodyBytes = new TextEncoder().encode(JSON.stringify(bodyObj));
+      await sendPlainYamux(streamId, {
+        payload: {
+          kind: 'httpResHead',
+          value: {
+            status,
+            headers: [{ name: 'content-type', value: 'application/json' }, ...headers],
+            hasBody: true,
+          },
+        },
+      });
+      await sendPlainYamux(
+        streamId,
+        {
+          payload: {
+            kind: 'httpBodyChunk',
+            value: { data: bodyBytes, eof: true },
+          },
+        },
+        YAMUX_FLAG_FIN,
+      );
+    };
+
+    return {
+      sendBinary(raw) {
+        msgQueue = msgQueue.then(async () => {
+          const tf = decodeTunnelFrame(raw);
+          if (tf.body?.kind === 'authHello') {
+            clientPubKey = getClientPubKey();
+            onMsgCb(
+              encodeTunnelFrame({
+                version: 1,
+                clientId: 'c_mob',
+                transportEpoch: 0,
+                body: { kind: 'authAck', value: { ok: true, popId: 'pop-cn-1', errorCode: '' } },
+              }),
+            );
+          } else if (tf.body?.kind === 'connectReq') {
+            onMsgCb(
+              encodeTunnelFrame({
+                version: 1,
+                clientId: 'c_mob',
+                transportEpoch: 0,
+                body: { kind: 'connectAck', value: { ok: true, errorCode: '' } },
+              }),
+            );
+          } else if (tf.body?.kind === 'noiseData' && !respSend) {
+            const msg1 = tf.body.value.ciphertext;
+            const re = msg1.subarray(0, 32);
+            const encS = msg1.subarray(32, 80);
+            const encP1 = msg1.subarray(80, 96);
+            const prologue = encodeCanonicalPrologue({
+              version: '1',
+              instanceId,
+              clientPubKey,
+              gwPubKey: gwKp.publicKeyRaw,
+              tunnelKind: 'client_admin',
+            });
+            const h0 = new Uint8Array(32);
+            h0.set(NOISE_PROTOCOL_NAME);
+            let ck = Uint8Array.from(h0);
+            let h = await sha(Uint8Array.from([...h0, ...prologue]));
+            h = await sha(Uint8Array.from([...h, ...gwKp.publicKeyRaw]));
+            h = await sha(Uint8Array.from([...h, ...re]));
+            let k;
+            [ck, k] = await hk2(ck, await x25519DhRaw(gwKp.privateKeyRaw, re));
+            const sI = await aesDec(k, encodeNoiseNonce(0n), h, encS);
+            h = await sha(Uint8Array.from([...h, ...encS]));
+            [ck, k] = await hk2(ck, await x25519DhRaw(gwKp.privateKeyRaw, sI));
+            await aesDec(k, encodeNoiseNonce(0n), h, encP1);
+            h = await sha(Uint8Array.from([...h, ...encP1]));
+
+            const eR = await generateX25519KeyPairRaw();
+            h = await sha(Uint8Array.from([...h, ...eR.publicKeyRaw]));
+            [ck, k] = await hk2(ck, await x25519DhRaw(eR.privateKeyRaw, re));
+            [ck, k] = await hk2(ck, await x25519DhRaw(eR.privateKeyRaw, sI));
+            const encP2 = await aesEnc(k, encodeNoiseNonce(0n), h, new Uint8Array(0));
+            const [cI2R, cR2I] = await hk2(ck, new Uint8Array(0));
+            respRecv = new NoiseCipherState(cI2R);
+            respSend = new NoiseCipherState(cR2I);
+            const msg2 = new Uint8Array(48);
+            msg2.set(eR.publicKeyRaw, 0);
+            msg2.set(encP2, 32);
+            onMsgCb(
+              encodeTunnelFrame({
+                version: 1,
+                clientId: 'c_mob',
+                transportEpoch: 0,
+                body: { kind: 'noiseData', value: { ciphertext: msg2 } },
+              }),
+            );
+          } else if (tf.body?.kind === 'noiseData' && respRecv) {
+            const pt = await respRecv.decrypt(tf.body.value.ciphertext);
+            for (const yf of respParser.push(pt)) {
+              if (yf.frameType !== YAMUX_TYPE_DATA) continue;
+              for (const sf of new SubstreamFrameAccumulator().push(yf.data)) {
+                if (sf.payload?.kind === 'httpReqHead') {
+                  const res = await onHttpRequest(sf.payload.value);
+                  await sendJsonResponse(yf.streamId, res.status, res.headers ?? [], res.body);
+                } else if (sf.payload?.kind === 'wsOpen') {
+                  await sendPlainYamux(yf.streamId, {
+                    payload: { kind: 'wsOpenAck', value: { ok: true, status: 101, errorMessage: '' } },
+                  });
+                } else if (sf.payload?.kind === 'wsFrame') {
+                  await sendPlainYamux(yf.streamId, {
+                    payload: {
+                      kind: 'wsFrame',
+                      value: {
+                        isBinary: false,
+                        data: new TextEncoder().encode(`echo:${new TextDecoder().decode(sf.payload.value.data)}`),
+                      },
+                    },
+                  });
+                } else if (sf.payload?.kind === 'wsClose') {
+                  await sendPlainYamux(
+                    yf.streamId,
+                    { payload: { kind: 'wsClose', value: { code: 1000, reason: 'bye' } } },
+                    YAMUX_FLAG_FIN,
+                  );
+                }
+              }
+            }
+          }
+        });
+      },
+      close(code = 1000, reason = '') {
+        queueMicrotask(() => onCloseCb(code, reason));
+      },
+      onOpen(handler) {
+        onOpenCb = handler;
+        queueMicrotask(() => onOpenCb());
+        return () => {};
+      },
+      onBinaryMessage(handler) {
+        onMsgCb = handler;
+        return () => {};
+      },
+      onClose(handler) {
+        onCloseCb = handler;
+        return () => {};
+      },
+      onError() {
+        return () => {};
+      },
+    };
+  };
+}
 
 test('AndroidManifest.xml and Info.plist declare hermesflux:// and App Links callbacks', () => {
   const manifest = fs.readFileSync(
@@ -72,4 +317,216 @@ test('MobileRelayBridge routes synthetic relay origins, passes through direct UR
   await bridge.handleAppResume();
   assert.equal(resumed, 1);
   bridge.disposeAll();
+});
+
+test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP/Cookie/RPC, and secret isolation', async () => {
+  const filesystem = createMemoryFilesystem();
+  const gwKp = await generateX25519KeyPairRaw();
+  const gwPubKeyHex = bytesToHex(gwKp.publicKeyRaw);
+  const instanceId = 'inst_mob_e2e';
+  let authorizedLabel = '';
+  let authorizedClientPubKey = null;
+  const seenRequests = [];
+
+  const accountClient = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/v1/auth/login')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'u_mob',
+              email: 'mobile@hermesflux.com',
+              displayName: 'Mobile User',
+              policyId: 'default',
+              disabled: false,
+              hasPassword: true,
+              createdAtMs: 1,
+            },
+            sessionToken: 'sess_mob_1',
+            expiresAtMs: Date.now() + 60_000,
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'u_mob',
+              email: 'mobile@hermesflux.com',
+              displayName: 'Mobile User',
+              policyId: 'default',
+              disabled: false,
+              hasPassword: true,
+              createdAtMs: 1,
+            },
+            quotaPolicy: {},
+            instances: [
+              {
+                instanceId,
+                hostname: 'home-gw',
+                gwPubKeyHex,
+                activePopId: 'pop-cn-1',
+                standbyPopId: null,
+                activePopRegion: 'cn-east',
+                activePopHealthy: true,
+                devices: [],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.includes('/devices')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        authorizedLabel = body.label || '';
+        if (typeof body.client_pub_key_hex === 'string') {
+          authorizedClientPubKey = Uint8Array.from(Buffer.from(body.client_pub_key_hex, 'hex'));
+        }
+        return new Response(JSON.stringify({ ok: true, device: { deviceId: body.device_id } }), { status: 200 });
+      }
+      if (u.endsWith('/v1/scheduler/assign')) {
+        return new Response(
+          JSON.stringify({
+            primaryPop: { popId: 'pop-cn-1', wsUrl: 'wss://cn1.relay.hermesflux.com', regionId: 'cn-east' },
+            standbyPop: null,
+            popTicketB64: Buffer.from('mob_ticket').toString('base64'),
+            popManifestB64: Buffer.from('mob_manifest').toString('base64'),
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/auth/logout')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404 });
+    },
+  });
+
+  const relayTransportFactory = createNoiseResponderTransportFactory({
+    instanceId,
+    gwKp,
+    getClientPubKey: () => authorizedClientPubKey,
+    onHttpRequest: async (req) => {
+      seenRequests.push(req);
+      if (req.path === '/api/status') {
+        return { status: 200, body: { auth_required: true, version: '0.24.0', install_id: 'gw-1' } };
+      }
+      if (req.path === '/auth/password-login') {
+        return {
+          status: 200,
+          headers: [{ name: 'set-cookie', value: 'hermes_session=cookie_val_1; HttpOnly; Path=/' }],
+          body: { ok: true },
+        };
+      }
+      if (req.path === '/api/auth/ws-ticket') {
+        const cookieHdr = req.headers.find((h) => h.name.toLowerCase() === 'cookie')?.value || '';
+        return cookieHdr.includes('hermes_session=cookie_val_1')
+          ? { status: 200, body: { ticket: 'ws_ticket_mob_1' } }
+          : { status: 401, body: { error: 'missing cookie' } };
+      }
+      if (req.path === '/api/sessions') {
+        const cookieHdr = req.headers.find((h) => h.name.toLowerCase() === 'cookie')?.value || '';
+        return { status: 200, body: { ok: true, cookie: cookieHdr } };
+      }
+      return { status: 404, body: { error: 'not found' } };
+    },
+  });
+
+  const bridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    isPluginAvailable: () => false,
+    filesystem,
+    relayAccountClient: accountClient,
+    relayTransportFactory,
+  });
+
+  // 1. Initial status is logged out with generated device identity persisted in isolated relay-secrets.json
+  const initStatus = await bridge.relayGetAccountStatus();
+  assert.equal(initStatus.loggedIn, false);
+  assert.match(initStatus.deviceId, /^dev_[0-9a-f]{12}$/);
+  assert.ok(filesystem.files.has('relay-secrets.json'));
+  assert.equal(filesystem.files.has('gateway-secrets.json'), false);
+
+  // 2. Public secret APIs refuse relay:* keys and filter them from listing
+  await assert.rejects(() => bridge.setGatewaySecret('relay:account-session:v1', 'leak'), /Access denied/);
+  await assert.rejects(() => bridge.getGatewaySecret('relay:client-identity:v1'), /Access denied/);
+  await assert.rejects(() => bridge.deleteGatewaySecret('relay:pinned-gw-keys:v1'), /Access denied/);
+  await assert.rejects(() => bridge.hasGatewaySecret('relay:client-identity:v1'), /Access denied/);
+  assert.equal(await bridge.setGatewaySecret('gw:direct', 'ok'), true);
+  assert.deepEqual(await bridge.listGatewaySecretKeys(), ['gw:direct']);
+
+  // 3. Cloud account login
+  const loginRes = await bridge.relayLogin({
+    email: 'mobile@hermesflux.com',
+    password: 'pw',
+  });
+  assert.equal(loginRes.ok, true);
+  assert.equal(loginRes.status?.loggedIn, true);
+  assert.equal(loginRes.status?.instances.length, 1);
+
+  // 4. Connect Relay instance (real Noise_IK handshake + TOFU pin write)
+  const connRes = await bridge.relayConnectInstance({ instanceId });
+  assert.equal(connRes.ok, true);
+  assert.equal(authorizedLabel, 'hermes-android');
+  assert.equal(connRes.gatewayUrl, buildRelaySyntheticOrigin(instanceId));
+
+  // 5. Authenticate gateway over synthetic relay origin with cookie capture across 3 hops
+  const authRes = await bridge.authenticateGateway({
+    url: connRes.gatewayUrl,
+    username: 'admin',
+    password: 'secret',
+  });
+  assert.equal(authRes.ok, true);
+  assert.equal(authRes.ticket, 'ws_ticket_mob_1');
+
+  // 6. httpProxy attaches captured relay session cookie
+  const proxyRes = await bridge.httpProxy({
+    baseUrl: connRes.gatewayUrl,
+    path: '/api/sessions',
+    method: 'GET',
+  });
+  assert.deepEqual(proxyRes, { ok: true, cookie: 'hermes_session=cookie_val_1' });
+
+  // 7. Relay RPC socket lifecycle over Noise_IK + Yamux (event-driven latches, zero setTimeout)
+  const rpcEvents = [];
+  let resolveOpened = () => {};
+  const openedPromise = new Promise((resolve) => {
+    resolveOpened = resolve;
+  });
+  let resolveEchoed = () => {};
+  const echoedPromise = new Promise((resolve) => {
+    resolveEchoed = resolve;
+  });
+  const offRpc = bridge.onRelayRpcEvent((ev) => {
+    rpcEvents.push(ev);
+    if (ev.kind === 'open') resolveOpened();
+    if (ev.kind === 'message') resolveEchoed();
+  });
+  const sockId = await bridge.relayRpcOpen(`${connRes.gatewayUrl.replace('https://', 'wss://')}/api/ws?ticket=ws_ticket_mob_1`);
+  await openedPromise;
+  assert.equal(await bridge.relayRpcSend(sockId, 'ping-mob'), true);
+  await echoedPromise;
+  await bridge.relayRpcClose(sockId, 1000, 'done');
+  offRpc();
+
+  assert.ok(rpcEvents.some((e) => e.socketId === sockId && e.kind === 'open'));
+  assert.ok(rpcEvents.some((e) => e.socketId === sockId && e.kind === 'message' && e.data === 'echo:ping-mob'));
+
+  // 8. Disconnect clears cookies; mismatched gwPubKey triggers TOFU MITM block
+  assert.equal(await bridge.relayDisconnectInstance(instanceId), true);
+  const badKeyRes = await bridge.relayConnectInstance({
+    instanceId,
+    gwPubKeyHex: 'ff'.repeat(32),
+  });
+  assert.equal(badKeyRes.ok, false);
+  assert.match(badKeyRes.error || '', /CRITICAL: gwPubKey mismatch/);
+
+  // 9. Logout clears session
+  assert.deepEqual(await bridge.relayLogout(), { ok: true });
+  const afterLogout = await bridge.relayGetAccountStatus();
+  assert.equal(afterLogout.loggedIn, false);
 });
