@@ -696,7 +696,7 @@ test('Bot 站位顺序由应用语言决定，不随运行环境 locale 变化',
     collapsed: DEFAULT_MOBILE_SECTIONS_COLLAPSED,
     nowMs: NOW_MS,
   };
-  assert.equal(buildMobileHomeModel(subtitleBase).showRowSubtitle, false);
+  assert.equal(buildMobileHomeModel(subtitleBase).showRowSubtitle, true);
   assert.equal(buildMobileHomeModel({ ...subtitleBase, showRowSubtitle: false }).showRowSubtitle, false);
   assert.equal(buildMobileHomeModel({ ...subtitleBase, showRowSubtitle: true }).showRowSubtitle, true);
 });

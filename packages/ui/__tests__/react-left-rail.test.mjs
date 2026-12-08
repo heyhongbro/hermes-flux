@@ -245,20 +245,20 @@ test('左轨模型：排序、搜索与折叠开关', async (t) => {
 });
 
 test('左轨组件：会话行形态与关键交互契约', async (t) => {
-  await t.test('默认单行清爽模式行高 40px（min-h-10）+ 28px 头像，时间钉右缘', () => {
-    const markup = render();
+  await t.test('关闭 showRowSubtitle 时切换为单行清爽模式行高 40px（min-h-10）+ 28px 头像，时间钉右缘', () => {
+    const markup = render({ showRowSubtitle: false });
     const start = markup.indexOf('data-id="s-a"');
     const end = markup.indexOf('data-id="s-b"');
     const row = markup.slice(start, end);
     assert.ok(start > -1 && end > start);
-    assert.ok(row.includes('min-h-10'), '默认单行模式行高必须是 40px 档（min-h-10）');
-    assert.match(row, /width="28" height="28"|width:28px;height:28px/, '默认单行模式必须继承 28px 所属 Bot 头像');
+    assert.ok(row.includes('min-h-10'), '单行模式行高必须是 40px 档（min-h-10）');
+    assert.match(row, /width="28" height="28"|width:28px;height:28px/, '单行模式必须继承 28px 所属 Bot 头像');
     assert.ok(row.includes('<time'), '时间必须独立成 time 元素钉在行右缘');
     assert.ok(row.includes('tabular-nums'), '时间必须等宽对齐，避免数字宽度跳动');
   });
 
-  await t.test('开启 showRowSubtitle 后行高 48px、头像 36px，副标题降级为 aux muted 单行截断', () => {
-    const markup = render({ showRowSubtitle: true });
+  await t.test('默认开启 showRowSubtitle 时行高 48px、头像 36px，副标题降级为 aux muted 单行截断', () => {
+    const markup = render();
     const start = markup.indexOf('data-id="s-a"');
     const row = markup.slice(start, markup.indexOf('data-id="s-b"'));
     assert.ok(row.includes('min-h-12'), '双行模式行高必须是 48px 档（min-h-12）');

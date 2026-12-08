@@ -505,7 +505,7 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
   return {
     isMultiGateway,
     showGatewayBadge: input.showGatewayBadge === true,
-    showRowSubtitle: input.showRowSubtitle === true,
+    showRowSubtitle: input.showRowSubtitle !== false,
     searchQuery: input.searchQuery || '',
     isSearching,
     botsSection: {

@@ -103,7 +103,7 @@ export class LeftRailController {
       getHiddenProjectIds: () => deps.getState().orgPrefs?.hiddenProjectIds ?? [],
       getShowDoneSection: () => deps.getState().orgPrefs?.showDoneSection ?? true,
       getShowGatewayBadge: () => deps.getState().orgPrefs?.showGatewayBadge ?? false,
-      getShowRowSubtitle: () => deps.getState().orgPrefs?.showRowSubtitle ?? false,
+      getShowRowSubtitle: () => deps.getState().orgPrefs?.showRowSubtitle ?? true,
       getDoneLoading: () => Boolean(deps.getState().doneLoading),
       getDoneError: () => deps.getState().doneError ?? '',
       getActiveSessionId: () => deps.getState().activeSessionId,

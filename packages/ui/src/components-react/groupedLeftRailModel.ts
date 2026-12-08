@@ -186,7 +186,7 @@ export function buildGroupedLeftRailModel(input: GroupedLeftRailModelInput): Gro
   return {
     isMultiGateway: home.isMultiGateway,
     showGatewayBadge: home.showGatewayBadge,
-    showRowSubtitle: input.showRowSubtitle === true,
+    showRowSubtitle: input.showRowSubtitle !== false,
     searchQuery: home.searchQuery,
     isSearching: home.isSearching,
     botsSection: { ...home.botsSection, titleKey: 'rail.sectionBots' },

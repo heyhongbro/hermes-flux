@@ -74,8 +74,8 @@ test('GeneralSettingsPanel 与 MobileSettingsPage 均暴露工作台展示开关
   const desktopSwitches = findAll(desktopMount.tree, (n) => n.type === Switch);
   assert.equal(desktopSwitches.length, 4);
   desktopSwitches[2].props.onCheckedChange(true);
-  desktopSwitches[3].props.onCheckedChange(true);
-  assert.deepEqual(desktopChanges, [{ showGatewayBadge: true }, { showRowSubtitle: true }]);
+  desktopSwitches[3].props.onCheckedChange(false);
+  assert.deepEqual(desktopChanges, [{ showGatewayBadge: true }, { showRowSubtitle: false }]);
   desktopMount.unmount();
 
   // GeneralSettingsPanel SettingRow#show-row-subtitle onLabelActivate 双向翻转切换
@@ -144,9 +144,9 @@ test('GeneralSettingsPanel 与 MobileSettingsPage 均暴露工作台展示开关
   mobileSwitch.props.onClick();
   const mobileSubtitleSwitch = findByTestId(mobileMount.tree, 'mobile-org-show-row-subtitle-switch');
   assert.ok(mobileSubtitleSwitch);
-  assert.equal(mobileSubtitleSwitch.props['aria-checked'], false);
+  assert.equal(mobileSubtitleSwitch.props['aria-checked'], true);
   mobileSubtitleSwitch.props.onClick();
-  assert.deepEqual(mobileChanges, [{ showGatewayBadge: true }, { showRowSubtitle: true }]);
+  assert.deepEqual(mobileChanges, [{ showGatewayBadge: true }, { showRowSubtitle: false }]);
   mobileMount.unmount();
 });
 
@@ -246,10 +246,10 @@ test('MobileHomeScreen 默认单行模式隐藏列表副标题并用 32px 头像
     nowMs: Date.now(),
   };
 
-  const singleModel = buildMobileHomeModel(baseInput);
+  const singleModel = buildMobileHomeModel({ ...baseInput, showRowSubtitle: false });
   assert.equal(singleModel.showRowSubtitle, false);
 
-  const detailedModel = buildMobileHomeModel({ ...baseInput, showRowSubtitle: true });
+  const detailedModel = buildMobileHomeModel(baseInput);
   assert.equal(detailedModel.showRowSubtitle, true);
 
   const settingsSnapshot = {
