@@ -147,21 +147,15 @@ function normalizeOriginAllowlist(updateOrigin?: string): string[] {
 }
 
 function sanitizeArtifactFileName(rawName: string): string {
-  const base = path.basename(String(rawName || 'update.bin').trim());
-  return base.replace(/[^a-zA-Z0-9._-]/g, '_') || 'update.bin';
+  return path.basename(rawName.trim()).replace(/[^a-zA-Z0-9._-]/g, '_');
 }
 
-function isCachedArtifactValid(filePath: string, expectedSha256?: string): boolean {
-  if (!fs.existsSync(filePath) || !expectedSha256 || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+function isCachedArtifactValid(filePath: string, expectedSha256: string): boolean {
+  if (!fs.existsSync(filePath) || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
     return false;
   }
-  try {
-    const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').toLowerCase();
-    return actual === expectedSha256.toLowerCase();
-    // gate-degrade: 读取或校验本地缓存失败时视为未命中缓存，回落重新下载
-  } catch {
-    return false;
-  }
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').toLowerCase();
+  return actual === expectedSha256.toLowerCase();
 }
 
 export interface DesktopInstallerLauncherDeps {
@@ -234,7 +228,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
       }
     });
     deps.autoUpdater.on('update-downloaded', () => {
-      downloadedVersion = state.latestVersion ?? downloadedVersion;
+      downloadedVersion = state.latestVersion ?? null;
       setState({ status: 'downloaded', downloadPercent: 100 });
     });
     deps.autoUpdater.on('error', (err: unknown) => {
@@ -242,6 +236,27 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
       setState({ status: 'error', errorMessage: msg });
     });
   }
+
+  const dispatchInstall = (isQuitEvent: boolean): boolean => {
+    if (state.status !== 'downloaded' || (isQuitEvent && quitInstallDispatched)) {
+      return false;
+    }
+    if (nativePlatformSupportsAutoInstall && deps.autoUpdater) {
+      quitInstallDispatched = true;
+      deps.prepareForQuit?.();
+      if (!isQuitEvent) {
+        deps.autoUpdater.quitAndInstall(false, true);
+      }
+      return true;
+    }
+    if (cachedDirectFile && fs.existsSync(cachedDirectFile) && deps.launchInstaller) {
+      quitInstallDispatched = true;
+      deps.prepareForQuit?.();
+      void deps.launchInstaller(cachedDirectFile);
+      return true;
+    }
+    return false;
+  };
 
   return {
     getState(): AppUpdateState {
@@ -324,12 +339,13 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
       }
 
       if (nativePlatformSupportsAutoInstall && deps.autoUpdater) {
+        const nativeUpdater = deps.autoUpdater;
         inflightDownload = (async () => {
           setState({ status: 'downloading', downloadPercent: 0, errorMessage: undefined });
           try {
-            await deps.autoUpdater!.checkForUpdates();
-            await deps.autoUpdater!.downloadUpdate();
-            downloadedVersion = state.latestVersion ?? downloadedVersion;
+            await nativeUpdater.checkForUpdates();
+            await nativeUpdater.downloadUpdate();
+            downloadedVersion = state.latestVersion ?? null;
             return setState({ status: 'downloaded', downloadPercent: 100 });
             // gate-degrade: 原生下载器失败时转为错误态并保留手动下载链接
           } catch (err) {
@@ -344,11 +360,11 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
         return inflightDownload;
       }
 
-      if (canUseDirectDownload && deps.updatesDir && state.downloadUrl && isTrustedDownloadUrl(state.downloadUrl, allowedOrigins)) {
+      if (canUseDirectDownload && deps.updatesDir && pendingArtifact && state.downloadUrl && isTrustedDownloadUrl(state.downloadUrl, allowedOrigins)) {
         const updatesDir = deps.updatesDir;
         const downloadUrl = state.downloadUrl;
-        const fileName = sanitizeArtifactFileName(pendingArtifact?.file || 'update.bin');
-        const expectedSha256 = pendingArtifact?.sha256;
+        const fileName = sanitizeArtifactFileName(pendingArtifact.file);
+        const expectedSha256 = pendingArtifact.sha256;
         const targetFile = path.join(updatesDir, fileName);
 
         inflightDownload = (async () => {
@@ -356,7 +372,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
           try {
             if (isCachedArtifactValid(targetFile, expectedSha256)) {
               cachedDirectFile = targetFile;
-              downloadedVersion = state.latestVersion ?? downloadedVersion;
+              downloadedVersion = state.latestVersion ?? null;
               return setState({ status: 'downloaded', downloadPercent: 100 });
             }
 
@@ -388,17 +404,15 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
               }
             }
 
-            if (expectedSha256 && /^[a-f0-9]{64}$/i.test(expectedSha256)) {
-              const actualHex = hash.digest('hex').toLowerCase();
-              if (actualHex !== expectedSha256.toLowerCase()) {
-                throw new Error('Update package SHA-256 verification failed');
-              }
+            const actualHex = hash.digest('hex').toLowerCase();
+            if (actualHex !== expectedSha256.toLowerCase()) {
+              throw new Error('Update package SHA-256 verification failed');
             }
 
             fs.mkdirSync(updatesDir, { recursive: true });
             fs.writeFileSync(targetFile, Buffer.concat(chunks));
             cachedDirectFile = targetFile;
-            downloadedVersion = state.latestVersion ?? downloadedVersion;
+            downloadedVersion = state.latestVersion ?? null;
             return setState({ status: 'downloaded', downloadPercent: 100 });
             // gate-degrade: 直连下载失败时透出错误态并保留手动外链
           } catch (err) {
@@ -420,40 +434,11 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
     },
 
     quitAndInstall(): boolean {
-      if (state.status !== 'downloaded') {
-        return false;
-      }
-      if (nativePlatformSupportsAutoInstall && deps.autoUpdater) {
-        quitInstallDispatched = true;
-        deps.prepareForQuit?.();
-        deps.autoUpdater.quitAndInstall(false, true);
-        return true;
-      }
-      if (cachedDirectFile && fs.existsSync(cachedDirectFile) && deps.launchInstaller) {
-        quitInstallDispatched = true;
-        deps.prepareForQuit?.();
-        void deps.launchInstaller(cachedDirectFile);
-        return true;
-      }
-      return false;
+      return dispatchInstall(false);
     },
 
     installOnQuitIfNeeded(): boolean {
-      if (quitInstallDispatched || state.status !== 'downloaded') {
-        return false;
-      }
-      if (nativePlatformSupportsAutoInstall && deps.autoUpdater) {
-        quitInstallDispatched = true;
-        deps.prepareForQuit?.();
-        return true;
-      }
-      if (cachedDirectFile && fs.existsSync(cachedDirectFile) && deps.launchInstaller) {
-        quitInstallDispatched = true;
-        deps.prepareForQuit?.();
-        void deps.launchInstaller(cachedDirectFile);
-        return true;
-      }
-      return false;
+      return dispatchInstall(true);
     },
   };
 }

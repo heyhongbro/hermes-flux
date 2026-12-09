@@ -439,6 +439,44 @@ test('Desktop updater skips re-download when cached, supports direct client down
       assert.ok(chunkedStates.includes(100));
       assert.equal(chunkedUpdater.quitAndInstall(), true);
       assert.equal(launchedDirect.length, 1);
+      assert.equal(chunkedUpdater.installOnQuitIfNeeded(), false);
+
+      // Deleted cached file causes quitAndInstall() to return false
+      fs.rmSync(corruptTarget, { force: true });
+      assert.equal(chunkedUpdater.quitAndInstall(), false);
+
+      // Response without content-length still completes and verifies SHA-256
+      const noLengthUpdater = createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        updatesDir: errTmp,
+        launchInstaller: () => {},
+        fetchImpl: async (url) =>
+          String(url).endsWith('manifest.json')
+            ? new Response(JSON.stringify(manifest), { status: 200 })
+            : new Response(payload, { status: 200 }),
+      });
+      await noLengthUpdater.checkForUpdates();
+      assert.equal((await noLengthUpdater.downloadUpdate()).status, 'downloaded');
+
+      // Missing response body fails cleanly
+      fs.rmSync(corruptTarget, { force: true });
+      const noBodyUpdater = createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        updatesDir: errTmp,
+        launchInstaller: () => {},
+        fetchImpl: async (url) =>
+          String(url).endsWith('manifest.json')
+            ? new Response(JSON.stringify(manifest), { status: 200 })
+            : { ok: true, status: 200, body: null },
+      });
+      await noBodyUpdater.checkForUpdates();
+      assert.equal((await noBodyUpdater.downloadUpdate()).status, 'error');
     } finally {
       fs.rmSync(errTmp, { recursive: true, force: true });
     }
