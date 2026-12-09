@@ -151,26 +151,38 @@ function sanitizeArtifactFileName(rawName: string): string {
   return base.replace(/[^a-zA-Z0-9._-]/g, '_') || 'update.bin';
 }
 
-async function computeFileSha256(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
-    stream.on('error', reject);
-  });
-}
-
-async function isCachedArtifactValid(filePath: string, expectedSha256?: string): Promise<boolean> {
-  if (!fs.existsSync(filePath)) return false;
-  if (!expectedSha256 || !/^[a-f0-9]{64}$/i.test(expectedSha256)) return false;
+function isCachedArtifactValid(filePath: string, expectedSha256?: string): boolean {
+  if (!fs.existsSync(filePath) || !expectedSha256 || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+    return false;
+  }
   try {
-    const actual = await computeFileSha256(filePath);
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').toLowerCase();
     return actual === expectedSha256.toLowerCase();
-    // gate-degrade: 校验本地缓存文件失败时视为未命中缓存，回落重新下载
+    // gate-degrade: 读取或校验本地缓存失败时视为未命中缓存，回落重新下载
   } catch {
     return false;
   }
+}
+
+export interface DesktopInstallerLauncherDeps {
+  readonly platform: NodeJS.Platform;
+  readonly spawnExe: (filePath: string) => void;
+  readonly openPath: (filePath: string) => Promise<string>;
+  readonly quitApp: () => void;
+}
+
+/** 创建跨平台安装包拉起器（Windows .exe 独立进程启动，其他平台交由系统默认打开）。 */
+export function createDesktopInstallerLauncher(
+  deps: DesktopInstallerLauncherDeps,
+): (filePath: string) => Promise<void> {
+  return async (filePath: string): Promise<void> => {
+    if (deps.platform === 'win32' && filePath.toLowerCase().endsWith('.exe')) {
+      deps.spawnExe(filePath);
+    } else {
+      await deps.openPath(filePath);
+    }
+    deps.quitApp();
+  };
 }
 
 /** 创建桌面端主进程自动更新控制器。 */
@@ -274,7 +286,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
           );
           if (!alreadyDownloaded && evaluation.hasUpdate && canUseDirectDownload && deps.updatesDir && pendingArtifact) {
             const candidate = path.join(deps.updatesDir, sanitizeArtifactFileName(pendingArtifact.file));
-            if (await isCachedArtifactValid(candidate, pendingArtifact.sha256)) {
+            if (isCachedArtifactValid(candidate, pendingArtifact.sha256)) {
               cachedDirectFile = candidate;
               downloadedVersion = evaluation.latestVersion;
               alreadyDownloaded = true;
@@ -335,21 +347,19 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
       if (canUseDirectDownload && deps.updatesDir && state.downloadUrl && isTrustedDownloadUrl(state.downloadUrl, allowedOrigins)) {
         const updatesDir = deps.updatesDir;
         const downloadUrl = state.downloadUrl;
-        const fileName = sanitizeArtifactFileName(pendingArtifact?.file || `Hermes-Flux-${state.latestVersion || 'update'}.exe`);
+        const fileName = sanitizeArtifactFileName(pendingArtifact?.file || 'update.bin');
         const expectedSha256 = pendingArtifact?.sha256;
         const targetFile = path.join(updatesDir, fileName);
 
         inflightDownload = (async () => {
           setState({ status: 'downloading', downloadPercent: 0, errorMessage: undefined });
           try {
-            if (await isCachedArtifactValid(targetFile, expectedSha256)) {
+            if (isCachedArtifactValid(targetFile, expectedSha256)) {
               cachedDirectFile = targetFile;
               downloadedVersion = state.latestVersion ?? downloadedVersion;
               return setState({ status: 'downloaded', downloadPercent: 100 });
             }
 
-            fs.mkdirSync(updatesDir, { recursive: true });
-            const tempFile = `${targetFile}.part`;
             const res = await fetchFn(downloadUrl);
             if (!res.ok || !res.body) {
               throw new Error(`HTTP ${res.status}`);
@@ -359,48 +369,34 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
             let receivedBytes = 0;
             let lastPct = -1;
             const hash = crypto.createHash('sha256');
-            const outStream = fs.createWriteStream(tempFile);
+            const chunks: Buffer[] = [];
             const reader = res.body.getReader();
 
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value && value.byteLength > 0) {
-                  hash.update(value);
-                  await new Promise<void>((resolve, reject) => {
-                    if (!outStream.write(value, (err) => (err ? reject(err) : resolve()))) {
-                      outStream.once('drain', resolve);
-                    }
-                  });
-                  receivedBytes += value.byteLength;
-                  if (totalBytes > 0) {
-                    const pct = Math.max(0, Math.min(100, Math.round((receivedBytes * 100) / totalBytes)));
-                    if (pct !== lastPct) {
-                      lastPct = pct;
-                      setState({ status: 'downloading', downloadPercent: pct });
-                    }
+            for (let part = await reader.read(); !part.done; part = await reader.read()) {
+              const value = part.value;
+              if (value && value.byteLength > 0) {
+                hash.update(value);
+                chunks.push(Buffer.from(value));
+                receivedBytes += value.byteLength;
+                if (totalBytes > 0) {
+                  const pct = Math.max(0, Math.min(100, Math.round((receivedBytes * 100) / totalBytes)));
+                  if (pct !== lastPct) {
+                    lastPct = pct;
+                    setState({ status: 'downloading', downloadPercent: pct });
                   }
                 }
               }
-              await new Promise<void>((resolve, reject) => {
-                outStream.end((err?: Error | null) => (err ? reject(err) : resolve()));
-              });
-            } catch (streamErr) {
-              outStream.destroy();
-              if (fs.existsSync(tempFile)) fs.rmSync(tempFile, { force: true });
-              throw streamErr;
             }
 
             if (expectedSha256 && /^[a-f0-9]{64}$/i.test(expectedSha256)) {
               const actualHex = hash.digest('hex').toLowerCase();
               if (actualHex !== expectedSha256.toLowerCase()) {
-                fs.rmSync(tempFile, { force: true });
                 throw new Error('Update package SHA-256 verification failed');
               }
             }
 
-            fs.renameSync(tempFile, targetFile);
+            fs.mkdirSync(updatesDir, { recursive: true });
+            fs.writeFileSync(targetFile, Buffer.concat(chunks));
             cachedDirectFile = targetFile;
             downloadedVersion = state.latestVersion ?? downloadedVersion;
             return setState({ status: 'downloaded', downloadPercent: 100 });

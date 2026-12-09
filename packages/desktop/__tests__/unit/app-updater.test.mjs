@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   buildManifestUrls,
   createAppUpdater,
+  createDesktopInstallerLauncher,
   detectDesktopPlatformKey,
 } from '../../dist/main/appUpdater.mjs';
 
@@ -346,12 +347,135 @@ test('Desktop updater skips re-download when cached, supports direct client down
     });
     assert.equal(fakeAutoUpdater.autoDownload, false);
     assert.equal(fakeAutoUpdater.autoInstallOnAppQuit, true);
+    assert.equal(nativeUpdater.installOnQuitIfNeeded(), false);
+    assert.equal(nativeUpdater.quitAndInstall(), false);
     await nativeUpdater.checkForUpdates();
     await nativeUpdater.downloadUpdate();
     await nativeUpdater.downloadUpdate();
     assert.equal(nativeDownloads, 1);
     assert.equal((await nativeUpdater.checkForUpdates()).status, 'downloaded');
     assert.equal(nativeUpdater.installOnQuitIfNeeded(), true);
+
+    // Direct download error cases: HTTP error, SHA-256 mismatch, and multi-chunk progress + quitAndInstall
+    const errTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-desk-err-'));
+    try {
+      const httpErrUpdater = createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        updatesDir: errTmp,
+        launchInstaller: () => {},
+        fetchImpl: async (url) =>
+          String(url).endsWith('manifest.json')
+            ? new Response(JSON.stringify(manifest), { status: 200 })
+            : new Response('fail', { status: 502 }),
+      });
+      await httpErrUpdater.checkForUpdates();
+      const httpFail = await httpErrUpdater.downloadUpdate();
+      assert.equal(httpFail.status, 'error');
+      assert.equal(httpFail.errorMessage, 'HTTP 502');
+
+      const badShaUpdater = createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        updatesDir: errTmp,
+        launchInstaller: () => {},
+        fetchImpl: async (url) =>
+          String(url).endsWith('manifest.json')
+            ? new Response(JSON.stringify(manifest), { status: 200 })
+            : new Response(Buffer.from('wrong-bytes'), {
+                status: 200,
+                headers: { 'content-length': '11' },
+              }),
+      });
+      await badShaUpdater.checkForUpdates();
+      const shaFail = await badShaUpdater.downloadUpdate();
+      assert.equal(shaFail.status, 'error');
+      assert.match(shaFail.errorMessage || '', /SHA-256/);
+      assert.equal(fs.existsSync(path.join(errTmp, 'Hermes-Flux-0.2.0-win-x64-portable.exe')), false);
+
+      // Corrupt cached file is ignored and overwritten by valid multi-chunk download
+      const corruptTarget = path.join(errTmp, 'Hermes-Flux-0.2.0-win-x64-portable.exe');
+      fs.writeFileSync(corruptTarget, 'corrupt');
+      const chunkedStates = [];
+      const launchedDirect = [];
+      const chunkedUpdater = createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        updatesDir: errTmp,
+        launchInstaller: (p) => launchedDirect.push(p),
+        onStateChange: (s) => {
+          if (s.status === 'downloading') chunkedStates.push(s.downloadPercent);
+        },
+        fetchImpl: async (url) => {
+          if (String(url).endsWith('manifest.json')) {
+            return new Response(JSON.stringify(manifest), { status: 200 });
+          }
+          const half = Math.floor(payload.length / 2);
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(payload.subarray(0, half));
+              controller.enqueue(payload.subarray(half));
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { 'content-length': String(payload.length) },
+          });
+        },
+      });
+      await chunkedUpdater.checkForUpdates();
+      const pA = chunkedUpdater.downloadUpdate();
+      const pB = chunkedUpdater.downloadUpdate();
+      const [resA, resB] = await Promise.all([pA, pB]);
+      assert.equal(resA.status, 'downloaded');
+      assert.deepEqual(resA, resB);
+      assert.ok(chunkedStates.includes(100));
+      assert.equal(chunkedUpdater.quitAndInstall(), true);
+      assert.equal(launchedDirect.length, 1);
+    } finally {
+      fs.rmSync(errTmp, { recursive: true, force: true });
+    }
+
+    // createDesktopInstallerLauncher handles win32 .exe and non-win32 paths
+    const spawned = [];
+    const opened = [];
+    let quitCalls = 0;
+    const winLauncher = createDesktopInstallerLauncher({
+      platform: 'win32',
+      spawnExe: (p) => spawned.push(p),
+      openPath: async (p) => {
+        opened.push(p);
+        return '';
+      },
+      quitApp: () => {
+        quitCalls += 1;
+      },
+    });
+    await winLauncher('C:\\updates\\setup.exe');
+    assert.deepEqual(spawned, ['C:\\updates\\setup.exe']);
+    assert.equal(quitCalls, 1);
+
+    const macLauncher = createDesktopInstallerLauncher({
+      platform: 'darwin',
+      spawnExe: (p) => spawned.push(p),
+      openPath: async (p) => {
+        opened.push(p);
+        return '';
+      },
+      quitApp: () => {
+        quitCalls += 1;
+      },
+    });
+    await macLauncher('/tmp/update.zip');
+    assert.deepEqual(opened, ['/tmp/update.zip']);
+    assert.equal(quitCalls, 2);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -273,6 +273,25 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
     openExternal: async () => {},
   });
   assert.equal((await noopUpdater.downloadUpdate()).status, 'idle');
+  assert.equal((await noopUpdater.installUpdate()).status, 'idle');
+
+  let shouldFailInstall = false;
+  const installErrUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: async () => {
+      if (shouldFailInstall) throw new Error('install-relaunch-failed');
+      return { status: 'permission-required' };
+    },
+  });
+  await installErrUpdater.checkForUpdates();
+  assert.equal((await installErrUpdater.downloadUpdate()).status, 'downloaded');
+  shouldFailInstall = true;
+  const installErrState = await installErrUpdater.installUpdate();
+  assert.equal(installErrState.status, 'error');
+  assert.equal(installErrState.errorMessage, 'install-relaunch-failed');
 
   let resolveSlowDownload;
   let slowCallCount = 0;

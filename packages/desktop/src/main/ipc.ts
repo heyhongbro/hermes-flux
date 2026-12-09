@@ -18,7 +18,12 @@ import {
 } from './gatewayCookiePool';
 import { createLocalFileCipher, createSecretStore, shouldUseMacKeychain } from './secretStore';
 import { createStateBackupStore, type BackupSnapshotInput } from './stateBackupStore';
-import { createAppUpdater, type AppUpdateState, type ElectronAutoUpdaterLike } from './appUpdater';
+import {
+  createAppUpdater,
+  createDesktopInstallerLauncher,
+  type AppUpdateState,
+  type ElectronAutoUpdaterLike,
+} from './appUpdater';
 import { DEFAULT_UPDATE_ORIGIN, isTrustedDownloadUrl, type UpdateLocale } from '@hermes-flux/core';
 import {
   createWorkspaceDirectory,
@@ -210,17 +215,18 @@ export function registerIpcHandlers(
         updateOrigin: process.env.FLUX_UPDATE_ORIGIN || DEFAULT_UPDATE_ORIGIN,
         autoUpdater: nativeAutoUpdater,
         updatesDir: path.join(app.getPath('userData'), 'updates'),
-        launchInstaller: async (filePath: string) => {
-          if (process.platform === 'win32' && filePath.toLowerCase().endsWith('.exe')) {
-            const child = spawn(filePath, [], { detached: true, stdio: 'ignore' });
-            child.unref();
-          } else {
-            await shell.openPath(filePath);
-          }
-          setImmediate(() => {
-            app.quit();
-          });
-        },
+        launchInstaller: createDesktopInstallerLauncher({
+          platform: process.platform,
+          spawnExe: (filePath) => {
+            spawn(filePath, [], { detached: true, stdio: 'ignore' }).unref();
+          },
+          openPath: (filePath) => shell.openPath(filePath),
+          quitApp: () => {
+            setImmediate(() => {
+              app.quit();
+            });
+          },
+        }),
         openExternal: (url) => shell.openExternal(url),
         prepareForQuit: options?.onPrepareForQuit,
         onStateChange: (nextState: AppUpdateState) => {
