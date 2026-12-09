@@ -254,4 +254,102 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
   assert.equal(errState.status, 'error');
   assert.equal(errState.errorMessage, 'DownloadManager failed');
   assert.ok(errState.downloadUrl);
+
+  const noopUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+  });
+  assert.equal((await noopUpdater.downloadUpdate()).status, 'idle');
+
+  let resolveSlowDownload;
+  let slowCallCount = 0;
+  const slowUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: (req) => {
+      slowCallCount += 1;
+      assert.equal(req.fileName, 'Hermes-Flux-0.2.0-release.apk');
+      return new Promise((resolve) => {
+        resolveSlowDownload = resolve;
+      });
+    },
+  });
+  const slowAvail = await slowUpdater.checkForUpdates();
+  assert.equal(slowAvail.canAutoInstall, true);
+  const p1 = slowUpdater.downloadUpdate();
+  const p2 = slowUpdater.downloadUpdate();
+  assert.equal(slowCallCount, 1);
+  resolveSlowDownload({ status: 'installer-launched' });
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.downloadPercent, 100);
+  assert.deepEqual(r1, r2);
+});
+
+test('Capacitor bridge wires apkUpdater plugin, progress listener, remove error degrade, and getInfo fallback', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 });
+  const listeners = new Set();
+  const calls = [];
+  let failGetInfo = false;
+  let emptyVersion = false;
+
+  try {
+    const bridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => true,
+      app: {
+        getInfo: async () => {
+          if (failGetInfo) throw new Error('info-failed');
+          return { name: 'Hermes Flux', id: 'com.hermesflux.app', build: '100', version: emptyVersion ? '' : '0.1.0' };
+        },
+        minimizeApp: async () => {},
+        addListener: async () => ({ remove: async () => {} }),
+      },
+      apkUpdater: {
+        async downloadAndInstall(opts) {
+          calls.push(opts);
+          for (const fn of listeners) {
+            fn({ percent: 35 });
+            fn({});
+          }
+          return { status: 'installer-launched' };
+        },
+        async addListener(_eventName, fn) {
+          listeners.add(fn);
+          return {
+            async remove() {
+              listeners.delete(fn);
+              throw new Error('remove-failed');
+            },
+          };
+        },
+      },
+    });
+
+    const pcts = [];
+    const unsub = bridge.onUpdateStateChange?.((s) => {
+      if (s.status === 'downloading') pcts.push(s.downloadPercent);
+    });
+    const avail = await bridge.checkForUpdates?.({ locale: 'zh' });
+    assert.equal(avail?.canAutoInstall, true);
+    const dl = await bridge.downloadUpdate?.();
+    assert.equal(dl?.downloadPercent, 100);
+    assert.equal(calls.length, 1);
+    assert.ok(pcts.includes(35));
+    unsub?.();
+
+    emptyVersion = true;
+    const emptyCheck = await bridge.checkForUpdates?.();
+    assert.equal(emptyCheck?.currentVersion, EXPECTED_BUILD_VERSION);
+
+    failGetInfo = true;
+    const errCheck = await bridge.checkForUpdates?.();
+    assert.equal(errCheck?.currentVersion, EXPECTED_BUILD_VERSION);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
 });

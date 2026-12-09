@@ -71,7 +71,7 @@ export interface MobileUpdater {
 
 declare const __HERMES_APP_VERSION__: string | undefined;
 
-const DEFAULT_FALLBACK_VERSION =
+export const DEFAULT_FALLBACK_VERSION =
   typeof __HERMES_APP_VERSION__ === 'string' && __HERMES_APP_VERSION__.trim()
     ? __HERMES_APP_VERSION__.trim()
     : '0.1.0';
@@ -194,7 +194,7 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
             );
             pendingArtifactMeta = canNativeApkInstall && artifact
               ? {
-                  fileName: artifact.file || `Hermes-Flux-${evaluated.latestVersion}-release.apk`,
+                  fileName: artifact.file,
                   sha256: artifact.sha256,
                 }
               : null;

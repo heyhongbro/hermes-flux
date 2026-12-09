@@ -41,15 +41,12 @@ import {
   type SaveFilesBatchResult,
   type ShareFilesResult,
 } from '@hermes-flux/core';
-import { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
+import {
+  createMobileUpdater,
+  DEFAULT_FALLBACK_VERSION as BUILD_FALLBACK_APP_VERSION,
+  type MobileUpdateState,
+} from './mobileUpdater.js';
 export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
-
-declare const __HERMES_APP_VERSION__: string | undefined;
-
-const BUILD_FALLBACK_APP_VERSION =
-  typeof __HERMES_APP_VERSION__ === 'string' && __HERMES_APP_VERSION__.trim()
-    ? __HERMES_APP_VERSION__.trim()
-    : '0.1.0';
 
 export type PlatformType = 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
 

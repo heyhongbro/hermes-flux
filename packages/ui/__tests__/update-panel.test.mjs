@@ -655,3 +655,94 @@ test('MobileMenuRow renders default badge without dot and info badge with dot an
   );
   assert.doesNotMatch(noBadgeHtml, /m-menu-row__badge/);
 });
+
+test('MobileSettingsPage renders unknown version when appVersion is absent and omits empty v-prefix summary', () => {
+  setLocale('zh-CN');
+  try {
+    const baseSnapshot = {
+      isOpen: true,
+      section: 'about',
+      locale: 'zh',
+      appearance: 'obsidian-gold',
+      fontPreferences: { family: 'system', sizeScale: 'medium', readingWidth: 'normal' },
+      activityIndicator: 'surf-ribbon',
+      presenceLayout: 'stage',
+      platform: 'android',
+      appVersion: '',
+      searchQuery: '',
+      gateway: { url: '', username: '', hasStoredPassword: false, status: 'disconnected' },
+      providerViews: { status: 'idle' },
+      gateways: [],
+      projects: [],
+      skills: [],
+      mcpServers: [],
+      bots: [],
+      busy: {},
+    };
+    const baseActions = {
+      onSectionChange: () => {},
+      onClose: () => {},
+      onLocaleChange: () => {},
+      onAppearanceChange: () => {},
+      onFontPreferencesChange: () => {},
+      onActivityIndicatorChange: () => {},
+      onPresenceLayoutChange: () => {},
+      onSearchChange: () => {},
+      onSaveGateway: async () => ({ ok: true, message: 'ok' }),
+      onTestGateway: async () => ({ ok: true, message: 'ok' }),
+      onCopy: async () => true,
+    };
+
+    const rootMissingHtml = renderToStaticMarkup(
+      React.createElement(MobileSettingsPage, {
+        snapshot: baseSnapshot,
+        actions: baseActions,
+        settingsActions: baseActions,
+        subpage: 'root',
+        onSelectSubpage: () => {},
+        onBack: () => {},
+      }),
+    );
+    assert.doesNotMatch(rootMissingHtml, /v0\.1\.0/);
+    assert.doesNotMatch(rootMissingHtml, /m-menu-row__summary">v</);
+
+    const aboutMissingHtml = renderToStaticMarkup(
+      React.createElement(MobileSettingsPage, {
+        snapshot: baseSnapshot,
+        actions: baseActions,
+        settingsActions: baseActions,
+        subpage: 'about',
+        onSelectSubpage: () => {},
+        onBack: () => {},
+      }),
+    );
+    assert.match(aboutMissingHtml, /未知/);
+    assert.doesNotMatch(aboutMissingHtml, /0\.1\.0/);
+
+    const rootPresentHtml = renderToStaticMarkup(
+      React.createElement(MobileSettingsPage, {
+        snapshot: { ...baseSnapshot, appVersion: '0.1.3' },
+        actions: baseActions,
+        settingsActions: baseActions,
+        subpage: 'root',
+        onSelectSubpage: () => {},
+        onBack: () => {},
+      }),
+    );
+    assert.match(rootPresentHtml, />v0\.1\.3</);
+
+    const aboutPresentHtml = renderToStaticMarkup(
+      React.createElement(MobileSettingsPage, {
+        snapshot: { ...baseSnapshot, appVersion: '0.1.3' },
+        actions: baseActions,
+        settingsActions: baseActions,
+        subpage: 'about',
+        onSelectSubpage: () => {},
+        onBack: () => {},
+      }),
+    );
+    assert.match(aboutPresentHtml, />0\.1\.3</);
+  } finally {
+    setLocale('zh-CN');
+  }
+});
