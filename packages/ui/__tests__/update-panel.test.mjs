@@ -248,6 +248,7 @@ test('UpdatePanel renders idle, checking, up-to-date, available with forceUpdate
     }),
   );
   assert.match(downloadedHtml, /settings-update-install-btn/);
+  assert.match(downloadedHtml, /<svg/);
 
   setLocale('en-US');
   const checkingHtml = renderToStaticMarkup(

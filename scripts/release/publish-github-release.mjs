@@ -80,7 +80,17 @@ async function main() {
     fetchPreviousJson(`${latestBase}/altstore-source.json`),
   ]);
 
-  const notesMarkdown = notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : '';
+  let notesMarkdown = notesFile && fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : '';
+  if (!notesMarkdown) {
+    const genRes = spawnSync(
+      'gh',
+      ['api', `repos/${repo}/releases/generate-notes`, '-f', `tag_name=${aligned.tag}`, '--jq', '.body'],
+      { encoding: 'utf8' },
+    );
+    if (genRes.status === 0 && typeof genRes.stdout === 'string' && genRes.stdout.trim()) {
+      notesMarkdown = genRes.stdout.trim();
+    }
+  }
   const generated = generateReleaseOutputs({
     stagingDir,
     outDir,

@@ -236,8 +236,19 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
   assert.equal(requests[0].sha256, 'a'.repeat(64));
   assert.equal(typeof progressCb, 'function');
   assert.ok(states.some((s) => s.status === 'downloading' && s.pct === 42));
-  assert.equal(done.status, 'available');
+  assert.equal(done.status, 'downloaded');
   assert.equal(done.downloadPercent, 100);
+
+  // Calling downloadUpdate() again or checkForUpdates() after download reuses cached state
+  const cachedInstall = await updater.downloadUpdate();
+  assert.equal(cachedInstall.status, 'downloaded');
+  assert.equal(requests.length, 2);
+  const rechecked = await updater.checkForUpdates({ locale: 'zh' });
+  assert.equal(rechecked.status, 'downloaded');
+  assert.equal(rechecked.downloadPercent, 100);
+  const explicitInstall = await updater.installUpdate();
+  assert.equal(explicitInstall.status, 'downloaded');
+  assert.equal(requests.length, 3);
 
   const failingUpdater = createMobileUpdater({
     platform: 'android',
@@ -337,8 +348,11 @@ test('Capacitor bridge wires apkUpdater plugin, progress listener, remove error 
     const avail = await bridge.checkForUpdates?.({ locale: 'zh' });
     assert.equal(avail?.canAutoInstall, true);
     const dl = await bridge.downloadUpdate?.();
+    assert.equal(dl?.status, 'downloaded');
     assert.equal(dl?.downloadPercent, 100);
-    assert.equal(calls.length, 1);
+    const inst = await bridge.installUpdate?.();
+    assert.equal(inst?.status, 'downloaded');
+    assert.equal(calls.length, 2);
     assert.ok(pcts.includes(35));
     unsub?.();
 

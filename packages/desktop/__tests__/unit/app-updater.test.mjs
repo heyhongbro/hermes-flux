@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   buildManifestUrls,
@@ -239,4 +243,116 @@ test('createAppUpdater handles up-to-date, portable external download, invalid m
   });
   assert.equal((await failingNative.checkForUpdates()).status, 'error');
   assert.equal((await failingNative.downloadUpdate()).status, 'error');
+});
+
+test('Desktop updater skips re-download when cached, supports direct client download, and auto-installs on quit', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-desk-upd-'));
+  try {
+    const payload = Buffer.from('portable-binary-content');
+    const payloadSha = crypto.createHash('sha256').update(payload).digest('hex');
+    const manifest = makeValidManifest('0.2.0');
+    manifest.platforms['win-x64-portable'].sha256 = payloadSha;
+
+    let fetchCount = 0;
+    const launched = [];
+    let quitPrepared = 0;
+
+    const directUpdater = createAppUpdater({
+      currentVersion: '0.1.0',
+      platform: 'win32',
+      arch: 'x64',
+      env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+      updatesDir: tmpDir,
+      prepareForQuit: () => {
+        quitPrepared += 1;
+      },
+      launchInstaller: (filePath) => {
+        launched.push(filePath);
+      },
+      fetchImpl: async (url) => {
+        if (String(url).endsWith('manifest.json')) {
+          return new Response(JSON.stringify(manifest), { status: 200 });
+        }
+        fetchCount += 1;
+        return new Response(payload, {
+          status: 200,
+          headers: { 'content-length': String(payload.length) },
+        });
+      },
+    });
+
+    const avail = await directUpdater.checkForUpdates();
+    assert.equal(avail.status, 'available');
+    assert.equal(avail.canAutoInstall, true);
+
+    const downloaded = await directUpdater.downloadUpdate();
+    assert.equal(downloaded.status, 'downloaded');
+    assert.equal(downloaded.downloadPercent, 100);
+    assert.equal(fetchCount, 1);
+
+    // Second downloadUpdate() and checkForUpdates() must reuse cached file without re-downloading
+    const secondDownload = await directUpdater.downloadUpdate();
+    assert.equal(secondDownload.status, 'downloaded');
+    assert.equal(fetchCount, 1);
+    const rechecked = await directUpdater.checkForUpdates();
+    assert.equal(rechecked.status, 'downloaded');
+    assert.equal(fetchCount, 1);
+
+    // Fresh updater instance detects verified cached file on disk during checkForUpdates()
+    const freshUpdater = createAppUpdater({
+      currentVersion: '0.1.0',
+      platform: 'win32',
+      arch: 'x64',
+      env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+      updatesDir: tmpDir,
+      prepareForQuit: () => {
+        quitPrepared += 1;
+      },
+      launchInstaller: (filePath) => {
+        launched.push(filePath);
+      },
+      fetchImpl: async () => new Response(JSON.stringify(manifest), { status: 200 }),
+    });
+    const freshCheck = await freshUpdater.checkForUpdates();
+    assert.equal(freshCheck.status, 'downloaded');
+    assert.equal(freshCheck.downloadPercent, 100);
+
+    // Closing app without clicking Restart triggers auto-install once
+    assert.equal(freshUpdater.installOnQuitIfNeeded(), true);
+    assert.equal(freshUpdater.installOnQuitIfNeeded(), false);
+    assert.equal(quitPrepared, 1);
+    assert.equal(launched.length, 1);
+    assert.ok(launched[0].endsWith('Hermes-Flux-0.2.0-win-x64-portable.exe'));
+
+    // Native autoUpdater skips duplicate downloads and sets autoInstallOnAppQuit
+    let nativeDownloads = 0;
+    const fakeAutoUpdater = {
+      autoDownload: true,
+      autoInstallOnAppQuit: false,
+      on() {},
+      async checkForUpdates() {},
+      async downloadUpdate() {
+        nativeDownloads += 1;
+      },
+      quitAndInstall() {},
+    };
+    const nativeUpdater = createAppUpdater({
+      currentVersion: '0.1.0',
+      platform: 'win32',
+      arch: 'x64',
+      env: {},
+      autoUpdater: fakeAutoUpdater,
+      fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    });
+    assert.equal(fakeAutoUpdater.autoDownload, false);
+    assert.equal(fakeAutoUpdater.autoInstallOnAppQuit, true);
+    await nativeUpdater.checkForUpdates();
+    await nativeUpdater.downloadUpdate();
+    await nativeUpdater.downloadUpdate();
+    assert.equal(nativeDownloads, 1);
+    assert.equal((await nativeUpdater.checkForUpdates()).status, 'downloaded');
+    assert.equal(nativeUpdater.installOnQuitIfNeeded(), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

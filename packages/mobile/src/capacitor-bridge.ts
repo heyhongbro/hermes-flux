@@ -193,6 +193,7 @@ export interface HermesMobileBridge {
   getUpdateState?(): Promise<MobileUpdateState>;
   checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
   downloadUpdate?(): Promise<MobileUpdateState>;
+  installUpdate?(): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
   onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
 }
@@ -1203,6 +1204,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
     async downloadUpdate(): Promise<MobileUpdateState> {
       return mobileUpdater.downloadUpdate();
+    },
+
+    async installUpdate(): Promise<MobileUpdateState> {
+      return mobileUpdater.installUpdate();
     },
 
     async openUpdateUrl(url: string): Promise<boolean> {
