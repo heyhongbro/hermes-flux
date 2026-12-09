@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, type Filesystem } from '@capacitor/filesystem';
 import {
   base64ToBytes,
@@ -47,6 +48,12 @@ export interface RelaySecretStore {
   getSecret(key: string): Promise<string | null>;
   setSecret(key: string, value: string): Promise<boolean>;
   deleteSecret(key: string): Promise<boolean>;
+}
+
+export interface NativeSecureStoragePlugin {
+  get(options: { key: string }): Promise<{ value: string | null }>;
+  set(options: { key: string; value: string }): Promise<{ value: boolean } | void>;
+  remove(options: { key: string }): Promise<{ value: boolean } | void>;
 }
 
 export interface RelayAccountStatusView {
@@ -130,6 +137,7 @@ export interface MobileRelayAccountService {
 export interface MobileRelayRuntime {
   readonly mobileRelayBridge: MobileRelayBridge;
   readonly accountService: MobileRelayAccountService;
+  readonly secretStorageBackend: 'native_secure' | 'sandbox_file';
   isRelayUrl(rawUrl?: string): boolean;
   fetchRelay(url: string, init: RequestInit, signal: AbortSignal): Promise<Response>;
   ensureRelayConnected(urlOrOrigin: string): Promise<{ ok: boolean; error?: string }>;
@@ -225,8 +233,33 @@ export function assertNonReservedRelaySecretKey(key: string): void {
   }
 }
 
+function isNativeSecureStoragePlugin(candidate: unknown): candidate is NativeSecureStoragePlugin {
+  if (!candidate || typeof candidate !== 'object') return false;
+  return (
+    typeof Reflect.get(candidate, 'get') === 'function' &&
+    typeof Reflect.get(candidate, 'set') === 'function' &&
+    typeof Reflect.get(candidate, 'remove') === 'function'
+  );
+}
+
+function resolveCapacitorSecureStoragePlugin(): NativeSecureStoragePlugin | undefined {
+  const plugins = Reflect.get(Capacitor, 'Plugins');
+  if (!plugins || typeof plugins !== 'object') return undefined;
+  for (const pluginName of ['SecureStoragePlugin', 'NativeSecureStorage', 'Keychain']) {
+    if (typeof Capacitor.isPluginAvailable === 'function' && !Capacitor.isPluginAvailable(pluginName)) {
+      continue;
+    }
+    const candidate = Reflect.get(plugins, pluginName);
+    if (isNativeSecureStoragePlugin(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 function createIsolatedRelaySecretStore(
   filesystemApi: Pick<typeof Filesystem, 'readFile' | 'writeFile'>,
+  nativeSecureStorage?: NativeSecureStoragePlugin,
 ): RelaySecretStore {
   const cache = new Map<string, string>();
   let writeQueue: Promise<unknown> = Promise.resolve();
@@ -277,11 +310,31 @@ function createIsolatedRelaySecretStore(
       if (!normalizedKey) return null;
       const memVal = cache.get(normalizedKey);
       if (typeof memVal === 'string') return memVal;
+      if (nativeSecureStorage) {
+        try {
+          const nativeRes = await nativeSecureStorage.get({ key: normalizedKey });
+          if (typeof nativeRes?.value === 'string') {
+            cache.set(normalizedKey, nativeRes.value);
+            return nativeRes.value;
+          }
+          // gate-degrade: 原生安全存储读取失败时回退到旧沙盒文件迁移校验
+        } catch {
+          // fall through to legacy sandbox migration check
+        }
+      }
       try {
         const stored = await readStoreFile();
         const diskVal = stored[normalizedKey];
         if (typeof diskVal === 'string') {
           cache.set(normalizedKey, diskVal);
+          if (nativeSecureStorage) {
+            try {
+              await nativeSecureStorage.set({ key: normalizedKey, value: diskVal });
+            // gate-degrade: 迁移写入原生密钥库失败时保留沙盒文件兜底，下次继续重试
+            } catch {
+              // keep sandbox value if native migration fails
+            }
+          }
           return diskVal;
         }
         return null;
@@ -295,6 +348,25 @@ function createIsolatedRelaySecretStore(
       if (!normalizedKey) return false;
       cache.set(normalizedKey, value);
       return enqueueWrite(async () => {
+        if (nativeSecureStorage) {
+          try {
+            await nativeSecureStorage.set({ key: normalizedKey, value });
+            try {
+              const existing = await readStoreFile();
+              if (normalizedKey in existing) {
+                delete existing[normalizedKey];
+                await writeStoreFile(existing);
+              }
+            // gate-degrade: 清理旧沙盒明文文件失败不影响原生安全存储成功状态
+            } catch {
+              // ignore cleanup failure on optional legacy file
+            }
+            return true;
+          // gate-degrade: 原生安全存储不可用或抛出异常时降级写入应用沙盒隔离文件
+          } catch {
+            // fall through to sandbox file when native plugin throws
+          }
+        }
         try {
           const existing = await readStoreFile();
           existing[normalizedKey] = value;
@@ -311,17 +383,27 @@ function createIsolatedRelaySecretStore(
       if (!normalizedKey) return false;
       return enqueueWrite(async () => {
         const memRemoved = cache.delete(normalizedKey);
+        let nativeRemoved = false;
+        if (nativeSecureStorage) {
+          try {
+            await nativeSecureStorage.remove({ key: normalizedKey });
+            nativeRemoved = true;
+          // gate-degrade: 原生安全存储删除异常时不阻断继续清理旧沙盒文件
+          } catch {
+            // ignore native remove failure
+          }
+        }
         try {
           const existing = await readStoreFile();
           if (!(normalizedKey in existing)) {
-            return memRemoved;
+            return memRemoved || nativeRemoved;
           }
           delete existing[normalizedKey];
           await writeStoreFile(existing);
           return true;
         // gate-degrade: 删除失败保留内存清理
         } catch {
-          return memRemoved;
+          return memRemoved || nativeRemoved;
         }
       });
     },
@@ -901,7 +983,12 @@ export function createMobileRelayRuntime(deps: {
   deviceLabel: string;
   accountClient?: RelayAccountClient;
   transportFactory?: BinaryWsTransportFactory;
+  nativeSecureStorage?: NativeSecureStoragePlugin;
 }): MobileRelayRuntime {
+  const resolvedNativeSecure = deps.nativeSecureStorage ?? resolveCapacitorSecureStoragePlugin();
+  const secretStorageBackend: 'native_secure' | 'sandbox_file' = resolvedNativeSecure
+    ? 'native_secure'
+    : 'sandbox_file';
   const cookieJar = new Map<string, Map<string, string>>();
   const rpcListeners = new Set<(payload: RelayRpcEventPayload) => void>();
 
@@ -956,7 +1043,7 @@ export function createMobileRelayRuntime(deps: {
   });
   accountService = createMobileRelayAccountService({
     relayBridge: mobileRelayBridge,
-    secretStore: createIsolatedRelaySecretStore(deps.filesystemApi),
+    secretStore: createIsolatedRelaySecretStore(deps.filesystemApi, resolvedNativeSecure),
     accountClient: deps.accountClient,
     transportFactory: deps.transportFactory,
     deviceLabel: deps.deviceLabel,
@@ -972,6 +1059,7 @@ export function createMobileRelayRuntime(deps: {
   return {
     mobileRelayBridge,
     accountService: activeService,
+    secretStorageBackend,
     isRelayUrl: (rawUrl) => mobileRelayBridge.isRelayUrl(rawUrl),
     async fetchRelay(url, init, signal) {
       const parsedRelay = parseRelaySyntheticOrigin(url);

@@ -360,6 +360,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/services/turnExecutionService.ts', 'dist/renderer/services/turnExecutionService.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayRegistryStore.ts', 'dist/renderer/gateway/gatewayRegistryStore.mjs'),
     nodeModuleTask('src/renderer/gateway/relayRpcSocket.ts', 'dist/renderer/gateway/relayRpcSocket.mjs'),
+    nodeModuleTask('src/renderer/gateway/relaySessionResume.ts', 'dist/renderer/gateway/relaySessionResume.mjs'),
     nodeModuleTask('src/renderer/services/settingsRelayActions.ts', 'dist/renderer/services/settingsRelayActions.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayPurgeService.ts', 'dist/renderer/gateway/gatewayPurgeService.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayRuntime.ts', 'dist/renderer/gateway/multiGatewayRuntime.mjs'),

@@ -1312,7 +1312,7 @@ const foregroundSyncCoordinator = createForegroundSyncCoordinator({
   prefetchSlashCatalog: inputCompletion.prefetchSlashCatalog, fetchModelOptions, fetchProjects,
   onReadyEnsureDoneSessions: () => { if (state.orgPrefs.showDoneSection && state.orgContainerCollapsed.done === false && !state.doneSessionsLoaded && !state.doneLoading) void conversationOrgCoordinator.ensureDoneSessionsLoaded(); },
   refreshConversationOrgIfStale: () => { conversationOrgCoordinator.refreshOnFocusIfStale(); },
-  refreshActiveSession: messageLoadingService.refreshActiveSession.bind(messageLoadingService),
+  refreshActiveSession: messageLoadingService.refreshActiveSession.bind(messageLoadingService), getRelayResumeClient: resolveActiveClient,
   refreshGroupRoomLog, refreshGroupState: (roomId) => statusIntegration.refreshGroupStateNow(roomId, resolveFocusedGatewayId(state)), openBotChat,
   ...createActiveViewSyncAdapters({
     getState: renderCoordinator.getState, isMobileShellActive: renderCoordinator.isMobileShellActive,

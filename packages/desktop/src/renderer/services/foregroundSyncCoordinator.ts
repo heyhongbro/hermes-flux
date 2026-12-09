@@ -22,6 +22,7 @@
  */
 
 import { captureGroupLogBaseline, type GatewayConnectionPhase, type GroupLogPollEntry } from '@hermes-flux/core';
+import { createForegroundRelayResumeHook, type RawSessionEventsClient } from '../gateway/relaySessionResume.js';
 import type { SettingsSectionId } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 import type { SettingsDataService } from './settingsDataService.js';
@@ -50,6 +51,8 @@ export interface ForegroundSyncDeps {
   onReadyEnsureDoneSessions?: () => void;
   refreshConversationOrgIfStale?: () => void;
   refreshActiveSession: (opts?: { forceRefreshAfterReconnect?: boolean; checkLiveTurn?: boolean }) => Promise<void>;
+  resumeRelayEventsSince?: (sessionId: string) => Promise<unknown> | void;
+  getRelayResumeClient?: () => RawSessionEventsClient | null | undefined;
   refreshGroupRoomLog: (roomId: string) => Promise<unknown>;
   refreshGroupState?: (roomId: string) => Promise<unknown> | void;
   ensureGroupPollerRunning?: (roomId: string) => void;
@@ -95,6 +98,14 @@ export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): Foreg
   const syncedFlashMs = deps.syncedFlashMs ?? 1100;
   const nowFn = deps.now ?? (() => Date.now());
   const editingCheck = deps.isUserEditingInput ?? defaultIsUserEditingInput;
+  const relayResumeFn =
+    deps.resumeRelayEventsSince ??
+    (deps.getRelayResumeClient
+      ? createForegroundRelayResumeHook({
+          getState: deps.getState,
+          getClient: deps.getRelayResumeClient,
+        })
+      : undefined);
 
   let activePromise: Promise<void> | null = null;
   let queuedTrigger: ForegroundSyncTrigger | null = null;
@@ -158,10 +169,16 @@ export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): Foreg
     } else if (state.activeFocus.type === 'bot' && !state.activeSessionId) {
       conversationTask = deps.openBotChat(state.activeFocus.botName, state.activeFocus.gatewayId);
     } else if (state.activeSessionId) {
-      conversationTask = deps.refreshActiveSession({
-        forceRefreshAfterReconnect: forceReconnect,
-        checkLiveTurn: true,
-      });
+      const sessionTasks: Promise<unknown>[] = [
+        deps.refreshActiveSession({
+          forceRefreshAfterReconnect: forceReconnect,
+          checkLiveTurn: true,
+        }),
+      ];
+      if (forceReconnect && relayResumeFn) {
+        sessionTasks.push(Promise.resolve(relayResumeFn(state.activeSessionId)));
+      }
+      conversationTask = Promise.allSettled(sessionTasks);
     }
 
     const view = deps.getActiveViewContext();

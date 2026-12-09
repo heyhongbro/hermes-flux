@@ -731,3 +731,39 @@ test('CapacitorPlatformBridge exposes OTP auth, pre-auth keys, instance/device m
     assert.deepEqual(after401.devices, []);
   }
 });
+
+test('Mobile Relay runtime prefers NativeSecureStoragePlugin over sandbox file and preserves fallback', async () => {
+  const filesystem = createMemoryFilesystem();
+  const nativeStoreMap = new Map();
+  const nativeSecure = {
+    async get({ key }) {
+      return { value: nativeStoreMap.get(key) ?? null };
+    },
+    async set({ key, value }) {
+      nativeStoreMap.set(key, value);
+      return { value: true };
+    },
+    async remove({ key }) {
+      nativeStoreMap.delete(key);
+      return { value: true };
+    },
+  };
+
+  const { createMobileRelayRuntime } = await import('../../dist/capacitor-bridge.mjs');
+  const runtimeWithNative = createMobileRelayRuntime({
+    filesystemApi: filesystem,
+    deviceLabel: 'ios-native',
+    nativeSecureStorage: nativeSecure,
+  });
+  assert.equal(runtimeWithNative.secretStorageBackend, 'native_secure');
+  const st = await runtimeWithNative.accountService.getStatus();
+  assert.ok(st.deviceId.startsWith('dev_'));
+  assert.ok(nativeStoreMap.has('relay:client-identity:v1'));
+  assert.equal(filesystem.files.has('DATA:relay-secrets.json'), false);
+
+  const runtimeFallback = createMobileRelayRuntime({
+    filesystemApi: filesystem,
+    deviceLabel: 'web-fallback',
+  });
+  assert.equal(runtimeFallback.secretStorageBackend, 'sandbox_file');
+});

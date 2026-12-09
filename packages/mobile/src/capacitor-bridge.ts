@@ -51,14 +51,17 @@ import {
   isReservedRelaySecretKey,
   type MobileRelayAccountService,
   type MobileRelayRuntime,
+  type NativeSecureStoragePlugin,
   type RelayAccountStatusView,
   type RelayConnectResult,
   type RelayRpcEventPayload,
 } from './mobileRelayAccountService';
 export {
   createMobileRelayAccountService,
+  createMobileRelayRuntime,
   type MobileRelayAccountService,
   type MobileRelayRuntime,
+  type NativeSecureStoragePlugin,
   type RelayAccountStatusView,
   type RelayConnectResult,
   type RelayRpcEventPayload,
@@ -230,6 +233,7 @@ export interface CapacitorBridgePluginOverrides {
   httpProxyTimeoutMs?: number;
   relayAccountClient?: RelayAccountClient;
   relayTransportFactory?: BinaryWsTransportFactory;
+  relayNativeSecureStorage?: NativeSecureStoragePlugin;
 }
 
 /**
@@ -366,6 +370,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     deviceLabel: isAndroid ? 'hermes-android' : isIos ? 'hermes-ios' : 'hermes-mobile',
     accountClient: overrides?.relayAccountClient,
     transportFactory: overrides?.relayTransportFactory,
+    nativeSecureStorage: overrides?.relayNativeSecureStorage,
   });
   const mobileRelayBridge = relayRuntime.mobileRelayBridge;
 
