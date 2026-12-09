@@ -220,6 +220,7 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
       requests.push(req);
       progressCb = onProgress;
       onProgress(42);
+      onProgress(42);
       onProgress(100);
       return { status: 'installer-launched' };
     },
