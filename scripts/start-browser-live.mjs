@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { attachGatewayWsProxy } from './lib/ws-proxy.mjs';
+import { isRelaySyntheticUrl } from '@hermes-flux/core';
 import { createRelayBrowserBridge } from './lib/relay-browser-bridge.mjs';
 import { buildStoreZip } from './lib/zip-store.mjs';
 import {
@@ -159,14 +160,20 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     ? loginRes.headers.getSetCookie()
     : [loginRes.headers.get('set-cookie') || ''];
   const nextCookie = setCookies.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
-  if (!nextCookie) {
+  if (!nextCookie && !isRelaySyntheticUrl(base)) {
     throw new Error('登录成功但网关未下发会话 Cookie，无法换取 WS ticket');
   }
-  setOriginCookie(base, nextCookie);
+  if (nextCookie) {
+    setOriginCookie(base, nextCookie);
+  }
 
   const ticketRes = await relayLive.fetchImpl(`${base}/api/auth/ws-ticket`, {
     method: 'POST',
-    headers: { Accept: 'application/json', Cookie: nextCookie, Origin: base },
+    headers: {
+      Accept: 'application/json',
+      ...(nextCookie ? { Cookie: nextCookie } : {}),
+      Origin: base,
+    },
   });
   if (ticketRes.status === 401) {
     clearOriginCookie(base);
