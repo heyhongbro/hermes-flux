@@ -2,6 +2,7 @@ import React from 'react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Surface } from '../primitives/Surface.js';
+import { MarkdownBlock } from '../conversation/MarkdownBlock.js';
 import type { AppUpdateSnapshot, SettingsActions } from './settingsModel.js';
 
 export interface UpdatePanelProps {
@@ -97,12 +98,12 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
           <span className="text-caption font-medium text-secondary-foreground">
             {t('settings.updateReleaseNotes')}
           </span>
-          <pre
-            className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-card border border-border/60 bg-background/50 p-3 font-code text-caption leading-relaxed text-foreground"
+          <div
+            className="max-h-56 overflow-y-auto rounded-card border border-border/60 bg-background/50 px-3 py-3 text-caption leading-relaxed text-foreground"
             data-testid="settings-update-notes"
           >
-            {update.combinedNotesMarkdown}
-          </pre>
+            <MarkdownBlock content={update.combinedNotesMarkdown} className="text-caption leading-relaxed" />
+          </div>
         </div>
       ) : null}
 

@@ -297,6 +297,23 @@ test('UpdatePanel renders idle, checking, up-to-date, available with forceUpdate
   );
   assert.match(errorHtml, /timeout/);
   assert.match(errorHtml, /text-destructive/);
+
+  const notesHtml = renderToStaticMarkup(
+    React.createElement(UpdatePanel, {
+      update: {
+        status: 'available',
+        currentVersion: '0.1.0',
+        platformKey: 'android-apk',
+        canAutoInstall: true,
+        latestVersion: '0.2.0',
+        combinedNotesMarkdown: '### v0.2.0\n- **Fixed** version mismatch\n- Added `DownloadManager`',
+      },
+    }),
+  );
+  assert.match(notesHtml, /settings-update-notes/);
+  assert.match(notesHtml, /conv-markdown/);
+  assert.match(notesHtml, /<strong>Fixed<\/strong>/);
+  assert.doesNotMatch(notesHtml, /<pre[^>]*data-testid="settings-update-notes"/);
 });
 
 test('Desktop & Mobile About pages render clickable Official Website and GitHub links', () => {

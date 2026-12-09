@@ -11,6 +11,10 @@ import {
   detectArtifactPlatformKey,
   generateReleaseOutputs,
   rewriteElectronUpdaterYml,
+  verifyAndroidGradleVersionResolution,
+  verifyIosProjectVersionAlignment,
+  verifyRepoVersionAlignment,
+  REPO_ROOT,
 } from '../release/release-manifests.mjs';
 import { triggerCloudflareDeployHook } from '../release/trigger-site-deploy.mjs';
 
@@ -200,5 +204,49 @@ test('generateReleaseOutputs recursively collects nested Windows artifacts under
     assert.match(shaSums, /Hermes-Flux-0\.1\.0-win-x64-portable\.exe/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('verifyRepoVersionAlignment checks Android build.gradle path and iOS project.pbxproj alignment', () => {
+  const realRootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  const realRes = verifyRepoVersionAlignment({ repoRoot: REPO_ROOT });
+  assert.equal(realRes.version, realRootPkg.version);
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-ver-align-'));
+  try {
+    fs.mkdirSync(path.join(tmpRoot, 'packages/mobile/android/app'), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, 'packages/mobile/ios/App/App.xcodeproj'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRoot, 'package.json'), JSON.stringify({ version: '0.2.0' }));
+    fs.writeFileSync(
+      path.join(tmpRoot, 'packages/mobile/android/app/build.gradle'),
+      "def resolveMonorepoAppVersion() {\n  def rootPkgFile = rootProject.file('../../../../package.json')\n}\n",
+    );
+    assert.throws(
+      () => verifyAndroidGradleVersionResolution({ repoRoot: tmpRoot, expectedVersion: '0.2.0' }),
+      /路径解析失败/,
+    );
+
+    fs.writeFileSync(
+      path.join(tmpRoot, 'packages/mobile/android/app/build.gradle'),
+      "def resolveMonorepoAppVersion() {\n  def rootPkgFile = rootProject.file('../../../package.json')\n}\n",
+    );
+    verifyAndroidGradleVersionResolution({ repoRoot: tmpRoot, expectedVersion: '0.2.0' });
+
+    fs.writeFileSync(
+      path.join(tmpRoot, 'packages/mobile/ios/App/App.xcodeproj/project.pbxproj'),
+      'MARKETING_VERSION = 0.1.0;\nCURRENT_PROJECT_VERSION = 1;\n',
+    );
+    assert.throws(
+      () => verifyIosProjectVersionAlignment({ repoRoot: tmpRoot, expectedVersion: '0.2.0' }),
+      /MARKETING_VERSION/,
+    );
+
+    fs.writeFileSync(
+      path.join(tmpRoot, 'packages/mobile/ios/App/App.xcodeproj/project.pbxproj'),
+      'MARKETING_VERSION = 0.2.0;\nCURRENT_PROJECT_VERSION = 200;\n',
+    );
+    verifyIosProjectVersionAlignment({ repoRoot: tmpRoot, expectedVersion: '0.2.0' });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

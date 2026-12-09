@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   createCapacitorPlatformBridge,
   createMobileUpdater,
 } from '../../dist/capacitor-bridge.mjs';
+
+const TEST_ROOT_PKG = JSON.parse(
+  fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json'), 'utf8'),
+);
+const EXPECTED_BUILD_VERSION = String(TEST_ROOT_PKG.version || '0.1.0').trim().replace(/^v/, '');
 
 function makeValidManifest(latestVersion = '0.2.0') {
   return {
@@ -144,7 +152,7 @@ test('createMobileUpdater handles invalid manifest, non-Error throw, and global 
       getAppVersion: async () => '',
       openExternal: async () => {},
     });
-    assert.equal((await defaultFetchUpdater.getUpdateState()).currentVersion, '0.1.0');
+    assert.equal((await defaultFetchUpdater.getUpdateState()).currentVersion, EXPECTED_BUILD_VERSION);
     const failed = await defaultFetchUpdater.checkForUpdates();
     assert.equal(failed.status, 'error');
     assert.equal(failed.errorMessage, 'string-failure');
@@ -197,4 +205,53 @@ test('Capacitor bridge exposes getUpdateState, checkForUpdates, openUpdateUrl, a
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('Android ApkUpdater native downloader enables canAutoInstall, reports progress, and falls back on error', async () => {
+  let progressCb;
+  const requests = [];
+  const updater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () =>
+      new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: async (req, onProgress) => {
+      requests.push(req);
+      progressCb = onProgress;
+      onProgress(42);
+      onProgress(100);
+      return { status: 'installer-launched' };
+    },
+  });
+
+  const avail = await updater.checkForUpdates({ locale: 'zh' });
+  assert.equal(avail.status, 'available');
+  assert.equal(avail.canAutoInstall, true);
+
+  const states = [];
+  updater.onUpdateStateChange((s) => states.push({ status: s.status, pct: s.downloadPercent }));
+  const done = await updater.downloadUpdate();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].sha256, 'a'.repeat(64));
+  assert.equal(typeof progressCb, 'function');
+  assert.ok(states.some((s) => s.status === 'downloading' && s.pct === 42));
+  assert.equal(done.status, 'available');
+  assert.equal(done.downloadPercent, 100);
+
+  const failingUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () =>
+      new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: async () => {
+      throw new Error('DownloadManager failed');
+    },
+  });
+  await failingUpdater.checkForUpdates({ locale: 'zh' });
+  const errState = await failingUpdater.downloadUpdate();
+  assert.equal(errState.status, 'error');
+  assert.equal(errState.errorMessage, 'DownloadManager failed');
+  assert.ok(errState.downloadUrl);
 });
