@@ -193,17 +193,53 @@ test('AutomationDashboard renders jobs, blueprints, empty/error/offline states, 
     '',
   );
 
-  const jobsMarkup = renderToStaticMarkup(
+  const dockedMarkup = renderToStaticMarkup(
     React.createElement(AutomationDashboard, {
       snapshot: makeSnapshot(),
-      actions: makeActions(),
+      actions: makeActions({ onToggleFullscreen: () => {}, onSelectProfileFilter: () => {} }),
     }),
   );
-  assert.match(jobsMarkup, /data-testid="automation-dashboard"/);
-  assert.match(jobsMarkup, /data-testid="cron-job-card-job-1"/);
-  assert.match(jobsMarkup, /Morning Brief/);
-  assert.match(jobsMarkup, /Broken Watcher/);
-  assert.match(jobsMarkup, /HTTP 502 Bad Gateway/);
+  assert.match(dockedMarkup, /data-testid="automation-dashboard"/);
+  assert.match(dockedMarkup, /data-layout-mode="docked"/);
+  assert.match(dockedMarkup, /data-testid="automation-fullscreen-btn"/);
+  assert.match(dockedMarkup, /data-testid="automation-profile-filter-strip"/);
+  assert.match(dockedMarkup, /data-testid="cron-job-card-job-1"/);
+  assert.match(dockedMarkup, /data-testid="cron-job-profile-pill"/);
+  assert.match(dockedMarkup, /Morning Brief/);
+  assert.match(dockedMarkup, /Broken Watcher/);
+  assert.match(dockedMarkup, /HTTP 502 Bad Gateway/);
+
+  const jobsMarkup = renderToStaticMarkup(
+    React.createElement(AutomationDashboard, {
+      snapshot: makeSnapshot({ isFullscreen: true }),
+      actions: makeActions({ onToggleFullscreen: () => {}, onSelectProfileFilter: () => {} }),
+    }),
+  );
+  assert.match(jobsMarkup, /data-layout-mode="fullscreen"/);
+  assert.match(jobsMarkup, /data-testid="automation-fullscreen-btn"/);
+
+  const scriptJobMarkup = renderToStaticMarkup(
+    React.createElement(CronJobCard, {
+      job: makeSampleJob({ noAgent: true, script: 'disk-check.py' }),
+      profileOption: { id: 'default', displayName: 'Default Bot' },
+      onSelect: () => {},
+      onTogglePause: () => {},
+      onRunNow: () => {},
+    }),
+  );
+  assert.match(scriptJobMarkup, /data-testid="cron-mode-script-only"/);
+  assert.match(scriptJobMarkup, /纯脚本 · 0 Token/);
+
+  const scriptAgentMarkup = renderToStaticMarkup(
+    React.createElement(CronJobCard, {
+      job: makeSampleJob({ noAgent: false, script: 'fetch.py' }),
+      onSelect: () => {},
+      onTogglePause: () => {},
+      onRunNow: () => {},
+    }),
+  );
+  assert.match(scriptAgentMarkup, /data-testid="cron-mode-script-agent"/);
+  assert.match(scriptAgentMarkup, /脚本 \+ AI/);
 
   const bpMarkup = renderToStaticMarkup(
     React.createElement(AutomationDashboard, {
@@ -452,7 +488,7 @@ test('CronJobCard, CronJobDetailPanel, CronJobCreateDialog, BlueprintCard, and B
   assert.match(gwBpHtml, /网关/);
 });
 
-test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutomationScreen and back stack expose automation entries', () => {
+test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBotHubScreen, MobileAutomationScreen and back stack', () => {
   setLocale('zh-CN');
   const groupedModel = buildGroupedLeftRailModel({
     profiles: [{ name: 'default', displayName: 'Default' }],
@@ -471,10 +507,6 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
       groupedModel,
       collapsed: false,
       searchQuery: '',
-      automationActive: true,
-      automationActiveCount: 3,
-      automationErrorCount: 1,
-      onOpenAutomation: () => {},
       onSelectSession: () => {},
       onSelectBot: () => {},
       onSelectGroup: () => {},
@@ -491,9 +523,7 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
       onResizeStart: () => {},
     }),
   );
-  assert.match(railHtml, /data-testid="rail-automation-entry"/);
-  assert.match(railHtml, /定时与蓝图/);
-  assert.match(railHtml, />3</);
+  assert.equal(railHtml.includes('rail-automation-entry'), false);
 
   const homeModel = buildMobileHomeModel({
     activeSessionId: '',
@@ -602,10 +632,12 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
       automationActions: makeActions(),
     }),
   );
-  assert.match(mobileAutoHtml, /data-testid="mobile-tab-automation"/);
+  assert.match(mobileAutoHtml, /data-testid="mobile-automation-back-btn"/);
   assert.match(mobileAutoHtml, /data-testid="mobile-automation-create-trigger"/);
   assert.match(mobileAutoHtml, /data-testid="mobile-automation-screen"/);
   assert.match(mobileAutoHtml, /data-testid="mobile-cron-card-job-1"/);
+  assert.match(mobileAutoHtml, /data-testid="mobile-cron-profile-pill"/);
+  assert.equal(/mobile-home-tab-switcher|mobile-tab-automation/.test(mobileAutoHtml), false);
 
   const mobileOverlayHtml = renderToStaticMarkup(
     React.createElement(MobileAutomationScreen, {
@@ -676,8 +708,6 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
       groupedModel: groupedModelActiveSession,
       collapsed: false,
       searchQuery: '',
-      automationActive: true,
-      onOpenAutomation: () => {},
       onSelectSession: () => {},
       onSelectBot: () => {},
       onSelectGroup: () => {},
@@ -695,31 +725,7 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
     }),
   );
   assert.match(railActiveSessionHtml, /Active Session/);
-
-  const railInactiveHtml = renderToStaticMarkup(
-    React.createElement(GroupedLeftRail, {
-      groupedModel,
-      collapsed: false,
-      searchQuery: '',
-      automationActive: false,
-      onOpenAutomation: () => {},
-      onSelectSession: () => {},
-      onSelectBot: () => {},
-      onSelectGroup: () => {},
-      onOpenSessionMenu: () => {},
-      onOpenBotMenu: () => {},
-      onOpenGroupMenu: () => {},
-      onSearchChange: () => {},
-      onNewChat: () => {},
-      onToggleSessions: () => {},
-      onToggleGroups: () => {},
-      onStartGroupRename: () => {},
-      onConfirmGroupRename: () => {},
-      onCancelGroupRename: () => {},
-      onResizeStart: () => {},
-    }),
-  );
-  assert.match(railInactiveHtml, /data-testid="rail-automation-entry"/);
+  assert.equal(railActiveSessionHtml.includes('rail-automation-entry'), false);
 
   const mobileChatsHtml = renderToStaticMarkup(
     React.createElement(MobileHomeScreen, {
@@ -749,7 +755,43 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
       settingsActions: noopSettingsActions,
     }),
   );
-  assert.match(mobileChatsHtml, /data-testid="mobile-tab-automation"/);
+  assert.match(mobileChatsHtml, /data-testid="mobile-hub-menu-trigger"/);
+  assert.equal(/mobile-home-tab-switcher|mobile-tab-automation/.test(mobileChatsHtml), false);
+
+  const mobileHubPopoverHtml = renderToStaticMarkup(
+    React.createElement(MobileHomeScreen, {
+      homeTab: 'chats',
+      hubMenuOpen: true,
+      model: homeModel,
+      allProfiles: [{ name: 'default', displayName: 'Default' }],
+      groupAvatars: [],
+      activeBotName: 'default',
+      gatewayConnected: true,
+      gatewayConnecting: false,
+      searchOpen: false,
+      settingsSnapshot,
+      modelDetails: [],
+      onSelectHomeTab: () => {},
+      onSelectBotSubpage: () => {},
+      onOpenSettings: () => {},
+      onOpenSettingsGateway: () => {},
+      onOpenSearch: () => {},
+      onCloseSearch: () => {},
+      onSearchChange: () => {},
+      onOpenNewChat: () => {},
+      onToggleSection: () => {},
+      onSelectBot: () => {},
+      onSelectGroup: () => {},
+      onSelectSession: () => {},
+      onOpenActionSheet: () => {},
+      settingsActions: noopSettingsActions,
+      automationSnapshot: makeSnapshot(),
+      automationActions: makeActions(),
+    }),
+  );
+  assert.match(mobileHubPopoverHtml, /data-testid="mobile-hub-menu-popover"/);
+  assert.match(mobileHubPopoverHtml, /data-testid="mobile-hub-menu-bots"/);
+  assert.match(mobileHubPopoverHtml, /data-testid="mobile-hub-menu-automation"/);
 
   // Fallback MobileHomeScreen when automationSnapshot is omitted
   const mobileFallbackHtml = renderToStaticMarkup(
@@ -834,4 +876,359 @@ test('Desktop GroupedLeftRail, MobileHomeScreen, MobileBotHubScreen, MobileAutom
     }),
     { handled: true, effect: 'switchHomeTab', nextTab: 'chats' },
   );
+  assert.deepEqual(
+    reduceMobileBackAction({
+      activePane: 'home',
+      homeTab: 'chats',
+      hubMenuOpen: true,
+      hasActionSheet: false,
+      hasModelSheet: false,
+      hasSubagentSheet: false,
+      newChatOpen: false,
+      newChatStep: 'compose',
+      searchOpen: false,
+      settingsOpen: false,
+      settingsSubpage: null,
+      inspectorReaderOpen: false,
+    }),
+    { handled: true, effect: 'closeHubMenu' },
+  );
+
+  // Script & monitorScript branches on MobileAutomationScreen and CronJobDetailPanel
+  const monitorHtml = renderToStaticMarkup(
+    React.createElement(MobileAutomationScreen, {
+      snapshot: makeSnapshot({
+        jobsState: {
+          status: 'ready',
+          data: [
+            makeSampleJob({ jobId: 'mon-1', noAgent: true, monitorScript: 'mon.py' }),
+            makeSampleJob({ jobId: 'mon-2', noAgent: false, monitorScript: 'mon_agent.py' }),
+          ],
+        },
+      }),
+      actions: makeActions({ onSelectProfileFilter: () => {} }),
+      overlay: null,
+      onChangeOverlay: () => {},
+      onOpenSettingsGateway: () => {},
+    }),
+  );
+  assert.match(monitorHtml, /纯脚本 · 0 Token/);
+  assert.match(monitorHtml, /脚本 \+ AI/);
+  assert.match(monitorHtml, /data-testid="mobile-auto-profile-chips"/);
+
+  const detailScriptHtml = renderToStaticMarkup(
+    React.createElement(CronJobDetailPanel, {
+      job: makeSampleJob({ noAgent: true, script: 'watch.py' }),
+      profileOption: { id: 'default', displayName: 'Default Bot' },
+      onClose: () => {},
+      onTogglePause: async () => ({ ok: true }),
+      onDelete: async () => ({ ok: true }),
+      onRunNow: async () => ({ ok: true }),
+      onCopyText: async () => true,
+      onNotify: () => {},
+    }),
+  );
+  assert.match(detailScriptHtml, /watch\.py/);
+  assert.match(detailScriptHtml, /纯脚本 · 0 Token/);
+});
+
+test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHomeScreen ❖ hub menu clicks', async () => {
+  setLocale('zh-CN');
+  const slots = new Map();
+  function resolve(node, key = 'root') {
+    if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return node;
+    if (Array.isArray(node)) return node.map((item, idx) => resolve(item, `${key}[${idx}]`));
+    if (typeof node !== 'object') return node;
+    const elType = node.type;
+    if (typeof elType === 'symbol') {
+      return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
+    }
+    if (elType && typeof elType === 'object' && (elType.$$typeof === Symbol.for('react.context') || elType.$$typeof === Symbol.for('react.provider'))) {
+      const ctx = elType._context ?? elType;
+      const prevVal = ctx._currentValue;
+      ctx._currentValue = node.props?.value;
+      try {
+        return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.ctx`) } };
+      } finally {
+        ctx._currentValue = prevVal;
+      }
+    }
+    const innerType = elType && typeof elType === 'object' && elType.$$typeof === Symbol.for('react.memo') ? elType.type : elType;
+    const compFn = innerType && typeof innerType === 'object' && innerType.$$typeof === Symbol.for('react.forward_ref')
+      ? (p) => innerType.render(p, p.ref ?? node.ref ?? null)
+      : typeof innerType === 'function' ? innerType : null;
+    if (compFn) {
+      const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
+      let slot = slots.get(scopedKey);
+      if (!slot) { slot = { states: [], refs: [], memos: [] }; slots.set(scopedKey, slot); }
+      let sIdx = 0; let rIdx = 0; let mIdx = 0;
+      const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevH = internals.H;
+      internals.H = {
+        useState(init) { const i = sIdx++; if (i >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init); return [slot.states[i], (n) => { slot.states[i] = typeof n === 'function' ? n(slot.states[i]) : n; }]; },
+        useReducer(red, arg, init) { const i = sIdx++; if (i >= slot.states.length) slot.states.push(init ? init(arg) : arg); return [slot.states[i], (a) => { slot.states[i] = red(slot.states[i], a); }]; },
+        useImperativeHandle() {},
+        useTransition: () => [false, (fn) => fn()],
+        useDeferredValue: (v) => v,
+        use: (u) => u?._currentValue,
+        useRef(init) { const i = rIdx++; if (i >= slot.refs.length) slot.refs.push({ current: init }); return slot.refs[i]; },
+        useMemo(f, d) { const i = mIdx++; if (i >= slot.memos.length) slot.memos.push({ value: f(), deps: d }); else if (!d || d.some((v, idx) => !Object.is(v, slot.memos[i].deps?.[idx]))) slot.memos[i] = { value: f(), deps: d }; return slot.memos[i].value; },
+        useCallback: (cb) => cb,
+        useEffect() {},
+        useLayoutEffect() {},
+        useInsertionEffect() {},
+        useDebugValue() {},
+        useId: () => `id-${scopedKey}`,
+        useContext: (c) => c?._currentValue,
+        useSyncExternalStore: (_s, g) => g(),
+      };
+      try {
+        return resolve(compFn(node.props), `${scopedKey}>`);
+      } finally {
+        internals.H = prevH;
+      }
+    }
+    return node.props?.children !== undefined ? { ...node, props: { ...node.props, children: resolve(node.props.children, key) } } : node;
+  }
+  function findAll(tree, pred, out = []) {
+    if (!tree || typeof tree !== 'object') return out;
+    if (Array.isArray(tree)) { for (const x of tree) findAll(x, pred, out); return out; }
+    if (pred(tree)) out.push(tree);
+    if (tree.props?.children !== undefined) findAll(tree.props.children, pred, out);
+    return out;
+  }
+
+  const calls = [];
+  let isFs = false;
+  const renderDash = () => resolve(React.createElement(AutomationDashboard, {
+    snapshot: makeSnapshot({ isFullscreen: isFs }),
+    actions: makeActions({
+      onSelectProfileFilter: (p) => calls.push(['filter', p]),
+      onToggleFullscreen: () => { isFs = !isFs; calls.push(['fs', isFs]); },
+    }),
+  }));
+  let tree = renderDash();
+  findAll(tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-all')[0].props.onClick();
+  findAll(tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-ops')[0].props.onClick();
+  findAll(tree, (n) => n.props?.['data-testid'] === 'cron-job-card-job-1')[0].props.onClick();
+  tree = renderDash();
+  assert.ok(findAll(tree, (n) => n.props?.['data-testid'] === 'automation-docked-back-btn').length === 1);
+  findAll(tree, (n) => n.props?.['data-testid'] === 'automation-docked-back-btn')[0].props.onClick();
+  findAll(tree, (n) => n.props?.['data-testid'] === 'automation-fullscreen-btn')[0].props.onClick();
+  tree = renderDash();
+  assert.deepEqual(calls, [['filter', 'all'], ['filter', 'ops'], ['fs', true]]);
+
+  // MobileHomeScreen ❖ hub menu & back buttons
+  slots.clear();
+  const homeModel = buildMobileHomeModel({
+    activeSessionId: '',
+    profiles: [{ name: 'default', displayName: 'Default' }],
+    groups: [],
+    sessions: [],
+    profileName: 'default',
+    searchQuery: '',
+    collapsed: { bots: false, groups: false, sessions: false },
+  });
+  const mCalls = [];
+  let curTab = 'chats';
+  const renderHome = () => resolve(React.createElement(MobileHomeScreen, {
+    homeTab: curTab,
+    model: homeModel,
+    allProfiles: [{ name: 'default', displayName: 'Default' }],
+    groupAvatars: [],
+    activeBotName: 'default',
+    gatewayConnected: true,
+    gatewayConnecting: false,
+    searchOpen: false,
+    settingsSnapshot: {
+      isOpen: false, section: 'general', theme: 'obsidian-gold', locale: 'zh',
+      fontPrefs: { uiFont: 'system', monoFont: 'jetbrains', sizeScale: 'medium' },
+      activityVariant: 'surf-ribbon', conversationWidth: 'wide', presenceLayout: 'stage',
+      gateway: { url: '', username: '', hasStoredPassword: false, profileName: 'default', status: 'connected', latencyMs: 10 },
+      profiles: { status: 'ready', data: [{ name: 'default', displayName: 'Default' }] },
+      providerViews: { status: 'ready', data: [] },
+      botManagement: { status: { status: 'ready' }, roster: [{ id: 'default', displayName: 'Default', model: 'gpt-4o', isDefault: true, hasDraft: false }], activeBotId: 'default', isBusy: false },
+      settingsMcp: { status: 'ready', data: [] }, settingsSkills: { status: 'ready', data: [] }, settingsBusy: false,
+    },
+    modelDetails: [],
+    onSelectHomeTab: (tab) => { curTab = tab; mCalls.push(['tab', tab]); },
+    onSelectBotSubpage: () => {},
+    onOpenSettings: () => {},
+    onOpenSettingsGateway: () => {},
+    onOpenSearch: () => {},
+    onCloseSearch: () => {},
+    onSearchChange: () => {},
+    onOpenNewChat: () => {},
+    onToggleSection: () => {},
+    onSelectBot: () => {},
+    onSelectGroup: () => {},
+    onSelectSession: () => {},
+    onOpenActionSheet: () => {},
+    settingsActions: { onSelectBotSettle: () => {}, onOpenBotWizard: () => {} },
+    automationSnapshot: makeSnapshot(),
+    automationActions: makeActions({ onSelectProfileFilter: (p) => mCalls.push(['mfilter', p]) }),
+  }));
+  let mTree = renderHome();
+  findAll(mTree, (n) => n.props?.['data-testid'] === 'mobile-hub-menu-trigger')[0].props.onClick();
+  mTree = renderHome();
+  findAll(mTree, (n) => n.props?.['data-testid'] === 'mobile-hub-menu-backdrop')[0].props.onClick();
+  mTree = renderHome();
+  findAll(mTree, (n) => n.props?.['data-testid'] === 'mobile-hub-menu-trigger')[0].props.onClick();
+  mTree = renderHome();
+  findAll(mTree, (n) => n.props?.['data-testid'] === 'mobile-hub-menu-automation')[0].props.onClick();
+  mTree = renderHome();
+  findAll(mTree, (n) => n.props?.['data-testid'] === 'mobile-automation-back-btn')[0].props.onClick();
+  curTab = 'bots';
+  mTree = renderHome();
+  findAll(mTree, (n) => n.props?.['data-testid'] === 'mobile-bots-back-btn')[0].props.onClick();
+  assert.deepEqual(mCalls, [['mfilter', 'all'], ['tab', 'automation'], ['tab', 'chats'], ['tab', 'chats']]);
+
+  // Additional branch coverage for empty profileFilter/displayName, deselect toggle, blueprint category, localTab & forms
+  slots.clear();
+  const extraCalls = [];
+  const jobsExtra = [
+    makeSampleJob({ jobId: 'j-null-next', profile: 'unknown-bot', nextRunAt: null, noAgent: true }),
+    makeSampleJob({ jobId: 'j-script', profile: 'ops', script: 'watch.py' }),
+  ];
+  const renderDashExtra = (overrides = {}) => resolve(React.createElement(AutomationDashboard, {
+    snapshot: makeSnapshot({
+      isFullscreen: false,
+      profileFilter: '',
+      profiles: [{ id: 'ops', displayName: '' }],
+      jobsState: { status: 'ready', data: [jobsExtra[0]] },
+      ...overrides,
+    }),
+    actions: makeActions({
+      onSelectTab: (tab) => extraCalls.push(['dtab', tab]),
+      onSelectProfileFilter: (p) => extraCalls.push(['df', p]),
+      onTogglePauseJob: async (j) => { extraCalls.push(['dpause', j.jobId]); return { ok: true }; },
+      onRunJobNow: async (j) => { extraCalls.push(['drun', j.jobId]); return { ok: true }; },
+    }),
+  }));
+  let dTree = renderDashExtra({ profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-run-btn-j-null-next')[0].props.onClick();
+  const fakeClickEvt = { isPropagationStopped: () => false, stopPropagation() {}, defaultPrevented: false, preventDefault() {} };
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-toggle-j-null-next')[0].props.onClick(fakeClickEvt);
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-filter-all')[0].props.onClick();
+  const cardBtn = findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-job-card-j-null-next')[0];
+  cardBtn.props.onClick();
+  dTree = renderDashExtra({ profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'automation-docked-back-btn')[0].props.onClick();
+  // Select same card twice in fullscreen to exercise deselect branch
+  dTree = renderDashExtra({ isFullscreen: true, profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-job-card-j-null-next')[0].props.onClick();
+  dTree = renderDashExtra({ isFullscreen: true, profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-job-card-j-null-next')[0].props.onClick();
+  // Switch to blueprints tab and filter non-'all' category
+  dTree = renderDashExtra({ activeTab: 'blueprints' });
+  const engineeringCat = findAll(dTree, (n) => n.props?.['data-testid'] === 'bp-cat-engineering')[0];
+  engineeringCat.props.onClick();
+  dTree = renderDashExtra({ activeTab: 'blueprints' });
+
+  // MobileAutomationScreen without actions.onSelectTab (localTab) & profile chips / card actions
+  slots.clear();
+  const mobileActionsNoTab = makeActions({
+    onSelectProfileFilter: (p) => extraCalls.push(['mf', p]),
+    onTogglePauseJob: async (j) => { extraCalls.push(['mpause', j.jobId]); return { ok: true }; },
+    onRunJobNow: async (j) => { extraCalls.push(['mrun', j.jobId]); return { ok: true }; },
+    onCancelJobRun: async (j) => { extraCalls.push(['mcancel', j.jobId]); return { ok: true }; },
+  });
+  delete mobileActionsNoTab.onSelectTab;
+  const mobileSnap = makeSnapshot({
+    profileFilter: '',
+    profiles: [{ id: 'default', displayName: '' }, { id: 'ops', displayName: 'Ops' }],
+    jobsState: { status: 'ready', data: jobsExtra },
+    runStatesByJobId: { 'j-null-next': { jobId: 'j-null-next', phase: 'queued', requestId: 'rq1', startedAtMs: 1, updatedAtMs: 2 } },
+  });
+  const renderMob = () => resolve(React.createElement(MobileAutomationScreen, {
+    snapshot: mobileSnap,
+    actions: mobileActionsNoTab,
+    overlay: null,
+    onChangeOverlay: (o) => extraCalls.push(['overlay', o?.kind ?? null]),
+    onOpenSettingsGateway: () => {},
+  }));
+  let mobTree = renderMob();
+  const chipWrap = findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chips')[0];
+  findAll(chipWrap, (n) => n.type === 'button').forEach((btn) => btn.props.onClick());
+  const mobCard = findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-cron-card-j-null-next')[0];
+  mobCard.props.onClick();
+  mobCard.props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  mobCard.props.onKeyDown({ key: ' ', preventDefault() {} });
+  mobCard.props.onKeyDown({ key: 'Escape', preventDefault() {} });
+  findAll(mobCard, (n) => n.type === 'button')[0].props.onClick();
+  findAll(mobCard, (n) => n.props?.['data-testid'] !== undefined || n.props?.role === 'switch' || n.type === 'button').forEach((b) => {
+    if (b.props?.role === 'switch') b.props.onClick(fakeClickEvt);
+  });
+  findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-tab-blueprints')[0].props.onClick();
+  mobTree = renderMob();
+  const bpCatBtns = findAll(mobTree, (n) => n.props?.className === 'm-auto-chip');
+  bpCatBtns[1]?.props?.onClick();
+  mobTree = renderMob();
+  assert.ok(extraCalls.some(([k]) => k === 'mrun'));
+  assert.ok(extraCalls.some(([k]) => k === 'mpause'));
+
+  // CronJobDetailPanel cancel + failed fallback message + action buttons
+  slots.clear();
+  const detailTree = resolve(React.createElement(CronJobDetailPanel, {
+    job: makeSampleJob(),
+    onClose: () => {},
+    onTogglePause: async () => ({ ok: true }),
+    onDelete: async () => ({ ok: true }),
+    onRunNow: async () => ({ ok: true }),
+    onCancelRun: async (j) => { extraCalls.push(['dcancel', j.jobId]); return { ok: true }; },
+    onCopyText: async () => true,
+    onNotify: (msg) => extraCalls.push(['notify', msg]),
+    runState: {
+      jobId: 'job-1',
+      phase: 'running',
+      requestId: 'r1',
+      sessionId: 's1',
+      admissionId: 'a1',
+      startedAtMs: 1,
+      updatedAtMs: 2,
+    },
+  }));
+  const detailBtns = findAll(detailTree, (n) => n.type === 'button');
+  for (const b of detailBtns) {
+    if (b.props?.onClick) b.props.onClick();
+  }
+  const failedDetailHtml = renderToStaticMarkup(React.createElement(CronJobDetailPanel, {
+    job: makeSampleJob(),
+    onClose: () => {},
+    onTogglePause: async () => ({ ok: true }),
+    onDelete: async () => ({ ok: true }),
+    onRunNow: async () => ({ ok: true }),
+    onCopyText: async () => false,
+    onNotify: () => {},
+    runState: { jobId: 'job-1', phase: 'failed', requestId: 'r2', startedAtMs: 1, updatedAtMs: 2, message: '' },
+  }));
+  assert.match(failedDetailHtml, /cron-detail-panel-job-1/);
+
+  // CronJobCreateDialog invalid schedule + preset recovery + empty profiles
+  slots.clear();
+  const renderCreate = () => resolve(React.createElement(CronJobCreateDialog, {
+    open: true,
+    profiles: [],
+    initialProfile: 'all',
+    onCancel: () => {},
+    onSubmit: async () => ({ ok: false, message: '' }),
+    onNotify: () => {},
+  }));
+  let cTree = renderCreate();
+  findAll(cTree, (n) => n.props?.['data-testid'] === 'cron-create-schedule')[0].props.onChange({ currentTarget: { value: '99 9 * * *' } });
+  findAll(cTree, (n) => n.props?.['data-testid'] === 'cron-create-prompt')[0].props.onChange({ currentTarget: { value: 'run' } });
+  findAll(cTree, (n) => n.props?.['data-testid'] === 'cron-create-repeat')[0].props.onChange({ currentTarget: { value: '0' } });
+  cTree = renderCreate();
+  await findAll(cTree, (n) => n.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+  cTree = renderCreate();
+  findAll(cTree, (n) => typeof n.props?.['data-testid'] === 'string' && n.props['data-testid'].startsWith('cron-preset-'))[0].props.onClick();
+  cTree = renderCreate();
+
+  // resolveBlueprintText fallback when key missing and title/slug blank
+  assert.equal(resolveBlueprintText({
+    ...BUILTIN_BLUEPRINTS[0],
+    titleKey: 'nonexistent.missing.key',
+    title: '',
+    slug: '',
+  }).title, 'nonexistent.missing.key');
 });

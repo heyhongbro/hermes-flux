@@ -16,6 +16,7 @@
 import {
   BUILTIN_BLUEPRINTS,
   mergeBlueprintCatalog,
+  mergeMultiProfileCronJobs,
   normalizeCronListResult,
   normalizeGatewayBlueprints,
   type CronCancelResult,
@@ -55,6 +56,9 @@ export interface AutomationServiceDeps {
   resolveFocusedGatewayId?: (state: AppState) => string | undefined;
   getRestTarget?: (gatewayId?: string) => AutomationRestConnectionTarget | null;
   getHttpProxy?: () => AutomationHttpProxyFn | null;
+  onOpenDesktopRightPod?: () => void;
+  onCloseDesktopRightPod?: () => void;
+  onToggleDesktopFullscreen?: () => void;
   debounceMs?: number;
   pollIntervalMs?: number;
   maxStatusPolls?: number;
@@ -79,6 +83,7 @@ export interface AutomationService {
   deleteJob(job: CronJobItem): Promise<AutomationMutationResult>;
   runJobNow(job: CronJobItem): Promise<AutomationMutationResult>;
   cancelJobRun(job: CronJobItem): Promise<AutomationMutationResult>;
+  toggleFullscreen(): void;
   handleCronChanged(gatewayId?: string): void;
   dispose(): void;
 }
@@ -276,6 +281,23 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     }
   };
 
+  const resolveTargetProfiles = (state: AppState, gatewayId: string | undefined): string[] => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const p of state.profiles) {
+      if (gatewayId && p.gatewayId && p.gatewayId !== gatewayId) continue;
+      const trimmed = p.name.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(trimmed);
+    }
+    if (names.length > 0) return names;
+    const fallback = (state.profileName || 'default').trim() || 'default';
+    return [fallback];
+  };
+
   async function loadJobs(options?: { force?: boolean; silent?: boolean }): Promise<void> {
     if (disposed) return;
     const state = deps.getState();
@@ -304,25 +326,77 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       deps.render();
     }
 
+    const targetProfiles = resolveTargetProfiles(state, targetGw);
+
     try {
       let normalized: { jobs: CronJobItem[]; gatewayRunning?: boolean };
       if (client) {
-        try {
-          const rpcResult = await client.call<CronManageResult>('cron.manage', {
-            action: 'list',
-            include_disabled: true,
-          });
-          assertCronManageSuccess(rpcResult);
-          normalized = normalizeCronListResult(rpcResult);
-        } catch (rpcErr) {
-          if (!isRpcMethodNotFound(rpcErr) || !restClient) {
-            throw rpcErr;
+        if (targetProfiles.length <= 1) {
+          const singleProfile = targetProfiles[0] || 'default';
+          try {
+            const rpcResult = await client.call<CronManageResult>('cron.manage', {
+              action: 'list',
+              include_disabled: true,
+              profile: singleProfile,
+            });
+            assertCronManageSuccess(rpcResult);
+            normalized = normalizeCronListResult(rpcResult, singleProfile);
+          } catch (rpcErr) {
+            if (!isRpcMethodNotFound(rpcErr) || !restClient) {
+              throw rpcErr;
+            }
+            const restResult = await restClient.fetchJobs();
+            normalized = normalizeCronListResult({
+              jobs: restResult.jobs,
+              ...(restResult.running !== undefined ? { gateway_running: restResult.running } : {}),
+            });
           }
-          const restResult = await restClient.fetchJobs();
-          normalized = normalizeCronListResult({
-            jobs: restResult.jobs,
-            ...(restResult.running !== undefined ? { gateway_running: restResult.running } : {}),
-          });
+        } else {
+          const settled = await Promise.allSettled(
+            targetProfiles.map(async (profileName) => {
+              const rpcResult = await client.call<CronManageResult>('cron.manage', {
+                action: 'list',
+                include_disabled: true,
+                profile: profileName,
+              });
+              assertCronManageSuccess(rpcResult);
+              return { profile: profileName, result: normalizeCronListResult(rpcResult, profileName) };
+            }),
+          );
+          const fulfilled = settled.filter(
+            (r): r is PromiseFulfilledResult<{ profile: string; result: ReturnType<typeof normalizeCronListResult> }> =>
+              r.status === 'fulfilled',
+          );
+          if (fulfilled.length === 0) {
+            const rejectedReasons = settled
+              .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+              .map((r) => r.reason);
+            const allNotFound =
+              rejectedReasons.length > 0 && rejectedReasons.every((reason) => isRpcMethodNotFound(reason));
+            if (allNotFound && restClient) {
+              const restResult = await restClient.fetchJobs();
+              normalized = normalizeCronListResult({
+                jobs: restResult.jobs,
+                ...(restResult.running !== undefined ? { gateway_running: restResult.running } : {}),
+              });
+            } else {
+              throw rejectedReasons[0] ?? new Error('cron.manage failed');
+            }
+          } else {
+            const batches = fulfilled.map((f) => ({ profile: f.value.profile, jobs: f.value.result.jobs }));
+            const runningFlags = fulfilled
+              .map((f) => f.value.result.gatewayRunning)
+              .filter((v): v is boolean => typeof v === 'boolean');
+            const gatewayRunning = runningFlags.includes(false)
+              ? false
+              : runningFlags.includes(true)
+                ? true
+                : undefined;
+            normalized = {
+              jobs: mergeMultiProfileCronJobs(batches),
+              ...(gatewayRunning !== undefined ? { gatewayRunning } : {}),
+            };
+          }
         }
       } else if (restClient) {
         const restResult = await restClient.fetchJobs();
@@ -454,6 +528,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       const res = await client.call<CronManageResult>('cron.manage', {
         action: nextAction,
         name: job.jobId,
+        ...(job.profile ? { profile: job.profile } : {}),
       });
       assertCronManageSuccess(res);
       const okMsg = deps.t(job.enabled ? 'automation.jobPausedNotice' : 'automation.jobResumedNotice', {
@@ -484,6 +559,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       const res = await client.call<CronManageResult>('cron.manage', {
         action: 'remove',
         name: job.jobId,
+        ...(job.profile ? { profile: job.profile } : {}),
       });
       assertCronManageSuccess(res);
       clearPollTimer(job.jobId);
@@ -653,15 +729,24 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       state.automationJobsState = { status: 'idle' };
       state.automationBlueprintsState = { status: 'idle' };
     }
+    deps.onOpenDesktopRightPod?.();
     deps.render();
     void ensureLoaded();
   }
 
   function closeDashboard(): void {
     const state = deps.getState();
-    if (!state.isAutomationOpen) return;
+    const wasOpen = state.isAutomationOpen;
     state.isAutomationOpen = false;
-    deps.render();
+    if (deps.onCloseDesktopRightPod) {
+      deps.onCloseDesktopRightPod();
+    } else if (wasOpen) {
+      deps.render();
+    }
+  }
+
+  function toggleFullscreen(): void {
+    deps.onToggleDesktopFullscreen?.();
   }
 
   function selectTab(tab: AutomationViewTab): void {
@@ -720,6 +805,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     deleteJob,
     runJobNow,
     cancelJobRun,
+    toggleFullscreen,
     handleCronChanged,
     dispose,
   };

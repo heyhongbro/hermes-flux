@@ -20,6 +20,12 @@ import { resolveActiveWorkspaceCwd, type AppState } from './state/appState.js';
 
 export type InspectionPodSnapshotProps = Parameters<typeof renderInspectionPod>[0];
 
+function getAutomationActiveCount(state: AppState): number {
+  return state.automationJobsState?.status === 'ready'
+    ? state.automationJobsState.data.filter((j) => j.enabled).length
+    : 0;
+}
+
 /** 安全切换元素 CSS 类名（兼容轻量测试 DOM 桩）。 */
 export function setInspectorClassFlag(el: Element | null | undefined, cls: string, on: boolean): void {
   if (!el?.classList) return;
@@ -43,6 +49,7 @@ export function buildInspectorProps(
   state: AppState,
   collapsed: boolean,
   getSessionDeliverables?: () => readonly DeliverableItem[],
+  automationActiveCount = getAutomationActiveCount(state),
 ): InspectionPodSnapshotProps {
   const cwd = resolveActiveWorkspaceCwd(state);
   const deliverables = getSessionDeliverables
@@ -72,6 +79,7 @@ export function buildInspectorProps(
       cwd || (state.fileTreeState?.status === 'ready' ? state.fileTreeState.rootPath : ''),
     ),
     deliverables,
+    automationActiveCount,
     artifactsFilterQuery: state.artifactsFilterQuery ?? '',
     artifactsCategoryFilter: state.artifactsCategoryFilter ?? 'all',
     artifactsViewMode: state.artifactsViewMode ?? 'list',
@@ -84,42 +92,58 @@ export function buildInspectorProps(
   };
 }
 
-/** 增量同步右侧竖向导轨 `#flux-inspector-rail` 的激活 Tab 高亮与成果物计数角标。 */
+function syncVerticalTabBadge(btn: Element, testId: string, count: number): void {
+  if (typeof btn.querySelector !== 'function') return;
+  let badge = btn.querySelector('.vertical-tab-badge') as HTMLElement | null;
+  if (count > 0) {
+    const label = count > 99 ? '99+' : String(count);
+    if (!badge && typeof document !== 'undefined' && typeof btn.appendChild === 'function') {
+      badge = document.createElement('span');
+      badge.className = 'vertical-tab-badge';
+      badge.setAttribute('data-testid', testId);
+      btn.appendChild(badge);
+    }
+    if (badge) badge.textContent = label;
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+/** 增量同步右侧竖向导轨 `#flux-inspector-rail` 的激活 Tab 高亮与成果物/定时任务计数角标。 */
 export function syncInspectorRailChrome(
   root: ParentNode,
   state: AppState,
   targetMode: string,
   deliverablesCount: number,
+  automationActiveCount = getAutomationActiveCount(state),
 ): void {
+  const inspectEl = root.querySelector('#flux-inspector-pod') as HTMLElement | null;
+  if (inspectEl) {
+    inspectEl.setAttribute?.('data-inspector-tab', state.activeInspectorTab);
+  }
   const isPodFilesOpen = !state.inspectorCollapsed && targetMode === 'files';
   root.querySelectorAll('#flux-inspector-rail .vertical-tab-item').forEach((btn) => {
     const btnEl = btn as Partial<HTMLElement>;
     const btnTab = typeof btn.getAttribute === 'function' ? btn.getAttribute('data-tab') : btnEl.dataset?.tab;
     const active =
       isPodFilesOpen &&
-      (btnTab === 'artifacts' ? state.activeInspectorTab === 'artifacts' : state.activeInspectorTab !== 'artifacts');
+      (btnTab === 'artifacts'
+        ? state.activeInspectorTab === 'artifacts'
+        : btnTab === 'automation'
+          ? state.activeInspectorTab === 'automation'
+          : state.activeInspectorTab !== 'artifacts' && state.activeInspectorTab !== 'automation');
     setInspectorClassFlag(btn, 'active-tab', active);
     btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
-    if (btnTab === 'artifacts' && typeof btn.querySelector === 'function') {
-      let badge = btn.querySelector('.vertical-tab-badge') as HTMLElement | null;
-      if (deliverablesCount > 0) {
-        const label = deliverablesCount > 99 ? '99+' : String(deliverablesCount);
-        if (!badge && typeof document !== 'undefined' && typeof btn.appendChild === 'function') {
-          badge = document.createElement('span');
-          badge.className = 'vertical-tab-badge';
-          badge.setAttribute('data-testid', 'desktop-artifacts-badge');
-          btn.appendChild(badge);
-        }
-        if (badge) badge.textContent = label;
-      } else if (badge) {
-        badge.remove();
-      }
+    if (btnTab === 'artifacts') {
+      syncVerticalTabBadge(btn, 'desktop-artifacts-badge', deliverablesCount);
+    } else if (btnTab === 'automation') {
+      syncVerticalTabBadge(btn, 'desktop-automation-badge', automationActiveCount);
     }
   });
 }
 
 /**
- * 同步 `#flux-inspector-files-host` 内容；收起或切至非 `files` 模式时立即清空宿主以卸载隐藏 `<iframe>`。
+ * 同步 `#flux-inspector-files-host` 内容；收起、切至非 `files` 模式或处于 `automation` 页签时立即清空宿主以卸载隐藏 `<iframe>`。
  */
 export function syncInspectorFilesHost(
   root: ParentNode,
@@ -129,7 +153,7 @@ export function syncInspectorFilesHost(
   getSessionDeliverables?: () => readonly DeliverableItem[],
 ): string | null {
   const filesHost = root.querySelector('#flux-inspector-files-host') as HTMLElement | null;
-  if (state.inspectorCollapsed || targetMode !== 'files') {
+  if (state.inspectorCollapsed || targetMode !== 'files' || state.activeInspectorTab === 'automation') {
     if (filesHost && (filesHost.innerHTML !== '' || filesHost.childElementCount > 0)) {
       filesHost.innerHTML = '';
     }

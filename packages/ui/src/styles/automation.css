@@ -3,10 +3,72 @@
    严禁出现硬编码色相、scroll-behavior: smooth 或未消费动画。
    ========================================================================== */
 
-.flux-automation-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 25;
+.flux-automation-pod {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.flux-auto-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 180px;
+  padding: 2px 8px 2px 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+}
+
+.flux-auto-profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+.flux-auto-profile-chip:hover {
+  background: var(--card-hover);
+  color: var(--foreground);
+}
+
+.flux-auto-profile-chip[data-active="true"] {
+  border-color: var(--border-strong);
+  background: var(--card-active);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.flux-auto-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .flux-auto-clamp-2 {

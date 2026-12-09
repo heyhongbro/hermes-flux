@@ -86,6 +86,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [approvalPickerOpen, setApprovalPickerOpen] = React.useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
+  const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
 
   const dragRef = React.useRef<{
     active: boolean;
@@ -125,7 +126,10 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
     if (snapshot.homeTab !== 'automation') {
       setAutomationOverlay(null);
     }
-  }, [snapshot.homeTab]);
+    if (snapshot.homeTab !== 'chats' || snapshot.activePane !== 'home') {
+      setHubMenuOpen(false);
+    }
+  }, [snapshot.homeTab, snapshot.activePane]);
 
   const botWizardOpen = Boolean(snapshot.settingsSnapshot.botManagement?.wizard?.open);
   const mediaLightboxOpen = Boolean(snapshot.mediaLightbox && snapshot.mediaLightbox.items.length > 0);
@@ -160,6 +164,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         newChatStep: snapshot.newChatStep,
         newChatProjectPickerOpen: projectPickerOpen,
         searchOpen: snapshot.searchOpen,
+        hubMenuOpen,
         settingsOpen: snapshot.settingsOpen,
         settingsSubpage: snapshot.settingsSubpage,
         botSubpage: snapshot.botSubpage,
@@ -208,6 +213,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         case 'closeSearch':
           actions.onCloseSearch();
           break;
+        case 'closeHubMenu':
+          setHubMenuOpen(false);
+          break;
         case 'settingsBackToRoot':
           actions.onSelectSettingsSubpage(null);
           break;
@@ -234,10 +242,20 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (anySheetOpen || snapshot.settingsOpen || snapshot.searchOpen || snapshot.botSubpage !== null || automationOverlay !== null) return;
+    if (
+      anySheetOpen ||
+      snapshot.settingsOpen ||
+      snapshot.searchOpen ||
+      hubMenuOpen ||
+      snapshot.homeTab !== 'chats' ||
+      snapshot.botSubpage !== null ||
+      automationOverlay !== null
+    ) {
+      return;
+    }
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     if (shouldIgnoreSwipeTarget(event.target)) return;
 
@@ -406,6 +424,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             automationOverlay={automationOverlay}
             onChangeAutomationOverlay={setAutomationOverlay}
             onOpenBotAutomation={actions.onOpenBotAutomation}
+            hubMenuOpen={hubMenuOpen}
+            onChangeHubMenuOpen={setHubMenuOpen}
           />
 
           <MobileConversationScreen

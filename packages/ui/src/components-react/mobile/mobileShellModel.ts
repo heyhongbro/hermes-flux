@@ -591,6 +591,7 @@ export interface MobileBackNavState {
   newChatStep: MobileNewChatStep;
   newChatProjectPickerOpen?: boolean;
   searchOpen: boolean;
+  hubMenuOpen?: boolean;
   settingsOpen: boolean;
   settingsSubpage: MobileSettingsSubpage;
   botSubpage?: MobileBotSubpage;
@@ -611,6 +612,7 @@ export type MobileBackAction =
   | { handled: true; effect: 'newChatBackToCompose' }
   | { handled: true; effect: 'closeNewChatSheet' }
   | { handled: true; effect: 'closeSearch' }
+  | { handled: true; effect: 'closeHubMenu' }
   | { handled: true; effect: 'settingsBackToRoot' }
   | { handled: true; effect: 'closeSettings' }
   | { handled: true; effect: 'botBackToRoot' }
@@ -647,6 +649,7 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
     return { handled: true, effect: 'closeNewChatSheet' };
   }
   if (state.searchOpen) return { handled: true, effect: 'closeSearch' };
+  if (state.hubMenuOpen) return { handled: true, effect: 'closeHubMenu' };
   if (state.settingsOpen) {
     if (state.settingsSubpage !== null) {
       return { handled: true, effect: 'settingsBackToRoot' };

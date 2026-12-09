@@ -94,6 +94,7 @@ function buildSnapshotFingerprint(snapshot: AutomationDashboardSnapshot): string
     .join(',');
   return [
     snapshot.isOpen ? '1' : '0',
+    snapshot.isFullscreen ? '1' : '0',
     snapshot.activeTab,
     snapshot.selectedGatewayId ?? '',
     snapshot.gatewayConnected ? '1' : '0',
@@ -143,6 +144,7 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
 
     return {
       isOpen: state.isAutomationOpen,
+      isFullscreen: Boolean(state.inspectorFullscreen),
       activeTab: state.automationTab,
       selectedGatewayId: selectedGw,
       ...(gateways ? { gateways } : {}),
@@ -172,6 +174,7 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
 
   const actions: AutomationDashboardActions = {
     onClose: () => deps.service.closeDashboard(),
+    onToggleFullscreen: () => deps.service.toggleFullscreen(),
     onSelectTab: (tab) => deps.service.selectTab(tab),
     onSelectProfileFilter: (profile) => deps.service.selectProfileFilter(profile),
     onSelectGateway: (gatewayId) => {

@@ -26,6 +26,7 @@ export interface AutomationProfileOption {
 
 export interface AutomationDashboardSnapshot {
   readonly isOpen: boolean;
+  readonly isFullscreen?: boolean;
   readonly activeTab: AutomationViewTab;
   readonly selectedGatewayId?: string;
   readonly gateways?: readonly SettingsGatewayItem[];
@@ -46,6 +47,7 @@ export interface AutomationMutationResult {
 
 export interface AutomationDashboardActions {
   readonly onClose: () => void;
+  readonly onToggleFullscreen?: () => void;
   readonly onSelectTab?: (tab: AutomationViewTab) => void;
   readonly onSelectProfileFilter?: (profile: string) => void;
   readonly onSelectGateway?: (gatewayId: string) => void;

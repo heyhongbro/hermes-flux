@@ -21,7 +21,7 @@
  */
 
 import * as React from 'react';
-import { CalendarClock, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronRight, Search, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useMotionPresence } from '../motion/index.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
@@ -357,14 +357,12 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
     item: MobileGroupRowVM | MobileSessionRowVM,
     isDoneRow: boolean,
   ): React.ReactElement => {
-    const suppressActive = Boolean(props.automationActive);
     const rowClass = isDoneRow ? 'opacity-75' : undefined;
     if (item.kind === 'group') {
-      const groupRow = suppressActive && item.isActive ? { ...item, isActive: false } : item;
       return (
         <GroupedGroupRow
           key={`${isDoneRow ? 'done-' : ''}group-${item.gatewayId || 'default'}-${item.id}`}
-          row={groupRow}
+          row={item}
           profiles={props.groupAvatars || []}
           editing={
             props.editingGroupRoomId === item.id &&
@@ -391,11 +389,10 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
         />
       );
     }
-    const sessionRow = suppressActive && item.isActive ? { ...item, isActive: false } : item;
     return (
       <GroupedSessionRow
         key={`${isDoneRow ? 'done-' : ''}session-${item.gatewayId || 'default'}-${item.ownerBotName || 'default'}-${item.id}`}
-        row={sessionRow}
+        row={item}
         compact={isDoneRow}
         isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
         showRowSubtitle={showRowSubtitle}
@@ -468,39 +465,6 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
             </div>
           </div>
 
-          {props.onOpenAutomation ? (
-            <div className="px-2 pb-2">
-              <button
-                type="button"
-                id="rail-automation-entry"
-                data-testid="rail-automation-entry"
-                aria-current={props.automationActive ? 'page' : undefined}
-                aria-label={t('automation.navAria')}
-                onClick={props.onOpenAutomation}
-                className={`flex h-8 w-full items-center justify-between gap-2 rounded-card px-2 text-left text-aux font-medium transition-colors ${
-                  props.automationActive
-                    ? 'border border-border-subtle bg-card-active text-foreground'
-                    : 'border border-transparent text-secondary-foreground hover:bg-card-hover hover:text-foreground'
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <CalendarClock size={14} strokeWidth={1.85} className="shrink-0" aria-hidden="true" />
-                  <span className="truncate">{t('automation.navLabel')}</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-2">
-                  {(props.automationErrorCount ?? 0) > 0 ? (
-                    <span className="size-2 rounded-full bg-destructive" aria-hidden="true" />
-                  ) : null}
-                  {(props.automationActiveCount ?? 0) > 0 ? (
-                    <span className="font-code text-caption text-muted-foreground">
-                      {props.automationActiveCount}
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-            </div>
-          ) : null}
-
           <div
             id="session-list-container"
             className="session-scroll-area scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3"
@@ -561,7 +525,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                 botsSection.items.map((row) => (
                   <GroupedBotRow
                     key={`bot-${row.gatewayId || 'default'}-${row.id}`}
-                    row={props.automationActive && row.isActive ? { ...row, isActive: false } : row}
+                    row={row}
                     isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
                     showRowSubtitle={showRowSubtitle}
                     activityVariant={props.activityVariant}

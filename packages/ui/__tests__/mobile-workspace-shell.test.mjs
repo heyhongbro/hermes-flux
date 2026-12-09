@@ -2388,7 +2388,9 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         settingsActions: actions.settingsActions,
       }),
     );
-    findAll(homeView.tree, (n) => n.props?.['data-testid'] === 'mobile-tab-bots')[0]?.props.onClick();
+    findAll(homeView.tree, (n) => n.props?.['data-testid'] === 'mobile-hub-menu-trigger')[0]?.props.onClick();
+    homeView.rerender();
+    findAll(homeView.tree, (n) => n.props?.['data-testid'] === 'mobile-hub-menu-bots')[0]?.props.onClick();
     assert.ok(log.some(([k, v]) => k === 'onSelectHomeTab' && v === 'bots'));
     snapshot.homeTab = 'bots';
     homeView.rerender();

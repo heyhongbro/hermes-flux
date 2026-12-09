@@ -18,7 +18,7 @@
 
 import * as React from 'react';
 import type { BackgroundWaitingSummary, GatewayConnectionPhase } from '@hermes-flux/core';
-import { CalendarClock, ChevronRight, MessageSquare, Plus, Search, Settings } from 'lucide-react';
+import { Bot, CalendarClock, ChevronRight, Plus, Search, Settings } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
@@ -33,6 +33,7 @@ import type {
 } from './mobileShellModel.js';
 import { MobileEntityRow } from './MobileEntityRow.js';
 import { MobileBotHubScreen } from './MobileBotHubScreen.js';
+import { MobileFloatingBackBar } from './MobileMenuPrimitives.js';
 import {
   MobileAutomationScreen,
   type MobileAutomationOverlayState,
@@ -78,6 +79,8 @@ export interface MobileHomeScreenProps {
   automationOverlay?: MobileAutomationOverlayState;
   onChangeAutomationOverlay?: (next: MobileAutomationOverlayState) => void;
   onOpenBotAutomation?: (botName: string) => void;
+  hubMenuOpen?: boolean;
+  onChangeHubMenuOpen?: (open: boolean) => void;
 }
 
 const FOLDER_LONG_PRESS_MS = 480;
@@ -213,11 +216,16 @@ export function MobileHomeScreen({
   automationOverlay = null,
   onChangeAutomationOverlay,
   onOpenBotAutomation,
+  hubMenuOpen,
+  onChangeHubMenuOpen,
 }: MobileHomeScreenProps): React.ReactElement {
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [localOverlay, setLocalOverlay] = React.useState<MobileAutomationOverlayState>(null);
+  const [localHubMenuOpen, setLocalHubMenuOpen] = React.useState(false);
   const effectiveOverlay = onChangeAutomationOverlay ? automationOverlay : localOverlay;
   const setEffectiveOverlay = onChangeAutomationOverlay ?? setLocalOverlay;
+  const effectiveHubMenuOpen = hubMenuOpen !== undefined ? hubMenuOpen : localHubMenuOpen;
+  const setEffectiveHubMenuOpen = onChangeHubMenuOpen ?? setLocalHubMenuOpen;
 
   const fallbackAutomationSnapshot: AutomationDashboardSnapshot = React.useMemo(
     () =>
@@ -267,6 +275,12 @@ export function MobileHomeScreen({
     const lower = viewBotId.toLowerCase();
     return automationJobs.filter((j) => j.enabled && j.profile.toLowerCase() === lower).length;
   }, [automationJobs, settingsSnapshot?.botManagement?.activeBotId, activeBotName]);
+
+  const activeAutomationCount = React.useMemo(
+    () => automationJobs.filter((j) => j.enabled).length,
+    [automationJobs],
+  );
+  const botsCount = settingsSnapshot?.botManagement?.roster?.length || allProfiles.length;
 
   React.useEffect(() => {
     if (searchOpen) {
@@ -367,128 +381,180 @@ export function MobileHomeScreen({
 
   return (
     <section className="m-pane m-home" aria-label={t('mobile.section.sessions')}>
-      <header className="m-float-topbar">
-        {homeTab === 'chats' && searchOpen ? (
-          <div className="m-float-search-bar m-no-swipe">
-            <Search size={16} className="m-home__search-icon" aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              type="search"
-              className="m-home__search-input"
-              value={model.searchQuery}
-              placeholder={t('mobile.home.searchPlaceholder')}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
+      {homeTab === 'bots' ? (
+        <MobileFloatingBackBar
+          title={t('mobile.botHub.title')}
+          backAriaLabel={t('automation.backToChatsAria')}
+          backTestId="mobile-bots-back-btn"
+          onBack={() => onSelectHomeTab('chats')}
+          rightAction={
             <button
               type="button"
-              className="m-home__search-cancel"
-              onClick={onCloseSearch}
+              className="m-float-circle-btn"
+              data-testid="mobile-bot-create-trigger"
+              aria-label={t('mobile.home.createBotAria')}
+              onClick={() => settingsActions.onOpenBotWizard('blank')}
             >
-              {t('mobile.home.cancelSearch')}
+              <Plus size={20} strokeWidth={1.95} />
             </button>
-          </div>
-        ) : (
-          <>
-            <div
-              className="m-float-seg m-no-swipe"
-              role="tablist"
-              data-testid="mobile-home-tab-switcher"
-              aria-label={t('mobile.botHub.title')}
+          }
+        />
+      ) : homeTab === 'automation' ? (
+        <MobileFloatingBackBar
+          title={t('automation.title')}
+          backAriaLabel={t('automation.backToChatsAria')}
+          backTestId="mobile-automation-back-btn"
+          onBack={() => onSelectHomeTab('chats')}
+          rightAction={
+            <button
+              type="button"
+              className="m-float-circle-btn"
+              data-testid="mobile-automation-create-trigger"
+              aria-label={t('automation.newJobBtn')}
+              onClick={() => setEffectiveOverlay({ kind: 'create' })}
             >
+              <Plus size={20} strokeWidth={1.95} />
+            </button>
+          }
+        />
+      ) : (
+        <header className="m-float-topbar">
+          {searchOpen ? (
+            <div className="m-float-search-bar m-no-swipe">
+              <Search size={16} className="m-home__search-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="m-home__search-input"
+                value={model.searchQuery}
+                placeholder={t('mobile.home.searchPlaceholder')}
+                onChange={(e) => onSearchChange(e.target.value)}
+              />
               <button
                 type="button"
-                role="tab"
-                aria-selected={homeTab === 'chats'}
-                aria-label={t('mobile.home.tabChats')}
-                data-testid="mobile-tab-chats"
-                className="m-float-seg__btn"
-                data-active={homeTab === 'chats' ? 'true' : 'false'}
-                onClick={() => onSelectHomeTab('chats')}
+                className="m-home__search-cancel"
+                onClick={onCloseSearch}
               >
-                <MessageSquare size={17} strokeWidth={1.9} />
+                {t('mobile.home.cancelSearch')}
               </button>
+            </div>
+          ) : (
+            <>
               <button
                 type="button"
-                role="tab"
-                aria-selected={homeTab === 'bots'}
-                aria-label={t('mobile.home.tabBots')}
-                data-testid="mobile-tab-bots"
-                className="m-float-seg__btn"
-                data-active={homeTab === 'bots' ? 'true' : 'false'}
-                onClick={() => onSelectHomeTab('bots')}
+                className="m-float-circle-btn m-no-swipe"
+                data-testid="mobile-hub-menu-trigger"
+                data-active={effectiveHubMenuOpen ? 'true' : 'false'}
+                aria-label={t('automation.hubMenuAria')}
+                aria-haspopup="menu"
+                aria-expanded={effectiveHubMenuOpen}
+                onClick={() => setEffectiveHubMenuOpen(!effectiveHubMenuOpen)}
               >
                 <BotHubDotsIcon />
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={homeTab === 'automation'}
-                aria-label={t('automation.navLabel')}
-                data-testid="mobile-tab-automation"
-                className="m-float-seg__btn"
-                data-active={homeTab === 'automation' ? 'true' : 'false'}
-                onClick={() => onSelectHomeTab('automation')}
-              >
-                <CalendarClock size={17} strokeWidth={1.9} />
-              </button>
-            </div>
 
-            <div className="m-float-topbar__right m-no-swipe">
-              {homeTab === 'chats' ? (
-                <>
-                  <button
-                    type="button"
-                    className="m-float-circle-btn"
-                    data-testid="mobile-search-trigger"
-                    aria-label={t('mobile.home.searchAria')}
-                    onClick={onOpenSearch}
-                  >
-                    <Search size={18} strokeWidth={1.85} />
-                  </button>
-                  <button
-                    type="button"
-                    className="m-float-circle-btn"
-                    data-testid="mobile-new-chat-trigger"
-                    aria-label={t('mobile.home.newChatAria')}
-                    onClick={onOpenNewChat}
-                  >
-                    <Plus size={20} strokeWidth={1.95} />
-                  </button>
-                </>
-              ) : homeTab === 'automation' ? (
+              <div className="m-float-topbar__right m-no-swipe">
                 <button
                   type="button"
                   className="m-float-circle-btn"
-                  data-testid="mobile-automation-create-trigger"
-                  aria-label={t('automation.newJobBtn')}
-                  onClick={() => setEffectiveOverlay({ kind: 'create' })}
+                  data-testid="mobile-search-trigger"
+                  aria-label={t('mobile.home.searchAria')}
+                  onClick={() => {
+                    setEffectiveHubMenuOpen(false);
+                    onOpenSearch();
+                  }}
                 >
-                  <Plus size={20} strokeWidth={1.95} />
+                  <Search size={18} strokeWidth={1.85} />
                 </button>
-              ) : (
                 <button
                   type="button"
                   className="m-float-circle-btn"
-                  data-testid="mobile-bot-create-trigger"
-                  aria-label={t('mobile.home.createBotAria')}
-                  onClick={() => settingsActions.onOpenBotWizard('blank')}
+                  data-testid="mobile-new-chat-trigger"
+                  aria-label={t('mobile.home.newChatAria')}
+                  onClick={() => {
+                    setEffectiveHubMenuOpen(false);
+                    onOpenNewChat();
+                  }}
                 >
                   <Plus size={20} strokeWidth={1.95} />
                 </button>
-              )}
-              <button
-                type="button"
-                className="m-float-circle-btn"
-                data-testid="mobile-settings-trigger"
-                aria-label={t('mobile.home.settingsAria')}
-                onClick={onOpenSettings}
-              >
-                <Settings size={18} strokeWidth={1.85} />
-              </button>
-            </div>
-          </>
-        )}
-      </header>
+                <button
+                  type="button"
+                  className="m-float-circle-btn"
+                  data-testid="mobile-settings-trigger"
+                  aria-label={t('mobile.home.settingsAria')}
+                  onClick={() => {
+                    setEffectiveHubMenuOpen(false);
+                    onOpenSettings();
+                  }}
+                >
+                  <Settings size={18} strokeWidth={1.85} />
+                </button>
+              </div>
+            </>
+          )}
+        </header>
+      )}
+
+      {homeTab === 'chats' && effectiveHubMenuOpen ? (
+        <>
+          <div
+            className="m-hub-menu-backdrop m-no-swipe"
+            data-testid="mobile-hub-menu-backdrop"
+            onClick={() => setEffectiveHubMenuOpen(false)}
+          />
+          <nav
+            className="m-hub-menu-popover m-no-swipe"
+            data-gesture-ignore="pan-x"
+            data-testid="mobile-hub-menu-popover"
+            role="menu"
+            aria-label={t('automation.hubMenuAria')}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="m-hub-menu-item"
+              data-testid="mobile-hub-menu-bots"
+              onClick={() => {
+                setEffectiveHubMenuOpen(false);
+                onSelectHomeTab('bots');
+              }}
+            >
+              <span className="m-hub-menu-item__icon" aria-hidden="true">
+                <Bot size={18} strokeWidth={1.85} />
+              </span>
+              <span className="m-hub-menu-item__title">{t('mobile.home.tabBots')}</span>
+              <span className="m-hub-menu-item__meta">
+                {t('automation.hubMenuBotsSummary', { count: String(botsCount) })}
+              </span>
+              <ChevronRight size={15} className="m-hub-menu-item__chevron" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              className="m-hub-menu-item"
+              data-testid="mobile-hub-menu-automation"
+              onClick={() => {
+                setEffectiveHubMenuOpen(false);
+                fallbackAutomationActions.onSelectProfileFilter?.('all');
+                onSelectHomeTab('automation');
+              }}
+            >
+              <span className="m-hub-menu-item__icon" aria-hidden="true">
+                <CalendarClock size={18} strokeWidth={1.85} />
+              </span>
+              <span className="m-hub-menu-item__title">{t('automation.navLabel')}</span>
+              <span className="m-hub-menu-item__meta">
+                {activeAutomationCount > 0
+                  ? t('automation.hubMenuJobsActive', { count: String(activeAutomationCount) })
+                  : t('automation.hubMenuBlueprints')}
+              </span>
+              <ChevronRight size={15} className="m-hub-menu-item__chevron" aria-hidden="true" />
+            </button>
+          </nav>
+        </>
+      ) : null}
 
       {homeTab === 'bots' ? (
         <MobileBotHubScreen

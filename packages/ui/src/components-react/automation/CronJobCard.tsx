@@ -1,17 +1,21 @@
 import * as React from 'react';
-import { AlertCircle, Clock, Play, RefreshCw, Repeat, Send, Sparkles } from 'lucide-react';
+import { AlertCircle, Clock, FileCode2, Play, RefreshCw, Repeat, Send, Sparkles, Terminal } from 'lucide-react';
 import type { CronJobItem, CronRunState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { formatCompactTimestamp, formatRelativeFireLabel, formatScheduleHuman } from './scheduleLabels.js';
+import type { AutomationProfileOption } from './types.js';
 
 export interface CronJobCardProps {
   readonly job: CronJobItem;
+  readonly profileOption?: AutomationProfileOption;
+  readonly compact?: boolean;
   readonly selected?: boolean;
   readonly busy?: boolean;
   readonly runState?: CronRunState;
@@ -36,6 +40,8 @@ const STATUS_LABEL_KEY = {
 
 export function CronJobCard({
   job,
+  profileOption,
+  compact = false,
   selected = false,
   busy = false,
   runState,
@@ -49,17 +55,24 @@ export function CronJobCard({
   const nextRel = formatRelativeFireLabel(job.nextRunAt);
   const lastTime = formatCompactTimestamp(job.lastRunAt);
   const hasError = job.status === 'error';
+  const profileLabel = profileOption?.displayName || job.profile;
+  const profileAvatarHtml = React.useMemo(
+    () => renderBotAvatar(job.profile, profileLabel, profileOption?.avatar, 16, 'circle'),
+    [job.profile, profileLabel, profileOption?.avatar],
+  );
+  const hasScript = Boolean(job.script || job.monitorScript);
 
   return (
     <Surface
       level="card"
-      padding="loose"
+      padding={compact ? 'normal' : 'loose'}
       bordered
       specular
       data-testid={`cron-job-card-${job.jobId}`}
       data-selected={selected ? 'true' : 'false'}
       className={cn(
-        'group flex cursor-pointer flex-col gap-3 transition-colors hover:bg-card-hover',
+        'group flex cursor-pointer flex-col transition-colors hover:bg-card-hover',
+        compact ? 'gap-2' : 'gap-3',
         selected && 'border-primary-border bg-card-active',
       )}
       onClick={() => onSelect(job)}
@@ -77,9 +90,29 @@ export function CronJobCard({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1">
-            <Badge variant="secondary" className="text-micro">
-              {job.profile}
-            </Badge>
+            <span
+              className="flux-auto-profile-pill"
+              data-testid="cron-job-profile-pill"
+              title={profileLabel}
+            >
+              <span
+                className="flux-auto-avatar"
+                aria-hidden="true"
+                dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
+              />
+              <span className="truncate">{profileLabel}</span>
+            </span>
+            {job.noAgent ? (
+              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground" data-testid="cron-mode-script-only">
+                <Terminal size={10} aria-hidden="true" />
+                {t('automation.modeScriptOnly')}
+              </Badge>
+            ) : hasScript ? (
+              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground" data-testid="cron-mode-script-agent">
+                <FileCode2 size={10} aria-hidden="true" />
+                {t('automation.modeScriptAgent')}
+              </Badge>
+            ) : null}
             {job.skill ? (
               <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground">
                 <Sparkles size={10} aria-hidden="true" />

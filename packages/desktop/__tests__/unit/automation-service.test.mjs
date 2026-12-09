@@ -48,7 +48,7 @@ function createBaseState(overrides = {}) {
   };
 }
 
-test('loadJobs fetches via cron.manage list, enforces generation fence, and falls back to REST on -32601', async () => {
+test('loadJobs fans out across multiple profiles, deduplicates, enforces generation fence, and falls back to REST on -32601', async () => {
   const rpcCalls = [];
   const state = createBaseState();
   const deferred1 = createDeferred();
@@ -59,11 +59,17 @@ test('loadJobs fetches via cron.manage list, enforces generation fence, and fall
     call: async (method, params) => {
       rpcCalls.push({ method, params });
       callIndex += 1;
-      if (callIndex === 1) return deferred1.promise;
-      if (callIndex === 2) {
+      if (callIndex <= 2) return deferred1.promise;
+      if (callIndex <= 4) {
+        if (params.profile === 'coder') {
+          return {
+            success: true,
+            jobs: [{ job_id: 'j2', name: 'CoderJob', schedule: '0 10 * * *', prompt: 'Code', enabled: true }],
+          };
+        }
         return {
           success: true,
-          jobs: [{ job_id: 'j2', name: 'NewerJob', schedule: '0 9 * * *', prompt: 'Hi', enabled: true }],
+          jobs: [{ job_id: 'j1', name: 'DefaultJob', schedule: '0 9 * * *', prompt: 'Hi', enabled: true }],
         };
       }
       const err = new Error('Method not found');
@@ -96,10 +102,17 @@ test('loadJobs fetches via cron.manage list, enforces generation fence, and fall
   await Promise.all([p1, p2]);
 
   assert.equal(state.automationJobsState.status, 'ready');
-  assert.equal(state.automationJobsState.data[0].jobId, 'j2');
+  assert.deepEqual(
+    state.automationJobsState.data.map((j) => `${j.profile}:${j.jobId}`),
+    ['default:j1', 'coder:j2'],
+  );
   assert.deepEqual(rpcCalls[0], {
     method: 'cron.manage',
-    params: { action: 'list', include_disabled: true },
+    params: { action: 'list', include_disabled: true, profile: 'default' },
+  });
+  assert.deepEqual(rpcCalls[1], {
+    method: 'cron.manage',
+    params: { action: 'list', include_disabled: true, profile: 'coder' },
   });
 
   await service.loadJobs({ force: true });
@@ -108,7 +121,7 @@ test('loadJobs fetches via cron.manage list, enforces generation fence, and fall
   service.dispose();
 });
 
-test('createJob sends strictly allowlisted params and pause/resume/remove pass identifier in name', async () => {
+test('loadJobs single-profile path and pause/resume/remove passthrough target profile', async () => {
   const rpcCalls = [];
   const toasts = [];
   const state = createBaseState();
@@ -164,15 +177,18 @@ test('createJob sends strictly allowlisted params and pause/resume/remove pass i
   await service.togglePauseJob(job);
   const pauseCall = rpcCalls.find((c) => c.params.action === 'pause');
   assert.equal(pauseCall.params.name, 'job_abc');
+  assert.equal(pauseCall.params.profile, 'coder');
   assert.equal('job_id' in pauseCall.params, false);
 
   await service.togglePauseJob({ ...job, enabled: false });
   const resumeCall = rpcCalls.find((c) => c.params.action === 'resume');
   assert.equal(resumeCall.params.name, 'job_abc');
+  assert.equal(resumeCall.params.profile, 'coder');
 
   await service.deleteJob(job);
   const removeCall = rpcCalls.find((c) => c.params.action === 'remove');
   assert.equal(removeCall.params.name, 'job_abc');
+  assert.equal(removeCall.params.profile, 'coder');
   assert.equal('job_id' in removeCall.params, false);
   assert.ok(toasts.length >= 4);
   service.dispose();
@@ -323,7 +339,8 @@ test('runJobNow polls cron.status to completion, cancelJobRun issues cron.cancel
     t.mock.timers.tick(60);
     await Promise.resolve();
     await Promise.resolve();
-    assert.equal(rpcCalls.filter((c) => c.method === 'cron.manage').length, beforeLists + 1);
+    // 2 profiles in state (default + coder) -> 2 profile-scoped list RPC calls
+    assert.equal(rpcCalls.filter((c) => c.method === 'cron.manage').length, beforeLists + 2);
 
     service.dispose();
   } finally {
@@ -894,7 +911,7 @@ test('automationMount covers loading/error/missing-host/missing-clipboard branch
       prefillMessage: 'done',
     });
 
-    // LeftRailController automation hooks + caching
+    // LeftRailController keeps pure navigation snapshot without automation hooks
     const lrState = {
       sessions: [{ id: 's1', title: 'S1', updatedAt: 100 }],
       groupRooms: [{ roomId: 'r1', name: 'G1', memberCount: 2 }],
@@ -915,17 +932,7 @@ test('automationMount covers loading/error/missing-host/missing-clipboard branch
       leftRailCollapsed: false,
       profilesPhase: 'ready',
       sessionsPhase: 'ready',
-      isAutomationOpen: true,
-      automationJobsState: {
-        status: 'ready',
-        data: [
-          { status: 'active' },
-          { status: 'error' },
-        ],
-      },
     };
-    let openCount = 0;
-    let closeCount = 0;
     const lrCtrl = createLeftRailController({
       getState: () => lrState,
       render: () => {},
@@ -951,24 +958,38 @@ test('automationMount covers loading/error/missing-host/missing-clipboard branch
       unreadBotNames: new Set(),
       resolveAgentAvatar: () => '/a.png',
       activityTransitionTracker: { resolveTransition: (_s, _i, stateVal) => ({ state: stateVal, transition: 'none' }) },
-      onOpenAutomation: () => { openCount += 1; },
-      onCloseAutomation: () => { closeCount += 1; },
     });
     const lrSnap1 = lrCtrl.getLeftRailSnapshot();
-    const lrSnap2 = lrCtrl.getLeftRailSnapshot();
-    assert.deepEqual(lrSnap1, lrSnap2);
-    assert.equal(lrSnap1.automationActive, true);
-    assert.equal(lrSnap1.automationActiveCount, 1);
-    assert.equal(lrSnap1.automationErrorCount, 1);
-    lrState.isAutomationOpen = false;
-    assert.equal(lrCtrl.getLeftRailSnapshot().automationActive, false);
+    assert.equal('automationActive' in lrSnap1, false);
     const lrActs = lrCtrl.createLeftRailActions();
-    lrActs.onOpenAutomation();
     lrActs.onSelectSession('s1');
     lrActs.onSelectBot('default');
     lrActs.onSelectGroup('r1');
-    assert.equal(openCount, 1);
-    assert.equal(closeCount, 3);
+
+    // Right-pod open/close/fullscreen callbacks on automationService
+    let podOpens = 0;
+    let podCloses = 0;
+    let podFsToggles = 0;
+    const podState = createBaseState({ profiles: [{ name: 'default', displayName: 'Default' }] });
+    const podSvc = createAutomationService({
+      getState: () => podState,
+      render: () => {},
+      t: (k) => k,
+      showToast: () => {},
+      describeRpcError: (e) => String(e),
+      getGatewayClient: () => null,
+      onOpenDesktopRightPod: () => { podOpens += 1; },
+      onCloseDesktopRightPod: () => { podCloses += 1; },
+      onToggleDesktopFullscreen: () => { podFsToggles += 1; },
+    });
+    podSvc.openDashboard({ tab: 'blueprints', profileFilter: 'default' });
+    podSvc.toggleFullscreen();
+    podSvc.closeDashboard();
+    assert.equal(podOpens, 1);
+    assert.equal(podFsToggles, 1);
+    assert.equal(podCloses, 1);
+    assert.equal(podState.isAutomationOpen, false);
+    podSvc.dispose();
 
     // DropdownKeybindController Escape closing isAutomationOpen (with & without callback)
     const kbState = { isSettingsOpen: false, isAutomationOpen: true, modelMenuOpen: false };
@@ -1013,5 +1034,396 @@ test('automationMount covers loading/error/missing-host/missing-clipboard branch
   } finally {
     globalThis.document = prevDoc;
     Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+  }
+});
+
+test('automationService covers single-profile fallback, partial/all failure in multi-profile fanout, and gatewayRunning=false propagation', async () => {
+  // 1. Empty profiles falls back to state.profileName ('custom-default') + gatewayRunning=false
+  const singleState = createBaseState({ profiles: [], profileName: 'custom-default' });
+  const singleCalls = [];
+  const singleSvc = createAutomationService({
+    getState: () => singleState,
+    render: () => {},
+    t: (k) => k,
+    showToast: () => {},
+    describeRpcError: (e) => String(e),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async (_m, params) => {
+        singleCalls.push(params);
+        return {
+          success: true,
+          gateway_running: false,
+          jobs: [{ job_id: 's1', name: 'Single', schedule: '0 8 * * *', enabled: true }],
+        };
+      },
+    }),
+  });
+  await singleSvc.loadJobs({ force: true });
+  assert.equal(singleCalls[0].profile, 'custom-default');
+  assert.equal(singleState.automationGatewayRunning, false);
+  assert.equal(singleState.automationJobsState.data[0].profile, 'custom-default');
+  singleSvc.dispose();
+
+  // 2. Multi-profile partial failure still merges fulfilled profiles and sets gatewayRunning=false if any false
+  const partialState = createBaseState({
+    profiles: [
+      { name: 'default', displayName: 'Default', gatewayId: 'gw_1' },
+      { name: 'ops', displayName: 'Ops', gatewayId: 'gw_1' },
+      { name: 'remote-only', displayName: 'Remote', gatewayId: 'gw_other' },
+    ],
+  });
+  const partialSvc = createAutomationService({
+    getState: () => partialState,
+    render: () => {},
+    t: (k) => k,
+    showToast: () => {},
+    describeRpcError: (e) => (e instanceof Error ? e.message : String(e)),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async (_m, params) => {
+        if (params.profile === 'ops') {
+          return { success: false, error: 'ops timeout' };
+        }
+        return {
+          success: true,
+          gateway_running: false,
+          jobs: [{ job_id: 'j-ok', name: 'OK', schedule: 'every 10m', enabled: true }],
+        };
+      },
+    }),
+  });
+  await partialSvc.loadJobs({ force: true });
+  assert.equal(partialState.automationJobsState.status, 'ready');
+  assert.equal(partialState.automationJobsState.data.length, 1);
+  assert.equal(partialState.automationGatewayRunning, false);
+  partialSvc.dispose();
+
+  // 3. Multi-profile all non-32601 failures -> transitions jobsState to error
+  const failState = createBaseState();
+  const failSvc = createAutomationService({
+    getState: () => failState,
+    render: () => {},
+    t: (k) => k,
+    showToast: () => {},
+    describeRpcError: (e) => (e instanceof Error ? e.message : String(e)),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async () => {
+        throw new Error('500 internal error');
+      },
+    }),
+  });
+  await failSvc.loadJobs({ force: true });
+  assert.equal(failState.automationJobsState.status, 'error');
+  assert.match(failState.automationJobsState.message, /500 internal error/);
+  failSvc.dispose();
+});
+
+test('inspectorDomHelper and fileViewerService synchronize right-rail automation tab and badge cleanly', async () => {
+  const { syncInspectorRailChrome, syncInspectorFilesHost, buildInspectorProps } = await import('../../dist/renderer/inspectorDomHelper.mjs');
+  const { createFileViewerService } = await import('../../dist/renderer/services/fileViewerService.mjs');
+
+  const makeBtn = (tab) => {
+    const classes = new Set();
+    const attrs = new Map([['data-tab', tab]]);
+    const appended = [];
+    const btn = {
+      dataset: { tab },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      setAttribute: (k, v) => attrs.set(k, v),
+      classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
+      querySelector: () => (appended[0] ?? null),
+      appendChild: (el) => { appended.push(el); },
+      _classes: classes,
+      _attrs: attrs,
+      _appended: appended,
+    };
+    return btn;
+  };
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => {
+      const elAttrs = new Map();
+      let removed = false;
+      return {
+        className: '',
+        textContent: '',
+        setAttribute: (k, v) => elAttrs.set(k, v),
+        getAttribute: (k) => elAttrs.get(k) ?? null,
+        remove: () => { removed = true; },
+        get removed() { return removed; },
+      };
+    },
+  };
+  try {
+    const podAttrs = new Map();
+    const podEl = { setAttribute: (k, v) => podAttrs.set(k, v) };
+    const filesHost = { innerHTML: 'stale', childElementCount: 1 };
+    const prevBtn = makeBtn('preview');
+    const artBtn = makeBtn('artifacts');
+    const autoBtn = makeBtn('automation');
+    const fakeRoot = {
+      querySelector: (sel) => (sel === '#flux-inspector-pod' ? podEl : sel === '#flux-inspector-files-host' ? filesHost : null),
+      querySelectorAll: (sel) => (sel === '#flux-inspector-rail .vertical-tab-item' ? [prevBtn, artBtn, autoBtn] : []),
+    };
+
+    const st = createBaseState({
+      inspectorCollapsed: false,
+      rightPodMode: { kind: 'files' },
+      activeInspectorTab: 'automation',
+      automationJobsState: { status: 'ready', data: [{ enabled: true }, { enabled: false }] },
+    });
+    const builtProps = buildInspectorProps(st, false);
+    assert.equal(builtProps.automationActiveCount, 1);
+
+    syncInspectorRailChrome(fakeRoot, st, 'files', 0);
+    assert.equal(podAttrs.get('data-inspector-tab'), 'automation');
+    assert.equal(autoBtn._classes.has('active-tab'), true);
+    assert.equal(prevBtn._classes.has('active-tab'), false);
+    assert.equal(artBtn._classes.has('active-tab'), false);
+    assert.equal(autoBtn._appended[0].textContent, '1');
+    assert.equal(syncInspectorFilesHost(fakeRoot, st, 'files', 'cached'), null);
+    assert.equal(filesHost.innerHTML, '');
+
+    // Clear badge when active count drops to 0 and switch active tab to artifacts
+    st.activeInspectorTab = 'artifacts';
+    st.automationJobsState = { status: 'ready', data: [] };
+    syncInspectorRailChrome(fakeRoot, st, 'files', 2);
+    assert.equal(artBtn._classes.has('active-tab'), true);
+    assert.equal(autoBtn._classes.has('active-tab'), false);
+    assert.equal(autoBtn._appended[0].removed, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  let opened = 0;
+  let closed = 0;
+  const fvState = createBaseState({
+    rightPodMode: { kind: 'status' },
+    inspectorCollapsed: false,
+    activeInspectorTab: 'preview',
+    openFiles: [],
+    artifacts: [],
+  });
+  const fvSvc = createFileViewerService({
+    getState: () => fvState,
+    render: () => {},
+    getDesktopApi: () => undefined,
+    getGatewayClient: () => null,
+    safeCopyText: async () => true,
+    t: (k) => k,
+    onAutomationTabOpened: () => { opened += 1; },
+    onAutomationTabClosed: () => { closed += 1; },
+  });
+  fvSvc.toggleInspectorRailTab('automation');
+  assert.equal(fvState.isAutomationOpen, true);
+  assert.equal(opened, 1);
+  fvSvc.toggleInspectorRailTab('artifacts');
+  assert.equal(fvState.isAutomationOpen, false);
+  assert.equal(closed, 1);
+  fvSvc.toggleInspectorRailTab('automation');
+  assert.equal(opened, 2);
+  fvSvc.closeInspector();
+  assert.equal(fvState.isAutomationOpen, false);
+  assert.equal(closed, 2);
+});
+
+test('automationService & automationMount cover polling phases, cancel edge cases, blank profiles, and SSR mount guards', async (t) => {
+  // 1. Mock timers for pollRunStatusOnce across running -> cancelled/failed/error & dispose cleanup
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rpcLog = [];
+  let pollAttempt = 0;
+  const pollState = createBaseState({
+    profiles: [{ name: '  ' }, { name: 'Ops' }, { name: 'ops' }],
+    profileName: '',
+  });
+  const sampleJob = {
+    jobId: 'j-poll',
+    name: 'Poll Job',
+    profile: '',
+    schedule: '0 * * * *',
+    promptPreview: 'p',
+    promptFull: 'p',
+    enabled: true,
+    status: 'active',
+    skill: null,
+    skills: [],
+    model: null,
+    provider: null,
+    deliver: null,
+    repeat: null,
+    continuity: false,
+    workdir: null,
+    nextRunAt: null,
+    lastRunAt: null,
+    lastStatus: null,
+    lastError: null,
+    lastFireError: null,
+    lastDeliveryError: null,
+    pausedAt: null,
+    pausedReason: null,
+    noAgent: false,
+    attachToSession: false,
+    script: null,
+    monitorScript: null,
+  };
+  const pollSvc = createAutomationService({
+    getState: () => pollState,
+    render: () => {},
+    t: (k) => k,
+    showToast: () => {},
+    describeRpcError: (e) => (e instanceof Error ? e.message : String(e)),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async (method, params) => {
+        rpcLog.push({ method, params });
+        if (method === 'cron.manage') {
+          return { success: true, jobs: [] };
+        }
+        if (method === 'cron.submit') {
+          return { session_id: 'sess-1', admission_id: undefined };
+        }
+        if (method === 'cron.status') {
+          pollAttempt += 1;
+          if (pollAttempt === 1) return { status: 'running' };
+          if (pollAttempt === 2) return { status: undefined, message: '  queued ok  ' };
+          throw new Error('poll transient failure');
+        }
+        if (method === 'cron.cancel') {
+          return { ok: true };
+        }
+        return {};
+      },
+    }),
+    pollIntervalMs: 10,
+    maxStatusPolls: 5,
+    debounceMs: 25,
+  });
+
+  await pollSvc.selectTab('jobs');
+  await pollSvc.togglePauseJob(sampleJob);
+  await pollSvc.deleteJob(sampleJob);
+  assert.equal(rpcLog.some((r) => r.method === 'cron.manage' && r.params.action === 'pause' && !('profile' in r.params)), true);
+  assert.equal(rpcLog.some((r) => r.method === 'cron.manage' && r.params.action === 'remove' && !('profile' in r.params)), true);
+
+  // cancelJobRun missing runState -> { ok: false }
+  assert.deepEqual(await pollSvc.cancelJobRun(sampleJob), { ok: false });
+
+  await pollSvc.runJobNow(sampleJob);
+  t.mock.timers.tick(15);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(pollState.automationRunStates['j-poll'].phase, 'running');
+  t.mock.timers.tick(15);
+  await Promise.resolve();
+  await Promise.resolve();
+  t.mock.timers.tick(15);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // cancelJobRun with only admissionId
+  pollState.automationRunStates['j-only-adm'] = {
+    jobId: 'j-only-adm',
+    phase: 'queued',
+    requestId: 'rq',
+    admissionId: 'adm-only',
+    startedAtMs: 1,
+    updatedAtMs: 1,
+  };
+  const cancelRes = await pollSvc.cancelJobRun({ ...sampleJob, jobId: 'j-only-adm' });
+  assert.deepEqual(cancelRes, { ok: true });
+  assert.equal(rpcLog.some((r) => r.method === 'cron.cancel' && r.params.admission_id === 'adm-only'), true);
+
+  // Schedule a new poll and dispose while timers active (handles cronChanged & pollTimers cleanup)
+  pollSvc.handleCronChanged('gw_1');
+  await pollSvc.runJobNow(sampleJob);
+  pollSvc.dispose();
+  t.mock.timers.reset();
+
+  // 2. String -32601 error & omitted gateway_running in multi-profile response
+  const multiState = createBaseState({ profiles: [{ name: 'p1' }, { name: 'p2' }] });
+  const multiSvc = createAutomationService({
+    getState: () => multiState,
+    render: () => {},
+    t: (k) => k,
+    showToast: () => {},
+    describeRpcError: (e) => String(e),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async () => ({ success: true, jobs: [{ job_id: 'j1', name: 'A', schedule: '0 * * * *', enabled: true }] }),
+    }),
+  });
+  await multiSvc.loadJobs({ force: true });
+  assert.equal(multiState.automationGatewayRunning, undefined);
+  multiSvc.dispose();
+
+  const strErrState = createBaseState({ profiles: [{ name: 'only-one' }] });
+  const strErrSvc = createAutomationService({
+    getState: () => strErrState,
+    render: () => {},
+    t: (k) => k,
+    showToast: () => {},
+    describeRpcError: (e) => String(e),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async () => { throw '-32601 missing'; },
+    }),
+  });
+  await strErrSvc.loadJobs({ force: true });
+  assert.equal(strErrState.automationJobsState.status, 'error');
+  strErrSvc.dispose();
+
+  // 3. automationMount with empty profiles, missing document, error/loading states
+  const prevDoc = globalThis.document;
+  globalThis.document = undefined;
+  try {
+    const mountState = createBaseState({
+      profiles: [],
+      profileName: '',
+      activeGatewayId: '',
+      settingsGatewayId: '',
+      automationGatewayId: '',
+      inspectorFullscreen: true,
+      automationJobsState: { status: 'error', message: 'boom' },
+      automationBlueprintsState: { status: 'loading' },
+    });
+    const mountSvc = createAutomationService({
+      getState: () => mountState,
+      render: () => {},
+      t: (k) => k,
+      showToast: () => {},
+      describeRpcError: (e) => String(e),
+      getGatewayClient: () => null,
+    });
+    let mountCount = 0;
+    const mountCtrl = createAutomationMountController({
+      service: mountSvc,
+      getState: () => mountState,
+      resolveAgentAvatar: () => '',
+      onOpenGatewaySettings: () => {},
+      showToast: () => {},
+      mountDashboard: () => { mountCount += 1; return () => {}; },
+    });
+    const snapErr = mountCtrl.buildSnapshot();
+    assert.equal(snapErr.isFullscreen, true);
+    assert.equal(snapErr.profiles[0].id, 'default');
+    mountState.automationJobsState = { status: 'loading' };
+    mountCtrl.buildSnapshot();
+    mountCtrl.syncDesktopHost();
+    assert.equal(mountCount, 0);
+    await prefillDesktopAutomationCommand({
+      command: '/cron list',
+      getState: () => mountState,
+      closeDashboard: () => {},
+      openBotChat: async () => {},
+      showToast: () => {},
+      prefillMessage: 'prefilled',
+    });
+    mountCtrl.dispose();
+    mountSvc.dispose();
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

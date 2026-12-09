@@ -101,7 +101,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     // Invariant: Code cells must allow text selection for mouse copying, while line-numbers remain unselectable
     assert.ok(html.includes('class="line-code" style="') && html.includes('user-select: text;'), 'Code cells must allow text selection for copy');
     assert.ok(html.includes('class="line-number" style="') && html.includes('user-select: none;'), 'Line numbers must be unselectable so line numbers are not copied into clipboard');
-    assert.ok(html.includes('<aside id="flux-inspector-pod" class="flux-inspector-pod " data-pod-mode="files">'), 'InspectionPod container must keep sizing in CSS classes rather than inline style locks');
+    assert.ok(html.includes('<aside id="flux-inspector-pod" class="flux-inspector-pod " data-pod-mode="files" data-inspector-tab="preview">'), 'InspectionPod container must keep sizing in CSS classes rather than inline style locks');
   });
 
   await t.test('StatusBar must be extremely clean without HTTP2 or fake session ID', () => {

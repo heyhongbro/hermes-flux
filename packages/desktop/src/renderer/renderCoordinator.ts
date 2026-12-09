@@ -1167,7 +1167,6 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           })}
 
           ${renderInspectionPod(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
-          <div id="react-automation-host" data-flux-island style="display: contents;"></div>
           </div><!-- /.flux-main-block -->
         </div>
 

@@ -150,6 +150,8 @@ export function normalizeCronJobRow(
     pausedReason: readOptionalString(row.paused_reason),
     noAgent: Boolean(row.no_agent),
     attachToSession: Boolean(row.attach_to_session),
+    script: readOptionalString(row.script),
+    monitorScript: readOptionalString(row.monitor_script),
   };
 }
 
@@ -186,6 +188,25 @@ export function normalizeCronListResult(
       typeof root.gateway_running === 'boolean' ? root.gateway_running : undefined,
     warning: readOptionalString(root.warning) ?? undefined,
   };
+}
+
+/** 跨 Profile 聚合并按 profile+jobId 大小写不敏感去重，缺省 profile 时回填所属批次名。 */
+export function mergeMultiProfileCronJobs(
+  batches: readonly { readonly profile: string; readonly jobs: readonly CronJobItem[] }[],
+): CronJobItem[] {
+  const merged: CronJobItem[] = [];
+  const seen = new Set<string>();
+  for (const batch of batches) {
+    const batchProfile = batch.profile.trim() || 'default';
+    for (const job of batch.jobs) {
+      const resolvedProfile = job.profile.trim() || batchProfile;
+      const key = `${resolvedProfile.toLowerCase()}::${job.jobId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(resolvedProfile === job.profile ? job : { ...job, profile: resolvedProfile });
+    }
+  }
+  return merged;
 }
 
 export function parseTimestampMs(isoOrNum: string | number | null | undefined): number | null {

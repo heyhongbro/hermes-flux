@@ -65,6 +65,8 @@ export interface CronJobItem {
   readonly pausedReason: string | null;
   readonly noAgent: boolean;
   readonly attachToSession: boolean;
+  readonly script: string | null;
+  readonly monitorScript: string | null;
 }
 
 export type CronRunPhase = 'submitting' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown';

@@ -57,6 +57,7 @@ export interface InspectionPodProps {
   workspaceRootName?: string;
   // Session deliverables sidebar
   deliverables?: readonly DeliverableListRowVM[];
+  automationActiveCount?: number;
   artifactsFilterQuery?: string;
   artifactsCategoryFilter?: ArtifactsCategoryFilter;
   artifactsViewMode?: ArtifactsViewMode;
@@ -75,14 +76,20 @@ function renderVerticalRail(
   collapsed: boolean,
   podMode?: RightPodMode['kind'],
   deliverablesCount = 0,
+  automationActiveCount = 0,
 ): string {
   const effectiveMode = podMode ?? (collapsed ? 'closed' : 'files');
   const isPodFilesOpen = !collapsed && effectiveMode === 'files';
-  const isFilesActive = isPodFilesOpen && activeTab !== 'artifacts';
   const isArtifactsActive = isPodFilesOpen && activeTab === 'artifacts';
+  const isAutomationActive = isPodFilesOpen && activeTab === 'automation';
+  const isFilesActive = isPodFilesOpen && !isArtifactsActive && !isAutomationActive;
   const countBadge =
     deliverablesCount > 0
       ? `<span class="vertical-tab-badge" data-testid="desktop-artifacts-badge">${deliverablesCount > 99 ? '99+' : deliverablesCount}</span>`
+      : '';
+  const automationBadge =
+    automationActiveCount > 0
+      ? `<span class="vertical-tab-badge" data-testid="desktop-automation-badge">${automationActiveCount > 99 ? '99+' : automationActiveCount}</span>`
       : '';
   return `
     <nav id="flux-inspector-rail" class="inspector-vertical-rail" aria-label="${t('inspector.filesRailTitle')}">
@@ -93,6 +100,10 @@ function renderVerticalRail(
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
         ${countBadge}
       </button>
+      <button type="button" class="vertical-tab-item ${isAutomationActive ? 'active-tab' : ''}" data-tab="automation" data-testid="desktop-automation-rail-btn" title="${t('automation.railTitle')}" aria-pressed="${isAutomationActive ? 'true' : 'false'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></svg>
+        ${automationBadge}
+      </button>
     </nav>
   `;
 }
@@ -101,7 +112,13 @@ export function renderInspectionPod(props: InspectionPodProps): string {
   const activeTab: InspectorTab = props.activeTab || 'preview';
   const podMode: RightPodMode['kind'] = props.podMode ?? (props.collapsed ? 'closed' : 'files');
   const deliverables = props.deliverables ?? [];
-  const railHtml = renderVerticalRail(activeTab, props.collapsed, podMode, deliverables.length);
+  const railHtml = renderVerticalRail(
+    activeTab,
+    props.collapsed,
+    podMode,
+    deliverables.length,
+    props.automationActiveCount ?? 0,
+  );
   const isFullscreen = Boolean(props.isFullscreen) && podMode !== 'closed';
 
   const resizeHandleHtml = `<!-- Draggable Resize Handle (Inspection Pod Left Edge) -->
@@ -115,7 +132,7 @@ export function renderInspectionPod(props: InspectionPodProps): string {
              "></div>`;
 
   let innerFilesHtml = '';
-  if (!props.collapsed || props.innerOnly) {
+  if (activeTab !== 'automation' && (!props.collapsed || props.innerOnly)) {
     let files: OpenFileItem[] = [];
     if (props.openFiles && props.openFiles.length > 0) {
       files = [...props.openFiles];
@@ -310,10 +327,11 @@ export function renderInspectionPod(props: InspectionPodProps): string {
 
   return `
     <div id="flux-inspector-shell" class="flux-inspector-shell ${isFullscreen ? 'inspector-shell-fullscreen' : ''}">
-      <aside id="flux-inspector-pod" class="${podClasses.join(' ')}" data-pod-mode="${podMode}">
+      <aside id="flux-inspector-pod" class="${podClasses.join(' ')}" data-pod-mode="${podMode}" data-inspector-tab="${activeTab}">
         ${resizeHandleHtml}
         <div id="react-right-pod-host" data-flux-island=""></div>
         <div id="flux-inspector-files-host">${innerFilesHtml}</div>
+        <div id="react-automation-host" data-flux-island=""></div>
       </aside>
       ${railHtml}
     </div>

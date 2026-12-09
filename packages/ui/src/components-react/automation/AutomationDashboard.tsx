@@ -1,8 +1,11 @@
 import * as React from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarClock,
   Layers,
+  Maximize2,
+  Minimize2,
   Plus,
   RefreshCw,
   Search,
@@ -20,9 +23,9 @@ import {
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
-import { Select } from '../primitives/Select.js';
 import { Skeleton } from '../primitives/Skeleton.js';
 import { Surface } from '../primitives/Surface.js';
 import { Tooltip } from '../primitives/Tooltip.js';
@@ -37,6 +40,7 @@ import { formatRelativeFireLabel, resolveBlueprintText } from './scheduleLabels.
 import type {
   AutomationDashboardActions,
   AutomationDashboardSnapshot,
+  AutomationProfileOption,
   AutomationViewTab,
   BlueprintCategoryFilter,
   CronStatusFilter,
@@ -123,17 +127,65 @@ export function AutomationDashboard({
       ? formatRelativeFireLabel(metrics.nextFireAtMs) || t('automation.kpiNextNone')
       : t('automation.kpiNextNone');
 
-  const profileFilterOptions = [
-    { value: 'all', label: t('automation.allProfiles') },
-    ...snapshot.profiles.map((p) => ({
-      value: p.id,
-      label: p.displayName || p.id,
-    })),
-  ];
+  const isFullscreen = Boolean(snapshot.isFullscreen);
 
-  const mainContent = (
+  const profileById = React.useMemo(() => {
+    const map = new Map<string, AutomationProfileOption>();
+    for (const p of snapshot.profiles) {
+      map.set(p.id.toLowerCase(), p);
+    }
+    return map;
+  }, [snapshot.profiles]);
+
+  const jobCountByProfile = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const job of jobs) {
+      const key = job.profile.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [jobs]);
+
+  const dockedDetailMode = !isFullscreen && activeTab === 'jobs' && Boolean(selectedJob);
+
+  const mainContent = dockedDetailMode && selectedJob ? (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-panel px-4 py-2">
+        <button
+          type="button"
+          data-testid="automation-docked-back-btn"
+          onClick={() => setSelectedJobKey(null)}
+          className="inline-flex items-center gap-1 rounded-inner border-0 bg-transparent px-2 py-1 text-aux font-medium text-secondary-foreground hover:bg-card-hover hover:text-foreground cursor-pointer"
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>{t('automation.backToListAria')}</span>
+        </button>
+      </div>
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <CronJobDetailPanel
+          job={selectedJob}
+          profileOption={profileById.get(selectedJob.profile.toLowerCase())}
+          busy={pendingSet.has(selectedJob.jobId)}
+          runState={snapshot.runStatesByJobId[selectedJob.jobId]}
+          variant="docked"
+          onClose={() => setSelectedJobKey(null)}
+          onTogglePause={actions.onTogglePauseJob}
+          onDelete={actions.onDeleteJob}
+          onRunNow={actions.onRunJobNow}
+          onCancelRun={actions.onCancelJobRun}
+          onCopyText={actions.onCopyText}
+          onNotify={actions.onNotify}
+        />
+      </div>
+    </div>
+  ) : (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="scrollbar-thin flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
+      <div
+        className={cn(
+          'scrollbar-thin flex min-w-0 flex-1 flex-col overflow-y-auto',
+          isFullscreen ? 'gap-4 px-6 py-4' : 'gap-3 px-4 py-3',
+        )}
+      >
         {/* 网关状态警示 */}
         {!snapshot.gatewayConnected ? (
           <Surface
@@ -158,20 +210,20 @@ export function AutomationDashboard({
         ) : null}
 
         {/* 4 格摘要指标带 */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className={cn('grid gap-2', isFullscreen ? 'grid-cols-2 gap-3 lg:grid-cols-4' : 'grid-cols-4')}>
           <Surface level="panel" padding="normal" bordered className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('automation.kpiActive')}</span>
-            <span className="font-code text-title font-semibold text-foreground">{metrics.active}</span>
+            <span className="truncate text-caption text-muted-foreground">{t('automation.kpiActive')}</span>
+            <span className="font-code text-section font-semibold text-foreground">{metrics.active}</span>
           </Surface>
           <Surface level="panel" padding="normal" bordered className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('automation.kpiPaused')}</span>
-            <span className="font-code text-title font-semibold text-foreground">{metrics.paused}</span>
+            <span className="truncate text-caption text-muted-foreground">{t('automation.kpiPaused')}</span>
+            <span className="font-code text-section font-semibold text-foreground">{metrics.paused}</span>
           </Surface>
           <Surface level="panel" padding="normal" bordered className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('automation.kpiAttention')}</span>
+            <span className="truncate text-caption text-muted-foreground">{t('automation.kpiAttention')}</span>
             <span
               className={cn(
-                'font-code text-title font-semibold',
+                'font-code text-section font-semibold',
                 metrics.error > 0 ? 'text-destructive' : 'text-foreground',
               )}
             >
@@ -179,64 +231,26 @@ export function AutomationDashboard({
             </span>
           </Surface>
           <Surface level="panel" padding="normal" bordered className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('automation.kpiNextFire')}</span>
-            <span className="truncate font-code text-section font-semibold text-foreground">
+            <span className="truncate text-caption text-muted-foreground">{t('automation.kpiNextFire')}</span>
+            <span className="truncate font-code text-aux font-semibold text-foreground">
               {nextFireLabel}
             </span>
           </Surface>
         </div>
 
-        {/* 视图切换 + 搜索 + 筛选条 */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <SegmentedControl
-              ariaLabel={t('automation.title')}
-              value={activeTab}
-              onChange={handleTabChange}
-              options={[
-                { value: 'jobs', label: `${t('automation.tabJobs')} (${jobs.length})` },
-                { value: 'blueprints', label: `${t('automation.tabBlueprints')} (${blueprints.length})` },
-              ]}
-            />
+        {/* 视图切换 + 搜索 */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedControl
+            ariaLabel={t('automation.title')}
+            value={activeTab}
+            onChange={handleTabChange}
+            options={[
+              { value: 'jobs', label: `${t('automation.tabJobs')} (${jobs.length})` },
+              { value: 'blueprints', label: `${t('automation.tabBlueprints')} (${blueprints.length})` },
+            ]}
+          />
 
-            <div className="flex flex-wrap items-center gap-1" role="group">
-              {activeTab === 'jobs'
-                ? STATUS_FILTER_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`cron-filter-${opt.id}`}
-                      onClick={() => setStatusFilter(opt.id)}
-                      className={cn(
-                        'h-7 rounded-full border px-3 text-caption transition-colors',
-                        statusFilter === opt.id
-                          ? 'border-border-strong bg-card-active font-medium text-foreground'
-                          : 'border-border-subtle bg-transparent text-muted-foreground hover:bg-card-hover hover:text-foreground',
-                      )}
-                    >
-                      {t(opt.labelKey)}
-                    </button>
-                  ))
-                : BLUEPRINT_CATEGORY_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`bp-cat-${opt.id}`}
-                      onClick={() => setCategoryFilter(opt.id)}
-                      className={cn(
-                        'h-7 rounded-full border px-3 text-caption transition-colors',
-                        categoryFilter === opt.id
-                          ? 'border-border-strong bg-card-active font-medium text-foreground'
-                          : 'border-border-subtle bg-transparent text-muted-foreground hover:bg-card-hover hover:text-foreground',
-                      )}
-                    >
-                      {t(opt.labelKey)}
-                    </button>
-                  ))}
-            </div>
-          </div>
-
-          <div className="relative w-72 max-w-full">
+          <div className={cn('relative max-w-full', isFullscreen ? 'w-72' : 'w-full sm:w-52')}>
             <Search
               size={13}
               aria-hidden="true"
@@ -255,6 +269,83 @@ export function AutomationDashboard({
               className="pl-8"
             />
           </div>
+        </div>
+
+        {/* 多智能体头像轻筛选栏（仅定时任务且存在多个智能体时显示） */}
+        {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('automation.profileFilterAria')} data-testid="automation-profile-filter-strip">
+            <button
+              type="button"
+              data-testid="automation-profile-chip-all"
+              data-active={(snapshot.profileFilter || 'all') === 'all' ? 'true' : 'false'}
+              className="flux-auto-profile-chip pl-3"
+              onClick={() => actions.onSelectProfileFilter?.('all')}
+            >
+              <span>{t('automation.allProfiles')}</span>
+              <span className="font-code text-micro text-muted-foreground">{jobs.length}</span>
+            </button>
+            {snapshot.profiles.map((p) => {
+              const active = (snapshot.profileFilter || 'all').toLowerCase() === p.id.toLowerCase();
+              const label = p.displayName || p.id;
+              const avatarHtml = renderBotAvatar(p.id, label, p.avatar, 16, 'circle');
+              const count = jobCountByProfile.get(p.id.toLowerCase()) ?? 0;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-testid={`automation-profile-chip-${p.id}`}
+                  data-active={active ? 'true' : 'false'}
+                  className="flux-auto-profile-chip"
+                  onClick={() => actions.onSelectProfileFilter?.(p.id)}
+                >
+                  <span
+                    className="flux-auto-avatar"
+                    aria-hidden="true"
+                    dangerouslySetInnerHTML={{ __html: avatarHtml }}
+                  />
+                  <span className="max-w-28 truncate">{label}</span>
+                  <span className="font-code text-micro text-muted-foreground">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {/* 状态/分类筛选胶囊 */}
+        <div className="flex flex-wrap items-center gap-1" role="group">
+          {activeTab === 'jobs'
+            ? STATUS_FILTER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`cron-filter-${opt.id}`}
+                  onClick={() => setStatusFilter(opt.id)}
+                  className={cn(
+                    'h-7 rounded-full border px-3 text-caption transition-colors',
+                    statusFilter === opt.id
+                      ? 'border-border-strong bg-card-active font-medium text-foreground'
+                      : 'border-border-subtle bg-transparent text-muted-foreground hover:bg-card-hover hover:text-foreground',
+                  )}
+                >
+                  {t(opt.labelKey)}
+                </button>
+              ))
+            : BLUEPRINT_CATEGORY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`bp-cat-${opt.id}`}
+                  onClick={() => setCategoryFilter(opt.id)}
+                  className={cn(
+                    'h-7 rounded-full border px-3 text-caption transition-colors',
+                    categoryFilter === opt.id
+                      ? 'border-border-strong bg-card-active font-medium text-foreground'
+                      : 'border-border-subtle bg-transparent text-muted-foreground hover:bg-card-hover hover:text-foreground',
+                  )}
+                >
+                  {t(opt.labelKey)}
+                </button>
+              ))}
         </div>
 
         {/* 主体网格区域 */}
@@ -313,7 +404,7 @@ export function AutomationDashboard({
             <div
               className={cn(
                 'grid grid-cols-1 gap-3',
-                selectedJob ? 'xl:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3',
+                isFullscreen ? (selectedJob ? 'xl:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3') : '',
               )}
             >
               {filteredJobs.map((job) => {
@@ -322,6 +413,8 @@ export function AutomationDashboard({
                   <CronJobCard
                     key={key}
                     job={job}
+                    profileOption={profileById.get(job.profile.toLowerCase())}
+                    compact={!isFullscreen}
                     selected={selectedJobKey === key}
                     busy={pendingSet.has(job.jobId)}
                     runState={snapshot.runStatesByJobId[job.jobId]}
@@ -355,7 +448,12 @@ export function AutomationDashboard({
             {t('automation.blueprintsEmpty')}
           </Surface>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-3',
+              isFullscreen ? 'md:grid-cols-2 xl:grid-cols-3' : '',
+            )}
+          >
             {filteredBlueprints.map((bp) => (
               <BlueprintCard
                 key={bp.slug}
@@ -367,10 +465,11 @@ export function AutomationDashboard({
         )}
       </div>
 
-      {/* 桌面端右侧任务详情滑出抽屉 */}
-      {activeTab === 'jobs' && selectedJob ? (
+      {/* 全屏模式下右侧任务详情滑出抽屉 */}
+      {isFullscreen && activeTab === 'jobs' && selectedJob ? (
         <CronJobDetailPanel
           job={selectedJob}
+          profileOption={profileById.get(selectedJob.profile.toLowerCase())}
           busy={pendingSet.has(selectedJob.jobId)}
           runState={snapshot.runStatesByJobId[selectedJob.jobId]}
           variant="desktop"
@@ -390,37 +489,39 @@ export function AutomationDashboard({
     <section
       data-testid="automation-dashboard"
       data-flux-island=""
+      data-layout-mode={isFullscreen ? 'fullscreen' : 'docked'}
       aria-label={t('automation.title')}
-      className="flux-automation-overlay flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+      className="flux-automation-pod text-foreground"
     >
       {/* 顶栏 */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-panel px-6 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-card border border-primary-border bg-primary-subtle text-foreground">
-            <Sparkles size={16} aria-hidden="true" />
+      <header
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-panel',
+          isFullscreen ? 'px-6 py-3' : 'px-4 py-2',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              'flex shrink-0 items-center justify-center rounded-card border border-primary-border bg-primary-subtle text-foreground',
+              isFullscreen ? 'size-9' : 'size-7',
+            )}
+          >
+            <Sparkles size={isFullscreen ? 16 : 14} aria-hidden="true" />
           </span>
           <div className="flex min-w-0 flex-col">
-            <h1 className="m-0 truncate text-title font-semibold text-foreground">
+            <h1 className={cn('m-0 truncate font-semibold text-foreground', isFullscreen ? 'text-title' : 'text-section')}>
               {t('automation.title')}
             </h1>
-            <p className="m-0 truncate text-caption text-muted-foreground">
-              {t('automation.subtitle')}
-            </p>
+            {isFullscreen ? (
+              <p className="m-0 truncate text-caption text-muted-foreground">
+                {t('automation.subtitle')}
+              </p>
+            ) : null}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
-            <Select
-              size="sm"
-              className="w-40"
-              ariaLabel={t('automation.profileFilterAria')}
-              value={snapshot.profileFilter || 'all'}
-              groups={[{ label: '', options: profileFilterOptions }]}
-              onChange={actions.onSelectProfileFilter}
-            />
-          ) : null}
-
+        <div className="flex shrink-0 items-center gap-1">
           <Tooltip content={t('automation.refreshBtn')} placement="bottom">
             <Button
               type="button"
@@ -446,8 +547,31 @@ export function AutomationDashboard({
             onClick={() => setCreateOpen(true)}
           >
             <Plus size={14} aria-hidden="true" />
-            {t('automation.newJobBtn')}
+            {isFullscreen ? t('automation.newJobBtn') : null}
           </Button>
+
+          {actions.onToggleFullscreen ? (
+            <Tooltip
+              content={isFullscreen ? t('automation.exitFullscreen') : t('automation.expandFullscreen')}
+              placement="bottom"
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="automation-fullscreen-btn"
+                aria-label={isFullscreen ? t('automation.exitFullscreen') : t('automation.expandFullscreen')}
+                aria-pressed={isFullscreen}
+                onClick={actions.onToggleFullscreen}
+              >
+                {isFullscreen ? (
+                  <Minimize2 size={14} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={14} aria-hidden="true" />
+                )}
+              </Button>
+            </Tooltip>
+          ) : null}
 
           <Tooltip content={t('automation.closeAria')} placement="bottom">
             <Button
@@ -466,7 +590,7 @@ export function AutomationDashboard({
 
       {/* 多网关作用域切换条 */}
       {snapshot.gateways && snapshot.gateways.length >= 2 ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-3">
+        <div className={cn('flex min-h-0 flex-1 flex-col overflow-hidden pt-3', isFullscreen ? 'px-6' : 'px-4')}>
           <SettingsGatewayScopeBar
             gateways={snapshot.gateways}
             selectedGatewayId={snapshot.selectedGatewayId}

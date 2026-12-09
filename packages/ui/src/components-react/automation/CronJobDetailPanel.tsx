@@ -3,9 +3,11 @@ import {
   AlertCircle,
   Clock,
   Copy,
+  FileCode2,
   Pause,
   Play,
   RefreshCw,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -16,6 +18,7 @@ import {
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import {
@@ -26,13 +29,14 @@ import {
 } from '../primitives/Dialog.js';
 import { Surface } from '../primitives/Surface.js';
 import { formatCompactTimestamp, formatScheduleHuman } from './scheduleLabels.js';
-import type { AutomationMutationResult } from './types.js';
+import type { AutomationMutationResult, AutomationProfileOption } from './types.js';
 
 export interface CronJobDetailPanelProps {
   readonly job: CronJobItem;
+  readonly profileOption?: AutomationProfileOption;
   readonly busy?: boolean;
   readonly runState?: CronRunState;
-  readonly variant?: 'desktop' | 'mobile';
+  readonly variant?: 'desktop' | 'mobile' | 'docked';
   readonly onClose: () => void;
   readonly onTogglePause: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onDelete: (job: CronJobItem) => Promise<AutomationMutationResult>;
@@ -44,6 +48,7 @@ export interface CronJobDetailPanelProps {
 
 export function CronJobDetailPanel({
   job,
+  profileOption,
   busy = false,
   runState,
   variant = 'desktop',
@@ -55,6 +60,11 @@ export function CronJobDetailPanel({
   onCopyText,
   onNotify,
 }: CronJobDetailPanelProps): React.ReactElement {
+  const profileLabel = profileOption?.displayName || job.profile;
+  const profileAvatarHtml = React.useMemo(
+    () => renderBotAvatar(job.profile, profileLabel, profileOption?.avatar, 16, 'circle'),
+    [job.profile, profileLabel, profileOption?.avatar],
+  );
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
 
@@ -136,7 +146,25 @@ export function CronJobDetailPanel({
                   ? t('automation.statusActive')
                   : t('automation.statusPaused')}
             </Badge>
-            <Badge variant="secondary">{job.profile}</Badge>
+            <span className="flux-auto-profile-pill" title={profileLabel}>
+              <span
+                className="flux-auto-avatar"
+                aria-hidden="true"
+                dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
+              />
+              <span className="truncate">{profileLabel}</span>
+            </span>
+            {job.noAgent ? (
+              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground">
+                <Terminal size={10} aria-hidden="true" />
+                {t('automation.modeScriptOnly')}
+              </Badge>
+            ) : job.script || job.monitorScript ? (
+              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground">
+                <FileCode2 size={10} aria-hidden="true" />
+                {t('automation.modeScriptAgent')}
+              </Badge>
+            ) : null}
           </div>
         </div>
         {variant === 'desktop' ? (
@@ -284,7 +312,14 @@ export function CronJobDetailPanel({
       <Surface level="card" padding="normal" bordered className="grid grid-cols-2 gap-3 text-caption">
         <div className="flex flex-col gap-1">
           <span className="text-muted-foreground">{t('automation.detailMetaProfile')}</span>
-          <span className="truncate font-medium text-foreground">{job.profile}</span>
+          <span className="inline-flex items-center gap-2 truncate font-medium text-foreground">
+            <span
+              className="flux-auto-avatar"
+              aria-hidden="true"
+              dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
+            />
+            <span className="truncate">{profileLabel}</span>
+          </span>
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-muted-foreground">{t('automation.detailMetaModel')}</span>
@@ -310,6 +345,12 @@ export function CronJobDetailPanel({
           <div className="col-span-2 flex flex-col gap-1">
             <span className="text-muted-foreground">{t('automation.detailMetaWorkdir')}</span>
             <span className="break-all font-code text-foreground">{job.workdir}</span>
+          </div>
+        ) : null}
+        {job.script || job.monitorScript ? (
+          <div className="col-span-2 flex flex-col gap-1">
+            <span className="text-muted-foreground">{t('automation.scriptLabel')}</span>
+            <span className="break-all font-code text-foreground">{job.script || job.monitorScript}</span>
           </div>
         ) : null}
       </Surface>

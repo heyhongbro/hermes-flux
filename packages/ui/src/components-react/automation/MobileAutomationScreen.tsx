@@ -14,11 +14,13 @@ import {
   AlertCircle,
   CalendarClock,
   Clock,
+  FileCode2,
   Layers,
   Play,
   Plus,
   RefreshCw,
   Search,
+  Terminal,
 } from 'lucide-react';
 import {
   computeAutomationMetrics,
@@ -31,6 +33,7 @@ import {
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { Switch } from '../primitives/Switch.js';
 import { MobileFloatingBackBar } from '../mobile/MobileMenuPrimitives.js';
 import { BlueprintLaunchForm } from './BlueprintLaunchDialog.js';
@@ -44,6 +47,7 @@ import {
 import type {
   AutomationDashboardActions,
   AutomationDashboardSnapshot,
+  AutomationProfileOption,
   AutomationViewTab,
   BlueprintCategoryFilter,
   CronStatusFilter,
@@ -137,6 +141,14 @@ export function MobileAutomationScreen({
       ? formatRelativeFireLabel(metrics.nextFireAtMs) || t('automation.kpiNextNone')
       : t('automation.kpiNextNone');
 
+  const profileById = React.useMemo(() => {
+    const map = new Map<string, AutomationProfileOption>();
+    for (const p of snapshot.profiles) {
+      map.set(p.id.toLowerCase(), p);
+    }
+    return map;
+  }, [snapshot.profiles]);
+
   return (
     <div className="m-auto-root" data-testid="mobile-automation-screen">
       <div className="m-home__scroll m-auto-scroll">
@@ -229,6 +241,41 @@ export function MobileAutomationScreen({
             onChange={(e) => setQuery(e.currentTarget.value)}
           />
         </div>
+
+        {/* 多智能体头像轻筛选栏 */}
+        {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
+          <div className="m-auto-chips m-no-swipe" data-gesture-ignore="pan-x" data-testid="mobile-auto-profile-chips">
+            <button
+              type="button"
+              data-active={(snapshot.profileFilter || 'all') === 'all' ? 'true' : 'false'}
+              className="m-auto-chip"
+              onClick={() => actions.onSelectProfileFilter?.('all')}
+            >
+              {t('automation.allProfiles')}
+            </button>
+            {snapshot.profiles.map((p) => {
+              const label = p.displayName || p.id;
+              const active = (snapshot.profileFilter || 'all').toLowerCase() === p.id.toLowerCase();
+              const avatarHtml = renderBotAvatar(p.id, label, p.avatar, 16, 'circle');
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-active={active ? 'true' : 'false'}
+                  className="m-auto-chip m-auto-profile-pill"
+                  onClick={() => actions.onSelectProfileFilter?.(p.id)}
+                >
+                  <span
+                    className="flux-auto-avatar"
+                    aria-hidden="true"
+                    dangerouslySetInnerHTML={{ __html: avatarHtml }}
+                  />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         {/* 筛选胶囊条 */}
         <div className="m-auto-chips m-no-swipe" data-gesture-ignore="pan-x">
@@ -377,9 +424,32 @@ export function MobileAutomationScreen({
                       <span className="text-caption text-secondary-foreground">
                         {formatScheduleHuman(job.schedule)}
                       </span>
-                      <span className="rounded-inner bg-secondary px-2 py-1 text-micro text-muted-foreground">
-                        {job.profile}
-                      </span>
+                      {(() => {
+                        const prof = profileById.get(job.profile.toLowerCase());
+                        const label = prof?.displayName || job.profile;
+                        const avatarHtml = renderBotAvatar(job.profile, label, prof?.avatar, 16, 'circle');
+                        return (
+                          <span className="flux-auto-profile-pill" data-testid="mobile-cron-profile-pill">
+                            <span
+                              className="flux-auto-avatar"
+                              aria-hidden="true"
+                              dangerouslySetInnerHTML={{ __html: avatarHtml }}
+                            />
+                            <span className="truncate">{label}</span>
+                          </span>
+                        );
+                      })()}
+                      {job.noAgent ? (
+                        <span className="inline-flex items-center gap-1 rounded-inner bg-secondary px-2 py-1 text-micro text-secondary-foreground">
+                          <Terminal size={10} aria-hidden="true" />
+                          {t('automation.modeScriptOnly')}
+                        </span>
+                      ) : job.script || job.monitorScript ? (
+                        <span className="inline-flex items-center gap-1 rounded-inner bg-secondary px-2 py-1 text-micro text-secondary-foreground">
+                          <FileCode2 size={10} aria-hidden="true" />
+                          {t('automation.modeScriptAgent')}
+                        </span>
+                      ) : null}
                     </div>
 
                     {job.promptPreview ? (
@@ -463,6 +533,7 @@ export function MobileAutomationScreen({
             {overlay.kind === 'detail' && activeDetailJob ? (
               <CronJobDetailPanel
                 job={activeDetailJob}
+                profileOption={profileById.get(activeDetailJob.profile.toLowerCase())}
                 busy={pendingSet.has(activeDetailJob.jobId)}
                 runState={snapshot.runStatesByJobId[activeDetailJob.jobId]}
                 variant="mobile"

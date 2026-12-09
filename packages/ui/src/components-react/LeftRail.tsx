@@ -55,10 +55,6 @@ export interface LeftRailProps {
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
-  automationActive?: boolean;
-  automationActiveCount?: number;
-  automationErrorCount?: number;
-  onOpenAutomation?: () => void;
 }
 
 /**

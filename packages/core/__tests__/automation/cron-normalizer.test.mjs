@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   computeAutomationMetrics,
   filterCronJobs,
+  mergeMultiProfileCronJobs,
   normalizeCronJobRow,
   normalizeCronListResult,
   parseTimestampMs,
@@ -26,6 +27,9 @@ test('normalizeCronJobRow derives status, profile, prompt preview and error fiel
       deliver: 'origin',
       continuity: true,
       next_run_at: '2026-12-09T08:00:00Z',
+      script: 'brief.py',
+      monitor_script: 'watch.sh',
+      no_agent: true,
     },
     'researcher',
   );
@@ -34,6 +38,9 @@ test('normalizeCronJobRow derives status, profile, prompt preview and error fiel
   assert.equal(activeJob?.promptPreview.length, 143);
   assert.equal(activeJob?.promptFull, longPrompt);
   assert.equal(activeJob?.continuity, true);
+  assert.equal(activeJob?.script, 'brief.py');
+  assert.equal(activeJob?.monitorScript, 'watch.sh');
+  assert.equal(activeJob?.noAgent, true);
 
   const errorJob = normalizeCronJobRow({
     job_id: 'job-2',
@@ -162,6 +169,16 @@ test('computeAutomationMetrics, filterCronJobs, and sortCronJobs aggregate and o
   assert.equal(filterCronJobs(jobs, { profile: 'ops' }).length, 2);
   assert.equal(filterCronJobs(jobs, { query: 'deploy' }).map((j) => j.jobId).join(','), 'active-later');
 
+  const sortedWithNullCompare = sortCronJobs([
+    { ...jobs[0], jobId: 'n1', status: 'paused', nextRunAt: null, name: 'Gamma Null' },
+    { ...jobs[0], jobId: 'n2', status: 'paused', nextRunAt: '2026-12-08T09:00:00Z', name: 'Dated B' },
+    { ...jobs[0], jobId: 'n3', status: 'paused', nextRunAt: '2026-12-08T09:00:00Z', name: 'Dated A' },
+    { ...jobs[0], jobId: 'n4', status: 'paused', nextRunAt: '2026-12-08T09:00:00Z', name: 'Dated A' },
+  ]);
+  assert.equal(sortedWithNullCompare[0].name, 'Dated A');
+  assert.equal(sortedWithNullCompare[2].name, 'Dated B');
+  assert.equal(sortedWithNullCompare[3].name, 'Gamma Null');
+
   const sorted = sortCronJobs([
     ...jobs,
     {
@@ -235,4 +252,39 @@ test('validateCronJobDraft validates name, schedule, prompt, and repeat fields',
   });
   assert.equal(valid.valid, true);
   assert.deepEqual(valid.errors, {});
+});
+
+test('mergeMultiProfileCronJobs merges batches and deduplicates by case-insensitive profile+jobId', () => {
+  const defaultJobs = normalizeCronListResult({
+    jobs: [
+      { job_id: 'j1', name: 'Default Brief', schedule: '0 8 * * *', enabled: true },
+      { job_id: 'j2', name: 'Disk Watch', schedule: '*/5 * * * *', enabled: true, no_agent: true, script: 'disk.py' },
+    ],
+  }, 'default').jobs;
+  const opsJobs = normalizeCronListResult({
+    jobs: [
+      { job_id: 'j1', name: 'Ops Brief', schedule: '0 9 * * *', enabled: true },
+      { job_id: 'j2', name: 'Duplicate Default', profile: 'DEFAULT', schedule: '0 10 * * *', enabled: false },
+    ],
+  }, 'ops').jobs;
+  const blankProfileJob = { ...opsJobs[0], jobId: 'j3', profile: '' };
+
+  const merged = mergeMultiProfileCronJobs([
+    { profile: 'default', jobs: defaultJobs },
+    { profile: 'ops', jobs: [...opsJobs, blankProfileJob] },
+    { profile: '   ', jobs: [{ ...opsJobs[0], jobId: 'j4', profile: '' }] },
+  ]);
+
+  assert.equal(merged.length, 5);
+  assert.deepEqual(
+    merged.map((j) => `${j.profile}:${j.jobId}:${j.name}`),
+    [
+      'default:j1:Default Brief',
+      'default:j2:Disk Watch',
+      'ops:j1:Ops Brief',
+      'ops:j3:Ops Brief',
+      'default:j4:Ops Brief',
+    ],
+  );
+  assert.equal(merged[1].script, 'disk.py');
 });
