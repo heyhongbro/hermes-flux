@@ -811,3 +811,30 @@ test('D6: gatewayEventDispatcher - 无 streamRegistry 降级模式下 turn-start
     noRegDispatcher.disconnect();
   }
 });
+
+test('D6: gatewayEventDispatcher - cron.changed 帧触发 onCronChanged(sourceGatewayId)，其它事件不误触发', () => {
+  const cronCalls = [];
+  const { deps } = createMockDispatcherDeps();
+  deps.onCronChanged = (gwId) => cronCalls.push(gwId);
+  const dispatcher = createGatewayEventDispatcher(deps);
+  try {
+    dispatcher.handleGatewayEvent({ type: 'cron.changed', payload: {} }, 'gw-cron-1');
+    dispatcher.handleGatewayEvent({ type: 'projects.changed', payload: {} }, 'gw-cron-1');
+    dispatcher.handleGatewayEvent({ type: 'cron.changed' }, 'gw-cron-2');
+    assert.deepEqual(cronCalls, ['gw-cron-1', 'gw-cron-2']);
+  } finally {
+    dispatcher.disconnect();
+  }
+
+  // 未注入 onCronChanged 时安全降级不抛错
+  const { deps: noCbDeps } = createMockDispatcherDeps();
+  noCbDeps.onCronChanged = undefined;
+  const noCbDispatcher = createGatewayEventDispatcher(noCbDeps);
+  try {
+    assert.doesNotThrow(() => {
+      noCbDispatcher.handleGatewayEvent({ type: 'cron.changed' }, 'gw-cron-3');
+    });
+  } finally {
+    noCbDispatcher.disconnect();
+  }
+});

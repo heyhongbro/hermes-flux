@@ -30,6 +30,12 @@ test('validateCronSchedule accepts standard cron, aliases, intervals and rejects
   assert.deepEqual(validateCronSchedule('every 0h'), { valid: false, reason: 'out_of_range' });
   assert.deepEqual(validateCronSchedule('every 0d'), { valid: false, reason: 'out_of_range' });
   assert.deepEqual(validateCronSchedule('0-100 * * * *'), { valid: false, reason: 'out_of_range' });
+  assert.deepEqual(validateCronSchedule('0-10/0 * * * *'), { valid: false, reason: 'out_of_range' });
+  assert.deepEqual(validateCronSchedule('1-2-3 * * * *'), { valid: false, reason: 'invalid_syntax' });
+  assert.deepEqual(validateCronSchedule('abc-2 * * * *'), { valid: false, reason: 'invalid_syntax' });
+  assert.deepEqual(validateCronSchedule('1-abc * * * *'), { valid: false, reason: 'invalid_syntax' });
+  assert.deepEqual(validateCronSchedule('99 * * * *'), { valid: false, reason: 'out_of_range' });
+  assert.deepEqual(validateCronSchedule('0 8 * * abc'), { valid: false, reason: 'invalid_syntax' });
 
   assert.equal(validateCronSchedule('0 8 * * 1-5').valid, true);
   assert.equal(validateCronSchedule('*/15 9-18 * * 0,7').valid, true);
@@ -198,4 +204,9 @@ test('computeRelativeFireDelta returns past, future, and now deltas across units
     unit: 'day',
     value: 2,
   });
+
+  // Weekdays & specific month mismatch branches + count clamping
+  const monthMiss = computeNextCronRuns('0 9 10 3 *', Date.UTC(2026, 11, 4, 0, 0, 0), 1, { utc: true });
+  assert.equal(new Date(monthMiss[0]).toISOString(), '2027-03-10T09:00:00.000Z');
+  assert.equal(computeNextCronRuns('0 9 * * *', Date.UTC(2026, 11, 4, 7, 30, 0), 25, { utc: true }).length, 20);
 });

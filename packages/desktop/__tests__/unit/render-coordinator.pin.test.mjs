@@ -837,6 +837,7 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
       let navUpdateCalls = 0;
       let leftSnapshotReads = 0;
       let syncPromptNavCalls = 0;
+      let autoSyncCalls = 0;
       let settleInitialBottomCalls = 0;
       let fullscreenAttrWrites = 0;
       const origHtmlSetAttr = htmlEl.setAttribute.bind(htmlEl);
@@ -888,6 +889,9 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
         syncPromptNavigator: () => {
           syncPromptNavCalls += 1;
         },
+        syncReactAutomation: () => {
+          autoSyncCalls += 1;
+        },
         settleInitialBottom: () => {
           settleInitialBottomCalls += 1;
         },
@@ -906,6 +910,7 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
       state.appUpdate = { status: 'downloading', downloadPercent: 20 };
 
       coordinator.render();
+      assert.equal(autoSyncCalls, 1);
       assert.equal(htmlEl.getAttribute('data-fullscreen'), 'false');
       assert.equal(fullscreenAttrWrites, 1);
       assert.equal(navUpdateCalls, 1);

@@ -1423,8 +1423,16 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
 
     logRender.debug('render', {
-      ms: Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - renderStartedAt) * 10) / 10,
-      messages: state.messages.length, messagesChanged, session: state.activeSessionId || '(none)', forcedBottom, pinBottom, anchor: streamAnchor.id,
+      ms:
+        Math.round(
+          ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - renderStartedAt) * 10,
+        ) / 10,
+      messages: state.messages.length,
+      messagesChanged,
+      session: state.activeSessionId || '(none)',
+      forcedBottom,
+      pinBottom,
+      anchor: streamAnchor.id,
     });
     lastRenderedScopeKey = currentScopeKey;
   }

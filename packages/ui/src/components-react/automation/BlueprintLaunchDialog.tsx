@@ -94,7 +94,32 @@ export function BlueprintLaunchForm({
     [bpText.promptTemplate, blueprint.slots, slotValues],
   );
 
-  const handleCreateCron = async (e: React.FormEvent): Promise<void> => {
+  const submitLaunchDraft = async (draft: {
+    readonly name: string;
+    readonly profile: string;
+    readonly schedule: string;
+    readonly prompt: string;
+    readonly deliver?: string;
+    readonly continuity: boolean;
+  }): Promise<void> => {
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      const res = await onCreateJob(draft);
+      if (res.ok) {
+        onNotify(t('automation.jobCreatedNotice', { name: draft.name }));
+        onCancel();
+      } else {
+        setErrorMsg(res.message || t('settings.loadFailed'));
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCreateCron = (e: React.FormEvent): void => {
     e.preventDefault();
     const slotCheck = validateBlueprintSlots(blueprint.slots, slotValues);
     if (!slotCheck.valid) {
@@ -110,29 +135,14 @@ export function BlueprintLaunchForm({
       setErrorMsg(t('automation.validationScheduleSyntax'));
       return;
     }
-
-    setErrorMsg(null);
-    setSubmitting(true);
-    try {
-      const res = await onCreateJob({
-        name: jobName.trim(),
-        profile,
-        schedule: schedule.trim(),
-        prompt: compiledPrompt || bpText.description || jobName.trim(),
-        deliver: deliver.trim() || undefined,
-        continuity,
-      });
-      if (res.ok) {
-        onNotify(t('automation.jobCreatedNotice', { name: jobName.trim() }));
-        onCancel();
-      } else {
-        setErrorMsg(res.message || t('settings.loadFailed'));
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSubmitting(false);
-    }
+    void submitLaunchDraft({
+      name: jobName.trim(),
+      profile,
+      schedule: schedule.trim(),
+      prompt: compiledPrompt || bpText.description || jobName.trim(),
+      deliver: deliver.trim() || undefined,
+      continuity,
+    });
   };
 
   const handlePrefillChat = (): void => {
@@ -148,7 +158,7 @@ export function BlueprintLaunchForm({
   };
 
   return (
-    <form className="flex flex-col gap-4" onSubmit={(e) => void handleCreateCron(e)}>
+    <form className="flex flex-col gap-4" onSubmit={handleCreateCron}>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldName')}</span>

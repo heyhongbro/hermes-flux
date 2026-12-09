@@ -68,22 +68,7 @@ export function CronJobCreateForm({
   const firstNextRun = nextRunPreview.length > 0 ? formatCompactTimestamp(nextRunPreview[0]) : null;
   const humanSchedule = formatScheduleHuman(schedule);
 
-  const handleSubmit = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    const draft: CronJobCreateDraft = {
-      name,
-      profile,
-      schedule,
-      prompt,
-      deliver: deliver.trim() || undefined,
-      repeat: repeat.trim() || undefined,
-      continuity,
-    };
-    const check = validateCronJobDraft(draft);
-    if (!check.valid) {
-      setErrors(check.errors);
-      return;
-    }
+  const submitValidatedDraft = async (draft: CronJobCreateDraft): Promise<void> => {
     setErrors({});
     setSubmitError(null);
     setSubmitting(true);
@@ -102,8 +87,27 @@ export function CronJobCreateForm({
     }
   };
 
+  const handleSubmit = (event: React.FormEvent): void => {
+    event.preventDefault();
+    const draft: CronJobCreateDraft = {
+      name,
+      profile,
+      schedule,
+      prompt,
+      deliver: deliver.trim() || undefined,
+      repeat: repeat.trim() || undefined,
+      continuity,
+    };
+    const check = validateCronJobDraft(draft);
+    if (!check.valid) {
+      setErrors(check.errors);
+      return;
+    }
+    void submitValidatedDraft(draft);
+  };
+
   return (
-    <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(e)}>
+    <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldName')}</span>
