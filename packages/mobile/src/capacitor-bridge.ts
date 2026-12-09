@@ -24,7 +24,7 @@
  * 3. 所有异步原生调用必须用 try/catch 包含并输出明确错误或安全降级，严禁未处理 Promise 拒绝。
  */
 
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Clipboard } from '@capacitor/clipboard';
 import { Browser } from '@capacitor/browser';
@@ -41,7 +41,11 @@ import {
   type SaveFilesBatchResult,
   type ShareFilesResult,
 } from '@hermes-flux/core';
-import { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
+import {
+  createMobileUpdater,
+  DEFAULT_FALLBACK_VERSION as BUILD_FALLBACK_APP_VERSION,
+  type MobileUpdateState,
+} from './mobileUpdater.js';
 export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
 
 export type PlatformType = 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
@@ -188,9 +192,25 @@ export interface HermesMobileBridge {
   listGatewaySecretKeys?(): Promise<string[]>;
   getUpdateState?(): Promise<MobileUpdateState>;
   checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
+  downloadUpdate?(): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
   onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
 }
+
+export interface ApkUpdaterPluginInterface {
+  downloadAndInstall(options: {
+    url: string;
+    sha256: string;
+    fileName: string;
+    version?: string;
+  }): Promise<{ status: string }>;
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: { percent?: number }) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeApkUpdater = registerPlugin<ApkUpdaterPluginInterface>('ApkUpdater');
 
 export interface CapacitorBridgePluginOverrides {
   platform?: string;
@@ -204,6 +224,7 @@ export interface CapacitorBridgePluginOverrides {
   network?: Pick<typeof Network, 'getStatus' | 'addListener'>;
   filesystem?: Pick<typeof Filesystem, 'readFile' | 'writeFile'>;
   share?: Pick<typeof Share, 'share'>;
+  apkUpdater?: ApkUpdaterPluginInterface;
   authTimeoutMs?: number;
   httpProxyTimeoutMs?: number;
 }
@@ -468,10 +489,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const bridge: HermesMobileBridge = {
     // 1. 系统与平台信息
     async getSystemInfo(): Promise<SystemInfo> {
-      let appVersion = '0.1.0';
+      let appVersion = BUILD_FALLBACK_APP_VERSION;
       try {
         const info = await capApp.getInfo();
-        appVersion = info.version || '0.1.0';
+        appVersion = info.version || BUILD_FALLBACK_APP_VERSION;
       } catch (err) {
         // gate-degrade: 版本号只用于显示；原生插件不可用（如浏览器直开）时回落默认值并留痕
         console.warn('[Mobile PAL] App.getInfo 不可用，版本号回落默认值:', describeError(err, 'unknown'));
@@ -1180,6 +1201,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       return mobileUpdater.checkForUpdates(options);
     },
 
+    async downloadUpdate(): Promise<MobileUpdateState> {
+      return mobileUpdater.downloadUpdate();
+    },
+
     async openUpdateUrl(url: string): Promise<boolean> {
       return mobileUpdater.openUpdateUrl(url);
     },
@@ -1189,20 +1214,42 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     },
   };
 
+  const apkUpdaterPlugin =
+    overrides?.apkUpdater ??
+    (currentPlatform === 'android' && checkPlugin('ApkUpdater') ? NativeApkUpdater : undefined);
+
   const mobileUpdater = createMobileUpdater({
     platform: currentPlatform,
     getAppVersion: async () => {
       try {
         const info = await capApp.getInfo();
-        return info.version || '0.1.0';
+        return info.version || BUILD_FALLBACK_APP_VERSION;
       } catch (err) {
         // gate-degrade: 原生版本插件不可用时安全回落默认版本号
         console.warn('[Mobile PAL] App.getInfo unavailable for updater:', describeError(err, 'unknown'));
-        return '0.1.0';
+        return BUILD_FALLBACK_APP_VERSION;
       }
     },
     fetchImpl: (...args: Parameters<typeof fetch>) => fetchWithTimeout(String(args[0]), args[1] ?? {}, 12000),
     openExternal: (url: string) => bridge.openExternal(url),
+    downloadAndInstallApk: apkUpdaterPlugin
+      ? async (req, onProgress) => {
+          let handle: PluginListenerHandle | undefined;
+          try {
+            handle = await apkUpdaterPlugin.addListener('downloadProgress', (ev) => {
+              if (typeof ev?.percent === 'number') {
+                onProgress(ev.percent);
+              }
+            });
+            return await apkUpdaterPlugin.downloadAndInstall(req);
+          } finally {
+            // gate-degrade: 监听句柄释放失败时仅记录警告，不影响更新结果返回
+            await handle?.remove().catch((err) => {
+              console.warn('[Mobile PAL] ApkUpdater removeListener degraded:', describeError(err, 'unknown'));
+            });
+          }
+        }
+      : undefined,
   });
 
   const logBridgeDegrade = (err: unknown): void => {

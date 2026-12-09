@@ -22,6 +22,7 @@ export type MobileUpdateStatus =
   | 'checking'
   | 'up-to-date'
   | 'available'
+  | 'downloading'
   | 'error';
 
 export interface MobileUpdateState {
@@ -34,9 +35,17 @@ export interface MobileUpdateState {
   readonly forceUpdate?: boolean;
   readonly combinedNotesMarkdown?: string;
   readonly downloadUrl?: string;
+  readonly downloadPercent?: number;
   readonly altStoreSourceUrl?: string;
   readonly checkedAt?: string;
   readonly errorMessage?: string;
+}
+
+export interface MobileNativeApkDownloadRequest {
+  readonly url: string;
+  readonly sha256: string;
+  readonly fileName: string;
+  readonly version?: string;
 }
 
 export interface MobileUpdaterDeps {
@@ -44,6 +53,10 @@ export interface MobileUpdaterDeps {
   readonly getAppVersion: () => Promise<string>;
   readonly fetchImpl?: typeof fetch;
   readonly openExternal: (url: string) => Promise<void>;
+  readonly downloadAndInstallApk?: (
+    req: MobileNativeApkDownloadRequest,
+    onProgress: (percent: number) => void,
+  ) => Promise<{ status: string }>;
   readonly updateOrigin?: string;
   readonly releaseRepo?: string;
 }
@@ -52,10 +65,16 @@ export interface MobileUpdater {
   getUpdateState(): Promise<MobileUpdateState>;
   onUpdateStateChange(listener: (state: MobileUpdateState) => void): () => void;
   checkForUpdates(options?: { locale?: UpdateLocale }): Promise<MobileUpdateState>;
+  downloadUpdate(): Promise<MobileUpdateState>;
   openUpdateUrl(url: string): Promise<boolean>;
 }
 
-const DEFAULT_FALLBACK_VERSION = '0.1.0';
+declare const __HERMES_APP_VERSION__: string | undefined;
+
+export const DEFAULT_FALLBACK_VERSION =
+  typeof __HERMES_APP_VERSION__ === 'string' && __HERMES_APP_VERSION__.trim()
+    ? __HERMES_APP_VERSION__.trim()
+    : '0.1.0';
 
 function resolveMobilePlatformKey(platform: string): UpdatePlatformKey {
   return platform === 'ios' ? 'ios-ipa' : 'android-apk';
@@ -86,6 +105,8 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
 
   const listeners = new Set<(next: MobileUpdateState) => void>();
   let inflightCheck: Promise<MobileUpdateState> | null = null;
+  let inflightDownload: Promise<MobileUpdateState> | null = null;
+  let pendingArtifactMeta: { fileName: string; sha256: string } | null = null;
 
   const setState = (next: MobileUpdateState): MobileUpdateState => {
     state = next;
@@ -164,21 +185,35 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
           const checkedAt = new Date().toISOString();
 
           if (evaluated.hasUpdate) {
+            const artifact = evaluated.artifact;
+            const canNativeApkInstall = Boolean(
+              platformKey === 'android-apk' &&
+                deps.downloadAndInstallApk &&
+                artifact?.url &&
+                artifact?.sha256,
+            );
+            pendingArtifactMeta = canNativeApkInstall && artifact
+              ? {
+                  fileName: artifact.file,
+                  sha256: artifact.sha256,
+                }
+              : null;
             return setState({
               status: 'available',
               currentVersion,
               platformKey,
-              canAutoInstall: false,
+              canAutoInstall: canNativeApkInstall,
               latestVersion: evaluated.latestVersion,
               minSupportedVersion: evaluated.minSupportedVersion,
               forceUpdate: evaluated.forceUpdate,
               combinedNotesMarkdown: evaluated.combinedNotesMarkdown,
-              downloadUrl: evaluated.artifact?.url,
-              altStoreSourceUrl: evaluated.artifact?.altStoreSourceUrl,
+              downloadUrl: artifact?.url,
+              altStoreSourceUrl: artifact?.altStoreSourceUrl,
               checkedAt,
             });
           }
 
+          pendingArtifactMeta = null;
           return setState({
             status: 'up-to-date',
             currentVersion,
@@ -204,6 +239,63 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
       })();
 
       return inflightCheck;
+    },
+
+    async downloadUpdate(): Promise<MobileUpdateState> {
+      if (inflightDownload) return inflightDownload;
+      if (
+        !deps.downloadAndInstallApk ||
+        state.platformKey !== 'android-apk' ||
+        !state.downloadUrl ||
+        !pendingArtifactMeta?.sha256
+      ) {
+        return state;
+      }
+      const downloadFn = deps.downloadAndInstallApk;
+      const snapshotBefore = state;
+      const artifactMeta = pendingArtifactMeta;
+      const downloadUrl = state.downloadUrl;
+
+      inflightDownload = (async () => {
+        setState({
+          ...snapshotBefore,
+          status: 'downloading',
+          downloadPercent: 0,
+          errorMessage: undefined,
+        });
+        try {
+          await downloadFn(
+            {
+              url: downloadUrl,
+              sha256: artifactMeta.sha256,
+              fileName: artifactMeta.fileName,
+              version: snapshotBefore.latestVersion,
+            },
+            (percent) => {
+              const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+              if (state.status === 'downloading' && state.downloadPercent !== clamped) {
+                setState({ ...state, downloadPercent: clamped });
+              }
+            },
+          );
+          return setState({
+            ...snapshotBefore,
+            status: 'available',
+            downloadPercent: 100,
+          });
+        // gate-degrade: 原生系统下载器失败时透出错误状态，同时保留 downloadUrl 兜底按钮
+        } catch (err) {
+          return setState({
+            ...snapshotBefore,
+            status: 'error',
+            errorMessage: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
+          inflightDownload = null;
+        }
+      })();
+
+      return inflightDownload;
     },
 
     async openUpdateUrl(url: string): Promise<boolean> {

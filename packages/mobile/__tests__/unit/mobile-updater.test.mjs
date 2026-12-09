@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   createCapacitorPlatformBridge,
   createMobileUpdater,
 } from '../../dist/capacitor-bridge.mjs';
+
+const TEST_ROOT_PKG = JSON.parse(
+  fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json'), 'utf8'),
+);
+const EXPECTED_BUILD_VERSION = String(TEST_ROOT_PKG.version || '0.1.0').trim().replace(/^v/, '');
 
 function makeValidManifest(latestVersion = '0.2.0') {
   return {
@@ -144,7 +152,7 @@ test('createMobileUpdater handles invalid manifest, non-Error throw, and global 
       getAppVersion: async () => '',
       openExternal: async () => {},
     });
-    assert.equal((await defaultFetchUpdater.getUpdateState()).currentVersion, '0.1.0');
+    assert.equal((await defaultFetchUpdater.getUpdateState()).currentVersion, EXPECTED_BUILD_VERSION);
     const failed = await defaultFetchUpdater.checkForUpdates();
     assert.equal(failed.status, 'error');
     assert.equal(failed.errorMessage, 'string-failure');
@@ -194,6 +202,153 @@ test('Capacitor bridge exposes getUpdateState, checkForUpdates, openUpdateUrl, a
     assert.equal(opened, true);
     assert.equal(openedUrls.length, 1);
     unsub?.();
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Android ApkUpdater native downloader enables canAutoInstall, reports progress, and falls back on error', async () => {
+  let progressCb;
+  const requests = [];
+  const updater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () =>
+      new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: async (req, onProgress) => {
+      requests.push(req);
+      progressCb = onProgress;
+      onProgress(42);
+      onProgress(100);
+      return { status: 'installer-launched' };
+    },
+  });
+
+  const avail = await updater.checkForUpdates({ locale: 'zh' });
+  assert.equal(avail.status, 'available');
+  assert.equal(avail.canAutoInstall, true);
+
+  const states = [];
+  updater.onUpdateStateChange((s) => states.push({ status: s.status, pct: s.downloadPercent }));
+  const done = await updater.downloadUpdate();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].sha256, 'a'.repeat(64));
+  assert.equal(typeof progressCb, 'function');
+  assert.ok(states.some((s) => s.status === 'downloading' && s.pct === 42));
+  assert.equal(done.status, 'available');
+  assert.equal(done.downloadPercent, 100);
+
+  const failingUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () =>
+      new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: async () => {
+      throw new Error('DownloadManager failed');
+    },
+  });
+  await failingUpdater.checkForUpdates({ locale: 'zh' });
+  const errState = await failingUpdater.downloadUpdate();
+  assert.equal(errState.status, 'error');
+  assert.equal(errState.errorMessage, 'DownloadManager failed');
+  assert.ok(errState.downloadUrl);
+
+  const noopUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+  });
+  assert.equal((await noopUpdater.downloadUpdate()).status, 'idle');
+
+  let resolveSlowDownload;
+  let slowCallCount = 0;
+  const slowUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: (req) => {
+      slowCallCount += 1;
+      assert.equal(req.fileName, 'Hermes-Flux-0.2.0-release.apk');
+      return new Promise((resolve) => {
+        resolveSlowDownload = resolve;
+      });
+    },
+  });
+  const slowAvail = await slowUpdater.checkForUpdates();
+  assert.equal(slowAvail.canAutoInstall, true);
+  const p1 = slowUpdater.downloadUpdate();
+  const p2 = slowUpdater.downloadUpdate();
+  assert.equal(slowCallCount, 1);
+  resolveSlowDownload({ status: 'installer-launched' });
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.downloadPercent, 100);
+  assert.deepEqual(r1, r2);
+});
+
+test('Capacitor bridge wires apkUpdater plugin, progress listener, remove error degrade, and getInfo fallback', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 });
+  const listeners = new Set();
+  const calls = [];
+  let failGetInfo = false;
+  let emptyVersion = false;
+
+  try {
+    const bridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => true,
+      app: {
+        getInfo: async () => {
+          if (failGetInfo) throw new Error('info-failed');
+          return { name: 'Hermes Flux', id: 'com.hermesflux.app', build: '100', version: emptyVersion ? '' : '0.1.0' };
+        },
+        minimizeApp: async () => {},
+        addListener: async () => ({ remove: async () => {} }),
+      },
+      apkUpdater: {
+        async downloadAndInstall(opts) {
+          calls.push(opts);
+          for (const fn of listeners) {
+            fn({ percent: 35 });
+            fn({});
+          }
+          return { status: 'installer-launched' };
+        },
+        async addListener(_eventName, fn) {
+          listeners.add(fn);
+          return {
+            async remove() {
+              listeners.delete(fn);
+              throw new Error('remove-failed');
+            },
+          };
+        },
+      },
+    });
+
+    const pcts = [];
+    const unsub = bridge.onUpdateStateChange?.((s) => {
+      if (s.status === 'downloading') pcts.push(s.downloadPercent);
+    });
+    const avail = await bridge.checkForUpdates?.({ locale: 'zh' });
+    assert.equal(avail?.canAutoInstall, true);
+    const dl = await bridge.downloadUpdate?.();
+    assert.equal(dl?.downloadPercent, 100);
+    assert.equal(calls.length, 1);
+    assert.ok(pcts.includes(35));
+    unsub?.();
+
+    emptyVersion = true;
+    const emptyCheck = await bridge.checkForUpdates?.();
+    assert.equal(emptyCheck?.currentVersion, EXPECTED_BUILD_VERSION);
+
+    failGetInfo = true;
+    const errCheck = await bridge.checkForUpdates?.();
+    assert.equal(errCheck?.currentVersion, EXPECTED_BUILD_VERSION);
   } finally {
     globalThis.fetch = prevFetch;
   }

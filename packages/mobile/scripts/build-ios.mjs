@@ -111,7 +111,18 @@ if (signingStatus.mode === 'unsigned') {
   console.log('  3. Running unsigned xcodebuild verification (CODE_SIGNING_ALLOWED=NO)...');
   const unsignedBuild = spawnSync(
     'xcodebuild',
-    ['-project', projectPath, '-scheme', 'App', '-destination', 'generic/platform=iOS', 'build', 'CODE_SIGNING_ALLOWED=NO'],
+    [
+      '-project',
+      projectPath,
+      '-scheme',
+      'App',
+      '-destination',
+      'generic/platform=iOS',
+      'build',
+      `MARKETING_VERSION=${appVersion}`,
+      `CURRENT_PROJECT_VERSION=${iosBuildNumber}`,
+      'CODE_SIGNING_ALLOWED=NO',
+    ],
     { cwd: iosDir, stdio: 'inherit', env },
   );
   if (unsignedBuild.error || unsignedBuild.status !== 0) {

@@ -50,6 +50,71 @@ export function assertReleaseVersionAlignment({
   return { ok: true, version: cleanRoot, tag: `v${cleanRoot}` };
 }
 
+/** 校验 Android build.gradle 能从 rootProject（packages/mobile/android）真实解析到根版本号。 */
+export function verifyAndroidGradleVersionResolution({ repoRoot = REPO_ROOT, expectedVersion }) {
+  const androidRoot = path.join(repoRoot, 'packages/mobile/android');
+  const gradlePath = path.join(androidRoot, 'app/build.gradle');
+  if (!fs.existsSync(gradlePath)) return;
+
+  const content = fs.readFileSync(gradlePath, 'utf8');
+  const fnMatch = /def\s+resolveMonorepoAppVersion\s*\(\s*\)\s*\{([\s\S]*?)\n\}/.exec(content);
+  if (!fnMatch) {
+    throw new Error('packages/mobile/android/app/build.gradle 缺少 resolveMonorepoAppVersion()');
+  }
+
+  const fnBody = fnMatch[1];
+  const fileRefs = [...fnBody.matchAll(/rootProject\.file\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
+  if (fileRefs.length === 0) {
+    throw new Error('packages/mobile/android/app/build.gradle 未声明 rootProject.file(...) 版本源');
+  }
+
+  const resolvedPkg = fileRefs
+    .map((rel) => path.resolve(androidRoot, rel))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!resolvedPkg) {
+    throw new Error(
+      `Android build.gradle 版本路径解析失败（rootProject=${androidRoot}，尝试路径: ${fileRefs.join(', ')}）`,
+    );
+  }
+
+  const parsed = JSON.parse(fs.readFileSync(resolvedPkg, 'utf8'));
+  const resolvedVersion = String(parsed?.version || '').trim().replace(/^v/, '');
+  if (resolvedVersion !== expectedVersion) {
+    throw new Error(
+      `Android build.gradle 解析到的版本 (${resolvedVersion}) 与根版本 (${expectedVersion}) 不一致`,
+    );
+  }
+}
+
+/** 校验 iOS Xcode 工程文件中的 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION 对齐。 */
+export function verifyIosProjectVersionAlignment({ repoRoot = REPO_ROOT, expectedVersion }) {
+  const pbxprojPath = path.join(repoRoot, 'packages/mobile/ios/App/App.xcodeproj/project.pbxproj');
+  if (!fs.existsSync(pbxprojPath)) return;
+
+  const content = fs.readFileSync(pbxprojPath, 'utf8');
+  const marketingMatches = [...content.matchAll(/MARKETING_VERSION\s*=\s*([^;]+);/g)].map((m) => m[1].trim());
+  const buildMatches = [...content.matchAll(/CURRENT_PROJECT_VERSION\s*=\s*([^;]+);/g)].map((m) => m[1].trim());
+
+  if (marketingMatches.length === 0 || buildMatches.length === 0) {
+    throw new Error('iOS project.pbxproj 缺少 MARKETING_VERSION 或 CURRENT_PROJECT_VERSION');
+  }
+
+  for (const mv of marketingMatches) {
+    if (mv !== expectedVersion) {
+      throw new Error(`iOS project.pbxproj MARKETING_VERSION (${mv}) 与根版本 (${expectedVersion}) 不一致`);
+    }
+  }
+
+  const expectedBuildCode = String(computeNumericBuildCode(expectedVersion));
+  for (const bv of buildMatches) {
+    if (bv !== expectedBuildCode) {
+      throw new Error(
+        `iOS project.pbxproj CURRENT_PROJECT_VERSION (${bv}) 与期望构建号 (${expectedBuildCode}) 不一致`,
+      );
+    }
+  }
+}
+
 /** 从仓库读取根与所有 workspace package.json 并执行版本一致性校验。 */
 export function verifyRepoVersionAlignment({ repoRoot = REPO_ROOT, tag = '' } = {}) {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
@@ -62,11 +127,14 @@ export function verifyRepoVersionAlignment({ repoRoot = REPO_ROOT, tag = '' } = 
       workspaceVersions[parsed.name || pkg] = parsed.version;
     }
   }
-  return assertReleaseVersionAlignment({
+  const result = assertReleaseVersionAlignment({
     tag,
     rootVersion: rootPkg.version,
     workspaceVersions,
   });
+  verifyAndroidGradleVersionResolution({ repoRoot, expectedVersion: result.version });
+  verifyIosProjectVersionAlignment({ repoRoot, expectedVersion: result.version });
+  return result;
 }
 
 /** 计算 SemVer 对应的单调 Android/iOS 数字构建号。 */

@@ -268,7 +268,7 @@ export function MobileSettingsPage({
             badgeTone={aboutUpdateBadge ? 'info' : undefined}
             badgeDot={Boolean(aboutUpdateBadge)}
             badgeTestId={aboutUpdateBadge ? 'mobile-settings-about-update-badge' : undefined}
-            summary={aboutUpdateBadge ? undefined : `v${snapshot.appVersion || '0.1.0'}`}
+            summary={aboutUpdateBadge ? undefined : snapshot.appVersion ? `v${snapshot.appVersion}` : undefined}
             testId="mobile-settings-row-about"
             onClick={() => onSelectSubpage('about')}
           />
@@ -740,7 +740,7 @@ export function MobileSettingsPage({
       <div className="m-settings-card">
         <div className="m-settings-kv-row">
           <span className="m-settings-kv-row__label">{t('mobile.settings.version')}</span>
-          <span className="m-settings-kv-row__val">{snapshot.appVersion || '0.1.0'}</span>
+          <span className="m-settings-kv-row__val">{snapshot.appVersion || t('settings.aboutVersionUnknown')}</span>
         </div>
         <div className="m-settings-kv-row">
           <span className="m-settings-kv-row__label">{t('mobile.settings.platform')}</span>
