@@ -972,6 +972,14 @@ async function start() {
           'Content-Type': 'application/json',
           'X-Flux-Secret-Token': secretToken,
         });
+        const relayPost = async (pathname, payload) => {
+          const r = await fetch(pathname, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {}),
+          });
+          return await r.json();
+        };
         window.hermesDesktop = {
           getSystemInfo: async () => ({ platform: 'windows', arch: 'x64' }),
           isMaximized: async () => false,
@@ -1215,14 +1223,13 @@ async function start() {
             const r = await fetch('/__relay/status');
             return await r.json();
           },
-          relayLogin: async (input) => {
-            const r = await fetch('/__relay/login', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(input || {}),
-            });
-            return await r.json();
-          },
+          relayLogin: (input) => relayPost('/__relay/login', input),
+          relayRequestOtp: (input) => relayPost('/__relay/otp-request', input),
+          relayVerifyOtp: (input) => relayPost('/__relay/otp-verify', input),
+          relayCreatePreAuthKey: (input) => relayPost('/__relay/pre-auth-key', input),
+          relayRenameInstance: (input) => relayPost('/__relay/rename-instance', input),
+          relayUnbindInstance: (input) => relayPost('/__relay/unbind-instance', input),
+          relayRevokeDevice: (input) => relayPost('/__relay/revoke-device', input),
           relayLogout: async () => {
             const r = await fetch('/__relay/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
             return await r.json();

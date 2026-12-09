@@ -521,6 +521,12 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     assert.match(injectCode, /if\s*\(sourcePath\)\s*\{/);
     assert.match(injectCode, /!remoteUrl\s*&&\s*!content/);
     assert.match(injectCode, /if\s*\(!r\.ok\)/);
+    assert.match(injectCode, /relayRequestOtp\s*:/);
+    assert.match(injectCode, /relayVerifyOtp\s*:/);
+    assert.match(injectCode, /relayCreatePreAuthKey\s*:/);
+    assert.match(injectCode, /relayRenameInstance\s*:/);
+    assert.match(injectCode, /relayUnbindInstance\s*:/);
+    assert.match(injectCode, /relayRevokeDevice\s*:/);
 
     // 重连跨 Origin（空密码）绝不得将主网关 Cookie 发送到 binGwPort 的 /api/auth/ws-ticket，且须要求输入凭据
     const crossReconnect = await postJson('/__gw/auth', { url: `http://127.0.0.1:${binGwPort}` });
@@ -878,6 +884,12 @@ test('createRelayBrowserBridge handles /__relay/* HTTP routes and custom WS upgr
       svc: {
         getStatus: async () => ({ loggedIn: false, instances: [] }),
         login: async (b) => ({ ok: true, email: b.email }),
+        requestOtp: async (b) => ({ ok: true, email: b.email, expiresInSec: 300 }),
+        verifyOtp: async (b) => ({ ok: true, email: b.email, code: b.code }),
+        createPreAuthKey: async (b) => ({ ok: true, preAuthKey: 'pak_1', ttlSec: b?.ttlSec ?? 600 }),
+        renameInstance: async (b) => ({ ok: true, instanceId: b.instanceId, displayName: b.displayName }),
+        unbindInstance: async (b) => ({ ok: true, unbound: b.instanceId }),
+        revokeDevice: async (b) => ({ ok: true, revoked: b.deviceId }),
         logout: async () => ({ ok: true }),
         refreshInstances: async () => ({ ok: true }),
         connectInstance: async (b) =>
@@ -909,11 +921,23 @@ test('createRelayBrowserBridge handles /__relay/* HTTP routes and custom WS upgr
   assert.equal(await fakeRelay.handleHttpRoute('/other', {}, sendJson), false);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/status', {}, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/login', { email: 'a@b' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/otp-request', { email: 'a@b' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/otp-verify', { email: 'a@b', code: '123456' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/pre-auth-key', { ttlSec: 300 }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/rename-instance', { instanceId: 'inst_ok', displayName: 'Box' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/unbind-instance', { instanceId: 'inst_ok' }, sendJson), true);
+  assert.equal(await fakeRelay.handleHttpRoute('/__relay/revoke-device', { deviceId: 'dev_1' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/refresh', {}, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/connect', { instanceId: 'inst_ok' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/disconnect', { instanceId: 'inst_ok' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/logout', {}, sendJson), true);
-  assert.equal(results.length, 6);
+  assert.equal(results.length, 12);
+  assert.deepEqual(results[2], { ok: true, email: 'a@b', expiresInSec: 300 });
+  assert.deepEqual(results[3], { ok: true, email: 'a@b', code: '123456' });
+  assert.deepEqual(results[4], { ok: true, preAuthKey: 'pak_1', ttlSec: 300 });
+  assert.deepEqual(results[5], { ok: true, instanceId: 'inst_ok', displayName: 'Box' });
+  assert.deepEqual(results[6], { ok: true, unbound: 'inst_ok' });
+  assert.deepEqual(results[7], { ok: true, revoked: 'dev_1' });
 
   await fakeRelay.ensureRelayTunnelForUrl('https://inst_ok.relay.hermes.internal');
   await assert.rejects(() => fakeRelay.ensureRelayTunnelForUrl('https://inst_fail.relay.hermes.internal'));

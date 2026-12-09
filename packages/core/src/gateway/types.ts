@@ -89,6 +89,29 @@ export interface GatewayRestProxyRequest {
 
 export type GatewayRestProxy = (request: GatewayRestProxyRequest) => Promise<unknown>;
 
+export const DEFAULT_GATEWAY_WEB_PORT = 9119;
+
+/**
+ * 识别 WebSocket URL 协议头（大小写不敏感，非 ws/wss 返回 null）。
+ */
+export function detectWebsocketScheme(rawUrl: string): 'ws' | 'wss' | null {
+  const trimmed = rawUrl.trim();
+  if (/^wss:\/\//i.test(trimmed)) return 'wss';
+  if (/^ws:\/\//i.test(trimmed)) return 'ws';
+  return null;
+}
+
+/**
+ * 将 ws:// / wss:// URL 转换为对应的 http:// / https:// URL，保留路径与端口。
+ */
+export function convertWsToHttpUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/^ws(s?):\/\//i, (_match, secure: string) =>
+    secure ? 'https://' : 'http://',
+  );
+}
+
 /**
  * 将网关地址归一化为小写 HTTP Origin（用于同源约束校验，而非缓存身份主键）。
  */

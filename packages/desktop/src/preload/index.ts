@@ -139,6 +139,28 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     email: string;
     password: string;
   }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayRequestOtp?: (input: {
+    controlPlaneUrl?: string;
+    email: string;
+  }) => Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+  relayVerifyOtp?: (input: {
+    controlPlaneUrl?: string;
+    email: string;
+    code: string;
+  }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayCreatePreAuthKey?: (input?: {
+    ttlSec?: number;
+  }) => Promise<{ ok: boolean; preAuthKey?: string; expiresAtMs?: number; ttlSec?: number; error?: string }>;
+  relayRenameInstance?: (input: {
+    instanceId: string;
+    displayName: string | null;
+  }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayUnbindInstance?: (input: {
+    instanceId: string;
+  }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayRevokeDevice?: (input: {
+    deviceId: string;
+  }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
   relayLogout?: () => Promise<{ ok: boolean }>;
   relayRefreshInstances?: () => Promise<{
     ok: boolean;
@@ -229,6 +251,12 @@ const bridge: HermesDesktopBridge = {
   clearGatewayCookie: (originOrUrl: string) => ipcRenderer.invoke('gateway:clear-cookie', originOrUrl),
   relayGetAccountStatus: () => ipcRenderer.invoke('relay:account-status'),
   relayLogin: (input) => ipcRenderer.invoke('relay:account-login', input),
+  relayRequestOtp: (input) => ipcRenderer.invoke('relay:request-otp', input),
+  relayVerifyOtp: (input) => ipcRenderer.invoke('relay:verify-otp', input),
+  relayCreatePreAuthKey: (input) => ipcRenderer.invoke('relay:create-pre-auth-key', input),
+  relayRenameInstance: (input) => ipcRenderer.invoke('relay:rename-instance', input),
+  relayUnbindInstance: (input) => ipcRenderer.invoke('relay:unbind-instance', input),
+  relayRevokeDevice: (input) => ipcRenderer.invoke('relay:revoke-device', input),
   relayLogout: () => ipcRenderer.invoke('relay:account-logout'),
   relayRefreshInstances: () => ipcRenderer.invoke('relay:refresh-instances'),
   relayConnectInstance: (input) => ipcRenderer.invoke('relay:connect-instance', input),

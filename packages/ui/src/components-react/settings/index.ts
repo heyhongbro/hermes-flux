@@ -120,6 +120,9 @@ export {
   type SkillRow,
   type RelayAccountInstanceView,
   type RelayAccountSnapshot,
+  type RelayBindingCodeView,
+  type RelayDeviceView,
   type RelayLoginDraft,
+  type RelayUsageView,
 } from './settingsModel.js';
-export { RelayAccountSection } from './RelayAccountSection.js';
+export { CloudSettingsPanel } from './CloudSettingsPanel.js';

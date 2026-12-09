@@ -20,14 +20,34 @@ export interface RelayAccountDevice {
   readonly revocationEpoch: number;
 }
 
+export interface RelayUsageSummary {
+  readonly monthlyBytes: number;
+  readonly limitBytes: number;
+}
+
+export interface RelayPreAuthKeyResult {
+  readonly ok: boolean;
+  readonly preAuthKey: string;
+  readonly expiresAtMs: number;
+  readonly ttlSec: number;
+}
+
+export interface RelayOtpRequestResult {
+  readonly ok: boolean;
+  readonly expiresInSec: number;
+}
+
 export interface RelayAccountInstance {
   readonly instanceId: string;
   readonly hostname: string;
+  readonly displayName?: string | null;
   readonly gwPubKeyHex: string;
   readonly activePopId: string | null;
   readonly standbyPopId: string | null;
   readonly activePopRegion: string | null;
   readonly activePopHealthy: boolean;
+  readonly online?: boolean;
+  readonly lastSeenMs?: number | null;
   readonly devices: readonly RelayAccountDevice[];
 }
 
@@ -35,7 +55,9 @@ export interface RelayAccountOverview {
   readonly ok: boolean;
   readonly user: RelayAccountUser;
   readonly quotaPolicy: Record<string, unknown>;
+  readonly usage?: RelayUsageSummary;
   readonly instances: readonly RelayAccountInstance[];
+  readonly devices?: readonly RelayAccountDevice[];
 }
 
 export interface RelayLoginResult {
@@ -78,10 +100,40 @@ export interface RelayAccountClient {
     email: string;
     password: string;
   }): Promise<RelayLoginResult>;
+  requestOtp(input: {
+    controlPlaneUrl?: string;
+    email: string;
+  }): Promise<RelayOtpRequestResult>;
+  verifyOtp(input: {
+    controlPlaneUrl?: string;
+    email: string;
+    code: string;
+  }): Promise<RelayLoginResult>;
+  createPreAuthKey(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    ttlSec?: number;
+  }): Promise<RelayPreAuthKeyResult>;
   getMe(input: {
     controlPlaneUrl?: string;
     sessionToken: string;
   }): Promise<RelayAccountOverview>;
+  renameInstance(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    instanceId: string;
+    displayName: string | null;
+  }): Promise<{ ok: boolean; instanceId: string; displayName: string | null }>;
+  unbindInstance(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    instanceId: string;
+  }): Promise<{ ok: boolean; instanceId: string; revokedDeviceIds: readonly string[] }>;
+  revokeUserDevice(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    deviceId: string;
+  }): Promise<{ ok: boolean; deviceId: string; instanceId: string; revocationEpoch: number }>;
   logout(input: {
     controlPlaneUrl?: string;
     sessionToken: string;
@@ -182,91 +234,164 @@ async function requestJson<T>(
   return parsed as T;
 }
 
+async function callControlPlane<T>(
+  fetchImpl: typeof fetch,
+  opts: {
+    controlPlaneUrl?: string;
+    path: string;
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    sessionToken?: string;
+    body?: Record<string, unknown>;
+  },
+): Promise<T> {
+  const base = normalizeControlPlaneUrl(opts.controlPlaneUrl);
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (opts.sessionToken !== undefined) {
+    headers.authorization = `Bearer ${opts.sessionToken}`;
+  }
+  const init: RequestInit = { method: opts.method, headers };
+  if (opts.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  return requestJson<T>(fetchImpl, `${base}${opts.path}`, init);
+}
+
 export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): RelayAccountClient {
   const fetchImpl: typeof fetch =
     opts?.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
 
   return {
     async login(input) {
-      const base = normalizeControlPlaneUrl(input.controlPlaneUrl);
-      return requestJson<RelayLoginResult>(fetchImpl, `${base}/v1/auth/login`, {
+      return callControlPlane<RelayLoginResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/auth/login',
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({
+        body: {
           email: input.email.trim(),
           password: input.password,
-        }),
+        },
+      });
+    },
+
+    async requestOtp(input) {
+      return callControlPlane<RelayOtpRequestResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/auth/otp/request',
+        method: 'POST',
+        body: {
+          email: input.email.trim(),
+        },
+      });
+    },
+
+    async verifyOtp(input) {
+      return callControlPlane<RelayLoginResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/auth/otp/verify',
+        method: 'POST',
+        body: {
+          email: input.email.trim(),
+          code: input.code.trim(),
+        },
+      });
+    },
+
+    async createPreAuthKey(input) {
+      return callControlPlane<RelayPreAuthKeyResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/auth/pre-auth-keys',
+        method: 'POST',
+        sessionToken: input.sessionToken,
+        body: input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {},
       });
     },
 
     async getMe(input) {
-      const base = normalizeControlPlaneUrl(input.controlPlaneUrl);
-      return requestJson<RelayAccountOverview>(fetchImpl, `${base}/v1/me`, {
+      return callControlPlane<RelayAccountOverview>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/me',
         method: 'GET',
-        headers: {
-          accept: 'application/json',
-          authorization: `Bearer ${input.sessionToken}`,
-        },
+        sessionToken: input.sessionToken,
       });
     },
 
-    async logout(input) {
-      const base = normalizeControlPlaneUrl(input.controlPlaneUrl);
-      return requestJson<{ ok: boolean }>(fetchImpl, `${base}/v1/auth/logout`, {
-        method: 'POST',
-        headers: {
-          accept: 'application/json',
-          authorization: `Bearer ${input.sessionToken}`,
+    async renameInstance(input) {
+      return callControlPlane<{ ok: boolean; instanceId: string; displayName: string | null }>(
+        fetchImpl,
+        {
+          controlPlaneUrl: input.controlPlaneUrl,
+          path: `/v1/me/instances/${encodeURIComponent(input.instanceId)}`,
+          method: 'PATCH',
+          sessionToken: input.sessionToken,
+          body: { displayName: input.displayName },
         },
+      );
+    },
+
+    async unbindInstance(input) {
+      return callControlPlane<{ ok: boolean; instanceId: string; revokedDeviceIds: readonly string[] }>(
+        fetchImpl,
+        {
+          controlPlaneUrl: input.controlPlaneUrl,
+          path: `/v1/me/instances/${encodeURIComponent(input.instanceId)}`,
+          method: 'DELETE',
+          sessionToken: input.sessionToken,
+        },
+      );
+    },
+
+    async revokeUserDevice(input) {
+      return callControlPlane<{ ok: boolean; deviceId: string; instanceId: string; revocationEpoch: number }>(
+        fetchImpl,
+        {
+          controlPlaneUrl: input.controlPlaneUrl,
+          path: `/v1/me/devices/${encodeURIComponent(input.deviceId)}`,
+          method: 'DELETE',
+          sessionToken: input.sessionToken,
+        },
+      );
+    },
+
+    async logout(input) {
+      return callControlPlane<{ ok: boolean }>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/auth/logout',
+        method: 'POST',
+        sessionToken: input.sessionToken,
       });
     },
 
     async authorizeDevice(input) {
-      const base = normalizeControlPlaneUrl(input.controlPlaneUrl);
-      return requestJson<{ ok: boolean; device: RelayAccountDevice }>(
-        fetchImpl,
-        `${base}/v1/instances/${encodeURIComponent(input.instanceId)}/devices`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json',
-            authorization: `Bearer ${input.sessionToken}`,
-          },
-          body: JSON.stringify({
-            ...(input.deviceId ? { device_id: input.deviceId } : {}),
-            client_pub_key_hex: input.clientPubKeyHex,
-            label: input.label,
-          }),
+      return callControlPlane<{ ok: boolean; device: RelayAccountDevice }>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: `/v1/instances/${encodeURIComponent(input.instanceId)}/devices`,
+        method: 'POST',
+        sessionToken: input.sessionToken,
+        body: {
+          ...(input.deviceId ? { device_id: input.deviceId } : {}),
+          client_pub_key_hex: input.clientPubKeyHex,
+          label: input.label,
         },
-      );
+      });
     },
 
     async revokeDevice(input) {
-      const base = normalizeControlPlaneUrl(input.controlPlaneUrl);
-      return requestJson<{ ok: boolean; deviceId: string; revocationEpoch: number }>(
-        fetchImpl,
-        `${base}/v1/instances/${encodeURIComponent(input.instanceId)}/devices/${encodeURIComponent(input.deviceId)}/revoke`,
-        {
-          method: 'POST',
-          headers: {
-            accept: 'application/json',
-            authorization: `Bearer ${input.sessionToken}`,
-          },
-        },
-      );
+      return callControlPlane<{ ok: boolean; deviceId: string; revocationEpoch: number }>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: `/v1/instances/${encodeURIComponent(input.instanceId)}/devices/${encodeURIComponent(input.deviceId)}/revoke`,
+        method: 'POST',
+        sessionToken: input.sessionToken,
+      });
     },
 
     async assignClientTicket(input) {
-      const base = normalizeControlPlaneUrl(input.controlPlaneUrl);
-      return requestJson<RelayAssignTicketResult>(fetchImpl, `${base}/v1/scheduler/assign`, {
+      return callControlPlane<RelayAssignTicketResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/scheduler/assign',
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json',
-          authorization: `Bearer ${input.sessionToken}`,
-        },
-        body: JSON.stringify({
+        sessionToken: input.sessionToken,
+        body: {
           instance_id: input.instanceId,
           role: 'client',
           device_id: input.deviceId,
@@ -274,7 +399,7 @@ export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): R
           ...(input.excludePopIds && input.excludePopIds.length > 0
             ? { exclude_pop_ids: input.excludePopIds }
             : {}),
-        }),
+        },
       });
     },
   };

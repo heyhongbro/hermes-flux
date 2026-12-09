@@ -1243,10 +1243,8 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     },
     onSelectSettingsSubpage: (subpage) => {
       settingsSubpage = subpage;
-      if (subpage === 'providers') {
-        deps.ensureSettingsSectionData('providers');
-      } else if (subpage === 'projects') {
-        deps.ensureSettingsSectionData('projects');
+      if (subpage === 'providers' || subpage === 'projects' || subpage === 'gateway' || subpage === 'cloud') {
+        deps.ensureSettingsSectionData(subpage);
       }
       deps.render();
     },

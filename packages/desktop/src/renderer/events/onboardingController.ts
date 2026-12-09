@@ -18,6 +18,7 @@
  * - 遵循三要素中文注释规范。
  */
 
+import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import type { AppState } from '../state/appState.js';
 import type { I18nKey } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
@@ -31,10 +32,11 @@ export interface OnboardingControllerDeps {
   testConnection: (url: string, user: string, pass: string) => Promise<{ ok?: boolean; message?: string; latency?: number }>;
   switchApproval: (mode: AppState['approvalMode']) => Promise<void>;
   getDesktopApi: () => HermesDesktopBridge | undefined;
-  t: (key: I18nKey) => string;
+  t: (key: I18nKey, params?: Record<string, string | number>) => string;
   fetchModelOptions?: () => Promise<void>;
   hideModelCascade?: () => void;
   resetModelSearchOnOpen?: () => void;
+  onOpenCloudSettings?: () => void;
 }
 
 export interface OnboardingController {
@@ -87,6 +89,19 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
     }
 
     // 2. Onboarding Live Inputs & Double Binding
+    const syncWsWarning = (rawUrl: string): void => {
+      const wsWarning = doc.getElementById('onboarding-ws-warning');
+      const wsScheme = detectWebsocketScheme(rawUrl);
+      if (wsWarning) {
+        wsWarning.style.display = wsScheme ? 'flex' : 'none';
+      }
+      const convertBtn = doc.getElementById('btn-convert-ws-url');
+      if (convertBtn && wsScheme) {
+        convertBtn.textContent = t('settings.gatewayConvertWsBtn', {
+          scheme: wsScheme === 'wss' ? 'https://' : 'http://',
+        });
+      }
+    };
     const obUrlInput = doc.getElementById('onboarding-gateway-url') as HTMLInputElement | null;
     if (obUrlInput) {
       obUrlInput.oninput = () => {
@@ -95,6 +110,32 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
           localStorage.setItem('hermes_flux_gateway_url', state.gatewayUrl);
           localStorage.setItem('hermes_aura_gateway_url', state.gatewayUrl);
         }
+        syncWsWarning(state.gatewayUrl);
+      };
+    }
+    syncWsWarning(obUrlInput?.value || state.gatewayUrl || '');
+
+    const convertWsBtn = doc.getElementById('btn-convert-ws-url');
+    if (convertWsBtn) {
+      convertWsBtn.onclick = () => {
+        const currentUrl = obUrlInput?.value || state.gatewayUrl || '';
+        const converted = convertWsToHttpUrl(currentUrl);
+        if (obUrlInput) {
+          obUrlInput.value = converted;
+        }
+        state.gatewayUrl = converted;
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('hermes_flux_gateway_url', converted);
+          localStorage.setItem('hermes_aura_gateway_url', converted);
+        }
+        syncWsWarning(converted);
+      };
+    }
+
+    const openCloudBtn = doc.getElementById('btn-open-cloud-settings');
+    if (openCloudBtn) {
+      openCloudBtn.onclick = () => {
+        deps.onOpenCloudSettings?.();
       };
     }
     const obUserInput = doc.getElementById('onboarding-username') as HTMLInputElement | null;
@@ -123,6 +164,8 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
           localStorage.setItem('hermes_aura_profile', state.profileName);
         }
       };
+    } else if (!state.profileName) {
+      state.profileName = 'default';
     }
 
     // 3. Onboarding Buttons
@@ -148,11 +191,9 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
             localStorage.setItem('hermes_flux_username', userInput);
             localStorage.setItem('hermes_aura_username', userInput);
           }
-          if (profileInput !== undefined) {
-            state.profileName = profileInput || 'default';
-            localStorage.setItem('hermes_flux_profile', state.profileName);
-            localStorage.setItem('hermes_aura_profile', state.profileName);
-          }
+          state.profileName = (profileInput || state.profileName || 'default').trim() || 'default';
+          localStorage.setItem('hermes_flux_profile', state.profileName);
+          localStorage.setItem('hermes_aura_profile', state.profileName);
         }
         if (passInput !== undefined) {
           state.password = passInput;
@@ -179,7 +220,8 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
         state.gatewayUrl = urlInput;
         state.username = (doc.getElementById('onboarding-username') as HTMLInputElement)?.value || '';
         state.password = (doc.getElementById('onboarding-password') as HTMLInputElement)?.value || '';
-        state.profileName = (doc.getElementById('onboarding-profile-name') as HTMLInputElement)?.value || 'default';
+        const profileInputVal = (doc.getElementById('onboarding-profile-name') as HTMLInputElement | null)?.value;
+        state.profileName = (profileInputVal || state.profileName || 'default').trim() || 'default';
         syncGatewaySecret(urlInput, state.password);
         connect();
       };

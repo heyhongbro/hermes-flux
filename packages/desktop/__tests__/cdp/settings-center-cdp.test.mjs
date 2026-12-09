@@ -166,12 +166,12 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   const navIds = await evaluate(
     'Array.from(document.querySelectorAll("[data-settings-section]")).map((node) => node.getAttribute("data-settings-section"))',
   );
-  assert.deepEqual(navIds, ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'about']);
+  assert.deepEqual(navIds, ['general', 'appearance', 'gateway', 'cloud', 'projects', 'providers', 'agents', 'about']);
 
   const navText = await evaluate(
     'document.querySelector("[data-settings-section]").closest("nav").textContent',
   );
-  assert.ok(!/OPENCHAMBER|Tunnels|Web Search/i.test(navText), `导航不得残留竞品域: ${navText}`);
+  assert.ok(!/OPENCHAMBER|Tunnels|Web Search|(?<!Flux )Hermes Cloud/i.test(navText), `导航不得残留竞品或旧品牌词: ${navText}`);
 
   const emojiFree = await evaluate(`(() => {
     const nav = document.querySelector('[data-settings-section]').closest('nav');
@@ -180,7 +180,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   })()`);
   assert.equal(emojiFree, true, '导航图标不得是 emoji');
   const iconCount = await evaluate('document.querySelectorAll("[data-settings-section] svg").length');
-  assert.equal(iconCount, 7, '每个导航项必须有一个 lucide SVG 图标');
+  assert.equal(iconCount, 8, '每个导航项必须有一个 lucide SVG 图标');
 
   const settle = async () => {
     await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -296,6 +296,15 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   // 网关页：表单与状态必须真实可见
   await evaluate('document.querySelector("[data-settings-section=gateway]").click()');
   await waitFor('Boolean(document.getElementById("settings-gateway-url"))', '连接表单出现');
+  assert.equal(await evaluate('Boolean(document.getElementById("settings-gateway-profile"))'), false, '网关页不应暴露默认 Profile 配置项');
+
+  // Cloud 页：独立的 Hermes Flux Cloud 分区，支持邮箱验证码登录与扁平排版
+  await evaluate('document.querySelector("[data-settings-section=cloud]").click()');
+  await waitFor('Boolean(document.querySelector("[data-testid=cloud-settings-panel]"))', 'Cloud 设置面板出现');
+  const cloudSurfaceCount = await evaluate('document.querySelectorAll("[data-testid=cloud-settings-panel] [data-atom=surface]").length');
+  assert.equal(cloudSurfaceCount, 0, 'Cloud 面板必须保持扁平无高亮框');
+  await evaluate('document.querySelector("[data-settings-section=gateway]").click()');
+  await waitFor('Boolean(document.getElementById("settings-gateway-url"))', '切回网关连接页');
 
   // 截图留证。headless 截图可能返回上一帧，必须先等两帧 rAF + 一次样式提交，
   // 否则会拍到"内容已切换、导航高亮还没重绘"的中间态（实测踩到）。

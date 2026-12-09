@@ -184,7 +184,7 @@ test('设置中心关闭时必须渲染空 DOM（不保留隐藏壳）', () => {
 test('导航只有真实能力域：不出现竞品分组名，也不出现任何占位域', () => {
   setLocale('zh-CN');
   const html = render();
-  assert.equal(SETTINGS_SECTIONS.length, 7);
+  assert.equal(SETTINGS_SECTIONS.length, 8);
   for (const section of SETTINGS_SECTIONS) assert.ok(html.includes(`data-settings-section="${section.id}"`), `缺少导航项 ${section.id}`);
   for (const banned of ['OPENCHAMBER', 'tunnels', 'websearch', 'notifications', 'usage', 'keybindings']) {
     assert.equal(html.includes(banned), false, `导航不得残留竞品域 ${banned}`);
@@ -1124,7 +1124,7 @@ test('设置域注册表：未知 section 回落到第一个域，旧 connection
 
   setLocale('zh-CN');
   const translate = (key) => t(key);
-  assert.equal(filterSettingsSections(SETTINGS_SECTIONS, '', translate).length, 7);
+  assert.equal(filterSettingsSections(SETTINGS_SECTIONS, '', translate).length, 8);
   assert.deepEqual(
     filterSettingsSections(SETTINGS_SECTIONS, '提供方', translate).map((section) => section.id),
     ['providers'],
@@ -2621,6 +2621,7 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
     readSettingsSource('SettingsModal.tsx'),
     readSettingsSource('GeneralSettingsPanel.tsx'),
     readSettingsSource('GatewaySettingsPanel.tsx'),
+    readSettingsSource('CloudSettingsPanel.tsx'),
     readSettingsSource('BotManagerView.tsx'),
     readSettingsSource('ProvidersAdminPanel.tsx'),
     readSettingsSource('ModelPicker.tsx'),

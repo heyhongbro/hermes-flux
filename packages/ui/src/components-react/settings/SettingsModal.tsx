@@ -1,5 +1,5 @@
 ﻿import * as React from 'react';
-import { Bot, Check, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Bot, Check, Cloud, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import type { I18nKey } from '../../i18n/index.js';
 import { SKINS, SKIN_ALIASES, type SkinId } from '../../tokens/skins.js';
@@ -47,11 +47,13 @@ import {
 import { SettingsGatewayScopeBar } from './SettingsGatewayScopeBar.js';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from './GatewaySettingsPanel.js';
+import { CloudSettingsPanel } from './CloudSettingsPanel.js';
 import { createJumpScheduler, type JumpScheduler } from './jumpScheduler.js';
 
 const ICONS: Record<SettingsIconName, React.ComponentType<{ size?: number; className?: string }>> = {
   sliders: SlidersHorizontal,
   palette: Palette,
+  cloud: Cloud,
   folder: Folder,
   key: KeyRound,
   bot: Bot,
@@ -706,6 +708,8 @@ function renderPanel(
       return <AppearancePanel snapshot={snapshot} actions={actions} />;
     case 'gateway':
       return <GatewaySettingsPanel snapshot={snapshot} actions={actions} gateway={gateway} />;
+    case 'cloud':
+      return <CloudSettingsPanel snapshot={snapshot} actions={actions} />;
     case 'projects':
       return wrapGatewayScope(<ProjectsPanel snapshot={snapshot} actions={actions} />);
     case 'providers':

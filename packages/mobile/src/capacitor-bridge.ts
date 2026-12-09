@@ -50,6 +50,7 @@ import {
   createMobileRelayRuntime,
   isReservedRelaySecretKey,
   type MobileRelayAccountService,
+  type MobileRelayRuntime,
   type RelayAccountStatusView,
   type RelayConnectResult,
   type RelayRpcEventPayload,
@@ -57,6 +58,7 @@ import {
 export {
   createMobileRelayAccountService,
   type MobileRelayAccountService,
+  type MobileRelayRuntime,
   type RelayAccountStatusView,
   type RelayConnectResult,
   type RelayRpcEventPayload,
@@ -165,7 +167,7 @@ declare global {
   }
 }
 
-export interface HermesMobileBridge {
+export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMethods']> {
   getSystemInfo(): Promise<SystemInfo>;
   minimize(): Promise<void>;
   maximize(): Promise<boolean | void>;
@@ -210,25 +212,6 @@ export interface HermesMobileBridge {
   checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
   onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
-  clearGatewayCookie?(originOrUrl: string): Promise<boolean>;
-  relayGetAccountStatus?(): Promise<RelayAccountStatusView>;
-  relayLogin?(input: {
-    controlPlaneUrl?: string;
-    email: string;
-    password: string;
-  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-  relayLogout?(): Promise<{ ok: boolean }>;
-  relayRefreshInstances?(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-  relayConnectInstance?(input: {
-    instanceId: string;
-    gwPubKeyHex?: string;
-    label?: string;
-  }): Promise<RelayConnectResult>;
-  relayDisconnectInstance?(instanceId: string): Promise<boolean>;
-  relayRpcOpen?(wsUrl: string): Promise<number>;
-  relayRpcSend?(socketId: number, data: string): Promise<boolean>;
-  relayRpcClose?(socketId: number, code?: number, reason?: string): Promise<void>;
-  onRelayRpcEvent?(listener: (payload: RelayRpcEventPayload) => void): () => void;
 }
 
 export interface CapacitorBridgePluginOverrides {

@@ -14,8 +14,11 @@ import {
   type BinaryWsTransportFactory,
   type IRpcSocket,
   type RelayAccountClient,
+  type RelayAccountDevice,
   type RelayAccountInstance,
   type RelayAccountUser,
+  type RelayLoginResult,
+  type RelayUsageSummary,
 } from '@hermes-flux/core';
 import { createMobileRelayBridge, type MobileRelayBridge } from './mobileRelayBridge';
 
@@ -53,6 +56,8 @@ export interface RelayAccountStatusView {
   readonly deviceId: string;
   readonly clientPubKeyHex: string;
   readonly instances: readonly RelayAccountInstance[];
+  readonly usage?: RelayUsageSummary;
+  readonly devices?: readonly RelayAccountDevice[];
   readonly error?: string;
 }
 
@@ -78,6 +83,34 @@ export interface MobileRelayAccountService {
     controlPlaneUrl?: string;
     email: string;
     password: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  requestOtp(input: {
+    controlPlaneUrl?: string;
+    email: string;
+  }): Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+  verifyOtp(input: {
+    controlPlaneUrl?: string;
+    email: string;
+    code: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  createPreAuthKey(input?: {
+    ttlSec?: number;
+  }): Promise<{
+    ok: boolean;
+    preAuthKey?: string;
+    expiresAtMs?: number;
+    ttlSec?: number;
+    error?: string;
+  }>;
+  renameInstance(input: {
+    instanceId: string;
+    displayName: string | null;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  unbindInstance(input: {
+    instanceId: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  revokeDevice(input: {
+    deviceId: string;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   logout(): Promise<{ ok: boolean }>;
   refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -108,6 +141,34 @@ export interface MobileRelayRuntime {
       email: string;
       password: string;
     }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+    relayRequestOtp(input: {
+      controlPlaneUrl?: string;
+      email: string;
+    }): Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+    relayVerifyOtp(input: {
+      controlPlaneUrl?: string;
+      email: string;
+      code: string;
+    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+    relayCreatePreAuthKey(input?: {
+      ttlSec?: number;
+    }): Promise<{
+      ok: boolean;
+      preAuthKey?: string;
+      expiresAtMs?: number;
+      ttlSec?: number;
+      error?: string;
+    }>;
+    relayRenameInstance(input: {
+      instanceId: string;
+      displayName: string | null;
+    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+    relayUnbindInstance(input: {
+      instanceId: string;
+    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+    relayRevokeDevice(input: {
+      deviceId: string;
+    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
     relayLogout(): Promise<{ ok: boolean }>;
     relayRefreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
     relayConnectInstance(input: {
@@ -131,6 +192,18 @@ function parseJsonSafe<T>(raw: string | null): T | null {
   } catch {
     return null;
   }
+}
+
+function isUnauthorizedRelayError(err: unknown): boolean {
+  if (err instanceof RelayAccountError) {
+    return err.status === 401;
+  }
+  return (
+    err instanceof Error &&
+    err.name === 'RelayAccountError' &&
+    'status' in err &&
+    (err as { status?: unknown }).status === 401
+  );
 }
 
 function generateRandomDeviceId(): string {
@@ -381,6 +454,7 @@ export function createMobileRelayAccountService(deps: {
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: [],
+        devices: [],
       };
     }
     try {
@@ -395,9 +469,11 @@ export function createMobileRelayAccountService(deps: {
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: me.instances,
+        usage: me.usage,
+        devices: me.devices ?? [],
       };
     } catch (err) {
-      if (err instanceof RelayAccountError && err.status === 401) {
+      if (isUnauthorizedRelayError(err)) {
         await deps.secretStore.deleteSecret(RELAY_SESSION_SECRET_KEY);
         return {
           loggedIn: false,
@@ -405,6 +481,7 @@ export function createMobileRelayAccountService(deps: {
           deviceId: identity.deviceId,
           clientPubKeyHex: identity.pubKeyHex,
           instances: [],
+          devices: [],
         };
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -423,8 +500,74 @@ export function createMobileRelayAccountService(deps: {
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: [],
+        devices: [],
         error: msg,
       };
+    }
+  }
+
+  async function saveAccountSession(
+    controlPlaneUrl: string,
+    loginRes: RelayLoginResult,
+  ): Promise<StoredAccountSession> {
+    const session: StoredAccountSession = {
+      controlPlaneUrl,
+      sessionToken: loginRes.sessionToken,
+      userId: loginRes.user.userId,
+      email: loginRes.user.email,
+      displayName: loginRes.user.displayName,
+      policyId: loginRes.user.policyId,
+      expiresAtMs: loginRes.expiresAtMs,
+    };
+    await deps.secretStore.setSecret(RELAY_SESSION_SECRET_KEY, JSON.stringify(session));
+    return session;
+  }
+
+  async function completeSessionAuth(
+    rawControlPlaneUrl: string | undefined,
+    authenticate: (controlPlaneUrl: string) => Promise<RelayLoginResult>,
+  ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+    const identity = await ensureClientIdentity();
+    try {
+      const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl);
+      const loginRes = await authenticate(controlPlaneUrl);
+      const session = await saveAccountSession(controlPlaneUrl, loginRes);
+      const status = await buildStatusFromSession(session, identity);
+      return { ok: true, status };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async function handleAuthMutationError(err: unknown): Promise<{ ok: false; error: string }> {
+    if (isUnauthorizedRelayError(err)) {
+      await deps.secretStore.deleteSecret(RELAY_SESSION_SECRET_KEY);
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  async function runAuthenticatedStatusMutation(
+    mutate: (session: StoredAccountSession) => Promise<void>,
+  ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+    const [identity, session] = await Promise.all([
+      ensureClientIdentity(),
+      readStoredSession(),
+    ]);
+    if (!session) {
+      return { ok: false, error: 'Relay account not logged in' };
+    }
+    try {
+      await mutate(session);
+      const status = await buildStatusFromSession(session, identity);
+      return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
+    } catch (err) {
+      return handleAuthMutationError(err);
     }
   }
 
@@ -438,32 +581,96 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async login(input) {
-      const identity = await ensureClientIdentity();
-      try {
-        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
-        const loginRes = await accountClient.login({
+      return completeSessionAuth(input.controlPlaneUrl, (controlPlaneUrl) =>
+        accountClient.login({
           controlPlaneUrl,
           email: input.email,
           password: input.password,
-        });
-        const session: StoredAccountSession = {
+        }),
+      );
+    },
+
+    async requestOtp(input) {
+      try {
+        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
+        const res = await accountClient.requestOtp({
           controlPlaneUrl,
-          sessionToken: loginRes.sessionToken,
-          userId: loginRes.user.userId,
-          email: loginRes.user.email,
-          displayName: loginRes.user.displayName,
-          policyId: loginRes.user.policyId,
-          expiresAtMs: loginRes.expiresAtMs,
+          email: input.email,
+        });
+        return {
+          ok: res.ok ?? true,
+          expiresInSec: res.expiresInSec,
         };
-        await deps.secretStore.setSecret(RELAY_SESSION_SECRET_KEY, JSON.stringify(session));
-        const status = await buildStatusFromSession(session, identity);
-        return { ok: true, status };
       } catch (err) {
         return {
           ok: false,
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    },
+
+    async verifyOtp(input) {
+      return completeSessionAuth(input.controlPlaneUrl, (controlPlaneUrl) =>
+        accountClient.verifyOtp({
+          controlPlaneUrl,
+          email: input.email,
+          code: input.code,
+        }),
+      );
+    },
+
+    async createPreAuthKey(input) {
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in' };
+      }
+      try {
+        const res = await accountClient.createPreAuthKey({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          ttlSec: input?.ttlSec,
+        });
+        return {
+          ok: true,
+          preAuthKey: res.preAuthKey,
+          expiresAtMs: res.expiresAtMs,
+          ttlSec: res.ttlSec,
+        };
+      } catch (err) {
+        return handleAuthMutationError(err);
+      }
+    },
+
+    async renameInstance(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.renameInstance({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          instanceId: input.instanceId,
+          displayName: input.displayName,
+        });
+      });
+    },
+
+    async unbindInstance(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.unbindInstance({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          instanceId: input.instanceId,
+        });
+        service.disconnectInstance(input.instanceId);
+      });
+    },
+
+    async revokeDevice(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.revokeUserDevice({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          deviceId: input.deviceId,
+        });
+      });
     },
 
     async logout() {
@@ -588,6 +795,9 @@ export function createMobileRelayAccountService(deps: {
             regionId: assign.primaryPop.regionId,
           };
         } catch (err) {
+          if (isUnauthorizedRelayError(err)) {
+            await deps.secretStore.deleteSecret(RELAY_SESSION_SECRET_KEY);
+          }
           return {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
@@ -794,6 +1004,12 @@ export function createMobileRelayRuntime(deps: {
       },
       relayGetAccountStatus: () => activeService.getStatus(),
       relayLogin: (input) => activeService.login(input),
+      relayRequestOtp: (input) => activeService.requestOtp(input),
+      relayVerifyOtp: (input) => activeService.verifyOtp(input),
+      relayCreatePreAuthKey: (input) => activeService.createPreAuthKey(input),
+      relayRenameInstance: (input) => activeService.renameInstance(input),
+      relayUnbindInstance: (input) => activeService.unbindInstance(input),
+      relayRevokeDevice: (input) => activeService.revokeDevice(input),
       relayLogout: () => activeService.logout(),
       relayRefreshInstances: () => activeService.refreshInstances(),
       relayConnectInstance: (input) => activeService.connectInstance(input),

@@ -14,7 +14,7 @@ import { escapeHtml } from '../../utils/html.js';
 import { renderMarkdownCore, formatInlineCodeOrLink as formatInlineCodeOrLinkLib, highlightCodeSyntax as highlightCodeSyntaxLib, type RenderMarkdownOptions } from '../../lib/markdown.js';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { MessageAttachmentItem, MessageDisplayKind, MessageDisplayMetadata } from '@hermes-flux/core';
+import { detectWebsocketScheme, type MessageAttachmentItem, type MessageDisplayKind, type MessageDisplayMetadata } from '@hermes-flux/core';
 import { ToolBlocks } from '../../components-react/conversation/ToolCapsule.js';
 import type { DataPhase } from '../../components-react/loadPhase.js';
 import { renderBrandSwiftHtml } from '../../icons/BrandMark.js';
@@ -330,6 +330,8 @@ export function renderMiddlePod(props: MiddlePodProps): string {
 }
 
 function renderGatewayOnboarding(props: MiddlePodProps): string {
+  const wsScheme = detectWebsocketScheme(props.gatewayUrl || '');
+  const convertScheme = wsScheme === 'wss' ? 'https://' : 'http://';
   return `
     <div class="gateway-onboarding-card" style="
       max-width: 600px;
@@ -376,6 +378,29 @@ function renderGatewayOnboarding(props: MiddlePodProps): string {
             box-sizing: border-box;
             transition: border-color 0.15s ease, box-shadow 0.15s ease;
           "/>
+          <div id="onboarding-ws-warning" style="
+            display: ${wsScheme ? 'flex' : 'none'};
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding-top: 4px;
+            font-size: 11.5px;
+            color: var(--warning);
+          ">
+            <span id="onboarding-ws-warning-text">${t('settings.gatewayWsWarning')}</span>
+            <button type="button" id="btn-convert-ws-url" style="
+              flex-shrink: 0;
+              height: 26px;
+              padding: 0 10px;
+              border-radius: 6px;
+              background: transparent;
+              border: 1px solid var(--border-medium);
+              color: var(--text-main);
+              font-size: 11px;
+              font-weight: 500;
+              cursor: pointer;
+            ">${t('settings.gatewayConvertWsBtn', { scheme: convertScheme })}</button>
+          </div>
         </div>
 
         <!-- Gateway Auth: Username & Password -->
@@ -460,6 +485,27 @@ function renderGatewayOnboarding(props: MiddlePodProps): string {
           cursor: pointer;
           box-shadow: 0 1px 8px var(--accent-glow);
         ">${props.gatewayConnecting ? t('gateway.onboardingConnecting') : `${t('settings.saveAndConnect')} ↗`}</button>
+      </div>
+
+      <!-- Cloud Remote Access Entry -->
+      <div style="border-top: 1px solid var(--border-subtle); padding-top: 16px; display: flex; flex-direction: column; gap: 6px;">
+        <button type="button" id="btn-open-cloud-settings" style="
+          width: 100%;
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 4px;
+          padding: 10px 12px;
+          border-radius: 8px;
+          background: transparent;
+          border: 1px solid var(--border-subtle);
+          color: var(--text-main);
+          text-align: left;
+          cursor: pointer;
+        ">
+          <span style="font-size: 12.5px; font-weight: 600; color: var(--text-main);">${t('gateway.onboardingCloudEntry')}</span>
+          <span style="font-size: 11px; color: var(--text-secondary);">${t('gateway.onboardingCloudHint')}</span>
+        </button>
       </div>
     </div>
   `;

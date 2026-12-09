@@ -648,6 +648,9 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
       'onboarding-username': { value: 'bob' },
       'onboarding-password': { value: 'ob-secret' },
       'onboarding-profile-name': { value: 'coder' },
+      'onboarding-ws-warning': { style: { display: 'none' } },
+      'btn-convert-ws-url': { textContent: '' },
+      'btn-open-cloud-settings': {},
       'btn-test-connection': { innerText: 'Test Connection' },
       'btn-save-and-connect': {},
     };
@@ -658,6 +661,7 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     globalThis.document = mockDoc;
 
     const obSecrets = [];
+    let cloudOpened = 0;
     const obState = { gatewayUrl: '', username: '', password: '', profileName: '', testStatus: null };
     const obCtrl = createOnboardingController({
       getState: () => obState,
@@ -673,6 +677,9 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
         deleteGatewaySecret: async () => true,
       }),
       t: (k) => k,
+      onOpenCloudSettings: () => {
+        cloudOpened += 1;
+      },
     });
     obCtrl.bindDomEvents(mockDoc);
     inputs['onboarding-gateway-url'].oninput();
@@ -682,6 +689,26 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     assert.equal(obState.password, 'ob-secret');
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
+
+    // ws:// URL toggles warning and btn-convert-ws-url converts to http://
+    inputs['onboarding-gateway-url'].value = 'ws://127.0.0.1:9119/api';
+    inputs['onboarding-gateway-url'].oninput();
+    assert.equal(inputs['onboarding-ws-warning'].style.display, 'flex');
+    inputs['btn-convert-ws-url'].onclick();
+    assert.equal(inputs['onboarding-gateway-url'].value, 'http://127.0.0.1:9119/api');
+    assert.equal(obState.gatewayUrl, 'http://127.0.0.1:9119/api');
+    assert.equal(lsMap.get('hermes_flux_gateway_url'), 'http://127.0.0.1:9119/api');
+    assert.equal(inputs['onboarding-ws-warning'].style.display, 'none');
+
+    // btn-open-cloud-settings triggers callback
+    inputs['btn-open-cloud-settings'].onclick();
+    assert.equal(cloudOpened, 1);
+
+    // Missing #onboarding-profile-name silently defaults profileName to 'default'
+    delete inputs['onboarding-profile-name'];
+    obState.profileName = '';
+    obCtrl.bindDomEvents(mockDoc);
+    assert.equal(obState.profileName, 'default');
 
     await inputs['btn-test-connection'].onclick();
     assert.equal(lsMap.has('hermes_flux_password'), false);

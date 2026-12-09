@@ -1139,3 +1139,306 @@ test('createDesktopRelayAccountService coalesces concurrent connectInstance call
   assert.equal(registerCalls, 1);
   assert.equal(disposeCalls, 0);
 });
+
+test('DesktopRelayAccountService supports OTP auth, pre-auth keys, instance/device management, usage/devices status, and 401 session cleanup', async () => {
+  const store = createMemorySecretStore();
+  const disposedIds = [];
+  const connected = new Set();
+  const seenCalls = [];
+  let force401 = false;
+  let instanceName = 'Mac Mini';
+  let instances = [
+    {
+      instanceId: 'inst_cloud_1',
+      hostname: 'mac-mini',
+      displayName: instanceName,
+      gwPubKeyHex: '44'.repeat(32),
+      activePopId: 'pop-cn-1',
+      standbyPopId: null,
+      activePopRegion: 'cn-east',
+      activePopHealthy: true,
+      devices: [],
+    },
+  ];
+  let devices = [
+    {
+      deviceId: 'dev_other',
+      userId: 'u1',
+      instanceId: 'inst_cloud_1',
+      clientPubKeyHex: 'bb'.repeat(32),
+      label: 'old-phone',
+      revokedAtMs: null,
+      revocationEpoch: 0,
+    },
+  ];
+
+  const accountClient = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      const u = String(url);
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      seenCalls.push({ method: init?.method ?? 'GET', url: u, body });
+
+      if (u.endsWith('/v1/auth/otp/request')) {
+        return new Response(JSON.stringify({ ok: true, expiresInSec: 300 }), { status: 200 });
+      }
+      if (u.endsWith('/v1/auth/otp/verify')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'u1',
+              email: 'otp@test.com',
+              displayName: 'OTP User',
+              policyId: 'pro',
+              disabled: false,
+              hasPassword: false,
+              createdAtMs: 1,
+            },
+            sessionToken: 'sess_otp_1',
+            expiresAtMs: Date.now() + 60_000,
+          }),
+          { status: 200 },
+        );
+      }
+      if (force401) {
+        return new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), { status: 401 });
+      }
+      if (u.endsWith('/v1/me')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'u1',
+              email: 'otp@test.com',
+              displayName: 'OTP User',
+              policyId: 'pro',
+              disabled: false,
+              hasPassword: false,
+              createdAtMs: 1,
+            },
+            quotaPolicy: {},
+            usage: { monthlyBytes: 1024, limitBytes: 1048576 },
+            instances,
+            devices,
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/auth/pre-auth-keys')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            preAuthKey: 'pak_secret_123',
+            expiresAtMs: 9999999,
+            ttlSec: body?.ttlSec ?? 600,
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/instances/inst_cloud_1') && init?.method === 'PATCH') {
+        instanceName = body.displayName;
+        instances = instances.map((i) => ({ ...i, displayName: instanceName }));
+        return new Response(
+          JSON.stringify({ ok: true, instanceId: 'inst_cloud_1', displayName: instanceName }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/instances/inst_cloud_1') && init?.method === 'DELETE') {
+        instances = [];
+        return new Response(
+          JSON.stringify({ ok: true, instanceId: 'inst_cloud_1', revokedDeviceIds: ['dev_other'] }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/devices/dev_other') && init?.method === 'DELETE') {
+        devices = [];
+        return new Response(
+          JSON.stringify({ ok: true, deviceId: 'dev_other', instanceId: 'inst_cloud_1', revocationEpoch: 1 }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/devices')) {
+        return new Response(JSON.stringify({ ok: true, device: { deviceId: 'd1' } }), { status: 200 });
+      }
+      if (u.endsWith('/v1/scheduler/assign')) {
+        return new Response(
+          JSON.stringify({
+            primaryPop: { popId: 'pop-cn-1', wsUrl: 'wss://cn1.relay.hermesflux.com', regionId: 'cn-east' },
+            standbyPop: null,
+            popTicketB64: 'AQID',
+            popManifestB64: 'BAUG',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404 });
+    },
+  });
+
+  const svc = createDesktopRelayAccountService({
+    relayBridge: {
+      manager: {
+        getClient: (id) => (connected.has(id) ? { isConnected: () => true } : undefined),
+        openRpcSocketForUrl: () => ({}),
+        disposeSession: (id) => {
+          disposedIds.push(id);
+          return connected.delete(id.trim().toLowerCase());
+        },
+      },
+      fetchImpl: globalThis.fetch,
+      registerSession: (cfg) => ({
+        connect: async () => {
+          connected.add(cfg.instanceId.trim().toLowerCase());
+        },
+      }),
+      isRelayUrl: () => true,
+      disposeAll: () => {},
+    },
+    getSecretStore: () => store,
+    accountClient,
+    hostname: 'win-otp',
+  });
+
+  // Logged-out status defaults devices to []
+  const loggedOut = await svc.getStatus();
+  assert.equal(loggedOut.loggedIn, false);
+  assert.deepEqual(loggedOut.devices, []);
+
+  // Unauthenticated mutations fail cleanly
+  assert.equal((await svc.createPreAuthKey()).ok, false);
+  assert.equal((await svc.renameInstance({ instanceId: 'inst_cloud_1', displayName: 'X' })).ok, false);
+  assert.equal((await svc.unbindInstance({ instanceId: 'inst_cloud_1' })).ok, false);
+  assert.equal((await svc.revokeDevice({ deviceId: 'dev_other' })).ok, false);
+
+  // requestOtp + invalid URL branch
+  const badOtp = await svc.requestOtp({ controlPlaneUrl: 'ftp://invalid', email: 'otp@test.com' });
+  assert.equal(badOtp.ok, false);
+  const otpReq = await svc.requestOtp({ email: 'otp@test.com' });
+  assert.deepEqual(otpReq, { ok: true, expiresInSec: 300 });
+
+  // verifyOtp persists session and populates usage + devices
+  const verifyRes = await svc.verifyOtp({ email: 'otp@test.com', code: '123456' });
+  assert.equal(verifyRes.ok, true);
+  assert.equal(verifyRes.status.loggedIn, true);
+  assert.deepEqual(verifyRes.status.usage, { monthlyBytes: 1024, limitBytes: 1048576 });
+  assert.equal(verifyRes.status.devices.length, 1);
+  assert.equal(await store.hasSecret('relay:account-session:v1'), true);
+
+  // createPreAuthKey
+  const keyRes = await svc.createPreAuthKey({ ttlSec: 900 });
+  assert.deepEqual(keyRes, {
+    ok: true,
+    preAuthKey: 'pak_secret_123',
+    expiresAtMs: 9999999,
+    ttlSec: 900,
+  });
+
+  // renameInstance
+  const renameRes = await svc.renameInstance({ instanceId: 'inst_cloud_1', displayName: 'Studio Box' });
+  assert.equal(renameRes.ok, true);
+  assert.equal(renameRes.status.instances[0].displayName, 'Studio Box');
+
+  // revokeDevice
+  const revokeRes = await svc.revokeDevice({ deviceId: 'dev_other' });
+  assert.equal(revokeRes.ok, true);
+  assert.deepEqual(revokeRes.status.devices, []);
+
+  // connect then unbindInstance disconnects tunnel and removes pop metadata
+  const connRes = await svc.connectInstance({ instanceId: 'inst_cloud_1' });
+  assert.equal(connRes.ok, true);
+  assert.equal(connRes.popId, 'pop-cn-1');
+  const unbindRes = await svc.unbindInstance({ instanceId: 'inst_cloud_1' });
+  assert.equal(unbindRes.ok, true);
+  assert.deepEqual(unbindRes.status.instances, []);
+  assert.deepEqual(disposedIds, ['inst_cloud_1']);
+  assert.equal(connected.has('inst_cloud_1'), false);
+
+  // 401 clears stored session consistently on each authenticated mutation
+  for (const fn of [
+    () => svc.createPreAuthKey(),
+    () => svc.renameInstance({ instanceId: 'inst_cloud_1', displayName: 'Y' }),
+    () => svc.unbindInstance({ instanceId: 'inst_cloud_1' }),
+    () => svc.revokeDevice({ deviceId: 'dev_other' }),
+  ]) {
+    force401 = false;
+    await svc.verifyOtp({ email: 'otp@test.com', code: '123456' });
+    assert.equal(await store.hasSecret('relay:account-session:v1'), true);
+    force401 = true;
+    const mutRes = await fn();
+    assert.equal(mutRes.ok, false);
+    assert.match(mutRes.error, /401|UNAUTHORIZED/);
+    assert.equal(await store.hasSecret('relay:account-session:v1'), false);
+  }
+});
+
+test('createSettingsRelayController handles OTP, bindingCode, rename, unbind, revokeDevice, and usage/devices mapping', async () => {
+  let savedConfigs = [];
+  const disconnectedInstances = [];
+  const syncedPayloads = [];
+  const state = { settingsGatewayId: '', profileName: 'default' };
+  const baseUser = { userId: 'u_otp', email: 'otp@test.com', displayName: 'OTP User', policyId: 'pro', disabled: false, hasPassword: false, createdAtMs: 1 };
+  const devicesInit = [{ deviceId: 'dev_1', userId: 'u_otp', instanceId: 'inst_c1', clientPubKeyHex: 'aa'.repeat(32), label: 'Laptop', revokedAtMs: null, revocationEpoch: 0 }];
+  let currentDevices = devicesInit;
+  const makeInst = (displayName) => ({
+    instanceId: 'inst_c1', hostname: 'mac-studio', displayName, gwPubKeyHex: '22'.repeat(32),
+    activePopId: 'pop-cn-1', standbyPopId: null, activePopRegion: 'cn-east', activePopHealthy: true,
+    online: true, lastSeenMs: 1700000000000, devices: currentDevices,
+  });
+  const makeStatus = (instances) => ({
+    loggedIn: true, controlPlaneUrl: 'https://cloud.hermesflux.com', user: baseUser,
+    deviceId: 'dev_1', clientPubKeyHex: 'aa'.repeat(32),
+    usage: { monthlyBytes: 2048, limitBytes: 102400 }, instances, devices: currentDevices,
+  });
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayRequestOtp: async () => ({ ok: true, expiresInSec: 300 }),
+      relayVerifyOtp: async () => ({ ok: true, status: makeStatus([makeInst('Home Mac')]) }),
+      relayCreatePreAuthKey: async ({ ttlSec }) => ({ ok: true, preAuthKey: 'pak_test_999', expiresAtMs: Date.now() + 60_000, ttlSec }),
+      relayRenameInstance: async ({ displayName }) => ({ ok: true, status: makeStatus([makeInst(displayName)]) }),
+      relayRevokeDevice: async () => { currentDevices = []; return { ok: true, status: makeStatus([makeInst('Studio Mac')]) }; },
+      relayUnbindInstance: async () => ({ ok: true, status: makeStatus([]) }),
+      relayDisconnectInstance: async (id) => { disconnectedInstances.push(id); return true; },
+      relayLogout: async () => ({ ok: true }),
+    }),
+    getGatewayConfigs: () => savedConfigs,
+    saveGatewayConfigs: (next) => { savedConfigs = [...next]; return { ok: true }; },
+    syncConfiguredGateways: async (opts) => { syncedPayloads.push(opts); },
+    applyLegacyGatewayDraft: () => {}, connect: async () => {}, render: () => {},
+    bootLog: { warn: () => {} }, showToast: () => {}, t: (k) => k,
+  });
+
+  assert.deepEqual(await ctrl.actions.onRelayRequestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'otp@test.com' }), { ok: true, expiresInSec: 300 });
+  const otpVer = await ctrl.actions.onRelayVerifyOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'otp@test.com', code: '123456' });
+  assert.equal(otpVer.ok, true);
+  let snap = ctrl.getSnapshot();
+  assert.equal(snap.status, 'signed_in');
+  assert.deepEqual(snap.usage, { monthlyBytes: 2048, limitBytes: 102400 });
+  assert.equal(snap.devices?.length, 1);
+  assert.equal(snap.instances[0].displayName, 'Home Mac');
+  assert.equal(snap.instances[0].online, true);
+  assert.equal(snap.instances[0].lastSeenMs, 1700000000000);
+  assert.equal(savedConfigs[0].name, 'Home Mac');
+
+  const bindRes = await ctrl.actions.onRelayCreateBindingCode(600);
+  assert.equal(bindRes.ok, true);
+  assert.equal(ctrl.getSnapshot().bindingCode?.preAuthKey, 'pak_test_999');
+
+  assert.equal((await ctrl.actions.onRelayRenameInstance('inst_c1', 'Studio Mac')).ok, true);
+  assert.equal(ctrl.getSnapshot().instances[0].displayName, 'Studio Mac');
+  assert.equal(savedConfigs[0].name, 'Studio Mac');
+
+  assert.equal((await ctrl.actions.onRelayRevokeDevice('dev_1')).ok, true);
+  assert.deepEqual(ctrl.getSnapshot().devices, []);
+
+  assert.equal((await ctrl.actions.onRelayUnbindInstance('inst_c1')).ok, true);
+  assert.deepEqual(disconnectedInstances, ['inst_c1']);
+  assert.equal(savedConfigs.length, 0);
+  assert.equal(ctrl.getSnapshot().instances.length, 0);
+  assert.equal(syncedPayloads.some((p) => p.disconnectIds?.includes('relay_inst_c1')), true);
+
+  await ctrl.actions.onRelayLogout();
+  snap = ctrl.getSnapshot();
+  assert.equal(snap.status, 'signed_out');
+  assert.equal(snap.bindingCode, null);
+});

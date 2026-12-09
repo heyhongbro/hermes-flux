@@ -427,6 +427,31 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     profileName: 'default',
   });
   assert.equal(storedConfigs.length, 1);
+
+  // onReauthGateway saves password to SecretStore, clears cookie, updates username, and reconnects
+  const cookieCleared = [];
+  desktopApi.clearGatewayCookie = async (url) => {
+    cookieCleared.push(url);
+    return true;
+  };
+  syncCalls.length = 0;
+  secretOps.length = 0;
+  const firstId = storedConfigs[0].id;
+  const reauthRes = await controller.actions.onReauthGateway(firstId, {
+    username: '  reauth-user  ',
+    password: 'fresh-password',
+  });
+  assert.deepEqual(reauthRes, { ok: true });
+  assert.equal(storedConfigs[0].username, 'reauth-user');
+  assert.ok(storedConfigs[0].credentialRef?.startsWith('cred1_'));
+  assert.equal(controller.getItems().find((i) => i.id === firstId)?.hasStoredPassword, true);
+  assert.deepEqual(cookieCleared, ['http://127.0.0.1:18699']);
+  assert.ok(secretOps.some(([op, key]) => op === 'set' && key === storedConfigs[0].credentialRef));
+  assert.equal(syncCalls.at(-1)?.connectIds?.[0], firstId);
+  assert.deepEqual(await controller.actions.onReauthGateway('missing-gw', { username: 'u', password: 'p' }), {
+    ok: false,
+    message: 'settings.loadFailed',
+  });
 });
 
 test('settingsDataService multi-gateway scoped routing, drafts isolation, learning forwarding, and snapshot projection', async () => {

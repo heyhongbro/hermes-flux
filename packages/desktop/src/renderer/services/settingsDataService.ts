@@ -934,7 +934,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     if (isMultiGatewayConfigMode() && isSettingsGatewayConnected()) {
       loadedGatewayBySection.set(section, gwKey);
     }
-    if (section === 'gateway') {
+    if (section === 'gateway' || section === 'cloud') {
       void relayController.ensureLoaded(effectiveForce);
       return;
     }

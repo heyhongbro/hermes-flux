@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
@@ -7,7 +8,6 @@ import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import { SettingField, SettingInset, SettingTwoColumn } from './SettingRow.js';
-import { RelayAccountSection } from './RelayAccountSection.js';
 import {
   isGatewayTestStale,
   type GatewayDraft,
@@ -46,7 +46,36 @@ interface InstanceEditorState {
 }
 
 function editorFingerprint(draft: GatewayInstanceDraft): string {
-  return JSON.stringify([draft.url.trim(), draft.username.trim(), draft.password, draft.profileName.trim()]);
+  return JSON.stringify([draft.url.trim(), draft.username.trim(), draft.password]);
+}
+
+function WsSchemeWarningRow({
+  url,
+  onConvert,
+}: {
+  url: string;
+  onConvert: (nextUrl: string) => void;
+}): React.ReactElement | null {
+  const wsScheme = detectWebsocketScheme(url);
+  if (!wsScheme) return null;
+  const targetScheme = wsScheme === 'wss' ? 'https://' : 'http://';
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle py-2"
+      data-testid="gateway-ws-warning"
+    >
+      <span className="text-caption text-warning">{t('settings.gatewayWsWarning')}</span>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        data-testid="gateway-convert-ws-btn"
+        onClick={() => onConvert(convertWsToHttpUrl(url))}
+      >
+        {t('settings.gatewayConvertWsBtn', { scheme: targetScheme })}
+      </Button>
+    </div>
+  );
 }
 
 function GatewayInstanceEditor({
@@ -100,6 +129,8 @@ function GatewayInstanceEditor({
             onChange={(event) => onDraftChange({ url: event.target.value })}
             className="font-code"
           />
+          <span className="text-caption text-muted-foreground">{t('gateway.urlHint')}</span>
+          <WsSchemeWarningRow url={draft.url} onConvert={(nextUrl) => onDraftChange({ url: nextUrl })} />
         </SettingField>
         <SettingTwoColumn>
           <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-instance-username">
@@ -127,16 +158,6 @@ function GatewayInstanceEditor({
             />
           </SettingField>
         </SettingTwoColumn>
-        <SettingField label={t('settings.gatewayProfile')} htmlFor="gateway-instance-profile">
-          <Input
-            id="gateway-instance-profile"
-            data-testid="gateway-form-profile"
-            value={draft.profileName}
-            disabled={busy}
-            onChange={(event) => onDraftChange({ profileName: event.target.value })}
-            className="font-code"
-          />
-        </SettingField>
       </div>
 
       {editor.testResult && !stale ? (
@@ -181,6 +202,10 @@ export function GatewaySettingsPanel({
   const [editor, setEditor] = React.useState<InstanceEditorState | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = React.useState<string | null>(null);
   const [removingId, setRemovingId] = React.useState<string | null>(null);
+  const [reauthGatewayId, setReauthGatewayId] = React.useState<string | null>(null);
+  const [reauthUsername, setReauthUsername] = React.useState('');
+  const [reauthPassword, setReauthPassword] = React.useState('');
+  const [reauthBusy, setReauthBusy] = React.useState(false);
   const [actionError, setActionError] = React.useState<string | null>(null);
 
   const openAddEditor = (): void => {
@@ -295,6 +320,45 @@ export function GatewaySettingsPanel({
     }
   };
 
+  const handleReauthSubmit = async (item: SettingsGatewayItem): Promise<void> => {
+    if (reauthBusy) return;
+    setReauthBusy(true);
+    setActionError(null);
+    try {
+      if (actions.onReauthGateway) {
+        const res = await actions.onReauthGateway(item.id, {
+          username: reauthUsername.trim(),
+          password: reauthPassword,
+        });
+        if (res.ok) {
+          setReauthGatewayId(null);
+          setReauthPassword('');
+        } else {
+          setActionError(res.message || t('settings.saveFailed'));
+        }
+      } else if (actions.onUpdateGateway) {
+        const res = await actions.onUpdateGateway(item.id, {
+          id: item.id,
+          name: item.name,
+          url: item.url,
+          username: reauthUsername.trim(),
+          password: reauthPassword,
+          profileName: item.profileName || 'default',
+          enabled: item.enabled,
+        });
+        if (res.ok) {
+          await actions.onConnectGatewayInstance?.(item.id);
+          setReauthGatewayId(null);
+          setReauthPassword('');
+        } else {
+          setActionError(res.message || t('settings.saveFailed'));
+        }
+      }
+    } finally {
+      setReauthBusy(false);
+    }
+  };
+
   if (editor) {
     return (
       <div className="flex flex-col gap-5">
@@ -325,9 +389,6 @@ export function GatewaySettingsPanel({
     } = actions;
     return (
       <div className="flex flex-col gap-5">
-        {snapshot.relayAccount ? (
-          <RelayAccountSection snapshot={snapshot.relayAccount} actions={actions} />
-        ) : null}
         <div className="flex items-center justify-between gap-3">
           <span className="text-caption text-muted-foreground">{t('settings.sectionGatewayDesc')}</span>
           {onAddGateway ? (
@@ -399,6 +460,23 @@ export function GatewaySettingsPanel({
                         }}
                       />
                     ) : null}
+                    {item.status === 'auth_error' ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        data-testid={`gateway-reauth-btn-${item.id}`}
+                        onClick={() => {
+                          setConfirmRemoveId(null);
+                          setReauthGatewayId(reauthGatewayId === item.id ? null : item.id);
+                          setReauthUsername(item.username ?? '');
+                          setReauthPassword('');
+                        }}
+                      >
+                        <KeyRound size={12} aria-hidden="true" />
+                        {t('settings.gatewayEnterCredentials')}
+                      </Button>
+                    ) : null}
                     {item.status !== 'connected' && item.enabled && onConnectGatewayInstance ? (
                       <Button
                         type="button"
@@ -446,6 +524,62 @@ export function GatewaySettingsPanel({
                     ) : null}
                   </div>
                 </div>
+
+                {reauthGatewayId === item.id ? (
+                  <form
+                    className="flex flex-col gap-3 border-t border-border-subtle pt-3"
+                    data-testid={`gateway-reauth-form-${item.id}`}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleReauthSubmit(item);
+                    }}
+                  >
+                    <SettingTwoColumn>
+                      <SettingField label={t('settings.gatewayUsername')} htmlFor={`gateway-reauth-user-${item.id}`}>
+                        <Input
+                          id={`gateway-reauth-user-${item.id}`}
+                          size="sm"
+                          value={reauthUsername}
+                          disabled={reauthBusy}
+                          data-testid={`gateway-reauth-username-${item.id}`}
+                          onChange={(event) => setReauthUsername(event.target.value)}
+                          className="font-code"
+                        />
+                      </SettingField>
+                      <SettingField label={t('settings.gatewayPassword')} htmlFor={`gateway-reauth-pass-${item.id}`}>
+                        <Input
+                          id={`gateway-reauth-pass-${item.id}`}
+                          size="sm"
+                          type="password"
+                          value={reauthPassword}
+                          disabled={reauthBusy}
+                          data-testid={`gateway-reauth-password-${item.id}`}
+                          onChange={(event) => setReauthPassword(event.target.value)}
+                          className="font-code"
+                        />
+                      </SettingField>
+                    </SettingTwoColumn>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={reauthBusy}
+                        onClick={() => setReauthGatewayId(null)}
+                      >
+                        {t('settings.gatewayCancelBtn')}
+                      </Button>
+                      <Button
+                        type="submit"
+                        size="xs"
+                        disabled={reauthBusy}
+                        data-testid={`gateway-reauth-submit-${item.id}`}
+                      >
+                        {t('settings.gatewayReauthSubmit')}
+                      </Button>
+                    </div>
+                  </form>
+                ) : null}
 
                 {confirming && onRemoveGateway ? (
                   <div
@@ -502,9 +636,6 @@ export function GatewaySettingsPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      {snapshot.relayAccount ? (
-        <RelayAccountSection snapshot={snapshot.relayAccount} actions={actions} />
-      ) : null}
       <div className="flex items-center justify-between gap-3 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`size-2 shrink-0 rounded-full ${dotTone}`} aria-hidden="true" />
@@ -537,6 +668,8 @@ export function GatewaySettingsPanel({
             onChange={(event) => setDraft({ ...draft, url: event.target.value })}
             className="font-code"
           />
+          <span className="text-caption text-muted-foreground">{t('gateway.urlHint')}</span>
+          <WsSchemeWarningRow url={draft.url} onConvert={(nextUrl) => setDraft({ ...draft, url: nextUrl })} />
         </SettingField>
         <SettingTwoColumn>
           <SettingField label={t('settings.gatewayUsername')} htmlFor="settings-gateway-username" anchorId="gateway-username">
@@ -560,14 +693,6 @@ export function GatewaySettingsPanel({
             />
           </SettingField>
         </SettingTwoColumn>
-        <SettingField label={t('settings.gatewayProfile')} htmlFor="settings-gateway-profile" anchorId="gateway-profile">
-          <Input
-            id="settings-gateway-profile"
-            value={draft.profileName}
-            onChange={(event) => setDraft({ ...draft, profileName: event.target.value })}
-            className="font-code"
-          />
-        </SettingField>
       </SettingInset>
 
       {snapshot.gateway.test && !testStale ? (

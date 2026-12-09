@@ -55,6 +55,7 @@ export type MobileSettingsSubpage =
   | 'appearance'
   | 'projects'
   | 'gateway'
+  | 'cloud'
   | 'providers'
   | 'about'
   | null;

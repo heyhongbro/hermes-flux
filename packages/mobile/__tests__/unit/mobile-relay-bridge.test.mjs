@@ -529,4 +529,205 @@ test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP
   assert.deepEqual(await bridge.relayLogout(), { ok: true });
   const afterLogout = await bridge.relayGetAccountStatus();
   assert.equal(afterLogout.loggedIn, false);
+  assert.deepEqual(afterLogout.devices, []);
+});
+
+test('CapacitorPlatformBridge exposes OTP auth, pre-auth keys, instance/device mutations, usage/devices status, and 401 session cleanup', async () => {
+  const filesystem = createMemoryFilesystem();
+  const gwKp = await generateX25519KeyPairRaw();
+  const gwPubKeyHex = bytesToHex(gwKp.publicKeyRaw);
+  const instanceId = 'inst_mob_cloud';
+  let authorizedClientPubKey = null;
+  let force401 = false;
+  let instances = [
+    {
+      instanceId,
+      hostname: 'home-gw',
+      displayName: 'Home GW',
+      gwPubKeyHex,
+      activePopId: 'pop-cn-1',
+      standbyPopId: null,
+      activePopRegion: 'cn-east',
+      activePopHealthy: true,
+      devices: [],
+    },
+  ];
+  let devices = [
+    {
+      deviceId: 'dev_peer',
+      userId: 'u_mob',
+      instanceId,
+      clientPubKeyHex: 'cc'.repeat(32),
+      label: 'tablet',
+      revokedAtMs: null,
+      revocationEpoch: 0,
+    },
+  ];
+
+  const accountClient = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      const u = String(url);
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (u.endsWith('/v1/auth/otp/request')) {
+        return new Response(JSON.stringify({ ok: true, expiresInSec: 180 }), { status: 200 });
+      }
+      if (u.endsWith('/v1/auth/otp/verify')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'u_mob',
+              email: 'otp@hermesflux.com',
+              displayName: 'Mob OTP',
+              policyId: 'pro',
+              disabled: false,
+              hasPassword: false,
+              createdAtMs: 1,
+            },
+            sessionToken: 'sess_mob_otp',
+            expiresAtMs: Date.now() + 60_000,
+          }),
+          { status: 200 },
+        );
+      }
+      if (force401) {
+        return new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), { status: 401 });
+      }
+      if (u.endsWith('/v1/me')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'u_mob',
+              email: 'otp@hermesflux.com',
+              displayName: 'Mob OTP',
+              policyId: 'pro',
+              disabled: false,
+              hasPassword: false,
+              createdAtMs: 1,
+            },
+            quotaPolicy: {},
+            usage: { monthlyBytes: 2048, limitBytes: 4096 },
+            instances,
+            devices,
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/auth/pre-auth-keys')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            preAuthKey: 'pak_mob_456',
+            expiresAtMs: 8888888,
+            ttlSec: body?.ttlSec ?? 300,
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith(`/v1/me/instances/${instanceId}`) && init?.method === 'PATCH') {
+        instances = instances.map((i) => ({ ...i, displayName: body.displayName }));
+        return new Response(
+          JSON.stringify({ ok: true, instanceId, displayName: body.displayName }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith(`/v1/me/instances/${instanceId}`) && init?.method === 'DELETE') {
+        instances = [];
+        return new Response(
+          JSON.stringify({ ok: true, instanceId, revokedDeviceIds: ['dev_peer'] }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/devices/dev_peer') && init?.method === 'DELETE') {
+        devices = [];
+        return new Response(
+          JSON.stringify({ ok: true, deviceId: 'dev_peer', instanceId, revocationEpoch: 1 }),
+          { status: 200 },
+        );
+      }
+      if (u.includes('/devices')) {
+        if (typeof body?.client_pub_key_hex === 'string') {
+          authorizedClientPubKey = Uint8Array.from(Buffer.from(body.client_pub_key_hex, 'hex'));
+        }
+        return new Response(JSON.stringify({ ok: true, device: { deviceId: body?.device_id } }), { status: 200 });
+      }
+      if (u.endsWith('/v1/scheduler/assign')) {
+        return new Response(
+          JSON.stringify({
+            primaryPop: { popId: 'pop-cn-1', wsUrl: 'wss://cn1.relay.hermesflux.com', regionId: 'cn-east' },
+            standbyPop: null,
+            popTicketB64: Buffer.from('mob_ticket').toString('base64'),
+            popManifestB64: Buffer.from('mob_manifest').toString('base64'),
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404 });
+    },
+  });
+
+  const relayTransportFactory = createNoiseResponderTransportFactory({
+    instanceId,
+    gwKp,
+    getClientPubKey: () => authorizedClientPubKey,
+    onHttpRequest: async () => ({ status: 200, body: { ok: true } }),
+  });
+
+  const bridge = createCapacitorPlatformBridge({
+    platform: 'ios',
+    isPluginAvailable: () => false,
+    filesystem,
+    relayAccountClient: accountClient,
+    relayTransportFactory,
+  });
+
+  const otpRes = await bridge.relayRequestOtp({ email: 'otp@hermesflux.com' });
+  assert.deepEqual(otpRes, { ok: true, expiresInSec: 180 });
+
+  const verifyRes = await bridge.relayVerifyOtp({ email: 'otp@hermesflux.com', code: '654321' });
+  assert.equal(verifyRes.ok, true);
+  assert.deepEqual(verifyRes.status?.usage, { monthlyBytes: 2048, limitBytes: 4096 });
+  assert.equal(verifyRes.status?.devices?.length, 1);
+
+  const preAuthRes = await bridge.relayCreatePreAuthKey({ ttlSec: 300 });
+  assert.deepEqual(preAuthRes, {
+    ok: true,
+    preAuthKey: 'pak_mob_456',
+    expiresAtMs: 8888888,
+    ttlSec: 300,
+  });
+
+  const renameRes = await bridge.relayRenameInstance({ instanceId, displayName: 'Renamed Mob' });
+  assert.equal(renameRes.ok, true);
+  assert.equal(renameRes.status?.instances[0].displayName, 'Renamed Mob');
+
+  const revokeRes = await bridge.relayRevokeDevice({ deviceId: 'dev_peer' });
+  assert.equal(revokeRes.ok, true);
+  assert.deepEqual(revokeRes.status?.devices, []);
+
+  // Connect tunnel then unbindInstance tears down active tunnel
+  const connRes = await bridge.relayConnectInstance({ instanceId });
+  assert.equal(connRes.ok, true);
+  const unbindRes = await bridge.relayUnbindInstance({ instanceId });
+  assert.equal(unbindRes.ok, true);
+  assert.deepEqual(unbindRes.status?.instances, []);
+
+  // 401 clears stored session on authenticated mobile mutations
+  for (const fn of [
+    () => bridge.relayCreatePreAuthKey(),
+    () => bridge.relayRenameInstance({ instanceId, displayName: 'Z' }),
+    () => bridge.relayUnbindInstance({ instanceId }),
+    () => bridge.relayRevokeDevice({ deviceId: 'dev_peer' }),
+  ]) {
+    force401 = false;
+    await bridge.relayVerifyOtp({ email: 'otp@hermesflux.com', code: '654321' });
+    force401 = true;
+    const expiredRes = await fn();
+    assert.equal(expiredRes.ok, false);
+    force401 = false;
+    const after401 = await bridge.relayGetAccountStatus();
+    assert.equal(after401.loggedIn, false);
+    assert.deepEqual(after401.devices, []);
+  }
 });

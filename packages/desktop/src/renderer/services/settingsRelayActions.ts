@@ -11,6 +11,8 @@ import type {
   I18nKey,
   RelayAccountInstanceView,
   RelayAccountSnapshot,
+  RelayBindingCodeView,
+  RelayDeviceView,
   RelayLoginDraft,
   SettingsActions,
   StorageWriteFailure,
@@ -53,6 +55,12 @@ export interface SettingsRelayController {
     | 'onRelayLogout'
     | 'onRelayRefreshInstances'
     | 'onRelayConnectInstance'
+    | 'onRelayRequestOtp'
+    | 'onRelayVerifyOtp'
+    | 'onRelayCreateBindingCode'
+    | 'onRelayRenameInstance'
+    | 'onRelayUnbindInstance'
+    | 'onRelayRevokeDevice'
   >;
 }
 
@@ -66,8 +74,28 @@ export function createSettingsRelayController(
     busy: false,
   };
   let loadedOnce = false;
+  let bindingCode: RelayBindingCodeView | null = null;
+
+  function getActiveBindingCode(): RelayBindingCodeView | null {
+    if (bindingCode && bindingCode.expiresAtMs <= Date.now()) {
+      bindingCode = null;
+    }
+    return bindingCode;
+  }
 
   function applyStatusView(view: RelayAccountStatusView): void {
+    if (!view.loggedIn) {
+      bindingCode = null;
+    }
+    const devices: readonly RelayDeviceView[] | undefined = view.devices
+      ? view.devices.map((d) => ({
+          deviceId: d.deviceId,
+          instanceId: d.instanceId,
+          label: d.label,
+          revokedAtMs: d.revokedAtMs,
+          clientPubKeyHex: d.clientPubKeyHex,
+        }))
+      : undefined;
     snapshot = {
       status: view.loggedIn ? 'signed_in' : 'signed_out',
       controlPlaneUrl: view.controlPlaneUrl || DEFAULT_RELAY_CONTROL_PLANE_URL,
@@ -79,15 +107,28 @@ export function createSettingsRelayController(
           }
         : {}),
       deviceId: view.deviceId,
+      ...(view.usage
+        ? {
+            usage: {
+              monthlyBytes: view.usage.monthlyBytes,
+              limitBytes: view.usage.limitBytes,
+            },
+          }
+        : {}),
       instances: view.instances.map((inst) => ({
         instanceId: inst.instanceId,
         hostname: inst.hostname,
+        ...(inst.displayName !== undefined ? { displayName: inst.displayName } : {}),
         gwPubKeyHex: inst.gwPubKeyHex,
         activePopId: inst.activePopId,
         activePopRegion: inst.activePopRegion,
         activePopHealthy: inst.activePopHealthy,
+        ...(inst.online !== undefined ? { online: inst.online } : {}),
+        ...(inst.lastSeenMs !== undefined ? { lastSeenMs: inst.lastSeenMs } : {}),
         deviceCount: inst.devices.filter((d) => d.revokedAtMs === null).length,
       })),
+      ...(devices ? { devices } : {}),
+      bindingCode: view.loggedIn ? getActiveBindingCode() : null,
       busy: false,
       ...(view.error ? { error: view.error } : {}),
     };
@@ -140,8 +181,9 @@ export function createSettingsRelayController(
       const entryId = `relay_${inst.instanceId}`;
       const existing = nextConfigs.find((c) => c.id === entryId);
       const nextEntry: GatewayInstanceConfig = {
+        ...(existing ?? {}),
         id: entryId,
-        name: inst.hostname || inst.instanceId,
+        name: inst.displayName || inst.hostname || inst.instanceId,
         url: buildRelaySyntheticOrigin(inst.instanceId),
         enabled: existing ? existing.enabled !== false : true,
         routeKind: 'relay',
@@ -173,7 +215,7 @@ export function createSettingsRelayController(
         state.settingsGatewayId = firstEntry.id;
         deps.applyLegacyGatewayDraft({
           url: firstEntry.url,
-          username: '',
+          username: firstEntry.username || '',
           password: '',
           profileName: state.profileName || 'default',
         });
@@ -234,6 +276,28 @@ export function createSettingsRelayController(
     deps.render();
   }
 
+  async function runAuthAndSync(
+    authFn: () => Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>,
+    fallbackErrorKey: I18nKey,
+  ): Promise<{ ok: boolean; message?: string }> {
+    snapshot = { ...snapshot, busy: true, error: undefined };
+    deps.render();
+    const res = await authFn();
+    if (!res.ok || !res.status) {
+      const msg = res.error || deps.t(fallbackErrorKey);
+      snapshot = { ...snapshot, busy: false, error: msg };
+      deps.render();
+      return { ok: false, message: msg };
+    }
+    applyStatusView(res.status);
+    await syncCloudInstancesToGateways(res.status.instances, {
+      autoConnect: true,
+      notifyToast: true,
+    });
+    deps.render();
+    return { ok: true };
+  }
+
   return {
     async ensureLoaded(force = false): Promise<void> {
       if (loadedOnce && !force) return;
@@ -241,33 +305,190 @@ export function createSettingsRelayController(
     },
 
     getSnapshot(): RelayAccountSnapshot {
+      if (snapshot.bindingCode && snapshot.bindingCode.expiresAtMs <= Date.now()) {
+        bindingCode = null;
+        snapshot = { ...snapshot, bindingCode: null };
+      }
       return snapshot;
     },
 
     actions: {
       onRelayLogin: async (draft: RelayLoginDraft) => {
-        const desktopApi = deps.getDesktopApi();
-        if (!desktopApi?.relayLogin) {
+        const relayLogin = deps.getDesktopApi()?.relayLogin;
+        if (!relayLogin) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        return await runAuthAndSync(
+          () =>
+            relayLogin({
+              controlPlaneUrl: draft.controlPlaneUrl,
+              email: draft.email,
+              password: draft.password,
+            }),
+          'settings.relayLoginFailed',
+        );
+      },
+
+      onRelayRequestOtp: async (input) => {
+        const requestOtp = deps.getDesktopApi()?.relayRequestOtp;
+        if (!requestOtp) {
           return { ok: false, message: 'Relay bridge unavailable' };
         }
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
-        const res = await desktopApi.relayLogin({
-          controlPlaneUrl: draft.controlPlaneUrl,
-          email: draft.email,
-          password: draft.password,
+        const res = await requestOtp({
+          controlPlaneUrl: input.controlPlaneUrl,
+          email: input.email,
         });
+        if (!res.ok) {
+          const msg = res.error || deps.t('settings.cloudOtpSendFailed');
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
+        }
+        snapshot = { ...snapshot, busy: false, error: undefined };
+        deps.render();
+        return {
+          ok: true,
+          ...(typeof res.expiresInSec === 'number' ? { expiresInSec: res.expiresInSec } : {}),
+        };
+      },
+
+      onRelayVerifyOtp: async (input) => {
+        const verifyOtp = deps.getDesktopApi()?.relayVerifyOtp;
+        if (!verifyOtp) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        return await runAuthAndSync(
+          () =>
+            verifyOtp({
+              controlPlaneUrl: input.controlPlaneUrl,
+              email: input.email,
+              code: input.code,
+            }),
+          'settings.cloudOtpVerifyFailed',
+        );
+      },
+
+      onRelayCreateBindingCode: async (ttlSec) => {
+        const createPreAuthKey = deps.getDesktopApi()?.relayCreatePreAuthKey;
+        if (!createPreAuthKey) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        const res = await createPreAuthKey(ttlSec !== undefined ? { ttlSec } : undefined);
+        if (!res.ok || !res.preAuthKey) {
+          const msg = res.error || deps.t('settings.cloudCreateCodeFailed');
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
+        }
+        const effectiveTtl = res.ttlSec ?? ttlSec ?? 900;
+        const expiresAtMs = res.expiresAtMs ?? Date.now() + effectiveTtl * 1000;
+        bindingCode = {
+          preAuthKey: res.preAuthKey,
+          expiresAtMs,
+          ttlSec: effectiveTtl,
+        };
+        snapshot = {
+          ...snapshot,
+          busy: false,
+          bindingCode: getActiveBindingCode(),
+        };
+        deps.render();
+        return {
+          ok: true,
+          preAuthKey: res.preAuthKey,
+          expiresAtMs,
+          ttlSec: effectiveTtl,
+        };
+      },
+
+      onRelayRenameInstance: async (instanceId, displayName) => {
+        const renameInstance = deps.getDesktopApi()?.relayRenameInstance;
+        if (!renameInstance) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        const res = await renameInstance({ instanceId, displayName });
         if (!res.ok || !res.status) {
-          const msg = res.error || deps.t('settings.relayLoginFailed');
+          const msg = res.error || deps.t('settings.cloudActionFailed');
           snapshot = { ...snapshot, busy: false, error: msg };
           deps.render();
           return { ok: false, message: msg };
         }
         applyStatusView(res.status);
-        await syncCloudInstancesToGateways(res.status.instances, {
-          autoConnect: true,
-          notifyToast: true,
-        });
+        if (res.status.loggedIn) {
+          await syncCloudInstancesToGateways(res.status.instances, { autoConnect: false });
+        }
+        deps.render();
+        return { ok: true };
+      },
+
+      onRelayUnbindInstance: async (instanceId) => {
+        const desktopApi = deps.getDesktopApi();
+        const unbindInstance = desktopApi?.relayUnbindInstance;
+        if (!unbindInstance) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        const res = await unbindInstance({ instanceId });
+        if (!res.ok) {
+          const msg = res.error || deps.t('settings.cloudActionFailed');
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
+        }
+        await desktopApi?.relayDisconnectInstance?.(instanceId);
+        const entryId = `relay_${instanceId}`;
+        const current = deps.getGatewayConfigs();
+        const remaining = current.filter((c) => c.id !== entryId);
+        if (remaining.length !== current.length) {
+          reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(remaining));
+          const state = deps.getState();
+          if (state.settingsGatewayId === entryId) {
+            state.settingsGatewayId = remaining[0]?.id ?? '';
+          }
+          await deps.syncConfiguredGateways?.({
+            configs: remaining,
+            disconnectIds: [entryId],
+          });
+        }
+        if (res.status) {
+          applyStatusView(res.status);
+        } else {
+          await refreshStatus();
+        }
+        deps.render();
+        return { ok: true };
+      },
+
+      onRelayRevokeDevice: async (deviceId) => {
+        const desktopApi = deps.getDesktopApi();
+        const revokeDevice = desktopApi?.relayRevokeDevice;
+        if (!revokeDevice) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        const res = await revokeDevice({ deviceId });
+        if (!res.ok) {
+          const msg = res.error || deps.t('settings.cloudActionFailed');
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
+        }
+        if (res.status) {
+          applyStatusView(res.status);
+        } else if (desktopApi?.relayGetAccountStatus) {
+          const view = await desktopApi.relayGetAccountStatus();
+          applyStatusView(view);
+        } else {
+          snapshot = { ...snapshot, busy: false };
+        }
         deps.render();
         return { ok: true };
       },
@@ -287,10 +508,12 @@ export function createSettingsRelayController(
             });
           }
         }
+        bindingCode = null;
         snapshot = {
           status: 'signed_out',
           controlPlaneUrl: snapshot.controlPlaneUrl,
           instances: [],
+          bindingCode: null,
           busy: false,
         };
         deps.render();
@@ -301,14 +524,18 @@ export function createSettingsRelayController(
         if (!desktopApi?.relayRefreshInstances) return;
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
-        const res = await desktopApi.relayRefreshInstances();
-        if (res.status) {
-          applyStatusView(res.status);
-          if (res.status.loggedIn) {
-            await syncCloudInstancesToGateways(res.status.instances, { autoConnect: true });
+        try {
+          const res = await desktopApi.relayRefreshInstances();
+          if (res.status) {
+            applyStatusView(res.status);
+            if (res.status.loggedIn) {
+              await syncCloudInstancesToGateways(res.status.instances, { autoConnect: true });
+            }
+          } else {
+            snapshot = { ...snapshot, busy: false, error: res.error };
           }
-        } else {
-          snapshot = { ...snapshot, busy: false, error: res.error };
+        } catch (err) {
+          snapshot = { ...snapshot, busy: false, error: err instanceof Error ? err.message : String(err) };
         }
         deps.render();
       },
@@ -335,9 +562,12 @@ export function createSettingsRelayController(
 
         const existingConfigs = deps.getGatewayConfigs();
         const entryId = `relay_${instanceId}`;
+        const existing = existingConfigs.find((c) => c.id === entryId);
+        const label = inst?.displayName || inst?.hostname;
         const nextEntry: GatewayInstanceConfig = {
+          ...(existing ?? {}),
           id: entryId,
-          name: inst?.hostname ? `${inst.hostname} (Relay)` : `Relay ${instanceId}`,
+          name: label ? `${label} (Relay)` : `Relay ${instanceId}`,
           url: res.gatewayUrl,
           enabled: true,
           routeKind: 'relay',
@@ -354,7 +584,7 @@ export function createSettingsRelayController(
         if (nextConfigs.length <= 1) {
           deps.applyLegacyGatewayDraft({
             url: res.gatewayUrl,
-            username: '',
+            username: nextEntry.username || '',
             password: '',
             profileName: state.profileName || 'default',
           });

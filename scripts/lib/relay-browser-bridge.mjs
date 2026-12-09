@@ -156,6 +156,24 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
         case '/__relay/login':
           sendJson(await svc.login(body || {}));
           return true;
+        case '/__relay/otp-request':
+          sendJson(await svc.requestOtp(body || {}));
+          return true;
+        case '/__relay/otp-verify':
+          sendJson(await svc.verifyOtp(body || {}));
+          return true;
+        case '/__relay/pre-auth-key':
+          sendJson(await svc.createPreAuthKey(body || {}));
+          return true;
+        case '/__relay/rename-instance':
+          sendJson(await svc.renameInstance(body || {}));
+          return true;
+        case '/__relay/unbind-instance':
+          sendJson(await svc.unbindInstance(body || {}));
+          return true;
+        case '/__relay/revoke-device':
+          sendJson(await svc.revokeDevice(body || {}));
+          return true;
         case '/__relay/logout':
           sendJson(await svc.logout());
           return true;

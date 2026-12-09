@@ -20,6 +20,7 @@
 import * as React from 'react';
 import {
   Check,
+  Cloud,
   Folder,
   Info,
   KeyRound,
@@ -45,6 +46,7 @@ import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from '../settings/GatewaySettingsPanel.js';
+import { CloudSettingsPanel } from '../settings/CloudSettingsPanel.js';
 import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
 import {
   isSelectedSettingsGatewayConnected,
@@ -113,6 +115,7 @@ const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> =
   appearance: 'mobile.settings.rowAppearance',
   projects: 'mobile.settings.rowProjects',
   gateway: 'mobile.settings.rowGateway',
+  cloud: 'mobile.settings.rowCloud',
   providers: 'mobile.settings.rowProviders',
   about: 'mobile.settings.rowAbout',
 };
@@ -137,28 +140,25 @@ export function MobileSettingsPage({
   const [editingProjectId, setEditingProjectId] = React.useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = React.useState('');
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
-  const [profileDraft, setProfileDraft] = React.useState(snapshot.gateway.profileName || 'default');
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
 
   React.useEffect(() => {
     setUrlDraft(snapshot.gateway.url);
     setUserDraft(snapshot.gateway.username);
-    setProfileDraft(snapshot.gateway.profileName || 'default');
     setTestedGatewayDraft(null);
-  }, [snapshot.gateway.url, snapshot.gateway.username, snapshot.gateway.profileName]);
+  }, [snapshot.gateway.url, snapshot.gateway.username]);
 
   const gatewayForm: GatewayFormBinding = {
     draft: {
       url: urlDraft,
       username: userDraft,
       password: passDraft,
-      profileName: profileDraft,
+      profileName: 'default',
     },
     onDraftChange: (next) => {
       setUrlDraft(next.url);
       setUserDraft(next.username);
       setPassDraft(next.password);
-      setProfileDraft(next.profileName);
     },
     testedDraft: testedGatewayDraft,
     onTested: setTestedGatewayDraft,
@@ -190,6 +190,14 @@ export function MobileSettingsPage({
 
   const generalSummary = snapshot.locale === 'en' ? t('mobile.settings.langEn') : t('mobile.settings.langZh');
   const appearanceSummary = t(MOBILE_SKIN_LABEL_KEY[appearancePref]);
+  const relayAccount = snapshot.relayAccount;
+  const cloudSummary =
+    relayAccount?.status === 'signed_in'
+      ? t('mobile.settings.cloudSummaryOnline', {
+          online: relayAccount.instances.filter((inst) => inst.online ?? inst.activePopHealthy).length,
+          total: relayAccount.instances.length,
+        })
+      : t('mobile.settings.cloudSummarySignedOut');
 
   const renderRootMenu = (): React.ReactElement => (
     <>
@@ -227,6 +235,13 @@ export function MobileSettingsPage({
             summary={statusText}
             testId="mobile-settings-row-gateway"
             onClick={() => onSelectSubpage('gateway')}
+          />
+          <MobileMenuRow
+            icon={<Cloud size={18} strokeWidth={1.85} />}
+            title={t('mobile.settings.rowCloud')}
+            summary={cloudSummary}
+            testId="mobile-settings-row-cloud"
+            onClick={() => onSelectSubpage('cloud')}
           />
           <MobileMenuRow
             icon={<KeyRound size={18} strokeWidth={1.85} />}
@@ -702,6 +717,12 @@ export function MobileSettingsPage({
     </div>
   );
 
+  const renderCloudSubpage = (): React.ReactElement => (
+    <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-cloud">
+      <CloudSettingsPanel snapshot={snapshot} actions={settingsActions} />
+    </div>
+  );
+
   const renderProvidersSubpage = (): React.ReactElement =>
     wrapScope(
       <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-providers">
@@ -767,6 +788,8 @@ export function MobileSettingsPage({
         return renderProjectsSubpage();
       case 'gateway':
         return renderGatewaySubpage();
+      case 'cloud':
+        return renderCloudSubpage();
       case 'providers':
         return renderProvidersSubpage();
       case 'about':

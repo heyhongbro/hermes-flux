@@ -13,8 +13,11 @@ import {
   type BinaryWsTransportFactory,
   type IRpcSocket,
   type RelayAccountClient,
+  type RelayAccountDevice,
   type RelayAccountInstance,
   type RelayAccountUser,
+  type RelayLoginResult,
+  type RelayUsageSummary,
 } from '@hermes-flux/core';
 import { createNodeBinaryWsTransport } from './nodeBinaryWsTransport.js';
 import type { DesktopRelayHostBridge } from './relayHostBridge.js';
@@ -47,6 +50,8 @@ export interface RelayAccountStatusView {
   readonly deviceId: string;
   readonly clientPubKeyHex: string;
   readonly instances: readonly RelayAccountInstance[];
+  readonly usage?: RelayUsageSummary;
+  readonly devices?: readonly RelayAccountDevice[];
   readonly error?: string;
 }
 
@@ -73,6 +78,34 @@ export interface DesktopRelayAccountService {
     email: string;
     password: string;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  requestOtp(input: {
+    controlPlaneUrl?: string;
+    email: string;
+  }): Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+  verifyOtp(input: {
+    controlPlaneUrl?: string;
+    email: string;
+    code: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  createPreAuthKey(input?: {
+    ttlSec?: number;
+  }): Promise<{
+    ok: boolean;
+    preAuthKey?: string;
+    expiresAtMs?: number;
+    ttlSec?: number;
+    error?: string;
+  }>;
+  renameInstance(input: {
+    instanceId: string;
+    displayName: string | null;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  unbindInstance(input: {
+    instanceId: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  revokeDevice(input: {
+    deviceId: string;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   logout(): Promise<{ ok: boolean }>;
   refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   connectInstance(input: {
@@ -95,6 +128,18 @@ function parseJsonSafe<T>(raw: string | null): T | null {
   } catch {
     return null;
   }
+}
+
+function isUnauthorizedRelayError(err: unknown): boolean {
+  if (err instanceof RelayAccountError) {
+    return err.status === 401;
+  }
+  return (
+    err instanceof Error &&
+    err.name === 'RelayAccountError' &&
+    'status' in err &&
+    (err as { status?: unknown }).status === 401
+  );
 }
 
 export function createDesktopRelayAccountService(deps: {
@@ -208,6 +253,7 @@ export function createDesktopRelayAccountService(deps: {
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: [],
+        devices: [],
       };
     }
     try {
@@ -222,9 +268,11 @@ export function createDesktopRelayAccountService(deps: {
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: me.instances,
+        usage: me.usage,
+        devices: me.devices ?? [],
       };
     } catch (err) {
-      if (err instanceof RelayAccountError && err.status === 401) {
+      if (isUnauthorizedRelayError(err)) {
         await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
         return {
           loggedIn: false,
@@ -232,6 +280,7 @@ export function createDesktopRelayAccountService(deps: {
           deviceId: identity.deviceId,
           clientPubKeyHex: identity.pubKeyHex,
           instances: [],
+          devices: [],
         };
       }
       const msg = err instanceof Error ? err.message : String(err);
@@ -250,9 +299,82 @@ export function createDesktopRelayAccountService(deps: {
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: [],
+        devices: [],
         error: msg,
       };
     }
+  }
+
+  async function saveAccountSession(
+    controlPlaneUrl: string,
+    loginRes: RelayLoginResult,
+  ): Promise<StoredAccountSession> {
+    const session: StoredAccountSession = {
+      controlPlaneUrl,
+      sessionToken: loginRes.sessionToken,
+      userId: loginRes.user.userId,
+      email: loginRes.user.email,
+      displayName: loginRes.user.displayName,
+      policyId: loginRes.user.policyId,
+      expiresAtMs: loginRes.expiresAtMs,
+    };
+    await deps.getSecretStore().setSecret(RELAY_SESSION_SECRET_KEY, JSON.stringify(session));
+    return session;
+  }
+
+  async function completeSessionAuth(
+    rawControlPlaneUrl: string | undefined,
+    authenticate: (controlPlaneUrl: string) => Promise<RelayLoginResult>,
+  ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+    const identity = await ensureClientIdentity();
+    try {
+      const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl);
+      const loginRes = await authenticate(controlPlaneUrl);
+      const session = await saveAccountSession(controlPlaneUrl, loginRes);
+      const status = await buildStatusFromSession(session, identity);
+      return { ok: true, status };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async function handleAuthMutationError(err: unknown): Promise<{ ok: false; error: string }> {
+    if (isUnauthorizedRelayError(err)) {
+      await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  async function runAuthenticatedStatusMutation(
+    mutate: (session: StoredAccountSession) => Promise<void>,
+  ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+    const [identity, session] = await Promise.all([
+      ensureClientIdentity(),
+      readStoredSession(),
+    ]);
+    if (!session) {
+      return { ok: false, error: 'Relay account not logged in' };
+    }
+    try {
+      await mutate(session);
+      const status = await buildStatusFromSession(session, identity);
+      return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
+    } catch (err) {
+      return handleAuthMutationError(err);
+    }
+  }
+
+  function disconnectInstanceState(instanceId: string): boolean {
+    const normId = instanceId.trim().toLowerCase();
+    connectingByInstance.delete(normId);
+    activePopMeta.delete(normId);
+    return deps.relayBridge.manager.disposeSession(instanceId);
   }
 
   return {
@@ -265,32 +387,96 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     async login(input) {
-      const identity = await ensureClientIdentity();
-      try {
-        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
-        const loginRes = await accountClient.login({
+      return completeSessionAuth(input.controlPlaneUrl, (controlPlaneUrl) =>
+        accountClient.login({
           controlPlaneUrl,
           email: input.email,
           password: input.password,
-        });
-        const session: StoredAccountSession = {
+        }),
+      );
+    },
+
+    async requestOtp(input) {
+      try {
+        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
+        const res = await accountClient.requestOtp({
           controlPlaneUrl,
-          sessionToken: loginRes.sessionToken,
-          userId: loginRes.user.userId,
-          email: loginRes.user.email,
-          displayName: loginRes.user.displayName,
-          policyId: loginRes.user.policyId,
-          expiresAtMs: loginRes.expiresAtMs,
+          email: input.email,
+        });
+        return {
+          ok: res.ok ?? true,
+          expiresInSec: res.expiresInSec,
         };
-        await deps.getSecretStore().setSecret(RELAY_SESSION_SECRET_KEY, JSON.stringify(session));
-        const status = await buildStatusFromSession(session, identity);
-        return { ok: true, status };
       } catch (err) {
         return {
           ok: false,
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    },
+
+    async verifyOtp(input) {
+      return completeSessionAuth(input.controlPlaneUrl, (controlPlaneUrl) =>
+        accountClient.verifyOtp({
+          controlPlaneUrl,
+          email: input.email,
+          code: input.code,
+        }),
+      );
+    },
+
+    async createPreAuthKey(input) {
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in' };
+      }
+      try {
+        const res = await accountClient.createPreAuthKey({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          ttlSec: input?.ttlSec,
+        });
+        return {
+          ok: true,
+          preAuthKey: res.preAuthKey,
+          expiresAtMs: res.expiresAtMs,
+          ttlSec: res.ttlSec,
+        };
+      } catch (err) {
+        return handleAuthMutationError(err);
+      }
+    },
+
+    async renameInstance(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.renameInstance({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          instanceId: input.instanceId,
+          displayName: input.displayName,
+        });
+      });
+    },
+
+    async unbindInstance(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.unbindInstance({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          instanceId: input.instanceId,
+        });
+        disconnectInstanceState(input.instanceId);
+      });
+    },
+
+    async revokeDevice(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.revokeUserDevice({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          deviceId: input.deviceId,
+        });
+      });
     },
 
     async logout() {
@@ -414,6 +600,9 @@ export function createDesktopRelayAccountService(deps: {
             regionId: assign.primaryPop.regionId,
           };
         } catch (err) {
+          if (isUnauthorizedRelayError(err)) {
+            await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+          }
           return {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
@@ -430,10 +619,7 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     disconnectInstance(instanceId) {
-      const normId = instanceId.trim().toLowerCase();
-      connectingByInstance.delete(normId);
-      activePopMeta.delete(normId);
-      return deps.relayBridge.manager.disposeSession(instanceId);
+      return disconnectInstanceState(instanceId);
     },
 
     openRpcSocket(wsUrl, emitEvent) {

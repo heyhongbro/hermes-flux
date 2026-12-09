@@ -67,6 +67,7 @@ export type SettingsSectionId =
   | 'general'
   | 'appearance'
   | 'gateway'
+  | 'cloud'
   | 'projects'
   | 'providers'
   | 'agents'
@@ -78,7 +79,7 @@ export type SettingsSectionId =
   | 'about';
 
 /** 图标以名字登记，组件层再映射到具体图标组件，保持本文件零 React 依赖。 */
-export type SettingsIconName = 'sliders' | 'palette' | 'folder' | 'key' | 'bot' | 'plug' | 'info';
+export type SettingsIconName = 'sliders' | 'palette' | 'cloud' | 'folder' | 'key' | 'bot' | 'plug' | 'info';
 
 export interface SettingsSectionDef {
   id: SettingsSectionId;
@@ -90,13 +91,14 @@ export interface SettingsSectionDef {
 }
 
 /**
- * 设置中心平铺导航树（唯一真值，共 7 项，不做本机/网关分组）。
- * 顺序：通用 → 外观 → 网关 → 项目 → 模型与提供方 → BOT → 关于。
+ * 设置中心平铺导航树（唯一真值，共 8 项，不做本机/网关分组）。
+ * 顺序：通用 → 外观 → 网关 → 云端 → 项目 → 模型与提供方 → BOT → 关于。
  */
 export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = Object.freeze([
   { id: 'general', icon: 'sliders', titleKey: 'settings.sectionGeneral', descKey: 'settings.sectionGeneralDesc' },
   { id: 'appearance', icon: 'palette', titleKey: 'settings.sectionAppearance', descKey: 'settings.sectionAppearanceDesc' },
   { id: 'gateway', icon: 'plug', titleKey: 'settings.sectionGateway', descKey: 'settings.sectionGatewayDesc' },
+  { id: 'cloud', icon: 'cloud', titleKey: 'settings.sectionCloud', descKey: 'settings.sectionCloudDesc' },
   { id: 'projects', icon: 'folder', titleKey: 'settings.sectionProjects', descKey: 'settings.sectionProjectsDesc', gatewayScoped: true },
   { id: 'providers', icon: 'key', titleKey: 'settings.sectionProviders', descKey: 'settings.sectionProvidersDesc', gatewayScoped: true },
   { id: 'agents', icon: 'bot', titleKey: 'settings.sectionAgents', descKey: 'settings.sectionAgentsDesc', gatewayScoped: true },
@@ -209,7 +211,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'gateway-url', sectionId: 'gateway', labelKey: 'settings.gatewayUrl' },
   { id: 'gateway-username', sectionId: 'gateway', labelKey: 'settings.gatewayUsername' },
   { id: 'gateway-password', sectionId: 'gateway', labelKey: 'settings.gatewayPassword' },
-  { id: 'gateway-profile', sectionId: 'gateway', labelKey: 'settings.gatewayProfile' },
+  { id: 'cloud-account', sectionId: 'cloud', labelKey: 'settings.sectionCloud' },
   { id: 'about-version', sectionId: 'about', labelKey: 'settings.aboutVersion' },
   { id: 'about-platform', sectionId: 'about', labelKey: 'settings.aboutPlatform' },
   { id: 'about-protocol', sectionId: 'about', labelKey: 'settings.aboutProtocol' },
@@ -379,13 +381,37 @@ export interface SettingsProjectRow {
   gatewayId?: string;
 }
 
+export interface RelayUsageView {
+  readonly monthlyBytes: number;
+  readonly limitBytes: number;
+}
+
+export interface RelayDeviceView {
+  readonly deviceId: string;
+  readonly instanceId?: string;
+  readonly label: string;
+  readonly lastSeenMs?: number | null;
+  readonly createdAtMs?: number;
+  readonly revokedAtMs?: number | null;
+  readonly clientPubKeyHex?: string;
+}
+
+export interface RelayBindingCodeView {
+  readonly preAuthKey: string;
+  readonly expiresAtMs: number;
+  readonly ttlSec: number;
+}
+
 export interface RelayAccountInstanceView {
   readonly instanceId: string;
   readonly hostname: string;
+  readonly displayName?: string | null;
   readonly gwPubKeyHex: string;
   readonly activePopId: string | null;
   readonly activePopRegion: string | null;
   readonly activePopHealthy: boolean;
+  readonly online?: boolean;
+  readonly lastSeenMs?: number | null;
   readonly deviceCount: number;
 }
 
@@ -396,7 +422,10 @@ export interface RelayAccountSnapshot {
   readonly displayName?: string | null;
   readonly policyId?: string;
   readonly deviceId?: string;
+  readonly usage?: RelayUsageView;
   readonly instances: readonly RelayAccountInstanceView[];
+  readonly devices?: readonly RelayDeviceView[];
+  readonly bindingCode?: RelayBindingCodeView | null;
   readonly busy: boolean;
   readonly connectingInstanceId?: string;
   readonly error?: string;
@@ -785,6 +814,13 @@ export interface SettingsActions {
   onRelayLogout?: () => Promise<void>;
   onRelayRefreshInstances?: () => Promise<void>;
   onRelayConnectInstance?: (instanceId: string) => Promise<SettingsActionResult & { gatewayId?: string }>;
+  onRelayRequestOtp?: (input: { controlPlaneUrl?: string; email: string }) => Promise<SettingsActionResult & { expiresInSec?: number }>;
+  onRelayVerifyOtp?: (input: { controlPlaneUrl?: string; email: string; code: string }) => Promise<SettingsActionResult>;
+  onRelayCreateBindingCode?: (ttlSec?: number) => Promise<SettingsActionResult & { preAuthKey?: string; expiresAtMs?: number; ttlSec?: number }>;
+  onRelayRenameInstance?: (instanceId: string, displayName: string | null) => Promise<SettingsActionResult>;
+  onRelayUnbindInstance?: (instanceId: string) => Promise<SettingsActionResult>;
+  onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
+  onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;
 
   /** 切换操作作用的 Agent（删除 / 设为默认 / 登录都作用于它）。 */
   onScopeProfileChange: (profile: string) => void;

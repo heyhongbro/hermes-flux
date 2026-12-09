@@ -1393,7 +1393,7 @@ const onboardingController = createOnboardingController({
   getState: () => state, render: () => render(), connect: () => { void connect(); },
   testConnection: (url, user, pass) => testConnection(url, user, pass), switchApproval: (mode) => switchApproval(mode),
   getDesktopApi: () => desktopApi, t, fetchModelOptions: async () => fetchModelOptions(),
-  hideModelCascade: () => hideModelCascade(), resetModelSearchOnOpen: () => resetModelSearchOnOpen(),
+  hideModelCascade: () => hideModelCascade(), resetModelSearchOnOpen: () => resetModelSearchOnOpen(), onOpenCloudSettings: () => { state.isSettingsOpen = true; state.settingsSection = 'cloud'; ensureSettingsSectionData('cloud', true); render(); },
 });
 
 const handleCopyMessage = (btn: HTMLElement) => conversationStreamController.handleCopyMessage(btn);

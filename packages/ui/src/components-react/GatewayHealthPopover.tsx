@@ -179,7 +179,26 @@ export function GatewayHealthPopover({
                           {t('gateway.disconnect')}
                         </Button>
                       )
-                    : onReconnectGateway && (
+                    : item.authError && (onManageGateways || onReconnectGateway)
+                      ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          data-testid={`gw-health-action-${item.gatewayId}`}
+                          onClick={() => {
+                            onClose();
+                            if (onManageGateways) {
+                              onManageGateways();
+                            } else {
+                              onReconnectGateway?.(item.gatewayId);
+                            }
+                          }}
+                        >
+                          {t('settings.gatewayEnterCredentials')}
+                        </Button>
+                      )
+                      : onReconnectGateway && (
                         <Button
                           type="button"
                           variant="ghost"

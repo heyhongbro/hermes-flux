@@ -3,19 +3,33 @@ import test from 'node:test';
 import {
   base64ToBytes,
   bytesToHex,
+  convertWsToHttpUrl,
   createRelayAccountClient,
+  DEFAULT_GATEWAY_WEB_PORT,
   DEFAULT_RELAY_CONTROL_PLANE_URL,
+  detectWebsocketScheme,
   hexToBytes,
   normalizeControlPlaneUrl,
   RelayAccountError,
 } from '../../dist/index.js';
 
-test('normalizeControlPlaneUrl and binary hex/base64 helpers', () => {
+test('normalizeControlPlaneUrl, binary hex/base64, and gateway URL helpers', () => {
   assert.equal(normalizeControlPlaneUrl(), DEFAULT_RELAY_CONTROL_PLANE_URL);
   assert.equal(normalizeControlPlaneUrl('https://cloud.hermesflux.com///'), 'https://cloud.hermesflux.com');
   assert.equal(normalizeControlPlaneUrl('http://23.136.188.209:18787/'), 'http://23.136.188.209:18787');
   assert.throws(() => normalizeControlPlaneUrl('ftp://invalid.example'));
   assert.throws(() => normalizeControlPlaneUrl('not a url'));
+
+  assert.equal(DEFAULT_GATEWAY_WEB_PORT, 9119);
+  assert.equal(detectWebsocketScheme('ws://127.0.0.1:9119/api/ws'), 'ws');
+  assert.equal(detectWebsocketScheme('  WSS://gw.example.com:8443/ws  '), 'wss');
+  assert.equal(detectWebsocketScheme('https://gw.example.com:9119'), null);
+  assert.equal(detectWebsocketScheme('   '), null);
+
+  assert.equal(convertWsToHttpUrl('ws://127.0.0.1:9119/api/ws'), 'http://127.0.0.1:9119/api/ws');
+  assert.equal(convertWsToHttpUrl('  WSS://gw.example.com:8443/ws?a=1  '), 'https://gw.example.com:8443/ws?a=1');
+  assert.equal(convertWsToHttpUrl('https://gw.example.com:9119'), 'https://gw.example.com:9119');
+  assert.equal(convertWsToHttpUrl('   '), '');
 
   const sample = Uint8Array.from([0, 15, 16, 255]);
   assert.equal(bytesToHex(sample), '000f10ff');
@@ -58,9 +72,76 @@ test('RelayAccountClient executes login, getMe, authorizeDevice, assignClientTic
           { status: 200 },
         );
       }
+      if (u.endsWith('/v1/auth/otp/request')) {
+        return new Response(JSON.stringify({ ok: true, expiresInSec: 300 }), { status: 200 });
+      }
+      if (u.endsWith('/v1/auth/otp/verify')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: {
+              userId: 'usr_1',
+              email: 'a@b.c',
+              displayName: null,
+              policyId: 'default',
+              disabled: false,
+              hasPassword: false,
+              createdAtMs: 100,
+            },
+            sessionToken: 'tok_otp',
+            expiresAtMs: 999999,
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/auth/pre-auth-keys')) {
+        return new Response(
+          JSON.stringify({ ok: true, preAuthKey: 'hf_pre_abc', expiresAtMs: 888888, ttlSec: 600 }),
+          { status: 200 },
+        );
+      }
       if (u.endsWith('/v1/me')) {
         return new Response(
-          JSON.stringify({ ok: true, user: { userId: 'usr_1' }, quotaPolicy: {}, instances: [] }),
+          JSON.stringify({
+            ok: true,
+            user: { userId: 'usr_1' },
+            quotaPolicy: {},
+            usage: { monthlyBytes: 1234, limitBytes: 10000 },
+            instances: [
+              {
+                instanceId: 'inst_1',
+                hostname: 'macbook',
+                displayName: 'Home Mac',
+                gwPubKeyHex: 'bb'.repeat(32),
+                activePopId: 'pop-cn-1',
+                standbyPopId: null,
+                activePopRegion: 'cn-east',
+                activePopHealthy: true,
+                online: true,
+                lastSeenMs: 500,
+                devices: [],
+              },
+            ],
+            devices: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/instances/inst_1') && init?.method === 'PATCH') {
+        return new Response(
+          JSON.stringify({ ok: true, instanceId: 'inst_1', displayName: 'Studio' }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/instances/inst_1') && init?.method === 'DELETE') {
+        return new Response(
+          JSON.stringify({ ok: true, instanceId: 'inst_1', revokedDeviceIds: ['dev_1'] }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith('/v1/me/devices/dev_1') && init?.method === 'DELETE') {
+        return new Response(
+          JSON.stringify({ ok: true, deviceId: 'dev_1', instanceId: 'inst_1', revocationEpoch: 3 }),
           { status: 200 },
         );
       }
@@ -124,6 +205,53 @@ test('RelayAccountClient executes login, getMe, authorizeDevice, assignClientTic
   });
   assert.equal(assign2.primaryPop.popId, 'pop-cn-1');
 
+  const otpReq = await client.requestOtp({ email: '  a@b.c  ' });
+  assert.equal(otpReq.ok, true);
+  assert.equal(otpReq.expiresInSec, 300);
+
+  const otpVerify = await client.verifyOtp({ email: ' a@b.c ', code: ' 123456 ' });
+  assert.equal(otpVerify.sessionToken, 'tok_otp');
+
+  const preAuthDefault = await client.createPreAuthKey({ sessionToken: 'tok_otp' });
+  assert.equal(preAuthDefault.preAuthKey, 'hf_pre_abc');
+  const preAuthTtl = await client.createPreAuthKey({ sessionToken: 'tok_otp', ttlSec: 600 });
+  assert.equal(preAuthTtl.ttlSec, 600);
+
+  const meEnriched = await client.getMe({ sessionToken: 'tok_otp' });
+  assert.equal(meEnriched.usage?.monthlyBytes, 1234);
+  assert.equal(meEnriched.instances[0].displayName, 'Home Mac');
+  assert.equal(meEnriched.instances[0].online, true);
+
+  const renamed = await client.renameInstance({
+    sessionToken: 'tok_otp',
+    instanceId: 'inst_1',
+    displayName: 'Studio',
+  });
+  assert.equal(renamed.displayName, 'Studio');
+
+  const revokedUserDev = await client.revokeUserDevice({
+    sessionToken: 'tok_otp',
+    deviceId: 'dev_1',
+  });
+  assert.equal(revokedUserDev.revocationEpoch, 3);
+
+  const unbound = await client.unbindInstance({
+    sessionToken: 'tok_otp',
+    instanceId: 'inst_1',
+  });
+  assert.deepEqual(unbound.revokedDeviceIds, ['dev_1']);
+
+  const otpReqCall = calls.find((c) => c.url.endsWith('/v1/auth/otp/request'));
+  assert.equal(otpReqCall?.body, JSON.stringify({ email: 'a@b.c' }));
+  const otpVerifyCall = calls.find((c) => c.url.endsWith('/v1/auth/otp/verify'));
+  assert.equal(otpVerifyCall?.body, JSON.stringify({ email: 'a@b.c', code: '123456' }));
+  const preAuthCalls = calls.filter((c) => c.url.endsWith('/v1/auth/pre-auth-keys'));
+  assert.equal(preAuthCalls[0]?.body, JSON.stringify({}));
+  assert.equal(preAuthCalls[1]?.body, JSON.stringify({ ttlSec: 600 }));
+  assert.equal(preAuthCalls[0]?.headers?.authorization, 'Bearer tok_otp');
+  const renameCall = calls.find((c) => c.url.endsWith('/v1/me/instances/inst_1') && c.method === 'PATCH');
+  assert.equal(renameCall?.body, JSON.stringify({ displayName: 'Studio' }));
+
   await assert.rejects(
     () => client.getMe({ controlPlaneUrl: 'https://cloud.hermesflux.com/bad', sessionToken: 'bad' }),
     (err) => err instanceof RelayAccountError && err.status === 401 && err.code === 'INVALID_CREDENTIALS',
@@ -136,5 +264,5 @@ test('RelayAccountClient executes login, getMe, authorizeDevice, assignClientTic
     () => client.getMe({ controlPlaneUrl: 'https://cloud.hermesflux.com/bad-empty', sessionToken: 'bad' }),
     (err) => err instanceof RelayAccountError && err.status === 500 && err.code === 'HTTP_500',
   );
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, 18);
 });

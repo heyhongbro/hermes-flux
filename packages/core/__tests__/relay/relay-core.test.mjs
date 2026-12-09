@@ -36,10 +36,26 @@ import {
 } from '../../dist/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const vectorsPath = path.resolve(
-  __dirname,
-  '../../../../../hermes-flux-relay-plugin/protocol/test-vectors/vectors-v0.1.0.json',
-);
+const repoRoot = path.resolve(__dirname, '../../../..');
+function resolveVectorsPath() {
+  const candidates = [
+    process.env.HERMES_RELAY_VECTORS_PATH,
+    path.resolve(repoRoot, '../hermes-flux-relay-plugin/protocol/test-vectors/vectors-v0.1.0.json'),
+  ].filter(Boolean);
+  const dotGit = path.join(repoRoot, '.git');
+  try {
+    if (fs.existsSync(dotGit) && fs.statSync(dotGit).isFile()) {
+      const content = fs.readFileSync(dotGit, 'utf8');
+      const m = /^gitdir:\s*(.+)$/m.exec(content);
+      if (m) {
+        const gitCommonRoot = path.resolve(repoRoot, m[1].trim(), '../..');
+        candidates.push(path.resolve(gitCommonRoot, '../../hermes-flux-relay-plugin/protocol/test-vectors/vectors-v0.1.0.json'));
+      }
+    }
+  } catch {}
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+}
+const vectorsPath = resolveVectorsPath();
 const V = JSON.parse(fs.readFileSync(vectorsPath, 'utf8'));
 
 function hexToBytes(hex) {

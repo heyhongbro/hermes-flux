@@ -215,6 +215,42 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
     (_event, input: { controlPlaneUrl?: string; email: string; password: string }) =>
       relayAccountService.login(input),
   );
+  ipcMain.removeHandler('relay:request-otp');
+  ipcMain.handle(
+    'relay:request-otp',
+    (_event, input: { controlPlaneUrl?: string; email: string }) =>
+      relayAccountService.requestOtp(input),
+  );
+  ipcMain.removeHandler('relay:verify-otp');
+  ipcMain.handle(
+    'relay:verify-otp',
+    (_event, input: { controlPlaneUrl?: string; email: string; code: string }) =>
+      relayAccountService.verifyOtp(input),
+  );
+  ipcMain.removeHandler('relay:create-pre-auth-key');
+  ipcMain.handle(
+    'relay:create-pre-auth-key',
+    (_event, input?: { ttlSec?: number }) =>
+      relayAccountService.createPreAuthKey(input),
+  );
+  ipcMain.removeHandler('relay:rename-instance');
+  ipcMain.handle(
+    'relay:rename-instance',
+    (_event, input: { instanceId: string; displayName: string | null }) =>
+      relayAccountService.renameInstance(input),
+  );
+  ipcMain.removeHandler('relay:unbind-instance');
+  ipcMain.handle(
+    'relay:unbind-instance',
+    (_event, input: { instanceId: string }) =>
+      relayAccountService.unbindInstance(input),
+  );
+  ipcMain.removeHandler('relay:revoke-device');
+  ipcMain.handle(
+    'relay:revoke-device',
+    (_event, input: { deviceId: string }) =>
+      relayAccountService.revokeDevice(input),
+  );
   ipcMain.removeHandler('relay:account-logout');
   ipcMain.handle('relay:account-logout', () => relayAccountService.logout());
   ipcMain.removeHandler('relay:refresh-instances');

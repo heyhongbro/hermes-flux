@@ -95,7 +95,7 @@ export function resolveSelectedGatewayIdFromState(
 function resolveGatewayItemStatus(
   cfg: GatewayInstanceConfig,
   slotHealth: GatewayPoolHealthSummary['slots'][number] | undefined,
-  singleLegacyState: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting'>,
+  singleLegacyState: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError'>,
   totalConfigs: number,
 ): SettingsGatewayStatus {
   if (cfg.enabled === false) return 'disabled';
@@ -107,6 +107,7 @@ function resolveGatewayItemStatus(
   }
   if (totalConfigs <= 1) {
     if (singleLegacyState.gatewayConnected) return 'connected';
+    if (singleLegacyState.connectionAuthError) return 'auth_error';
     if (singleLegacyState.gatewayConnecting) return 'connecting';
   }
   return 'offline';
@@ -114,7 +115,7 @@ function resolveGatewayItemStatus(
 
 export function buildSettingsGatewayItems(input: {
   configs: readonly GatewayInstanceConfig[];
-  state: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'gatewayLatencyMs' | 'password' | 'profileName'>;
+  state: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError' | 'gatewayLatencyMs' | 'password' | 'profileName'>;
   health?: GatewayPoolHealthSummary;
   profileNamesByGateway?: ReadonlyMap<string, string>;
   hasPasswordByGateway?: ReadonlyMap<string, boolean>;
@@ -182,6 +183,7 @@ export interface SettingsGatewayController {
     | 'onTestGateway'
     | 'onConnectGateway'
     | 'onDisconnectGateway'
+    | 'onReauthGateway'
   >;
 }
 
@@ -278,7 +280,7 @@ export function createSettingsGatewayController(
           routeKind: 'direct',
           ...(draft.username.trim() ? { username: draft.username.trim() } : {}),
         };
-        profileNamesByGateway.set(id, draft.profileName.trim() || 'default');
+        profileNamesByGateway.set(id, (draft.profileName ?? '').trim() || 'default');
         if (draft.password) {
           const saved = await saveGatewayPassword(entry, draft.password, deps.getDesktopApi?.());
           if (saved.credentialRef) {
@@ -294,7 +296,7 @@ export function createSettingsGatewayController(
             url: cleanUrl,
             username: draft.username,
             password: draft.password,
-            profileName: draft.profileName.trim() || 'default',
+            profileName: (draft.profileName ?? '').trim() || 'default',
           });
         } else {
           await deps.syncConfiguredGateways?.({
@@ -326,7 +328,7 @@ export function createSettingsGatewayController(
           enabled: draft.enabled !== false,
           ...(draft.username.trim() ? { username: draft.username.trim() } : { username: undefined }),
         };
-        profileNamesByGateway.set(gatewayId, draft.profileName.trim() || 'default');
+        profileNamesByGateway.set(gatewayId, (draft.profileName ?? '').trim() || 'default');
         if (draft.password) {
           const saved = await saveGatewayPassword(updated, draft.password, deps.getDesktopApi?.());
           if (saved.credentialRef) {
@@ -343,7 +345,7 @@ export function createSettingsGatewayController(
             url: cleanUrl,
             username: draft.username,
             password: draft.password,
-            profileName: draft.profileName.trim() || 'default',
+            profileName: (draft.profileName ?? '').trim() || 'default',
           });
         }
         await deps.syncConfiguredGateways?.({
@@ -486,6 +488,53 @@ export function createSettingsGatewayController(
 
       onDisconnectGateway: () => {
         deps.disconnect();
+      },
+
+      onReauthGateway: async (gatewayId: string, credentials: { username: string; password: string }) => {
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
+        const existing = configs.find((c) => c.id === gatewayId);
+        if (!existing) {
+          return { ok: false, message: deps.t('settings.loadFailed') };
+        }
+        const cleanUser = (credentials.username ?? '').trim();
+        const desktopApi = deps.getDesktopApi?.();
+        let updated: GatewayInstanceConfig = {
+          ...existing,
+          ...(cleanUser ? { username: cleanUser } : { username: undefined }),
+        };
+        const saved = await saveGatewayPassword(updated, credentials.password, desktopApi);
+        if (credentials.password) {
+          if (saved.credentialRef) {
+            updated = { ...updated, credentialRef: saved.credentialRef };
+          }
+          hasPasswordByGateway.set(gatewayId, true);
+        } else {
+          updated = { ...updated, credentialRef: undefined };
+          hasPasswordByGateway.set(gatewayId, false);
+        }
+        await desktopApi?.clearGatewayCookie?.(updated.url);
+        const nextConfigs = upsertGatewayConfig(configs, updated);
+        reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
+        if (nextConfigs.length <= 1) {
+          deps.applyLegacyGatewayDraft({
+            url: updated.url,
+            username: cleanUser,
+            password: credentials.password,
+            profileName: profileNamesByGateway.get(gatewayId) || deps.getState().profileName || 'default',
+          });
+        }
+        if (deps.syncConfiguredGateways) {
+          await deps.syncConfiguredGateways({
+            configs: nextConfigs,
+            connectIds: [gatewayId],
+          });
+        } else if (deps.connectGatewayInstance) {
+          await deps.connectGatewayInstance(gatewayId);
+        } else {
+          await deps.connect();
+        }
+        deps.render();
+        return { ok: true };
       },
     },
   };
