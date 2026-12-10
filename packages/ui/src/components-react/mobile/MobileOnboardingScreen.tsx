@@ -29,7 +29,8 @@ export function MobileOnboardingScreen({
     >
       <header className="m-onboarding-page__header">
         <div className="m-onboarding-page__brand">
-          <BrandSwiftMark variant="badge" motion="static" size={32} />
+          <BrandSwiftMark variant="badge" motion="static" size={30} />
+          <span className="m-onboarding-page__brand-name">{t('settings.onboardBrandName')}</span>
         </div>
         <button
           type="button"

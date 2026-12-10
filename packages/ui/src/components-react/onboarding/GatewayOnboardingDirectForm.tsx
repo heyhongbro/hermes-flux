@@ -124,20 +124,24 @@ export function GatewayOnboardingDirectForm({
   };
 
   return (
-    <form className={compact ? 'flex flex-col gap-3' : 'flex flex-1 flex-col gap-4'} onSubmit={(e) => void handleConnect(e)}>
+    <form
+      data-compact={compact ? 'true' : 'false'}
+      className={compact ? 'flex flex-col gap-3' : 'flex flex-col gap-4'}
+      onSubmit={(e) => void handleConnect(e)}
+    >
       <div className={compact ? 'flex flex-col gap-3' : 'flex flex-col gap-4'}>
         <div className="flex flex-col gap-1">
           <label className="text-aux font-medium text-secondary-foreground" htmlFor="hf-onboard-direct-host">
             {t('settings.onboardDirectUrlLabel')}
           </label>
-          <div className="hf-onboard-url-combo">
+          <div className="hf-onboard-url-combo" data-compact={compact ? 'true' : 'false'}>
             <Select
               size="sm"
               value={protocol}
               groups={PROTOCOL_GROUPS}
               ariaLabel={t('settings.onboardDirectUrlLabel')}
               data-testid="onboard-direct-proto"
-              className="hf-onboard-url-proto h-full w-auto shrink-0 rounded-none border-0 bg-transparent px-3 font-code text-aux focus-visible:ring-0"
+              className="hf-onboard-url-proto h-full w-auto shrink-0 rounded-none bg-transparent px-3 font-code text-body focus-visible:ring-0"
               contentClassName="w-32"
               onChange={(next) => setProtocol(next === 'https://' ? 'https://' : 'http://')}
             />
@@ -171,13 +175,14 @@ export function GatewayOnboardingDirectForm({
           ) : null}
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className={compact ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>
           <div className="flex flex-col gap-1">
             <label className="text-aux font-medium text-secondary-foreground" htmlFor="hf-onboard-direct-user">
               {t('settings.onboardDirectUserLabel')}
             </label>
             <Input
               id="hf-onboard-direct-user"
+              className={compact ? 'h-11' : undefined}
               value={username}
               placeholder={t('settings.onboardDirectUserPlaceholder')}
               data-testid="onboard-direct-user"
@@ -190,6 +195,7 @@ export function GatewayOnboardingDirectForm({
             </label>
             <Input
               id="hf-onboard-direct-pass"
+              className={compact ? 'h-11' : undefined}
               type="password"
               value={password}
               placeholder={t('settings.onboardDirectPassPlaceholder')}
@@ -205,6 +211,7 @@ export function GatewayOnboardingDirectForm({
           </label>
           <Input
             id="hf-onboard-direct-name"
+            className={compact ? 'h-11' : undefined}
             value={customName}
             placeholder={t('settings.onboardDirectCustomNamePlaceholder')}
             data-testid="onboard-direct-name"
@@ -223,12 +230,14 @@ export function GatewayOnboardingDirectForm({
         ) : null}
       </div>
 
-      <div className={compact ? 'flex items-center pt-2' : 'mt-auto flex items-center pt-4'}>
+      <div className={compact ? 'flex items-center pt-1' : 'flex items-center pt-2'}>
         <Button
           type="submit"
           variant={submitVariant}
-          size={compact ? 'default' : 'lg'}
-          className={submitVariant === 'secondary' ? 'w-full border-border-strong' : 'w-full'}
+          size="lg"
+          className={`w-full${compact ? ' h-11' : ''}${
+            submitVariant === 'default' ? ' hf-onboard-direct-submit' : ' hf-onboard-direct-secondary'
+          }`}
           disabled={isBusy}
           data-testid="onboard-connect-btn"
         >

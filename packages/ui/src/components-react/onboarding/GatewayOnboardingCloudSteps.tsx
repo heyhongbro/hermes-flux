@@ -14,7 +14,6 @@ import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
-import { Switch } from '../primitives/Switch.js';
 import { CloudBindGatewaySection } from '../settings/CloudBindGatewaySection.js';
 import type {
   RelayBindingCodeView,
@@ -26,13 +25,6 @@ import type {
 const OTP_LENGTH = 6;
 const DEFAULT_BIND_TTL_SEC = 900;
 const POLL_INTERVAL_MS = 4000;
-
-function formatCountdownMmSs(remainingSec: number): string {
-  const clamped = Math.max(0, Math.floor(remainingSec));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${mins < 10 ? `0${mins}` : mins}:${secs < 10 ? `0${secs}` : secs}`;
-}
 
 export interface OnboardingCloudAuthStepProps {
   snapshot: SettingsSnapshot;
@@ -157,7 +149,8 @@ export function OnboardingCloudAuthStep({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size={isMobile ? 'default' : 'sm'}
+            className="-ml-2"
             data-testid="onboard-otp-back-email"
             onClick={() => {
               setOtpStep('email');
@@ -244,7 +237,7 @@ export function OnboardingCloudAuthStep({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size={isMobile ? 'sm' : 'xs'}
             disabled={busy || resendLeftSec > 0}
             data-testid="onboard-resend-otp-btn"
             onClick={() => void handleRequestOtp()}
@@ -256,7 +249,7 @@ export function OnboardingCloudAuthStep({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size={isMobile ? 'sm' : 'xs'}
             data-testid="onboard-switch-pass-btn"
             onClick={() => {
               setAuthMode('password');
@@ -273,7 +266,14 @@ export function OnboardingCloudAuthStep({
   return (
     <div className="flex flex-col gap-5" data-testid="onboard-cloud-auth">
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="ghost" size="sm" className="-ml-2" data-testid="onboard-back-direct-btn" onClick={onBack}>
+        <Button
+          type="button"
+          variant="ghost"
+          size={isMobile ? 'default' : 'sm'}
+          className="-ml-2"
+          data-testid="onboard-back-direct-btn"
+          onClick={onBack}
+        >
           <ChevronLeft size={14} aria-hidden="true" />
           <span>{t(isMobile ? 'settings.onboardMobileBackWelcome' : 'settings.onboardBackToDirect')}</span>
         </Button>
@@ -284,7 +284,7 @@ export function OnboardingCloudAuthStep({
       </div>
 
       <div className="flex flex-col items-center gap-2 text-center">
-        <BrandSwiftMark variant="badge" motion="static" size={48} />
+        {isMobile ? null : <BrandSwiftMark variant="badge" motion="static" size={48} />}
         <h3 className="text-title font-semibold text-foreground">
           {authMode === 'password' ? t('settings.onboardAuthPassTitle') : t('settings.onboardAuthTitle')}
         </h3>
@@ -302,7 +302,7 @@ export function OnboardingCloudAuthStep({
             <Input
               id="hf-onboard-cloud-email"
               type="email"
-              className="h-10 w-full"
+              className={isMobile ? 'h-11 w-full' : 'h-10 w-full'}
               value={email}
               placeholder={t('settings.cloudEmailPlaceholder')}
               data-testid="onboard-cloud-email-input"
@@ -345,7 +345,7 @@ export function OnboardingCloudAuthStep({
             <Input
               id="hf-onboard-cloud-email"
               type="email"
-              className="h-10 w-full"
+              className={isMobile ? 'h-11 w-full' : 'h-10 w-full'}
               value={email}
               placeholder={t('settings.cloudEmailPlaceholder')}
               data-testid="onboard-cloud-email-input"
@@ -360,7 +360,7 @@ export function OnboardingCloudAuthStep({
               <Input
                 id="hf-onboard-cloud-password"
                 type={showPassword ? 'text' : 'password'}
-                className="h-10 w-full pr-10"
+                className={isMobile ? 'h-11 w-full pr-10' : 'h-10 w-full pr-10'}
                 value={password}
                 placeholder={t('settings.onboardAuthPassInputPlaceholder')}
                 data-testid="onboard-cloud-password-input"
@@ -538,6 +538,7 @@ export function OnboardingPluginWizardStep({
         showOnlineHint={Boolean(discovered)}
         hideHeading
         hideGuidance={Boolean(discovered)}
+        pollingHint={t('settings.onboardWizardPollingHint')}
       />
 
       {discovered ? (
@@ -621,7 +622,6 @@ export function OnboardingGatewayLoginStep({
 
   const [username, setUsername] = React.useState(target?.username || 'admin');
   const [password, setPassword] = React.useState('');
-  const [remember, setRemember] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -720,10 +720,11 @@ export function OnboardingGatewayLoginStep({
           <p className="text-caption text-muted-foreground">{t('settings.onboardGwLoginDesc')}</p>
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-caption font-medium text-secondary-foreground">
+          <label className="text-caption font-medium text-secondary-foreground" htmlFor="hf-onboard-gw-user">
             {t('settings.onboardGwLoginUserLabel')}
           </label>
           <Input
+            id="hf-onboard-gw-user"
             value={username}
             placeholder="admin"
             data-testid="onboard-gw-user-input"
@@ -731,20 +732,17 @@ export function OnboardingGatewayLoginStep({
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-caption font-medium text-secondary-foreground">
+          <label className="text-caption font-medium text-secondary-foreground" htmlFor="hf-onboard-gw-pass">
             {t('settings.onboardGwLoginPassLabel')}
           </label>
           <Input
+            id="hf-onboard-gw-pass"
             type="password"
             value={password}
             placeholder={t('settings.onboardGwLoginPassPlaceholder')}
             data-testid="onboard-gw-pass-input"
             onChange={(e) => setPassword(e.target.value)}
           />
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-caption text-secondary-foreground">{t('settings.onboardGwLoginRemember')}</span>
-          <Switch checked={remember} onCheckedChange={setRemember} />
         </div>
         {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
         <Button
@@ -759,7 +757,7 @@ export function OnboardingGatewayLoginStep({
         <Button
           type="button"
           variant="ghost"
-          size="xs"
+          size="sm"
           disabled={busy}
           data-testid="onboard-gw-skip-auth-btn"
           onClick={() => void submitCredentials('', '')}

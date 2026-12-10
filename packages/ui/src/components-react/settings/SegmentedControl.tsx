@@ -61,7 +61,7 @@ export function SegmentedControl<T extends string>({
         aria-label={ariaLabel}
         className={cn(
           options.length === 2 ? 'grid grid-cols-2' : 'flex',
-          'w-full gap-1 rounded-panel surface-raised p-1',
+          'w-full gap-1 rounded-panel border border-border-subtle bg-foreground/5 p-1',
           className,
         )}
       >
@@ -76,10 +76,10 @@ export function SegmentedControl<T extends string>({
               data-segmented-value={option.value}
               onClick={() => onChange(option.value)}
               className={cn(
-                'flex h-9 flex-1 items-center justify-center gap-2 rounded-card text-caption transition-colors',
+                'flex h-9 flex-1 items-center justify-center gap-2 rounded-card px-2 text-caption transition-colors',
                 active
-                  ? 'bg-popover font-semibold text-foreground shadow-card'
-                  : 'font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
+                  ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
+                  : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
               )}
             >
               {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}

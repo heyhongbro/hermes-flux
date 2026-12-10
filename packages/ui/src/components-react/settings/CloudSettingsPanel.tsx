@@ -757,7 +757,14 @@ export function CloudSettingsPanel({
                 {relay.email || t('settings.cloudAccountHeading')}
               </span>
               <Badge variant="secondary">
-                {t('settings.cloudPlanBadge', { plan: relay.policyId || 'free' })}
+                {t('settings.cloudPlanBadge', {
+                  plan: (() => {
+                    const raw = (relay.policyId || '').trim().toLowerCase();
+                    if (!raw || raw === 'default' || raw === 'free') return t('settings.cloudPlanFree');
+                    if (raw === 'pro') return t('settings.cloudPlanPro');
+                    return relay.policyId!;
+                  })(),
+                })}
               </Badge>
             </div>
             <span className="font-code text-caption text-muted-foreground">{relay.controlPlaneUrl}</span>

@@ -74,10 +74,10 @@ export function RelayTunnelIcon({ size = 20, className }: OnboardingIconProps): 
         cx="12"
         cy="12"
         r="8.2"
-        fill="#255CD1"
+        fill="var(--badge-ts-text)"
         fillOpacity="0.14"
-        stroke="#255CD1"
-        strokeOpacity="0.58"
+        stroke="var(--badge-ts-text)"
+        strokeOpacity="0.62"
         strokeWidth="1.4"
       />
       <ellipse
@@ -85,11 +85,11 @@ export function RelayTunnelIcon({ size = 20, className }: OnboardingIconProps): 
         cy="12"
         rx="4"
         ry="8.2"
-        stroke="#255CD1"
-        strokeOpacity="0.45"
+        stroke="var(--badge-ts-text)"
+        strokeOpacity="0.5"
         strokeWidth="1.2"
       />
-      <path d="M4.2 12H19.8" stroke="#255CD1" strokeOpacity="0.38" strokeWidth="1.2" />
+      <path d="M4.2 12H19.8" stroke="var(--badge-ts-text)" strokeOpacity="0.44" strokeWidth="1.2" />
       <path
         d="M4.6 15.8C8.2 10.6 13.4 8.2 19.4 8.2"
         stroke={`url(#${uid}-beam)`}
@@ -129,12 +129,12 @@ export function MultiDeviceSyncIcon({ size = 20, className }: OnboardingIconProp
         width="14.5"
         height="11"
         rx="2.2"
-        fill="#255CD1"
+        fill="var(--badge-ts-text)"
         fillOpacity="0.16"
-        stroke="#255CD1"
+        stroke="var(--badge-ts-text)"
         strokeWidth="1.5"
       />
-      <path d="M6.8 18.5H12.4" stroke="#255CD1" strokeWidth="1.5" strokeLinecap="round" />
+      <path d="M6.8 18.5H12.4" stroke="var(--badge-ts-text)" strokeWidth="1.5" strokeLinecap="round" />
       <rect
         x="14.2"
         y="8.8"
@@ -294,15 +294,13 @@ export function CloudRelayTopologyArt({
             width="56"
             height="24"
             rx="12"
-            fill="#255CD1"
+            fill="var(--badge-ts-text)"
             fillOpacity="0.14"
             stroke={`url(#${uid}-beam)`}
             strokeWidth="1.3"
           />
-          <path d="M14.5 17.5L25.5 8.5L21 14.8L23.5 18.2L14.5 17.5Z" fill="#3B82F6" />
-          <path d="M12.5 15L25.5 8.5L18.8 13.6L12.5 15Z" fill="#FF6538" />
-          <path d="M30 8.5L38 11.3V14.7C38 17.2 35.8 19.3 33.8 20.1C31.8 19.3 29.6 17.2 29.6 14.7V11.3L30 8.5Z" fill="#12B0A2" />
-          <circle cx="33.8" cy="14.2" r="1.4" fill="#FFD056" />
+          <path d="M21 17.6L34.5 7.4L27.2 14.9L30.2 18.4L21 17.6Z" fill={`url(#${uid}-beam)`} />
+          <path d="M18.8 14.8L34.5 7.4L25.4 13.6L18.8 14.8Z" fill="#FF6538" />
         </g>
 
         {/* Right Node: Local Gateway */}

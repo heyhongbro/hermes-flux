@@ -36,6 +36,8 @@ export interface CloudBindGatewaySectionProps {
   showOnlineHint: boolean;
   hideHeading?: boolean;
   hideGuidance?: boolean;
+  pollingHint?: string;
+  onlineHint?: string;
 }
 
 /**
@@ -56,6 +58,8 @@ export function CloudBindGatewaySection({
   showOnlineHint,
   hideHeading = false,
   hideGuidance = false,
+  pollingHint,
+  onlineHint,
 }: CloudBindGatewaySectionProps): React.ReactElement {
   const manualUnixInstall = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
   const manualWinInstall = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
@@ -116,6 +120,9 @@ export function CloudBindGatewaySection({
   const agentPromptText = activeBindingCode
     ? t('settings.cloudBindAgentPrompt', { key: activeBindingCode.preAuthKey })
     : t('settings.cloudBindAgentPromptPlaceholder');
+  const agentPromptDisplayText = activeBindingCode
+    ? t('settings.cloudBindAgentPrompt', { key: maskPreAuthKey(activeBindingCode.preAuthKey) })
+    : t('settings.cloudBindAgentPromptPlaceholder');
 
   return (
     <SettingSection>
@@ -126,7 +133,7 @@ export function CloudBindGatewaySection({
         />
       )}
 
-      <div className="flex flex-col gap-4 border-b border-border-subtle pb-4" data-testid="cloud-bind-section">
+      <div className="flex flex-col gap-4" data-testid="cloud-bind-section">
         <SettingRow
           label={t('settings.cloudBindingCodeLabel')}
           hint={
@@ -137,39 +144,41 @@ export function CloudBindGatewaySection({
               : undefined
           }
         >
-          {activeBindingCode ? (
-            <div className="flex items-center gap-2">
-              <span className="font-code text-aux text-foreground" data-testid="cloud-binding-code-value">
-                {maskPreAuthKey(activeBindingCode.preAuthKey)}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="shrink-0 whitespace-nowrap"
-                data-testid="cloud-copy-code-btn"
-                onClick={() => void onCopy('binding-code', activeBindingCode.preAuthKey)}
-              >
-                <Copy size={12} aria-hidden="true" />
-                {copiedId === 'binding-code' ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
-              </Button>
-            </div>
-          ) : null}
-          <Button
-            type="button"
-            variant={activeBindingCode ? 'ghost' : 'outline'}
-            size="xs"
-            className="shrink-0 whitespace-nowrap"
-            disabled={codeBusy || !canGenerateCode}
-            data-testid="cloud-generate-code-btn"
-            onClick={onGenerateBindingCode}
-          >
-            {codeBusy
-              ? t('settings.cloudGeneratingCodeBtn')
-              : activeBindingCode
-                ? t('settings.cloudRegenerateCodeBtn')
-                : t('settings.cloudGenerateCodeBtn')}
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {activeBindingCode ? (
+              <div className="flex items-center gap-2">
+                <span className="font-code text-aux text-foreground" data-testid="cloud-binding-code-value">
+                  {maskPreAuthKey(activeBindingCode.preAuthKey)}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="shrink-0 whitespace-nowrap"
+                  data-testid="cloud-copy-code-btn"
+                  onClick={() => void onCopy('binding-code', activeBindingCode.preAuthKey)}
+                >
+                  <Copy size={12} aria-hidden="true" />
+                  {copiedId === 'binding-code' ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
+                </Button>
+              </div>
+            ) : null}
+            <Button
+              type="button"
+              variant={activeBindingCode ? 'ghost' : 'outline'}
+              size="xs"
+              className="shrink-0 whitespace-nowrap"
+              disabled={codeBusy || !canGenerateCode}
+              data-testid="cloud-generate-code-btn"
+              onClick={onGenerateBindingCode}
+            >
+              {codeBusy
+                ? t('settings.cloudGeneratingCodeBtn')
+                : activeBindingCode
+                  ? t('settings.cloudRegenerateCodeBtn')
+                  : t('settings.cloudGenerateCodeBtn')}
+            </Button>
+          </div>
         </SettingRow>
 
         {codeError ? <p className="text-caption text-destructive">{codeError}</p> : null}
@@ -187,25 +196,30 @@ export function CloudBindGatewaySection({
 
         {bindTab === 'agent' ? (
           <div className="flex flex-col gap-3" data-testid="cloud-bind-tab-agent">
-            <p className="text-caption text-muted-foreground">{t('settings.cloudBindAgentDesc')}</p>
-            <div className="border-b border-border-subtle py-2 font-code text-caption text-foreground">
-              {agentPromptText}
-            </div>
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="shrink-0 whitespace-nowrap"
-                disabled={!activeBindingCode}
-                data-testid="cloud-copy-agent-prompt-btn"
-                onClick={() => void onCopy('agent-prompt', agentPromptText)}
-              >
-                <Copy size={12} aria-hidden="true" />
-                {copiedId === 'agent-prompt'
-                  ? t('settings.cloudBindingCodeCopied')
-                  : t('settings.cloudBindAgentCopyBtn')}
-              </Button>
+            <div
+              className="overflow-hidden rounded-panel border border-border-subtle bg-code/70"
+              data-testid="cloud-bind-agent-code-card"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-card/50 px-3 py-2">
+                <span className="min-w-0 flex-1 text-caption text-muted-foreground">{t('settings.cloudBindAgentDesc')}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="shrink-0 whitespace-nowrap"
+                  disabled={!activeBindingCode}
+                  data-testid="cloud-copy-agent-prompt-btn"
+                  onClick={() => void onCopy('agent-prompt', agentPromptText)}
+                >
+                  <Copy size={12} aria-hidden="true" />
+                  {copiedId === 'agent-prompt'
+                    ? t('settings.cloudBindingCodeCopied')
+                    : t('settings.cloudBindAgentCopyBtn')}
+                </Button>
+              </div>
+              <pre className="m-0 max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-code text-caption leading-relaxed text-foreground">
+                {agentPromptDisplayText}
+              </pre>
             </div>
           </div>
         ) : (
@@ -241,7 +255,9 @@ export function CloudBindGatewaySection({
 
         {hideGuidance ? null : (
           <p className="text-caption text-muted-foreground" data-testid="cloud-bind-guidance">
-            {showOnlineHint ? t('settings.cloudBindOnlineHint') : t('settings.cloudBindPollingHint')}
+            {showOnlineHint
+              ? (onlineHint ?? t('settings.cloudBindOnlineHint'))
+              : (pollingHint ?? t('settings.cloudBindPollingHint'))}
           </p>
         )}
       </div>

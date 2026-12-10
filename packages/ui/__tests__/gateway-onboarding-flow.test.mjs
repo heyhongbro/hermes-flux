@@ -347,6 +347,8 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   assert.ok(mobileHtml.includes('onboard-mobile-mode-tabs'));
   assert.ok(mobileHtml.includes('onboard-mobile-tab-cloud'));
   assert.ok(mobileHtml.includes('onboard-mobile-tab-direct'));
+  assert.ok(mobileHtml.includes('aria-controls="hf-onboard-panel-cloud"'));
+  assert.ok(mobileHtml.includes('aria-controls="hf-onboard-panel-direct"'));
   assert.ok(mobileHtml.includes('onboard-cloud-entry-btn'));
 
   // Standalone MobileOnboardingScreen renders full-page onboarding without home tabs/sections
@@ -359,6 +361,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   );
   assert.ok(standaloneHtml.includes('mobile-onboarding-page'));
   assert.ok(standaloneHtml.includes('mobile-onboarding-settings-btn'));
+  assert.ok(standaloneHtml.includes('Hermes Flux'));
   assert.ok(!standaloneHtml.includes('m-home__offline-banner'));
 
   // MobileHomeScreen is decoupled from GatewayOnboardingFlow even when profiles/sessions are empty
@@ -614,7 +617,11 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       assert.equal(calls.otpVerify, 1);
       assert.ok(findByTestId(ctrl.getTree(), 'onboard-plugin-wizard'));
       assert.ok(findByTestId(ctrl.getTree(), 'cloud-bind-section'));
+      assert.ok(findByTestId(ctrl.getTree(), 'cloud-bind-agent-code-card'));
       assert.ok(findByTestId(ctrl.getTree(), 'cloud-copy-agent-prompt-btn'));
+      const wizardHtml = renderToStaticMarkup(ctrl.getTree());
+      assert.ok(!wizardHtml.includes('上方列表'), 'Screen 3 不应再出现指向不存在列表的文案');
+      assert.ok(wizardHtml.includes('下方自动弹出登录入口'));
       assert.equal(calls.codeCreate, 1);
 
       // Tick 4s -> triggers polling refresh and discovers a new online instance
