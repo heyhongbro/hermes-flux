@@ -213,6 +213,12 @@
   }
 }
 
+@utility badge-tint-destructive {
+  background-color: color-mix(in srgb, var(--destructive) 10%, transparent);
+  color: color-mix(in srgb, var(--destructive) 80%, var(--foreground));
+  border-color: color-mix(in srgb, var(--destructive) 24%, transparent);
+}
+
 /* 浅色皮肤下主操作按钮收敛为中性深灰，避免白底配刺眼绿按钮。 */
 :is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary {
   background-color: color-mix(in oklab, var(--foreground) 72%, var(--background));

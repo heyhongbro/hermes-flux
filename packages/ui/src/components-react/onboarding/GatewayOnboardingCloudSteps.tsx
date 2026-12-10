@@ -2,9 +2,7 @@ import * as React from 'react';
 import {
   Bot,
   Check,
-  ChevronDown,
   ChevronLeft,
-  ChevronRight,
   Copy,
   Eye,
   EyeOff,
@@ -57,21 +55,12 @@ export function OnboardingCloudAuthStep({
   const [email, setEmail] = React.useState(relay?.email || '');
   const [password, setPassword] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
-  const [serverOpen, setServerOpen] = React.useState(false);
-  const [controlPlaneUrl, setControlPlaneUrl] = React.useState(
-    relay?.controlPlaneUrl || 'https://cloud.hermesflux.com',
-  );
+  const controlPlaneUrl = relay?.controlPlaneUrl || 'https://cloud.hermesflux.com';
   const [otpDigits, setOtpDigits] = React.useState<string[]>(() => Array.from({ length: OTP_LENGTH }, () => ''));
   const [resendLeftSec, setResendLeftSec] = React.useState(0);
   const [authBusy, setAuthBusy] = React.useState(false);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const otpRefs = React.useRef<Array<HTMLInputElement | null>>([]);
-
-  React.useEffect(() => {
-    if (relay?.controlPlaneUrl) {
-      setControlPlaneUrl(relay.controlPlaneUrl);
-    }
-  }, [relay?.controlPlaneUrl]);
 
   React.useEffect(() => {
     if (resendLeftSec <= 0) return undefined;
@@ -178,8 +167,8 @@ export function OnboardingCloudAuthStep({
             <span>{t('settings.cloudChangeEmailBtn')}</span>
           </Button>
           <Badge variant="outline">
-            <ShieldCheck size={11} aria-hidden="true" />
-            <span>E2EE</span>
+            <ShieldCheck size={12} aria-hidden="true" />
+            <span>{t('settings.onboardE2eeBadge')}</span>
           </Badge>
         </div>
 
@@ -279,15 +268,15 @@ export function OnboardingCloudAuthStep({
   }
 
   return (
-    <div className="flex flex-col gap-4" data-testid="onboard-cloud-auth">
+    <div className="flex flex-col gap-5" data-testid="onboard-cloud-auth">
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="ghost" size="sm" data-testid="onboard-back-direct-btn" onClick={onBack}>
+        <Button type="button" variant="ghost" size="sm" className="-ml-2" data-testid="onboard-back-direct-btn" onClick={onBack}>
           <ChevronLeft size={14} aria-hidden="true" />
           <span>{t('settings.onboardBackToDirect')}</span>
         </Button>
         <Badge variant="outline">
-          <ShieldCheck size={11} aria-hidden="true" />
-          <span>E2EE</span>
+          <ShieldCheck size={12} aria-hidden="true" />
+          <span>{t('settings.onboardE2eeBadge')}</span>
         </Badge>
       </div>
 
@@ -300,98 +289,126 @@ export function OnboardingCloudAuthStep({
       ) : null}
 
       <div className="flex flex-col items-center gap-2 text-center">
-        <BrandSwiftMark variant="badge" motion="static" size={44} />
-        <h3 className="text-section font-semibold text-foreground">
+        <BrandSwiftMark variant="badge" motion="static" size={48} />
+        <h3 className="text-title font-semibold text-foreground">
           {authMode === 'password' ? t('settings.onboardAuthPassTitle') : t('settings.onboardAuthTitle')}
         </h3>
-        <p className="text-caption text-muted-foreground">{t('settings.cloudAuthHint')}</p>
+        <p className="text-aux text-muted-foreground">
+          {authMode === 'password' ? t('settings.onboardAuthPassHint') : t('settings.cloudAuthHint')}
+        </p>
       </div>
 
       {authMode === 'otp' ? (
-        <form className="flex flex-col gap-3" onSubmit={(e) => void handleRequestOtp(e)}>
-          <Input
-            type="email"
-            value={email}
-            placeholder={t('settings.cloudEmailPlaceholder')}
-            data-testid="onboard-cloud-email-input"
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
-          <Button type="submit" variant="default" disabled={busy || !email.trim()} data-testid="onboard-send-otp-btn">
-            {busy ? t('settings.cloudSendingOtpBtn') : t('settings.cloudSendOtpBtn')}
-          </Button>
-        </form>
-      ) : (
-        <form className="flex flex-col gap-3" onSubmit={(e) => void handlePasswordSubmit(e)}>
-          <Input
-            type="email"
-            value={email}
-            placeholder={t('settings.cloudEmailPlaceholder')}
-            data-testid="onboard-cloud-email-input"
-            onChange={(e) => setEmail(e.target.value)}
-          />
-          <div className="flex items-center gap-2">
+        <form className="flex flex-col gap-4" onSubmit={(e) => void handleRequestOtp(e)}>
+          <div className="flex flex-col gap-1">
+            <label className="text-aux font-medium text-secondary-foreground" htmlFor="hf-onboard-cloud-email">
+              {t('settings.onboardAuthEmailLabel')}
+            </label>
             <Input
-              type={showPassword ? 'text' : 'password'}
-              value={password}
-              placeholder={t('settings.onboardAuthPassInputPlaceholder')}
-              data-testid="onboard-cloud-password-input"
-              onChange={(e) => setPassword(e.target.value)}
-              className="flex-1"
+              id="hf-onboard-cloud-email"
+              type="email"
+              className="h-10 w-full"
+              value={email}
+              placeholder={t('settings.cloudEmailPlaceholder')}
+              data-testid="onboard-cloud-email-input"
+              onChange={(e) => setEmail(e.target.value)}
             />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={showPassword ? t('settings.cloudHidePassword') : t('settings.cloudShowPassword')}
-              onClick={() => setShowPassword((prev) => !prev)}
-            >
-              {showPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-            </Button>
           </div>
           {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
-          <Button
-            type="submit"
-            variant="default"
-            disabled={busy || !email.trim() || !password}
-            data-testid="onboard-cloud-login-btn"
-          >
-            {t('settings.onboardAuthLoginBtn')}
-          </Button>
+          <div className="flex flex-col gap-3 pt-2">
+            <Button
+              type="submit"
+              variant="default"
+              size="lg"
+              className="w-full"
+              disabled={busy || !email.trim()}
+              data-testid="onboard-send-otp-btn"
+            >
+              {busy ? t('settings.cloudSendingOtpBtn') : t('settings.cloudSendOtpBtn')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="w-full"
+              data-testid="onboard-toggle-auth-mode"
+              onClick={() => {
+                setAuthMode('password');
+                setAuthError(null);
+              }}
+            >
+              {t('settings.cloudTogglePasswordMode')}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <form className="flex flex-col gap-4" onSubmit={(e) => void handlePasswordSubmit(e)}>
+          <div className="flex flex-col gap-1">
+            <label className="text-aux font-medium text-secondary-foreground" htmlFor="hf-onboard-cloud-email">
+              {t('settings.onboardAuthEmailLabel')}
+            </label>
+            <Input
+              id="hf-onboard-cloud-email"
+              type="email"
+              className="h-10 w-full"
+              value={email}
+              placeholder={t('settings.cloudEmailPlaceholder')}
+              data-testid="onboard-cloud-email-input"
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-aux font-medium text-secondary-foreground" htmlFor="hf-onboard-cloud-password">
+              {t('settings.onboardAuthPassFieldLabel')}
+            </label>
+            <div className="hf-onboard-pass-wrap">
+              <Input
+                id="hf-onboard-cloud-password"
+                type={showPassword ? 'text' : 'password'}
+                className="h-10 w-full pr-10"
+                value={password}
+                placeholder={t('settings.onboardAuthPassInputPlaceholder')}
+                data-testid="onboard-cloud-password-input"
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="hf-onboard-pass-eye"
+                aria-label={showPassword ? t('settings.cloudHidePassword') : t('settings.cloudShowPassword')}
+                onClick={() => setShowPassword((prev) => !prev)}
+              >
+                {showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+          {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
+          <div className="flex flex-col gap-3 pt-2">
+            <Button
+              type="submit"
+              variant="default"
+              size="lg"
+              className="w-full"
+              disabled={busy || !email.trim() || !password}
+              data-testid="onboard-cloud-login-btn"
+            >
+              {t('settings.onboardAuthLoginBtn')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="w-full"
+              data-testid="onboard-toggle-auth-mode"
+              onClick={() => {
+                setAuthMode('otp');
+                setAuthError(null);
+              }}
+            >
+              {t('settings.cloudToggleOtpMode')}
+            </Button>
+          </div>
         </form>
       )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          data-testid="onboard-toggle-auth-mode"
-          onClick={() => {
-            setAuthMode((prev) => (prev === 'otp' ? 'password' : 'otp'));
-            setAuthError(null);
-          }}
-        >
-          {authMode === 'otp' ? t('settings.cloudTogglePasswordMode') : t('settings.cloudToggleOtpMode')}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => setServerOpen((prev) => !prev)}
-        >
-          {serverOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-          <span>{t('settings.onboardAdvancedServerToggle')}</span>
-        </Button>
-      </div>
-
-      {serverOpen ? (
-        <Input
-          value={controlPlaneUrl}
-          onChange={(e) => setControlPlaneUrl(e.target.value)}
-          className="font-code"
-        />
-      ) : null}
     </div>
   );
 }

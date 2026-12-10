@@ -2,7 +2,7 @@ import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
 
-const badgeVariants = cva('inline-flex items-center rounded-full border px-2 py-1 text-caption font-semibold transition-colors', {
+const badgeVariants = cva('inline-flex items-center gap-1 rounded-full border px-2 py-1 text-caption font-medium transition-colors', {
   /**
    * 设计意图 (Why)：
    *   徽标是"状态标注"，不是主要操作。default 用实心主色（bg-primary）会让一处行尾标签
@@ -15,7 +15,7 @@ const badgeVariants = cva('inline-flex items-center rounded-full border px-2 py-
     default: 'border-primary-border bg-primary-subtle text-foreground',
     secondary: 'border-transparent bg-secondary text-secondary-foreground',
     outline: 'border-border text-foreground',
-    destructive: 'border-transparent bg-destructive text-foreground',
+    destructive: 'badge-tint-destructive',
   } }, defaultVariants: { variant: 'default' },
 });
 

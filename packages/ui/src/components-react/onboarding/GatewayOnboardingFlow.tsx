@@ -146,64 +146,65 @@ export function GatewayOnboardingFlow({
   return (
     <div className="hf-onboard-split-card" data-testid="gateway-onboarding-flow" data-screen="connect">
       <div className="hf-onboard-split-left">
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-3">
-            <BrandSwiftMark variant="badge" motion="static" size={40} />
-            <div className="flex flex-col">
-              <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
-              <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
-            </div>
+        <div className="mb-6 flex items-center gap-3">
+          <BrandSwiftMark variant="badge" motion="static" size={40} />
+          <div className="flex flex-col">
+            <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
+            <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
           </div>
-          <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} />
         </div>
-        <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+        <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} />
+        <p className="mt-4 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
       </div>
 
       <div className="hf-onboard-split-right">
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-1 flex-col gap-5">
           <div className="flex flex-col gap-2">
-            <Badge variant="outline" className="self-start">
-              <Cloud size={11} aria-hidden="true" />
+            <Badge variant="default" className="self-start">
+              <Cloud size={12} aria-hidden="true" />
               <span>{t('settings.onboardCloudNewBadge')}</span>
             </Badge>
             <h3 className="text-title font-semibold text-foreground">{t('settings.onboardCloudCardTitle')}</h3>
-            <p className="text-caption text-secondary-foreground">{t('settings.onboardCloudCardDesc')}</p>
+            <p className="text-aux text-secondary-foreground leading-relaxed">{t('settings.onboardCloudCardDesc')}</p>
           </div>
 
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <div className="flex items-start gap-3">
               <span className="hf-onboard-feature-icon">
-                <Globe size={14} aria-hidden="true" />
+                <Globe size={15} aria-hidden="true" />
               </span>
-              <div className="flex flex-col">
+              <div className="flex flex-col gap-1">
                 <span className="text-body font-semibold text-foreground">{t('settings.cloudValueNatTitle')}</span>
-                <span className="text-caption text-muted-foreground">{t('settings.cloudValueNatDesc')}</span>
+                <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueNatDesc')}</span>
               </div>
             </div>
             <div className="flex items-start gap-3">
               <span className="hf-onboard-feature-icon">
-                <Zap size={14} aria-hidden="true" />
+                <Zap size={15} aria-hidden="true" />
               </span>
-              <div className="flex flex-col">
+              <div className="flex flex-col gap-1">
                 <span className="text-body font-semibold text-foreground">{t('settings.cloudValueSyncTitle')}</span>
-                <span className="text-caption text-muted-foreground">{t('settings.cloudValueSyncDesc')}</span>
+                <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueSyncDesc')}</span>
               </div>
             </div>
             <div className="flex items-start gap-3">
               <span className="hf-onboard-feature-icon">
-                <ShieldCheck size={14} aria-hidden="true" />
+                <ShieldCheck size={15} aria-hidden="true" />
               </span>
-              <div className="flex flex-col">
+              <div className="flex flex-col gap-1">
                 <span className="text-body font-semibold text-foreground">{t('settings.cloudValueE2eeTitle')}</span>
-                <span className="text-caption text-muted-foreground">{t('settings.cloudValueE2eeDesc')}</span>
+                <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueE2eeDesc')}</span>
               </div>
             </div>
           </div>
+        </div>
 
+        <div className="mt-auto pt-6">
           <Button
             type="button"
-            variant="secondary"
-            className="w-full justify-between"
+            variant="default"
+            size="lg"
+            className="w-full justify-center gap-2"
             data-testid="onboard-cloud-entry-btn"
             onClick={handleOpenCloudEntry}
           >
@@ -216,7 +217,7 @@ export function GatewayOnboardingFlow({
           </Button>
         </div>
 
-        <div className="flex items-center gap-2 text-caption text-muted-foreground">
+        <div className="mt-4 flex items-center gap-2 text-caption text-muted-foreground">
           <Lock size={12} aria-hidden="true" />
           <span>{t('settings.onboardCloudArchNote')}</span>
         </div>

@@ -375,11 +375,12 @@ test('GatewayOnboardingDirectForm handles ws:// conversion, testConnection, and 
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-host').props.value, '192.168.1.99:9119');
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-ws-warning'), null);
 
+    const directNameEl = findByTestId(ctrl.getTree(), 'onboard-direct-name');
+    assert.ok(directNameEl, '显示名称输入框默认应直接展开，无需额外点击折叠开关');
+    assert.notEqual(findByTestId(ctrl.getTree(), 'onboard-direct-pass').props.placeholder, '••••••');
     findByTestId(ctrl.getTree(), 'onboard-direct-user').props.onChange({ target: { value: 'admin' } });
     findByTestId(ctrl.getTree(), 'onboard-direct-pass').props.onChange({ target: { value: 'pw' } });
-    findByTestId(ctrl.getTree(), 'onboard-toggle-custom-name').props.onClick();
-    ctrl.rerender();
-    findByTestId(ctrl.getTree(), 'onboard-direct-name').props.onChange({ target: { value: 'Office' } });
+    directNameEl.props.onChange({ target: { value: 'Office' } });
     ctrl.rerender();
 
     await findByTestId(ctrl.getTree(), 'onboard-test-btn').props.onClick();
@@ -477,6 +478,16 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn').props.onClick();
       ctrl.rerender();
       assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-auth'));
+      const cloudAuthHtml = renderToStaticMarkup(ctrl.getTree());
+      assert.ok(!cloudAuthHtml.includes('高级：自定义控制面地址'), '不应再渲染自定义控制面地址折叠项');
+      assert.ok(cloudAuthHtml.includes('端到端加密'), '应使用端到端加密中文徽标');
+
+      // Switch to password mode and back to OTP mode
+      findByTestId(ctrl.getTree(), 'onboard-toggle-auth-mode').props.onClick();
+      ctrl.rerender();
+      assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-password-input'));
+      findByTestId(ctrl.getTree(), 'onboard-toggle-auth-mode').props.onClick();
+      ctrl.rerender();
 
       findByTestId(ctrl.getTree(), 'onboard-cloud-email-input').props.onChange({
         target: { value: 'dev@example.com' },
