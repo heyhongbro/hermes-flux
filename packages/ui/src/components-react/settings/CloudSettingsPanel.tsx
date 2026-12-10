@@ -759,9 +759,57 @@ export function CloudSettingsPanel({
   const manualUnixInstall = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
   const manualWinInstall = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
   const manualUpCommand = activeBindingCode
-    ? `printf "%s\\n" "${activeBindingCode.preAuthKey}" | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119 --start`
-    : 'hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119 --start';
+    ? `printf "%s\\n" "${activeBindingCode.preAuthKey}" | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119`
+    : 'hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119';
+  const manualWinUpCommand = activeBindingCode
+    ? `'${activeBindingCode.preAuthKey}' | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119`
+    : "'<BINDING_CODE>' | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119";
+  const manualServeCommand = 'hermes-flux-relay serve --gateway-addr 127.0.0.1:9119';
   const manualBrowserCommand = 'hermes-flux-relay login';
+  const manualCommandRows = [
+    {
+      id: 'manual-unix',
+      testId: 'cloud-copy-unix-btn',
+      label: t('settings.cloudBindManualUnixLabel'),
+      command: manualUnixInstall,
+      wrap: false,
+    },
+    {
+      id: 'manual-win',
+      testId: 'cloud-copy-win-btn',
+      label: t('settings.cloudBindManualWinLabel'),
+      command: manualWinInstall,
+      wrap: false,
+    },
+    {
+      id: 'manual-up',
+      testId: 'cloud-copy-up-btn',
+      label: t('settings.cloudBindManualUpLabel'),
+      command: manualUpCommand,
+      wrap: true,
+    },
+    {
+      id: 'manual-win-up',
+      testId: 'cloud-copy-win-up-btn',
+      label: t('settings.cloudBindManualUpWinLabel'),
+      command: manualWinUpCommand,
+      wrap: true,
+    },
+    {
+      id: 'manual-serve',
+      testId: 'cloud-copy-serve-btn',
+      label: t('settings.cloudBindManualServeLabel'),
+      command: manualServeCommand,
+      wrap: false,
+    },
+    {
+      id: 'manual-browser',
+      testId: 'cloud-copy-browser-btn',
+      label: t('settings.cloudBindManualBrowserLabel'),
+      command: manualBrowserCommand,
+      wrap: false,
+    },
+  ];
   const agentPromptText = activeBindingCode
     ? t('settings.cloudBindAgentPrompt', { key: activeBindingCode.preAuthKey })
     : t('settings.cloudBindAgentPromptPlaceholder');
@@ -1200,73 +1248,31 @@ export function CloudSettingsPanel({
               </div>
             ) : (
               <div className="flex flex-col gap-3" data-testid="cloud-bind-tab-manual">
-                <div className="flex items-center justify-between gap-2 border-b border-border-subtle py-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="text-caption text-muted-foreground">{t('settings.cloudBindManualUnixLabel')}</span>
-                    <code className="truncate font-code text-caption text-foreground">{manualUnixInstall}</code>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    data-testid="cloud-copy-unix-btn"
-                    onClick={() => void handleCopy('manual-unix', manualUnixInstall)}
+                {manualCommandRows.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    className={`flex items-center justify-between gap-2 py-2${idx < manualCommandRows.length - 1 ? ' border-b border-border-subtle' : ''}`}
                   >
-                    <Copy size={12} aria-hidden="true" />
-                    {copiedId === 'manual-unix' ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
-                  </Button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 border-b border-border-subtle py-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="text-caption text-muted-foreground">{t('settings.cloudBindManualWinLabel')}</span>
-                    <code className="truncate font-code text-caption text-foreground">{manualWinInstall}</code>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="text-caption text-muted-foreground">{row.label}</span>
+                      <code
+                        className={`${row.wrap ? 'break-all' : 'truncate'} font-code text-caption text-foreground`}
+                      >
+                        {row.command}
+                      </code>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      data-testid={row.testId}
+                      onClick={() => void handleCopy(row.id, row.command)}
+                    >
+                      <Copy size={12} aria-hidden="true" />
+                      {copiedId === row.id ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
+                    </Button>
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    data-testid="cloud-copy-win-btn"
-                    onClick={() => void handleCopy('manual-win', manualWinInstall)}
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    {copiedId === 'manual-win' ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
-                  </Button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 border-b border-border-subtle py-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="text-caption text-muted-foreground">{t('settings.cloudBindManualUpLabel')}</span>
-                    <code className="break-all font-code text-caption text-foreground">{manualUpCommand}</code>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    data-testid="cloud-copy-up-btn"
-                    onClick={() => void handleCopy('manual-up', manualUpCommand)}
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    {copiedId === 'manual-up' ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
-                  </Button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 py-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="text-caption text-muted-foreground">{t('settings.cloudBindManualBrowserLabel')}</span>
-                    <code className="truncate font-code text-caption text-foreground">{manualBrowserCommand}</code>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    data-testid="cloud-copy-browser-btn"
-                    onClick={() => void handleCopy('manual-browser', manualBrowserCommand)}
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    {copiedId === 'manual-browser' ? t('settings.cloudBindingCodeCopied') : t('settings.cloudCopyBtn')}
-                  </Button>
-                </div>
+                ))}
               </div>
             )}
 
