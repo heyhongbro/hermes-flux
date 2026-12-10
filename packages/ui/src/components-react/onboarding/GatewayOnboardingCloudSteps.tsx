@@ -30,6 +30,7 @@ export interface OnboardingCloudAuthStepProps {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   isMobile: boolean;
+  backLabel?: string;
   onBack: () => void;
   onAuthenticated: () => void;
 }
@@ -39,6 +40,7 @@ export function OnboardingCloudAuthStep({
   snapshot,
   actions,
   isMobile,
+  backLabel,
   onBack,
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
@@ -275,7 +277,7 @@ export function OnboardingCloudAuthStep({
           onClick={onBack}
         >
           <ChevronLeft size={14} aria-hidden="true" />
-          <span>{t(isMobile ? 'settings.onboardMobileBackWelcome' : 'settings.onboardBackToDirect')}</span>
+          <span>{backLabel || t(isMobile ? 'settings.onboardMobileBackWelcome' : 'settings.onboardBackToDirect')}</span>
         </Button>
         <Badge variant="outline">
           <ShieldCheck size={12} aria-hidden="true" />

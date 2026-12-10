@@ -4,6 +4,7 @@ import { createRelayAccountClient } from '@hermes-flux/core';
 import { createDesktopRelayAccountService } from '../../dist/main/relayAccountService.mjs';
 import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 import { createSettingsRelayController } from '../../dist/renderer/services/settingsRelayActions.mjs';
+import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
 
 function createMemorySecretStore() {
   const map = new Map();
@@ -258,4 +259,116 @@ test('multiGatewayRuntime arbitrates direct vs relay endpoints by routePolicy', 
   await rt.connectGateway('relay_inst_rt');
   assert.deepEqual(attemptedUrls, ['https://inst_rt.relay.hermes.internal']);
   rt.dispose();
+});
+
+test('onAddGateway merges matching installId, syncs multi-address endpoints without password, and pulls direct Cloud instances', async () => {
+  let configs = [
+    {
+      id: 'gw_existing',
+      name: 'Existing Box',
+      url: 'http://192.168.1.20:9119',
+      username: 'admin',
+      profileName: 'default',
+      enabled: true,
+      installId: 'inst_shared_xyz',
+      endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.20:9119', enabled: true }],
+    },
+  ];
+  const cloudSyncCalls = [];
+  const gwCtrl = createSettingsGatewayController({
+    getState: () => ({ settingsGatewayId: 'gw_existing', activeGatewayId: 'gw_existing', activeFocus: { type: 'empty' }, profileName: 'default' }),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    testConnection: async () => ({ ok: true, latency: 7, installId: 'inst_shared_xyz' }),
+    connect: async () => {},
+    disconnect: () => {},
+    onSyncDirectToCloud: async (input) => {
+      cloudSyncCalls.push(input);
+      return { ok: true, instanceId: 'cloud_inst_99' };
+    },
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (fn) => fn(),
+    applyLegacyGatewayDraft: () => {},
+  });
+
+  // Adding a second address for the same installId merges into gw_existing instead of creating a duplicate entry
+  const res = await gwCtrl.actions.onAddGateway({
+    name: 'Existing Box Tailscale',
+    url: 'http://100.64.0.20:9119',
+    username: 'admin',
+    password: 'super-secret-password',
+    profileName: 'default',
+    endpoints: [
+      { id: 'ep_ts', kind: 'tailscale', url: 'http://100.64.0.20:9119', enabled: true },
+      { id: 'ep_pub', kind: 'public', url: 'https://gw.example.com', enabled: true },
+    ],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(configs.length, 1, 'Matching installId must merge instead of duplicating');
+  assert.equal(configs[0].id, 'gw_existing');
+  assert.ok(configs[0].endpoints.some((e) => e.url === 'http://192.168.1.20:9119'));
+  assert.ok(configs[0].endpoints.some((e) => e.url === 'http://100.64.0.20:9119'));
+  assert.ok(configs[0].endpoints.some((e) => e.url === 'https://gw.example.com'));
+  assert.equal(cloudSyncCalls.length, 1);
+  assert.equal(cloudSyncCalls[0].installId, 'inst_shared_xyz');
+  assert.equal('password' in cloudSyncCalls[0], false, 'Gateway password must never be sent to Cloud');
+
+  // Direct-only Cloud instances restored on fresh client refresh
+  let freshConfigs = [];
+  const relayCtrl = createSettingsRelayController({
+    getState: () => ({ settingsGatewayId: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayRefreshInstances: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          email: 'u@example.com',
+          instances: [
+            {
+              instanceId: 'cloud_direct_only',
+              installId: 'inst_direct_99',
+              hostname: 'home-direct',
+              displayName: 'Home Direct',
+              gwPubKeyHex: '',
+              hasRelay: false,
+              endpoints: [
+                { id: 'ep1', kind: 'lan', url: 'http://192.168.2.5:9119', enabled: true },
+                { id: 'ep2', kind: 'public', url: 'https://home.example.com', enabled: true },
+              ],
+              routePolicy: 'auto',
+              activePopId: null,
+              activePopRegion: null,
+              activePopHealthy: false,
+              online: false,
+              devices: [],
+            },
+          ],
+        },
+      }),
+    }),
+    getGatewayConfigs: () => freshConfigs,
+    saveGatewayConfigs: (next) => {
+      freshConfigs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: async () => {},
+    applyLegacyGatewayDraft: () => {},
+    connect: async () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  await relayCtrl.actions.onRelayRefreshInstances();
+  assert.equal(freshConfigs.length, 1);
+  assert.equal(freshConfigs[0].installId, 'inst_direct_99');
+  assert.equal(freshConfigs[0].url, 'http://192.168.2.5:9119');
+  assert.equal(freshConfigs[0].endpoints.length, 2);
 });

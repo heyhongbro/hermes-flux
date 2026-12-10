@@ -1,192 +1,140 @@
-import * as React from 'react';
-import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronLeft,
+  Cloud,
+  KeyRound,
+  Monitor,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
 import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
-import { t, type I18nKey } from '../../i18n/index.js';
+import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
-import { SettingField, SettingInset, SettingTwoColumn } from './SettingRow.js';
+import {
+  OnboardingCloudAuthStep,
+  OnboardingPluginWizardStep,
+} from '../onboarding/GatewayOnboardingCloudSteps.js';
+import { SettingField, SettingInset, SettingSection, SettingTwoColumn } from './SettingRow.js';
+import { GatewayCloudAccountCard } from './GatewayCloudAccountCard.js';
+import { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
+import { GatewayManageSubpage } from './GatewayManageSubpage.js';
+import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
 import {
   isGatewayTestStale,
   type GatewayDraft,
-  type GatewayInstanceDraft,
+  type RelayAccountInstanceView,
   type SettingsActions,
   type SettingsGatewayItem,
-  type SettingsGatewayStatus,
   type SettingsSnapshot,
 } from './settingsModel.js';
 
 export interface GatewayFormBinding {
   draft: GatewayDraft;
-  onDraftChange: (draft: GatewayDraft) => void;
+  onDraftChange: (next: GatewayDraft) => void;
   testedDraft: GatewayDraft | null;
-  onTested: (draft: GatewayDraft) => void;
+  onTested: (draft: GatewayDraft | null) => void;
 }
 
-const GATEWAY_STATUS_META: Readonly<Record<SettingsGatewayStatus, { dotClass: string; labelKey: I18nKey }>> = {
-  connected: { dotClass: 'bg-success', labelKey: 'settings.gatewayConnected' },
-  connecting: { dotClass: 'bg-warning', labelKey: 'settings.gatewayConnecting' },
-  offline: { dotClass: 'bg-destructive', labelKey: 'settings.gatewayDisconnected' },
-  auth_error: { dotClass: 'bg-destructive', labelKey: 'settings.gatewayStatusAuthError' },
-  disabled: { dotClass: 'bg-muted-foreground', labelKey: 'settings.gatewayStatusDisabled' },
-};
+type GatewaySubpage =
+  | { kind: 'cloud-auth' }
+  | { kind: 'add-relay' }
+  | { kind: 'add-direct' }
+  | { kind: 'manage'; gatewayId: string }
+  | { kind: 'devices' }
+  | null;
 
-interface InstanceEditorState {
-  mode: 'add' | 'edit';
-  editingId?: string;
-  draft: GatewayInstanceDraft;
-  hasStoredPassword?: boolean;
-  saving: boolean;
-  testing: boolean;
-  testResult: { ok: boolean; message?: string; latency?: number } | null;
-  testedFingerprint: string;
-  error: string | null;
+function statusDotClass(status: SettingsGatewayItem['status']): string {
+  switch (status) {
+    case 'connected':
+      return 'bg-success';
+    case 'connecting':
+      return 'bg-warning animate-pulse';
+    case 'auth_error':
+      return 'bg-destructive';
+    default:
+      return 'bg-muted-foreground';
+  }
 }
 
-function editorFingerprint(draft: GatewayInstanceDraft): string {
-  return JSON.stringify([draft.url.trim(), draft.username.trim(), draft.password]);
+function statusLabel(item: SettingsGatewayItem): string {
+  if (!item.enabled || item.status === 'disabled') {
+    return t('settings.gatewayStatusDisabled');
+  }
+  switch (item.status) {
+    case 'connected':
+      return t('settings.gatewayConnected');
+    case 'connecting':
+      return t('settings.gatewayConnecting');
+    case 'auth_error':
+      return t('settings.gatewayStatusAuthError');
+    default:
+      return t('settings.gatewayDisconnected');
+  }
 }
 
-function WsSchemeWarningRow({
-  url,
-  onConvert,
-}: {
-  url: string;
-  onConvert: (nextUrl: string) => void;
-}): React.ReactElement | null {
-  const wsScheme = detectWebsocketScheme(url);
-  if (!wsScheme) return null;
-  const targetScheme = wsScheme === 'wss' ? 'https://' : 'http://';
-  return (
-    <div
-      className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle py-2"
-      data-testid="gateway-ws-warning"
-    >
-      <span className="text-caption text-warning">{t('settings.gatewayWsWarning')}</span>
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        data-testid="gateway-convert-ws-btn"
-        onClick={() => onConvert(convertWsToHttpUrl(url))}
-      >
-        {t('settings.gatewayConvertWsBtn', { scheme: targetScheme })}
-      </Button>
-    </div>
-  );
+function isInternalRelayUrl(url?: string): boolean {
+  return !url || url.includes('.relay.hermes.internal');
 }
 
-function GatewayInstanceEditor({
-  editor,
-  onDraftChange,
-  onCancel,
-  onTest,
-  onSave,
-}: {
-  editor: InstanceEditorState;
-  onDraftChange: (patch: Partial<GatewayInstanceDraft>) => void;
-  onCancel: () => void;
-  onTest: () => void;
-  onSave: () => void;
-}): React.ReactElement {
-  const { draft } = editor;
-  const stale = editor.testResult !== null && editor.testedFingerprint !== editorFingerprint(draft);
-  const busy = editor.saving || editor.testing;
-  return (
-    <Surface
-      level="raised"
-      padding="loose"
-      bordered={false}
-      specular={false}
-      className="flex flex-col gap-4 rounded-panel"
-      data-testid="gateway-editor-form"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-body font-medium text-foreground">
-          {editor.mode === 'add' ? t('settings.gatewayAddTitle') : t('settings.gatewayEditTitle')}
-        </span>
-      </div>
-      <div className="flex flex-col gap-3">
-        <SettingField label={t('settings.gatewayNameLabel')} htmlFor="gateway-instance-name">
-          <Input
-            id="gateway-instance-name"
-            data-testid="gateway-form-name"
-            value={draft.name}
-            disabled={busy}
-            placeholder={t('settings.gatewayNamePlaceholder')}
-            onChange={(event) => onDraftChange({ name: event.target.value })}
-          />
-        </SettingField>
-        <SettingField label={t('settings.gatewayUrl')} htmlFor="gateway-instance-url">
-          <Input
-            id="gateway-instance-url"
-            data-testid="gateway-form-url"
-            value={draft.url}
-            disabled={busy}
-            placeholder={t('settings.gatewayUrlPlaceholder')}
-            onChange={(event) => onDraftChange({ url: event.target.value })}
-            className="font-code"
-          />
-          <span className="text-caption text-muted-foreground">{t('gateway.urlHint')}</span>
-          <WsSchemeWarningRow url={draft.url} onConvert={(nextUrl) => onDraftChange({ url: nextUrl })} />
-        </SettingField>
-        <SettingTwoColumn>
-          <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-instance-username">
-            <Input
-              id="gateway-instance-username"
-              data-testid="gateway-form-username"
-              value={draft.username}
-              disabled={busy}
-              autoComplete="off"
-              onChange={(event) => onDraftChange({ username: event.target.value })}
-              className="font-code"
-            />
-          </SettingField>
-          <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-instance-password">
-            <Input
-              id="gateway-instance-password"
-              data-testid="gateway-form-password"
-              type="password"
-              value={draft.password}
-              disabled={busy}
-              autoComplete="new-password"
-              placeholder={editor.hasStoredPassword ? t('settings.gatewayPasswordSaved') : undefined}
-              onChange={(event) => onDraftChange({ password: event.target.value })}
-              className="font-code"
-            />
-          </SettingField>
-        </SettingTwoColumn>
-      </div>
-
-      {editor.testResult && !stale ? (
-        <p className={`text-caption ${editor.testResult.ok ? 'text-success' : 'text-destructive'}`}>
-          {editor.testResult.message || (editor.testResult.ok ? t('settings.testOk') : t('settings.testFailed'))}
-        </p>
-      ) : null}
-      {editor.error ? <p className="text-caption text-destructive">{editor.error}</p> : null}
-
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={busy} data-testid="gateway-form-cancel" onClick={onCancel}>
-          {t('settings.gatewayCancelBtn')}
-        </Button>
-        <Button type="button" variant="outline" size="sm" disabled={busy} data-testid="gateway-form-test" onClick={onTest}>
-          {t('settings.testConnection')}
-        </Button>
-        <Button type="button" size="sm" disabled={busy} data-testid="gateway-form-save" onClick={onSave}>
-          {t('settings.gatewaySaveBtn')}
-        </Button>
-      </div>
-    </Surface>
-  );
+function buildUnifiedGateways(
+  gateways: readonly SettingsGatewayItem[],
+  relayInstances: readonly RelayAccountInstanceView[],
+): SettingsGatewayItem[] {
+  const list = gateways.map((gw) => ({ ...gw }));
+  for (const inst of relayInstances) {
+    const matched = list.find(
+      (gw) =>
+        gw.id === `relay_${inst.instanceId}` ||
+        gw.relayInstanceId === inst.instanceId ||
+        Boolean(inst.installId && gw.installId === inst.installId),
+    );
+    if (matched) {
+      matched.hasRelay = true;
+      matched.relayInstanceId = matched.relayInstanceId ?? inst.instanceId;
+      matched.relayOnline = inst.online;
+      if (!matched.activePopRegion && inst.activePopRegion) {
+        matched.activePopRegion = inst.activePopRegion;
+      }
+      if ((!matched.endpoints || matched.endpoints.length === 0) && inst.endpoints?.length) {
+        matched.endpoints = inst.endpoints;
+      }
+      if (!matched.routePolicy && inst.routePolicy) {
+        matched.routePolicy = inst.routePolicy;
+      }
+    } else {
+      const id = `relay_${inst.instanceId}`;
+      list.push({
+        id,
+        name: inst.displayName || inst.hostname || inst.instanceId,
+        url: '',
+        username: '',
+        enabled: true,
+        status: inst.online ? 'connected' : 'offline',
+        routeKind: 'relay',
+        hasRelay: true,
+        relayInstanceId: inst.instanceId,
+        installId: inst.installId ?? undefined,
+        activePopRegion: inst.activePopRegion,
+        relayOnline: inst.online,
+        endpoints: inst.endpoints,
+        routePolicy: inst.routePolicy,
+      });
+    }
+  }
+  return list;
 }
 
-/**
- * 纯网关实例管理面板（支持单网关无缝兼容与多网关增删改查）。
- *
- * 【设计意图】严格只承载网关配置、启停与连通测试；不提供任何跨页跳转快捷链接。
- */
 export function GatewaySettingsPanel({
   snapshot,
   actions,
@@ -196,536 +144,751 @@ export function GatewaySettingsPanel({
   actions: SettingsActions;
   gateway: GatewayFormBinding;
 }): React.ReactElement {
-  const gateways = snapshot.gateways ?? [];
-  const hasGatewayList = gateways.length >= 1;
+  const { draft, onDraftChange, testedDraft, onTested } = gateway;
+  const gw = snapshot.gateway;
+  const relayAccount = snapshot.relayAccount;
+  const cloudSignedIn = relayAccount?.status === 'signed_in';
 
-  const [editor, setEditor] = React.useState<InstanceEditorState | null>(null);
-  const [confirmRemoveId, setConfirmRemoveId] = React.useState<string | null>(null);
-  const [removingId, setRemovingId] = React.useState<string | null>(null);
-  const [reauthGatewayId, setReauthGatewayId] = React.useState<string | null>(null);
-  const [reauthUsername, setReauthUsername] = React.useState('');
-  const [reauthPassword, setReauthPassword] = React.useState('');
-  const [reauthBusy, setReauthBusy] = React.useState(false);
-  const [actionError, setActionError] = React.useState<string | null>(null);
+  const [subpage, setSubpage] = useState<GatewaySubpage>(null);
+  const [addChoiceOpen, setAddChoiceOpen] = useState(false);
 
-  const openAddEditor = (): void => {
-    setConfirmRemoveId(null);
-    setActionError(null);
-    setEditor({
-      mode: 'add',
-      draft: { name: '', url: '', username: '', password: '', profileName: 'default', enabled: true },
-      saving: false,
-      testing: false,
-      testResult: null,
-      testedFingerprint: '',
-      error: null,
-    });
+  const [reauthTarget, setReauthTarget] = useState<SettingsGatewayItem | null>(null);
+  const [reauthUser, setReauthUser] = useState('');
+  const [reauthPass, setReauthPass] = useState('');
+  const [reauthSubmitting, setReauthSubmitting] = useState(false);
+  const [reauthError, setReauthError] = useState<string | null>(null);
+
+  const [removeTarget, setRemoveTarget] = useState<SettingsGatewayItem | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (reauthTarget) {
+      setReauthUser(reauthTarget.username || '');
+      setReauthPass('');
+      setReauthError(null);
+    }
+  }, [reauthTarget]);
+
+  useEffect(() => {
+    setRemoveError(null);
+  }, [removeTarget]);
+
+  const unifiedGateways = useMemo(
+    () => buildUnifiedGateways(snapshot.gateways ?? [], relayAccount?.instances ?? []),
+    [snapshot.gateways, relayAccount?.instances],
+  );
+
+  const onlineRelayCount = useMemo(
+    () => (relayAccount?.instances ?? []).filter((inst) => inst.online).length,
+    [relayAccount?.instances],
+  );
+
+  const canRemoveItem = (item: SettingsGatewayItem): boolean => {
+    if (item.hasRelay || item.routeKind === 'relay') {
+      return Boolean(item.relayInstanceId || item.id.startsWith('relay_'));
+    }
+    return unifiedGateways.length > 1;
   };
 
-  const openEditEditor = (item: SettingsGatewayItem): void => {
-    setConfirmRemoveId(null);
-    setActionError(null);
-    setEditor({
-      mode: 'edit',
-      editingId: item.id,
-      hasStoredPassword: item.hasStoredPassword,
-      draft: {
-        id: item.id,
-        name: item.name,
-        url: item.url,
-        username: item.username ?? '',
-        password: '',
-        profileName: item.profileName || 'default',
-        enabled: item.enabled,
-      },
-      saving: false,
-      testing: false,
-      testResult: null,
-      testedFingerprint: '',
-      error: null,
-    });
-  };
-
-  const handleTestEditor = async (): Promise<void> => {
-    const current = editor;
-    if (!current) return;
-    if (!current.draft.url.trim()) {
-      setEditor({ ...current, error: t('gateway.urlRequired') });
-      return;
-    }
-    const fingerprint = editorFingerprint(current.draft);
-    setEditor({ ...current, testing: true, error: null });
-    if (actions.onTestGatewayInstance) {
-      const res = await actions.onTestGatewayInstance(current.draft);
-      setEditor((prev) =>
-        prev
-          ? {
-              ...prev,
-              testing: false,
-              testedFingerprint: fingerprint,
-              testResult: { ok: res.ok, message: res.message, latency: res.latency },
-            }
-          : null,
-      );
-      return;
-    }
-    gateway.onTested({
-      url: current.draft.url,
-      username: current.draft.username,
-      password: current.draft.password,
-      profileName: current.draft.profileName,
-    });
-    actions.onTestGateway({
-      url: current.draft.url,
-      username: current.draft.username,
-      password: current.draft.password,
-      profileName: current.draft.profileName,
-    });
-    setEditor((prev) => (prev ? { ...prev, testing: false } : null));
-  };
-
-  const handleSaveEditor = async (): Promise<void> => {
-    const current = editor;
-    if (!current) return;
-    if (!current.draft.url.trim()) {
-      setEditor({ ...current, error: t('gateway.urlRequired') });
-      return;
-    }
-    setEditor({ ...current, saving: true, error: null });
-    const submitFn =
-      current.mode === 'add'
-        ? actions.onAddGateway
-        : actions.onUpdateGateway
-          ? (draft: GatewayInstanceDraft) => actions.onUpdateGateway!(current.editingId!, draft)
-          : undefined;
-    const result = submitFn ? await submitFn(current.draft) : undefined;
-    if (!result || result.ok) {
-      setEditor(null);
-      return;
-    }
-    setEditor((prev) =>
-      prev ? { ...prev, saving: false, error: result.message || t('settings.saveFailed') } : null,
-    );
-  };
-
-  const handleConfirmRemove = async (gatewayId: string, removeFn: NonNullable<SettingsActions['onRemoveGateway']>): Promise<void> => {
-    setRemovingId(gatewayId);
-    setActionError(null);
-    const result = await removeFn(gatewayId);
-    setRemovingId(null);
-    if (result.ok) {
-      setConfirmRemoveId(null);
+  const handleOpenAdd = (): void => {
+    if (cloudSignedIn) {
+      setAddChoiceOpen(true);
     } else {
-      setActionError(result.message || t('settings.saveFailed'));
+      setSubpage({ kind: 'add-direct' });
     }
   };
 
-  const handleReauthSubmit = async (item: SettingsGatewayItem): Promise<void> => {
-    if (reauthBusy) return;
-    setReauthBusy(true);
-    setActionError(null);
+  const handleSubmitReauth = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (!reauthTarget || reauthSubmitting) return;
+    setReauthSubmitting(true);
+    setReauthError(null);
     try {
+      const targetId = reauthTarget.id;
+      const creds = { username: reauthUser.trim(), password: reauthPass };
       if (actions.onReauthGateway) {
-        const res = await actions.onReauthGateway(item.id, {
-          username: reauthUsername.trim(),
-          password: reauthPassword,
-        });
-        if (res.ok) {
-          setReauthGatewayId(null);
-          setReauthPassword('');
-        } else {
-          setActionError(res.message || t('settings.saveFailed'));
+        const res = await actions.onReauthGateway(targetId, creds);
+        if (!res.ok) {
+          setReauthError(res.message || t('settings.gatewayStatusAuthError'));
+          return;
         }
       } else if (actions.onUpdateGateway) {
-        const res = await actions.onUpdateGateway(item.id, {
-          id: item.id,
-          name: item.name,
-          url: item.url,
-          username: reauthUsername.trim(),
-          password: reauthPassword,
-          profileName: item.profileName || 'default',
-          enabled: item.enabled,
+        const res = await actions.onUpdateGateway(targetId, {
+          name: reauthTarget.name,
+          url: reauthTarget.url,
+          username: creds.username,
+          password: creds.password,
+          profileName: reauthTarget.profileName || 'default',
         });
-        if (res.ok) {
-          await actions.onConnectGatewayInstance?.(item.id);
-          setReauthGatewayId(null);
-          setReauthPassword('');
-        } else {
-          setActionError(res.message || t('settings.saveFailed'));
+        if (!res.ok) {
+          setReauthError(res.message || t('settings.gatewayStatusAuthError'));
+          return;
         }
+        await actions.onConnectGatewayInstance?.(targetId);
       }
+      setReauthTarget(null);
     } finally {
-      setReauthBusy(false);
+      setReauthSubmitting(false);
     }
   };
 
-  if (editor) {
-    return (
-      <div className="flex flex-col gap-5">
-        <GatewayInstanceEditor
-          editor={editor}
-          onDraftChange={(patch) =>
-            setEditor((prev) => (prev ? { ...prev, error: null, draft: { ...prev.draft, ...patch } } : null))
-          }
-          onCancel={() => setEditor(null)}
-          onTest={() => {
-            void handleTestEditor();
-          }}
-          onSave={() => {
-            void handleSaveEditor();
+  const handleConfirmRemove = async (): Promise<void> => {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      const cloudId =
+        removeTarget.relayInstanceId ||
+        (removeTarget.id.startsWith('relay_')
+          ? removeTarget.id.slice('relay_'.length)
+          : undefined);
+      let res: { ok: boolean; message?: string } | undefined;
+      if (
+        (removeTarget.hasRelay || removeTarget.routeKind === 'relay') &&
+        cloudId &&
+        actions.onRelayUnbindInstance
+      ) {
+        res = await actions.onRelayUnbindInstance(cloudId);
+      } else {
+        res = await actions.onRemoveGateway?.(removeTarget.id);
+      }
+      if (res && !res.ok) {
+        setRemoveError(res.message || t('settings.loadFailed'));
+        return;
+      }
+      if (subpage?.kind === 'manage' && subpage.gatewayId === removeTarget.id) {
+        setSubpage(null);
+      }
+      setRemoveTarget(null);
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  let body: React.ReactNode = null;
+  if (subpage?.kind === 'cloud-auth') {
+    body = (
+      <div
+        key="subpage-cloud-auth"
+        className="mx-auto w-full max-w-md flex flex-col gap-4 pb-6"
+        data-testid="gateway-cloud-auth-subpage"
+      >
+        <OnboardingCloudAuthStep
+          snapshot={snapshot}
+          actions={actions}
+          isMobile={false}
+          backLabel={t('settings.gatewayBackToList')}
+          onBack={() => setSubpage(null)}
+          onAuthenticated={() => setSubpage(null)}
+        />
+      </div>
+    );
+  } else if (subpage?.kind === 'add-relay') {
+    body = (
+      <div key="subpage-add-relay" className="flex flex-col gap-4 pb-6" data-testid="gateway-relay-subpage">
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2"
+            onClick={() => setSubpage(null)}
+            data-testid="gateway-subpage-back-btn"
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+            <span>{t('settings.gatewayBackToList')}</span>
+          </Button>
+          <span className="text-aux font-medium text-muted-foreground">
+            {t('settings.gatewaySubpageAddRelay')}
+          </span>
+        </div>
+        <OnboardingPluginWizardStep
+          snapshot={snapshot}
+          actions={actions}
+          onSkip={() => setSubpage(null)}
+          onSelectGatewayForLogin={(gatewayId) => {
+            const matched = unifiedGateways.find(
+              (item) => item.id === gatewayId || item.relayInstanceId === gatewayId,
+            );
+            setSubpage(null);
+            if (matched) {
+              setReauthTarget(matched);
+            }
           }}
         />
       </div>
     );
+  } else if (subpage?.kind === 'add-direct') {
+    body = (
+      <GatewayDirectSubpage
+        key="subpage-add-direct"
+        onBack={() => setSubpage(null)}
+        onSubmit={async (draft) => {
+          if (!actions.onAddGateway) {
+            return { ok: false, message: t('settings.loadFailed') };
+          }
+          const res = await actions.onAddGateway(draft);
+          if (res.ok) {
+            setSubpage(null);
+          }
+          return res;
+        }}
+      />
+    );
+  } else if (subpage?.kind === 'devices' && relayAccount) {
+    body = (
+      <GatewayDevicesSubpage
+        key="subpage-devices"
+        relayAccount={relayAccount}
+        onBack={() => setSubpage(null)}
+        onRevokeDevice={async (deviceId) => {
+          if (!actions.onRelayRevokeDevice) {
+            return { ok: false, message: t('settings.loadFailed') };
+          }
+          return actions.onRelayRevokeDevice(deviceId);
+        }}
+      />
+    );
+  } else if (subpage?.kind === 'manage') {
+    const manageTarget = unifiedGateways.find((item) => item.id === subpage.gatewayId);
+    if (manageTarget) {
+      body = (
+        <GatewayManageSubpage
+          key={`subpage-manage-${manageTarget.id}`}
+          gateway={manageTarget}
+          cloudSignedIn={cloudSignedIn}
+          canRemove={canRemoveItem(manageTarget)}
+          onBack={() => setSubpage(null)}
+          onBindRelay={() => setSubpage({ kind: 'add-relay' })}
+          onOpenCredentials={() => setReauthTarget(manageTarget)}
+          onOpenRemoveConfirm={() => setRemoveTarget(manageTarget)}
+          actions={actions}
+        />
+      );
+    }
   }
 
-  if (hasGatewayList) {
-    const {
-      onAddGateway,
-      onToggleGatewayEnabled,
-      onConnectGatewayInstance,
-      onUpdateGateway,
-      onRemoveGateway,
-    } = actions;
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-caption text-muted-foreground">{t('settings.sectionGatewayDesc')}</span>
-          {onAddGateway ? (
-            <Button type="button" variant="outline" size="xs" data-testid="gateway-add-btn" onClick={openAddEditor}>
-              <Plus size={12} aria-hidden="true" />
-              {t('settings.gatewayAddBtn')}
-            </Button>
-          ) : null}
+  if (!body) {
+    const safeUrl = draft.url ?? '';
+    const wsScheme = detectWebsocketScheme(safeUrl);
+    const staleTest = isGatewayTestStale(testedDraft, draft);
+    const testResult = !staleTest ? gw?.test : undefined;
+    const gwStatus = gw?.status ?? 'disconnected';
+    const gwLatency = gw?.latencyMs ?? 0;
+    const canShowAddBtn = Boolean(actions.onAddGateway || cloudSignedIn);
+
+    body = (
+      <div className="flex flex-col gap-6">
+        <div data-settings-anchor="cloud-account">
+          <GatewayCloudAccountCard
+            relayAccount={relayAccount}
+            syncedGatewayCount={unifiedGateways.length}
+            onlineRelayCount={onlineRelayCount}
+            onOpenCloudLogin={() => setSubpage({ kind: 'cloud-auth' })}
+            onRefresh={() => actions.onRelayRefreshInstances?.()}
+            onOpenDevices={() => setSubpage({ kind: 'devices' })}
+            onLogout={() => actions.onRelayLogout?.()}
+          />
         </div>
 
-        {actionError ? <p className="text-caption text-destructive">{actionError}</p> : null}
-
-        <div className="flex flex-col gap-3" data-testid="gateway-list">
-          {gateways.map((item) => {
-            const meta = GATEWAY_STATUS_META[item.status];
-            const confirming = confirmRemoveId === item.id;
-            return (
-              <Surface
-                key={item.id}
-                level="flat"
-                padding="none"
-                bordered={false}
-                specular={false}
-                className="flex flex-col gap-3 rounded-card px-3 py-3 transition-colors hover:bg-card-hover"
-                data-gateway-id={item.id}
+        <SettingSection>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-title font-semibold text-foreground">
+                {t('settings.gatewaySavedListTitle')}
+              </h3>
+              {unifiedGateways.length === 0 ? (
+                <>
+                  <Badge
+                    variant={gwStatus === 'connected' ? 'default' : 'secondary'}
+                  >
+                    {gwStatus === 'connected'
+                      ? t('settings.gatewayConnected')
+                      : gwStatus === 'connecting'
+                        ? t('settings.gatewayConnecting')
+                        : t('settings.gatewayDisconnected')}
+                  </Badge>
+                  {gwStatus === 'connected' && gwLatency > 0 ? (
+                    <span className="text-caption text-muted-foreground font-code">
+                      {gwLatency}ms
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+            {canShowAddBtn ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="h-9 sm:h-7"
+                onClick={handleOpenAdd}
+                data-testid="gateway-add-btn"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`size-2 shrink-0 rounded-full ${meta.dotClass}`} aria-hidden="true" />
-                      <span className="truncate text-body font-medium text-foreground">{item.name}</span>
-                      {item.routeKind === 'relay' ? (
-                        <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge>
-                      ) : null}
-                      {item.isDefault ? <Badge variant="secondary">{t('settings.gatewayDefaultBadge')}</Badge> : null}
-                      <span className="text-aux text-muted-foreground">{t(meta.labelKey)}</span>
-                      {item.version || item.protocolMode ? (
-                        <span className="rounded-full border border-border-subtle px-2 py-0 font-code text-micro text-muted-foreground">
-                          {[
-                            item.version ? `v${item.version.replace(/^v/i, '')}` : '',
-                            item.protocolMode === 'canonical'
-                              ? t('settings.aboutProtocolCanonical')
-                              : item.protocolMode === 'classic'
-                                ? t('settings.aboutProtocolClassic')
-                                : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
+                <Plus size={14} aria-hidden="true" />
+                <span>{t('settings.gatewayAddBtn')}</span>
+              </Button>
+            ) : null}
+          </div>
+
+          {unifiedGateways.length > 0 ? (
+            <div className="flex flex-col gap-2" data-testid="gateway-list">
+              {unifiedGateways.map((item) => {
+                const isEnabled = item.enabled !== false;
+                const publicDirectUrl = !isInternalRelayUrl(item.url) ? item.url : '';
+                const directCount = item.endpoints?.length || (publicDirectUrl ? 1 : 0);
+                const hasRelayBadge = Boolean(item.hasRelay || item.routeKind === 'relay');
+                const showRemoveBtn = hasRelayBadge
+                  ? Boolean(item.relayInstanceId && actions.onRelayUnbindInstance)
+                  : Boolean(actions.onRemoveGateway);
+                return (
+                  <Surface
+                    key={item.id}
+                    level="flat"
+                    padding="normal"
+                    bordered={false}
+                    specular={false}
+                    className={`hover:bg-card-hover transition-colors flex flex-col sm:flex-row sm:items-center gap-3 ${
+                      !isEnabled ? 'opacity-60' : ''
+                    }`}
+                    data-gateway-id={item.id}
+                    data-testid={`gateway-item-${item.id}`}
+                  >
+                    <div className="min-w-0 flex-1 flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-block w-2 h-2 rounded-full shrink-0 ${statusDotClass(
+                            item.status,
+                          )}`}
+                        />
+                        <span className="text-body font-semibold text-foreground truncate">
+                          {item.name}
                         </span>
-                      ) : null}
-                      {item.status === 'connected' && typeof item.latencyMs === 'number' ? (
-                        <span className="font-code text-micro text-muted-foreground">{item.latencyMs}ms</span>
-                      ) : null}
+                        {hasRelayBadge ? (
+                          <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge>
+                        ) : null}
+                        {directCount > 0 ? (
+                          <Badge variant="outline">
+                            {directCount > 1
+                              ? t('settings.gatewayDirectCountBadge', { count: directCount })
+                              : t('settings.gatewayDirectBadge')}
+                          </Badge>
+                        ) : null}
+                        {item.isDefault ? (
+                          <Badge variant="default">{t('settings.gatewayDefaultBadge')}</Badge>
+                        ) : null}
+                        {item.status === 'auth_error' ? (
+                          <Badge variant="destructive">
+                            {t('settings.gatewayStatusAuthError')}
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground font-code">
+                        <span>{statusLabel(item)}</span>
+                        {publicDirectUrl ? (
+                          <span className="truncate max-w-xs">{publicDirectUrl}</span>
+                        ) : null}
+                        {item.activePopRegion ? (
+                          <span className="px-2 py-1 rounded-card bg-muted text-foreground">
+                            {item.activePopRegion}
+                          </span>
+                        ) : null}
+                        {item.version ? (
+                          <span>
+                            {item.version.startsWith('v') ? item.version : `v${item.version}`}
+                            {item.protocolMode
+                              ? ` · ${
+                                  item.protocolMode === 'canonical'
+                                    ? t('settings.aboutProtocolCanonical')
+                                    : t('settings.aboutProtocolClassic')
+                                }`
+                              : ''}
+                          </span>
+                        ) : item.protocolMode ? (
+                          <span>
+                            {item.protocolMode === 'canonical'
+                              ? t('settings.aboutProtocolCanonical')
+                              : t('settings.aboutProtocolClassic')}
+                          </span>
+                        ) : null}
+                        {typeof item.latencyMs === 'number' ? <span>{item.latencyMs}ms</span> : null}
+                      </div>
                     </div>
-                    <span className="truncate font-code text-micro text-muted-foreground">
-                      {item.routeKind === 'relay' ? t('settings.gatewayCloudSubtitle') : item.url}
-                    </span>
-                    {item.error ? <span className="text-caption text-destructive">{item.error}</span> : null}
-                  </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    {onToggleGatewayEnabled ? (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <Switch
-                        checked={item.enabled}
-                        aria-label={`${t('settings.gatewayEnabledLabel')} ${item.name}`}
+                        checked={isEnabled}
+                        onCheckedChange={(checked) =>
+                          actions.onToggleGatewayEnabled?.(item.id, checked)
+                        }
+                        aria-label={t('settings.gatewayEnabledLabel')}
                         data-testid={`gateway-enable-switch-${item.id}`}
-                        onCheckedChange={(checked) => {
-                          void onToggleGatewayEnabled(item.id, checked);
-                        }}
                       />
-                    ) : null}
-                    {item.status === 'auth_error' ? (
                       <Button
                         type="button"
                         variant="outline"
                         size="xs"
+                        onClick={() => setReauthTarget(item)}
                         data-testid={`gateway-reauth-btn-${item.id}`}
-                        onClick={() => {
-                          setConfirmRemoveId(null);
-                          setReauthGatewayId(reauthGatewayId === item.id ? null : item.id);
-                          setReauthUsername(item.username ?? '');
-                          setReauthPassword('');
-                        }}
                       >
-                        <KeyRound size={12} aria-hidden="true" />
-                        {t('settings.gatewayEnterCredentials')}
+                        <KeyRound size={14} aria-hidden="true" />
+                        <span>{t('settings.gatewayEnterCredentials')}</span>
                       </Button>
-                    ) : null}
-                    {item.status !== 'connected' && item.enabled && onConnectGatewayInstance ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        disabled={item.status === 'connecting'}
-                        data-testid={`gateway-connect-btn-${item.id}`}
-                        onClick={() => {
-                          void onConnectGatewayInstance(item.id);
-                        }}
-                      >
-                        <RefreshCw size={12} className={item.status === 'connecting' ? 'animate-spin' : undefined} aria-hidden="true" />
-                        {item.status === 'connecting'
-                          ? t('settings.gatewayConnecting')
-                          : item.status === 'offline' || item.status === 'auth_error'
-                            ? t('settings.gatewayReconnectBtn')
-                            : t('settings.gatewayConnectBtn')}
-                      </Button>
-                    ) : null}
-                    {onUpdateGateway ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={t('settings.gatewayEditBtn')}
-                        data-testid={`gateway-edit-btn-${item.id}`}
-                        onClick={() => openEditEditor(item)}
-                      >
-                        <Pencil size={13} aria-hidden="true" />
-                      </Button>
-                    ) : null}
-                    {onRemoveGateway && item.routeKind !== 'relay' ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={t('settings.gatewayRemoveBtn')}
-                        title={gateways.length <= 1 ? t('settings.gatewayRemoveLastHint') : t('settings.gatewayRemoveBtn')}
-                        data-testid={`gateway-remove-btn-${item.id}`}
-                        disabled={removingId === item.id || gateways.length <= 1}
-                        onClick={() => setConfirmRemoveId(confirming ? null : item.id)}
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-
-                {reauthGatewayId === item.id ? (
-                  <form
-                    className="flex flex-col gap-3 border-t border-border-subtle pt-3"
-                    data-testid={`gateway-reauth-form-${item.id}`}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void handleReauthSubmit(item);
-                    }}
-                  >
-                    <SettingTwoColumn>
-                      <SettingField label={t('settings.gatewayUsername')} htmlFor={`gateway-reauth-user-${item.id}`}>
-                        <Input
-                          id={`gateway-reauth-user-${item.id}`}
-                          size="sm"
-                          value={reauthUsername}
-                          disabled={reauthBusy}
-                          data-testid={`gateway-reauth-username-${item.id}`}
-                          onChange={(event) => setReauthUsername(event.target.value)}
-                          className="font-code"
-                        />
-                      </SettingField>
-                      <SettingField label={t('settings.gatewayPassword')} htmlFor={`gateway-reauth-pass-${item.id}`}>
-                        <Input
-                          id={`gateway-reauth-pass-${item.id}`}
-                          size="sm"
-                          type="password"
-                          value={reauthPassword}
-                          disabled={reauthBusy}
-                          data-testid={`gateway-reauth-password-${item.id}`}
-                          onChange={(event) => setReauthPassword(event.target.value)}
-                          className="font-code"
-                        />
-                      </SettingField>
-                    </SettingTwoColumn>
-                    <div className="flex items-center justify-end gap-2">
+                      {item.status !== 'connected' && isEnabled ? (
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="xs"
+                          onClick={() => actions.onConnectGatewayInstance?.(item.id)}
+                          data-testid={`gateway-connect-btn-${item.id}`}
+                        >
+                          {t('settings.gatewayConnectBtn')}
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         variant="ghost"
                         size="xs"
-                        disabled={reauthBusy}
-                        onClick={() => setReauthGatewayId(null)}
+                        onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                        data-testid={`gateway-manage-btn-${item.id}`}
                       >
-                        {t('settings.gatewayCancelBtn')}
+                        <SlidersHorizontal size={14} aria-hidden="true" />
+                        <span>{t('settings.gatewayManageBtn')}</span>
                       </Button>
-                      <Button
-                        type="submit"
-                        size="xs"
-                        disabled={reauthBusy}
-                        data-testid={`gateway-reauth-submit-${item.id}`}
-                      >
-                        {t('settings.gatewayReauthSubmit')}
-                      </Button>
+                      {showRemoveBtn ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          disabled={!canRemoveItem(item)}
+                          onClick={() => setRemoveTarget(item)}
+                          aria-label={t('settings.gatewayRemoveBtn')}
+                          data-testid={`gateway-remove-btn-${item.id}`}
+                        >
+                          <Trash2 size={14} className="text-muted-foreground" aria-hidden="true" />
+                        </Button>
+                      ) : null}
                     </div>
-                  </form>
-                ) : null}
-
-                {confirming && onRemoveGateway ? (
+                  </Surface>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3" data-testid="gateway-empty-list">
+              <p className="text-aux text-muted-foreground">{t('settings.gatewayEmptyListHint')}</p>
+              <SettingInset className="flex flex-col gap-4">
+                <SettingField
+                  label={t('settings.gatewayUrl')}
+                  htmlFor="settings-gateway-url"
+                  anchorId="gateway-url"
+                >
+                  <Input
+                    id="settings-gateway-url"
+                    value={draft.url}
+                    onChange={(e) => onDraftChange({ ...draft, url: e.target.value })}
+                    placeholder={t('settings.gatewayUrlPlaceholder')}
+                    className="w-full font-code"
+                  />
+                </SettingField>
+                {wsScheme ? (
                   <div
-                    className="flex flex-wrap items-center justify-between gap-2 pt-3"
-                    data-testid={`gateway-remove-confirm-${item.id}`}
+                    id="settings-gateway-ws-warning"
+                    data-testid="gateway-ws-warning"
+                    className="flex flex-wrap items-center justify-between gap-2 text-caption text-destructive"
                   >
-                    <span className="text-caption text-destructive">
-                      {t('settings.gatewayRemoveConfirm', { name: item.name })}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        disabled={removingId === item.id}
-                        onClick={() => setConfirmRemoveId(null)}
-                      >
-                        {t('settings.gatewayCancelBtn')}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="xs"
-                        disabled={removingId === item.id}
-                        data-testid={`gateway-remove-confirm-btn-${item.id}`}
-                        onClick={() => {
-                          void handleConfirmRemove(item.id, onRemoveGateway);
-                        }}
-                      >
-                        {t('settings.gatewayRemoveBtn')}
-                      </Button>
-                    </div>
+                    <span>{t('settings.gatewayWsWarning')}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="gateway-convert-ws-btn"
+                      onClick={() =>
+                        onDraftChange({
+                          ...draft,
+                          url: convertWsToHttpUrl(draft.url),
+                        })
+                      }
+                    >
+                      {t('settings.gatewayConvertWsBtn', {
+                        scheme: wsScheme === 'wss' ? 'https://' : 'http://',
+                      })}
+                    </Button>
                   </div>
                 ) : null}
-              </Surface>
-            );
-          })}
-        </div>
+                <SettingTwoColumn>
+                  <SettingField
+                    label={t('settings.gatewayUsername')}
+                    htmlFor="settings-gateway-username"
+                    anchorId="gateway-username"
+                  >
+                    <Input
+                      id="settings-gateway-username"
+                      value={draft.username}
+                      onChange={(e) => onDraftChange({ ...draft, username: e.target.value })}
+                      placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                      className="w-full"
+                    />
+                  </SettingField>
+                  <SettingField
+                    label={t('settings.gatewayPassword')}
+                    htmlFor="settings-gateway-password"
+                    anchorId="gateway-password"
+                  >
+                    <Input
+                      id="settings-gateway-password"
+                      type="password"
+                      value={draft.password}
+                      onChange={(e) => onDraftChange({ ...draft, password: e.target.value })}
+                      placeholder={
+                        gw?.hasStoredPassword
+                          ? t('settings.gatewayPasswordSaved')
+                          : t('gateway.onboardingOptionalPlaceholder')
+                      }
+                      className="w-full"
+                    />
+                  </SettingField>
+                </SettingTwoColumn>
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-10 sm:h-8"
+                    onClick={() => {
+                      const normalizedDraft: GatewayDraft = {
+                        ...draft,
+                        profileName: draft.profileName.trim() || 'default',
+                      };
+                      onTested(normalizedDraft);
+                      actions.onTestGateway(normalizedDraft);
+                    }}
+                    data-testid="gateway-test-btn"
+                  >
+                    {t('settings.testConnection')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="h-10 sm:h-8"
+                    onClick={() =>
+                      actions.onConnectGateway({
+                        ...draft,
+                        profileName: draft.profileName.trim() || 'default',
+                      })
+                    }
+                    data-testid="gateway-connect-btn"
+                  >
+                    {t('settings.saveAndConnect')}
+                  </Button>
+                </div>
+                {testResult ? (
+                  <p
+                    className={`text-aux pt-1 ${
+                      testResult.ok ? 'text-success' : 'text-destructive'
+                    }`}
+                  >
+                    {testResult.message ||
+                      (testResult.ok ? t('settings.testOk') : t('settings.testFailed'))}
+                  </p>
+                ) : null}
+              </SettingInset>
+            </div>
+          )}
+        </SettingSection>
       </div>
     );
   }
 
-  const { draft, onDraftChange: setDraft, testedDraft } = gateway;
-  const testStale = isGatewayTestStale(testedDraft, draft);
-  const status = snapshot.gateway.status;
-  const statusLabel =
-    status === 'connected'
-      ? t('settings.gatewayConnected')
-      : status === 'connecting'
-        ? t('settings.gatewayConnecting')
-        : t('settings.gatewayDisconnected');
-  const dotTone =
-    status === 'connected' ? 'bg-success' : status === 'connecting' ? 'bg-warning' : 'bg-destructive';
-
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-3 py-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={`size-2 shrink-0 rounded-full ${dotTone}`} aria-hidden="true" />
-          <span className="text-aux text-foreground">{statusLabel}</span>
-          {status === 'connected' ? (
-            <span className="font-code text-caption text-muted-foreground">{snapshot.gateway.latencyMs}ms</span>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          {actions.onAddGateway ? (
-            <Button variant="outline" size="xs" type="button" data-testid="gateway-add-btn" onClick={openAddEditor}>
-              <Plus size={12} aria-hidden="true" />
-              {t('settings.gatewayAddBtn')}
-            </Button>
-          ) : null}
-          {status === 'connected' ? (
-            <Button variant="outline" size="sm" type="button" onClick={actions.onDisconnectGateway}>
-              {t('settings.disconnect')}
-            </Button>
-          ) : null}
-        </div>
-      </div>
+    <div className="flex flex-col gap-4" data-testid="gateway-settings-panel">
+      {body}
 
-      <SettingInset className="gap-3 py-4">
-        <SettingField label={t('settings.gatewayUrl')} htmlFor="settings-gateway-url" anchorId="gateway-url">
-          <Input
-            id="settings-gateway-url"
-            value={draft.url}
-            placeholder={t('settings.gatewayUrlPlaceholder')}
-            onChange={(event) => setDraft({ ...draft, url: event.target.value })}
-            className="font-code"
-          />
-          <span className="text-caption text-muted-foreground">{t('gateway.urlHint')}</span>
-          <WsSchemeWarningRow url={draft.url} onConvert={(nextUrl) => setDraft({ ...draft, url: nextUrl })} />
-        </SettingField>
-        <SettingTwoColumn>
-          <SettingField label={t('settings.gatewayUsername')} htmlFor="settings-gateway-username" anchorId="gateway-username">
-            <Input
-              id="settings-gateway-username"
-              value={draft.username}
-              autoComplete="off"
-              onChange={(event) => setDraft({ ...draft, username: event.target.value })}
-              className="font-code"
-            />
-          </SettingField>
-          <SettingField label={t('settings.gatewayPassword')} htmlFor="settings-gateway-password" anchorId="gateway-password">
-            <Input
-              id="settings-gateway-password"
-              type="password"
-              value={draft.password}
-              autoComplete="new-password"
-              placeholder={snapshot.gateway.hasStoredPassword ? t('settings.gatewayPasswordSaved') : undefined}
-              onChange={(event) => setDraft({ ...draft, password: event.target.value })}
-              className="font-code"
-            />
-          </SettingField>
-        </SettingTwoColumn>
-      </SettingInset>
+      {/* Signed-in Add Gateway 2-option picker dialog */}
+      {addChoiceOpen ? (
+        <Dialog open onOpenChange={setAddChoiceOpen}>
+          <DialogContent
+            portal={false}
+            className="max-w-md"
+            data-testid="gateway-add-choice-dialog"
+          >
+            <DialogTitle>{t('settings.gatewayAddChoiceTitle')}</DialogTitle>
+            <DialogDescription>{t('settings.gatewayAddChoiceDesc')}</DialogDescription>
+            <div className="grid grid-cols-1 gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddChoiceOpen(false);
+                  setSubpage({ kind: 'add-relay' });
+                }}
+                className="text-left rounded-card border border-border bg-card hover:bg-card-hover px-4 py-3 transition-colors flex items-start gap-3"
+                data-testid="gateway-choice-relay-btn"
+              >
+                <div className="w-8 h-8 rounded-card bg-primary-subtle text-foreground flex items-center justify-center shrink-0">
+                  <Cloud size={16} aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-body font-semibold text-foreground">
+                    {t('settings.gatewayAddRelayTitle')}
+                  </div>
+                  <div className="text-caption text-muted-foreground mt-1 leading-relaxed">
+                    {t('settings.gatewayAddRelayDesc')}
+                  </div>
+                </div>
+              </button>
 
-      {snapshot.gateway.test && !testStale ? (
-        <p className={`text-caption ${snapshot.gateway.test.ok ? 'text-success' : 'text-destructive'}`}>
-          {snapshot.gateway.test.message || (snapshot.gateway.test.ok ? t('settings.testOk') : t('settings.testFailed'))}
-        </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddChoiceOpen(false);
+                  setSubpage({ kind: 'add-direct' });
+                }}
+                className="text-left rounded-card border border-border bg-card hover:bg-card-hover px-4 py-3 transition-colors flex items-start gap-3"
+                data-testid="gateway-choice-local-btn"
+              >
+                <div className="w-8 h-8 rounded-card bg-secondary text-foreground flex items-center justify-center shrink-0">
+                  <Monitor size={16} aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-body font-semibold text-foreground">
+                    {t('settings.gatewayAddLocalTitle')}
+                  </div>
+                  <div className="text-caption text-muted-foreground mt-1 leading-relaxed">
+                    {t('settings.gatewayAddLocalDesc')}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
       ) : null}
 
-      <div className="flex items-center justify-end gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          data-testid="gateway-test-btn"
-          disabled={snapshot.busy}
-          onClick={() => {
-            const normalized = { ...draft, profileName: draft.profileName.trim() || 'default' };
-            gateway.onTested(normalized);
-            actions.onTestGateway(normalized);
+      {/* Credentials / Re-auth dialog */}
+      {reauthTarget ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setReauthTarget(null);
           }}
         >
-          {t('settings.testConnection')}
-        </Button>
-        <Button
-          size="sm"
-          type="button"
-          data-testid="gateway-connect-btn"
-          disabled={snapshot.busy}
-          onClick={() => actions.onConnectGateway({ ...draft, profileName: draft.profileName.trim() || 'default' })}
+          <DialogContent
+            portal={false}
+            className="max-w-sm"
+            data-testid="gateway-reauth-dialog"
+          >
+            <DialogTitle>
+              {t('settings.gatewayCredentialsDialogTitle', {
+                name: reauthTarget.name,
+              })}
+            </DialogTitle>
+            <DialogDescription>{t('settings.gatewayCredentialsSection')}</DialogDescription>
+            <form
+              onSubmit={handleSubmitReauth}
+              className="flex flex-col gap-3 pt-2"
+              data-testid={`gateway-reauth-form-${reauthTarget.id}`}
+            >
+              <SettingField label={t('settings.gatewayUsername')}>
+                <Input
+                  value={reauthUser}
+                  onChange={(e) => setReauthUser(e.target.value)}
+                  placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                  data-testid={`gateway-reauth-username-${reauthTarget.id}`}
+                />
+              </SettingField>
+              <SettingField label={t('settings.gatewayPassword')}>
+                <Input
+                  type="password"
+                  value={reauthPass}
+                  onChange={(e) => setReauthPass(e.target.value)}
+                  placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                  data-testid={`gateway-reauth-password-${reauthTarget.id}`}
+                />
+              </SettingField>
+              {reauthError ? (
+                <p className="text-aux text-destructive">{reauthError}</p>
+              ) : null}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setReauthTarget(null)}
+                >
+                  {t('settings.cancel')}
+                </Button>
+                <Button
+                  type="submit"
+                  variant="default"
+                  size="sm"
+                  disabled={reauthSubmitting}
+                  data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
+                >
+                  {t('settings.gatewayReauthSubmit')}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      {/* Remove / Unbind confirm dialog */}
+      {removeTarget ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRemoveTarget(null);
+          }}
         >
-          {t('settings.saveAndConnect')}
-        </Button>
-      </div>
+          <DialogContent
+            portal={false}
+            className="max-w-sm"
+            data-testid="gateway-remove-dialog"
+          >
+            <DialogTitle>
+              {removeTarget.hasRelay || removeTarget.routeKind === 'relay'
+                ? t('settings.gatewayUnbindDialogTitle', {
+                    name: removeTarget.name,
+                  })
+                : t('settings.gatewayDeleteDialogTitle', {
+                    name: removeTarget.name,
+                  })}
+            </DialogTitle>
+            <DialogDescription>
+              {removeTarget.hasRelay || removeTarget.routeKind === 'relay'
+                ? t('settings.gatewayUnbindDialogDesc', {
+                    name: removeTarget.name,
+                  })
+                : t('settings.gatewayRemoveConfirm', {
+                    name: removeTarget.name,
+                  })}
+            </DialogDescription>
+            {removeError ? (
+              <p className="text-aux text-destructive">{removeError}</p>
+            ) : null}
+            <div className="flex justify-end gap-2 pt-3">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setRemoveTarget(null)}
+              >
+                {t('settings.cancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="xs"
+                disabled={removing}
+                onClick={handleConfirmRemove}
+                data-testid="gateway-remove-confirm-btn"
+              >
+                {t('settings.gatewayRemoveBtn')}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

@@ -243,6 +243,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     showToast: deps.showToast,
     runBusy: (task) => getSettingsController().runBusy(task),
     applyLegacyGatewayDraft: applyGatewayDraft,
+    getRelayInstances: () => relayController.getSnapshot().instances,
+    onSyncDirectToCloud: (input) => relayController.upsertDirectToCloud(input),
+    onSyncRoutesToCloud: (id, eps, pol) => relayController.actions.onRelayUpdateInstanceRoutes!(id, eps, pol),
+    onRenameCloudInstance: (id, name) => relayController.actions.onRelayRenameInstance!(id, name),
   });
 
   const relayController = createSettingsRelayController({
@@ -1427,7 +1431,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     if (!onboardingCloudLoaded) {
       onboardingCloudLoaded = true;
-      ensureSettingsSectionData('cloud');
+      ensureSettingsSectionData('gateway');
     }
     if (mountedOnboardingHost !== host || !updateReactOnboarding) {
       mountedOnboardingHost = host;
@@ -1435,8 +1439,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         onDismissOnboarding: () => {
           const st = deps.getState();
           st.isSettingsOpen = true;
-          st.settingsSection = 'cloud';
-          ensureSettingsSectionData('cloud', true);
+          st.settingsSection = 'gateway';
+          ensureSettingsSectionData('gateway', true);
           deps.render();
         },
       });

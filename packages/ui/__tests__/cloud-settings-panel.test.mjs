@@ -12,6 +12,10 @@ import {
   SettingsModal,
   renderMiddlePod,
 } from '../dist/index.js';
+import {
+  GatewayDirectSubpage,
+  GatewayManageSubpage,
+} from '../dist/components-react/settings/index.js';
 import { MobileSettingsPage } from '../dist/components-react/mobile/index.js';
 
 function createReactHookDriver() {
@@ -30,7 +34,10 @@ function createReactHookDriver() {
     removeAttribute: noop,
     appendChild: noop,
     removeChild: noop,
+    insertAdjacentElement: noop,
+    insertAdjacentHTML: noop,
     remove: noop,
+    cloneNode: () => fakeNode(),
     addEventListener: noop,
     removeEventListener: noop,
     contains: () => false,
@@ -41,10 +48,17 @@ function createReactHookDriver() {
     querySelectorAll: () => [],
   });
   function withDomGlobals(fn) {
-    const keys = ['document', 'window', 'HTMLElement', 'HTMLFormElement', 'Element', 'Node'];
+    const keys = ['document', 'window', 'HTMLElement', 'HTMLFormElement', 'Element', 'Node', 'MutationObserver'];
     const prev = Object.fromEntries(keys.map((k) => [k, globalThis[k]]));
     class FakeEl {}
     class FakeForm extends FakeEl {}
+    class FakeMutationObserver {
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
     const root = fakeNode();
     const doc = {
       nodeType: 9,
@@ -55,6 +69,7 @@ function createReactHookDriver() {
       addEventListener: noop,
       removeEventListener: noop,
       createElement: () => fakeNode(),
+      createTextNode: () => ({ nodeType: 3 }),
       querySelector: () => null,
       querySelectorAll: () => [],
       getElementById: () => null,
@@ -75,6 +90,7 @@ function createReactHookDriver() {
     globalThis.HTMLFormElement = FakeForm;
     globalThis.Element = FakeEl;
     globalThis.Node = FakeEl;
+    globalThis.MutationObserver = FakeMutationObserver;
     globalThis.document = doc;
     globalThis.window = win;
     try {
@@ -739,7 +755,7 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
   assert.equal(managed, 1);
   pop.unmount();
 
-  // 2. MobileSettingsPage cloud row & subpage
+  // 2. MobileSettingsPage unified gateway row (shows Cloud online summary) & subpage
   const mobileRootHtml = renderToStaticMarkup(
     React.createElement(MobileSettingsPage, {
       open: true,
@@ -749,6 +765,7 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
         relayAccount: {
           status: 'signed_in',
           controlPlaneUrl: 'https://cloud.hermesflux.com',
+          email: 'mob@test.com',
           instances: [
             {
               instanceId: 'i1',
@@ -770,8 +787,9 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
       settingsActions: makeActions(),
     }),
   );
-  assert.match(mobileRootHtml, /data-testid="mobile-settings-row-cloud"/);
-  assert.match(mobileRootHtml, /1\/1 在线/);
+  assert.equal(mobileRootHtml.includes('mobile-settings-row-cloud'), false);
+  assert.match(mobileRootHtml, /data-testid="mobile-settings-row-gateway"/);
+  assert.match(mobileRootHtml, /mob@test\.com/);
 
   const mobileCloudHtml = renderToStaticMarkup(
     React.createElement(MobileSettingsPage, {
@@ -785,18 +803,18 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
       settingsActions: makeActions(),
     }),
   );
-  assert.match(mobileCloudHtml, /data-testid="mobile-settings-cloud"/);
-  assert.match(mobileCloudHtml, /data-testid="cloud-settings-panel"/);
+  assert.match(mobileCloudHtml, /data-testid="mobile-settings-gateway"/);
+  assert.match(mobileCloudHtml, /data-testid="gateway-settings-panel"/);
 
-  // 3. SettingsModal renders CloudSettingsPanel for section 'cloud'
+  // 3. SettingsModal routes legacy section 'cloud' to unified GatewaySettingsPanel
   const modalHtml = renderToStaticMarkup(
     React.createElement(SettingsModal, {
       snapshot: makeSnapshot({ section: 'cloud' }),
       actions: makeActions(),
     }),
   );
-  assert.match(modalHtml, /data-settings-section="cloud"/);
-  assert.match(modalHtml, /data-testid="cloud-settings-panel"/);
+  assert.equal(modalHtml.includes('data-settings-section="cloud"'), false);
+  assert.match(modalHtml, /data-testid="gateway-settings-panel"/);
 
   // 4. MiddlePod onboarding ws:// warning, 9119 hint, Cloud entry button, zero profile input
   const onboardHtml = renderMiddlePod({
@@ -831,4 +849,199 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
       }
     }
   }
+});
+
+test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2-option picker, installId merge, and multi-address endpoints', async () => {
+  setLocale('zh-CN');
+  const driver = createReactHookDriver();
+
+  // 1. Signed-out: pitch card shown without plan/quota/url or inline login inputs; CTA opens cloud-auth subpage
+  const signedOutView = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({
+        gateways: [
+          {
+            id: 'gw-1',
+            name: 'Home',
+            url: 'http://192.168.1.10:9119',
+            username: 'admin',
+            enabled: true,
+            status: 'connected',
+            installId: 'inst_same',
+          },
+        ],
+        relayAccount: {
+          status: 'signed_out',
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          instances: [],
+          busy: false,
+        },
+      }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      gateway: {
+        draft: { url: '', username: '', password: '', profileName: 'default' },
+        onDraftChange: () => {},
+        testedDraft: null,
+        onTested: () => {},
+      },
+    }),
+  );
+  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-cloud-pitch-card').length, 1);
+  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'cloud-email-input').length, 0);
+  const signedOutHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({
+        relayAccount: { status: 'signed_out', controlPlaneUrl: 'https://cloud.hermesflux.com', instances: [], busy: false },
+      }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  for (const forbidden of ['方案', '流量配额', 'https://cloud.hermesflux.com']) {
+    assert.equal(signedOutHtml.includes(forbidden), false, `Signed-out card must not expose ${forbidden}`);
+  }
+  findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-cloud-login-btn')[0].props.onClick();
+  signedOutView.rerender();
+  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-cloud-auth-subpage').length, 1);
+  signedOutView.unmount();
+
+  // 2. Signed-in + same installId merges Direct + Relay into 1 row; hides plan/quota/url; + 添加网关 opens 2-option dialog
+  const signedInSnap = makeSnapshot({
+    gateways: [
+      {
+        id: 'gw-direct-1',
+        name: 'Studio Box',
+        url: 'http://192.168.1.88:9119',
+        username: 'admin',
+        enabled: true,
+        status: 'connected',
+        installId: 'inst_same',
+        endpoints: [
+          { id: 'ep1', kind: 'lan', url: 'http://192.168.1.88:9119', enabled: true },
+          { id: 'ep2', kind: 'tailscale', url: 'http://100.64.0.88:9119', enabled: true },
+        ],
+      },
+    ],
+    relayAccount: {
+      status: 'signed_in',
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      email: 'unified@hermesflux.com',
+      policyId: 'pro_secret_plan',
+      usage: { bytesUsed: 1234, bytesLimit: 99999, monthKey: '2026-12' },
+      instances: [
+        {
+          instanceId: 'inst_cloud_1',
+          installId: 'inst_same',
+          hostname: 'studio-box',
+          displayName: 'Studio Box',
+          gwPubKeyHex: '11'.repeat(32),
+          activePopId: 'pop-us-1',
+          activePopRegion: 'us-west',
+          activePopHealthy: true,
+          online: true,
+          deviceCount: 1,
+        },
+      ],
+      busy: false,
+    },
+  });
+  const signedInHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: signedInSnap,
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  assert.match(signedInHtml, /data-testid="gateway-cloud-signedin-card"/);
+  assert.match(signedInHtml, /unified@hermesflux\.com/);
+  for (const forbidden of ['pro_secret_plan', '流量配额', 'https://cloud.hermesflux.com']) {
+    assert.equal(signedInHtml.includes(forbidden), false, `Signed-in card must not expose ${forbidden}`);
+  }
+  const mergedRows = signedInHtml.match(/data-testid="gateway-item-/g) || [];
+  assert.equal(mergedRows.length, 1, 'Direct + Relay with matching installId must merge into 1 row');
+  assert.match(signedInHtml, /云端加密/);
+  assert.match(signedInHtml, /直连 ×2/);
+
+  const signedInView = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: signedInSnap,
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
+  signedInView.rerender();
+  assert.equal(findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-choice-dialog').length, 1);
+  findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-choice-relay-btn')[0].props.onClick();
+  signedInView.rerender();
+  assert.equal(findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-relay-subpage').length, 1);
+  findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-subpage-back-btn')[0].props.onClick();
+  signedInView.rerender();
+  findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
+  signedInView.rerender();
+  findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-choice-local-btn')[0].props.onClick();
+  signedInView.rerender();
+  assert.equal(findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-direct-subpage').length, 1);
+  signedInView.unmount();
+
+  // 3. GatewayDirectSubpage submits multiple custom direct endpoints
+  const directSubmitted = [];
+  const directView = driver.mount(() =>
+    React.createElement(GatewayDirectSubpage, {
+      onBack: () => {},
+      onSubmit: async (draft) => {
+        directSubmitted.push(draft);
+        return { ok: true };
+      },
+    }),
+  );
+  findAll(directView.tree, (n) => n.props?.['data-testid'] === 'gateway-form-name')[0].props.onChange({ target: { value: 'MultiAddr' } });
+  findAll(directView.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url')[0].props.onChange({ target: { value: 'http://192.168.1.5:9119' } });
+  findAll(directView.tree, (n) => n.props?.['data-testid'] === 'gateway-direct-add-endpoint-btn')[0].props.onClick();
+  directView.rerender();
+  findAll(directView.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url-1')[0].props.onChange({ target: { value: 'https://gw.example.com' } });
+  directView.rerender();
+  await findAll(directView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
+    preventDefault: () => {},
+  });
+  assert.equal(directSubmitted.length, 1);
+  assert.equal(directSubmitted[0].endpoints.length, 2);
+  assert.equal(directSubmitted[0].endpoints[0].url, 'http://192.168.1.5:9119');
+  assert.equal(directSubmitted[0].endpoints[1].url, 'https://gw.example.com');
+  directView.unmount();
+
+  // 4. GatewayManageSubpage adds another direct address and persists via onUpdateGateway
+  const manageUpdates = [];
+  const manageView = driver.mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway: signedInSnap.gateways[0],
+      cloudSignedIn: true,
+      canRemove: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions({
+        onUpdateGateway: async (id, draft) => {
+          manageUpdates.push([id, draft]);
+          return { ok: true };
+        },
+      }),
+    }),
+  );
+  findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-add-address-btn')[0].props.onClick();
+  manageView.rerender();
+  findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-url-input')[0].props.onChange({
+    target: { value: 'https://public.example.com:9119' },
+  });
+  manageView.rerender();
+  await findAll(manageView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
+    preventDefault: () => {},
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(manageUpdates.length, 1);
+  assert.equal(manageUpdates[0][0], 'gw-direct-1');
+  assert.equal(manageUpdates[0][1].endpoints.length, 3);
+  manageView.unmount();
 });

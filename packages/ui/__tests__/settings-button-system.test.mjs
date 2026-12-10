@@ -23,38 +23,167 @@ import { ModelPickerDialog } from '../dist/components-react/settings/ModelPicker
 
 function createHookDriver() {
   const slots = new Map();
-  let cursor = 0;
   let currentMount = null;
+  const noop = () => {};
+  const fakeNode = () => ({
+    nodeType: 1,
+    style: {},
+    dataset: {},
+    classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    setAttribute: noop,
+    getAttribute: () => null,
+    removeAttribute: noop,
+    appendChild: noop,
+    removeChild: noop,
+    remove: noop,
+    addEventListener: noop,
+    removeEventListener: noop,
+    contains: () => false,
+    focus: noop,
+    blur: noop,
+    getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  });
+  function withDomGlobals(fn) {
+    const keys = ['document', 'window', 'HTMLElement', 'HTMLFormElement', 'Element', 'Node'];
+    const prev = Object.fromEntries(keys.map((k) => [k, globalThis[k]]));
+    class FakeEl {}
+    class FakeForm extends FakeEl {}
+    const root = fakeNode();
+    const doc = {
+      nodeType: 9,
+      activeElement: root,
+      body: fakeNode(),
+      documentElement: root,
+      head: fakeNode(),
+      addEventListener: noop,
+      removeEventListener: noop,
+      createElement: () => fakeNode(),
+      createTextNode: () => ({ nodeType: 3 }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      contains: () => true,
+    };
+    const win = {
+      document: doc,
+      addEventListener: noop,
+      removeEventListener: noop,
+      getComputedStyle: () => ({}),
+      setTimeout: (...args) => globalThis.setTimeout(...args),
+      clearTimeout: (...args) => globalThis.clearTimeout(...args),
+    };
+    doc.defaultView = win;
+    globalThis.HTMLElement = FakeEl;
+    globalThis.HTMLFormElement = FakeForm;
+    globalThis.Element = FakeEl;
+    globalThis.Node = FakeEl;
+    globalThis.document = doc;
+    globalThis.window = win;
+    try {
+      return fn();
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete globalThis[k];
+        else globalThis[k] = prev[k];
+      }
+    }
+  }
 
-  function resolve(node) {
+  function resolve(node, key = 'root') {
     if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') {
       return node;
     }
-    if (Array.isArray(node)) return node.map(resolve);
+    if (Array.isArray(node)) return node.map((item, idx) => resolve(item, `${key}[${idx}]`));
     if (typeof node !== 'object') return node;
     const tpe = node.type;
     if (typeof tpe === 'symbol') {
-      return { ...node, props: { ...node.props, children: resolve(node.props?.children) } };
+      return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
     }
     if (tpe && typeof tpe === 'object' && (tpe.$$typeof === Symbol.for('react.context') || tpe.$$typeof === Symbol.for('react.provider'))) {
       const ctx = tpe._context ?? tpe;
       const prev = ctx._currentValue;
       ctx._currentValue = node.props?.value;
       try {
-        return { ...node, props: { ...node.props, children: resolve(node.props?.children) } };
+        return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.ctx`) } };
       } finally {
         ctx._currentValue = prev;
       }
     }
-    const fn = tpe && typeof tpe === 'object' && tpe.$$typeof === Symbol.for('react.memo') ? tpe.type : tpe;
-    if (typeof fn === 'function') {
-      return resolve(fn(node.props ?? {}));
-    }
-    if (tpe && typeof tpe === 'object' && tpe.$$typeof === Symbol.for('react.forward_ref')) {
-      return resolve(tpe.render(node.props ?? {}, null));
+    const innerType = tpe && typeof tpe === 'object' && tpe.$$typeof === Symbol.for('react.memo') ? tpe.type : tpe;
+    const compFn =
+      innerType && typeof innerType === 'object' && innerType.$$typeof === Symbol.for('react.forward_ref')
+        ? (p) => innerType.render(p, p.ref ?? node.ref ?? null)
+        : typeof innerType === 'function'
+          ? innerType
+          : null;
+    if (compFn) {
+      const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
+      let slot = slots.get(scopedKey);
+      if (!slot) {
+        slot = { states: [], refs: [], memos: [] };
+        slots.set(scopedKey, slot);
+      }
+      let sIdx = 0;
+      let rIdx = 0;
+      let mIdx = 0;
+      const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevH = internals.H;
+      internals.H = {
+        useState(init) {
+          const idx = sIdx++;
+          if (idx >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init);
+          return [
+            slot.states[idx],
+            (val) => {
+              slot.states[idx] = typeof val === 'function' ? val(slot.states[idx]) : val;
+            },
+          ];
+        },
+        useReducer(reducer, initialArg, init) {
+          const idx = sIdx++;
+          if (idx >= slot.states.length) slot.states.push(init ? init(initialArg) : initialArg);
+          return [
+            slot.states[idx],
+            (action) => {
+              slot.states[idx] = reducer(slot.states[idx], action);
+            },
+          ];
+        },
+        useRef(init) {
+          const idx = rIdx++;
+          if (idx >= slot.refs.length) slot.refs.push({ current: init });
+          return slot.refs[idx];
+        },
+        useEffect() {},
+        useLayoutEffect() {},
+        useInsertionEffect() {},
+        useMemo(factory, deps) {
+          const idx = mIdx++;
+          if (idx >= slot.memos.length) slot.memos.push({ value: factory(), deps });
+          else {
+            const prev = slot.memos[idx];
+            if (!deps || !prev.deps || deps.some((d, i) => !Object.is(d, prev.deps[i]))) {
+              slot.memos[idx] = { value: factory(), deps };
+            }
+          }
+          return slot.memos[idx].value;
+        },
+        useCallback(fn) { return fn; },
+        useContext(ctx) { return ctx?._currentValue; },
+        useId() { return `id-${scopedKey}`; },
+      };
+      let out;
+      try {
+        out = compFn(node.props ?? {});
+      } finally {
+        internals.H = prevH;
+      }
+      return resolve(out, `${scopedKey}>${compFn.name || 'Fn'}`);
     }
     if (node.props && 'children' in node.props) {
-      return { ...node, props: { ...node.props, children: resolve(node.props.children) } };
+      return { ...node, props: { ...node.props, children: resolve(node.props.children, key) } };
     }
     return node;
   }
@@ -70,51 +199,13 @@ function createHookDriver() {
     return acc;
   }
 
-  const hooks = {
-    useState(init) {
-      const idx = cursor++;
-      if (!slots.has(idx)) slots.set(idx, typeof init === 'function' ? init() : init);
-      const setState = (val) => {
-        const next = typeof val === 'function' ? val(slots.get(idx)) : val;
-        slots.set(idx, next);
-      };
-      return [slots.get(idx), setState];
-    },
-    useRef(init) {
-      const idx = cursor++;
-      if (!slots.has(idx)) slots.set(idx, { current: init });
-      return slots.get(idx);
-    },
-    useEffect() {},
-    useLayoutEffect() {},
-    useMemo(fn) {
-      return fn();
-    },
-    useCallback(fn) {
-      return fn;
-    },
-    useContext(ctx) {
-      return ctx?._currentValue;
-    },
-    useId() {
-      return ':r0:';
-    },
-  };
-
   function mount(renderFn) {
-    const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-    const prev = internals.H;
     currentMount = { tree: null };
-    const rerender = () => {
-      cursor = 0;
-      internals.H = hooks;
-      try {
-        currentMount.tree = resolve(renderFn());
-      } finally {
-        internals.H = prev;
-      }
-      return currentMount.tree;
-    };
+    const rerender = () =>
+      withDomGlobals(() => {
+        currentMount.tree = resolve(renderFn(), 'root');
+        return currentMount.tree;
+      });
     rerender();
     return { get tree() { return currentMount.tree; }, rerender, findAll: (pred) => findAll(currentMount.tree, pred) };
   }
@@ -226,14 +317,14 @@ test('GatewaySettingsPanel: primary add CTA, ghost form cancel, and xs inline re
 
   mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1')[0].props.onClick();
   mounted.rerender();
-  const confirmBar = mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-remove-confirm-gw-1')[0];
+  const removeDialog = mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-remove-dialog')[0];
   const barBtns = [];
   (function walk(node) {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) { node.forEach(walk); return; }
     if (node.type === 'button') barBtns.push(node);
     if (node.props?.children) walk(node.props.children);
-  })(confirmBar);
+  })(removeDialog);
   assert.equal(barBtns.length, 2);
   assert.equal(barBtns[0].props['data-variant'], 'ghost');
   assert.ok(String(barBtns[0].props.className).includes('h-7'));

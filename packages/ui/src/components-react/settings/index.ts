@@ -122,7 +122,13 @@ export {
   type RelayAccountSnapshot,
   type RelayBindingCodeView,
   type RelayDeviceView,
+  type RelayEndpointView,
+  type RelayRoutePolicyView,
   type RelayLoginDraft,
   type RelayUsageView,
 } from './settingsModel.js';
 export { CloudSettingsPanel } from './CloudSettingsPanel.js';
+export { GatewayCloudAccountCard } from './GatewayCloudAccountCard.js';
+export { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
+export { GatewayManageSubpage } from './GatewayManageSubpage.js';
+export { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';

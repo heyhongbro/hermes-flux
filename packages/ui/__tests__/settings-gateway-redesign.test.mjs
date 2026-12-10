@@ -174,7 +174,7 @@ function createReactHookDriver() {
     if (compFn) {
       const compName = innerType?.displayName || innerType?.name || 'Fn';
       capturedComponents.push({ name: compName, props: node.props });
-      const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
+      const scopedKey = node.key != null ? `${key}#k=${String(node.key)}:${compName}` : `${key}:${compName}`;
       let slot = slots.get(scopedKey);
       if (!slot) {
         slot = { states: [], refs: [], memos: [], effects: [] };
@@ -429,8 +429,9 @@ test('settingsModel pure helpers: section compat, skill category localization, a
   setLocale('zh-CN');
   assert.deepEqual(
     SETTINGS_SECTIONS.map((s) => s.id),
-    ['general', 'appearance', 'gateway', 'cloud', 'projects', 'providers', 'agents', 'about'],
+    ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'about'],
   );
+  assert.equal(resolveSettingsSection('cloud'), 'gateway');
   assert.equal(resolveSettingsSection('connection'), 'gateway');
   assert.equal(resolveSettingsSection('nonexistent'), 'general');
   assert.equal(resolveSettingsSection(undefined), 'general');
@@ -647,51 +648,43 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-b')[0].props.onClick();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-b')[0].props.onClick();
   view.rerender();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn-gw-b')[0].props.onClick();
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn')[0].props.onClick();
   await Promise.resolve();
   view.rerender();
   removeOutcome = { ok: true };
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn-gw-b')[0].props.onClick();
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn')[0].props.onClick();
   await Promise.resolve();
   view.rerender();
 
-  // Edit existing instance -> edit fields -> test fail -> update fail -> update ok
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-edit-btn-gw-a')[0].props.onClick();
+  // Manage existing instance -> rename -> back
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a')[0].props.onClick();
   view.rerender();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-name')[0].props.onChange({ target: { value: 'Alpha2' } });
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url')[0].props.onChange({ target: { value: '' } });
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-subpage-gw-a').length, 1);
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0].props.onChange({ target: { value: 'Alpha2' } });
   view.rerender();
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-test')[0].props.onClick();
+  updateOutcome = { ok: true };
+  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-save-btn')[0].props.onClick();
   view.rerender();
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-subpage-back-btn')[0].props.onClick();
   view.rerender();
 
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url')[0].props.onChange({ target: { value: 'http://127.0.0.1:18642' } });
+  // Add new direct instance (multi-address subpage -> save fail -> save ok)
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
+  view.rerender();
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-direct-subpage').length, 1);
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-name')[0].props.onChange({ target: { value: 'Gamma' } });
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url')[0].props.onChange({ target: { value: 'http://127.0.0.1:18649' } });
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-username')[0].props.onChange({ target: { value: 'alice' } });
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-password')[0].props.onChange({ target: { value: 'secret' } });
   view.rerender();
-
-  testOutcome = { ok: false, message: 'Bad auth' };
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-test')[0].props.onClick();
-  view.rerender();
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
-  view.rerender();
-  updateOutcome = { ok: true };
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
-  view.rerender();
-
-  // Add new instance (with fallback test branch & cancel & add save ok)
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
-  view.rerender();
-  useTestInstanceFn = false;
-  view.rerender();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url')[0].props.onChange({ target: { value: 'http://127.0.0.1:18649' } });
-  view.rerender();
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-test')[0].props.onClick();
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
+  await findAll(view.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({ preventDefault: () => {} });
+  await Promise.resolve();
+  await Promise.resolve();
   view.rerender();
   addOutcome = { ok: true, gatewayId: 'gw-new' };
-  await findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
+  await findAll(view.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({ preventDefault: () => {} });
+  await Promise.resolve();
+  await Promise.resolve();
   view.rerender();
 
   // Single-gateway mode (1 item) -> renders unified gateway-list with 1 item & disabled remove button
@@ -699,7 +692,7 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-list').length, 1);
   assert.equal(findAll(view.tree, (n) => n.props?.['data-gateway-id'] === 'gw-a').length, 1);
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-edit-btn-gw-a').length, 1);
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a').length, 1);
   const singleRemoveBtn = findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0];
   assert.equal(singleRemoveBtn.props.disabled, true);
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
@@ -986,27 +979,23 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
 
-  // Trigger auth_error reconnect + remove fail without message -> fallback saveFailed + cancel remove
+  // Trigger auth_error reconnect + remove fail without message -> cancel remove
   findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-a')[0].props.onClick();
   findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0].props.onClick();
   panel.rerender();
-  await findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn-gw-a')[0].props.onClick();
+  await findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn')[0].props.onClick();
   panel.rerender();
 
-  // Open add editor -> empty url test/save -> async test -> cancel editor BEFORE resolving promise -> resolve
+  // Open direct add subpage -> empty url save validation -> async save -> cancel
   findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
   panel.rerender();
-  await findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-form-test')[0].props.onClick();
+  await findAll(panel.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({ preventDefault: () => {} });
   findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-form-url')[0].props.onChange({ target: { value: 'http://127.0.0.1:19000' } });
   panel.rerender();
-  await findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-form-save')[0].props.onClick();
+  await findAll(panel.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({ preventDefault: () => {} });
   panel.rerender();
-  const pendingTest = findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-form-test')[0].props.onClick();
   findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-form-cancel')[0].props.onClick();
   panel.rerender();
-  resolveDeferredTest({ ok: true });
-  await pendingTest;
-  assert.equal(unmountTestDone, true);
 
   // GatewaySettingsPanel without onAddGateway / onUpdateGateway
   const noCrud = driver.mount(() =>
@@ -1364,7 +1353,6 @@ test('CloudSettingsPanel renders flat inline OTP/password auth, signed-in instan
     }),
   );
   assert.match(cloudPanelHtml, /云端加密/);
-  assert.match(cloudPanelHtml, /Hermes Flux Cloud · 端到端加密/);
   assert.match(cloudPanelHtml, /data-testid="gateway-enable-switch-relay_inst_1"/);
   assert.equal(cloudPanelHtml.includes('gateway-remove-btn-relay_inst_1'), false);
   assert.equal(cloudPanelHtml.includes('relay.hermes.internal'), false);

@@ -98,7 +98,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = Object.freeze([
   { id: 'general', icon: 'sliders', titleKey: 'settings.sectionGeneral', descKey: 'settings.sectionGeneralDesc' },
   { id: 'appearance', icon: 'palette', titleKey: 'settings.sectionAppearance', descKey: 'settings.sectionAppearanceDesc' },
   { id: 'gateway', icon: 'plug', titleKey: 'settings.sectionGateway', descKey: 'settings.sectionGatewayDesc' },
-  { id: 'cloud', icon: 'cloud', titleKey: 'settings.sectionCloud', descKey: 'settings.sectionCloudDesc' },
   { id: 'projects', icon: 'folder', titleKey: 'settings.sectionProjects', descKey: 'settings.sectionProjectsDesc', gatewayScoped: true },
   { id: 'providers', icon: 'key', titleKey: 'settings.sectionProviders', descKey: 'settings.sectionProvidersDesc', gatewayScoped: true },
   { id: 'agents', icon: 'bot', titleKey: 'settings.sectionAgents', descKey: 'settings.sectionAgentsDesc', gatewayScoped: true },
@@ -107,9 +106,9 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = Object.freeze([
 
 const SECTION_IDS = new Set<string>(SETTINGS_SECTIONS.map((section) => section.id));
 
-/** 把任意输入收敛为合法 section；兼容旧值 `'connection' -> 'gateway'`，未知值回落到 `'general'`。 */
+/** 把任意输入收敛为合法 section；兼容旧值 `'connection' | 'cloud' -> 'gateway'`，未知值回落到 `'general'`。 */
 export function resolveSettingsSection(value: string | undefined | null): SettingsSectionId {
-  if (value === 'connection') return 'gateway';
+  if (value === 'connection' || value === 'cloud') return 'gateway';
   return value && SECTION_IDS.has(value) ? (value as SettingsSectionId) : 'general';
 }
 
@@ -211,7 +210,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'gateway-url', sectionId: 'gateway', labelKey: 'settings.gatewayUrl' },
   { id: 'gateway-username', sectionId: 'gateway', labelKey: 'settings.gatewayUsername' },
   { id: 'gateway-password', sectionId: 'gateway', labelKey: 'settings.gatewayPassword' },
-  { id: 'cloud-account', sectionId: 'cloud', labelKey: 'settings.sectionCloud' },
+  { id: 'cloud-account', sectionId: 'gateway', labelKey: 'settings.sectionCloud' },
   { id: 'about-version', sectionId: 'about', labelKey: 'settings.aboutVersion' },
   { id: 'about-platform', sectionId: 'about', labelKey: 'settings.aboutPlatform' },
   { id: 'about-protocol', sectionId: 'about', labelKey: 'settings.aboutProtocol' },
@@ -319,6 +318,13 @@ export interface SettingsGatewayItem {
   error?: string;
   isDefault?: boolean;
   hasStoredPassword?: boolean;
+  installId?: string;
+  endpoints?: readonly RelayEndpointView[];
+  routePolicy?: RelayRoutePolicyView;
+  hasRelay?: boolean;
+  relayInstanceId?: string;
+  activePopRegion?: string | null;
+  relayOnline?: boolean;
 }
 
 export interface GatewayInstanceDraft {
@@ -329,6 +335,9 @@ export interface GatewayInstanceDraft {
   password: string;
   profileName: string;
   enabled?: boolean;
+  installId?: string;
+  endpoints?: readonly Partial<RelayEndpointView>[];
+  routePolicy?: RelayRoutePolicyView;
 }
 
 export interface BotManagementView {
@@ -839,6 +848,13 @@ export interface SettingsActions {
     endpoints: readonly Partial<RelayEndpointView>[],
     routePolicy?: RelayRoutePolicyView,
   ) => Promise<SettingsActionResult>;
+  onRelayUpsertDirectInstance?: (input: {
+    installId: string;
+    hostname?: string;
+    displayName?: string;
+    endpoints: readonly Partial<RelayEndpointView>[];
+    routePolicy?: RelayRoutePolicyView;
+  }) => Promise<SettingsActionResult & { instanceId?: string }>;
   onRelayUnbindInstance?: (instanceId: string) => Promise<SettingsActionResult>;
   onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
   onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;

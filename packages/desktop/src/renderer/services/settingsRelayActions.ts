@@ -51,6 +51,7 @@ export interface SettingsRelayControllerDeps {
 export interface SettingsRelayController {
   ensureLoaded(force?: boolean): Promise<void>;
   getSnapshot(): RelayAccountSnapshot;
+  upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']>;
   actions: Pick<
     SettingsActions,
     | 'onRelayLogin'
@@ -62,6 +63,7 @@ export interface SettingsRelayController {
     | 'onRelayCreateBindingCode'
     | 'onRelayRenameInstance'
     | 'onRelayUpdateInstanceRoutes'
+    | 'onRelayUpsertDirectInstance'
     | 'onRelayUnbindInstance'
     | 'onRelayRevokeDevice'
   >;
@@ -149,7 +151,9 @@ export function createSettingsRelayController(
     let nextConfigs = deps.getGatewayConfigs();
     const activeInstanceIds = new Set(instances.map((i) => i.instanceId));
     const staleConfigs = nextConfigs.filter(
-      (c) => c.routeKind === 'relay' && c.relay?.instanceId && !activeInstanceIds.has(c.relay.instanceId),
+      (c) =>
+        (c.routeKind === 'relay' || c.id.startsWith('relay_')) &&
+        !activeInstanceIds.has(c.relay?.instanceId || c.id.replace(/^relay_/, '')),
     );
     const staleIds = staleConfigs.map((c) => c.id);
     if (instances.length === 0 && staleIds.length === 0) return;
@@ -192,9 +196,16 @@ export function createSettingsRelayController(
         !byEntry && inst.installId
           ? nextConfigs.find((c) => c.installId && c.installId === inst.installId)
           : undefined;
-      const existing = byEntry ?? byInstall;
-      if (byInstall && byInstall.id !== entryId) {
-        nextConfigs = nextConfigs.filter((c) => c.id !== byInstall.id);
+      const byUrl =
+        !byEntry && !byInstall && (inst.endpoints?.length ?? 0) > 0
+          ? nextConfigs.find((c) => {
+              const normUrl = c.url.trim().replace(/\/+$/, '');
+              return Boolean(normUrl && inst.endpoints!.some((ep) => ep.url.trim().replace(/\/+$/, '') === normUrl));
+            })
+          : undefined;
+      const existing = byEntry ?? byInstall ?? byUrl;
+      if (existing && existing.id !== entryId) {
+        nextConfigs = nextConfigs.filter((c) => c.id !== existing.id);
       }
 
       const cloudEndpoints = [...(inst.endpoints ?? [])];
@@ -307,13 +318,11 @@ export function createSettingsRelayController(
         const current = deps.getGatewayConfigs();
         const existingIds = new Set(current.map((c) => c.id));
         const activeIds = new Set(view.instances.map((i) => `relay_${i.instanceId}`));
-        const hasMissingOnline = view.instances.some(
-          (i) => (i.online ?? i.activePopHealthy) && !existingIds.has(`relay_${i.instanceId}`),
-        );
+        const hasMissingCloud = view.instances.some((i) => !existingIds.has(`relay_${i.instanceId}`));
         const hasStaleCloud = current.some(
-          (c) => c.routeKind === 'relay' && !activeIds.has(c.id),
+          (c) => (c.routeKind === 'relay' || c.id.startsWith('relay_')) && !activeIds.has(c.relay?.instanceId || c.id.replace(/^relay_/, '')),
         );
-        if (hasMissingOnline || hasStaleCloud) {
+        if (hasMissingCloud || hasStaleCloud) {
           await syncCloudInstancesToGateways(view.instances, { autoConnect: true });
         }
       }
@@ -327,6 +336,64 @@ export function createSettingsRelayController(
     }
     deps.render();
   }
+
+  async function pushLocalDirectToCloud(instances: readonly RelayAccountInstance[]): Promise<RelayAccountInstance[]> {
+    const desktopApi = deps.getDesktopApi();
+    if (!desktopApi?.relayUpsertDirectInstance) return [...instances];
+    const localDirect = deps.getGatewayConfigs().filter(
+      (c) => c.routeKind !== 'relay' && !isRelaySyntheticUrl(c.url) && c.url.trim(),
+    );
+    let latestInstances = [...instances];
+    for (const cfg of localDirect) {
+      const alreadyOnCloud = latestInstances.some(
+        (inst) =>
+          (cfg.installId && inst.installId === cfg.installId) ||
+          inst.instanceId === cfg.id.replace(/^relay_/, '') ||
+          (inst.endpoints ?? []).some((e) => e.url.replace(/\/+$/, '') === cfg.url.trim().replace(/\/+$/, '')),
+      );
+      if (alreadyOnCloud) continue;
+      const res = await desktopApi.relayUpsertDirectInstance({
+        installId: cfg.installId || `direct_${cfg.id}`,
+        displayName: cfg.name,
+        endpoints:
+          cfg.endpoints && cfg.endpoints.length > 0
+            ? cfg.endpoints
+            : [{ kind: cfg.routeKind === 'lan' ? 'lan' : 'custom-direct', url: cfg.url.trim(), enabled: true }],
+        routePolicy: cfg.routePolicy ?? 'auto',
+      });
+      if (res.ok && res.status) {
+        applyStatusView(res.status);
+        latestInstances = [...res.status.instances];
+      }
+    }
+    return latestInstances;
+  }
+
+  const upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']> = async (input) => {
+    const upsertFn = deps.getDesktopApi()?.relayUpsertDirectInstance;
+    if (!upsertFn) {
+      return { ok: false, message: 'Relay bridge unavailable' };
+    }
+    if (snapshot.status !== 'signed_in') {
+      return { ok: false, message: deps.t('settings.gatewayCloudLoginBtn') };
+    }
+    const res = await upsertFn({
+      installId: input.installId,
+      hostname: input.hostname,
+      displayName: input.displayName,
+      endpoints: input.endpoints as readonly Partial<GatewayEndpointConfig>[],
+      routePolicy: input.routePolicy as GatewayRoutePolicy | undefined,
+    });
+    if (!res.ok || !res.status) {
+      return { ok: false, message: res.error || deps.t('settings.cloudActionFailed') };
+    }
+    applyStatusView(res.status);
+    if (res.status.loggedIn) {
+      await syncCloudInstancesToGateways(res.status.instances, { autoConnect: false });
+    }
+    deps.render();
+    return { ok: true, ...(res.instanceId ? { instanceId: res.instanceId } : {}) };
+  };
 
   async function runAuthAndSync(
     authFn: () => Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>,
@@ -342,7 +409,8 @@ export function createSettingsRelayController(
       return { ok: false, message: msg };
     }
     applyStatusView(res.status);
-    await syncCloudInstancesToGateways(res.status.instances, {
+    const mergedInstances = await pushLocalDirectToCloud(res.status.instances);
+    await syncCloudInstancesToGateways(mergedInstances, {
       autoConnect: true,
       notifyToast: true,
     });
@@ -363,6 +431,8 @@ export function createSettingsRelayController(
       }
       return snapshot;
     },
+
+    upsertDirectToCloud,
 
     actions: {
       onRelayLogin: async (draft: RelayLoginDraft) => {
@@ -505,6 +575,8 @@ export function createSettingsRelayController(
         return { ok: true };
       },
 
+      onRelayUpsertDirectInstance: upsertDirectToCloud,
+
       onRelayUnbindInstance: async (instanceId) => {
         const desktopApi = deps.getDesktopApi();
         const unbindInstance = desktopApi?.relayUnbindInstance;
@@ -576,9 +648,11 @@ export function createSettingsRelayController(
         const desktopApi = deps.getDesktopApi();
         await desktopApi?.relayLogout?.();
         const current = deps.getGatewayConfigs();
-        const removedIds = current.filter((c) => c.routeKind === 'relay').map((c) => c.id);
+        const isCloudSynced = (c: GatewayInstanceConfig): boolean =>
+          c.routeKind === 'relay' || c.id.startsWith('relay_');
+        const removedIds = current.filter(isCloudSynced).map((c) => c.id);
         if (removedIds.length > 0) {
-          const remaining = current.filter((c) => c.routeKind !== 'relay');
+          const remaining = current.filter((c) => !isCloudSynced(c));
           reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(remaining));
           if (remaining.length > 0) {
             await deps.syncConfiguredGateways?.({

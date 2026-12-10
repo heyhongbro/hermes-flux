@@ -293,18 +293,12 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   const providersPanel = await evaluate('document.body.textContent');
   assert.ok(!/jev|agnes-ai|magpie/i.test(providersPanel), '不得出现硬编码的假提供商');
 
-  // 网关页：表单与状态必须真实可见
+  // 网关页：表单与 Cloud 入口均合并于统一网关页，无独立 cloud 导航项
   await evaluate('document.querySelector("[data-settings-section=gateway]").click()');
   await waitFor('Boolean(document.getElementById("settings-gateway-url"))', '连接表单出现');
   assert.equal(await evaluate('Boolean(document.getElementById("settings-gateway-profile"))'), false, '网关页不应暴露默认 Profile 配置项');
-
-  // Cloud 页：独立的 Hermes Flux Cloud 分区，支持邮箱验证码登录与扁平排版
-  await evaluate('document.querySelector("[data-settings-section=cloud]").click()');
-  await waitFor('Boolean(document.querySelector("[data-testid=cloud-settings-panel]"))', 'Cloud 设置面板出现');
-  const cloudSurfaceCount = await evaluate('document.querySelectorAll("[data-testid=cloud-settings-panel] [data-atom=surface]").length');
-  assert.equal(cloudSurfaceCount, 0, 'Cloud 面板必须保持扁平无高亮框');
-  await evaluate('document.querySelector("[data-settings-section=gateway]").click()');
-  await waitFor('Boolean(document.getElementById("settings-gateway-url"))', '切回网关连接页');
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-settings-section=cloud]"))'), false, '导航栏不应再单独出现 cloud 分区');
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-testid=gateway-cloud-pitch-card], [data-testid=gateway-cloud-signedin-card]"))'), true, '网关页顶部应展示 Cloud 卡片');
 
   // 截图留证。headless 截图可能返回上一帧，必须先等两帧 rAF + 一次样式提交，
   // 否则会拍到"内容已切换、导航高亮还没重绘"的中间态（实测踩到）。

@@ -11,14 +11,19 @@ import {
   DEFAULT_CACHE_GATEWAY_ID,
   deriveGatewayShortLabel,
   normalizeGatewayOriginUrl,
+  type GatewayEndpointConfig,
   type GatewayInstanceConfig,
   type GatewayPoolHealthSummary,
+  type GatewayRoutePolicy,
   type GatewayRuntimeSlot,
 } from '@hermes-flux/core';
 import type {
   GatewayDraft,
   GatewayInstanceDraft,
   I18nKey,
+  RelayAccountInstanceView,
+  RelayEndpointView,
+  RelayRoutePolicyView,
   SettingsActions,
   SettingsGatewayItem,
   SettingsGatewayStatus,
@@ -40,6 +45,7 @@ export interface GatewayTestResult {
   ok: boolean;
   message?: string;
   latency?: number;
+  installId?: string;
 }
 
 export interface SettingsGatewayActionsDeps {
@@ -64,6 +70,23 @@ export interface SettingsGatewayActionsDeps {
     target: GatewayInstanceConfig,
     remainingConfigs: readonly GatewayInstanceConfig[],
   ) => Promise<void>;
+  readonly getRelayInstances?: () => readonly RelayAccountInstanceView[];
+  readonly onSyncDirectToCloud?: (input: {
+    installId: string;
+    hostname?: string;
+    displayName?: string;
+    endpoints: readonly Partial<RelayEndpointView>[];
+    routePolicy?: RelayRoutePolicyView;
+  }) => Promise<{ ok: boolean; instanceId?: string }>;
+  readonly onSyncRoutesToCloud?: (
+    instanceId: string,
+    endpoints: readonly Partial<RelayEndpointView>[],
+    routePolicy?: RelayRoutePolicyView,
+  ) => Promise<{ ok: boolean; message?: string }>;
+  readonly onRenameCloudInstance?: (
+    instanceId: string,
+    displayName: string | null,
+  ) => Promise<{ ok: boolean; message?: string }>;
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly bootLog: { warn(message: string, meta?: Record<string, unknown>): void };
@@ -119,8 +142,9 @@ export function buildSettingsGatewayItems(input: {
   health?: GatewayPoolHealthSummary;
   profileNamesByGateway?: ReadonlyMap<string, string>;
   hasPasswordByGateway?: ReadonlyMap<string, boolean>;
+  relayInstances?: readonly RelayAccountInstanceView[];
 }): SettingsGatewayItem[] {
-  const { configs, state, health, profileNamesByGateway, hasPasswordByGateway } = input;
+  const { configs, state, health, profileNamesByGateway, hasPasswordByGateway, relayInstances } = input;
   return configs.map((cfg, index) => {
     const slotHealth = health?.slots.find((slot) => slot.gatewayId === cfg.id);
     const status = resolveGatewayItemStatus(cfg, slotHealth, state, configs.length);
@@ -129,6 +153,15 @@ export function buildSettingsGatewayItems(input: {
       (configs.length <= 1 && state.gatewayConnected ? state.gatewayLatencyMs : undefined);
     const knownPassword =
       hasPasswordByGateway?.get(cfg.id) ?? (index === 0 ? Boolean(state.password) : false);
+    const matchedRelay = relayInstances?.find(
+      (r) =>
+        (cfg.relay?.instanceId && r.instanceId === cfg.relay.instanceId) ||
+        (cfg.installId && r.installId && r.installId === cfg.installId) ||
+        cfg.id === `relay_${r.instanceId}`,
+    );
+    const hasRelay = Boolean(cfg.relay?.instanceId) || Boolean(matchedRelay?.hasRelay ?? matchedRelay?.gwPubKeyHex);
+    const mergedEndpoints = (cfg.endpoints && cfg.endpoints.length > 0 ? cfg.endpoints : matchedRelay?.endpoints) ?? undefined;
+    const resolvedInstallId = cfg.installId ?? matchedRelay?.installId ?? undefined;
     return {
       id: cfg.id,
       name: cfg.name,
@@ -144,8 +177,54 @@ export function buildSettingsGatewayItems(input: {
       ...(slotHealth?.reason && status !== 'connected' ? { error: slotHealth.reason } : {}),
       ...(index === 0 ? { isDefault: true } : {}),
       hasStoredPassword: knownPassword,
+      ...(resolvedInstallId ? { installId: resolvedInstallId } : {}),
+      ...(mergedEndpoints ? { endpoints: mergedEndpoints as readonly RelayEndpointView[] } : {}),
+      ...(cfg.routePolicy || matchedRelay?.routePolicy ? { routePolicy: (cfg.routePolicy ?? matchedRelay?.routePolicy) as RelayRoutePolicyView } : {}),
+      hasRelay,
+      ...(cfg.relay?.instanceId || matchedRelay?.instanceId ? { relayInstanceId: cfg.relay?.instanceId || matchedRelay?.instanceId } : {}),
+      ...(cfg.relay?.regionHint || matchedRelay?.activePopRegion ? { activePopRegion: cfg.relay?.regionHint ?? matchedRelay?.activePopRegion ?? null } : {}),
+      ...(matchedRelay ? { relayOnline: Boolean(matchedRelay.online ?? matchedRelay.activePopHealthy) } : {}),
     };
   });
+}
+
+function normalizeDirectEndpoints(draft: GatewayInstanceDraft): GatewayEndpointConfig[] {
+  const out: GatewayEndpointConfig[] = [];
+  const seen = new Set<string>();
+  const rawList =
+    draft.endpoints && draft.endpoints.length > 0
+      ? draft.endpoints
+      : draft.url.trim()
+        ? [{ kind: 'custom-direct' as const, url: draft.url.trim(), enabled: true }]
+        : [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const item = rawList[i];
+    const cleanUrl = (item.url ?? '').trim().replace(/\/+$/, '');
+    if (!cleanUrl || seen.has(cleanUrl)) continue;
+    seen.add(cleanUrl);
+    const kind =
+      item.kind === 'lan' || item.kind === 'tailscale' || item.kind === 'public' || item.kind === 'custom-direct'
+        ? item.kind
+        : 'custom-direct';
+    out.push({
+      id: (item.id ?? '').trim() || `ep_${i + 1}`,
+      kind,
+      url: cleanUrl,
+      ...(item.label?.trim() ? { label: item.label.trim() } : {}),
+      priority: typeof item.priority === 'number' ? item.priority : i,
+      enabled: item.enabled !== false,
+    });
+  }
+  return out;
+}
+
+function deriveHostForCloud(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname || rawUrl;
+  // gate-degrade: invalid URL falls back to raw string as Cloud hostname label
+  } catch {
+    return rawUrl;
+  }
 }
 
 function generateGatewayInstanceId(
@@ -247,6 +326,7 @@ export function createSettingsGatewayController(
         health: deps.getHealthSummary?.() ?? state.gatewayHealthSummary,
         profileNamesByGateway,
         hasPasswordByGateway,
+        relayInstances: deps.getRelayInstances?.(),
       });
     },
     getSelectedGatewayId: () => {
@@ -266,20 +346,61 @@ export function createSettingsGatewayController(
     },
     actions: {
       onAddGateway: async (draft: GatewayInstanceDraft) => {
-        const cleanUrl = draft.url.trim();
-        if (!cleanUrl) {
+        const endpoints = normalizeDirectEndpoints(draft);
+        const primaryUrl = endpoints.find((e) => e.enabled)?.url ?? draft.url.trim();
+        if (!primaryUrl) {
           return { ok: false, message: deps.t('gateway.urlRequired') };
         }
         const seeded = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
-        const id = draft.id?.trim() || generateGatewayInstanceId(draft.name, cleanUrl, seeded);
-        let entry: GatewayInstanceConfig = {
-          id,
-          name: deriveGatewayShortLabel(draft.name, cleanUrl),
-          url: cleanUrl,
-          enabled: draft.enabled !== false,
-          routeKind: 'direct',
-          ...(draft.username.trim() ? { username: draft.username.trim() } : {}),
-        };
+
+        let discoveredInstallId = draft.installId?.trim() || undefined;
+        if (!discoveredInstallId) {
+          try {
+            const probe = await deps.testConnection(primaryUrl, draft.username, draft.password);
+            if (probe.installId?.trim()) discoveredInstallId = probe.installId.trim();
+          // gate-degrade: allow saving offline direct endpoint without live installId probe
+          } catch (err) {
+            deps.bootLog.warn('settings.addGateway.probeFailed', {
+              url: primaryUrl,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        const mergeTarget = discoveredInstallId
+          ? seeded.find((c) => c.installId && c.installId === discoveredInstallId)
+          : undefined;
+
+        const id = mergeTarget?.id || draft.id?.trim() || generateGatewayInstanceId(draft.name, primaryUrl, seeded);
+        const existingEndpoints = mergeTarget?.endpoints ?? [];
+        const mergedEndpoints: GatewayEndpointConfig[] = [...existingEndpoints];
+        for (const ep of endpoints) {
+          if (!mergedEndpoints.some((e) => e.url.replace(/\/+$/, '') === ep.url)) {
+            mergedEndpoints.push(ep);
+          }
+        }
+
+        let entry: GatewayInstanceConfig = mergeTarget
+          ? {
+              ...mergeTarget,
+              name: draft.name.trim() ? deriveGatewayShortLabel(draft.name, primaryUrl, mergeTarget.shortAlias) : mergeTarget.name,
+              enabled: draft.enabled !== false,
+              endpoints: mergedEndpoints,
+              routePolicy: (draft.routePolicy as GatewayRoutePolicy | undefined) ?? mergeTarget.routePolicy ?? 'auto',
+              ...(draft.username.trim() ? { username: draft.username.trim() } : {}),
+            }
+          : {
+              id,
+              name: deriveGatewayShortLabel(draft.name, primaryUrl),
+              url: primaryUrl,
+              enabled: draft.enabled !== false,
+              routeKind: 'direct',
+              ...(discoveredInstallId ? { installId: discoveredInstallId } : {}),
+              ...(mergedEndpoints.length > 0 ? { endpoints: mergedEndpoints } : {}),
+              ...(draft.routePolicy ? { routePolicy: draft.routePolicy as GatewayRoutePolicy } : {}),
+              ...(draft.username.trim() ? { username: draft.username.trim() } : {}),
+            };
+
         profileNamesByGateway.set(id, (draft.profileName ?? '').trim() || 'default');
         if (draft.password) {
           const saved = await saveGatewayPassword(entry, draft.password, deps.getDesktopApi?.());
@@ -291,9 +412,9 @@ export function createSettingsGatewayController(
         const nextConfigs = upsertGatewayConfig(seeded, entry);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
         const state = deps.getState();
-        if (nextConfigs.length === 1) {
+        if (nextConfigs.length === 1 && !entry.relay) {
           deps.applyLegacyGatewayDraft({
-            url: cleanUrl,
+            url: primaryUrl,
             username: draft.username,
             password: draft.password,
             profileName: (draft.profileName ?? '').trim() || 'default',
@@ -308,25 +429,44 @@ export function createSettingsGatewayController(
           state.settingsGatewayId = id;
           state.settingsProfiles = { status: 'idle' };
         }
+        if (deps.onSyncDirectToCloud && (entry.endpoints?.length ?? 0) > 0) {
+          void deps.onSyncDirectToCloud({
+            installId: entry.installId || `direct_${id}`,
+            hostname: deriveHostForCloud(primaryUrl),
+            displayName: entry.name,
+            endpoints: entry.endpoints as readonly Partial<RelayEndpointView>[],
+            routePolicy: (entry.routePolicy ?? 'auto') as RelayRoutePolicyView,
+          });
+        }
         deps.render();
         return { ok: true, gatewayId: id };
       },
 
       onUpdateGateway: async (gatewayId: string, draft: GatewayInstanceDraft) => {
-        const cleanUrl = draft.url.trim();
-        if (!cleanUrl) {
-          return { ok: false, message: deps.t('gateway.urlRequired') };
-        }
+        const endpoints = normalizeDirectEndpoints(draft);
         const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
         const existing = configs.find((c) => c.id === gatewayId);
         if (!existing) {
           return { ok: false, message: deps.t('settings.loadFailed') };
         }
+        const cleanUrl =
+          draft.endpoints !== undefined
+            ? (endpoints.find((e) => e.enabled)?.url ?? draft.url.trim())
+            : draft.url.trim();
+        if (!cleanUrl) {
+          return { ok: false, message: deps.t('gateway.urlRequired') };
+        }
+        const effectiveEndpoints =
+          draft.endpoints !== undefined
+            ? endpoints
+            : existing.endpoints;
         let updated: GatewayInstanceConfig = {
           ...existing,
           name: deriveGatewayShortLabel(draft.name, cleanUrl, existing.shortAlias),
-          url: cleanUrl,
+          url: existing.relay ? existing.url : cleanUrl,
           enabled: draft.enabled !== false,
+          ...(effectiveEndpoints !== undefined ? { endpoints: effectiveEndpoints } : {}),
+          ...(draft.routePolicy ? { routePolicy: draft.routePolicy as GatewayRoutePolicy } : {}),
           ...(draft.username.trim() ? { username: draft.username.trim() } : { username: undefined }),
         };
         profileNamesByGateway.set(gatewayId, (draft.profileName ?? '').trim() || 'default');
@@ -341,7 +481,7 @@ export function createSettingsGatewayController(
         }
         const nextConfigs = upsertGatewayConfig(configs, updated);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
-        if (nextConfigs.length <= 1) {
+        if (nextConfigs.length <= 1 && !updated.relay) {
           deps.applyLegacyGatewayDraft({
             url: cleanUrl,
             username: draft.username,
@@ -354,6 +494,26 @@ export function createSettingsGatewayController(
           connectIds: updated.enabled !== false ? [gatewayId] : [],
           disconnectIds: updated.enabled === false ? [gatewayId] : [],
         });
+
+        const cloudInstId = updated.relay?.instanceId || (updated.id.startsWith('relay_') ? updated.id.slice('relay_'.length) : undefined);
+        if (cloudInstId && deps.onSyncRoutesToCloud && updated.endpoints) {
+          void deps.onSyncRoutesToCloud(
+            cloudInstId,
+            updated.endpoints as readonly Partial<RelayEndpointView>[],
+            (updated.routePolicy ?? 'auto') as RelayRoutePolicyView,
+          );
+          if (draft.name.trim() && deps.onRenameCloudInstance && updated.name !== existing.name) {
+            void deps.onRenameCloudInstance(cloudInstId, updated.name);
+          }
+        } else if (deps.onSyncDirectToCloud && (updated.endpoints?.length ?? 0) > 0) {
+          void deps.onSyncDirectToCloud({
+            installId: updated.installId || `direct_${gatewayId}`,
+            hostname: deriveHostForCloud(cleanUrl),
+            displayName: updated.name,
+            endpoints: updated.endpoints as readonly Partial<RelayEndpointView>[],
+            routePolicy: (updated.routePolicy ?? 'auto') as RelayRoutePolicyView,
+          });
+        }
         deps.render();
         return { ok: true };
       },

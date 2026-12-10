@@ -47,7 +47,6 @@ import {
 import { SettingsGatewayScopeBar } from './SettingsGatewayScopeBar.js';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from './GatewaySettingsPanel.js';
-import { CloudSettingsPanel } from './CloudSettingsPanel.js';
 import { createJumpScheduler, type JumpScheduler } from './jumpScheduler.js';
 
 const ICONS: Record<SettingsIconName, React.ComponentType<{ size?: number; className?: string }>> = {
@@ -707,9 +706,8 @@ function renderPanel(
     case 'appearance':
       return <AppearancePanel snapshot={snapshot} actions={actions} />;
     case 'gateway':
-      return <GatewaySettingsPanel snapshot={snapshot} actions={actions} gateway={gateway} />;
     case 'cloud':
-      return <CloudSettingsPanel snapshot={snapshot} actions={actions} />;
+      return <GatewaySettingsPanel snapshot={snapshot} actions={actions} gateway={gateway} />;
     case 'projects':
       return wrapGatewayScope(<ProjectsPanel snapshot={snapshot} actions={actions} />);
     case 'providers':
