@@ -48,6 +48,7 @@
     "test:perf:cdp": "node --test packages/desktop/__tests__/cdp/conversation-perf-cdp.test.mjs",
     "test:e2e:left-rail": "node --test packages/desktop/__tests__/e2e/left-rail-live-cdp.test.mjs",
     "test:perf": "node scripts/gates/perf-standalone.mjs",
+    "test:e2e:l3": "node e2e/l3/run-l3.mjs",
     "lint": "echo 'Checking monorepo lint...'",
     "typecheck": "tsc --build packages/core/tsconfig.json packages/ui/tsconfig.json && tsc --project packages/desktop/tsconfig.json --noEmit && tsc --project packages/mobile/tsconfig.json --noEmit",
     "gates": "node scripts/gates/run.mjs",
@@ -81,6 +82,7 @@
     "prepare": "node -e \"try { require('child_process').execSync('git config core.hooksPath .githooks'); } catch {}\""
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/tap-runner": "^10.1.1",
     "electron": "34.2.0",

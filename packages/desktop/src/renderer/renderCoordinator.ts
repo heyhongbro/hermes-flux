@@ -1053,7 +1053,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         lastMessagesSnapshot.lastMsgId !== currentMessagesSnapshot.lastMsgId ||
         lastMessagesSnapshot.isStreaming !== currentMessagesSnapshot.isStreaming ||
         lastMessagesSnapshot.gatewayConnected !== currentMessagesSnapshot.gatewayConnected ||
-        lastMessagesSnapshot.gatewayConnecting !== currentMessagesSnapshot.gatewayConnecting ||
+        lastMessagesSnapshot.gatewayConnecting !== currentMessagesSnapshot.gatewayConnecting || lastMessagesSnapshot.connectionPhase !== currentMessagesSnapshot.connectionPhase ||
         lastMessagesSnapshot.hasOlder !== currentMessagesSnapshot.hasOlder ||
         lastMessagesSnapshot.isLoadingOlder !== currentMessagesSnapshot.isLoadingOlder ||
         lastMessagesSnapshot.profileName !== currentMessagesSnapshot.profileName ||

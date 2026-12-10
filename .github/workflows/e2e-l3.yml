@@ -1,0 +1,50 @@
+name: E2E L3 (Headless UI & Ephemeral Gateway)
+
+on:
+  push:
+    branches: [main, 'dev/**', 'feat/**']
+  pull_request:
+    branches: [main, 'dev/**']
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-l3-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright-l3:
+    name: L3 Headless Browser E2E (Desktop + Mobile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build packages & renderer
+        run: npm run build
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run L3 headless UI & E2E suite
+        run: npm run test:e2e:l3
+
+      - name: Upload Playwright L3 report & traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-l3-report
+          path: |
+            e2e/l3/.report
+            e2e/l3/test-results
+          retention-days: 7

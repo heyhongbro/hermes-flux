@@ -222,3 +222,28 @@ Cross-platform logic belongs in Node scripts (`scripts/gates/*.mjs`) or separate
 1. **High coverage does not guarantee zero bugs**: Even >=90%–100% coverage proves execution, not assertion completeness.
 2. **Automated metrics prevent regressions, not requirement errors**: Correctness of product behavior still requires human judgment.
 3. **Missing test cases cannot be inferred mathematically**: Layered checks (unit + property + mutation + CDP) minimize blind spots while making explicitly skipped probes visible.
+
+---
+
+## 10. E2E Layering Standard (L2 vs L3 vs L4) & Headless UI Testing
+
+### 10.1 Three-Step Classification Decision Tree
+
+Every new feature test or bug regression must pass through this filter in order:
+
+1. **Can an in-memory unit or component test (L2) prove the fix?** Yes -> **Stay in L2** (even for P0 algorithms, state reducers, or form edge cases).
+2. **Does it require real browser/Electron rendering or real peer processes (`hermes-gateway`, Cloud/POP/Relay) AND cover a P0 user journey or cross-boundary regression?** Yes -> **Enter L3** (`e2e/l3/`, ephemeral local processes + deterministic mock LLM, cap 20–40 specs, runs headlessly in PR/CI). Otherwise keep in L2.
+3. **Does it strictly require long-lived public infrastructure (real TLS domains, cross-region public POP RTT routing, public installer CDN, or live LLM connectivity)?** Yes -> **Enter L4** (canary smoke, cap 5–8 specs, local or scheduled/release CI only). Never duplicate L3 functional cases in L4.
+
+### 10.2 Self-Contained Per-Repo Loop
+
+Each repository closes its own L2 + L3 verification internally in CI without cross-repo coupling to client GUIs:
+- `hermes-flux-relay-plugin`: Python `unittest` (L2 + loopback mock gateway/control-plane L3 lifecycle) + Rust `cargo test`.
+- `flux-cloud-platform`: Control Plane HTTP API + SQLite WAL L2/L3 integration tests + `relay-pop` Rust `e2e_dataplane_l3`.
+- `hermes-flux`: Monorepo Gates/Unit/Formal (`L0–L5`) + `npm run test:e2e:l3` Playwright headless Chromium suite against ephemeral protocol-faithful Gateway & Cloud harnesses.
+
+### 10.3 Headless UI Testing Contract (`npm run test:e2e:l3`)
+
+- **Viewports & Shell Modes**: Run both Desktop (`1280x800`, `/?reset=1`) and Mobile (`390x844`, `/?shell=mobile&reset=1`, since mobile workspace mode keys off `?shell=mobile` / bridge rather than width alone).
+- **Selectors & Assertions**: Select via stable `data-testid`, ARIA roles (`role`, accessible names), or semantic state attributes (`data-phase`, `aria-checked`); avoid brittle utility CSS classes. Assert both visible UI state and side-effect invariants (zero `pageerror`, zero horizontal overflow `scrollWidth <= clientWidth`, and zero unintended outbound requests).
+- **Failure Diagnostics**: Enable `trace: 'retain-on-failure'` and `screenshot: 'only-on-failure'` in `e2e/l3/playwright.config.mjs`, uploaded automatically as CI artifacts.

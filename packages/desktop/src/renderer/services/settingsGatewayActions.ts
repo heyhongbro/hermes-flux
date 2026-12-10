@@ -605,6 +605,23 @@ export function createSettingsGatewayController(
           configs: nextConfigs,
           disconnectIds: [gatewayId],
         });
+        if (nextConfigs.length === 0) {
+          state.connectionPhase = 'unconfigured';
+          state.connectionAuthError = false;
+          state.connectionReason = '';
+          state.connectionReconnectAttempt = 0;
+          state.manualDisconnected = false;
+          state.activeEntityGatewayOffline = false;
+          state.gatewayHealthSummary = undefined;
+          state.activeGatewayId = undefined;
+          state.profiles = [];
+          state.sessions = [];
+          state.archivedSessions = [];
+          state.groupRooms = [];
+          state.projects = [];
+          state.activeSessionId = '';
+          state.messages = [];
+        }
         deps.render();
         return { ok: true };
       },

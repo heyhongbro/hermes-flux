@@ -65,3 +65,7 @@ packages/desktop/__tests__/cdp/.tmp/
 
 # OpenChamber 浏览器面板的截图与本地会话产物
 .openchamber/
+
+# Playwright L3 E2E reports and failure artifacts
+e2e/l3/.report/
+e2e/l3/test-results/

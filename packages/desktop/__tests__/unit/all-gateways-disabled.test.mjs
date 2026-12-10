@@ -211,4 +211,12 @@ test('onToggleGatewayEnabled: 停用最后一个网关切入 disabled，重新�
   assert.equal(connectedCalls, 1);
   assert.equal(state.connectionPhase, 'connected');
   assert.equal(state.gatewayConnected, true);
+
+  state.activeEntityGatewayOffline = true;
+  state.profiles = [{ name: 'default', displayName: 'Default' }];
+  const remRes = await controller.actions.onRemoveGateway('gw-1');
+  assert.equal(remRes.ok, true);
+  assert.equal(state.connectionPhase, 'unconfigured');
+  assert.equal(state.activeEntityGatewayOffline, false);
+  assert.deepEqual(state.profiles, []);
 });

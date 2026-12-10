@@ -149,18 +149,20 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
     async handleHttpRoute(pathname, body, sendJson) {
       if (!pathname.startsWith('/__relay/')) return false;
       const { svc } = await ensureRuntime();
+      const cpOverride = (process.env.FLUX_RELAY_CONTROL_PLANE_URL || '').trim();
+      const withCp = (payload) => (cpOverride ? { ...(payload || {}), controlPlaneUrl: cpOverride } : (payload || {}));
       switch (pathname) {
         case '/__relay/status':
           sendJson(await svc.getStatus());
           return true;
         case '/__relay/login':
-          sendJson(await svc.login(body || {}));
+          sendJson(await svc.login(withCp(body)));
           return true;
         case '/__relay/otp-request':
-          sendJson(await svc.requestOtp(body || {}));
+          sendJson(await svc.requestOtp(withCp(body)));
           return true;
         case '/__relay/otp-verify':
-          sendJson(await svc.verifyOtp(body || {}));
+          sendJson(await svc.verifyOtp(withCp(body)));
           return true;
         case '/__relay/pre-auth-key':
           sendJson(await svc.createPreAuthKey(body || {}));
