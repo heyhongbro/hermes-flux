@@ -55,6 +55,7 @@ function isVisibleConnectionPhase(
   phase: GatewayConnectionPhase,
 ): phase is VisiblePillSnapshot['phase'] {
   return (
+    phase === 'disabled' ||
     phase === 'connecting' ||
     phase === 'reconnecting' ||
     phase === 'syncing' ||
@@ -65,6 +66,8 @@ function isVisibleConnectionPhase(
 
 function resolveStatusLabel(snapshot: VisiblePillSnapshot): string {
   switch (snapshot.phase) {
+    case 'disabled':
+      return t('conn.allDisabled');
     case 'connecting':
       return t('conn.connecting');
     case 'reconnecting':
@@ -130,10 +133,13 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
   }
 
   const label = resolveStatusLabel(display);
+  const isAllDisabled = display.phase === 'disabled';
   const showSettingsAction =
-    display.phase === 'offline' && display.isAuthError && typeof onOpenSettings === 'function';
+    ((display.phase === 'offline' && display.isAuthError) || isAllDisabled) &&
+    typeof onOpenSettings === 'function';
   const showRetryAction =
     !showSettingsAction &&
+    !isAllDisabled &&
     typeof onRetry === 'function' &&
     (display.phase === 'offline' || (display.phase === 'reconnecting' && display.attempt >= 3));
 
@@ -189,7 +195,7 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
           data-gesture-ignore="pan-x"
           onClick={onOpenSettings}
         >
-          {t('conn.settings')}
+          {isAllDisabled ? t('conn.openGatewaySettings') : t('conn.settings')}
         </button>
       ) : null}
       {showRetryAction ? (

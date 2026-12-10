@@ -21,6 +21,7 @@ import type { FsmState } from './fsm.js';
 
 export type GatewayConnectionPhase =
   | 'unconfigured'
+  | 'disabled'
   | 'connecting'
   | 'connected'
   | 'reconnecting'
@@ -174,6 +175,7 @@ export function resolveAggregateTitlebarStatus(
  */
 export interface AggregateConnectionSlotInput {
   readonly gatewayId: string;
+  readonly enabled?: boolean;
   readonly connected: boolean;
   readonly phase?: GatewayConnectionPhase;
   readonly status: TitlebarConnectionStatus;
@@ -214,9 +216,13 @@ export function resolveAggregateConnectionMeta(
   if (slots.length === 0) {
     return { phase: 'unconfigured', gatewayConnecting: false, reconnectAttempt: 0, authError: false };
   }
+  const activeSlots = slots.filter((s) => s.enabled !== false);
+  if (activeSlots.length === 0) {
+    return { phase: 'disabled', gatewayConnecting: false, reconnectAttempt: 0, authError: false };
+  }
 
   const focused = focusedGatewayId
-    ? slots.find((s) => s.gatewayId === focusedGatewayId)
+    ? activeSlots.find((s) => s.gatewayId === focusedGatewayId)
     : undefined;
   if (focused) {
     if (focused.connected) {
@@ -249,7 +255,7 @@ export function resolveAggregateConnectionMeta(
     };
   }
 
-  if (slots.some((s) => s.connected)) {
+  if (activeSlots.some((s) => s.connected)) {
     return {
       phase: preserveOnlinePhase(currentPhase),
       gatewayConnecting: false,
@@ -259,13 +265,13 @@ export function resolveAggregateConnectionMeta(
   }
 
   let phase: GatewayConnectionPhase = 'offline';
-  if (slots.some((s) => s.phase === 'reconnecting' || s.status === 'reconnecting')) {
+  if (activeSlots.some((s) => s.phase === 'reconnecting' || s.status === 'reconnecting')) {
     phase = 'reconnecting';
-  } else if (slots.some((s) => s.phase === 'connecting')) {
+  } else if (activeSlots.some((s) => s.phase === 'connecting')) {
     phase = 'connecting';
   }
-  const authError = slots.every((s) => Boolean(s.authError));
-  const reconnectAttempt = authError ? 0 : slots.reduce((max, s) => Math.max(max, s.reconnectAttempt ?? 0), 0);
+  const authError = activeSlots.every((s) => Boolean(s.authError));
+  const reconnectAttempt = authError ? 0 : activeSlots.reduce((max, s) => Math.max(max, s.reconnectAttempt ?? 0), 0);
   return {
     phase: authError ? 'offline' : phase,
     gatewayConnecting: !authError && (phase === 'connecting' || phase === 'reconnecting'),

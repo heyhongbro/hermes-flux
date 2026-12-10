@@ -166,9 +166,11 @@ export const zhChrome = {
   'conn.syncing': '正在同步最新内容',
   'conn.synced': '已同步最新',
   'conn.offline': '连接已断开',
+  'conn.allDisabled': '所有网关已停用',
   'conn.authError': '网关认证失败',
   'conn.retry': '重试',
   'conn.settings': '设置',
+  'conn.openGatewaySettings': '前往开启',
 };
 
 export const enChrome = {
@@ -326,7 +328,9 @@ export const enChrome = {
   'conn.syncing': 'Syncing latest',
   'conn.synced': 'Up to date',
   'conn.offline': 'Disconnected',
+  'conn.allDisabled': 'All gateways disabled',
   'conn.authError': 'Auth failed',
   'conn.retry': 'Retry',
   'conn.settings': 'Settings',
+  'conn.openGatewaySettings': 'Enable',
 };

@@ -7893,6 +7893,11 @@ html[data-app-hidden="true"] .conv-presence *::after {
   border-color: color-mix(in srgb, var(--destructive) 36%, var(--border-strong));
 }
 
+.conn-pill[data-phase="disabled"] {
+  --conn-pill-accent: var(--muted-foreground);
+  border-color: var(--border-strong);
+}
+
 .conn-pill__indicator {
   position: relative;
   width: 12px;

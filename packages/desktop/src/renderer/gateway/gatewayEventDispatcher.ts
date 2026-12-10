@@ -60,7 +60,7 @@ import {
   isFocusedOnEntity,
   isSameActiveGateway,
 } from './liveStreamCoordinator.js';
-import { saveSingleGatewaySecret, loadGatewayConfigs } from './gatewayRegistryStore.js';
+import { areAllConfiguredGatewaysDisabled, saveSingleGatewaySecret, loadGatewayConfigs } from './gatewayRegistryStore.js';
 import { createDesktopRelaySocketFactory } from './relayRpcSocket.js';
 import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
@@ -1080,12 +1080,13 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
       });
     };
 
-    if (!effectiveUrl) {
+    const allDisabled = !targetUrl && areAllConfiguredGatewaysDisabled();
+    if (!effectiveUrl || allDisabled) {
       coldStartRetryAttempt = 0;
       state.gatewayConnected = false;
       state.gatewayConnecting = false;
       state.connectionReconnectAttempt = 0;
-      state.connectionPhase = 'unconfigured';
+      state.manualDisconnected = allDisabled; state.connectionPhase = allDisabled ? 'disabled' : 'unconfigured';
       state.profilesPhase = 'ready';
       state.sessionsPhase = 'ready';
       state.messagesPhase = 'ready';
@@ -1392,7 +1393,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     const state = deps.getState();
     Object.assign(state, {
       manualDisconnected: true, gatewayConnected: false, gatewayConnecting: false, connectionReconnectAttempt: 0,
-      connectionPhase: deps.getEffectiveUrl(state.gatewayUrl) ? 'offline' : 'unconfigured',
+      connectionPhase: areAllConfiguredGatewaysDisabled() ? 'disabled' : (deps.getEffectiveUrl(state.gatewayUrl) ? 'offline' : 'unconfigured'),
       gatewayLatencyMs: 0, sessions: [], archivedSessions: [], doneSessionsLoaded: false,
       doneLoading: false, doneError: '', orgFolders: [], orgAssignments: {}, orgDoneRooms: {},
       settingsProjects: { status: 'idle' }, messages: [], rollbackArmed: null, activeSessionId: '',
@@ -1426,7 +1427,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
 
   async function wakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
     const state = deps.getState();
-    if (!deps.getEffectiveUrl(state.gatewayUrl) || state.manualDisconnected || state.connectionAuthError) {
+    if (!deps.getEffectiveUrl(state.gatewayUrl) || state.manualDisconnected || state.connectionAuthError || areAllConfiguredGatewaysDisabled()) {
       return 'disconnected';
     }
     const client = deps.getGatewayClient();
@@ -1469,6 +1470,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
 
   async function retryNow(): Promise<void> {
     const state = deps.getState();
+    if (areAllConfiguredGatewaysDisabled()) { state.connectionPhase = 'disabled'; state.manualDisconnected = true; deps.render(); return; }
     state.manualDisconnected = false;
     state.connectionAuthError = false;
     state.connectionReason = '';
@@ -1479,7 +1481,7 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
 
   function markNetworkOffline(): void {
     const state = deps.getState();
-    if (!deps.getEffectiveUrl(state.gatewayUrl) || state.manualDisconnected || state.connectionAuthError) return;
+    if (!deps.getEffectiveUrl(state.gatewayUrl) || state.manualDisconnected || state.connectionAuthError || state.connectionPhase === 'disabled') return;
     if (state.connectionPhase !== 'reconnecting') {
       state.connectionPhase = 'reconnecting';
       deps.render();

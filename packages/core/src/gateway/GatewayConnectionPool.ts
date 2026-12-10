@@ -302,6 +302,7 @@ export class GatewayConnectionPool {
     const record = this.slots.get(gatewayId);
     if (!record) return false;
     const { slot } = record;
+    if (slot.config.enabled === false) return false;
     const epoch = ++record.epoch;
     slot.manualDisconnected = false;
     slot.authError = false;

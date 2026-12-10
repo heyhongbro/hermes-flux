@@ -123,7 +123,7 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
         sessions: state.sessions,
         activeSessionId: state.activeSessionId,
         defaultTitle: t('titlebar.defaultTitle'),
-        notConnectedTitle: t('titlebar.notConnected'),
+        notConnectedTitle: state.connectionPhase === 'disabled' ? t('conn.allDisabled') : t('titlebar.notConnected'),
         defaultRoomName: t('group.defaultRoomName'),
         isConnected: resolvedConnected,
         profileName: state.profileName,

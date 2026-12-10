@@ -4,8 +4,8 @@
  * Zero private WS glue code: Dual-channel fallback, TokenCoalescer 120 FPS stream, robust model & session lifecycle.
  */
 
-import type { IRpcCaller } from '@hermes-flux/core';
-import { runStorageMigrations } from '@hermes-flux/core';
+import { type IRpcCaller, runStorageMigrations } from '@hermes-flux/core';
+import { areAllConfiguredGatewaysDisabled } from './gateway/gatewayRegistryStore.js';
 import {
   applyRestoredCacheSnapshotToState,
   hydrateAvatarCacheFromStorage,
@@ -1060,6 +1060,12 @@ const deliverableCoordinator = createSessionDeliverableCoordinator({
   onVerifiedPathsUpdated: () => { renderCoordinator.syncReactMessageList(true); render(); },
 });
 
+const handleRetryConnect = async (): Promise<void> => {
+  if (areAllConfiguredGatewaysDisabled()) { state.connectionPhase = 'disabled'; state.manualDisconnected = true; render(); return; }
+  if (multiGateway.isMultiGatewayConfigured() || multiGateway.isPoolOwningSingleGateway()) { await bootstrapGwHandlers.onWakeOrRetry('manual-retry'); return; }
+  await gatewayEventDispatcher.retryNow();
+};
+
 const renderCoordinator = createRenderCoordinator({
   getState: () => state, messageWindowManager, modalInteractionController,
   isStreamingActiveForCurrentSession: () => isStreamingActiveForCurrentSession(), resolveSessionKnownFiles: () => resolveSessionKnownFiles(),
@@ -1088,7 +1094,7 @@ const renderCoordinator = createRenderCoordinator({
   // React 提交后驱动：提交后重新对齐 armed 计划（观察器合并到一帧），语义见 streamViewportManager.reassertActivePin。
   isSessionEnterPending: () => streamViewportManager.isSessionEnterPending(), settleSessionEnter: (probe, sessionId, phase, count, authoritativeReady) => streamViewportManager.settleSessionEnter(probe, sessionId, phase, count, authoritativeReady), reassertActivePin: () => streamViewportManager?.reassertActivePin(),
   markProgrammaticScroll: (stream) => markProgrammaticScroll(stream), syncComposerPoppers: () => syncComposerPoppers(), syncComposerBadges: () => syncComposerBadges(), logRender,
-  onRetryConnect: gatewayEventDispatcher.retryNow,
+  onRetryConnect: handleRetryConnect,
 });
 
 const lockAverageRowHeight = () => { const r = messageWindowManager.lockAverageRowHeight(); syncWindowLocalState(); return r; };
@@ -1285,7 +1291,7 @@ const mobileShellCoordinator = createMobileShellCoordinator({
   renameFolder: (fid, n) => conversationOrgCoordinator.renameFolder(fid, n), deleteFolder: (fid) => conversationOrgCoordinator.deleteFolder(fid),
   assignNewEntityContainer: (k, id, o) => conversationOrgCoordinator.assignNewEntityContainer(k, id, o), setOrgPrefs: (p) => conversationOrgCoordinator.setOrgPrefs(p),
   onStageReady: () => bindEvents(),
-  onEnterStage: () => { void messageLoadingService.refreshActiveSession({ checkLiveTurn: true }); }, onRetryConnect: gatewayEventDispatcher.retryNow,
+  onEnterStage: () => { void messageLoadingService.refreshActiveSession({ checkLiveTurn: true }); }, onRetryConnect: handleRetryConnect,
   onCancelRollback: () => conversationStreamController.handleRollbackCancel(),
   switchApproval, interactivePromptService, openInteractiveExternalUrl: interactiveWiring.openSafeExternalUrl, onSelectWaitingSummary: interactiveWiring.selectBackgroundSummary,
 });
@@ -1442,6 +1448,7 @@ const bootstrapGwHandlers = createAppBootstrapGatewayHandlers({
   wakeLegacy: (reason) => gatewayEventDispatcher.wakeOrRetry(reason),
   syncOnConnected: () => foregroundSyncCoordinator.syncOnConnected('connected'),
   syncOnResumeAlive: () => foregroundSyncCoordinator.syncOnResumeAlive(),
+  onAllGatewaysDisabled: () => { state.connectionPhase = 'disabled'; state.manualDisconnected = true; state.profilesPhase = 'ready'; state.sessionsPhase = 'ready'; state.messagesPhase = 'ready'; render(); },
 });
 
 const appBootstrap = createAppBootstrap({

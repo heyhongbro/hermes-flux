@@ -550,3 +550,9 @@ export async function migrateLegacyGatewaySecrets(
     updatedConfig,
   };
 }
+
+export function areAllConfiguredGatewaysDisabled(
+  configs: readonly GatewayInstanceConfig[] = loadGatewayConfigs(),
+): boolean {
+  return configs.length > 0 && configs.every((cfg) => cfg.enabled === false);
+}

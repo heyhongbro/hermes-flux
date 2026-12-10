@@ -267,6 +267,34 @@ test('ConnectionStatusPill: 渲染七态相位、双语文案、紧凑模式与�
   assert.match(authReasonZh, /该网关开启了安全拦截，必须输入用户名与密码/);
   assert.match(authReasonZh, />设置</);
   assert.doesNotMatch(authReasonZh, />重试</);
+
+  const disabledZh = renderToStaticMarkup(
+    React.createElement(ConnectionStatusPill, {
+      phase: 'disabled',
+      layout: 'stage',
+      onRetry: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.match(disabledZh, /data-phase="disabled"/);
+  assert.match(disabledZh, /所有网关已停用/);
+  assert.match(disabledZh, />前往开启</);
+  assert.doesNotMatch(disabledZh, />重试</);
+
+  setLocale('en-US');
+  const disabledEn = renderToStaticMarkup(
+    React.createElement(ConnectionStatusPill, {
+      phase: 'disabled',
+      layout: 'floating',
+      onRetry: () => {},
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.match(disabledEn, /data-phase="disabled"/);
+  assert.match(disabledEn, /All gateways disabled/);
+  assert.match(disabledEn, />Enable</);
+  assert.doesNotMatch(disabledEn, />Retry</);
+  setLocale('zh-CN');
 });
 
 test('ConnectionStatusPill: 零 setInterval 常驻帧泵、退场快照保活与稳定 onMountedChange', () => {

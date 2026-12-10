@@ -58,7 +58,7 @@ import type { HermesDesktopBridge } from '../../preload/index.js';
 import { resolveColdStartFocus } from '../coldStartFocus.js';
 import { type AppState, resolveScopedEntityRuntimeKey } from '../state/appState.js';
 import {
-  loadGatewayConfigs,
+  areAllConfiguredGatewaysDisabled, loadGatewayConfigs,
   migrateLegacyGatewaySecrets,
   resolveGatewayPassword,
   saveGatewayConfigs,
@@ -296,7 +296,7 @@ export function createMultiGatewayCoordinator(
     health: GatewayPoolHealthSummary,
   ): void {
     const hasAuthError = health.slots.some((s) => Boolean(s.authError));
-    if (health.totalCount < 2 && !hadMultiGatewayState && !poolOwnsSingleGateway && !hasAuthError) {
+    if (health.totalCount < 2 && !hadMultiGatewayState && !poolOwnsSingleGateway && !hasAuthError && !(health.totalCount > 0 && health.slots.every((s) => runtime.getSlot(s.gatewayId)?.config?.enabled === false))) {
       return;
     }
     const prevPhase = state.connectionPhase;
@@ -304,6 +304,7 @@ export function createMultiGatewayCoordinator(
     const meta = resolveAggregateConnectionMeta({
       slots: health.slots.map((s) => ({
         gatewayId: s.gatewayId,
+        enabled: runtime.getSlot(s.gatewayId)?.config?.enabled !== false,
         connected: Boolean(s.connected),
         phase: s.phase,
         status: s.status ?? (s.connected ? 'connected' : 'offline'),
@@ -1125,6 +1126,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     const settled = await Promise.allSettled(
       before.slots.map((s) => {
         const slot = runtime.getSlot?.(s.gatewayId);
+        if (slot?.config?.enabled === false) return Promise.resolve('disconnected' as ProbeOrWakeResult);
         if (
           !s.connected &&
           (!slot || (slot.client.getState() === 'DISCONNECTED' && !slot.manualDisconnected && !slot.authError))
@@ -1450,6 +1452,7 @@ export function createAppBootstrapGatewayHandlers(deps: {
     wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult | void>;
   };
   readonly connectLegacy: () => Promise<void> | void;
+  readonly onAllGatewaysDisabled?: () => void;
   readonly wakeLegacy: (reason: string) => Promise<ProbeOrWakeResult>;
   readonly syncOnConnected: () => Promise<void> | void;
   readonly syncOnResumeAlive: () => Promise<void> | void;
@@ -1461,8 +1464,7 @@ export function createAppBootstrapGatewayHandlers(deps: {
 } {
   return {
     connect(): void {
-      const configs = loadGatewayConfigs();
-      if (configs.length > 0 && configs.every((c) => c.enabled === false)) return;
+      if (areAllConfiguredGatewaysDisabled()) { deps.onAllGatewaysDisabled?.(); return; }
       if (deps.multiGateway.isMultiGatewayConfigured()) {
         void deps.multiGateway.bootstrap().then(() => deps.syncOnConnected());
         return;
@@ -1470,6 +1472,7 @@ export function createAppBootstrapGatewayHandlers(deps: {
       void deps.connectLegacy();
     },
     async onWakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
+      if (areAllConfiguredGatewaysDisabled()) return 'disconnected';
       if (deps.multiGateway.isMultiGatewayConfigured() || deps.multiGateway.isPoolOwningSingleGateway?.()) {
         const res = (await deps.multiGateway.wakeAllSlots(reason)) ?? 'alive';
         if (res !== 'disconnected') {

@@ -31,6 +31,7 @@ import type {
 } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
+  areAllConfiguredGatewaysDisabled,
   deleteGatewayPassword,
   removeGatewayConfig,
   resolveGatewayPassword as resolveStoredGatewayPassword,
@@ -625,6 +626,16 @@ export function createSettingsGatewayController(
           await deps.getDesktopApi?.()?.relayDisconnectInstance?.(target.relay.instanceId);
         } else if (nextConfigs.length <= 1 && enabled && !deps.syncConfiguredGateways) {
           await deps.connect();
+        }
+        if (!enabled && areAllConfiguredGatewaysDisabled(nextConfigs)) {
+          const st = deps.getState();
+          st.connectionPhase = 'disabled';
+          st.connectionAuthError = false;
+          st.connectionReason = '';
+          st.connectionReconnectAttempt = 0;
+          st.gatewayConnecting = false;
+          st.gatewayConnected = false;
+          st.manualDisconnected = true;
         }
         deps.render();
       },

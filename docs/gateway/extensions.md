@@ -8,9 +8,9 @@
 | `mcp.catalog` | `profile` | `servers` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:59` | Skipped: MCP catalog lookup RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus core/desktop unit tests; run probe:gateway against a live gateway to record. |
 | `mcp.servers.add` | `profile` `name` `preset` `config` `bearer_token` | `ok` `name` `server` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:80` | Skipped: MCP server creation write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus parameter-construction unit tests; run probe:gateway against a live gateway to record. |
 | `mcp.servers.remove` | `profile` `name` | `ok` `removed` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:104` | Skipped: MCP server removal write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus controller unit tests; run probe:gateway against a live gateway to record. |
-| `mcp.servers.status` | `profile` | `servers` `checked_at` | `packages/desktop/src/renderer/services/settingsDataService.ts:561`<br>`packages/desktop/src/renderer/settingsController.ts:221` | ✅ 0.21.6 |
+| `mcp.servers.status` | `profile` | `servers` `checked_at` | `packages/desktop/src/renderer/services/settingsDataService.ts:571`<br>`packages/desktop/src/renderer/settingsController.ts:221` | ✅ 0.21.6 |
 | `mcp.servers.test` | `profile` `name` | `ok` `tools` `error` `prompts` `resources` `oauth_needed` `oauth_tokens_present` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:130` | Skipped: MCP server health-check RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus result-normalization unit tests; run probe:gateway against a live gateway to record. |
-| `skills.manage` | `profile` `action` `query` `page` `page_size` | `skills` `results` `installed` `name` `items` `page` `total_pages` `total` `info` | `packages/desktop/src/renderer/services/learningService.ts:313`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:515`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:154`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:161`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:189`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:229`<br>`packages/desktop/src/renderer/settingsController.ts:222` | ✅ 0.21.6 |
+| `skills.manage` | `profile` `action` `query` `page` `page_size` | `skills` `results` `installed` `name` `items` `page` `total_pages` `total` `info` | `packages/desktop/src/renderer/services/learningService.ts:313`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:525`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:154`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:161`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:189`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:229`<br>`packages/desktop/src/renderer/settingsController.ts:222` | ✅ 0.21.6 |
 | `skills.reload` | `session_id` `profile` | `output` `result` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:198`<br>`packages/desktop/src/renderer/settingsController.ts:269` | ✅ 0.21.6 |
 
 ## Details
@@ -46,7 +46,7 @@
 - Live probe: Passed (Gateway 0.21.6, recorded at 2026-11-08T13:18:53.038Z)
 - Note: Recorded against local loopback gateway; remaining main baseline entries recorded against 0.22.5.
 - Call sites:
-  - `packages/desktop/src/renderer/services/settingsDataService.ts:561`
+  - `packages/desktop/src/renderer/services/settingsDataService.ts:571`
   - `packages/desktop/src/renderer/settingsController.ts:221`
 
 ### `mcp.servers.test`
@@ -65,7 +65,7 @@
 - Note: Recorded against local loopback gateway; remaining main baseline entries recorded against 0.22.5.
 - Call sites:
   - `packages/desktop/src/renderer/services/learningService.ts:313`
-  - `packages/desktop/src/renderer/services/settingsDataService.ts:515`
+  - `packages/desktop/src/renderer/services/settingsDataService.ts:525`
   - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:154`
   - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:161`
   - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:189`
