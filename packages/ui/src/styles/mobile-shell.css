@@ -3847,19 +3847,93 @@
   gap: 16px;
 }
 
-.m-onboarding-divider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 2px 4px;
-  color: var(--muted-foreground);
-  font-size: var(--fs-caption);
+.m-onboarding-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-window);
+  background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  border: 1px solid var(--border);
 }
 
-.m-onboarding-divider::before,
-.m-onboarding-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border-subtle);
+.m-onboarding-tab {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border-radius: var(--radius-panel);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--secondary-foreground);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.m-onboarding-tab:hover {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+
+.m-onboarding-tab[data-active="true"] {
+  background: var(--popover);
+  color: var(--foreground);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.m-onboarding-tab[data-active="true"][data-tone="cloud"] {
+  border-color: var(--badge-ts-border);
+}
+
+.m-onboarding-tab__title-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.m-onboarding-tab__icon {
+  color: currentColor;
+  opacity: 0.85;
+}
+
+.m-onboarding-tab[data-active="true"][data-tone="cloud"] .m-onboarding-tab__icon {
+  color: var(--badge-ts-text);
+  opacity: 1;
+}
+
+.m-onboarding-tab[data-active="true"][data-tone="direct"] .m-onboarding-tab__icon {
+  color: var(--foreground);
+  opacity: 1;
+}
+
+.m-onboarding-tab__title {
+  font-size: var(--fs-section);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-onboarding-tab__sub {
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.m-onboarding-tab[data-active="true"] .m-onboarding-tab__sub {
+  color: var(--secondary-foreground);
 }

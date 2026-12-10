@@ -344,8 +344,10 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
     }),
   );
   assert.ok(!mobileHtml.includes('hf-onboard-split-card'));
+  assert.ok(mobileHtml.includes('onboard-mobile-mode-tabs'));
+  assert.ok(mobileHtml.includes('onboard-mobile-tab-cloud'));
+  assert.ok(mobileHtml.includes('onboard-mobile-tab-direct'));
   assert.ok(mobileHtml.includes('onboard-cloud-entry-btn'));
-  assert.ok(mobileHtml.includes('onboard-mobile-direct-entry-btn'));
 
   // Standalone MobileOnboardingScreen renders full-page onboarding without home tabs/sections
   const standaloneHtml = renderToStaticMarkup(
@@ -402,7 +404,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   assert.ok(!homeHtml.includes('gateway-onboarding-flow'));
 });
 
-test('Mobile GatewayOnboardingFlow switches cleanly between Cloud welcome and dedicated Direct screen', () => {
+test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-Tab switcher', () => {
   setLocale('zh-CN');
   const actions = {
     onNotify: () => {},
@@ -419,14 +421,20 @@ test('Mobile GatewayOnboardingFlow switches cleanly between Cloud welcome and de
     }),
   );
   try {
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], true);
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-direct').props['aria-selected'], false);
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'));
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'), null);
-    findByTestId(ctrl.getTree(), 'onboard-mobile-direct-entry-btn').props.onClick();
+    findByTestId(ctrl.getTree(), 'onboard-mobile-tab-direct').props.onClick();
     ctrl.rerender();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-direct').props['aria-selected'], true);
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], false);
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'));
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-direct-host'));
-    findByTestId(ctrl.getTree(), 'onboard-mobile-back-btn').props.onClick();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'), null);
+    findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props.onClick();
     ctrl.rerender();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], true);
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'), null);
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'));
   } finally {

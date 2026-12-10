@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowRight, ChevronLeft, Lock } from 'lucide-react';
+import { ArrowRight, Cloud, Globe, Lock } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
 import {
@@ -68,33 +68,125 @@ export function GatewayOnboardingFlow({
     setScreen(cloudInstanceCount > 0 ? 'gateway-login' : 'plugin-wizard');
   }, [cloudInstanceCount]);
 
-  if (screen === 'direct') {
+  if (isMobile && (screen === 'connect' || screen === 'direct')) {
     return (
-      <div
-        className={isMobile ? 'm-onboarding-page__panel' : 'hf-onboard-center-card'}
-        data-flux-island=""
-        data-testid="gateway-onboarding-flow"
-        data-screen="direct"
-      >
-        <div className="flex flex-col gap-4" data-testid="onboard-mobile-direct-screen">
-          <Button
+      <div className="flex flex-col gap-4" data-testid="gateway-onboarding-flow" data-screen={screen}>
+        <div
+          role="tablist"
+          aria-label={t('settings.onboardMobileModeTabsAria')}
+          className="m-onboarding-tabs"
+          data-testid="onboard-mobile-mode-tabs"
+        >
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
-            className="-ml-2 self-start"
-            data-testid="onboard-mobile-back-btn"
+            role="tab"
+            className="m-onboarding-tab"
+            data-testid="onboard-mobile-tab-cloud"
+            data-tone="cloud"
+            aria-selected={screen === 'connect'}
+            data-active={screen === 'connect' ? 'true' : 'false'}
             onClick={() => setScreen('connect')}
           >
-            <ChevronLeft size={15} aria-hidden="true" />
-            <span>{t('settings.onboardMobileBackWelcome')}</span>
-          </Button>
-          <div className="flex flex-col gap-1">
-            <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
-            <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
-          </div>
-          <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} compact submitVariant="default" />
-          <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+            <span className="m-onboarding-tab__title-row">
+              <Cloud size={16} strokeWidth={2.1} className="m-onboarding-tab__icon shrink-0" aria-hidden="true" />
+              <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabCloudTitle')}</span>
+            </span>
+            <span className="m-onboarding-tab__sub">{t('settings.onboardMobileTabCloudSub')}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="m-onboarding-tab"
+            data-testid="onboard-mobile-tab-direct"
+            data-tone="direct"
+            aria-selected={screen === 'direct'}
+            data-active={screen === 'direct' ? 'true' : 'false'}
+            onClick={() => setScreen('direct')}
+          >
+            <span className="m-onboarding-tab__title-row">
+              <Globe size={16} strokeWidth={2.1} className="m-onboarding-tab__icon shrink-0" aria-hidden="true" />
+              <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabDirectTitle')}</span>
+            </span>
+            <span className="m-onboarding-tab__sub">{t('settings.onboardMobileTabDirectSub')}</span>
+          </button>
         </div>
+
+        {screen === 'connect' ? (
+          <div role="tabpanel" className="hf-onboard-mobile-cloud-hero" data-testid="onboard-mobile-cloud-panel">
+            <div className="flex flex-col gap-2">
+              <span className="hf-onboard-cloud-badge self-start">
+                <CloudBadgeSwiftIcon size={14} />
+                <span>{t('settings.onboardCloudNewBadge')}</span>
+              </span>
+              <h1 className="text-hero font-semibold text-foreground">{t('settings.onboardCloudCardTitle')}</h1>
+              <p className="text-aux text-secondary-foreground leading-relaxed">{t('settings.onboardCloudCardDesc')}</p>
+            </div>
+            <div className="hf-onboard-topology-card">
+              <CloudRelayTopologyArt
+                deviceLabel={t('settings.onboardTopoDevice')}
+                relayLabel={t('settings.onboardTopoRelay')}
+                gatewayLabel={t('settings.onboardTopoGateway')}
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <div className="hf-onboard-feature-card">
+                <span className="hf-onboard-feature-icon" data-tone="network">
+                  <RelayTunnelIcon size={20} />
+                </span>
+                <div className="flex flex-col gap-1">
+                  <span className="text-body font-semibold text-foreground">{t('settings.cloudValueNatTitle')}</span>
+                  <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueNatDesc')}</span>
+                </div>
+              </div>
+              <div className="hf-onboard-feature-card">
+                <span className="hf-onboard-feature-icon" data-tone="sync">
+                  <MultiDeviceSyncIcon size={20} />
+                </span>
+                <div className="flex flex-col gap-1">
+                  <span className="text-body font-semibold text-foreground">{t('settings.cloudValueSyncTitle')}</span>
+                  <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueSyncDesc')}</span>
+                </div>
+              </div>
+              <div className="hf-onboard-feature-card">
+                <span className="hf-onboard-feature-icon" data-tone="security">
+                  <ZeroKnowledgeShieldIcon size={20} />
+                </span>
+                <div className="flex flex-col gap-1">
+                  <span className="text-body font-semibold text-foreground">{t('settings.cloudValueE2eeTitle')}</span>
+                  <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueE2eeDesc')}</span>
+                </div>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="default"
+              size="lg"
+              className="hf-onboard-cloud-cta w-full justify-center gap-2"
+              data-testid="onboard-cloud-entry-btn"
+              onClick={handleOpenCloudEntry}
+            >
+              <span className="truncate">
+                {relay?.status === 'signed_in' && relay.email
+                  ? t('settings.onboardCloudResumeBtn', { email: relay.email })
+                  : t('settings.onboardCloudStartBtn')}
+              </span>
+              <ArrowRight size={16} className="hf-onboard-cta-arrow" aria-hidden="true" />
+            </Button>
+            <div className="flex items-center gap-2 text-caption text-muted-foreground">
+              <Lock size={12} className="shrink-0 text-success" aria-hidden="true" />
+              <span>{t('settings.onboardCloudArchNote')}</span>
+            </div>
+          </div>
+        ) : (
+          <div role="tabpanel" className="m-onboarding-page__panel" data-testid="onboard-mobile-direct-screen">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
+              <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
+            </div>
+            <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} compact submitVariant="default" />
+            <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+          </div>
+        )}
       </div>
     );
   }
@@ -146,92 +238,6 @@ export function GatewayOnboardingFlow({
     );
   }
 
-  if (isMobile) {
-    return (
-      <div className="flex flex-col gap-4" data-testid="gateway-onboarding-flow" data-screen="connect">
-        <div className="hf-onboard-mobile-cloud-hero">
-          <div className="flex flex-col gap-2">
-            <span className="hf-onboard-cloud-badge self-start">
-              <CloudBadgeSwiftIcon size={14} />
-              <span>{t('settings.onboardCloudNewBadge')}</span>
-            </span>
-            <h1 className="text-hero font-semibold text-foreground">{t('settings.onboardCloudCardTitle')}</h1>
-            <p className="text-aux text-secondary-foreground leading-relaxed">{t('settings.onboardCloudCardDesc')}</p>
-          </div>
-          <div className="hf-onboard-topology-card">
-            <CloudRelayTopologyArt
-              deviceLabel={t('settings.onboardTopoDevice')}
-              relayLabel={t('settings.onboardTopoRelay')}
-              gatewayLabel={t('settings.onboardTopoGateway')}
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="hf-onboard-feature-card">
-              <span className="hf-onboard-feature-icon" data-tone="network">
-                <RelayTunnelIcon size={20} />
-              </span>
-              <div className="flex flex-col gap-1">
-                <span className="text-body font-semibold text-foreground">{t('settings.cloudValueNatTitle')}</span>
-                <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueNatDesc')}</span>
-              </div>
-            </div>
-            <div className="hf-onboard-feature-card">
-              <span className="hf-onboard-feature-icon" data-tone="sync">
-                <MultiDeviceSyncIcon size={20} />
-              </span>
-              <div className="flex flex-col gap-1">
-                <span className="text-body font-semibold text-foreground">{t('settings.cloudValueSyncTitle')}</span>
-                <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueSyncDesc')}</span>
-              </div>
-            </div>
-            <div className="hf-onboard-feature-card">
-              <span className="hf-onboard-feature-icon" data-tone="security">
-                <ZeroKnowledgeShieldIcon size={20} />
-              </span>
-              <div className="flex flex-col gap-1">
-                <span className="text-body font-semibold text-foreground">{t('settings.cloudValueE2eeTitle')}</span>
-                <span className="text-caption text-muted-foreground leading-relaxed">{t('settings.cloudValueE2eeDesc')}</span>
-              </div>
-            </div>
-          </div>
-          <Button
-            type="button"
-            variant="default"
-            size="lg"
-            className="hf-onboard-cloud-cta w-full justify-center gap-2"
-            data-testid="onboard-cloud-entry-btn"
-            onClick={handleOpenCloudEntry}
-          >
-            <span className="truncate">
-              {relay?.status === 'signed_in' && relay.email
-                ? t('settings.onboardCloudResumeBtn', { email: relay.email })
-                : t('settings.onboardCloudStartBtn')}
-            </span>
-            <ArrowRight size={16} className="hf-onboard-cta-arrow" aria-hidden="true" />
-          </Button>
-          <div className="flex items-center gap-2 text-caption text-muted-foreground">
-            <Lock size={12} className="shrink-0 text-success" aria-hidden="true" />
-            <span>{t('settings.onboardCloudArchNote')}</span>
-          </div>
-        </div>
-
-        <div className="m-onboarding-divider">
-          <span>{t('settings.onboardMobileOrDivider')}</span>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          className="w-full"
-          data-testid="onboard-mobile-direct-entry-btn"
-          onClick={() => setScreen('direct')}
-        >
-          {t('settings.onboardMobileDirectEntryBtn')}
-        </Button>
-      </div>
-    );
-  }
 
   return (
     <div className="hf-onboard-split-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen="connect">
