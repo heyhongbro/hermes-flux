@@ -19,7 +19,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ActivityTransitionTracker } from '@hermes-flux/core';
 import { createInitialState } from '../../dist/renderer/state/appState.mjs';
-import { createProfileManagementService } from '../../dist/renderer/services/profileManagementService.mjs';
+import {
+  createAgentAvatarResolver,
+  createProfileManagementService,
+} from '../../dist/renderer/services/profileManagementService.mjs';
+import { resolveProfileAvatarFromState } from '../../dist/renderer/services/settingsStorageHelpers.mjs';
 
 const AVATAR_A = 'data:image/png;base64,OLD-A';
 const AVATAR_B = 'data:image/png;base64,NEW-B';
@@ -484,4 +488,62 @@ test('refreshAvatars without a gateway id resolves the active gateway and name c
   assert.equal(state.profiles[0].avatar, AVATAR_B, '新头像必须落到无作用域的 Profile');
   assert.equal(state.sessions[0].botAvatar, AVATAR_B, '作用域会话行也必须回填同一头像');
   assert.equal(avatarCache.get('gw-a:solo'), AVATAR_B, '缓存必须按网关作用域更新');
+});
+
+test('单启用的新网关（gatewayCount=1）不得借用无前缀 default 头像也不得反写回作用域键', async () => {
+  const relayGw = 'relay_UsVpcDebug';
+  const state = createInitialState({ platform: 'win32' });
+  state.gatewayCount = 1;
+  state.activeGatewayId = relayGw;
+  state.profiles = [{ name: 'default', displayName: 'Default', gatewayId: relayGw }];
+
+  const avatarCache = new Map([
+    ['default', AVATAR_A],
+    ['gw-other:default', AVATAR_A],
+  ]);
+  const counters = createCounters();
+  const client = createGatewayClient({
+    profiles: [{ name: 'default', displayName: 'Default', gatewayId: relayGw }],
+    onGetAsset: () => ({ found: false }),
+  });
+  const resolveAvatar = createAgentAvatarResolver({
+    state,
+    avatarCache,
+    persistAvatarCache: () => { counters.persistAvatars += 1; },
+  });
+  assert.equal(resolveAvatar('default', relayGw), '', '带 gatewayId 时不得从无前缀 default 借头像');
+  assert.equal(resolveAvatar('default'), '', 'activeGatewayId 指向新网关时不得回退无前缀 default');
+
+  const service = createProfileManagementService(createDeps(state, {
+    client,
+    getClientForGateway: () => client,
+    avatarCache,
+    counters,
+  }));
+  await service.fetchProfiles();
+  await flushMicrotasks();
+
+  assert.equal(state.profiles[0].avatar, undefined, '无资产的新网关 default 不得显示旧网关头像');
+  assert.equal(avatarCache.has(`${relayGw}:default`), false, '不得把借来的旧头像复制写入新网关作用域键');
+
+  await service.refreshAvatars(relayGw);
+  await flushMicrotasks();
+  assert.equal(state.profiles[0].avatar, undefined);
+  assert.equal(avatarCache.has(`${relayGw}:default`), false);
+});
+
+test('resolveProfileAvatarFromState 拒绝读取属于另一网关的 settingsProfiles 头像', () => {
+  const state = createInitialState({ platform: 'win32' });
+  state.gatewayCount = 1;
+  state.activeGatewayId = 'relay_UsVpcDebug';
+  state.settingsGatewayId = 'gw-other';
+  state.settingsProfiles = {
+    status: 'ready',
+    data: [{ name: 'default', displayName: 'Other Default', avatar: AVATAR_A, isDefault: true, hasAvatar: true }],
+  };
+  const cache = new Map([['gw-other:default', AVATAR_A]]);
+  assert.equal(resolveProfileAvatarFromState(state, cache, 'default', 'relay_UsVpcDebug'), undefined);
+
+  state.settingsGatewayId = 'relay_UsVpcDebug';
+  assert.equal(resolveProfileAvatarFromState(state, cache, 'default', 'relay_UsVpcDebug'), AVATAR_A);
 });

@@ -280,7 +280,11 @@ export class GatewayConnectionPool {
   }
 
   public getPrimarySlot(): GatewayRuntimeSlot | undefined {
-    return this.slots.values().next().value?.slot;
+    const slots = this.listSlots();
+    return (
+      slots.find((slot) => slot.config.enabled !== false && slot.connected) ??
+      slots.find((slot) => slot.config.enabled !== false)
+    );
   }
 
   public listSlots(): GatewayRuntimeSlot[] {

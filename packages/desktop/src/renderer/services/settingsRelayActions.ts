@@ -212,7 +212,10 @@ export function createSettingsRelayController(
     if (nextConfigs.length <= 1) {
       if (connectTargets.length > 0 && nextConfigs.length === 1) {
         const firstEntry = nextConfigs[0];
-        state.settingsGatewayId = firstEntry.id;
+        if (state.settingsGatewayId !== firstEntry.id) {
+          state.settingsGatewayId = firstEntry.id;
+          state.settingsProfiles = { status: 'idle' };
+        }
         deps.applyLegacyGatewayDraft({
           url: firstEntry.url,
           username: firstEntry.username || '',
@@ -229,6 +232,7 @@ export function createSettingsRelayController(
     } else {
       if (!state.settingsGatewayId && connectTargets.length > 0) {
         state.settingsGatewayId = connectTargets[0];
+        state.settingsProfiles = { status: 'idle' };
       }
       await deps.syncConfiguredGateways?.({
         configs: nextConfigs,
@@ -451,6 +455,7 @@ export function createSettingsRelayController(
           const state = deps.getState();
           if (state.settingsGatewayId === entryId) {
             state.settingsGatewayId = remaining[0]?.id ?? '';
+            state.settingsProfiles = { status: 'idle' };
           }
           await deps.syncConfiguredGateways?.({
             configs: remaining,
@@ -580,7 +585,10 @@ export function createSettingsRelayController(
         const nextConfigs = upsertGatewayConfig(existingConfigs, nextEntry);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
         const state = deps.getState();
-        state.settingsGatewayId = entryId;
+        if (state.settingsGatewayId !== entryId) {
+          state.settingsGatewayId = entryId;
+          state.settingsProfiles = { status: 'idle' };
+        }
         if (nextConfigs.length <= 1) {
           deps.applyLegacyGatewayDraft({
             url: res.gatewayUrl,

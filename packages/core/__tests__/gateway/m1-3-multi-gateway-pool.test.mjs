@@ -1339,3 +1339,21 @@ test('M1.3 GatewayConnectionPool version, protocolMode & gateway.ready health tr
     pool.disconnectAll(true);
   }
 });
+
+test('GatewayConnectionPool.getPrimarySlot skips disabled slots and prefers connected enabled slots', () => {
+  const { socketFactory } = createMockSocketHarness();
+  const pool = new GatewayConnectionPool({ socketFactory });
+  try {
+    pool.addGateway({ id: 'gw-a', name: 'Alpha', url: 'http://127.0.0.1:8642', enabled: false });
+    pool.addGateway({ id: 'gw-b', name: 'Beta', url: 'http://127.0.0.1:8643', enabled: true });
+    assert.equal(pool.getPrimarySlot()?.gatewayId, 'gw-b');
+
+    pool.updateGatewayConfig('gw-b', { enabled: false });
+    assert.equal(pool.getPrimarySlot(), undefined);
+
+    pool.updateGatewayConfig('gw-a', { enabled: true });
+    assert.equal(pool.getPrimarySlot()?.gatewayId, 'gw-a');
+  } finally {
+    pool.disconnectAll(true);
+  }
+});

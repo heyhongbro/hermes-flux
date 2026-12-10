@@ -20,8 +20,13 @@ import {
 } from '../../dist/renderer/state/appState.mjs';
 import {
   IndexWriteQueue,
+  extractAvatarCacheGatewayId,
+  hydrateAvatarCacheFromStorage,
+  mergeAvatarsIntoCache,
+  normalizeAvatarCacheKey,
   persistGroupsToCache,
   persistMultiGatewayAgentsToCache,
+  persistMultiGatewayAvatarsToCache,
   persistMultiGatewaySessionsToCache,
   persistTurnToCache,
   restoreMultiGatewayCacheSnapshot,
@@ -235,6 +240,98 @@ test('M1.3 desktopCacheBridge multi-gateway bucketed persist and restore', async
   assert.equal(multiSnap.agents.some((a) => a.name === 'coder-b' && a.gatewayId === 'gw-b'), true);
   const openedTurn = await cacheService.openChannel({ gatewayId: 'gw-b', profile: 'default', channel: 'session', channelId: 'sb' }, 10);
   assert.equal(openedTurn.rows.length, 1);
+
+  // 冷启动过滤已停用网关（仅传 enabledIds = ['gw-a']）：排除 gw-b 会话/BOT/属主群聊，且持久化不破坏 gw-b 磁盘桶
+  const filteredSnap = await restoreMultiGatewayCacheSnapshot(cacheService, ['gw-a'], undefined, { hasConfiguredGateways: true });
+  assert.equal(filteredSnap.sessions.some((r) => r.gatewayId === 'gw-b' || r.ownerGatewayId === 'gw-b'), false);
+  assert.equal(filteredSnap.sessions.some((r) => r.kind === 'session' && r.id === 'sa'), true);
+  assert.equal(filteredSnap.agents.some((a) => a.gatewayId === 'gw-b'), false);
+  assert.equal(filteredSnap.agents.some((a) => a.name === 'def-a'), true);
+
+  // 全部网关都停用（enabledIds = [] 且 hasConfiguredGateways = true）：冷启动返回空且不回退老键
+  let legacyFallbackCalled = 0;
+  const allDisabledSnap = await restoreMultiGatewayCacheSnapshot(
+    cacheService,
+    [],
+    async () => {
+      legacyFallbackCalled += 1;
+      return [[], [], {}];
+    },
+    { hasConfiguredGateways: true },
+  );
+  assert.equal(legacyFallbackCalled, 0);
+  assert.deepEqual(allDisabledSnap, { sessions: [], agents: [], avatars: {} });
+
+  // 仅持久化 enabledIds=['gw-a'] 时，gw-b 磁盘分桶数据完好保留（重新启用后可恢复）
+  persistMultiGatewaySessionsToCache(
+    [{ id: 'sa', title: 'A', botName: 'default', timestamp: 1000, time: '10:00', preview: '' }],
+    cacheService,
+    'default',
+    queue,
+    ['gw-a'],
+    1,
+    { hasConfiguredGateways: true },
+  );
+  persistMultiGatewayAgentsToCache(
+    [{ name: 'def-a', displayName: 'A', description: '', model: 'm', gatewayId: 'gw-a' }],
+    cacheService,
+    ['gw-a'],
+    1,
+    { hasConfiguredGateways: true },
+  );
+  await flushMicrotasks();
+  const reEnabledSnap = await restoreMultiGatewayCacheSnapshot(cacheService, ['gw-a', 'gw-b'], undefined, { hasConfiguredGateways: true });
+  assert.equal(reEnabledSnap.sessions.some((r) => r.kind === 'session' && r.id === 'sb' && r.gatewayId === 'gw-b'), true);
+  assert.equal(reEnabledSnap.agents.some((a) => a.name === 'coder-b' && a.gatewayId === 'gw-b'), true);
+
+  // 头像缓存键大小写保持、按网关分桶落盘与跨网关隔离恢复
+  assert.equal(normalizeAvatarCacheKey('relay_UsVpcDebug:Default'), 'relay_UsVpcDebug:default');
+  assert.equal(extractAvatarCacheGatewayId('relay_UsVpcDebug:default'), 'relay_UsVpcDebug');
+  assert.equal(extractAvatarCacheGatewayId('default'), undefined);
+
+  const memStore = createMemoryStorage({
+    hermes_flux_avatar_cache: JSON.stringify({
+      default: 'data:image/png;base64,OLD',
+      'gw-disabled:default': 'data:image/png;base64,DIS',
+      'relay_UsVpcDebug:Default': 'data:image/png;base64,US',
+    }),
+  });
+  const hydrated = new Map();
+  hydrateAvatarCacheFromStorage(hydrated, 'hermes_flux_avatar_cache', ['relay_UsVpcDebug'], {
+    hasConfiguredGateways: true,
+    storage: memStore,
+  });
+  assert.equal(hydrated.get('relay_UsVpcDebug:default'), 'data:image/png;base64,US');
+  assert.equal(hydrated.has('default'), false, '已配置网关时跳过无前缀旧键');
+  assert.equal(hydrated.has('gw-disabled:default'), false, '已停用网关头像不注入内存');
+
+  const mergedMap = new Map();
+  mergeAvatarsIntoCache(
+    mergedMap,
+    { default: 'data:image/png;base64,OLD', 'relay_UsVpcDebug:Default': 'data:image/png;base64,US2' },
+    { hasConfiguredGateways: true },
+  );
+  assert.equal(mergedMap.has('default'), false);
+  assert.equal(mergedMap.get('relay_UsVpcDebug:default'), 'data:image/png;base64,US2');
+
+  const avatarCache = new CacheService(new MemoryCacheStore(), { sessionCap: 50, messageCap: 100 });
+  const avMap = new Map([
+    ['default', 'data:image/png;base64,OLD'],
+    ['gw-other:default', 'data:image/png;base64,OTHER'],
+    ['relay_UsVpcDebug:default', 'data:image/png;base64,US3'],
+  ]);
+  persistMultiGatewayAvatarsToCache(avMap, avatarCache, 'hermes_flux_avatar_cache', ['relay_UsVpcDebug'], {
+    hasConfiguredGateways: true,
+    storage: memStore,
+  });
+  await flushMicrotasks();
+  assert.deepEqual(await avatarCache.readAvatars(), {});
+  assert.deepEqual(await avatarCache.readAvatars('relay_UsVpcDebug'), {
+    'relay_UsVpcDebug:default': 'data:image/png;base64,US3',
+  });
+  const parsedLs = JSON.parse(memStore.getItem('hermes_flux_avatar_cache'));
+  assert.equal(parsedLs.default, undefined, '已配置网关时不再写回无前缀旧键');
+  assert.equal(parsedLs['relay_UsVpcDebug:default'], 'data:image/png;base64,US3');
 });
 
 test('M1.3 liveStreamCoordinator helpers and gateway-isolated stream lifecycle', async () => {

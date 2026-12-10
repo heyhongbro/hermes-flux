@@ -96,6 +96,7 @@ export type MultiGatewayCoordState = Pick<
   connectionAuthError?: boolean;
   connectionReason?: string;
   manualDisconnected?: boolean;
+  archivedSessions?: AppState['archivedSessions']; doneSessionsLoaded?: boolean; projects?: AppState['projects'];
 };
 
 const mgwLog = createLogger('gateway');
@@ -251,7 +252,7 @@ export function createMultiGatewayCoordinator(
     const srcGroups = snapshot?.groups ?? state.groupRooms;
     let seededAny = false;
     for (const slotSummary of health.slots) {
-      if (slotSummary.connected) continue;
+      if (slotSummary.connected || runtime.getSlot(slotSummary.gatewayId)?.config?.enabled === false) continue;
       const gwId = slotSummary.gatewayId;
       const matchesGw = (itemGw?: string): boolean =>
         itemGw === gwId || (gwId === DEFAULT_CACHE_GATEWAY_ID && !itemGw);
@@ -351,11 +352,15 @@ export function createMultiGatewayCoordinator(
     const state = getState();
     const health = runtime.getHealthSummary();
     const view = runtime.buildAggregatedView();
+    const disabledIds = new Set(
+      health.slots.filter((s) => runtime.getSlot(s.gatewayId)?.config?.enabled === false).map((s) => s.gatewayId),
+    );
+    const enabledSlotCount = health.totalCount - disabledIds.size;
 
     state.gatewayHealthSummary = health.totalCount > 0 ? health : undefined;
     state.gatewayCount = view.effectiveGatewayCount > 0
       ? view.effectiveGatewayCount
-      : Math.max(1, health.totalCount);
+      : Math.max(1, enabledSlotCount);
 
     if (view.isMultiGateway || health.totalCount >= 2) {
       hadMultiGatewayState = true;
@@ -425,11 +430,28 @@ export function createMultiGatewayCoordinator(
         state.groupRooms = view.groups;
         state.gatewayConnected = health.onlineCount > 0;
       }
+    } else if (health.totalCount > 0 && enabledSlotCount === 0) {
+      state.profiles = [];
+      state.sessions = [];
+      state.groupRooms = [];
+      state.gatewayConnected = false;
+    }
+
+    if (disabledIds.size > 0) {
+      const keepItem = (gwId?: string): boolean =>
+        enabledSlotCount > 0 && (gwId ? !disabledIds.has(gwId) : !disabledIds.has(DEFAULT_CACHE_GATEWAY_ID));
+      if (state.archivedSessions) state.archivedSessions = state.archivedSessions.filter((s) => keepItem(s.gatewayId));
+      if (state.projects) state.projects = state.projects.filter((p) => keepItem(p.gatewayId));
+      if (enabledSlotCount === 0) state.doneSessionsLoaded = false;
+      if (state.activeGatewayId && disabledIds.has(state.activeGatewayId)) {
+        state.activeGatewayId = health.slots.find((s) => !disabledIds.has(s.gatewayId) && s.connected)?.gatewayId
+          ?? health.slots.find((s) => !disabledIds.has(s.gatewayId))?.gatewayId;
+      }
     }
 
     if (health.totalCount === 1 && state.activeFocus && !state.activeFocus.gatewayId) {
       const soleGw = health.slots[0]?.gatewayId;
-      if (soleGw) {
+      if (soleGw && !disabledIds.has(soleGw)) {
         state.activeFocus = { ...state.activeFocus, gatewayId: soleGw };
         if (!state.activeGatewayId) {
           state.activeGatewayId = soleGw;
@@ -445,7 +467,7 @@ export function createMultiGatewayCoordinator(
   function resolveClient(gatewayId?: string): HermesGatewayClient | null {
     if (gatewayId) {
       const slot = runtime.getSlot(gatewayId);
-      if (slot) return slot.connected ? slot.client : null;
+      if (slot) return slot.connected && slot.config.enabled !== false ? slot.client : null;
       return runtime.getHealthSummary().totalCount === 0
         ? (deps.getFallbackClient?.() ?? null)
         : null;
@@ -505,7 +527,7 @@ export function createMultiGatewayCoordinator(
     const out: Array<{ gatewayId: string; client: HermesGatewayClient }> = [];
     for (const s of summary.slots) {
       const slot = runtime.getSlot(s.gatewayId);
-      if (slot && slot.connected) {
+      if (slot && slot.connected && slot.config.enabled !== false) {
         out.push({ gatewayId: s.gatewayId, client: slot.client });
       }
     }
@@ -1072,6 +1094,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     const connectTargets = options?.connectIds
       ? configured.filter((cfg) => options.connectIds?.includes(cfg.id) && cfg.enabled !== false)
       : configured.filter((cfg) => cfg.enabled !== false && !runtime.getSlot(cfg.id)?.connected);
+    if (options?.connectIds?.length && connectTargets.length > 0) deps.getState().doneSessionsLoaded = false;
     if (configured.length >= 2) {
       coordinator.seedCachedSlicesFromState();
       await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
@@ -1145,6 +1168,11 @@ export function createDesktopMultiGatewayWiring(deps: {
 /** 读取已配置的多网关 ID 列表（供冷启动缓存恢复与分桶持久化复用）。 */
 export function getConfiguredGatewayIds(): string[] {
   return loadGatewayConfigs().map((g) => g.id);
+}
+
+/** 读取当前已启用（未被停用）的网关 ID 列表，供冷启动缓存恢复与持久化过滤使用。 */
+export function getEnabledGatewayIds(): string[] {
+  return loadGatewayConfigs().filter((g) => g.enabled !== false).map((g) => g.id);
 }
 
 /** 提取当前激活实体或会话对应的目标网关 ID。 */
@@ -1345,6 +1373,8 @@ export function createModelCatalogFetcher(deps: {
       state.modelDetails = [];
       state.modelCatalog = [];
       state.modelCatalogHash = '';
+      state.currentProvider = '';
+      state.selectedModel = '';
       state.dockNotice = deps.t('chat.gatewayNotConnected');
       deps.render();
       return;
@@ -1380,6 +1410,8 @@ export function createModelCatalogFetcher(deps: {
       latestState.modelDetails = [];
       latestState.modelCatalog = [];
       latestState.modelCatalogHash = '';
+      latestState.currentProvider = '';
+      latestState.selectedModel = '';
       latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
       deps.render();
       return;
@@ -1389,8 +1421,13 @@ export function createModelCatalogFetcher(deps: {
     latestState.modelCatalog = catalog.entries;
     latestState.modelCatalogHash = modelCatalogFingerprint(catalog.entries);
     latestState.currentProvider = catalog.currentProvider;
-    if (catalog.currentModel) latestState.selectedModel = catalog.currentModel;
-    else if (!latestState.selectedModel && catalog.models.length > 0) latestState.selectedModel = catalog.models[0];
+    if (catalog.currentModel) {
+      latestState.selectedModel = catalog.currentModel;
+    } else if (catalog.models.length === 0) {
+      latestState.selectedModel = '';
+    } else if (!latestState.selectedModel || !catalog.models.includes(latestState.selectedModel)) {
+      latestState.selectedModel = catalog.models[0];
+    }
     if (options.clearNotice !== false) latestState.dockNotice = '';
     deps.render();
   };
@@ -1424,6 +1461,8 @@ export function createAppBootstrapGatewayHandlers(deps: {
 } {
   return {
     connect(): void {
+      const configs = loadGatewayConfigs();
+      if (configs.length > 0 && configs.every((c) => c.enabled === false)) return;
       if (deps.multiGateway.isMultiGatewayConfigured()) {
         void deps.multiGateway.bootstrap().then(() => deps.syncOnConnected());
         return;

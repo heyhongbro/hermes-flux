@@ -8,8 +8,11 @@ import type { IRpcCaller } from '@hermes-flux/core';
 import { runStorageMigrations } from '@hermes-flux/core';
 import {
   applyRestoredCacheSnapshotToState,
+  hydrateAvatarCacheFromStorage,
+  mergeAvatarsIntoCache,
   persistMessagesToCache as bridgePersistMessagesToCache,
   persistTurnToCache as bridgePersistTurnToCache,
+  persistMultiGatewayAvatarsToCache,
   persistMultiGatewayGroupsToCache,
   persistMultiGatewaySessionsToCache, persistMultiGatewayAgentsToCache,
   restoreMultiGatewayCacheSnapshot, defaultIndexWriteQueue,
@@ -70,7 +73,7 @@ import {
   createColdStartFocusRunner,
   createDesktopMultiGatewayWiring,
   createModelCatalogFetcher,
-  getConfiguredGatewayIds,
+  getConfiguredGatewayIds, getEnabledGatewayIds,
   isFocusedGatewaySession,
   matchesForeverChatSession,
   renderToolPatchForMessage,
@@ -135,13 +138,9 @@ const persistTurnToCache = (sessionId: string, botName: string | undefined | nul
 
 async function restoreCacheToState(): Promise<void> {
   try {
-    const { sessions: indexRows, agents, avatars } = await restoreMultiGatewayCacheSnapshot(cacheService, getConfiguredGatewayIds(), () => Promise.all([cacheService.readSessions(), cacheService.readAgents(), cacheService.readAvatars()]));
+    const { sessions: indexRows, agents, avatars } = await restoreMultiGatewayCacheSnapshot(cacheService, getEnabledGatewayIds(), () => Promise.all([cacheService.readSessions(), cacheService.readAgents(), cacheService.readAvatars()]), { hasConfiguredGateways: getConfiguredGatewayIds().length > 0 });
     let touched = false;
-    if (avatars && Object.keys(avatars).length > 0) {
-      for (const [k, v] of Object.entries(avatars)) {
-        if (v && typeof v === 'string') profileAvatarCache.set(k.toLowerCase(), v);
-      }
-    }
+    mergeAvatarsIntoCache(profileAvatarCache, avatars, { hasConfiguredGateways: getConfiguredGatewayIds().length > 0 });
     touched = applyRestoredCacheSnapshotToState({
       state,
       indexRows,
@@ -165,9 +164,9 @@ async function restoreCacheToState(): Promise<void> {
   }
 }
 
-const persistSessionsToCache = (sessions: NormalizedSession[]): void => persistMultiGatewaySessionsToCache(sessions, cacheService, state.profileName || 'default', defaultIndexWriteQueue, getConfiguredGatewayIds(), state.gatewayCount);
+const persistSessionsToCache = (sessions: NormalizedSession[]): void => persistMultiGatewaySessionsToCache(sessions, cacheService, state.profileName || 'default', defaultIndexWriteQueue, getEnabledGatewayIds(), state.gatewayCount, { hasConfiguredGateways: getConfiguredGatewayIds().length > 0 });
 const persistGroupsToCache = (rooms: LeftRailGroupRoom[]): void => persistMultiGatewayGroupsToCache(rooms, cacheService, defaultIndexWriteQueue, state.gatewayCount);
-const persistAgentsToCache = (profiles: AgentProfile[]): void => persistMultiGatewayAgentsToCache(profiles, cacheService, getConfiguredGatewayIds(), state.gatewayCount);
+const persistAgentsToCache = (profiles: AgentProfile[]): void => persistMultiGatewayAgentsToCache(profiles, cacheService, getEnabledGatewayIds(), state.gatewayCount, { hasConfiguredGateways: getConfiguredGatewayIds().length > 0 });
 
 declare global {
   interface Window {
@@ -330,25 +329,9 @@ const toStoredSessionId = (id: string | null | undefined, gw?: string): string |
 
 const AVATAR_PERSISTENCE_KEY = 'hermes_flux_avatar_cache';
 const profileAvatarCache = new Map<string, string>();
-try {
-  const raw = localStorage.getItem(AVATAR_PERSISTENCE_KEY);
-  if (raw) {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      for (const [k, v] of Object.entries(parsed)) { if (typeof v === 'string') profileAvatarCache.set(k.toLowerCase(), v); }
-    }
-  }
-// gate-degrade: 本地头像恢复失败可安全跳过
-} catch {}
-
+hydrateAvatarCacheFromStorage(profileAvatarCache, AVATAR_PERSISTENCE_KEY, getEnabledGatewayIds(), { hasConfiguredGateways: getConfiguredGatewayIds().length > 0 });
 function persistAvatarCache(): void {
-  try {
-    const obj: Record<string, string> = {};
-    for (const [k, v] of profileAvatarCache.entries()) obj[k] = v;
-    localStorage.setItem(AVATAR_PERSISTENCE_KEY, JSON.stringify(obj));
-    cacheService.writeAvatars(obj).catch(() => {});
-  // gate-degrade: 头像写入持久化存储失败降级
-  } catch {}
+  persistMultiGatewayAvatarsToCache(profileAvatarCache, cacheService, AVATAR_PERSISTENCE_KEY, getEnabledGatewayIds(), { hasConfiguredGateways: getConfiguredGatewayIds().length > 0 });
 }
 
 const botActivityStore = createBotActivityStore({

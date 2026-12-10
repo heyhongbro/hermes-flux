@@ -349,9 +349,11 @@ export function persistMultiGatewaySessionsToCache(
   queue: IndexWriteQueue = defaultIndexWriteQueue,
   gatewayIds: readonly string[] = [],
   _gatewayCount = 1,
+  options?: { hasConfiguredGateways?: boolean },
 ): void {
   const validGwIds = gatewayIds.filter(Boolean);
   if (validGwIds.length === 0) {
+    if (options?.hasConfiguredGateways) return;
     persistSessionsToCache(sessions, cacheService, defaultProfile, queue);
     return;
   }
@@ -387,9 +389,11 @@ export function persistMultiGatewayAgentsToCache(
   cacheService: CacheService,
   gatewayIds: readonly string[] = [],
   _gatewayCount = 1,
+  options?: { hasConfiguredGateways?: boolean },
 ): void {
   const validGwIds = gatewayIds.filter(Boolean);
   if (validGwIds.length === 0) {
+    if (options?.hasConfiguredGateways) return;
     persistAgentsToCache(profiles, cacheService);
     return;
   }
@@ -409,11 +413,125 @@ export function persistMultiGatewayAgentsToCache(
   }
 }
 
+/** 归一化头像缓存键：保留网关 ID 原样大小写，仅将 Bot 名部分转小写。 */
+export function normalizeAvatarCacheKey(rawKey: string): string {
+  const trimmed = rawKey.trim();
+  const sepIdx = trimmed.indexOf(':');
+  if (sepIdx > 0) {
+    const gwId = trimmed.slice(0, sepIdx).trim();
+    const botKey = trimmed.slice(sepIdx + 1).trim().toLowerCase();
+    return `${gwId}:${botKey}`;
+  }
+  return trimmed.toLowerCase();
+}
+
+/** 提取头像缓存键的网关前缀；无网关前缀时返回 undefined。 */
+export function extractAvatarCacheGatewayId(rawKey: string): string | undefined {
+  const sepIdx = rawKey.indexOf(':');
+  return sepIdx > 0 ? rawKey.slice(0, sepIdx) : undefined;
+}
+
+/** 从 localStorage 恢复头像内存缓存；已配置网关时跳过无前缀旧键与已停用/删除的网关。 */
+export function hydrateAvatarCacheFromStorage(
+  target: Map<string, string>,
+  storageKey: string,
+  allowedGatewayIds?: readonly string[],
+  options?: {
+    hasConfiguredGateways?: boolean;
+    storage?: { getItem(key: string): string | null } | null;
+  },
+): void {
+  try {
+    const store = options?.storage !== undefined ? options.storage : typeof localStorage !== 'undefined' ? localStorage : null;
+    const raw = store?.getItem(storageKey);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    const allowedSet = new Set((allowedGatewayIds ?? []).filter(Boolean));
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v !== 'string' || !v) continue;
+      const norm = normalizeAvatarCacheKey(k);
+      const gw = extractAvatarCacheGatewayId(norm);
+      if (options?.hasConfiguredGateways) {
+        if (!gw || !allowedSet.has(gw)) continue;
+      }
+      target.set(norm, v);
+    }
+  // gate-degrade: 本地头像恢复失败可安全跳过
+  } catch {}
+}
+
+/** 将 IndexedDB 恢复的头像映射合入内存缓存，保持 gatewayId 大小写并过滤无前缀旧键。 */
+export function mergeAvatarsIntoCache(
+  target: Map<string, string>,
+  avatars: Record<string, string> | undefined,
+  options?: { hasConfiguredGateways?: boolean },
+): void {
+  if (!avatars) return;
+  for (const [k, v] of Object.entries(avatars)) {
+    if (typeof v !== 'string' || !v) continue;
+    const norm = normalizeAvatarCacheKey(k);
+    if (options?.hasConfiguredGateways && !extractAvatarCacheGatewayId(norm)) continue;
+    target.set(norm, v);
+  }
+}
+
+/** 按 gatewayId 分桶持久化头像缓存；已配置网关时不向全局无前缀桶回写旧键。 */
+export function persistMultiGatewayAvatarsToCache(
+  avatarCache: ReadonlyMap<string, string>,
+  cacheService: CacheService,
+  storageKey: string,
+  enabledGatewayIds: readonly string[] = [],
+  options?: {
+    hasConfiguredGateways?: boolean;
+    storage?: { setItem(key: string, val: string): void } | null;
+  },
+): void {
+  const validGwIds = enabledGatewayIds.filter(Boolean);
+  const validIdSet = new Set(validGwIds);
+  const store = options?.storage !== undefined ? options.storage : typeof localStorage !== 'undefined' ? localStorage : null;
+
+  if (options?.hasConfiguredGateways) {
+    const storageObj: Record<string, string> = {};
+    const byGw = new Map<string, Record<string, string>>();
+    for (const gwId of validGwIds) byGw.set(gwId, {});
+    for (const [rawKey, value] of avatarCache.entries()) {
+      if (typeof value !== 'string' || !value) continue;
+      const norm = normalizeAvatarCacheKey(rawKey);
+      const gw = extractAvatarCacheGatewayId(norm);
+      if (!gw) continue;
+      storageObj[norm] = value;
+      const bucket = validIdSet.has(gw) ? byGw.get(gw) : undefined;
+      if (bucket) bucket[norm] = value;
+    }
+    try {
+      store?.setItem(storageKey, JSON.stringify(storageObj));
+    // gate-degrade: 头像写入持久化存储失败降级
+    } catch {}
+    for (const [gwId, bucket] of byGw.entries()) {
+      void cacheService.writeAvatars(bucket, gwId).catch(() => {});
+    }
+    return;
+  }
+
+  const obj: Record<string, string> = {};
+  for (const [rawKey, value] of avatarCache.entries()) {
+    if (typeof value !== 'string' || !value) continue;
+    obj[normalizeAvatarCacheKey(rawKey)] = value;
+  }
+  try {
+    store?.setItem(storageKey, JSON.stringify(obj));
+  // gate-degrade: 头像写入持久化存储失败降级
+  } catch {}
+  void cacheService.writeAvatars(obj).catch(() => {});
+}
+
 /** 冷启动读取单/多网关持久化索引快照（含按网关分桶头像与历史无前缀键一次性惰性迁移删除）。 */
 export async function restoreMultiGatewayCacheSnapshot(
   cacheService: CacheService,
   gatewayIds: readonly string[] = [],
   readSingleFallback?: () => Promise<readonly [CachedSessionSummary[], CachedAgentSummary[], Record<string, string>]>,
+  options?: { hasConfiguredGateways?: boolean },
 ): Promise<{
   sessions: CachedSessionSummary[];
   agents: CachedAgentSummary[];
@@ -421,6 +539,7 @@ export async function restoreMultiGatewayCacheSnapshot(
 }> {
   const validIds = gatewayIds.filter(Boolean);
   if (validIds.length === 0) {
+    if (options?.hasConfiguredGateways) return { sessions: [], agents: [], avatars: {} };
     const [sessions, agents, avatars] = readSingleFallback
       ? await readSingleFallback()
       : await Promise.all([
@@ -430,6 +549,7 @@ export async function restoreMultiGatewayCacheSnapshot(
         ]);
     return { sessions, agents, avatars };
   }
+  const validIdSet = new Set(validIds);
   const [sessionBuckets, roomRows, agentBuckets, avatarBuckets] = await Promise.all([
     Promise.all(validIds.map((gwId) => cacheService.readSessions(gwId))),
     cacheService.readSessions(ROOM_CACHE_GATEWAY_ID),
@@ -439,12 +559,24 @@ export async function restoreMultiGatewayCacheSnapshot(
 
   const mergedSessions = [
     ...sessionBuckets.flat().filter((r) => r.kind === 'session'),
-    ...roomRows.filter((r) => r.kind === 'group'),
+    ...roomRows.filter((r) => r.kind === 'group' && (!r.ownerGatewayId || validIdSet.has(r.ownerGatewayId))),
   ];
   const mergedAgents = agentBuckets.flat();
   const mergedAvatars: Record<string, string> = {};
-  for (const bucket of avatarBuckets) {
-    Object.assign(mergedAvatars, bucket);
+  for (let i = 0; i < validIds.length; i += 1) {
+    const gwId = validIds[i];
+    const bucket = avatarBuckets[i];
+    if (!bucket) continue;
+    for (const [rawKey, value] of Object.entries(bucket)) {
+      if (typeof value !== 'string' || !value) continue;
+      const norm = normalizeAvatarCacheKey(rawKey);
+      const prefix = extractAvatarCacheGatewayId(norm);
+      if (prefix) {
+        if (prefix === gwId) mergedAvatars[norm] = value;
+      } else {
+        mergedAvatars[`${gwId}:${norm}`] = value;
+      }
+    }
   }
 
   // 一次性惰性回退迁移：若所有分桶均为空，尝试读取老无前缀键；迁移入桶后立即删除老键防复活
@@ -474,14 +606,35 @@ export async function restoreMultiGatewayCacheSnapshot(
       if (migratedAgents.length > 0) {
         await cacheService.writeAgents(migratedAgents, targetGw);
       }
-      if (Object.keys(legacyAvatars).length > 0) {
-        await cacheService.writeAvatars(legacyAvatars, targetGw);
+      const migratedAvatars: Record<string, string> = {};
+      const byMigratedGw = new Map<string, Record<string, string>>();
+      for (const [rawKey, value] of Object.entries(legacyAvatars)) {
+        if (typeof value !== 'string' || !value) continue;
+        const norm = normalizeAvatarCacheKey(rawKey);
+        const prefix = extractAvatarCacheGatewayId(norm);
+        if (prefix) {
+          if (!validIdSet.has(prefix)) continue;
+          const bucket = byMigratedGw.get(prefix) ?? {};
+          bucket[norm] = value;
+          byMigratedGw.set(prefix, bucket);
+          migratedAvatars[norm] = value;
+        } else {
+          const scopedKey = `${targetGw}:${norm}`;
+          const bucket = byMigratedGw.get(targetGw) ?? {};
+          bucket[scopedKey] = value;
+          byMigratedGw.set(targetGw, bucket);
+          migratedAvatars[norm] = value;
+          migratedAvatars[scopedKey] = value;
+        }
+      }
+      for (const [gwId, bucket] of byMigratedGw.entries()) {
+        await cacheService.writeAvatars(bucket, gwId);
       }
       await cacheService.clearLegacyUnscopedIndexes();
       return {
         sessions: [...migratedSessions, ...migratedGroups],
         agents: migratedAgents,
-        avatars: { ...legacyAvatars, ...mergedAvatars },
+        avatars: { ...migratedAvatars, ...mergedAvatars },
       };
     }
   }

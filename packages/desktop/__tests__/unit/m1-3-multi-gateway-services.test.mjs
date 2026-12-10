@@ -15,11 +15,14 @@ import { GATEWAY_REGISTRY_STORAGE_KEY } from '../../dist/renderer/gateway/gatewa
 import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 import {
   createActiveLiveSessionIdResolver,
+  createAppBootstrapGatewayHandlers,
   createColdStartFocusRunner,
   createDesktopMultiGatewayWiring,
   createModelCatalogFetcher,
   createMultiGatewayCoordinator,
+  getEnabledGatewayIds,
 } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
+import { LeftRailSnapshotManager } from '../../dist/renderer/leftrail/leftRailSnapshotManager.mjs';
 import {
   createInitialState,
   resolveScopedEntityRuntimeKey,
@@ -916,6 +919,69 @@ test('createModelCatalogFetcher: 并发切网关时 fetchGen + 目标网关双�
   assert.equal(state.selectedModel, 'fresh-gw2-model', '慢返回的 gw-1 目录绝对禁止覆盖已切换的 gw-2 模型选择');
 });
 
+test('createModelCatalogFetcher: 网关未返回可用模型或断连时清空陈旧 selectedModel 与 currentProvider', async () => {
+  const state = {
+    profileName: 'default',
+    availableModels: ['deepseek-v4.1-flash'],
+    modelDetails: [],
+    modelCatalog: [],
+    modelCatalogHash: 'old-hash',
+    currentProvider: 'cpa',
+    selectedModel: 'deepseek-v4.1-flash',
+    dockNotice: '',
+  };
+  let mode = 'empty-err';
+  let activeClient = {
+    async getModelCatalog() {
+      if (mode === 'empty-err') {
+        return {
+          ok: false,
+          error: '网关未返回任何可用模型',
+          models: [],
+          details: [],
+          entries: [],
+          currentProvider: '',
+          currentModel: '',
+        };
+      }
+      return {
+        ok: true,
+        models: ['anthropic/claude-opus-4.6'],
+        details: [],
+        entries: [],
+        currentProvider: 'anthropic',
+        currentModel: '',
+      };
+    },
+  };
+  const fetcher = createModelCatalogFetcher({
+    getState: () => state,
+    resolveActiveClient: () => activeClient,
+    render: () => {},
+    t: (k) => k,
+  });
+
+  // 1. 网关返回 0 个模型：必须清空陈旧 selectedModel 与 currentProvider
+  await fetcher();
+  assert.equal(state.selectedModel, '');
+  assert.equal(state.currentProvider, '');
+  assert.equal(state.dockNotice, '网关未返回任何可用模型');
+
+  // 2. 切到有其他模型的网关（currentModel 为空且原 selectedModel 不在新目录中）：回退到新目录首项
+  state.selectedModel = 'deepseek-v4.1-flash';
+  state.currentProvider = 'cpa';
+  mode = 'other-models';
+  await fetcher();
+  assert.equal(state.selectedModel, 'anthropic/claude-opus-4.6');
+  assert.equal(state.currentProvider, 'anthropic');
+
+  // 3. 断连（!client）：同样清空陈旧 selectedModel 与 currentProvider
+  activeClient = null;
+  await fetcher();
+  assert.equal(state.selectedModel, '');
+  assert.equal(state.currentProvider, '');
+});
+
 test('multiGatewayCoordinator: 冷启动缓存切片回填默认桶、syncPoolToState 自愈无 gatewayId 焦点与 coldStartFocus 多网关兜底', async () => {
   // 1. seedCachedSlicesFromState: 无 gatewayId 的恢复条目归入 __default__ 槽位
   const runtime = createMultiGatewayRuntime({
@@ -1047,4 +1113,238 @@ test('multiGatewayCoordinator: 冷启动缓存切片回填默认桶、syncPoolTo
   });
   await coldSessRunner.applyColdStartFocus();
   assert.deepEqual(calls[1], ['session', 's-raw', '__default__']);
+});
+
+test('停用网关实例后立即隐藏其 BOT/会话/群聊/已完成会话与项目，离线未停用仍保留，重启用可恢复', async () => {
+  const prevStorage = globalThis.localStorage;
+  const ls = createMemoryStorage();
+  globalThis.localStorage = ls;
+
+  let runtime;
+  try {
+    const configs = [
+      { id: 'gw-a', name: 'Alpha', url: 'http://127.0.0.1:18642', enabled: true, routeKind: 'direct' },
+      { id: 'gw-b', name: 'Beta', url: 'http://127.0.0.1:18643', enabled: true, routeKind: 'direct' },
+    ];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(configs));
+    assert.deepEqual(getEnabledGatewayIds(), ['gw-a', 'gw-b']);
+
+    const state = {
+      ...createInitialState({ platform: 'win32' }),
+      activeGatewayId: 'gw-b',
+      activeFocus: { type: 'session', sessionId: 'sess-b', gatewayId: 'gw-b' },
+      doneSessionsLoaded: true,
+      archivedSessions: [
+        { id: 'arch-a', title: 'Done A', botName: 'bot-a', timestamp: 100, time: '10:00', isArchived: true, gatewayId: 'gw-a' },
+        { id: 'arch-b', title: 'Done B', botName: 'bot-b', timestamp: 200, time: '10:01', isArchived: true, gatewayId: 'gw-b' },
+      ],
+      projects: [
+        { id: 'proj-a', name: 'Proj A', gatewayId: 'gw-a' },
+        { id: 'proj-b', name: 'Proj B', gatewayId: 'gw-b' },
+      ],
+    };
+
+    const socketFactory = (url) => {
+      const sock = new MockSocket(url);
+      queueMicrotask(() => sock.open());
+      return sock;
+    };
+
+    runtime = createMultiGatewayRuntime({
+      getDesktopApi: () => ({
+        authenticateGateway: async () => ({ ok: true, ticket: 'tk-ok', latency: 5 }),
+      }),
+      resolvePassword: async () => 'pw',
+      socketFactory,
+    });
+    const coordinator = createMultiGatewayCoordinator({
+      runtime,
+      getState: () => state,
+      render: () => {},
+    });
+
+    runtime.syncGateways(configs);
+    await runtime.connectAll();
+    runtime.setSlotSlice('gw-a', {
+      profiles: [{ name: 'bot-a', displayName: 'Bot A', description: '', model: 'm' }],
+      sessions: [{ id: 'sess-a', title: 'Sess A', botName: 'bot-a', timestamp: 100, time: '10:00', preview: '' }],
+      groups: [{ roomId: 'room-a', name: 'Room A', members: ['bot-a'], createdAt: 100, updatedAt: 100 }],
+    });
+    runtime.setSlotSlice('gw-b', {
+      profiles: [{ name: 'bot-b', displayName: 'Bot B', description: '', model: 'm' }],
+      sessions: [{ id: 'sess-b', title: 'Sess B', botName: 'bot-b', timestamp: 200, time: '10:01', preview: '' }],
+      groups: [{ roomId: 'room-b', name: 'Room B', members: ['bot-b'], createdAt: 200, updatedAt: 200 }],
+    });
+    coordinator.syncPoolToState();
+
+    // Contrasting case: enabled but disconnected (offline) gateway stays visible with gatewayOffline=true
+    runtime.disconnectGateway('gw-b', true);
+    coordinator.syncPoolToState();
+    assert.equal(state.profiles.some((p) => p.gatewayId === 'gw-b' && p.gatewayOffline === true), true);
+    assert.equal(state.sessions.some((s) => s.gatewayId === 'gw-b' && s.gatewayOffline === true), true);
+
+    // Disable gw-b -> BOTs, active sessions, groups, archived sessions, projects all disappear immediately
+    const disabledBConfigs = [
+      configs[0],
+      { ...configs[1], enabled: false },
+    ];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(disabledBConfigs));
+    assert.deepEqual(getEnabledGatewayIds(), ['gw-a']);
+
+    runtime.syncGateways(disabledBConfigs);
+    runtime.disconnectGateway('gw-b', true);
+    coordinator.syncPoolToState();
+
+    assert.deepEqual(state.profiles.map((p) => p.gatewayId), ['gw-a']);
+    assert.deepEqual(state.sessions.map((s) => s.gatewayId), ['gw-a']);
+    assert.deepEqual(state.groupRooms.map((g) => g.gatewayId), ['gw-a']);
+    assert.deepEqual(state.archivedSessions.map((s) => s.gatewayId), ['gw-a']);
+    assert.deepEqual(state.projects.map((p) => p.gatewayId), ['gw-a']);
+    assert.equal(state.activeGatewayId, 'gw-a');
+
+    // LeftRailSnapshotManager sees zero gw-b items (including Done)
+    const railMgr = new LeftRailSnapshotManager({
+      getSessions: () => state.sessions,
+      getArchivedSessions: () => state.archivedSessions,
+      getGroupRooms: () => state.groupRooms,
+      getProfiles: () => state.profiles,
+      getActiveSessionId: () => state.activeSessionId,
+      getActiveFocus: () => state.activeFocus,
+      getProfileName: () => state.profileName,
+      getSearchQuery: () => '',
+      getGatewayCount: () => state.gatewayCount,
+      isBotsGroupExpanded: () => true,
+      isSessionsGroupExpanded: () => true,
+      isGroupsGroupExpanded: () => true,
+      getError: () => '',
+      isCollapsed: () => false,
+      getActivityVariant: () => 'default',
+      getActiveRunningSessionIds: () => new Set(),
+      getUnreadSessionIds: () => new Set(),
+      getActiveStreamingStoredSessionId: () => null,
+      getActiveRunningGroupRoomIds: () => new Set(),
+      getUnreadGroupRoomIds: () => new Set(),
+      getActiveRunningBotNames: () => new Set(),
+      getUnreadBotNames: () => new Set(),
+      resolveAgentAvatar: () => '',
+      resolveTransition: () => ({ transition: 'none' }),
+    });
+    assert.deepEqual(railMgr.decorateProfiles(1000).map((p) => p.gatewayId), ['gw-a']);
+    assert.deepEqual(railMgr.decorateSessions(1000).map((s) => [s.id, s.gatewayId]), [
+      ['sess-a', 'gw-a'],
+      ['arch-a', 'gw-a'],
+    ]);
+    assert.deepEqual(railMgr.decorateGroups(1000).map((g) => g.gatewayId), ['gw-a']);
+
+    // fetchArchivedSessions with gatewayCount === 1 still queries connected pool client for gw-a only
+    const archivedQueriedGateways = [];
+    const sessSvc = createSessionOperationService({
+      getState: () => state,
+      getGatewayClient: () => null,
+      getConnectedGatewayClients: () => coordinator.getConnectedClients().map(({ gatewayId }) => ({
+        gatewayId,
+        client: {
+          listArchivedSessions: async (prof) => {
+            archivedQueriedGateways.push(`${gatewayId}:${prof}`);
+            return {
+              ok: true,
+              sessions: prof === 'default'
+                ? [{ id: 'arch-a-new', title: 'Done A New', time: '10:05', timestamp: 300 }]
+                : [],
+            };
+          },
+        },
+      })),
+      render: () => {},
+      t: (k) => k,
+      showToast: () => {},
+      setTimedDockNotice: () => {},
+      restoreComposerFocus: () => {},
+      sessionDrafts: new Map(),
+      sessionMessagesCache: new Map(),
+      unreadSessionIds: new Set(),
+      activeRunningSessionIds: new Set(),
+      activityTransitionTracker: new ActivityTransitionTracker({ windowMs: 850 }),
+      sessionHandleRegistry: new SessionHandleRegistry(),
+      cacheService: createFakeCacheService(),
+      persistSessionsToCache: () => {},
+      forgetOlderCursorState: () => {},
+      sessionListGeneration: { invalidateForDelete() {} },
+      getActiveStreamingStoredSessionId: () => null,
+      resetActiveStreamingState: () => {},
+      setPendingScrollToBottom: () => {},
+      setLastMessagesSnapshot: () => {},
+      loadMessages: async () => {},
+      openBotChat: async () => {},
+      ensureLiveSessionId: async () => '',
+    });
+    await sessSvc.fetchArchivedSessions({ force: true });
+    assert.ok(archivedQueriedGateways.every((entry) => entry.startsWith('gw-a:')));
+    assert.deepEqual(state.archivedSessions.map((s) => [s.id, s.gatewayId]), [['arch-a-new', 'gw-a']]);
+
+    // Re-enabling gw-b restores gw-b items from sliceCache & invalidates doneSessionsLoaded on sync
+    const wiring = createDesktopMultiGatewayWiring({
+      getDesktopApi: () => ({ authenticateGateway: async () => ({ ok: true, ticket: 'tk2', latency: 5 }) }),
+      getState: () => state,
+      render: () => {},
+      socketFactory,
+    });
+    try {
+      state.doneSessionsLoaded = true;
+      ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(configs));
+      await wiring.syncConfiguredGateways({ configs, connectIds: ['gw-b'] });
+      assert.equal(state.doneSessionsLoaded, false);
+    } finally {
+      wiring.runtime.dispose();
+    }
+
+    // Disabling the sole remaining gateway clears legacy list even when poolOwnsSingleGateway is false
+    const soleDisabled = [{ id: DEFAULT_CACHE_GATEWAY_ID, name: 'Solo', url: 'http://127.0.0.1:18642', enabled: false }];
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(soleDisabled));
+    const soleState = {
+      ...createInitialState({ platform: 'win32' }),
+      gatewayConnected: true,
+      doneSessionsLoaded: true,
+      profiles: [{ name: 'default', displayName: 'Default', description: '', model: 'm' }],
+      sessions: [{ id: 's-solo', title: 'Solo', timestamp: 1, time: '1', preview: '' }],
+      archivedSessions: [{ id: 'a-solo', title: 'Archived Solo', timestamp: 1, time: '1', isArchived: true }],
+      groupRooms: [{ roomId: 'r-solo', name: 'Solo Room', members: ['default'], createdAt: 1, updatedAt: 1 }],
+      projects: [{ id: 'p-solo', name: 'Solo Project' }],
+    };
+    const soleRuntime = createMultiGatewayRuntime({
+      getDesktopApi: () => ({}),
+      resolvePassword: async () => '',
+      socketFactory,
+    });
+    const soleCoord = createMultiGatewayCoordinator({ runtime: soleRuntime, getState: () => soleState, render: () => {} });
+    soleRuntime.syncGateways(soleDisabled);
+    soleCoord.syncPoolToState();
+    assert.deepEqual(soleState.profiles, []);
+    assert.deepEqual(soleState.sessions, []);
+    assert.deepEqual(soleState.groupRooms, []);
+    assert.deepEqual(soleState.archivedSessions, []);
+    assert.deepEqual(soleState.projects, []);
+    assert.equal(soleState.doneSessionsLoaded, false);
+    assert.equal(soleState.gatewayConnected, false);
+
+    let legacyConnectCalled = 0;
+    const bootHandlers = createAppBootstrapGatewayHandlers({
+      multiGateway: {
+        isMultiGatewayConfigured: () => false,
+        bootstrap: async () => {},
+        wakeAllSlots: async () => 'disconnected',
+      },
+      connectLegacy: () => { legacyConnectCalled += 1; },
+      wakeLegacy: async () => 'disconnected',
+      syncOnConnected: () => {},
+      syncOnResumeAlive: () => {},
+    });
+    bootHandlers.connect();
+    assert.equal(legacyConnectCalled, 0, '唯一网关被停用时冷启动不得自动调用 connectLegacy');
+    soleRuntime.dispose();
+  } finally {
+    runtime?.dispose();
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
 });

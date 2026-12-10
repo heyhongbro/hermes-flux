@@ -318,7 +318,7 @@ export class SessionOperationService {
       const matchingProfile =
         state.profiles.find(
           (p) => p.name === targetProfile && (!targetGw || !p.gatewayId || p.gatewayId === targetGw),
-        ) ?? state.profiles.find((p) => p.name === targetProfile);
+        ) ?? (!targetGw ? state.profiles.find((p) => p.name === targetProfile) : undefined);
       const normTargetCwd = targetCwd ? normalizeWorkspacePath(targetCwd) : '';
       if (normTargetCwd) {
         state.sessionCwds = { ...(state.sessionCwds ?? {}), [createdCacheKey]: normTargetCwd };
@@ -682,11 +682,9 @@ export class SessionOperationService {
   /** 拉取跨 Profile 已归档（已完成）会话列表，独立保存在 archivedSessions 中避免与活跃列表重调互相冲刷 */
   async fetchArchivedSessions(_options?: { force?: boolean }): Promise<void> {
     const state = this.deps.getState();
-    const isMultiGw = state.gatewayCount >= 2;
-    const connectedEntries =
-      isMultiGw && this.deps.getConnectedGatewayClients
-        ? this.deps.getConnectedGatewayClients()
-        : [];
+    const connectedEntries = this.deps.getConnectedGatewayClients
+      ? this.deps.getConnectedGatewayClients()
+      : [];
     const fallbackClient = connectedEntries.length > 0 ? null : this.deps.getGatewayClient();
     const gatewayTargets: Array<{ gatewayId?: string; client: HermesGatewayClient }> =
       connectedEntries.length > 0

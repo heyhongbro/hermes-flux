@@ -91,9 +91,10 @@ export function resolveProfileAvatarFromState(
   gatewayId?: string,
 ): string | undefined {
   if (!botId) return undefined;
-  const effectiveGw = gatewayId || ((state.gatewayCount ?? 1) >= 2 ? state.activeGatewayId : undefined);
+  const effectiveGw = gatewayId || state.activeGatewayId || undefined;
+  const settingsMatchesGw = !effectiveGw || !state.settingsGatewayId || state.settingsGatewayId === effectiveGw;
   const settingsRow =
-    state.settingsProfiles.status === 'ready'
+    settingsMatchesGw && state.settingsProfiles.status === 'ready'
       ? state.settingsProfiles.data.find((item) => item.name === botId)
       : undefined;
   if (settingsRow?.avatar) return settingsRow.avatar;

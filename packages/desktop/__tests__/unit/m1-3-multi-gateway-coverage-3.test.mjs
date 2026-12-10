@@ -278,11 +278,12 @@ test('M1.3 coverage closure Part 3: cache restore, avatar resolver, pool owner, 
   const singlePmState = createInitialState({ platform: 'win32' });
   singlePmState.gatewayCount = undefined;
   singlePmState.activeGatewayId = '';
+  let singleProfilesPayload = [{ name: 'coder', displayName: 'CoderSingle', gatewayId: 'gw-a' }];
   const pmSvcSingle = createProfileManagementService({
     getState: () => singlePmState,
     getGatewayClient: () => ({
       async listProfiles() {
-        return [{ name: 'coder', displayName: 'CoderSingle', gatewayId: 'gw-a' }];
+        return singleProfilesPayload;
       },
       async getAsset() { return null; },
     }),
@@ -309,7 +310,11 @@ test('M1.3 coverage closure Part 3: cache restore, avatar resolver, pool owner, 
     getCurrentLoadMessagesGeneration: () => 1,
   });
   await pmSvcSingle.fetchProfiles();
-  assert.equal(singlePmState.profiles[0].avatar, 'unscoped-av');
+  assert.equal(singlePmState.profiles[0].avatar, undefined, '显式携带 gatewayId 时即使单网关也不得借用无前缀全局缓存');
+
+  singleProfilesPayload = [{ name: 'coder', displayName: 'CoderLegacy' }];
+  await pmSvcSingle.fetchProfiles();
+  assert.equal(singlePmState.profiles[0].avatar, 'unscoped-av', '无 gatewayId 与 activeGatewayId 的旧版单网关档案允许回退无前缀缓存');
 
   let persistedAvatarCalls = 0;
   const resolverState = createInitialState({ platform: 'win32' });
@@ -337,12 +342,13 @@ test('M1.3 coverage closure Part 3: cache restore, avatar resolver, pool owner, 
   assert.equal(resolveAvatar('plain', 'gw-b'), 'av-plain');
   assert.equal(resolveAvatar('alpha', 'gw-missing'), '');
   resolverState.gatewayCount = 1;
-  assert.equal(resolveAvatar('unscopedhit', 'gw-b'), 'cached-unscoped');
-  assert.equal(resolveAvatar('Alpha A', 'gw-missing'), 'av-alpha-a');
+  assert.equal(resolveAvatar('unscopedhit', 'gw-b'), '');
+  assert.equal(resolveAvatar('unscopedhit'), 'cached-unscoped');
+  assert.equal(resolveAvatar('Alpha A', 'gw-missing'), '');
   assert.equal(resolveAvatar('unknown', 'gw-b'), '');
   assert.equal(resolveAvatar('plain'), 'av-plain');
   assert.equal(resolveAvatar('gwonly'), 'av-gwonly');
-  assert.equal(persistedAvatarCalls >= 6, true);
+  assert.equal(persistedAvatarCalls >= 5, true);
 
   // 7. mobileShellCoordinator group member resolution + archived onActionOpen + fallback done + folder create
   const mState = createInitialState({ platform: 'ios' });

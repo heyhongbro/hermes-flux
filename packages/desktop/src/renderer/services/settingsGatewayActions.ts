@@ -306,6 +306,7 @@ export function createSettingsGatewayController(
         }
         if (!state.settingsGatewayId) {
           state.settingsGatewayId = id;
+          state.settingsProfiles = { status: 'idle' };
         }
         deps.render();
         return { ok: true, gatewayId: id };
@@ -391,6 +392,7 @@ export function createSettingsGatewayController(
         const state = deps.getState();
         if (state.settingsGatewayId === gatewayId) {
           state.settingsGatewayId = nextConfigs[0].id;
+          state.settingsProfiles = { status: 'idle' };
         }
         if (nextConfigs.length === 1) {
           state.gatewayUrl = nextConfigs[0].url;

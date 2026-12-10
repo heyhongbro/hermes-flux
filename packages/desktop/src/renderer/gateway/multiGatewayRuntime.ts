@@ -214,23 +214,26 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   }
 
   function buildAggregatedView(): AggregatedMultiGatewayView {
-    const slices: GatewaySnapshotSlice[] = pool.listSlots().map((slot) => {
-      const cached = sliceCache.get(slot.gatewayId) ?? EMPTY_SLICE;
-      return {
-        gatewayId: slot.gatewayId,
-        name: slot.config.name,
-        shortAlias: slot.config.shortAlias,
-        url: slot.config.url,
-        installId: slot.installId,
-        fingerprint: slot.config.fingerprint,
-        connected: slot.connected,
-        offline: !slot.connected,
-        routeKind: slot.config.routeKind,
-        profiles: cached.profiles,
-        sessions: cached.sessions,
-        groups: cached.groups,
-      };
-    });
+    const slices: GatewaySnapshotSlice[] = pool
+      .listSlots()
+      .filter((slot) => slot.config.enabled !== false)
+      .map((slot) => {
+        const cached = sliceCache.get(slot.gatewayId) ?? EMPTY_SLICE;
+        return {
+          gatewayId: slot.gatewayId,
+          name: slot.config.name,
+          shortAlias: slot.config.shortAlias,
+          url: slot.config.url,
+          installId: slot.installId,
+          fingerprint: slot.config.fingerprint,
+          connected: slot.connected,
+          offline: !slot.connected,
+          routeKind: slot.config.routeKind,
+          profiles: cached.profiles,
+          sessions: cached.sessions,
+          groups: cached.groups,
+        };
+      });
     return aggregateMultiGatewaySnapshots(slices);
   }
 
@@ -253,7 +256,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     gatewayId: GatewayInstanceId,
     patch: Partial<SlotSnapshotData>,
   ): boolean {
-    const prev = pool.getSlot(gatewayId) ? sliceCache.get(gatewayId) : undefined;
+    const slot = pool.getSlot(gatewayId);
+    const prev = slot && slot.config.enabled !== false ? sliceCache.get(gatewayId) : undefined;
     if (!prev) return false;
     let nextProfiles = prev.profiles;
     let nextSessions = prev.sessions;

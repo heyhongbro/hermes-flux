@@ -127,9 +127,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
   const readCachedAvatar = (name?: string, gatewayId?: string): string | undefined => {
     if (!name) return undefined;
     if (gatewayId) {
-      const scoped = profileAvatarCache.get(avatarCacheKey(name, gatewayId));
-      if (scoped) return scoped;
-      if (!isSingleGateway()) return undefined;
+      return profileAvatarCache.get(avatarCacheKey(name, gatewayId));
     }
     return profileAvatarCache.get(name.trim().toLowerCase());
   };
@@ -764,22 +762,19 @@ export function createAgentAvatarResolver(deps: {
   return function resolveAgentAvatar(nameOrDisplayName?: string, gatewayId?: string): string {
     if (!nameOrDisplayName) return '';
     const key = nameOrDisplayName.trim().toLowerCase();
-    const effectiveGw = gatewayId || (state.gatewayCount >= 2 ? state.activeGatewayId : undefined);
+    const effectiveGw = gatewayId || state.activeGatewayId || undefined;
     if (effectiveGw) {
       const scoped = avatarCache.get(`${effectiveGw}:${key}`);
       if (scoped) return scoped;
+    } else {
+      const cached = avatarCache.get(key);
+      if (cached) return cached;
     }
-    const cached = state.gatewayCount < 2 ? avatarCache.get(key) : undefined;
-    if (cached) return cached;
-    const match =
-      state.profiles.find(
-        (p) =>
-          (!effectiveGw || !p.gatewayId || p.gatewayId === effectiveGw) &&
-          (p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key),
-      ) ||
-      (state.gatewayCount < 2
-        ? state.profiles.find((p) => p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key)
-        : undefined);
+    const match = state.profiles.find(
+      (p) =>
+        (!effectiveGw || !p.gatewayId || p.gatewayId === effectiveGw) &&
+        (p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key),
+    );
     if (match?.avatar) {
       const prefix = effectiveGw || match.gatewayId ? `${effectiveGw || match.gatewayId}:` : '';
       avatarCache.set(`${prefix}${key}`, match.avatar);
