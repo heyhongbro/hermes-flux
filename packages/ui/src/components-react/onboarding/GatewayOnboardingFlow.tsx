@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowRight, Cloud, Globe, Lock } from 'lucide-react';
+import { ArrowRight, Lock } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
 import {
@@ -76,6 +76,7 @@ export function GatewayOnboardingFlow({
           aria-label={t('settings.onboardMobileModeTabsAria')}
           className="m-onboarding-tabs"
           data-testid="onboard-mobile-mode-tabs"
+          data-active-tab={screen === 'direct' ? 'direct' : 'cloud'}
         >
           <button
             type="button"
@@ -87,11 +88,8 @@ export function GatewayOnboardingFlow({
             data-active={screen === 'connect' ? 'true' : 'false'}
             onClick={() => setScreen('connect')}
           >
-            <span className="m-onboarding-tab__title-row">
-              <Cloud size={16} strokeWidth={2.1} className="m-onboarding-tab__icon shrink-0" aria-hidden="true" />
-              <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabCloudTitle')}</span>
-            </span>
-            <span className="m-onboarding-tab__sub">{t('settings.onboardMobileTabCloudSub')}</span>
+            <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabCloudTitle')}</span>
+            <span className="m-onboarding-tab__chip">{t('settings.onboardMobileTabRecommended')}</span>
           </button>
           <button
             type="button"
@@ -103,12 +101,11 @@ export function GatewayOnboardingFlow({
             data-active={screen === 'direct' ? 'true' : 'false'}
             onClick={() => setScreen('direct')}
           >
-            <span className="m-onboarding-tab__title-row">
-              <Globe size={16} strokeWidth={2.1} className="m-onboarding-tab__icon shrink-0" aria-hidden="true" />
-              <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabDirectTitle')}</span>
-            </span>
-            <span className="m-onboarding-tab__sub">{t('settings.onboardMobileTabDirectSub')}</span>
+            <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabDirectTitle')}</span>
           </button>
+          <span className="m-onboarding-tabs__rail" aria-hidden="true">
+            <span className="m-onboarding-tabs__bar" />
+          </span>
         </div>
 
         {screen === 'connect' ? (
