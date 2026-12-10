@@ -513,6 +513,22 @@ export function createMobileRelayAccountService(deps: {
     return next;
   }
 
+  function removePinnedGwKey(normId: string): Promise<void> {
+    const run = async (): Promise<void> => {
+      const latest = await readPinnedGwKeys();
+      if (!(normId in latest)) return;
+      delete latest[normId];
+      await savePinnedGwKeys(latest);
+    };
+    const next = pinWriteQueue.then(run, run);
+    pinWriteQueue = next.then(
+      () => undefined,
+      // gate-degrade: 串行写队列链尾吞掉单次写入失败，避免阻塞后续 pin 清理
+      () => undefined,
+    );
+    return next;
+  }
+
   function closeAllRpcSockets(): void {
     for (const sock of rpcSockets.values()) {
       try {
@@ -742,6 +758,8 @@ export function createMobileRelayAccountService(deps: {
           instanceId: input.instanceId,
         });
         service.disconnectInstance(input.instanceId);
+        deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
+        await removePinnedGwKey(input.instanceId.trim().toLowerCase());
       });
     },
 

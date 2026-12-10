@@ -199,7 +199,7 @@ export function createSettingsRelayController(
     reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
 
     const onlineConnectIds = instances
-      .filter((inst) => inst.activePopHealthy)
+      .filter((inst) => inst.online ?? inst.activePopHealthy)
       .map((inst) => `relay_${inst.instanceId}`)
       .filter((id) => {
         const cfg = nextConfigs.find((c) => c.id === id);
@@ -260,7 +260,7 @@ export function createSettingsRelayController(
         const existingIds = new Set(current.map((c) => c.id));
         const activeIds = new Set(view.instances.map((i) => `relay_${i.instanceId}`));
         const hasMissingOnline = view.instances.some(
-          (i) => i.activePopHealthy && !existingIds.has(`relay_${i.instanceId}`),
+          (i) => (i.online ?? i.activePopHealthy) && !existingIds.has(`relay_${i.instanceId}`),
         );
         const hasStaleCloud = current.some(
           (c) => c.routeKind === 'relay' && !activeIds.has(c.id),

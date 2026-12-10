@@ -702,6 +702,10 @@ export class RelayTunnelManager {
     return true;
   }
 
+  public clearPinnedGwKey(instanceId: string): boolean {
+    return this.pinnedGwPubKeys.delete(instanceId.trim().toLowerCase());
+  }
+
   public createFetchAdapter(fallbackFetch: typeof fetch): typeof fetch {
     return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const rawUrl =

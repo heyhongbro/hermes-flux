@@ -230,6 +230,21 @@ export function createDesktopRelayAccountService(deps: {
     return next;
   }
 
+  function removePinnedGwKey(normId: string): Promise<void> {
+    const run = async (): Promise<void> => {
+      const latest = await readPinnedGwKeys();
+      if (!(normId in latest)) return;
+      delete latest[normId];
+      await savePinnedGwKeys(latest);
+    };
+    const next = pinWriteQueue.then(run, run);
+    pinWriteQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   function closeAllRpcSockets(): void {
     for (const sock of rpcSockets.values()) {
       try {
@@ -466,6 +481,8 @@ export function createDesktopRelayAccountService(deps: {
           instanceId: input.instanceId,
         });
         disconnectInstanceState(input.instanceId);
+        deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
+        await removePinnedGwKey(input.instanceId.trim().toLowerCase());
       });
     },
 
