@@ -1,14 +1,11 @@
 import * as React from 'react';
 import {
-  Bot,
   Check,
   ChevronLeft,
-  Copy,
   Eye,
   EyeOff,
   Lock,
   Plus,
-  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { t } from '../../i18n/index.js';
@@ -18,13 +15,17 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
-import { SegmentedControl } from '../settings/SegmentedControl.js';
-import type { SettingsActions, SettingsGatewayItem, SettingsSnapshot } from '../settings/settingsModel.js';
+import { CloudBindGatewaySection } from '../settings/CloudBindGatewaySection.js';
+import type {
+  RelayBindingCodeView,
+  SettingsActions,
+  SettingsGatewayItem,
+  SettingsSnapshot,
+} from '../settings/settingsModel.js';
 
 const OTP_LENGTH = 6;
+const DEFAULT_BIND_TTL_SEC = 900;
 const POLL_INTERVAL_MS = 4000;
-const INSTALL_UNIX_CMD = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
-const INSTALL_WIN_CMD = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
 
 function formatCountdownMmSs(remainingSec: number): string {
   const clamped = Math.max(0, Math.floor(remainingSec));
@@ -414,7 +415,7 @@ export interface OnboardingPluginWizardStepProps {
   onSelectGatewayForLogin: (gatewayId: string) => void;
 }
 
-/** Screen 3: Headless Binding Code + Agent/Manual Install Wizard + Online Discovery. */
+/** Screen 3: Reuses Settings' CloudBindGatewaySection + online Gateway auto-discovery. */
 export function OnboardingPluginWizardStep({
   snapshot,
   actions,
@@ -422,12 +423,12 @@ export function OnboardingPluginWizardStep({
   onSelectGatewayForLogin,
 }: OnboardingPluginWizardStepProps): React.ReactElement {
   const relay = snapshot.relayAccount;
-  const bindingCode = relay?.bindingCode ?? null;
-  const [installMode, setInstallMode] = React.useState<'agent' | 'manual'>('agent');
-  const [manualOs, setManualOs] = React.useState<'unix' | 'windows'>('unix');
-  const [manualBindMethod, setManualBindMethod] = React.useState<'code' | 'browser'>('code');
-  const [includeCode, setIncludeCode] = React.useState(true);
+  const [bindTab, setBindTab] = React.useState<'agent' | 'manual'>('agent');
+  const [localBindingCode, setLocalBindingCode] = React.useState<RelayBindingCodeView | null>(
+    relay?.bindingCode ?? null,
+  );
   const [codeBusy, setCodeBusy] = React.useState(false);
+  const [codeError, setCodeError] = React.useState<string | null>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
   const baselineIdsRef = React.useRef<Set<string>>(
@@ -435,14 +436,37 @@ export function OnboardingPluginWizardStep({
   );
   const autoRequestedRef = React.useRef(false);
 
-  const isCodeActive = Boolean(bindingCode && bindingCode.expiresAtMs > nowMs);
+  React.useEffect(() => {
+    if (relay?.bindingCode) {
+      setLocalBindingCode(relay.bindingCode);
+    }
+  }, [relay?.bindingCode]);
+
+  const activeBindingCode = relay?.bindingCode ?? localBindingCode;
+  const bindingRemainingSec = activeBindingCode
+    ? Math.max(0, Math.floor((activeBindingCode.expiresAtMs - nowMs) / 1000))
+    : 0;
+  const isCodeActive = Boolean(activeBindingCode && bindingRemainingSec > 0);
 
   const handleGenerateCode = React.useCallback(async (): Promise<void> => {
     if (!actions.onRelayCreateBindingCode || codeBusy) return;
     setCodeBusy(true);
+    setCodeError(null);
     try {
-      await actions.onRelayCreateBindingCode(900);
-      setNowMs(Date.now());
+      const res = await actions.onRelayCreateBindingCode(DEFAULT_BIND_TTL_SEC);
+      if (res.ok && res.preAuthKey) {
+        const ttlSec = res.ttlSec ?? DEFAULT_BIND_TTL_SEC;
+        setNowMs(Date.now());
+        setLocalBindingCode({
+          preAuthKey: res.preAuthKey,
+          expiresAtMs: res.expiresAtMs ?? Date.now() + ttlSec * 1000,
+          ttlSec,
+        });
+      } else if (!res.ok) {
+        setCodeError(res.message || t('settings.cloudCreateCodeFailed'));
+      } else {
+        setNowMs(Date.now());
+      }
     } finally {
       setCodeBusy(false);
     }
@@ -469,199 +493,52 @@ export function OnboardingPluginWizardStep({
     (inst) => !baselineIdsRef.current.has(inst.instanceId) && (inst.online ?? inst.activePopHealthy),
   );
 
-  const copyWithFeedback = async (id: string, text: string): Promise<void> => {
+  const handleCopy = async (id: string, text: string): Promise<void> => {
+    if (!text) return;
     const ok = await actions.onCopy(text);
     if (ok) {
       setCopiedId(id);
       actions.onNotify(t('settings.cloudBindingCodeCopied'));
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1600);
     }
   };
-
-  const preAuthKey = bindingCode?.preAuthKey ?? '';
-  const agentPrompt = includeCode
-    ? preAuthKey
-      ? t('settings.cloudBindAgentPrompt', { key: preAuthKey })
-      : t('settings.cloudBindAgentPromptPlaceholder')
-    : t('settings.onboardWizardAgentLoginPrompt');
-  const installCmd = manualOs === 'windows' ? INSTALL_WIN_CMD : INSTALL_UNIX_CMD;
-  const stdinBindCmd =
-    manualOs === 'windows'
-      ? `'${preAuthKey || '<BINDING_CODE>'}' | hermes-flux-relay up --auth-key-stdin`
-      : `printf '%s\\n' '${preAuthKey || '<BINDING_CODE>'}' | hermes-flux-relay up --auth-key-stdin`;
 
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-plugin-wizard">
       <div className="flex items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-section font-semibold text-foreground">{t('settings.onboardWizardTitle')}</h3>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h3 className="text-title font-semibold text-foreground">{t('settings.cloudBindHeading')}</h3>
           <p className="text-caption text-muted-foreground">
             {t('settings.onboardWizardSubtitle', { email: relay?.email || '' })}
           </p>
         </div>
-        <Button type="button" variant="ghost" size="xs" data-testid="onboard-wizard-skip-btn" onClick={onSkip}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="shrink-0 whitespace-nowrap"
+          data-testid="onboard-wizard-skip-btn"
+          onClick={onSkip}
+        >
           {t('settings.onboardSkipWizard')}
         </Button>
       </div>
 
-      <SegmentedControl
-        variant="tabs"
-        ariaLabel={t('settings.onboardWizardTitle')}
-        value={installMode}
-        options={[
-          { value: 'agent', label: t('settings.cloudBindTabAgent') },
-          { value: 'manual', label: t('settings.cloudBindTabManual') },
-        ]}
-        onChange={(v) => setInstallMode(v)}
+      <CloudBindGatewaySection
+        activeBindingCode={activeBindingCode}
+        bindingRemainingSec={bindingRemainingSec}
+        codeBusy={codeBusy}
+        codeError={codeError}
+        canGenerateCode={Boolean(actions.onRelayCreateBindingCode)}
+        onGenerateBindingCode={() => void handleGenerateCode()}
+        bindTab={bindTab}
+        onBindTabChange={setBindTab}
+        copiedId={copiedId}
+        onCopy={(id, text) => void handleCopy(id, text)}
+        showOnlineHint={Boolean(discovered)}
+        hideHeading
+        hideGuidance={Boolean(discovered)}
       />
-
-      {installMode === 'agent' ? (
-        <div className="flex flex-col gap-3">
-          <Surface level="card" padding="normal" className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-foreground">{t('settings.cloudBindingCodeLabel')}</span>
-              <span className="font-code text-caption text-muted-foreground">
-                {bindingCode
-                  ? isCodeActive
-                    ? t('settings.cloudBindingCodeValidity', {
-                        time: formatCountdownMmSs((bindingCode.expiresAtMs - nowMs) / 1000),
-                      })
-                    : t('settings.cloudBindingCodeExpired')
-                  : t('settings.loading')}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 truncate rounded-inner bg-background px-3 py-2 font-code text-caption text-foreground">
-                {preAuthKey || '…'}
-              </code>
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                disabled={!preAuthKey}
-                onClick={() => void copyWithFeedback('code', preAuthKey)}
-              >
-                {copiedId === 'code' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                <span>{t('settings.cloudCopyBtn')}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={codeBusy}
-                onClick={() => void handleGenerateCode()}
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-              </Button>
-            </div>
-          </Surface>
-
-          <Surface level="card" padding="normal" className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-aux font-semibold text-foreground">
-                <Bot size={15} aria-hidden="true" />
-                <span>{t('settings.cloudBindAgentDesc')}</span>
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-muted-foreground">{t('settings.onboardWizardAgentToggle')}</span>
-              <Switch checked={includeCode} onCheckedChange={setIncludeCode} />
-            </div>
-            <div className="rounded-inner bg-background p-3 text-caption text-foreground">{agentPrompt}</div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={includeCode && !preAuthKey}
-              data-testid="onboard-copy-agent-prompt-btn"
-              onClick={() => void copyWithFeedback('agent', agentPrompt)}
-            >
-              <Copy size={13} aria-hidden="true" />
-              <span>{t('settings.cloudBindAgentCopyBtn')}</span>
-            </Button>
-          </Surface>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <Surface level="card" padding="normal" className="flex flex-col gap-2">
-            <span className="text-aux font-semibold text-foreground">{t('settings.onboardWizardStep1Title')}</span>
-            <SegmentedControl
-              variant="compact"
-              ariaLabel={t('settings.onboardWizardStep1Title')}
-              value={manualOs}
-              options={[
-                { value: 'unix', label: 'Linux / macOS' },
-                { value: 'windows', label: 'Windows PowerShell' },
-              ]}
-              onChange={(v) => setManualOs(v)}
-            />
-            <code className="break-all rounded-inner bg-background p-2 font-code text-caption text-foreground">
-              {installCmd}
-            </code>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-muted-foreground">{t('settings.onboardWizardStep1Hint')}</span>
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                onClick={() => void copyWithFeedback('install', installCmd)}
-              >
-                <Copy size={12} aria-hidden="true" />
-                <span>{t('settings.onboardWizardCopyCmdBtn')}</span>
-              </Button>
-            </div>
-          </Surface>
-
-          <Surface level="card" padding="normal" className="flex flex-col gap-2">
-            <span className="text-aux font-semibold text-foreground">{t('settings.onboardWizardStep2Title')}</span>
-            <SegmentedControl
-              variant="compact"
-              ariaLabel={t('settings.onboardWizardStep2Title')}
-              value={manualBindMethod}
-              options={[
-                { value: 'code', label: t('settings.onboardWizardBindCodeTab') },
-                { value: 'browser', label: t('settings.onboardWizardBindBrowserTab') },
-              ]}
-              onChange={(v) => setManualBindMethod(v)}
-            />
-            {manualBindMethod === 'code' ? (
-              <>
-                <p className="text-caption text-muted-foreground">{t('settings.onboardWizardStdinDesc')}</p>
-                <code className="break-all rounded-inner bg-background p-2 font-code text-caption text-foreground">
-                  {stdinBindCmd}
-                </code>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => void copyWithFeedback('stdin', stdinBindCmd)}
-                >
-                  <Copy size={12} aria-hidden="true" />
-                  <span>{t('settings.onboardWizardCopyCmdBtn')}</span>
-                </Button>
-              </>
-            ) : (
-              <>
-                <p className="text-caption text-muted-foreground">{t('settings.onboardWizardBrowserDesc')}</p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 rounded-inner bg-background p-2 font-code text-caption text-foreground">
-                    hermes-flux-relay login
-                  </code>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => void copyWithFeedback('login', 'hermes-flux-relay login')}
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    <span>{t('settings.cloudCopyBtn')}</span>
-                  </Button>
-                </div>
-              </>
-            )}
-          </Surface>
-        </div>
-      )}
 
       {discovered ? (
         <Surface
@@ -689,18 +566,14 @@ export function OnboardingPluginWizardStep({
             type="button"
             variant="default"
             size="sm"
+            className="hf-onboard-cloud-cta shrink-0 whitespace-nowrap"
             data-testid="onboard-discovered-login-btn"
             onClick={() => onSelectGatewayForLogin(`relay_${discovered.instanceId}`)}
           >
             {t('settings.onboardWizardGoLoginBtn')}
           </Button>
         </Surface>
-      ) : (
-        <div className="flex items-center gap-2 rounded-card border border-border-subtle bg-card px-3 py-2 text-caption text-muted-foreground">
-          <span className="size-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />
-          <span>{t('settings.onboardWizardWaiting')}</span>
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }

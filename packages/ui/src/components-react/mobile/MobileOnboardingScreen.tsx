@@ -23,6 +23,7 @@ export function MobileOnboardingScreen({
   return (
     <section
       className="m-onboarding-page m-no-swipe"
+      data-flux-island=""
       data-testid="mobile-onboarding-page"
       aria-label={t('settings.onboardTitle')}
     >

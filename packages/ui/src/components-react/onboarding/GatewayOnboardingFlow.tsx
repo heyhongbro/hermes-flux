@@ -72,6 +72,7 @@ export function GatewayOnboardingFlow({
     return (
       <div
         className={isMobile ? 'm-onboarding-page__panel' : 'hf-onboard-center-card'}
+        data-flux-island=""
         data-testid="gateway-onboarding-flow"
         data-screen="direct"
       >
@@ -139,7 +140,7 @@ export function GatewayOnboardingFlow({
     }
 
     return (
-      <div className="hf-onboard-center-card" data-testid="gateway-onboarding-flow" data-screen={screen}>
+      <div className="hf-onboard-center-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen={screen}>
         {stepContent}
       </div>
     );
@@ -233,7 +234,7 @@ export function GatewayOnboardingFlow({
   }
 
   return (
-    <div className="hf-onboard-split-card" data-testid="gateway-onboarding-flow" data-screen="connect">
+    <div className="hf-onboard-split-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen="connect">
       <div className="hf-onboard-split-left">
         <div className="mb-4 flex items-center gap-3">
           <BrandSwiftMark variant="badge" motion="static" size={40} />

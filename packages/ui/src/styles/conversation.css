@@ -10069,6 +10069,10 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   gap: 20px;
 }
 
+.hf-onboard-center-card[data-screen="plugin-wizard"] {
+  max-width: 640px;
+}
+
 .hf-onboard-url-combo {
   display: flex;
   align-items: stretch;

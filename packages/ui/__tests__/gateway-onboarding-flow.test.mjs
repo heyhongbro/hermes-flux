@@ -605,6 +605,8 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       ctrl.rerender();
       assert.equal(calls.otpVerify, 1);
       assert.ok(findByTestId(ctrl.getTree(), 'onboard-plugin-wizard'));
+      assert.ok(findByTestId(ctrl.getTree(), 'cloud-bind-section'));
+      assert.ok(findByTestId(ctrl.getTree(), 'cloud-copy-agent-prompt-btn'));
       assert.equal(calls.codeCreate, 1);
 
       // Tick 4s -> triggers polling refresh and discovers a new online instance
