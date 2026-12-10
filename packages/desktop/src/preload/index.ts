@@ -155,6 +155,23 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     instanceId: string;
     displayName: string | null;
   }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayUpdateInstanceRoutes?: (input: {
+    instanceId: string;
+    endpoints: readonly Partial<import('@hermes-flux/core').GatewayEndpointConfig>[];
+    routePolicy?: import('@hermes-flux/core').GatewayRoutePolicy;
+  }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayUpsertDirectInstance?: (input: {
+    installId: string;
+    hostname?: string;
+    displayName?: string | null;
+    endpoints: readonly Partial<import('@hermes-flux/core').GatewayEndpointConfig>[];
+    routePolicy?: import('@hermes-flux/core').GatewayRoutePolicy;
+  }) => Promise<{
+    ok: boolean;
+    instanceId?: string;
+    status?: import('../main/relayAccountService.js').RelayAccountStatusView;
+    error?: string;
+  }>;
   relayUnbindInstance?: (input: {
     instanceId: string;
   }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
@@ -170,6 +187,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   relayConnectInstance?: (input: {
     instanceId: string;
     gwPubKeyHex?: string;
+    keyEpoch?: number;
     label?: string;
   }) => Promise<import('../main/relayAccountService.js').RelayConnectResult>;
   relayDisconnectInstance?: (instanceId: string) => Promise<boolean>;
@@ -255,6 +273,8 @@ const bridge: HermesDesktopBridge = {
   relayVerifyOtp: (input) => ipcRenderer.invoke('relay:verify-otp', input),
   relayCreatePreAuthKey: (input) => ipcRenderer.invoke('relay:create-pre-auth-key', input),
   relayRenameInstance: (input) => ipcRenderer.invoke('relay:rename-instance', input),
+  relayUpdateInstanceRoutes: (input) => ipcRenderer.invoke('relay:update-instance-routes', input),
+  relayUpsertDirectInstance: (input) => ipcRenderer.invoke('relay:upsert-direct-instance', input),
   relayUnbindInstance: (input) => ipcRenderer.invoke('relay:unbind-instance', input),
   relayRevokeDevice: (input) => ipcRenderer.invoke('relay:revoke-device', input),
   relayLogout: () => ipcRenderer.invoke('relay:account-logout'),

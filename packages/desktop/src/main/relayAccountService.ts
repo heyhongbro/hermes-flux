@@ -11,6 +11,8 @@ import {
   normalizeControlPlaneUrl,
   RelayAccountError,
   type BinaryWsTransportFactory,
+  type GatewayEndpointConfig,
+  type GatewayRoutePolicy,
   type IRpcSocket,
   type RelayAccountClient,
   type RelayAccountDevice,
@@ -100,6 +102,18 @@ export interface DesktopRelayAccountService {
     instanceId: string;
     displayName: string | null;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  updateInstanceRoutes(input: {
+    instanceId: string;
+    endpoints: readonly Partial<GatewayEndpointConfig>[];
+    routePolicy?: GatewayRoutePolicy;
+  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  upsertDirectInstance(input: {
+    installId: string;
+    hostname?: string;
+    displayName?: string | null;
+    endpoints: readonly Partial<GatewayEndpointConfig>[];
+    routePolicy?: GatewayRoutePolicy;
+  }): Promise<{ ok: boolean; instanceId?: string; status?: RelayAccountStatusView; error?: string }>;
   unbindInstance(input: {
     instanceId: string;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -111,6 +125,7 @@ export interface DesktopRelayAccountService {
   connectInstance(input: {
     instanceId: string;
     gwPubKeyHex?: string;
+    keyEpoch?: number;
     label?: string;
   }): Promise<RelayConnectResult>;
   disconnectInstance(instanceId: string): boolean;
@@ -187,38 +202,51 @@ export function createDesktopRelayAccountService(deps: {
     return parseJsonSafe<StoredAccountSession>(await store.getSecret(RELAY_SESSION_SECRET_KEY));
   }
 
-  async function readPinnedGwKeys(): Promise<Record<string, string>> {
+  interface PinnedGwKeyEntry {
+    gwPubKeyHex: string;
+    keyEpoch: number;
+  }
+
+  async function readPinnedGwKeys(): Promise<Record<string, PinnedGwKeyEntry>> {
     const store = deps.getSecretStore();
     const parsed = parseJsonSafe<unknown>(
       await store.getSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY),
     );
-    const out: Record<string, string> = Object.create(null);
+    const out: Record<string, PinnedGwKeyEntry> = Object.create(null);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
     for (const [k, v] of Object.entries(parsed)) {
+      const key = k.trim().toLowerCase();
       if (typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v)) {
-        out[k.trim().toLowerCase()] = v.toLowerCase();
+        out[key] = { gwPubKeyHex: v.toLowerCase(), keyEpoch: 1 };
+      } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const obj = v as Record<string, unknown>;
+        const pub = typeof obj.gwPubKeyHex === 'string' ? obj.gwPubKeyHex.trim().toLowerCase() : '';
+        const epoch = typeof obj.keyEpoch === 'number' && Number.isFinite(obj.keyEpoch) ? obj.keyEpoch : 1;
+        if (/^[0-9a-f]{64}$/.test(pub)) {
+          out[key] = { gwPubKeyHex: pub, keyEpoch: epoch };
+        }
       }
     }
     return out;
   }
 
-  async function savePinnedGwKeys(pins: Record<string, string>): Promise<void> {
+  async function savePinnedGwKeys(pins: Record<string, PinnedGwKeyEntry>): Promise<void> {
     await deps.getSecretStore().setSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY, JSON.stringify(pins));
   }
 
   let pinWriteQueue: Promise<void> = Promise.resolve();
 
-  function commitPinnedGwKey(normId: string, normGwHex: string): Promise<void> {
+  function commitPinnedGwKey(normId: string, normGwHex: string, keyEpoch = 1): Promise<void> {
     const run = async (): Promise<void> => {
       const latest = await readPinnedGwKeys();
       const existing = latest[normId];
-      if (existing && existing !== normGwHex) {
+      if (existing && existing.gwPubKeyHex !== normGwHex && keyEpoch <= existing.keyEpoch) {
         throw new Error(
           `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
         );
       }
-      if (!existing) {
-        latest[normId] = normGwHex;
+      if (!existing || existing.gwPubKeyHex !== normGwHex || keyEpoch > existing.keyEpoch) {
+        latest[normId] = { gwPubKeyHex: normGwHex, keyEpoch: Math.max(1, keyEpoch) };
         await savePinnedGwKeys(latest);
       }
     };
@@ -473,6 +501,41 @@ export function createDesktopRelayAccountService(deps: {
       });
     },
 
+    async updateInstanceRoutes(input) {
+      return runAuthenticatedStatusMutation(async (session) => {
+        await accountClient.updateInstanceRoutes({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          instanceId: input.instanceId,
+          endpoints: input.endpoints,
+          routePolicy: input.routePolicy,
+        });
+      });
+    },
+
+    async upsertDirectInstance(input) {
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in' };
+      }
+      try {
+        const upserted = await accountClient.upsertDirectInstance({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          installId: input.installId,
+          hostname: input.hostname,
+          displayName: input.displayName,
+          endpoints: input.endpoints,
+          routePolicy: input.routePolicy,
+        });
+        const identity = await ensureClientIdentity();
+        const status = await buildStatusFromSession(session, identity);
+        return { ok: true, instanceId: upserted.instanceId, status };
+      } catch (err) {
+        return handleAuthMutationError(err);
+      }
+    },
+
     async unbindInstance(input) {
       return runAuthenticatedStatusMutation(async (session) => {
         await accountClient.unbindInstance({
@@ -552,16 +615,18 @@ export function createDesktopRelayAccountService(deps: {
       const task = (async (): Promise<RelayConnectResult> => {
         try {
           let gwPubKeyHex = input.gwPubKeyHex?.trim() || '';
+          let remoteKeyEpoch = input.keyEpoch;
           if (!gwPubKeyHex) {
             const me = await accountClient.getMe({
               controlPlaneUrl: session.controlPlaneUrl,
               sessionToken: session.sessionToken,
             });
-            const found = me.instances.find((i) => i.instanceId === input.instanceId);
+            const found = me.instances.find((i) => i.instanceId.trim().toLowerCase() === normId);
             if (!found) {
               return { ok: false, error: `Gateway instance not found: ${input.instanceId}` };
             }
             gwPubKeyHex = found.gwPubKeyHex;
+            if (remoteKeyEpoch === undefined) remoteKeyEpoch = found.keyEpoch ?? 1;
           }
 
           const normGwHex = gwPubKeyHex.trim().toLowerCase();
@@ -569,11 +634,26 @@ export function createDesktopRelayAccountService(deps: {
             return { ok: false, error: `Invalid gwPubKeyHex for instance "${normId}"` };
           }
           const pins = await readPinnedGwKeys();
-          if (pins[normId] && pins[normId] !== normGwHex) {
-            return {
-              ok: false,
-              error: `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
-            };
+          const pinned = pins[normId];
+          if (pinned && pinned.gwPubKeyHex !== normGwHex && remoteKeyEpoch === undefined) {
+            const me = await accountClient.getMe({
+              controlPlaneUrl: session.controlPlaneUrl,
+              sessionToken: session.sessionToken,
+            });
+            const found = me.instances.find((i) => i.instanceId.trim().toLowerCase() === normId);
+            if (found && found.gwPubKeyHex.trim().toLowerCase() === normGwHex) {
+              remoteKeyEpoch = found.keyEpoch ?? 1;
+            }
+          }
+          const effectiveEpoch = remoteKeyEpoch ?? pinned?.keyEpoch ?? 1;
+          if (pinned && pinned.gwPubKeyHex !== normGwHex) {
+            if (effectiveEpoch <= pinned.keyEpoch) {
+              return {
+                ok: false,
+                error: `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
+              };
+            }
+            deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
           }
 
           await accountClient.authorizeDevice({
@@ -603,7 +683,7 @@ export function createDesktopRelayAccountService(deps: {
             transportFactory,
           });
           await client.connect();
-          await commitPinnedGwKey(normId, normGwHex);
+          await commitPinnedGwKey(normId, normGwHex, effectiveEpoch);
           activePopMeta.set(normId, {
             popId: assign.primaryPop.popId,
             regionId: assign.primaryPop.regionId,

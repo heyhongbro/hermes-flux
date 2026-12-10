@@ -9,6 +9,7 @@ import {
 } from '@hermes-flux/core';
 import { createNodeBinaryWsTransport } from '../../dist/main/nodeBinaryWsTransport.mjs';
 import { createDesktopRelayAccountService } from '../../dist/main/relayAccountService.mjs';
+import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 import { createDesktopRelaySocketFactory } from '../../dist/renderer/gateway/relayRpcSocket.mjs';
 import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
 import { createSettingsRelayController } from '../../dist/renderer/services/settingsRelayActions.mjs';

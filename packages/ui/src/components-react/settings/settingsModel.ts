@@ -402,11 +402,27 @@ export interface RelayBindingCodeView {
   readonly ttlSec: number;
 }
 
+export interface RelayEndpointView {
+  readonly id: string;
+  readonly kind: 'lan' | 'public' | 'tailscale' | 'custom-direct';
+  readonly url: string;
+  readonly label?: string | null;
+  readonly priority?: number;
+  readonly enabled: boolean;
+}
+
+export type RelayRoutePolicyView = 'auto' | 'direct-only' | 'relay-only' | `pinned:${string}`;
+
 export interface RelayAccountInstanceView {
   readonly instanceId: string;
+  readonly installId?: string | null;
   readonly hostname: string;
   readonly displayName?: string | null;
   readonly gwPubKeyHex: string;
+  readonly keyEpoch?: number;
+  readonly hasRelay?: boolean;
+  readonly endpoints?: readonly RelayEndpointView[];
+  readonly routePolicy?: RelayRoutePolicyView;
   readonly activePopId: string | null;
   readonly activePopRegion: string | null;
   readonly activePopHealthy: boolean;
@@ -818,6 +834,11 @@ export interface SettingsActions {
   onRelayVerifyOtp?: (input: { controlPlaneUrl?: string; email: string; code: string }) => Promise<SettingsActionResult>;
   onRelayCreateBindingCode?: (ttlSec?: number) => Promise<SettingsActionResult & { preAuthKey?: string; expiresAtMs?: number; ttlSec?: number }>;
   onRelayRenameInstance?: (instanceId: string, displayName: string | null) => Promise<SettingsActionResult>;
+  onRelayUpdateInstanceRoutes?: (
+    instanceId: string,
+    endpoints: readonly Partial<RelayEndpointView>[],
+    routePolicy?: RelayRoutePolicyView,
+  ) => Promise<SettingsActionResult>;
   onRelayUnbindInstance?: (instanceId: string) => Promise<SettingsActionResult>;
   onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
   onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;

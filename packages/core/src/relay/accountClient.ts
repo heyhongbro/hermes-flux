@@ -1,3 +1,5 @@
+import type { GatewayEndpointConfig, GatewayRoutePolicy } from '../gateway/types.js';
+
 export const DEFAULT_RELAY_CONTROL_PLANE_URL = 'https://cloud.hermesflux.com';
 
 export interface RelayAccountUser {
@@ -39,9 +41,14 @@ export interface RelayOtpRequestResult {
 
 export interface RelayAccountInstance {
   readonly instanceId: string;
+  readonly installId?: string | null;
   readonly hostname: string;
   readonly displayName?: string | null;
   readonly gwPubKeyHex: string;
+  readonly keyEpoch?: number;
+  readonly hasRelay?: boolean;
+  readonly endpoints?: readonly GatewayEndpointConfig[];
+  readonly routePolicy?: GatewayRoutePolicy;
   readonly activePopId: string | null;
   readonly standbyPopId: string | null;
   readonly activePopRegion: string | null;
@@ -124,6 +131,35 @@ export interface RelayAccountClient {
     instanceId: string;
     displayName: string | null;
   }): Promise<{ ok: boolean; instanceId: string; displayName: string | null }>;
+  updateInstanceRoutes(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    instanceId: string;
+    endpoints: readonly Partial<GatewayEndpointConfig>[];
+    routePolicy?: GatewayRoutePolicy;
+  }): Promise<{
+    ok: boolean;
+    instanceId: string;
+    endpoints: readonly GatewayEndpointConfig[];
+    routePolicy: GatewayRoutePolicy;
+  }>;
+  upsertDirectInstance(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    installId: string;
+    hostname?: string;
+    displayName?: string | null;
+    endpoints: readonly Partial<GatewayEndpointConfig>[];
+    routePolicy?: GatewayRoutePolicy;
+  }): Promise<{
+    ok: boolean;
+    instanceId: string;
+    installId: string;
+    displayName: string | null;
+    endpoints: readonly GatewayEndpointConfig[];
+    routePolicy: GatewayRoutePolicy;
+    hasRelay: boolean;
+  }>;
   unbindInstance(input: {
     controlPlaneUrl?: string;
     sessionToken: string;
@@ -239,7 +275,7 @@ async function callControlPlane<T>(
   opts: {
     controlPlaneUrl?: string;
     path: string;
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     sessionToken?: string;
     body?: Record<string, unknown>;
   },
@@ -327,6 +363,48 @@ export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): R
           body: { displayName: input.displayName },
         },
       );
+    },
+
+    async updateInstanceRoutes(input) {
+      return callControlPlane<{
+        ok: boolean;
+        instanceId: string;
+        endpoints: readonly GatewayEndpointConfig[];
+        routePolicy: GatewayRoutePolicy;
+      }>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: `/v1/me/instances/${encodeURIComponent(input.instanceId)}/endpoints`,
+        method: 'PUT',
+        sessionToken: input.sessionToken,
+        body: {
+          endpoints: input.endpoints,
+          ...(input.routePolicy ? { routePolicy: input.routePolicy } : {}),
+        },
+      });
+    },
+
+    async upsertDirectInstance(input) {
+      return callControlPlane<{
+        ok: boolean;
+        instanceId: string;
+        installId: string;
+        displayName: string | null;
+        endpoints: readonly GatewayEndpointConfig[];
+        routePolicy: GatewayRoutePolicy;
+        hasRelay: boolean;
+      }>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/me/instances/direct',
+        method: 'POST',
+        sessionToken: input.sessionToken,
+        body: {
+          installId: input.installId,
+          ...(input.hostname !== undefined ? { hostname: input.hostname } : {}),
+          ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+          endpoints: input.endpoints,
+          ...(input.routePolicy ? { routePolicy: input.routePolicy } : {}),
+        },
+      });
     },
 
     async unbindInstance(input) {

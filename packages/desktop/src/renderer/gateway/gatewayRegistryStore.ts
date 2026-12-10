@@ -27,8 +27,11 @@ import {
   type CredentialRecord,
   type CredentialRef,
   type CredentialSource,
+  type GatewayEndpointConfig,
+  type GatewayEndpointKind,
   type GatewayInstanceConfig,
   type GatewayRouteKind,
+  type GatewayRoutePolicy,
 } from '@hermes-flux/core';
 import {
   safeSetItem,
@@ -50,6 +53,7 @@ export interface RegistryStorageLike extends StorageWriteTarget {
 }
 
 const VALID_ROUTES = new Set<GatewayRouteKind>(['direct', 'lan', 'relay']);
+const VALID_ENDPOINT_KINDS = new Set<GatewayEndpointKind>(['lan', 'public', 'tailscale', 'custom-direct']);
 
 function resolveReadableStorage(storage?: RegistryStorageLike | null): RegistryStorageLike | null {
   if (storage === null) return null;
@@ -96,12 +100,55 @@ function sanitizeGatewayConfig(raw: unknown): GatewayInstanceConfig | null {
     const rObj = rec.relay as Record<string, unknown>;
     const instanceId = typeof rObj.instanceId === 'string' ? rObj.instanceId.trim() : '';
     const gwPubKey = typeof rObj.gwPubKey === 'string' ? rObj.gwPubKey.trim() : '';
+    const keyEpoch =
+      typeof rObj.keyEpoch === 'number' && Number.isFinite(rObj.keyEpoch) ? rObj.keyEpoch : undefined;
     const regionHint =
       typeof rObj.regionHint === 'string' && rObj.regionHint.trim()
         ? rObj.regionHint.trim()
         : undefined;
     if (instanceId && gwPubKey) {
-      relay = { instanceId, gwPubKey, ...(regionHint ? { regionHint } : {}) };
+      relay = {
+        instanceId,
+        gwPubKey,
+        ...(keyEpoch !== undefined ? { keyEpoch } : {}),
+        ...(regionHint ? { regionHint } : {}),
+      };
+    }
+  }
+
+  let endpoints: GatewayEndpointConfig[] | undefined;
+  if (Array.isArray(rec.endpoints)) {
+    const cleanEps: GatewayEndpointConfig[] = [];
+    for (const item of rec.endpoints) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const ep = item as Record<string, unknown>;
+      const epUrl = typeof ep.url === 'string' ? ep.url.trim() : '';
+      const epId = typeof ep.id === 'string' ? ep.id.trim() : '';
+      if (!epUrl || !epId) continue;
+      const epKind =
+        typeof ep.kind === 'string' && VALID_ENDPOINT_KINDS.has(ep.kind as GatewayEndpointKind)
+          ? (ep.kind as GatewayEndpointKind)
+          : 'custom-direct';
+      const epLabel = typeof ep.label === 'string' && ep.label.trim() ? ep.label.trim() : undefined;
+      const epPriority =
+        typeof ep.priority === 'number' && Number.isFinite(ep.priority) ? ep.priority : undefined;
+      cleanEps.push({
+        id: epId,
+        kind: epKind,
+        url: epUrl,
+        ...(epLabel ? { label: epLabel } : {}),
+        ...(epPriority !== undefined ? { priority: epPriority } : {}),
+        enabled: ep.enabled !== false,
+      });
+    }
+    endpoints = cleanEps;
+  }
+
+  let routePolicy: GatewayRoutePolicy | undefined;
+  if (typeof rec.routePolicy === 'string') {
+    const rp = rec.routePolicy.trim();
+    if (rp === 'auto' || rp === 'direct-only' || rp === 'relay-only' || rp.startsWith('pinned:')) {
+      routePolicy = rp as GatewayRoutePolicy;
     }
   }
 
@@ -116,6 +163,8 @@ function sanitizeGatewayConfig(raw: unknown): GatewayInstanceConfig | null {
     ...(credentialRef ? { credentialRef } : {}),
     ...(installId ? { installId } : {}),
     ...(fingerprint ? { fingerprint } : {}),
+    ...(endpoints ? { endpoints } : {}),
+    ...(routePolicy ? { routePolicy } : {}),
     ...(relay ? { relay } : {}),
   };
 }

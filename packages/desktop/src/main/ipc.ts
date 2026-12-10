@@ -239,6 +239,27 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
     (_event, input: { instanceId: string; displayName: string | null }) =>
       relayAccountService.renameInstance(input),
   );
+  ipcMain.removeHandler('relay:update-instance-routes');
+  ipcMain.handle(
+    'relay:update-instance-routes',
+    (_event, input: { instanceId: string; endpoints: readonly Record<string, unknown>[]; routePolicy?: string }) =>
+      relayAccountService.updateInstanceRoutes(input as Parameters<typeof relayAccountService.updateInstanceRoutes>[0]),
+  );
+  ipcMain.removeHandler('relay:upsert-direct-instance');
+  ipcMain.handle(
+    'relay:upsert-direct-instance',
+    (
+      _event,
+      input: {
+        installId: string;
+        hostname?: string;
+        displayName?: string | null;
+        endpoints: readonly Record<string, unknown>[];
+        routePolicy?: string;
+      },
+    ) =>
+      relayAccountService.upsertDirectInstance(input as Parameters<typeof relayAccountService.upsertDirectInstance>[0]),
+  );
   ipcMain.removeHandler('relay:unbind-instance');
   ipcMain.handle(
     'relay:unbind-instance',
@@ -258,7 +279,7 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   ipcMain.removeHandler('relay:connect-instance');
   ipcMain.handle(
     'relay:connect-instance',
-    (_event, input: { instanceId: string; gwPubKeyHex?: string; label?: string }) =>
+    (_event, input: { instanceId: string; gwPubKeyHex?: string; keyEpoch?: number; label?: string }) =>
       relayAccountService.connectInstance(input),
   );
   ipcMain.removeHandler('relay:disconnect-instance');

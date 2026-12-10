@@ -27,6 +27,19 @@ export type GatewayInstanceId = string;
 
 export type GatewayRouteKind = 'direct' | 'lan' | 'relay';
 
+export type GatewayEndpointKind = 'lan' | 'public' | 'tailscale' | 'custom-direct';
+
+export type GatewayRoutePolicy = 'auto' | 'direct-only' | 'relay-only' | `pinned:${string}`;
+
+export interface GatewayEndpointConfig {
+  readonly id: string;
+  readonly kind: GatewayEndpointKind;
+  readonly url: string;
+  readonly label?: string | null;
+  readonly priority?: number;
+  readonly enabled: boolean;
+}
+
 export type GatewayProtocolMode = 'classic' | 'canonical';
 
 export type GatewayHealthStatus = 'connected' | 'reconnecting' | 'syncing' | 'offline';
@@ -36,6 +49,7 @@ export type AggregateGatewayHealth = 'connected' | 'partial' | 'reconnecting' | 
 export interface GatewayRelayConfig {
   readonly instanceId: string;
   readonly gwPubKey: string;
+  readonly keyEpoch?: number;
   readonly regionHint?: string;
 }
 
@@ -50,6 +64,8 @@ export interface GatewayInstanceConfig {
   fingerprint?: string;
   enabled?: boolean;
   routeKind?: GatewayRouteKind;
+  endpoints?: readonly GatewayEndpointConfig[];
+  routePolicy?: GatewayRoutePolicy;
   relay?: GatewayRelayConfig;
 }
 

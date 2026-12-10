@@ -24,6 +24,7 @@ import { Input } from '../primitives/Input.js';
 import { SegmentedControl } from './SegmentedControl.js';
 import { SettingField, SettingInset, SettingRow, SettingSection, SettingTwoColumn } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
+import { CloudInstanceRoutesEditor } from './CloudInstanceRoutesEditor.js';
 import type {
   RelayAccountInstanceView,
   RelayAccountSnapshot,
@@ -125,6 +126,7 @@ export function CloudSettingsPanel({
   const [reauthInstanceId, setReauthInstanceId] = React.useState<string | null>(null);
   const [reauthUsername, setReauthUsername] = React.useState('');
   const [reauthPassword, setReauthPassword] = React.useState('');
+  const [routesInstanceId, setRoutesInstanceId] = React.useState<string | null>(null);
   const [confirmRevokeDeviceId, setConfirmRevokeDeviceId] = React.useState<string | null>(null);
   const [rowBusyId, setRowBusyId] = React.useState<string | null>(null);
   const [panelError, setPanelError] = React.useState<string | null>(null);
@@ -152,6 +154,7 @@ export function CloudSettingsPanel({
       setReauthInstanceId(null);
       setReauthUsername('');
       setReauthPassword('');
+      setRoutesInstanceId(null);
       setConfirmUnbindId(null);
       setConfirmRevokeDeviceId(null);
       setRenamingId(null);
@@ -759,12 +762,12 @@ export function CloudSettingsPanel({
   const manualUnixInstall = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
   const manualWinInstall = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
   const manualUpCommand = activeBindingCode
-    ? `printf "%s\\n" "${activeBindingCode.preAuthKey}" | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119`
-    : 'hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119';
+    ? `printf "%s\\n" "${activeBindingCode.preAuthKey}" | hermes-flux-relay up --auth-key-stdin`
+    : 'hermes-flux-relay up --auth-key-stdin';
   const manualWinUpCommand = activeBindingCode
-    ? `'${activeBindingCode.preAuthKey}' | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119`
-    : "'<BINDING_CODE>' | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119";
-  const manualServeCommand = 'hermes-flux-relay serve --gateway-addr 127.0.0.1:9119';
+    ? `'${activeBindingCode.preAuthKey}' | hermes-flux-relay up --auth-key-stdin`
+    : "'<BINDING_CODE>' | hermes-flux-relay up --auth-key-stdin";
+  const manualServeCommand = 'hermes-flux-relay serve';
   const manualBrowserCommand = 'hermes-flux-relay login';
   const manualCommandRows = [
     {
@@ -1035,6 +1038,21 @@ export function CloudSettingsPanel({
                         </Button>
                       ) : null}
 
+                      {actions.onRelayUpdateInstanceRoutes ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          data-testid={`cloud-routes-btn-${inst.instanceId}`}
+                          onClick={() =>
+                            setRoutesInstanceId(routesInstanceId === inst.instanceId ? null : inst.instanceId)
+                          }
+                        >
+                          <Globe size={12} aria-hidden="true" />
+                          {t('settings.cloudRoutesBtn')}
+                        </Button>
+                      ) : null}
+
                       {actions.onRelayRenameInstance && !isRenaming ? (
                         <Button
                           type="button"
@@ -1119,6 +1137,16 @@ export function CloudSettingsPanel({
                         </Button>
                       </div>
                     </form>
+                  ) : null}
+
+                  {routesInstanceId === inst.instanceId && actions.onRelayUpdateInstanceRoutes ? (
+                    <CloudInstanceRoutesEditor
+                      instance={inst}
+                      busy={Boolean(rowBusyId)}
+                      onSetRowBusy={setRowBusyId}
+                      onSetPanelError={setPanelError}
+                      onUpdateInstanceRoutes={actions.onRelayUpdateInstanceRoutes}
+                    />
                   ) : null}
 
                   {isConfirmingUnbind ? (

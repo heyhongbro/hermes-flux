@@ -19,6 +19,8 @@
  */
 
 import {
+  arbitrateRoute,
+  buildRelaySyntheticOrigin,
   classifyConnectionError,
   GatewayConnectionPool,
   aggregateMultiGatewaySnapshots,
@@ -26,10 +28,12 @@ import {
   type AggregatedMultiGatewayView,
   type AgentProfile,
   type ClientCapabilitiesParams,
+  type GatewayEndpointConfig,
   type GatewayInstanceConfig,
   type GatewayInstanceId,
   type GatewayPoolHealthSummary,
   type GatewayRestProxyRequest,
+  type GatewayRouteKind,
   type GatewayRuntimeSlot,
   type GatewaySnapshotSlice,
   type GroupRoomSummary,
@@ -37,6 +41,8 @@ import {
   type IncomingServerRequest,
   type NormalizedSession,
   type ProbeOrWakeResult,
+  type RouteCandidate,
+  type RouteKind,
   type RpcSocketFactory,
   type ServerRequestFrame,
 } from '@hermes-flux/core';
@@ -103,9 +109,62 @@ function detectAuthFailureFlag(res: { message?: string; authError?: boolean }): 
   return classifyConnectionError(res.message) !== 'transient';
 }
 
+function mapEndpointToRouteKind(kind: GatewayEndpointConfig['kind']): RouteKind {
+  if (kind === 'lan') return 'lan';
+  if (kind === 'tailscale') return 'tailscale';
+  return 'custom-direct';
+}
+
+function buildCandidatesForGateway(config: GatewayInstanceConfig): RouteCandidate[] {
+  const policy = config.routePolicy ?? 'auto';
+  const enabledEndpoints = (config.endpoints ?? []).filter((e) => e.enabled && e.url.trim());
+  const out: RouteCandidate[] = [];
+
+  if (policy.startsWith('pinned:')) {
+    const targetId = policy.slice('pinned:'.length);
+    const pinned = enabledEndpoints.find((e) => e.id === targetId);
+    if (pinned) {
+      out.push({ kind: mapEndpointToRouteKind(pinned.kind), target: pinned.url.trim(), priority: pinned.priority ?? 0 });
+    }
+    return out;
+  }
+
+  if (policy !== 'relay-only') {
+    for (const ep of enabledEndpoints) {
+      out.push({
+        kind: mapEndpointToRouteKind(ep.kind),
+        target: ep.url.trim(),
+        priority: ep.priority ?? 0,
+      });
+    }
+    if (
+      config.url.trim() &&
+      config.routeKind !== 'relay' &&
+      !out.some((c) => c.target === config.url.trim())
+    ) {
+      out.push({
+        kind: config.routeKind === 'lan' ? 'lan' : 'custom-direct',
+        target: config.url.trim(),
+        priority: 100,
+      });
+    }
+  }
+
+  if (policy !== 'direct-only' && config.relay?.instanceId) {
+    out.push({
+      kind: 'relay',
+      target: buildRelaySyntheticOrigin(config.relay.instanceId),
+      priority: 1000,
+    });
+  }
+
+  return out;
+}
+
 /** 构建面向 Desktop Renderer 的多网关连接池与聚合视图运行时。 */
 export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiGatewayRuntime {
   const sliceCache = new Map<GatewayInstanceId, SlotSnapshotData>();
+  const activeRouteByGatewayId = new Map<GatewayInstanceId, { url: string; routeKind: GatewayRouteKind }>();
 
   const pool = new GatewayConnectionPool({
     socketFactory: deps.socketFactory,
@@ -118,47 +177,153 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       if (!desktopApi?.authenticateGateway) {
         return { ok: false, message: 'Gateway auth bridge unavailable', authError: false };
       }
-      if (
-        config.routeKind === 'relay' &&
-        config.relay?.instanceId &&
-        desktopApi.relayConnectInstance
-      ) {
-        const relayRes = await desktopApi.relayConnectInstance({
-          instanceId: config.relay.instanceId,
-          gwPubKeyHex: config.relay.gwPubKey,
-        });
-        if (!relayRes.ok) {
-          return {
-            ok: false,
-            message: relayRes.error || 'Relay tunnel connect failed',
-            authError: false,
-          };
+
+      const candidates = buildCandidatesForGateway(config);
+      const hasMultiOrRelay = candidates.length > 1 || (candidates.length === 1 && candidates[0].kind === 'relay');
+
+      if (!hasMultiOrRelay) {
+        const directUrl = candidates[0]?.target || config.url;
+        if (config.routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
+          const relayRes = await desktopApi.relayConnectInstance({
+            instanceId: config.relay.instanceId,
+            gwPubKeyHex: config.relay.gwPubKey,
+            keyEpoch: config.relay.keyEpoch,
+          });
+          if (!relayRes.ok) {
+            return {
+              ok: false,
+              message: relayRes.error || 'Relay tunnel connect failed',
+              authError: false,
+            };
+          }
         }
+        const password = await deps.resolvePassword(config);
+        const res = await desktopApi.authenticateGateway({
+          url: directUrl,
+          username: config.username || '',
+          password,
+        });
+        if (res.ok) {
+          activeRouteByGatewayId.set(config.id, {
+            url: directUrl,
+            routeKind: config.routeKind ?? 'direct',
+          });
+        }
+        return {
+          ok: res.ok,
+          ticket: res.ticket,
+          latency: res.latency,
+          message: res.message,
+          version: res.version,
+          installId: res.installId,
+          authError: !res.ok && detectAuthFailureFlag(res),
+        };
       }
+
       const password = await deps.resolvePassword(config);
-      const res = await desktopApi.authenticateGateway({
-        url: config.url,
-        username: config.username || '',
-        password,
-      });
+      let lastAuthSuccessPayload: {
+        ticket?: string;
+        latency?: number;
+        version?: string;
+        installId?: string;
+        routeKind: GatewayRouteKind;
+        url: string;
+      } | null = null;
+      let sawAuthRejection = false;
+      let lastAuthMessage = '';
+
+      try {
+        await arbitrateRoute({
+          candidates,
+          directBudgetMs: 1500,
+          probe: async (cand) => {
+            const startedAt = Date.now();
+            let targetUrl = cand.target;
+            if (cand.kind === 'relay' && config.relay?.instanceId) {
+              if (!desktopApi.relayConnectInstance) {
+                return { ok: false, latencyMs: 0, error: 'Relay bridge unavailable' };
+              }
+              const relayRes = await desktopApi.relayConnectInstance({
+                instanceId: config.relay.instanceId,
+                gwPubKeyHex: config.relay.gwPubKey,
+                keyEpoch: config.relay.keyEpoch,
+              });
+              if (!relayRes.ok || !relayRes.gatewayUrl) {
+                return {
+                  ok: false,
+                  latencyMs: Date.now() - startedAt,
+                  error: relayRes.error || 'Relay tunnel connect failed',
+                };
+              }
+              targetUrl = relayRes.gatewayUrl;
+            }
+            const res = await desktopApi.authenticateGateway({
+              url: targetUrl,
+              username: config.username || '',
+              password,
+            });
+            const latencyMs = typeof res.latency === 'number' ? res.latency : Date.now() - startedAt;
+            if (!res.ok) {
+              if (detectAuthFailureFlag(res)) sawAuthRejection = true;
+              if (res.message) lastAuthMessage = res.message;
+              return { ok: false, latencyMs, error: res.message || 'Authentication failed' };
+            }
+            if (cand.kind !== 'relay' && config.installId && res.installId && res.installId !== config.installId) {
+              return { ok: false, latencyMs, error: 'Gateway installId mismatch' };
+            }
+            lastAuthSuccessPayload = {
+              ticket: res.ticket,
+              latency: latencyMs,
+              version: res.version,
+              installId: res.installId,
+              routeKind: cand.kind === 'relay' ? 'relay' : cand.kind === 'lan' ? 'lan' : 'direct',
+              url: targetUrl,
+            };
+            return { ok: true, latencyMs };
+          },
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          message: lastAuthMessage || (err instanceof Error ? err.message : String(err)),
+          authError: sawAuthRejection,
+        };
+      }
+
+      if (!lastAuthSuccessPayload) {
+        return {
+          ok: false,
+          message: lastAuthMessage || 'Authentication failed',
+          authError: sawAuthRejection,
+        };
+      }
+      const winner = lastAuthSuccessPayload as {
+        ticket?: string;
+        latency?: number;
+        version?: string;
+        installId?: string;
+        routeKind: GatewayRouteKind;
+        url: string;
+      };
+      activeRouteByGatewayId.set(config.id, { url: winner.url, routeKind: winner.routeKind });
       return {
-        ok: res.ok,
-        ticket: res.ticket,
-        latency: res.latency,
-        message: res.message,
-        version: res.version,
-        installId: res.installId,
-        authError: !res.ok && detectAuthFailureFlag(res),
+        ok: true,
+        ticket: winner.ticket,
+        latency: winner.latency,
+        version: winner.version,
+        installId: winner.installId,
+        authError: false,
       };
     },
     resolveWsUrl: (config, ticket) => {
-      const raw = buildSlotDefaultWsUrl(config.url, ticket);
+      const baseUrl = activeRouteByGatewayId.get(config.id)?.url ?? config.url;
+      const raw = buildSlotDefaultWsUrl(baseUrl, ticket);
       if (!raw) return '';
       const proxy = deps.getDesktopApi()?.proxyWebSocketUrl;
       return proxy ? proxy(raw) : raw;
     },
     executeRestProxy: async (
-      _gatewayId: GatewayInstanceId,
+      gatewayId: GatewayInstanceId,
       config: GatewayInstanceConfig,
       request: GatewayRestProxyRequest,
     ) => {
@@ -166,8 +331,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       if (!desktopApi?.httpProxy) {
         throw new Error('Desktop httpProxy bridge unavailable');
       }
+      const baseUrl = activeRouteByGatewayId.get(gatewayId)?.url ?? config.url;
       return desktopApi.httpProxy({
-        baseUrl: config.url,
+        baseUrl,
         path: request.path,
         method: request.method,
         ticket: request.ticket,
@@ -199,6 +365,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       if (!targetIds.has(existing.gatewayId)) {
         pool.removeGateway(existing.gatewayId);
         sliceCache.delete(existing.gatewayId);
+        activeRouteByGatewayId.delete(existing.gatewayId);
       }
     }
     for (const cfg of configs) {
@@ -296,6 +463,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   }
 
   function dispose(): void {
+    activeRouteByGatewayId.clear();
     unsubHealth();
     unsubEvent();
     unsubServerReq();
@@ -312,7 +480,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     reconnectGateway: (gatewayId) => pool.reconnectGateway(gatewayId),
     wakeSlot: (gatewayId, reason) => pool.wakeSlot(gatewayId, reason),
     disconnectGateway: (gatewayId, manual = true) => pool.disconnectGateway(gatewayId, manual),
-    disconnectAll: (manual = true) => pool.disconnectAll(manual),
+    disconnectAll(manual = true) {
+      activeRouteByGatewayId.clear();
+      pool.disconnectAll(manual);
+    },
     setSlotSlice,
     seedSlotSliceIfEmpty,
     getClient,

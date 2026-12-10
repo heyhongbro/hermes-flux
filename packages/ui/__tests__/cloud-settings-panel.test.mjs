@@ -557,16 +557,15 @@ test('CloudSettingsPanel signed-in: binding code, Agent/Manual tabs, polling cle
     mounted.rerender();
     assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-bind-section').length, 1);
 
-    // Generate client-issued binding code -> Agent prompt contains code, 9119, upgrade cache cleanup, Unix/Windows bind & persistent serve
+    // Generate client-issued binding code -> Agent prompt contains code, upgrade cache cleanup, Unix/Windows bind & Gateway restart hint
     await findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-generate-code-btn')[0].props.onClick();
     mounted.rerender();
     await findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-copy-agent-prompt-btn')[0].props.onClick();
     assert.ok(copied[0].includes('hfr_preauth_secret_123456'));
-    assert.ok(copied[0].includes('9119'));
     assert.ok(copied[0].includes('~/.hermes/relay/bin/'));
-    assert.ok(copied[0].includes('hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119'));
-    assert.ok(copied[0].includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119"));
-    assert.ok(copied[0].includes('hermes-flux-relay serve --gateway-addr 127.0.0.1:9119'));
+    assert.ok(copied[0].includes('hermes-flux-relay up --auth-key-stdin'));
+    assert.ok(copied[0].includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin"));
+    assert.ok(copied[0].includes('hermes-flux-relay serve'));
 
     // Switch to Manual terminal tab
     const manualTabBtn = findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'manual')[0];
@@ -577,12 +576,12 @@ test('CloudSettingsPanel signed-in: binding code, Agent/Manual tabs, polling cle
     );
     assert.ok(manualTabHtml.includes('https://www.hermesflux.com/install-relay.sh'));
     assert.ok(manualTabHtml.includes('https://www.hermesflux.com/install-relay.ps1'));
-    assert.ok(manualTabHtml.includes('hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119'));
+    assert.ok(manualTabHtml.includes('hermes-flux-relay up --auth-key-stdin'));
     assert.ok(
-      manualTabHtml.includes('&#x27;hfr_preauth_secret_123456&#x27; | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119') ||
-        manualTabHtml.includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin --gateway-addr 127.0.0.1:9119"),
+      manualTabHtml.includes('&#x27;hfr_preauth_secret_123456&#x27; | hermes-flux-relay up --auth-key-stdin') ||
+        manualTabHtml.includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin"),
     );
-    assert.ok(manualTabHtml.includes('hermes-flux-relay serve --gateway-addr 127.0.0.1:9119'));
+    assert.ok(manualTabHtml.includes('hermes-flux-relay serve'));
     assert.ok(manualTabHtml.includes('hermes-flux-relay login'));
 
     // Polling tick fires every 4s

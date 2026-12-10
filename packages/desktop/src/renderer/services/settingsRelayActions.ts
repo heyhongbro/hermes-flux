@@ -4,7 +4,9 @@ import {
   DEFAULT_RELAY_CONTROL_PLANE_URL,
   deriveGatewayShortLabel,
   isRelaySyntheticUrl,
+  type GatewayEndpointConfig,
   type GatewayInstanceConfig,
+  type GatewayRoutePolicy,
   type RelayAccountInstance,
 } from '@hermes-flux/core';
 import type {
@@ -59,6 +61,7 @@ export interface SettingsRelayController {
     | 'onRelayVerifyOtp'
     | 'onRelayCreateBindingCode'
     | 'onRelayRenameInstance'
+    | 'onRelayUpdateInstanceRoutes'
     | 'onRelayUnbindInstance'
     | 'onRelayRevokeDevice'
   >;
@@ -117,9 +120,14 @@ export function createSettingsRelayController(
         : {}),
       instances: view.instances.map((inst) => ({
         instanceId: inst.instanceId,
+        ...(inst.installId !== undefined ? { installId: inst.installId } : {}),
         hostname: inst.hostname,
         ...(inst.displayName !== undefined ? { displayName: inst.displayName } : {}),
         gwPubKeyHex: inst.gwPubKeyHex,
+        ...(inst.keyEpoch !== undefined ? { keyEpoch: inst.keyEpoch } : {}),
+        ...(inst.hasRelay !== undefined ? { hasRelay: inst.hasRelay } : {}),
+        ...(inst.endpoints !== undefined ? { endpoints: inst.endpoints } : {}),
+        ...(inst.routePolicy !== undefined ? { routePolicy: inst.routePolicy } : {}),
         activePopId: inst.activePopId,
         activePopRegion: inst.activePopRegion,
         activePopHealthy: inst.activePopHealthy,
@@ -179,19 +187,59 @@ export function createSettingsRelayController(
 
     for (const inst of instances) {
       const entryId = `relay_${inst.instanceId}`;
-      const existing = nextConfigs.find((c) => c.id === entryId);
+      const byEntry = nextConfigs.find((c) => c.id === entryId);
+      const byInstall =
+        !byEntry && inst.installId
+          ? nextConfigs.find((c) => c.installId && c.installId === inst.installId)
+          : undefined;
+      const existing = byEntry ?? byInstall;
+      if (byInstall && byInstall.id !== entryId) {
+        nextConfigs = nextConfigs.filter((c) => c.id !== byInstall.id);
+      }
+
+      const cloudEndpoints = [...(inst.endpoints ?? [])];
+      if (
+        existing &&
+        existing.url.trim() &&
+        !isRelaySyntheticUrl(existing.url) &&
+        !cloudEndpoints.some((e) => e.url === existing.url.trim().replace(/\/+$/, ''))
+      ) {
+        const cleanUrl = existing.url.trim().replace(/\/+$/, '');
+        cloudEndpoints.unshift({
+          id: 'ep_local',
+          kind: existing.routeKind === 'lan' ? 'lan' : 'custom-direct',
+          url: cleanUrl,
+          label: existing.name || 'Direct',
+          priority: 0,
+          enabled: true,
+        });
+      }
+
+      const hasRelay = inst.hasRelay ?? Boolean(inst.gwPubKeyHex);
+      const primaryUrl = hasRelay
+        ? buildRelaySyntheticOrigin(inst.instanceId)
+        : cloudEndpoints.find((e) => e.enabled)?.url ?? existing?.url ?? '';
+
       const nextEntry: GatewayInstanceConfig = {
         ...(existing ?? {}),
         id: entryId,
-        name: inst.displayName || inst.hostname || inst.instanceId,
-        url: buildRelaySyntheticOrigin(inst.instanceId),
+        name: inst.displayName || inst.hostname || existing?.name || inst.instanceId,
+        url: primaryUrl,
+        ...(inst.installId ? { installId: inst.installId } : {}),
         enabled: existing ? existing.enabled !== false : true,
-        routeKind: 'relay',
-        relay: {
-          instanceId: inst.instanceId,
-          gwPubKey: inst.gwPubKeyHex,
-          ...(inst.activePopRegion ? { regionHint: inst.activePopRegion } : {}),
-        },
+        routeKind: hasRelay ? 'relay' : existing?.routeKind ?? 'direct',
+        endpoints: cloudEndpoints,
+        routePolicy: inst.routePolicy ?? existing?.routePolicy ?? 'auto',
+        ...(hasRelay
+          ? {
+              relay: {
+                instanceId: inst.instanceId,
+                gwPubKey: inst.gwPubKeyHex,
+                ...(inst.keyEpoch !== undefined ? { keyEpoch: inst.keyEpoch } : {}),
+                ...(inst.activePopRegion ? { regionHint: inst.activePopRegion } : {}),
+              },
+            }
+          : {}),
       };
       nextConfigs = upsertGatewayConfig(nextConfigs, nextEntry);
     }
@@ -417,6 +465,32 @@ export function createSettingsRelayController(
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
         const res = await renameInstance({ instanceId, displayName });
+        if (!res.ok || !res.status) {
+          const msg = res.error || deps.t('settings.cloudActionFailed');
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
+        }
+        applyStatusView(res.status);
+        if (res.status.loggedIn) {
+          await syncCloudInstancesToGateways(res.status.instances, { autoConnect: false });
+        }
+        deps.render();
+        return { ok: true };
+      },
+
+      onRelayUpdateInstanceRoutes: async (instanceId, endpoints, routePolicy) => {
+        const updateRoutes = deps.getDesktopApi()?.relayUpdateInstanceRoutes;
+        if (!updateRoutes) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        const res = await updateRoutes({
+          instanceId,
+          endpoints: endpoints as readonly Partial<GatewayEndpointConfig>[],
+          routePolicy: routePolicy as GatewayRoutePolicy | undefined,
+        });
         if (!res.ok || !res.status) {
           const msg = res.error || deps.t('settings.cloudActionFailed');
           snapshot = { ...snapshot, busy: false, error: msg };
