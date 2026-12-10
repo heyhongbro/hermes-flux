@@ -345,6 +345,8 @@ function renderGatewayOnboarding(props: MiddlePodProps): string {
       flex-direction: column;
       gap: 20px;
     ">
+      <div id="react-onboarding-host"></div>
+      <div class="gateway-onboarding-legacy-fallback" style="display: flex; flex-direction: column; gap: 20px;">
       <!-- Header -->
       <div style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px;">
         <div style="margin-bottom: 4px; display: flex; align-items: center; justify-content: center;">
@@ -506,6 +508,7 @@ function renderGatewayOnboarding(props: MiddlePodProps): string {
           <span style="font-size: 12.5px; font-weight: 600; color: var(--text-main);">${t('gateway.onboardingCloudEntry')}</span>
           <span style="font-size: 11px; color: var(--text-secondary);">${t('gateway.onboardingCloudHint')}</span>
         </button>
+      </div>
       </div>
     </div>
   `;

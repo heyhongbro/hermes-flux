@@ -1081,7 +1081,7 @@ const renderCoordinator = createRenderCoordinator({
   getLeftRailSnapshot: () => getLeftRailSnapshot(), createLeftRailActions: () => createLeftRailActions(),
   getPromptNavigatorSnapshot: () => getPromptNavigatorSnapshot(), createPromptNavigatorActions: () => createPromptNavigatorActions(),
   setPromptNavigatorUpdateHandler: (handler) => promptNavigatorManager.setUpdateHandler(handler), rebuildPromptEntries: () => rebuildPromptEntries(), syncPromptNavigatorMeta: () => syncPromptNavigatorMeta(),
-  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
+  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   syncAgentPresenceHost: () => syncAgentPresenceHost(), syncInteractiveHosts: () => interactiveWiring?.syncHosts(), syncAgentPresence: () => syncAgentPresence(),
   captureStreamAnchor: () => captureStreamAnchor(), applyStreamAnchor: (anchor, pin) => applyStreamAnchor(anchor, pin), stabilizeStreamAnchor: (anchor) => stabilizeStreamAnchor(anchor),
   isStreamNearBottom: (stream) => isStreamNearBottom(stream), syncStreamBottomInset: () => syncStreamBottomInset(), settleInitialBottom: () => settleInitialBottom(), bindEvents: () => bindEvents(),

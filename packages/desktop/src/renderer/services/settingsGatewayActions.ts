@@ -436,8 +436,10 @@ export function createSettingsGatewayController(
           await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
         } else if (deps.connectGatewayInstance) {
           await deps.connectGatewayInstance(gatewayId);
+        } else if (deps.syncConfiguredGateways) {
+          await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
         } else {
-          await deps.syncConfiguredGateways?.({ configs, connectIds: [gatewayId] });
+          await deps.connect();
         }
         deps.render();
       },

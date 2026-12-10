@@ -33,6 +33,7 @@ import type {
 } from './mobileShellModel.js';
 import { MobileEntityRow } from './MobileEntityRow.js';
 import { MobileBotHubScreen } from './MobileBotHubScreen.js';
+import { GatewayOnboardingFlow } from '../onboarding/GatewayOnboardingFlow.js';
 import type { MobileActionSheetState, MobileModelOption } from './types.js';
 
 export interface MobileHomeScreenProps {
@@ -419,16 +420,21 @@ export function MobileHomeScreen({
         <div className="m-home__scroll">
         {!gatewayConnected &&
         (connectionPhase === undefined || connectionPhase === 'unconfigured') ? (
-          <button
-            type="button"
-            className="m-home__offline-banner"
-            onClick={onOpenSettings}
-          >
-            <span className="m-home__offline-text">
-              {gatewayConnecting ? t('mobile.settings.statusConnecting') : t('mobile.home.offlineTitle')}
-            </span>
-            <span className="m-home__offline-action">{t('mobile.home.offlineAction')}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="m-home__offline-banner"
+              onClick={onOpenSettings}
+            >
+              <span className="m-home__offline-text">
+                {gatewayConnecting ? t('mobile.settings.statusConnecting') : t('mobile.home.offlineTitle')}
+              </span>
+              <span className="m-home__offline-action">{t('mobile.home.offlineAction')}</span>
+            </button>
+            {allProfiles.length === 0 && sessionsSection.items.length === 0 ? (
+              <GatewayOnboardingFlow variant="mobile" snapshot={settingsSnapshot} actions={settingsActions} />
+            ) : null}
+          </>
         ) : null}
 
         {backgroundWaitingSummaries.length > 0 && onSelectWaitingSummary ? (

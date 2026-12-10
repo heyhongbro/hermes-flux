@@ -220,6 +220,12 @@ export {
   type ConnectionPillLayout,
 } from './components-react/ConnectionStatusPill.js';
 export * from './components-react/settings/index.js';
+export {
+  GatewayOnboardingFlow,
+  type GatewayOnboardingFlowProps,
+  type OnboardingScreenId,
+} from './components-react/onboarding/GatewayOnboardingFlow.js';
+export { mountGatewayOnboarding } from './components-react/onboarding/mount.js';
 export * from './components-react/learning/index.js';
 export { getStatusBarSnapshot, getTitlebarSnapshot } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';

@@ -48,6 +48,7 @@ import {
 } from '@hermes-flux/core';
 import {
   mountSettingsModal,
+  mountGatewayOnboarding,
   type BotDetailTab,
   type SettingsSectionId,
   type SettingsSnapshot,
@@ -171,6 +172,7 @@ export interface SettingsDataService {
   /** 关闭设置中心的唯一出口（含脏稿拦截）；全局快捷键与标题栏都必须走这里。 */
   requestSettingsExit(target?: BotExitTarget): void;
   syncReactSettings(): void;
+  syncReactOnboarding(): void;
   getSettingsController(): ReturnType<typeof createSettingsController>;
   getProviderAdminController(): ReturnType<typeof createProviderAdminController>;
   getBotManagementController(): ReturnType<typeof createBotManagementController>;
@@ -181,6 +183,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
 
   let updateReactSettings: (() => void) | null = null;
   let lastSettingsSnapshotJson = '';
+  let updateReactOnboarding: (() => void) | null = null;
+  let mountedOnboardingHost: HTMLElement | null = null;
+  let lastOnboardingSnapshotJson = '';
+  let onboardingCloudLoaded = false;
   let settingsController: ReturnType<typeof createSettingsController> | null = null;
   let providerAdminController: ReturnType<typeof createProviderAdminController> | null = null;
   let botManagementController: ReturnType<typeof createBotManagementController> | null = null;
@@ -1410,6 +1416,41 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     updateReactSettings();
   }
 
+  function syncReactOnboarding(): void {
+    if (typeof document === 'undefined') return;
+    const host = document.getElementById('react-onboarding-host');
+    if (!host || !host.isConnected) {
+      updateReactOnboarding = null;
+      mountedOnboardingHost = null;
+      lastOnboardingSnapshotJson = '';
+      return;
+    }
+    if (!onboardingCloudLoaded) {
+      onboardingCloudLoaded = true;
+      ensureSettingsSectionData('cloud');
+    }
+    if (mountedOnboardingHost !== host || !updateReactOnboarding) {
+      mountedOnboardingHost = host;
+      updateReactOnboarding = mountGatewayOnboarding(host, getSettingsSnapshot, createSettingsActions(), {
+        onDismissOnboarding: () => {
+          const st = deps.getState();
+          st.isSettingsOpen = true;
+          st.settingsSection = 'cloud';
+          ensureSettingsSectionData('cloud', true);
+          deps.render();
+        },
+      });
+      host.closest('.gateway-onboarding-card')?.setAttribute('data-react-mounted', 'true');
+      lastOnboardingSnapshotJson = JSON.stringify(getSettingsSnapshot());
+      return;
+    }
+    host.closest('.gateway-onboarding-card')?.setAttribute('data-react-mounted', 'true');
+    const snapshotJson = JSON.stringify(getSettingsSnapshot());
+    if (snapshotJson === lastOnboardingSnapshotJson) return;
+    lastOnboardingSnapshotJson = snapshotJson;
+    updateReactOnboarding();
+  }
+
   return {
     scopedProfileName,
     subscriptionProfileName,
@@ -1423,6 +1464,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     createSettingsActions,
     requestSettingsExit,
     syncReactSettings,
+    syncReactOnboarding,
     getSettingsController,
     getProviderAdminController,
     getBotManagementController,

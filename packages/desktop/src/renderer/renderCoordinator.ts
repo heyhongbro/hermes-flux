@@ -178,8 +178,9 @@ export interface RenderCoordinatorDeps {
   syncPromptNavigatorMeta: () => void;
   syncPromptNavigator: () => void;
 
-  // 设置中心
+  // 设置中心与引导流程
   syncReactSettings: () => void;
+  syncReactOnboarding?: () => void;
   ensureSettingsSectionData: (section: SettingsSectionId) => void;
 
   // 在场指示器与连接胶囊
@@ -1333,6 +1334,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
     }
 
+    deps.syncReactOnboarding?.();
     deps.bindEvents();
 
     if (!activeMobile) {
