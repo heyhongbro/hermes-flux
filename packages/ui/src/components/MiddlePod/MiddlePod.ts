@@ -346,7 +346,7 @@ function renderGatewayOnboarding(props: MiddlePodProps): string {
       gap: 20px;
     ">
       <div id="react-onboarding-host"></div>
-      <div class="gateway-onboarding-legacy-fallback" style="display: flex; flex-direction: column; gap: 20px;">
+      <div class="gateway-onboarding-legacy-fallback">
       <!-- Header -->
       <div style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px;">
         <div style="margin-bottom: 4px; display: flex; align-items: center; justify-content: center;">

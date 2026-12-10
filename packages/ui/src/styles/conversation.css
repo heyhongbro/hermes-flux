@@ -9902,8 +9902,14 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   box-shadow: none !important;
 }
 
+.gateway-onboarding-legacy-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .gateway-onboarding-card[data-react-mounted="true"] > .gateway-onboarding-legacy-fallback {
-  display: none;
+  display: none !important;
 }
 
 .hf-onboard-split-card {

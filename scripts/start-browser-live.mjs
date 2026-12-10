@@ -1257,6 +1257,15 @@ async function start() {
           },
         };
         try {
+          const bootParams = new URLSearchParams(location.search);
+          if (bootParams.get('reset') === '1') {
+            localStorage.clear();
+            sessionStorage.clear();
+            bootParams.delete('reset');
+            const nextSearch = bootParams.toString();
+            const nextUrl = location.pathname + (nextSearch ? '?' + nextSearch : '') + location.hash;
+            history.replaceState(null, '', nextUrl);
+          }
           // 网关地址与用户名只能由用户在连接面板填写，首次启动不注入任何默认值
           if (!localStorage.getItem('hermes_flux_profile')) {
             localStorage.setItem('hermes_flux_profile', 'default');

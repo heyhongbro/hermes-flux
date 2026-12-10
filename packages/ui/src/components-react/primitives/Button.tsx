@@ -14,7 +14,7 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
       default: 'btn-tint-primary',
       secondary: 'bg-secondary text-secondary-foreground border-border-subtle hover:bg-card-hover',
       outline: 'border-border bg-transparent text-foreground hover:bg-card-hover',
-      ghost: 'text-foreground hover:bg-card-hover',
+      ghost: 'bg-transparent text-foreground hover:bg-card-hover',
       destructive: 'btn-tint-destructive',
     },
     /*
