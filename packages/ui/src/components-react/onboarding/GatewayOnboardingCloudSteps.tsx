@@ -230,6 +230,8 @@ export function OnboardingCloudAuthStep({
         <Button
           type="button"
           variant="default"
+          size="lg"
+          className="hf-onboard-cloud-cta w-full"
           disabled={busy || joined.length < OTP_LENGTH}
           data-testid="onboard-verify-otp-btn"
           onClick={() => void submitOtpCode(joined)}
@@ -272,21 +274,13 @@ export function OnboardingCloudAuthStep({
       <div className="flex items-center justify-between gap-2">
         <Button type="button" variant="ghost" size="sm" className="-ml-2" data-testid="onboard-back-direct-btn" onClick={onBack}>
           <ChevronLeft size={14} aria-hidden="true" />
-          <span>{t('settings.onboardBackToDirect')}</span>
+          <span>{t(isMobile ? 'settings.onboardMobileBackWelcome' : 'settings.onboardBackToDirect')}</span>
         </Button>
         <Badge variant="outline">
           <ShieldCheck size={12} aria-hidden="true" />
           <span>{t('settings.onboardE2eeBadge')}</span>
         </Badge>
       </div>
-
-      {isMobile && authMode === 'otp' ? (
-        <Surface level="card" padding="normal" className="flex flex-col gap-2">
-          <span className="text-aux font-semibold text-foreground">{t('settings.cloudIntroTitle')}</span>
-          <span className="text-caption text-muted-foreground">{t('settings.cloudValueNatDesc')}</span>
-          <span className="text-caption text-muted-foreground">{t('settings.cloudValueE2eeDesc')}</span>
-        </Surface>
-      ) : null}
 
       <div className="flex flex-col items-center gap-2 text-center">
         <BrandSwiftMark variant="badge" motion="static" size={48} />
@@ -320,7 +314,7 @@ export function OnboardingCloudAuthStep({
               type="submit"
               variant="default"
               size="lg"
-              className="w-full"
+              className="hf-onboard-cloud-cta w-full"
               disabled={busy || !email.trim()}
               data-testid="onboard-send-otp-btn"
             >
@@ -387,7 +381,7 @@ export function OnboardingCloudAuthStep({
               type="submit"
               variant="default"
               size="lg"
-              className="w-full"
+              className="hf-onboard-cloud-cta w-full"
               disabled={busy || !email.trim() || !password}
               data-testid="onboard-cloud-login-btn"
             >

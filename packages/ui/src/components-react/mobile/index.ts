@@ -86,6 +86,7 @@ export {
   type MobileApprovalModeSheetProps,
 } from './MobileApprovalModeSheet.js';
 export { MobileHomeScreen, type MobileHomeScreenProps } from './MobileHomeScreen.js';
+export { MobileOnboardingScreen, type MobileOnboardingScreenProps } from './MobileOnboardingScreen.js';
 export { MobileNewChatSheet, type MobileNewChatSheetProps } from './MobileNewChatSheet.js';
 export { MobileConversationScreen, type MobileConversationScreenProps } from './MobileConversationScreen.js';
 export { MobileSubagentSheet, type MobileSubagentSheetProps } from './MobileSubagentSheet.js';

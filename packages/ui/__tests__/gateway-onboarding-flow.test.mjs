@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../dist/i18n/index.js';
-import { GatewayOnboardingFlow, renderMiddlePod } from '../dist/index.js';
+import {
+  DEFAULT_MOBILE_SECTIONS_COLLAPSED,
+  GatewayOnboardingFlow,
+  MobileHomeScreen,
+  MobileOnboardingScreen,
+  buildMobileHomeModel,
+  renderMiddlePod,
+} from '../dist/index.js';
 
 function createReactHookDriver() {
   const slots = new Map();
@@ -334,6 +341,93 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   );
   assert.ok(!mobileHtml.includes('hf-onboard-split-card'));
   assert.ok(mobileHtml.includes('onboard-cloud-entry-btn'));
+  assert.ok(mobileHtml.includes('onboard-mobile-direct-entry-btn'));
+
+  // Standalone MobileOnboardingScreen renders full-page onboarding without home tabs/sections
+  const standaloneHtml = renderToStaticMarkup(
+    React.createElement(MobileOnboardingScreen, {
+      settingsSnapshot: createBaseSnapshot(),
+      settingsActions: actions,
+      onOpenSettings: () => {},
+    }),
+  );
+  assert.ok(standaloneHtml.includes('mobile-onboarding-page'));
+  assert.ok(standaloneHtml.includes('mobile-onboarding-settings-btn'));
+  assert.ok(!standaloneHtml.includes('m-home__offline-banner'));
+
+  // MobileHomeScreen is decoupled from GatewayOnboardingFlow even when profiles/sessions are empty
+  const emptyHomeModel = buildMobileHomeModel({
+    activeSessionId: '',
+    profiles: [],
+    groups: [],
+    sessions: [],
+    profileName: 'default',
+    searchQuery: '',
+    collapsed: DEFAULT_MOBILE_SECTIONS_COLLAPSED,
+    nowMs: 1_760_000_000_000,
+  });
+  const homeHtml = renderToStaticMarkup(
+    React.createElement(MobileHomeScreen, {
+      homeTab: 'chats',
+      model: emptyHomeModel,
+      allProfiles: [],
+      groupAvatars: [],
+      activeBotName: '',
+      gatewayConnected: false,
+      gatewayConnecting: false,
+      connectionPhase: 'unconfigured',
+      searchOpen: false,
+      settingsSnapshot: createBaseSnapshot(),
+      modelDetails: [],
+      onSelectHomeTab: () => {},
+      onSelectBotSubpage: () => {},
+      onOpenSettings: () => {},
+      onOpenSettingsGateway: () => {},
+      onOpenSearch: () => {},
+      onCloseSearch: () => {},
+      onSearchChange: () => {},
+      onOpenNewChat: () => {},
+      onToggleSection: () => {},
+      onSelectBot: () => {},
+      onSelectGroup: () => {},
+      onSelectSession: () => {},
+      onOpenActionSheet: () => {},
+      settingsActions: actions,
+    }),
+  );
+  assert.ok(!homeHtml.includes('gateway-onboarding-flow'));
+});
+
+test('Mobile GatewayOnboardingFlow switches cleanly between Cloud welcome and dedicated Direct screen', () => {
+  setLocale('zh-CN');
+  const actions = {
+    onNotify: () => {},
+    onCopy: async () => true,
+    onTestGateway: () => {},
+    onConnectGateway: () => {},
+  };
+  const driver = createReactHookDriver();
+  const ctrl = driver.mount(() =>
+    React.createElement(GatewayOnboardingFlow, {
+      snapshot: createBaseSnapshot(),
+      actions,
+      variant: 'mobile',
+    }),
+  );
+  try {
+    assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'));
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'), null);
+    findByTestId(ctrl.getTree(), 'onboard-mobile-direct-entry-btn').props.onClick();
+    ctrl.rerender();
+    assert.ok(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'));
+    assert.ok(findByTestId(ctrl.getTree(), 'onboard-direct-host'));
+    findByTestId(ctrl.getTree(), 'onboard-mobile-back-btn').props.onClick();
+    ctrl.rerender();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'), null);
+    assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'));
+  } finally {
+    ctrl.unmount();
+  }
 });
 
 test('GatewayOnboardingDirectForm handles ws:// conversion, testConnection, and direct add+connect', async () => {

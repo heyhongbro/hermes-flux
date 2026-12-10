@@ -36,6 +36,7 @@ export interface GatewayOnboardingDirectFormProps {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   compact?: boolean;
+  submitVariant?: 'default' | 'secondary';
 }
 
 /**
@@ -45,6 +46,7 @@ export function GatewayOnboardingDirectForm({
   snapshot,
   actions,
   compact = false,
+  submitVariant = 'secondary',
 }: GatewayOnboardingDirectFormProps): React.ReactElement {
   const initial = splitGatewayUrl(snapshot.gateway.url);
   const [protocol, setProtocol] = React.useState<GatewayProtocol>(initial.protocol);
@@ -250,7 +252,7 @@ export function GatewayOnboardingDirectForm({
         ) : null}
       </div>
 
-      <div className={compact ? 'flex items-center gap-3 pt-2' : 'mt-auto flex items-center gap-3 pt-6'}>
+      <div className={compact ? 'flex items-center gap-3 pt-2' : 'mt-auto flex items-center gap-3 pt-4'}>
         <Button
           type="button"
           variant="outline"
@@ -263,9 +265,9 @@ export function GatewayOnboardingDirectForm({
         </Button>
         <Button
           type="submit"
-          variant="default"
+          variant={submitVariant}
           size={compact ? 'default' : 'lg'}
-          className="flex-1"
+          className={submitVariant === 'secondary' ? 'flex-1 border-border-strong' : 'flex-1'}
           disabled={isBusy}
           data-testid="onboard-connect-btn"
         >

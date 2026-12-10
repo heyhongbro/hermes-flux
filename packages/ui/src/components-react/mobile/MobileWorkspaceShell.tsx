@@ -44,6 +44,7 @@ import {
   type SwipeLockAxis,
 } from './mobileShellModel.js';
 import { MobileHomeScreen } from './MobileHomeScreen.js';
+import { MobileOnboardingScreen } from './MobileOnboardingScreen.js';
 import { MobileConversationScreen } from './MobileConversationScreen.js';
 import { MobileModelPickerSheet } from './MobileMorphingComposer.js';
 import { MobileApprovalModeSheet } from './MobileApprovalModeSheet.js';
@@ -224,8 +225,17 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
   }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen]);
 
+  const isMobileOnboardingActive =
+    !snapshot.gatewayConnected &&
+    !snapshot.gatewayConnecting &&
+    (snapshot.connectionPhase === undefined || snapshot.connectionPhase === 'unconfigured') &&
+    snapshot.allProfiles.length === 0 &&
+    snapshot.homeModel.sessionsSection.items.length === 0 &&
+    (snapshot.settingsSnapshot.gateways?.length ?? 0) === 0 &&
+    !snapshot.settingsSnapshot.gateway.url.trim();
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (anySheetOpen || snapshot.settingsOpen || snapshot.searchOpen || snapshot.botSubpage !== null) return;
+    if (isMobileOnboardingActive || anySheetOpen || snapshot.settingsOpen || snapshot.searchOpen || snapshot.botSubpage !== null) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     if (shouldIgnoreSwipeTarget(event.target)) return;
 
@@ -556,6 +566,14 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         onInterruptTurn={actions.onInterruptTurn}
       />
 
+      {isMobileOnboardingActive ? (
+        <MobileOnboardingScreen
+          settingsSnapshot={snapshot.settingsSnapshot}
+          settingsActions={actions.settingsActions}
+          onOpenSettings={actions.onOpenSettings}
+        />
+      ) : null}
+
       <MobileSettingsPage
         open={snapshot.settingsOpen}
         subpage={snapshot.settingsSubpage}
@@ -604,7 +622,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         />
       ) : null}
 
-      {snapshot.connectionPhase !== undefined &&
+      {!isMobileOnboardingActive &&
+      snapshot.connectionPhase !== undefined &&
       (snapshot.activePane !== 'stage' || snapshot.settingsOpen || snapshot.botSubpage !== null) &&
       !(snapshot.settingsOpen && snapshot.settingsSubpage === 'gateway') ? (
         <div className="m-conn-floating-host">
