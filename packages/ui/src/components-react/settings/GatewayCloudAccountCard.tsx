@@ -1,12 +1,6 @@
 import * as React from 'react';
-import { ArrowRight, Cloud, Lock, LogOut, RefreshCw, Smartphone } from 'lucide-react';
+import { ArrowRight, Cloud, LogOut, RefreshCw, Smartphone } from 'lucide-react';
 import { t } from '../../i18n/index.js';
-import {
-  MultiDeviceSyncIcon,
-  RelayTunnelIcon,
-  ZeroKnowledgeShieldIcon,
-} from '../../icons/OnboardingIcons.js';
-import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import type { RelayAccountSnapshot } from './settingsModel.js';
@@ -21,22 +15,9 @@ export interface GatewayCloudAccountCardProps {
   onLogout: () => Promise<void> | void;
 }
 
-function formatPitchFeature(text: string): React.ReactNode {
-  const sepIdx = text.indexOf('：') >= 0 ? text.indexOf('：') : text.indexOf(':');
-  if (sepIdx <= 0) return text;
-  const lead = text.slice(0, sepIdx + 1);
-  const rest = text.slice(sepIdx + 1).trimStart();
-  return (
-    <>
-      <strong className="font-semibold text-foreground">{lead}</strong>{' '}
-      <span className="text-muted-foreground">{rest}</span>
-    </>
-  );
-}
-
 /**
- * Cloud account status / attraction banner embedded cleanly at the top of Gateway Settings.
- * - Signed out: shows persuasive Cloud value pitch + single CTA entering the Level-2 auth subpage.
+ * Cloud account status / compact banner embedded at the top of Gateway Settings.
+ * - Signed out: single-row summary + compact Sign in / Register CTA on the right.
  * - Signed in: shows email + synced gateway summary + Devices / Sync / Logout (no plan, quota, or URL).
  */
 export function GatewayCloudAccountCard({
@@ -55,62 +36,28 @@ export function GatewayCloudAccountCard({
   if (!signedIn) {
     return (
       <div
-        className="hf-onboard-mobile-cloud-hero"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3"
         data-testid="gateway-cloud-pitch-card"
       >
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="hf-onboard-cloud-badge">
-              <Cloud size={12} aria-hidden="true" />
-              <span>{t('settings.gatewayCloudPitchTitle')}</span>
-            </span>
-            <Badge variant="outline">
-              <Lock size={11} aria-hidden="true" />
-              <span>{t('settings.onboardE2eeBadge')}</span>
-            </Badge>
-          </div>
-          <p className="pt-1 text-aux leading-relaxed text-secondary-foreground">
-            {t('settings.gatewayCloudPitchDesc')}
-          </p>
+        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
+          <Cloud size={15} className="text-primary shrink-0" aria-hidden="true" />
+          <span className="text-body font-semibold text-foreground shrink-0">
+            {t('settings.gatewayCloudPitchTitle')}
+          </span>
+          <span className="text-caption text-muted-foreground truncate">
+            {t('settings.gatewayCloudPitchCompact')}
+          </span>
         </div>
-
-        <div className="hf-onboard-feature-list">
-          <div className="hf-onboard-feature-list-item">
-            <span className="hf-onboard-feature-icon hf-onboard-feature-icon--compact" data-tone="network">
-              <RelayTunnelIcon size={16} />
-            </span>
-            <span className="text-caption leading-snug text-foreground">
-              {formatPitchFeature(t('settings.gatewayCloudPitchNat'))}
-            </span>
-          </div>
-          <div className="hf-onboard-feature-list-item">
-            <span className="hf-onboard-feature-icon hf-onboard-feature-icon--compact" data-tone="sync">
-              <MultiDeviceSyncIcon size={16} />
-            </span>
-            <span className="text-caption leading-snug text-foreground">
-              {formatPitchFeature(t('settings.gatewayCloudPitchSync'))}
-            </span>
-          </div>
-          <div className="hf-onboard-feature-list-item">
-            <span className="hf-onboard-feature-icon hf-onboard-feature-icon--compact" data-tone="security">
-              <ZeroKnowledgeShieldIcon size={16} />
-            </span>
-            <span className="text-caption leading-snug text-foreground">
-              {formatPitchFeature(t('settings.gatewayCloudPitchE2ee'))}
-            </span>
-          </div>
-        </div>
-
         <Button
           type="button"
           variant="default"
-          size="lg"
-          className="hf-onboard-cloud-cta w-full justify-center gap-2"
+          size="sm"
+          className="shrink-0"
           data-testid="gateway-cloud-login-btn"
           onClick={onOpenCloudLogin}
         >
-          <span>{t('settings.gatewayCloudLoginBtn')}</span>
-          <ArrowRight size={15} aria-hidden="true" />
+          <span>{t('settings.gatewayCloudLoginBtnShort')}</span>
+          <ArrowRight size={14} aria-hidden="true" />
         </Button>
       </div>
     );

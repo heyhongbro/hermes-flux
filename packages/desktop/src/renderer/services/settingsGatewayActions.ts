@@ -353,18 +353,33 @@ export function createSettingsGatewayController(
         }
         const seeded = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
 
+        const enabledEndpoints = endpoints.filter((e) => e.enabled);
+        const urlsToProbe = enabledEndpoints.length > 0 ? enabledEndpoints.map((e) => e.url) : [primaryUrl];
         let discoveredInstallId = draft.installId?.trim() || undefined;
-        if (!discoveredInstallId) {
+        let probePassed = false;
+        let lastProbeError: string | undefined;
+        for (const probeUrl of urlsToProbe) {
           try {
-            const probe = await deps.testConnection(primaryUrl, draft.username, draft.password);
-            if (probe.installId?.trim()) discoveredInstallId = probe.installId.trim();
-          // gate-degrade: allow saving offline direct endpoint without live installId probe
+            const probe = await deps.testConnection(probeUrl, draft.username, draft.password);
+            if (probe.ok) {
+              probePassed = true;
+              if (!discoveredInstallId && probe.installId?.trim()) {
+                discoveredInstallId = probe.installId.trim();
+              }
+              break;
+            }
+            lastProbeError = probe.message || deps.t('settings.testFailed');
+          // gate-degrade: try remaining direct addresses before failing on timeout/connection error
           } catch (err) {
+            lastProbeError = err instanceof Error ? err.message : deps.t('settings.testFailed');
             deps.bootLog.warn('settings.addGateway.probeFailed', {
-              url: primaryUrl,
-              error: err instanceof Error ? err.message : String(err),
+              url: probeUrl,
+              error: lastProbeError,
             });
           }
+        }
+        if (!probePassed) {
+          return { ok: false, message: lastProbeError || deps.t('settings.testFailed') };
         }
 
         const mergeTarget = discoveredInstallId
@@ -419,10 +434,17 @@ export function createSettingsGatewayController(
             password: draft.password,
             profileName: (draft.profileName ?? '').trim() || 'default',
           });
-        } else {
-          await deps.syncConfiguredGateways?.({
-            configs: nextConfigs,
-            connectIds: nextConfigs.filter((c) => c.enabled !== false).map((c) => c.id),
+        } else if (deps.syncConfiguredGateways) {
+          void Promise.resolve(
+            deps.syncConfiguredGateways({
+              configs: nextConfigs,
+              connectIds: entry.enabled !== false ? [id] : [],
+            }),
+          ).catch((err: unknown) => {
+            deps.bootLog.warn('settings.addGateway.syncFailed', {
+              gatewayId: id,
+              error: err instanceof Error ? err.message : String(err),
+            });
           });
         }
         if (!state.settingsGatewayId) {
@@ -489,11 +511,20 @@ export function createSettingsGatewayController(
             profileName: (draft.profileName ?? '').trim() || 'default',
           });
         }
-        await deps.syncConfiguredGateways?.({
-          configs: nextConfigs,
-          connectIds: updated.enabled !== false ? [gatewayId] : [],
-          disconnectIds: updated.enabled === false ? [gatewayId] : [],
-        });
+        if (deps.syncConfiguredGateways) {
+          void Promise.resolve(
+            deps.syncConfiguredGateways({
+              configs: nextConfigs,
+              connectIds: updated.enabled !== false ? [gatewayId] : [],
+              disconnectIds: updated.enabled === false ? [gatewayId] : [],
+            }),
+          ).catch((err: unknown) => {
+            deps.bootLog.warn('settings.updateGateway.syncFailed', {
+              gatewayId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+        }
 
         const cloudInstId = updated.relay?.instanceId || (updated.id.startsWith('relay_') ? updated.id.slice('relay_'.length) : undefined);
         if (cloudInstId && deps.onSyncRoutesToCloud && updated.endpoints) {
@@ -519,10 +550,7 @@ export function createSettingsGatewayController(
       },
 
       onRemoveGateway: async (gatewayId: string) => {
-        const configs = deps.getGatewayConfigs();
-        if (configs.length <= 1) {
-          return { ok: false, message: deps.t('settings.gatewayRemoveLastHint') };
-        }
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
         const target = configs.find((c) => c.id === gatewayId);
         if (!target) {
           return { ok: false, message: deps.t('settings.loadFailed') };
@@ -550,14 +578,27 @@ export function createSettingsGatewayController(
         profileNamesByGateway.delete(gatewayId);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
         const state = deps.getState();
-        if (state.settingsGatewayId === gatewayId) {
-          state.settingsGatewayId = nextConfigs[0].id;
+        if (nextConfigs.length === 0) {
+          deps.disconnect();
+          state.settingsGatewayId = '';
           state.settingsProfiles = { status: 'idle' };
-        }
-        if (nextConfigs.length === 1) {
-          state.gatewayUrl = nextConfigs[0].url;
-          state.username = nextConfigs[0].username || '';
-          state.gatewayCount = 1;
+          state.gatewayUrl = '';
+          state.username = '';
+          state.password = '';
+          state.gatewayConnected = false;
+          state.gatewayConnecting = false;
+          state.gatewayCount = 0;
+          deps.applyLegacyGatewayDraft({ url: '', username: '', password: '', profileName: 'default' });
+        } else {
+          if (state.settingsGatewayId === gatewayId) {
+            state.settingsGatewayId = nextConfigs[0].id;
+            state.settingsProfiles = { status: 'idle' };
+          }
+          if (nextConfigs.length === 1) {
+            state.gatewayUrl = nextConfigs[0].url;
+            state.username = nextConfigs[0].username || '';
+            state.gatewayCount = 1;
+          }
         }
         await deps.syncConfiguredGateways?.({
           configs: nextConfigs,

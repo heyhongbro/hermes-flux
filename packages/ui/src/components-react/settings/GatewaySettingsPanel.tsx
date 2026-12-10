@@ -188,7 +188,7 @@ export function GatewaySettingsPanel({
     if (item.hasRelay || item.routeKind === 'relay') {
       return Boolean(item.relayInstanceId || item.id.startsWith('relay_'));
     }
-    return unifiedGateways.length > 1;
+    return true;
   };
 
   const handleOpenAdd = (): void => {
@@ -228,6 +228,8 @@ export function GatewaySettingsPanel({
         await actions.onConnectGatewayInstance?.(targetId);
       }
       setReauthTarget(null);
+    } catch (err) {
+      setReauthError(err instanceof Error ? err.message : t('settings.gatewayStatusAuthError'));
     } finally {
       setReauthSubmitting(false);
     }
@@ -525,16 +527,18 @@ export function GatewaySettingsPanel({
                         aria-label={t('settings.gatewayEnabledLabel')}
                         data-testid={`gateway-enable-switch-${item.id}`}
                       />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setReauthTarget(item)}
-                        data-testid={`gateway-reauth-btn-${item.id}`}
-                      >
-                        <KeyRound size={14} aria-hidden="true" />
-                        <span>{t('settings.gatewayEnterCredentials')}</span>
-                      </Button>
+                      {item.status === 'auth_error' ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => setReauthTarget(item)}
+                          data-testid={`gateway-reauth-btn-${item.id}`}
+                        >
+                          <KeyRound size={14} aria-hidden="true" />
+                          <span>{t('settings.gatewayEnterCredentials')}</span>
+                        </Button>
+                      ) : null}
                       {item.status !== 'connected' && isEnabled ? (
                         <Button
                           type="button"
@@ -561,7 +565,6 @@ export function GatewaySettingsPanel({
                           type="button"
                           variant="ghost"
                           size="icon-xs"
-                          disabled={!canRemoveItem(item)}
                           onClick={() => setRemoveTarget(item)}
                           aria-label={t('settings.gatewayRemoveBtn')}
                           data-testid={`gateway-remove-btn-${item.id}`}

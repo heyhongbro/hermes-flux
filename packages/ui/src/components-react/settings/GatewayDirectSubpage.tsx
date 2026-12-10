@@ -87,8 +87,10 @@ export function GatewayDirectSubpage({
       if (res.ok) {
         onBack();
       } else {
-        setErrorMsg(res.message || t('settings.saveFailed'));
+        setErrorMsg(res.message || t('settings.testFailed'));
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('settings.testFailed'));
     } finally {
       setSaving(false);
     }
@@ -252,14 +254,22 @@ export function GatewayDirectSubpage({
       </SettingTwoColumn>
 
       <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
-      {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
+      {errorMsg ? (
+        <p
+          role="alert"
+          data-testid="gateway-direct-error"
+          className="rounded-card border badge-tint-destructive px-3 py-2 text-aux"
+        >
+          {errorMsg}
+        </p>
+      ) : null}
 
       <div className="flex items-center justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid="gateway-form-cancel" onClick={onBack}>
           {t('settings.gatewayCancelBtn')}
         </Button>
         <Button type="submit" size="sm" disabled={saving} data-testid="gateway-form-save">
-          {t('settings.saveAndConnect')}
+          {saving ? t('gateway.onboardingConnecting') : t('settings.saveAndConnect')}
         </Button>
       </div>
     </form>

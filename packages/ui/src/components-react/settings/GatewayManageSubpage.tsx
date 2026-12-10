@@ -51,6 +51,7 @@ export function GatewayManageSubpage({
   const [addrKind, setAddrKind] = React.useState<RelayEndpointView['kind']>('lan');
   const [addrLabel, setAddrLabel] = React.useState('');
   const [addrUrl, setAddrUrl] = React.useState('');
+  const [dialogError, setDialogError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     setNameDraft(gateway.name);
@@ -77,7 +78,7 @@ export function GatewayManageSubpage({
   const persistEndpointsAndPolicy = async (
     nextEndpoints: readonly RelayEndpointView[],
     nextPolicy: RelayRoutePolicyView,
-  ): Promise<boolean> => {
+  ): Promise<{ ok: boolean; message?: string }> => {
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -96,17 +97,23 @@ export function GatewayManageSubpage({
           routePolicy: nextPolicy,
         });
         if (!res.ok) {
-          setErrorMsg(res.message || t('settings.saveFailed'));
-          return false;
+          const msg = res.message || t('settings.saveFailed');
+          setErrorMsg(msg);
+          return { ok: false, message: msg };
         }
       } else if (cloudInstanceId && actions.onRelayUpdateInstanceRoutes) {
         const res = await actions.onRelayUpdateInstanceRoutes(cloudInstanceId, nextEndpoints, nextPolicy);
         if (!res.ok) {
-          setErrorMsg(res.message || t('settings.cloudActionFailed'));
-          return false;
+          const msg = res.message || t('settings.cloudActionFailed');
+          setErrorMsg(msg);
+          return { ok: false, message: msg };
         }
       }
-      return true;
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('settings.saveFailed');
+      setErrorMsg(msg);
+      return { ok: false, message: msg };
     } finally {
       setBusy(false);
     }
@@ -151,24 +158,50 @@ export function GatewayManageSubpage({
 
   const handleAddAddressSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
+    if (busy) return;
     const raw = addrUrl.trim();
     if (!raw) return;
     const cleanUrl = (detectWebsocketScheme(raw) ? convertWsToHttpUrl(raw) : raw).replace(/\/+$/, '');
-    const nextEndpoints: RelayEndpointView[] = [
-      ...directEndpoints,
-      {
-        id: `ep_${Date.now().toString(36)}`,
-        kind: addrKind,
-        url: cleanUrl,
-        ...(addrLabel.trim() ? { label: addrLabel.trim() } : {}),
-        enabled: true,
-      },
-    ];
-    const ok = await persistEndpointsAndPolicy(nextEndpoints, gateway.routePolicy ?? 'auto');
-    if (ok) {
-      setAddrUrl('');
-      setAddrLabel('');
-      setAddAddrOpen(false);
+    setBusy(true);
+    setDialogError(null);
+    try {
+      if (actions.onTestGatewayInstance) {
+        const probe = await actions.onTestGatewayInstance({
+          id: gateway.id,
+          name: gateway.name,
+          url: cleanUrl,
+          username: gateway.username ?? '',
+          password: '',
+          profileName: gateway.profileName || 'default',
+        });
+        if (!probe.ok) {
+          setDialogError(probe.message || t('settings.testFailed'));
+          return;
+        }
+      }
+      const nextEndpoints: RelayEndpointView[] = [
+        ...directEndpoints,
+        {
+          id: `ep_${Date.now().toString(36)}`,
+          kind: addrKind,
+          url: cleanUrl,
+          ...(addrLabel.trim() ? { label: addrLabel.trim() } : {}),
+          enabled: true,
+        },
+      ];
+      const res = await persistEndpointsAndPolicy(nextEndpoints, gateway.routePolicy ?? 'auto');
+      if (res.ok) {
+        setAddrUrl('');
+        setAddrLabel('');
+        setDialogError(null);
+        setAddAddrOpen(false);
+      } else {
+        setDialogError(res.message || t('settings.saveFailed'));
+      }
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : t('settings.testFailed'));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -258,7 +291,10 @@ export function GatewayManageSubpage({
             size="xs"
             disabled={busy}
             data-testid="gateway-manage-add-address-btn"
-            onClick={() => setAddAddrOpen(true)}
+            onClick={() => {
+              setDialogError(null);
+              setAddAddrOpen(true);
+            }}
           >
             <Plus size={12} aria-hidden="true" />
             <span>{t('settings.gatewayAddressAddBtn')}</span>
@@ -357,7 +393,15 @@ export function GatewayManageSubpage({
       {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
 
       {addAddrOpen ? (
-        <Dialog open onOpenChange={(next) => !busy && setAddAddrOpen(next)}>
+        <Dialog
+          open
+          onOpenChange={(next) => {
+            if (!busy) {
+              if (!next) setDialogError(null);
+              setAddAddrOpen(next);
+            }
+          }}
+        >
           <DialogContent portal={false} className="max-w-md" data-testid="gateway-add-address-dialog">
             <DialogTitle className="text-section font-semibold text-foreground">
               {t('settings.gatewayAddressDialogTitle')}
@@ -382,22 +426,45 @@ export function GatewayManageSubpage({
               </div>
               <Input
                 value={addrUrl}
+                disabled={busy}
                 placeholder={t('settings.cloudRouteAddPlaceholder')}
                 data-testid="gateway-add-addr-url-input"
-                onChange={(e) => setAddrUrl(e.target.value)}
+                onChange={(e) => {
+                  setAddrUrl(e.target.value);
+                  setDialogError(null);
+                }}
                 className="font-code"
               />
               <Input
                 value={addrLabel}
+                disabled={busy}
                 placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
                 onChange={(e) => setAddrLabel(e.target.value)}
               />
+              {dialogError ? (
+                <p
+                  role="alert"
+                  data-testid="gateway-add-addr-error"
+                  className="rounded-card border badge-tint-destructive px-3 py-2 text-aux"
+                >
+                  {dialogError}
+                </p>
+              ) : null}
               <div className="flex items-center justify-end gap-2 pt-2">
-                <Button type="button" variant="ghost" size="sm" onClick={() => setAddAddrOpen(false)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setDialogError(null);
+                    setAddAddrOpen(false);
+                  }}
+                >
                   {t('settings.cancel')}
                 </Button>
                 <Button type="submit" size="sm" disabled={busy || !addrUrl.trim()} data-testid="gateway-add-addr-submit-btn">
-                  {t('settings.gatewaySaveBtn')}
+                  {busy ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveBtn')}
                 </Button>
               </div>
             </form>

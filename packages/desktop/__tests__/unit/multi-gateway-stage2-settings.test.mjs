@@ -173,6 +173,7 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     },
   };
   let useConnectInstanceFn = true;
+  let testConnectionImpl = async (url, user, pass) => ({ ok: true, latency: 7, message: `${url}|${user}|${pass}` });
   const controller = createSettingsGatewayController({
     getState: () => state,
     getGatewayConfigs: () => storedConfigs,
@@ -181,7 +182,7 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
       return { ok: true };
     },
     getDesktopApi: () => desktopApi,
-    testConnection: async (url, user, pass) => ({ ok: true, latency: 7, message: `${url}|${user}|${pass}` }),
+    testConnection: (...args) => testConnectionImpl(...args),
     connect: async () => connCalls.push('legacy-connect'),
     disconnect: () => connCalls.push('legacy-disconnect'),
     syncConfiguredGateways: async (opts) => syncCalls.push(opts),
@@ -404,12 +405,8 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
 
   await controller.actions.onRemoveGateway(recreatedBeta.gatewayId);
   assert.equal(storedConfigs.length, 1);
-  assert.deepEqual(await controller.actions.onRemoveGateway(storedConfigs[0].id), {
-    ok: false,
-    message: 'settings.gatewayRemoveLastHint',
-  });
 
-  // Single-gateway update & add when gatewayUrl was empty
+  // Single-gateway update & deleting the last remaining gateway succeeds cleanly
   await controller.actions.onUpdateGateway(storedConfigs[0].id, {
     name: 'Solo',
     url: 'http://127.0.0.1:18642',
@@ -417,8 +414,28 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     password: '',
     profileName: 'default',
   });
-  storedConfigs = [];
-  state.gatewayUrl = '';
+  const lastId = storedConfigs[0].id;
+  assert.deepEqual(await controller.actions.onRemoveGateway(lastId), { ok: true });
+  assert.equal(storedConfigs.length, 0);
+  assert.equal(state.gatewayUrl, '');
+  assert.equal(state.gatewayCount, 0);
+  assert.ok(connCalls.includes('legacy-disconnect'));
+
+  // Timeout/failure during onAddGateway must abort without saving
+  const prevTestImpl = testConnectionImpl;
+  testConnectionImpl = async () => ({ ok: false, message: 'ETIMEDOUT', latency: 0 });
+  assert.deepEqual(
+    await controller.actions.onAddGateway({
+      name: 'Unreachable',
+      url: 'http://127.0.0.1:18698',
+      username: '',
+      password: '',
+      profileName: 'default',
+    }),
+    { ok: false, message: 'ETIMEDOUT' },
+  );
+  assert.equal(storedConfigs.length, 0);
+  testConnectionImpl = prevTestImpl;
   await controller.actions.onAddGateway({
     name: 'First',
     url: 'http://127.0.0.1:18699',

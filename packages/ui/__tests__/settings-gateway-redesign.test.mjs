@@ -694,7 +694,7 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
   assert.equal(findAll(view.tree, (n) => n.props?.['data-gateway-id'] === 'gw-a').length, 1);
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a').length, 1);
   const singleRemoveBtn = findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0];
-  assert.equal(singleRemoveBtn.props.disabled, true);
+  assert.equal(Boolean(singleRemoveBtn.props.disabled), false);
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
   view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-cancel')[0].props.onClick();

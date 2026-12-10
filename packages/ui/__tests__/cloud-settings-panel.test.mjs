@@ -877,7 +877,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
           busy: false,
         },
       }),
-      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }), onRemoveGateway: async () => ({ ok: true }) }),
       gateway: {
         draft: { url: '', username: '', password: '', profileName: 'default' },
         onDraftChange: () => {},
@@ -888,15 +888,20 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   );
   assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-cloud-pitch-card').length, 1);
   assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'cloud-email-input').length, 0);
+  // Connected row hides Enter Credentials button; single gateway row keeps remove enabled
+  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-reauth-btn-gw-1').length, 0);
+  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1').length, 1);
+  assert.equal(Boolean(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1')[0].props.disabled), false);
   const signedOutHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
       snapshot: makeSnapshot({
         relayAccount: { status: 'signed_out', controlPlaneUrl: 'https://cloud.hermesflux.com', instances: [], busy: false },
       }),
-      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }), onRemoveGateway: async () => ({ ok: true }) }),
       gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
     }),
   );
+  assert.equal(signedOutHtml.includes('hf-onboard-feature-list'), false, 'Signed-out Cloud bar must stay compact single-row');
   for (const forbidden of ['方案', '流量配额', 'https://cloud.hermesflux.com']) {
     assert.equal(signedOutHtml.includes(forbidden), false, `Signed-out card must not expose ${forbidden}`);
   }
@@ -948,7 +953,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   const signedInHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
       snapshot: signedInSnap,
-      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }), onRemoveGateway: async () => ({ ok: true }) }),
       gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
     }),
   );
@@ -965,7 +970,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   const signedInView = driver.mount(() =>
     React.createElement(GatewaySettingsPanel, {
       snapshot: signedInSnap,
-      actions: makeActions({ onAddGateway: async () => ({ ok: true }) }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }), onRemoveGateway: async () => ({ ok: true }) }),
       gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
     }),
   );
@@ -984,14 +989,18 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   assert.equal(findAll(signedInView.tree, (n) => n.props?.['data-testid'] === 'gateway-direct-subpage').length, 1);
   signedInView.unmount();
 
-  // 3. GatewayDirectSubpage submits multiple custom direct endpoints
+  // 3. GatewayDirectSubpage surfaces failure errors and auto-returns on success
   const directSubmitted = [];
+  let directOutcome = { ok: false, message: '连接超时' };
+  let directBackCount = 0;
   const directView = driver.mount(() =>
     React.createElement(GatewayDirectSubpage, {
-      onBack: () => {},
+      onBack: () => {
+        directBackCount += 1;
+      },
       onSubmit: async (draft) => {
         directSubmitted.push(draft);
-        return { ok: true };
+        return directOutcome;
       },
     }),
   );
@@ -1004,14 +1013,26 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   await findAll(directView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
     preventDefault: () => {},
   });
-  assert.equal(directSubmitted.length, 1);
-  assert.equal(directSubmitted[0].endpoints.length, 2);
-  assert.equal(directSubmitted[0].endpoints[0].url, 'http://192.168.1.5:9119');
-  assert.equal(directSubmitted[0].endpoints[1].url, 'https://gw.example.com');
+  await Promise.resolve();
+  directView.rerender();
+  assert.equal(findAll(directView.tree, (n) => n.props?.['data-testid'] === 'gateway-direct-error').length, 1);
+  assert.equal(directBackCount, 0);
+
+  directOutcome = { ok: true };
+  await findAll(directView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
+    preventDefault: () => {},
+  });
+  await Promise.resolve();
+  assert.equal(directBackCount, 1);
+  assert.equal(directSubmitted.length, 2);
+  assert.equal(directSubmitted[1].endpoints.length, 2);
+  assert.equal(directSubmitted[1].endpoints[0].url, 'http://192.168.1.5:9119');
+  assert.equal(directSubmitted[1].endpoints[1].url, 'https://gw.example.com');
   directView.unmount();
 
-  // 4. GatewayManageSubpage adds another direct address and persists via onUpdateGateway
+  // 4. GatewayManageSubpage Add Address: shows timeout/error inside dialog; auto-closes dialog when reachable & saved
   const manageUpdates = [];
+  let addrTestOutcome = { ok: false, message: '连接超时' };
   const manageView = driver.mount(() =>
     React.createElement(GatewayManageSubpage, {
       gateway: signedInSnap.gateways[0],
@@ -1022,6 +1043,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
       onOpenCredentials: () => {},
       onOpenRemoveConfirm: () => {},
       actions: makeActions({
+        onTestGatewayInstance: async () => addrTestOutcome,
         onUpdateGateway: async (id, draft) => {
           manageUpdates.push([id, draft]);
           return { ok: true };
@@ -1040,8 +1062,21 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   });
   await Promise.resolve();
   await Promise.resolve();
+  manageView.rerender();
+  assert.equal(manageUpdates.length, 0);
+  assert.equal(findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-error').length, 1);
+  assert.equal(findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-address-dialog').length, 1);
+
+  addrTestOutcome = { ok: true };
+  await findAll(manageView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
+    preventDefault: () => {},
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  manageView.rerender();
   assert.equal(manageUpdates.length, 1);
   assert.equal(manageUpdates[0][0], 'gw-direct-1');
   assert.equal(manageUpdates[0][1].endpoints.length, 3);
+  assert.equal(findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-address-dialog').length, 0);
   manageView.unmount();
 });
