@@ -149,7 +149,6 @@ export async function arbitrateRoute(opts: {
       budgetTimer = null;
       startRelay();
     }, budgetMs);
-    budgetTimer.unref?.();
 
     void tryDirect()
       .then((result) => {
