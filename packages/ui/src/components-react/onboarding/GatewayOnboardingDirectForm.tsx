@@ -1,12 +1,23 @@
 import * as React from 'react';
-import { Check, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
+import { Select, type SelectGroup } from '../primitives/Select.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 
 type GatewayProtocol = 'http://' | 'https://';
+
+const PROTOCOL_GROUPS: readonly SelectGroup[] = [
+  {
+    label: '',
+    options: [
+      { value: 'http://', label: 'http://' },
+      { value: 'https://', label: 'https://' },
+    ],
+  },
+];
 
 function splitGatewayUrl(rawUrl: string): { protocol: GatewayProtocol; host: string } {
   const trimmed = rawUrl.trim();
@@ -54,18 +65,17 @@ export function GatewayOnboardingDirectForm({
   const [username, setUsername] = React.useState(snapshot.gateway.username || '');
   const [password, setPassword] = React.useState('');
   const [customName, setCustomName] = React.useState('');
-  const [testing, setTesting] = React.useState(false);
   const [connecting, setConnecting] = React.useState(false);
-  const [testFeedback, setTestFeedback] = React.useState<{ ok: boolean; message: string } | null>(
-    snapshot.gateway.test?.message
-      ? { ok: Boolean(snapshot.gateway.test.ok), message: snapshot.gateway.test.message }
+  const [feedbackMsg, setFeedbackMsg] = React.useState<string | null>(
+    snapshot.gateway.test?.ok === false && snapshot.gateway.test?.message
+      ? snapshot.gateway.test.message
       : null,
   );
 
   const wsScheme = detectWebsocketScheme(host);
   const targetScheme: GatewayProtocol = wsScheme === 'wss' ? 'https://' : 'http://';
   const profileName = snapshot.gateway.profileName || 'default';
-  const isBusy = testing || connecting || snapshot.gateway.status === 'connecting';
+  const isBusy = connecting || snapshot.gateway.status === 'connecting';
 
   const handleConvertWs = (): void => {
     const converted = convertWsToHttpUrl(host.trim());
@@ -74,55 +84,18 @@ export function GatewayOnboardingDirectForm({
     setHost(parsed.host);
   };
 
-  const handleTest = async (): Promise<void> => {
-    const fullUrl = buildCombinedGatewayUrl(protocol, host);
-    if (!fullUrl) {
-      setTestFeedback({ ok: false, message: t('gateway.urlRequired') });
-      return;
-    }
-    if (wsScheme) {
-      handleConvertWs();
-    }
-    setTesting(true);
-    setTestFeedback(null);
-    try {
-      if (actions.onTestGatewayInstance) {
-        const res = await actions.onTestGatewayInstance({
-          name: customName.trim(),
-          url: fullUrl,
-          username: username.trim(),
-          password,
-          profileName,
-          enabled: true,
-        });
-        setTestFeedback({
-          ok: Boolean(res.ok),
-          message:
-            res.message ||
-            (res.ok
-              ? `${t('settings.testOk')} (${res.latency ?? 0}ms)`
-              : t('settings.testFailed')),
-        });
-      } else {
-        actions.onTestGateway({ url: fullUrl, username: username.trim(), password, profileName });
-      }
-    } finally {
-      setTesting(false);
-    }
-  };
-
   const handleConnect = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
     const fullUrl = buildCombinedGatewayUrl(protocol, host);
     if (!fullUrl) {
-      setTestFeedback({ ok: false, message: t('gateway.urlRequired') });
+      setFeedbackMsg(t('gateway.urlRequired'));
       return;
     }
     if (wsScheme) {
       handleConvertWs();
     }
     setConnecting(true);
-    setTestFeedback(null);
+    setFeedbackMsg(null);
     try {
       if (actions.onAddGateway) {
         const added = await actions.onAddGateway({
@@ -134,7 +107,7 @@ export function GatewayOnboardingDirectForm({
           enabled: true,
         });
         if (!added.ok) {
-          setTestFeedback({ ok: false, message: added.message || t('settings.cloudActionFailed') });
+          setFeedbackMsg(added.message || t('settings.cloudActionFailed'));
           return;
         }
         if (added.gatewayId && actions.onConnectGatewayInstance) {
@@ -158,16 +131,16 @@ export function GatewayOnboardingDirectForm({
             {t('settings.onboardDirectUrlLabel')}
           </label>
           <div className="hf-onboard-url-combo">
-            <select
-              className="hf-onboard-url-proto"
-              aria-label={t('settings.onboardDirectUrlLabel')}
-              data-testid="onboard-direct-proto"
+            <Select
+              size="sm"
               value={protocol}
-              onChange={(e) => setProtocol(e.target.value === 'https://' ? 'https://' : 'http://')}
-            >
-              <option value="http://">http://</option>
-              <option value="https://">https://</option>
-            </select>
+              groups={PROTOCOL_GROUPS}
+              ariaLabel={t('settings.onboardDirectUrlLabel')}
+              data-testid="onboard-direct-proto"
+              className="hf-onboard-url-proto h-full w-auto shrink-0 rounded-none border-0 bg-transparent px-3 font-code text-aux focus-visible:ring-0"
+              contentClassName="w-32"
+              onChange={(next) => setProtocol(next === 'https://' ? 'https://' : 'http://')}
+            />
             <input
               id="hf-onboard-direct-host"
               type="text"
@@ -239,35 +212,23 @@ export function GatewayOnboardingDirectForm({
           />
         </div>
 
-        {testFeedback ? (
+        {feedbackMsg ? (
           <div
-            className={`flex items-center gap-2 rounded-card border border-border-subtle bg-card px-3 py-2 text-aux ${
-              testFeedback.ok ? 'text-success' : 'text-warning'
-            }`}
+            className="flex items-center gap-2 rounded-card border border-border-subtle bg-card px-3 py-2 text-aux text-warning"
             data-testid="onboard-direct-feedback"
           >
-            {testFeedback.ok ? <Check size={14} aria-hidden="true" /> : <Info size={14} aria-hidden="true" />}
-            <span>{testFeedback.message}</span>
+            <Info size={14} aria-hidden="true" />
+            <span>{feedbackMsg}</span>
           </div>
         ) : null}
       </div>
 
-      <div className={compact ? 'flex items-center gap-3 pt-2' : 'mt-auto flex items-center gap-3 pt-4'}>
-        <Button
-          type="button"
-          variant="outline"
-          size={compact ? 'default' : 'lg'}
-          disabled={isBusy}
-          data-testid="onboard-test-btn"
-          onClick={() => void handleTest()}
-        >
-          {testing ? t('settings.loading') : t('settings.testConnection')}
-        </Button>
+      <div className={compact ? 'flex items-center pt-2' : 'mt-auto flex items-center pt-4'}>
         <Button
           type="submit"
           variant={submitVariant}
           size={compact ? 'default' : 'lg'}
-          className={submitVariant === 'secondary' ? 'flex-1 border-border-strong' : 'flex-1'}
+          className={submitVariant === 'secondary' ? 'w-full border-border-strong' : 'w-full'}
           disabled={isBusy}
           data-testid="onboard-connect-btn"
         >

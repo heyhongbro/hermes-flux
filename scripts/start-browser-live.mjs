@@ -101,13 +101,16 @@ async function authenticateWithCredentials(baseUrl, username, password) {
 
   // 1. 先探测 /api/status：判断是否免密或者服务是否正常
   let statusData = {};
+  let statusErr = null;
   try {
     const statusRes = await relayLive.fetchImpl(`${base}/api/status`, { headers: { Accept: 'application/json' } });
     if (statusRes.ok) {
       statusData = await statusRes.json().catch(() => ({}));
+    } else if (statusRes.status >= 500) {
+      statusErr = new Error(`HTTP ${statusRes.status}`);
     }
   } catch (err) {
-    // 忽略 status 探测错误，继续走认证通道
+    statusErr = err;
   }
 
   // 免密网关判定：如果不需要认证，且用户没有输入密码，清理对应 Origin 旧凭据后直接放行无需 Basic Auth
@@ -137,6 +140,9 @@ async function authenticateWithCredentials(baseUrl, username, password) {
 
   // 若无密码且网关需要认证（或有已持久化用户名），禁止向登录接口发送空密码
   if (!password) {
+    if (statusErr) {
+      throw new Error(`无法连接到网关 (${base}): ${statusErr.message || String(statusErr)}`);
+    }
     if (statusData.auth_required || username) {
       throw new Error('该网关开启了安全拦截，必须输入用户名与密码');
     }

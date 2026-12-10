@@ -232,11 +232,13 @@ function createReactHookDriver() {
         getTree: () => tree,
         rerender: flush,
         unmount() {
-          for (const slot of slots.values()) {
-            for (const eff of slot.effects) {
-              if (typeof eff.cleanup === 'function') eff.cleanup();
+          withDomGlobals(() => {
+            for (const slot of slots.values()) {
+              for (const eff of slot.effects) {
+                if (typeof eff.cleanup === 'function') eff.cleanup();
+              }
             }
-          }
+          });
           slots.clear();
         },
       };
@@ -331,6 +333,8 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   );
   assert.ok(desktopHtml.includes('hf-onboard-split-card'));
   assert.ok(desktopHtml.includes('onboard-cloud-entry-btn'));
+  assert.ok(desktopHtml.includes('onboard-direct-proto'));
+  assert.ok(!desktopHtml.includes('<select'), 'URL 协议应使用 Radix Select 原语而非原生 <select>');
 
   const mobileHtml = renderToStaticMarkup(
     React.createElement(GatewayOnboardingFlow, {
@@ -430,9 +434,8 @@ test('Mobile GatewayOnboardingFlow switches cleanly between Cloud welcome and de
   }
 });
 
-test('GatewayOnboardingDirectForm handles ws:// conversion, testConnection, and direct add+connect', async () => {
+test('GatewayOnboardingDirectForm handles ws:// conversion and direct add+connect without test button', async () => {
   setLocale('zh-CN');
-  const testedDrafts = [];
   const addedDrafts = [];
   const connectedIds = [];
   const snapshot = createBaseSnapshot();
@@ -441,10 +444,6 @@ test('GatewayOnboardingDirectForm handles ws:// conversion, testConnection, and 
     onCopy: async () => true,
     onTestGateway: () => {},
     onConnectGateway: () => {},
-    onTestGatewayInstance: async (draft) => {
-      testedDrafts.push(draft);
-      return { ok: true, latency: 4 };
-    },
     onAddGateway: async (draft) => {
       addedDrafts.push(draft);
       return { ok: true, gatewayId: 'gw_direct_lab' };
@@ -459,6 +458,7 @@ test('GatewayOnboardingDirectForm handles ws:// conversion, testConnection, and 
     React.createElement(GatewayOnboardingFlow, { snapshot, actions, variant: 'desktop' }),
   );
   try {
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-test-btn'), null, '引导页直连表单不应展示连通性测试按钮');
     findByTestId(ctrl.getTree(), 'onboard-direct-host').props.onChange({
       target: { value: 'ws://192.168.1.99:9119' },
     });
@@ -476,11 +476,6 @@ test('GatewayOnboardingDirectForm handles ws:// conversion, testConnection, and 
     findByTestId(ctrl.getTree(), 'onboard-direct-pass').props.onChange({ target: { value: 'pw' } });
     directNameEl.props.onChange({ target: { value: 'Office' } });
     ctrl.rerender();
-
-    await findByTestId(ctrl.getTree(), 'onboard-test-btn').props.onClick();
-    ctrl.rerender();
-    assert.equal(testedDrafts[0].url, 'http://192.168.1.99:9119');
-    assert.ok(findByTestId(ctrl.getTree(), 'onboard-direct-feedback'));
 
     const form = findByTestId(ctrl.getTree(), 'gateway-onboarding-flow').props.children[0];
     assert.ok(form);

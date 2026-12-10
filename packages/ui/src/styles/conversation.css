@@ -10087,17 +10087,8 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 }
 
 .hf-onboard-url-proto {
-  border: none;
   border-right: 1px solid var(--border-subtle);
-  background: var(--card-hover);
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: var(--fs-aux);
-  font-weight: 600;
-  padding: 0 10px;
-  height: 100%;
-  outline: none;
-  cursor: pointer;
+  font-weight: 500;
 }
 
 .hf-onboard-url-host {
