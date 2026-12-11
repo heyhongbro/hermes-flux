@@ -8,6 +8,7 @@ import type { RelayAccountSnapshot, RelayDeviceView } from './settingsModel.js';
 
 export interface GatewayDevicesSubpageProps {
   relayAccount: RelayAccountSnapshot;
+  hideBackHeader?: boolean;
   onBack: () => void;
   onRevokeDevice: (deviceId: string) => Promise<{ ok: boolean; message?: string }>;
 }
@@ -17,6 +18,7 @@ export interface GatewayDevicesSubpageProps {
  */
 export function GatewayDevicesSubpage({
   relayAccount,
+  hideBackHeader = false,
   onBack,
   onRevokeDevice,
 }: GatewayDevicesSubpageProps): React.ReactElement {
@@ -43,28 +45,34 @@ export function GatewayDevicesSubpage({
 
   return (
     <div className="flex flex-col gap-5 pb-6" data-testid="gateway-devices-subpage">
-      <div className="flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="sm:-ml-2"
-          data-testid="gateway-subpage-back-btn"
-          onClick={onBack}
-        >
-          <ChevronLeft size={14} aria-hidden="true" />
-          <span>{t('settings.gatewayBackToList')}</span>
-        </Button>
-      </div>
+      {hideBackHeader ? null : (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="sm:-ml-2"
+              data-testid="gateway-subpage-back-btn"
+              onClick={onBack}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              <span>{t('settings.gatewayBackToList')}</span>
+            </Button>
+          </div>
 
-      <h3 className="text-title font-semibold text-foreground">{t('settings.gatewaySubpageDevices')}</h3>
+          <h3 className="text-title font-semibold text-foreground">{t('settings.gatewaySubpageDevices')}</h3>
+        </>
+      )}
 
       {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
 
       {devices.length === 0 ? (
-        <p className="py-2 text-aux text-muted-foreground">{t('settings.cloudDevicesEmpty')}</p>
+        <div className="rounded-panel border border-border-subtle bg-card px-4 py-4">
+          <p className="text-aux text-muted-foreground">{t('settings.cloudDevicesEmpty')}</p>
+        </div>
       ) : (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col divide-y divide-border-subtle rounded-panel border border-border-subtle bg-card px-4">
           {devices.map((dev) => {
             const isCurrent = dev.deviceId === relayAccount.deviceId;
             const isRevoked = dev.revokedAtMs !== null;

@@ -31,6 +31,7 @@ export interface OnboardingCloudAuthStepProps {
   actions: SettingsActions;
   isMobile: boolean;
   backLabel?: string;
+  hideBackButton?: boolean;
   onBack: () => void;
   onAuthenticated: () => void;
 }
@@ -41,6 +42,7 @@ export function OnboardingCloudAuthStep({
   actions,
   isMobile,
   backLabel,
+  hideBackButton = false,
   onBack,
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
@@ -267,18 +269,20 @@ export function OnboardingCloudAuthStep({
 
   return (
     <div className="flex flex-col gap-5" data-testid="onboard-cloud-auth">
-      <div className="flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size={isMobile ? 'default' : 'sm'}
-          className="-ml-2"
-          data-testid="onboard-back-direct-btn"
-          onClick={onBack}
-        >
-          <ChevronLeft size={14} aria-hidden="true" />
-          <span>{backLabel || t(isMobile ? 'settings.onboardMobileBackWelcome' : 'settings.onboardBackToDirect')}</span>
-        </Button>
+      <div className={hideBackButton ? 'flex items-center justify-center' : 'flex items-center justify-between gap-2'}>
+        {hideBackButton ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size={isMobile ? 'default' : 'sm'}
+            className="-ml-2"
+            data-testid="onboard-back-direct-btn"
+            onClick={onBack}
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+            <span>{backLabel || t(isMobile ? 'settings.onboardMobileBackWelcome' : 'settings.onboardBackToDirect')}</span>
+          </Button>
+        )}
         <Badge variant="outline">
           <ShieldCheck size={12} aria-hidden="true" />
           <span>{t('settings.onboardE2eeBadge')}</span>

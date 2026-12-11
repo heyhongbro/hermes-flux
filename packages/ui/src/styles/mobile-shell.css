@@ -3414,6 +3414,22 @@
   box-sizing: border-box;
 }
 
+.m-settings-embedded-panel [data-testid="gateway-list"] {
+  gap: 0;
+  background: var(--card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+.m-settings-embedded-panel [data-testid="gateway-list"] > [data-gateway-id] {
+  border-radius: 0;
+}
+
+.m-settings-embedded-panel [data-testid="gateway-list"] > [data-gateway-id] + [data-gateway-id] {
+  border-top: 1px solid var(--border-subtle);
+}
+
 .m-settings-embedded-panel .agent-grid {
   --spacing: 4px;
   display: grid;

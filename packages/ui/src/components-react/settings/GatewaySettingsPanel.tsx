@@ -139,15 +139,20 @@ export function GatewaySettingsPanel({
   snapshot,
   actions,
   gateway,
+  mobileShell,
 }: {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   gateway: GatewayFormBinding;
+  mobileShell?: {
+    onNestedNavChange: (nav: { title: string; onBack: () => void } | null) => void;
+  };
 }): React.ReactElement {
   const { draft, onDraftChange, testedDraft, onTested } = gateway;
   const gw = snapshot.gateway;
   const relayAccount = snapshot.relayAccount;
   const cloudSignedIn = relayAccount?.status === 'signed_in';
+  const isMobileShell = Boolean(mobileShell);
 
   const [subpage, setSubpage] = useState<GatewaySubpage>(null);
   const [addChoiceOpen, setAddChoiceOpen] = useState(false);
@@ -183,6 +188,38 @@ export function GatewaySettingsPanel({
     () => (relayAccount?.instances ?? []).filter((inst) => inst.online).length,
     [relayAccount?.instances],
   );
+
+  const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
+  nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
+
+  useEffect(() => {
+    const notify = nestedNavCallbackRef.current;
+    if (!notify) return;
+    if (!subpage) {
+      notify(null);
+      return;
+    }
+    let title = t('settings.gatewayManageBtn');
+    if (subpage.kind === 'manage') {
+      const target = unifiedGateways.find((item) => item.id === subpage.gatewayId);
+      title = target?.name || t('settings.gatewayManageBtn');
+    } else if (subpage.kind === 'add-direct') {
+      title = t('settings.gatewaySubpageAddDirect');
+    } else if (subpage.kind === 'add-relay') {
+      title = t('settings.gatewaySubpageAddRelay');
+    } else if (subpage.kind === 'devices') {
+      title = t('settings.gatewaySubpageDevices');
+    } else if (subpage.kind === 'cloud-auth') {
+      title = t('settings.gatewayCloudPitchTitle');
+    }
+    notify({ title, onBack: () => setSubpage(null) });
+  }, [subpage, unifiedGateways, isMobileShell]);
+
+  useEffect(() => {
+    return () => {
+      nestedNavCallbackRef.current?.(null);
+    };
+  }, []);
 
   const canRemoveItem = (item: SettingsGatewayItem): boolean => {
     if (item.hasRelay || item.routeKind === 'relay') {
@@ -279,7 +316,8 @@ export function GatewaySettingsPanel({
         <OnboardingCloudAuthStep
           snapshot={snapshot}
           actions={actions}
-          isMobile={false}
+          isMobile={isMobileShell}
+          hideBackButton={isMobileShell}
           backLabel={t('settings.gatewayBackToList')}
           onBack={() => setSubpage(null)}
           onAuthenticated={() => setSubpage(null)}
@@ -289,22 +327,24 @@ export function GatewaySettingsPanel({
   } else if (subpage?.kind === 'add-relay') {
     body = (
       <div key="subpage-add-relay" className="flex flex-col gap-4 pb-6" data-testid="gateway-relay-subpage">
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="sm:-ml-2"
-            onClick={() => setSubpage(null)}
-            data-testid="gateway-subpage-back-btn"
-          >
-            <ChevronLeft size={14} aria-hidden="true" />
-            <span>{t('settings.gatewayBackToList')}</span>
-          </Button>
-          <span className="text-aux font-medium text-muted-foreground">
-            {t('settings.gatewaySubpageAddRelay')}
-          </span>
-        </div>
+        {isMobileShell ? null : (
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="sm:-ml-2"
+              onClick={() => setSubpage(null)}
+              data-testid="gateway-subpage-back-btn"
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              <span>{t('settings.gatewayBackToList')}</span>
+            </Button>
+            <span className="text-aux font-medium text-muted-foreground">
+              {t('settings.gatewaySubpageAddRelay')}
+            </span>
+          </div>
+        )}
         <OnboardingPluginWizardStep
           snapshot={snapshot}
           actions={actions}
@@ -325,6 +365,7 @@ export function GatewaySettingsPanel({
     body = (
       <GatewayDirectSubpage
         key="subpage-add-direct"
+        hideBackHeader={isMobileShell}
         onBack={() => setSubpage(null)}
         onSubmit={async (draft) => {
           if (!actions.onAddGateway) {
@@ -343,6 +384,7 @@ export function GatewaySettingsPanel({
       <GatewayDevicesSubpage
         key="subpage-devices"
         relayAccount={relayAccount}
+        hideBackHeader={isMobileShell}
         onBack={() => setSubpage(null)}
         onRevokeDevice={async (deviceId) => {
           if (!actions.onRelayRevokeDevice) {
@@ -361,6 +403,7 @@ export function GatewaySettingsPanel({
           gateway={manageTarget}
           cloudSignedIn={cloudSignedIn}
           canRemove={canRemoveItem(manageTarget)}
+          hideBackHeader={isMobileShell}
           onBack={() => setSubpage(null)}
           onBindRelay={() => setSubpage({ kind: 'add-relay' })}
           onOpenCredentials={() => setReauthTarget(manageTarget)}

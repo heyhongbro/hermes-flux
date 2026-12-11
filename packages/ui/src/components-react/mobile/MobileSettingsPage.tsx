@@ -139,6 +139,18 @@ export function MobileSettingsPage({
   const [editingProjectName, setEditingProjectName] = React.useState('');
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
+  const [nestedNav, setNestedNav] = React.useState<{ title: string; onBack: () => void } | null>(null);
+
+  React.useEffect(() => {
+    if (!open || (subpage !== 'gateway' && subpage !== 'cloud')) {
+      setNestedNav(null);
+    }
+  }, [open, subpage]);
+
+  const gatewayNestedNav = React.useMemo(
+    () => ({ onNestedNavChange: setNestedNav }),
+    [],
+  );
 
   React.useEffect(() => {
     setUrlDraft(snapshot.gateway.url);
@@ -701,7 +713,12 @@ export function MobileSettingsPage({
 
   const renderGatewaySubpage = (): React.ReactElement => (
     <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-gateway">
-      <GatewaySettingsPanel snapshot={snapshot} actions={settingsActions} gateway={gatewayForm} />
+      <GatewaySettingsPanel
+        snapshot={snapshot}
+        actions={settingsActions}
+        gateway={gatewayForm}
+        mobileShell={gatewayNestedNav}
+      />
     </div>
   );
 
@@ -782,6 +799,8 @@ export function MobileSettingsPage({
 
   const title = subpage ? t(SUBPAGE_TITLE_KEY[subpage]) : t('mobile.settings.title');
 
+  const activeTitle = nestedNav?.title || title;
+
   return (
     <aside
       className="m-settings-page m-no-swipe"
@@ -789,11 +808,19 @@ export function MobileSettingsPage({
       data-subpage={subpage || 'root'}
       aria-hidden={!open}
       role="dialog"
-      aria-label={title}
+      aria-label={activeTitle}
     >
       <MobileFloatingBackBar
-        title={title}
-        onBack={() => (subpage !== null ? onSelectSubpage(null) : onClose())}
+        title={activeTitle}
+        onBack={() => {
+          if (nestedNav) {
+            nestedNav.onBack();
+          } else if (subpage !== null) {
+            onSelectSubpage(null);
+          } else {
+            onClose();
+          }
+        }}
         backAriaLabel={t('mobile.settings.backAria')}
         backTestId="mobile-settings-back"
       />

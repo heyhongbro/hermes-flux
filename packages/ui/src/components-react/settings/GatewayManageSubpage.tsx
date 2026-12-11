@@ -20,6 +20,7 @@ export interface GatewayManageSubpageProps {
   gateway: SettingsGatewayItem;
   cloudSignedIn: boolean;
   canRemove: boolean;
+  hideBackHeader?: boolean;
   onBack: () => void;
   onBindRelay: () => void;
   onOpenCredentials: () => void;
@@ -35,6 +36,7 @@ export function GatewayManageSubpage({
   gateway,
   cloudSignedIn,
   canRemove,
+  hideBackHeader = false,
   onBack,
   onBindRelay,
   onOpenCredentials,
@@ -215,79 +217,119 @@ export function GatewayManageSubpage({
 
   return (
     <div className="flex flex-col gap-5 pb-6" data-testid={`gateway-manage-subpage-${gateway.id}`}>
-      <div className="flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="sm:-ml-2"
-          data-testid="gateway-subpage-back-btn"
-          onClick={onBack}
-        >
-          <ChevronLeft size={14} aria-hidden="true" />
-          <span>{t('settings.gatewayBackToList')}</span>
-        </Button>
-        {actions.onToggleGatewayEnabled ? (
-          <Switch
-            checked={gateway.enabled}
-            aria-label={`${t('settings.gatewayEnabledLabel')} ${gateway.name}`}
-            onCheckedChange={(checked) => void actions.onToggleGatewayEnabled?.(gateway.id, checked)}
-          />
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-title font-semibold text-foreground">{gateway.name}</h3>
-        {hasRelay ? <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge> : null}
-        {directEndpoints.length > 0 ? (
-          <Badge variant="outline">
-            {directEndpoints.length > 1
-              ? t('settings.gatewayDirectCountBadge', { count: String(directEndpoints.length) })
-              : t('settings.gatewayDirectBadge')}
-          </Badge>
-        ) : null}
-      </div>
-
-      {/* Display Name */}
-      <div className="flex flex-col gap-2 rounded-panel border border-border-subtle bg-card p-4">
-        <SettingField label={t('settings.gatewayRenameLabel')} htmlFor="gateway-manage-name">
-          <div className="flex items-center gap-2">
-            <Input
-              id="gateway-manage-name"
-              value={nameDraft}
-              disabled={savingName}
-              data-testid="gateway-manage-name-input"
-              onChange={(e) => {
-                setNameDraft(e.target.value);
-                setSavedNotice(false);
-              }}
-              className="flex-1"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={savingName || !nameDraft.trim() || nameDraft.trim() === gateway.name}
-              data-testid="gateway-manage-name-save-btn"
-              onClick={() => void handleSaveName()}
-            >
-              {t('settings.gatewaySaveBtn')}
-            </Button>
-          </div>
-          {savedNotice ? <span className="text-caption text-success">{t('settings.gatewayRenameSaved')}</span> : null}
-        </SettingField>
-      </div>
-
-      {/* Multi-Address Direct Routes + Route Policy */}
-      <div className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-col gap-1">
-            <span className="text-body font-medium text-foreground">{t('settings.gatewayAddressesHeading')}</span>
-            <span className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</span>
-          </div>
+      {hideBackHeader ? null : (
+        <div className="flex items-center justify-between gap-2">
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
+            size="sm"
+            className="sm:-ml-2"
+            data-testid="gateway-subpage-back-btn"
+            onClick={onBack}
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+            <span>{t('settings.gatewayBackToList')}</span>
+          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasRelay ? <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge> : null}
+            {directEndpoints.length > 0 ? (
+              <Badge variant="outline">
+                {directEndpoints.length > 1
+                  ? t('settings.gatewayDirectCountBadge', { count: String(directEndpoints.length) })
+                  : t('settings.gatewayDirectBadge')}
+              </Badge>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {hideBackHeader ? null : (
+        <h3 className="text-title font-semibold text-foreground">{gateway.name}</h3>
+      )}
+
+      {/* General & Enable Switch (iOS Inset Grouped Card) */}
+      <section className="flex flex-col gap-2">
+        <div className="flex flex-col divide-y divide-border-subtle rounded-panel border border-border-subtle bg-card">
+          <div
+            className="flex items-center justify-between gap-3 px-4 py-3"
+            data-testid="gateway-manage-enable-row"
+          >
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-body font-medium text-foreground">
+                {t('settings.gatewayEnabledLabel')}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {hasRelay ? <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge> : null}
+                {directEndpoints.length > 0 ? (
+                  <Badge variant="outline">
+                    {directEndpoints.length > 1
+                      ? t('settings.gatewayDirectCountBadge', { count: String(directEndpoints.length) })
+                      : t('settings.gatewayDirectBadge')}
+                  </Badge>
+                ) : null}
+                <span className="text-caption text-muted-foreground font-code">
+                  {gateway.status === 'connected'
+                    ? t('settings.gatewayConnected')
+                    : gateway.status === 'connecting'
+                      ? t('settings.gatewayConnecting')
+                      : gateway.enabled === false
+                        ? t('settings.gatewayStatusDisabled')
+                        : gateway.status === 'auth_error'
+                          ? t('settings.gatewayStatusAuthError')
+                          : t('settings.gatewayDisconnected')}
+                </span>
+              </div>
+            </div>
+            {actions.onToggleGatewayEnabled ? (
+              <Switch
+                checked={gateway.enabled}
+                aria-label={`${t('settings.gatewayEnabledLabel')} ${gateway.name}`}
+                data-testid="gateway-manage-enable-switch"
+                onCheckedChange={(checked) => void actions.onToggleGatewayEnabled?.(gateway.id, checked)}
+              />
+            ) : null}
+          </div>
+
+          <div className="px-4 py-3">
+            <SettingField label={t('settings.gatewayRenameLabel')} htmlFor="gateway-manage-name">
+              <div className="flex items-center gap-2">
+                <Input
+                  id="gateway-manage-name"
+                  value={nameDraft}
+                  disabled={savingName}
+                  data-testid="gateway-manage-name-input"
+                  onChange={(e) => {
+                    setNameDraft(e.target.value);
+                    setSavedNotice(false);
+                  }}
+                  className="flex-1"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={savingName || !nameDraft.trim() || nameDraft.trim() === gateway.name}
+                  data-testid="gateway-manage-name-save-btn"
+                  onClick={() => void handleSaveName()}
+                >
+                  {t('settings.gatewaySaveBtn')}
+                </Button>
+              </div>
+              {savedNotice ? <span className="text-caption text-success">{t('settings.gatewayRenameSaved')}</span> : null}
+            </SettingField>
+          </div>
+        </div>
+      </section>
+
+      {/* Multi-Address Direct Routes + Route Policy (iOS Section Header + Inset Card + Footer Hint) */}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-aux font-medium text-muted-foreground">
+            {t('settings.gatewayAddressesHeading')}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
             size="xs"
             disabled={busy}
             data-testid="gateway-manage-add-address-btn"
@@ -301,36 +343,36 @@ export function GatewayManageSubpage({
           </Button>
         </div>
 
-        {hasRelay && directEndpoints.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="text-caption text-secondary-foreground">{t('settings.cloudRoutesBtn')}</span>
-            <SegmentedControl
-              variant="compact"
-              ariaLabel={t('settings.cloudRoutesBtn')}
-              value={
-                gateway.routePolicy === 'direct-only' || gateway.routePolicy === 'relay-only'
-                  ? gateway.routePolicy
-                  : 'auto'
-              }
-              options={[
-                { value: 'auto', label: t('settings.cloudRoutePolicyAuto') },
-                { value: 'direct-only', label: t('settings.cloudRoutePolicyDirectOnly') },
-                { value: 'relay-only', label: t('settings.cloudRoutePolicyRelayOnly') },
-              ]}
-              onChange={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy as RelayRoutePolicyView)}
-            />
-          </div>
-        ) : null}
+        {hasRelay || directEndpoints.length > 0 ? (
+          <div className="flex flex-col divide-y divide-border-subtle rounded-panel border border-border-subtle bg-card">
+            {hasRelay && directEndpoints.length > 0 ? (
+              <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-body font-medium text-foreground">{t('settings.cloudRoutesBtn')}</span>
+                <SegmentedControl
+                  variant="compact"
+                  ariaLabel={t('settings.cloudRoutesBtn')}
+                  value={
+                    gateway.routePolicy === 'direct-only' || gateway.routePolicy === 'relay-only'
+                      ? gateway.routePolicy
+                      : 'auto'
+                  }
+                  options={[
+                    { value: 'auto', label: t('settings.cloudRoutePolicyAuto') },
+                    { value: 'direct-only', label: t('settings.cloudRoutePolicyDirectOnly') },
+                    { value: 'relay-only', label: t('settings.cloudRoutePolicyRelayOnly') },
+                  ]}
+                  onChange={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy as RelayRoutePolicyView)}
+                />
+              </div>
+            ) : null}
 
-        {directEndpoints.length > 0 ? (
-          <div className="flex flex-col divide-y divide-border-subtle pt-1">
             {directEndpoints.map((ep) => {
               const disableDel = busy || (directEndpoints.length <= 1 && !hasRelay);
               return (
-                <div key={ep.id} className="flex items-center justify-between gap-2 py-2 text-caption">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Badge variant="outline">{ep.label || ep.kind}</Badge>
-                    <span className="truncate font-code text-foreground">{ep.url}</span>
+                <div key={ep.id} className="flex items-center justify-between gap-2 px-4 py-3 text-caption">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <Badge variant="outline" className="shrink-0">{ep.label || ep.kind}</Badge>
+                    <span className="min-w-0 truncate font-code text-foreground">{ep.url}</span>
                   </div>
                   <Button
                     type="button"
@@ -347,40 +389,61 @@ export function GatewayManageSubpage({
             })}
           </div>
         ) : null}
-      </div>
 
-      {/* Cloud Relay Status or Bind Prompt */}
-      {!hasRelay && cloudSignedIn ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card p-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-body font-medium text-foreground">{t('settings.gatewayBindRelayCtaTitle')}</span>
-            <span className="text-caption text-muted-foreground">{t('settings.gatewayBindRelayCtaDesc')}</span>
+        <p className="px-1 text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
+      </section>
+
+      {/* Credentials & Cloud Relay Link (iOS Inset Grouped Card) */}
+      <section className="flex flex-col gap-2">
+        <span className="px-1 text-aux font-medium text-muted-foreground">
+          {t('settings.gatewayCredentialsSection')}
+        </span>
+        <div className="flex flex-col divide-y divide-border-subtle rounded-panel border border-border-subtle bg-card">
+          {!hasRelay && cloudSignedIn ? (
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="text-body font-medium text-foreground">{t('settings.gatewayBindRelayCtaTitle')}</span>
+                <span className="text-caption text-muted-foreground">{t('settings.gatewayBindRelayCtaDesc')}</span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                data-testid="gateway-manage-bind-relay-btn"
+                onClick={onBindRelay}
+              >
+                <Cloud size={13} aria-hidden="true" />
+                <span>{t('settings.gatewayBindRelayCtaBtn')}</span>
+              </Button>
+            </div>
+          ) : null}
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <span className="text-body font-medium text-foreground">{t('settings.gatewayCredentialsBtn')}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              data-testid="gateway-manage-credentials-btn"
+              onClick={onOpenCredentials}
+            >
+              <KeyRound size={13} aria-hidden="true" />
+              <span>{t('settings.gatewayCredentialsBtn')}</span>
+            </Button>
           </div>
-          <Button type="button" variant="outline" size="sm" data-testid="gateway-manage-bind-relay-btn" onClick={onBindRelay}>
-            <Cloud size={13} aria-hidden="true" />
-            <span>{t('settings.gatewayBindRelayCtaBtn')}</span>
-          </Button>
         </div>
-      ) : null}
-
-      {/* Credentials & Remove */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card p-4">
-        <div className="flex flex-col gap-1">
-          <span className="text-body font-medium text-foreground">{t('settings.gatewayCredentialsSection')}</span>
-          <span className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</span>
-        </div>
-        <Button type="button" variant="outline" size="sm" data-testid="gateway-manage-credentials-btn" onClick={onOpenCredentials}>
-          <KeyRound size={13} aria-hidden="true" />
-          <span>{t('settings.gatewayCredentialsBtn')}</span>
-        </Button>
-      </div>
+        <p className="px-1 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+      </section>
 
       {canRemove ? (
-        <div className="flex justify-end pt-1">
+        <div className="pt-1 sm:flex sm:justify-end">
           <Button
             type="button"
             variant="destructive"
             size="sm"
+            className="w-full justify-center sm:w-auto"
             data-testid="gateway-manage-remove-btn"
             onClick={onOpenRemoveConfirm}
           >

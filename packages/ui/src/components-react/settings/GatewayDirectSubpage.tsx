@@ -16,6 +16,7 @@ interface DraftEndpointRow {
 }
 
 export interface GatewayDirectSubpageProps {
+  hideBackHeader?: boolean;
   onBack: () => void;
   onSubmit: (draft: GatewayInstanceDraft) => Promise<{ ok: boolean; message?: string }>;
 }
@@ -24,6 +25,7 @@ export interface GatewayDirectSubpageProps {
  * Level-2 Subpage: Add a Local / Direct Gateway with support for multiple custom addresses.
  */
 export function GatewayDirectSubpage({
+  hideBackHeader = false,
   onBack,
   onSubmit,
 }: GatewayDirectSubpageProps): React.ReactElement {
@@ -102,35 +104,41 @@ export function GatewayDirectSubpage({
       data-testid="gateway-direct-subpage"
       onSubmit={(event) => void handleSave(event)}
     >
-      <div className="flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="sm:-ml-2"
-          data-testid="gateway-subpage-back-btn"
-          onClick={onBack}
-        >
-          <ChevronLeft size={14} aria-hidden="true" />
-          <span>{t('settings.gatewayBackToList')}</span>
-        </Button>
-      </div>
+      {hideBackHeader ? null : (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="sm:-ml-2"
+              data-testid="gateway-subpage-back-btn"
+              onClick={onBack}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              <span>{t('settings.gatewayBackToList')}</span>
+            </Button>
+          </div>
 
-      <div className="flex flex-col gap-1">
-        <h3 className="text-title font-semibold text-foreground">{t('settings.gatewaySubpageAddDirect')}</h3>
-        <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
-      </div>
+          <div className="flex flex-col gap-1">
+            <h3 className="text-title font-semibold text-foreground">{t('settings.gatewaySubpageAddDirect')}</h3>
+            <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
+          </div>
+        </>
+      )}
 
-      <SettingField label={t('settings.gatewayNameLabel')} htmlFor="gateway-direct-subpage-name">
-        <Input
-          id="gateway-direct-subpage-name"
-          value={name}
-          disabled={saving}
-          placeholder={t('settings.gatewayNamePlaceholder')}
-          data-testid="gateway-form-name"
-          onChange={(e) => setName(e.target.value)}
-        />
-      </SettingField>
+      <div className="rounded-panel border border-border-subtle bg-card p-4">
+        <SettingField label={t('settings.gatewayNameLabel')} htmlFor="gateway-direct-subpage-name">
+          <Input
+            id="gateway-direct-subpage-name"
+            value={name}
+            disabled={saving}
+            placeholder={t('settings.gatewayNamePlaceholder')}
+            data-testid="gateway-form-name"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </SettingField>
+      </div>
 
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
@@ -225,35 +233,37 @@ export function GatewayDirectSubpage({
         </div>
       </div>
 
-      <SettingTwoColumn>
-        <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-direct-subpage-user">
-          <Input
-            id="gateway-direct-subpage-user"
-            value={username}
-            disabled={saving}
-            placeholder={t('gateway.onboardingOptionalPlaceholder')}
-            autoComplete="off"
-            data-testid="gateway-form-username"
-            onChange={(e) => setUsername(e.target.value)}
-            className="font-code"
-          />
-        </SettingField>
-        <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-direct-subpage-pass">
-          <Input
-            id="gateway-direct-subpage-pass"
-            type="password"
-            value={password}
-            disabled={saving}
-            placeholder={t('gateway.onboardingOptionalPlaceholder')}
-            autoComplete="new-password"
-            data-testid="gateway-form-password"
-            onChange={(e) => setPassword(e.target.value)}
-            className="font-code"
-          />
-        </SettingField>
-      </SettingTwoColumn>
+      <div className="rounded-panel border border-border-subtle bg-card p-4">
+        <SettingTwoColumn>
+          <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-direct-subpage-user">
+            <Input
+              id="gateway-direct-subpage-user"
+              value={username}
+              disabled={saving}
+              placeholder={t('gateway.onboardingOptionalPlaceholder')}
+              autoComplete="off"
+              data-testid="gateway-form-username"
+              onChange={(e) => setUsername(e.target.value)}
+              className="font-code"
+            />
+          </SettingField>
+          <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-direct-subpage-pass">
+            <Input
+              id="gateway-direct-subpage-pass"
+              type="password"
+              value={password}
+              disabled={saving}
+              placeholder={t('gateway.onboardingOptionalPlaceholder')}
+              autoComplete="new-password"
+              data-testid="gateway-form-password"
+              onChange={(e) => setPassword(e.target.value)}
+              className="font-code"
+            />
+          </SettingField>
+        </SettingTwoColumn>
+      </div>
 
-      <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+      <p className="px-1 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
       {errorMsg ? (
         <p
           role="alert"
@@ -265,10 +275,18 @@ export function GatewayDirectSubpage({
       ) : null}
 
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid="gateway-form-cancel" onClick={onBack}>
-          {t('settings.gatewayCancelBtn')}
-        </Button>
-        <Button type="submit" size="sm" disabled={saving} data-testid="gateway-form-save">
+        {hideBackHeader ? null : (
+          <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid="gateway-form-cancel" onClick={onBack}>
+            {t('settings.gatewayCancelBtn')}
+          </Button>
+        )}
+        <Button
+          type="submit"
+          size="sm"
+          disabled={saving}
+          className={hideBackHeader ? 'w-full justify-center' : undefined}
+          data-testid="gateway-form-save"
+        >
           {saving ? t('gateway.onboardingConnecting') : t('settings.saveAndConnect')}
         </Button>
       </div>

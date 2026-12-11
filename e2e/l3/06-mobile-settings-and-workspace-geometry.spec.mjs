@@ -120,27 +120,40 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       expect(choiceBoxes.relay.bottom).toBeLessThanOrEqual(choiceBoxes.local.top + 1);
       expect(choiceBoxes.local.bottom).toBeLessThanOrEqual(choiceBoxes.dlg.bottom + 1);
 
-      // 4. Enter Direct Gateway Add subpage -> check back button alignment (no -ml-2 negative shift) + 2nd endpoint row
+      // 4. Enter Direct Gateway Add subpage -> single top-left back bar (no duplicate subpage back btn) + full-width submit + 2nd endpoint row
       await page.getByTestId('gateway-choice-local-btn').click();
       await expect(page.getByTestId('gateway-direct-subpage')).toBeVisible();
+      await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
+      await expect(page.locator('.m-float-back-bar__title')).toContainText('添加直连网关');
       await page.getByTestId('gateway-direct-add-endpoint-btn').click();
       await expect(page.getByTestId('gateway-direct-endpoint-row-1')).toBeVisible();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll');
 
-      const backVsTitle = await page.evaluate(() => {
-        const back = document.querySelector('[data-testid="gateway-subpage-back-btn"]')?.getBoundingClientRect();
-        const panel = document.querySelector('.m-settings-embedded-panel')?.getBoundingClientRect();
-        return { backLeft: back?.left ?? -1, panelLeft: panel?.left ?? -1 };
-      });
-      expect(backVsTitle.backLeft).toBeGreaterThanOrEqual(backVsTitle.panelLeft - 1);
-
-      // Add gwB so dual-gateway scope bar can also be exercised on Providers subpage
+      // Add gwB and verify iOS Manage subpage navigation & labeled switch row
       await page.getByTestId('gateway-form-name').fill('MobB');
       await page.getByTestId('gateway-form-url').fill(gwB.baseUrl);
       await page.getByTestId('gateway-form-username').fill(gwB.username);
       await page.getByTestId('gateway-form-password').fill(gwB.password);
       await page.getByTestId('gateway-form-save').click();
       await expect(page.getByTestId('gateway-direct-subpage')).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.locator('.m-float-back-bar__title')).toContainText('网关连接');
+
+      // 5. Open Manage subpage for MobB -> single top-left back bar shows `MobB`, labeled switch row sits cleanly inside card, top back pops to Gateway list
+      const mobBRow = page.locator('[data-testid^="gateway-item-"]', { hasText: 'MobB' });
+      await expect(mobBRow).toBeVisible();
+      await mobBRow.locator('[data-testid^="gateway-manage-btn-"]').click();
+      await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toBeVisible();
+      await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText('MobB');
+      await expect(page.getByTestId('gateway-manage-enable-row')).toBeVisible();
+      await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
+
+      // Tapping unified top-left back button pops subpage back to Gateway list (not Settings root!)
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toHaveCount(0);
+      await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
+      await expect(page.locator('.m-float-back-bar__title')).toContainText('网关连接');
 
       guard.assertClean();
     } finally {
