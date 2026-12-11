@@ -23,6 +23,7 @@ export type MobileUpdateStatus =
   | 'up-to-date'
   | 'available'
   | 'downloading'
+  | 'downloaded'
   | 'error';
 
 export interface MobileUpdateState {
@@ -66,6 +67,7 @@ export interface MobileUpdater {
   onUpdateStateChange(listener: (state: MobileUpdateState) => void): () => void;
   checkForUpdates(options?: { locale?: UpdateLocale }): Promise<MobileUpdateState>;
   downloadUpdate(): Promise<MobileUpdateState>;
+  installUpdate(): Promise<MobileUpdateState>;
   openUpdateUrl(url: string): Promise<boolean>;
 }
 
@@ -107,6 +109,7 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
   let inflightCheck: Promise<MobileUpdateState> | null = null;
   let inflightDownload: Promise<MobileUpdateState> | null = null;
   let pendingArtifactMeta: { fileName: string; sha256: string } | null = null;
+  let downloadedVersion: string | null = null;
 
   const setState = (next: MobileUpdateState): MobileUpdateState => {
     state = next;
@@ -198,8 +201,11 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
                   sha256: artifact.sha256,
                 }
               : null;
+            const alreadyDownloaded = Boolean(
+              canNativeApkInstall && downloadedVersion && downloadedVersion === evaluated.latestVersion,
+            );
             return setState({
-              status: 'available',
+              status: alreadyDownloaded ? 'downloaded' : 'available',
               currentVersion,
               platformKey,
               canAutoInstall: canNativeApkInstall,
@@ -208,6 +214,7 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
               forceUpdate: evaluated.forceUpdate,
               combinedNotesMarkdown: evaluated.combinedNotesMarkdown,
               downloadUrl: artifact?.url,
+              downloadPercent: alreadyDownloaded ? 100 : undefined,
               altStoreSourceUrl: artifact?.altStoreSourceUrl,
               checkedAt,
             });
@@ -251,6 +258,9 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
       ) {
         return state;
       }
+      if (state.status === 'downloaded' || (downloadedVersion && downloadedVersion === state.latestVersion)) {
+        return this.installUpdate();
+      }
       const downloadFn = deps.downloadAndInstallApk;
       const snapshotBefore = state;
       const artifactMeta = pendingArtifactMeta;
@@ -278,9 +288,10 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
               }
             },
           );
+          downloadedVersion = snapshotBefore.latestVersion ?? null;
           return setState({
             ...snapshotBefore,
-            status: 'available',
+            status: 'downloaded',
             downloadPercent: 100,
           });
         // gate-degrade: 原生系统下载器失败时透出错误状态，同时保留 downloadUrl 兜底按钮
@@ -296,6 +307,41 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
       })();
 
       return inflightDownload;
+    },
+
+    async installUpdate(): Promise<MobileUpdateState> {
+      if (
+        !deps.downloadAndInstallApk ||
+        state.platformKey !== 'android-apk' ||
+        !state.downloadUrl ||
+        !pendingArtifactMeta?.sha256
+      ) {
+        return state;
+      }
+      try {
+        await deps.downloadAndInstallApk(
+          {
+            url: state.downloadUrl,
+            sha256: pendingArtifactMeta.sha256,
+            fileName: pendingArtifactMeta.fileName,
+            version: state.latestVersion,
+          },
+          () => {},
+        );
+        return setState({
+          ...state,
+          status: 'downloaded',
+          downloadPercent: 100,
+          errorMessage: undefined,
+        });
+      // gate-degrade: 复装失败时转为错误状态并保留手动下载链接
+      } catch (err) {
+        return setState({
+          ...state,
+          status: 'error',
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
     },
 
     async openUpdateUrl(url: string): Promise<boolean> {

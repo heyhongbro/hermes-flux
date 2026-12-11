@@ -165,7 +165,10 @@ if (!gotTheLock) {
     appLog.error('unhandledRejection', reason);
   });
 
+  let ipcHandle: { installOnQuitIfNeeded: () => boolean } | null = null;
+
   app.on('before-quit', () => {
+    ipcHandle?.installOnQuitIfNeeded();
     void fileLogHandle?.flush();
   });
 
@@ -183,7 +186,7 @@ if (!gotTheLock) {
     mainWindow = win;
 
     // Register IPC channels
-    registerIpcHandlers(win, {
+    ipcHandle = registerIpcHandlers(win, {
       onPrepareForQuit: () => {
         if (trayManager) {
           trayManager.destroy();

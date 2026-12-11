@@ -220,6 +220,7 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
       requests.push(req);
       progressCb = onProgress;
       onProgress(42);
+      onProgress(42);
       onProgress(100);
       return { status: 'installer-launched' };
     },
@@ -236,8 +237,19 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
   assert.equal(requests[0].sha256, 'a'.repeat(64));
   assert.equal(typeof progressCb, 'function');
   assert.ok(states.some((s) => s.status === 'downloading' && s.pct === 42));
-  assert.equal(done.status, 'available');
+  assert.equal(done.status, 'downloaded');
   assert.equal(done.downloadPercent, 100);
+
+  // Calling downloadUpdate() again or checkForUpdates() after download reuses cached state
+  const cachedInstall = await updater.downloadUpdate();
+  assert.equal(cachedInstall.status, 'downloaded');
+  assert.equal(requests.length, 2);
+  const rechecked = await updater.checkForUpdates({ locale: 'zh' });
+  assert.equal(rechecked.status, 'downloaded');
+  assert.equal(rechecked.downloadPercent, 100);
+  const explicitInstall = await updater.installUpdate();
+  assert.equal(explicitInstall.status, 'downloaded');
+  assert.equal(requests.length, 3);
 
   const failingUpdater = createMobileUpdater({
     platform: 'android',
@@ -262,6 +274,25 @@ test('Android ApkUpdater native downloader enables canAutoInstall, reports progr
     openExternal: async () => {},
   });
   assert.equal((await noopUpdater.downloadUpdate()).status, 'idle');
+  assert.equal((await noopUpdater.installUpdate()).status, 'idle');
+
+  let shouldFailInstall = false;
+  const installErrUpdater = createMobileUpdater({
+    platform: 'android',
+    getAppVersion: async () => '0.1.0',
+    fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    openExternal: async () => {},
+    downloadAndInstallApk: async () => {
+      if (shouldFailInstall) throw new Error('install-relaunch-failed');
+      return { status: 'permission-required' };
+    },
+  });
+  await installErrUpdater.checkForUpdates();
+  assert.equal((await installErrUpdater.downloadUpdate()).status, 'downloaded');
+  shouldFailInstall = true;
+  const installErrState = await installErrUpdater.installUpdate();
+  assert.equal(installErrState.status, 'error');
+  assert.equal(installErrState.errorMessage, 'install-relaunch-failed');
 
   let resolveSlowDownload;
   let slowCallCount = 0;
@@ -337,8 +368,11 @@ test('Capacitor bridge wires apkUpdater plugin, progress listener, remove error 
     const avail = await bridge.checkForUpdates?.({ locale: 'zh' });
     assert.equal(avail?.canAutoInstall, true);
     const dl = await bridge.downloadUpdate?.();
+    assert.equal(dl?.status, 'downloaded');
     assert.equal(dl?.downloadPercent, 100);
-    assert.equal(calls.length, 1);
+    const inst = await bridge.installUpdate?.();
+    assert.equal(inst?.status, 'downloaded');
+    assert.equal(calls.length, 2);
     assert.ok(pcts.includes(35));
     unsub?.();
 

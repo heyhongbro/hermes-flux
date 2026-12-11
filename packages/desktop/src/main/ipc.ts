@@ -3,7 +3,7 @@
  */
 
 import { ipcMain, BrowserWindow, shell, dialog, app, clipboard, protocol, safeStorage } from 'electron';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,7 +18,12 @@ import {
 } from './gatewayCookiePool';
 import { createLocalFileCipher, createSecretStore, shouldUseMacKeychain } from './secretStore';
 import { createStateBackupStore, type BackupSnapshotInput } from './stateBackupStore';
-import { createAppUpdater, type AppUpdateState, type ElectronAutoUpdaterLike } from './appUpdater';
+import {
+  createAppUpdater,
+  createDesktopInstallerLauncher,
+  type AppUpdateState,
+  type ElectronAutoUpdaterLike,
+} from './appUpdater';
 import {
   DEFAULT_UPDATE_ORIGIN,
   isTrustedDownloadUrl,
@@ -123,7 +128,10 @@ export interface RegisterIpcOptions {
   onPrepareForQuit?: () => void;
 }
 
-export function registerIpcHandlers(mainWindow: BrowserWindow, options?: RegisterIpcOptions): void {
+export function registerIpcHandlers(
+  mainWindow: BrowserWindow,
+  options?: RegisterIpcOptions,
+): { installOnQuitIfNeeded: () => boolean } {
   const cookiePool = new GatewayCookiePool();
   const relayBridge = createDesktopRelayHostBridge();
 
@@ -332,6 +340,19 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
         currentVersion: app.getVersion(),
         updateOrigin: process.env.FLUX_UPDATE_ORIGIN || DEFAULT_UPDATE_ORIGIN,
         autoUpdater: nativeAutoUpdater,
+        updatesDir: path.join(app.getPath('userData'), 'updates'),
+        launchInstaller: createDesktopInstallerLauncher({
+          platform: process.platform,
+          spawnExe: (filePath) => {
+            spawn(filePath, [], { detached: true, stdio: 'ignore' }).unref();
+          },
+          openPath: (filePath) => shell.openPath(filePath),
+          quitApp: () => {
+            setImmediate(() => {
+              app.quit();
+            });
+          },
+        }),
         openExternal: (url) => shell.openExternal(url),
         prepareForQuit: options?.onPrepareForQuit,
         onStateChange: (nextState: AppUpdateState) => {
@@ -1227,4 +1248,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow, options?: Registe
   ipcMain.handle('fs:rename-directory', (_event, dirPath: string, newName: string) => {
     return renameWorkspaceDirectory(dirPath, newName, { cwd: process.cwd() });
   });
+
+  return {
+    installOnQuitIfNeeded: () => lazyUpdater?.installOnQuitIfNeeded() ?? false,
+  };
 }
