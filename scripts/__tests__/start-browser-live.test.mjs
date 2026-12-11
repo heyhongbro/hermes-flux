@@ -79,7 +79,11 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     };
 
     if (url.pathname.endsWith('/api/status')) {
-      return send(200, { auth_required: !url.pathname.includes('noauth') });
+      return send(200, {
+        auth_required: !url.pathname.includes('noauth'),
+        version: '0.23.2',
+        install_id: 'inst-mock-uuid-1234',
+      });
     }
 
     if (url.pathname === '/auth/password-login') {
@@ -213,6 +217,8 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     assert.equal(status, 200);
     assert.equal(data.ok, true, '认证成功必须显式 ok:true');
     assert.equal(data.ticket, 'TICKET-XYZ', 'ticket 必须来自网关而非空字符串兜底');
+    assert.equal(data.version, '0.23.2', 'version 必须透传自 /api/status');
+    assert.equal(data.installId, 'inst-mock-uuid-1234', 'installId 必须透传自 /api/status');
 
     const login = seen.login.at(-1);
     assert.deepEqual(login.body, {
@@ -888,6 +894,17 @@ test('createRelayBrowserBridge handles /__relay/* HTTP routes and custom WS upgr
         verifyOtp: async (b) => ({ ok: true, email: b.email, code: b.code }),
         createPreAuthKey: async (b) => ({ ok: true, preAuthKey: 'pak_1', ttlSec: b?.ttlSec ?? 600 }),
         renameInstance: async (b) => ({ ok: true, instanceId: b.instanceId, displayName: b.displayName }),
+        updateInstanceRoutes: async (b) => ({
+          ok: true,
+          instanceId: b.instanceId,
+          endpoints: b.endpoints,
+          routePolicy: b.routePolicy,
+        }),
+        upsertDirectInstance: async (b) => ({
+          ok: true,
+          instanceId: 'inst_direct_1',
+          installId: b.installId,
+        }),
         unbindInstance: async (b) => ({ ok: true, unbound: b.instanceId }),
         revokeDevice: async (b) => ({ ok: true, revoked: b.deviceId }),
         logout: async () => ({ ok: true }),
@@ -925,19 +942,46 @@ test('createRelayBrowserBridge handles /__relay/* HTTP routes and custom WS upgr
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/otp-verify', { email: 'a@b', code: '123456' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/pre-auth-key', { ttlSec: 300 }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/rename-instance', { instanceId: 'inst_ok', displayName: 'Box' }, sendJson), true);
+  assert.equal(
+    await fakeRelay.handleHttpRoute(
+      '/__relay/update-instance-routes',
+      { instanceId: 'inst_ok', endpoints: [{ kind: 'public', url: 'https://fn.example:1519' }], routePolicy: 'auto' },
+      sendJson,
+    ),
+    true,
+  );
+  assert.equal(
+    await fakeRelay.handleHttpRoute(
+      '/__relay/upsert-direct-instance',
+      { installId: 'inst-mock-uuid-1234', endpoints: [{ kind: 'public', url: 'https://fn.example:1519' }], routePolicy: 'auto' },
+      sendJson,
+    ),
+    true,
+  );
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/unbind-instance', { instanceId: 'inst_ok' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/revoke-device', { deviceId: 'dev_1' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/refresh', {}, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/connect', { instanceId: 'inst_ok' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/disconnect', { instanceId: 'inst_ok' }, sendJson), true);
   assert.equal(await fakeRelay.handleHttpRoute('/__relay/logout', {}, sendJson), true);
-  assert.equal(results.length, 12);
+  assert.equal(results.length, 14);
   assert.deepEqual(results[2], { ok: true, email: 'a@b', expiresInSec: 300 });
   assert.deepEqual(results[3], { ok: true, email: 'a@b', code: '123456' });
   assert.deepEqual(results[4], { ok: true, preAuthKey: 'pak_1', ttlSec: 300 });
   assert.deepEqual(results[5], { ok: true, instanceId: 'inst_ok', displayName: 'Box' });
-  assert.deepEqual(results[6], { ok: true, unbound: 'inst_ok' });
-  assert.deepEqual(results[7], { ok: true, revoked: 'dev_1' });
+  assert.deepEqual(results[6], {
+    ok: true,
+    instanceId: 'inst_ok',
+    endpoints: [{ kind: 'public', url: 'https://fn.example:1519' }],
+    routePolicy: 'auto',
+  });
+  assert.deepEqual(results[7], {
+    ok: true,
+    instanceId: 'inst_direct_1',
+    installId: 'inst-mock-uuid-1234',
+  });
+  assert.deepEqual(results[8], { ok: true, unbound: 'inst_ok' });
+  assert.deepEqual(results[9], { ok: true, revoked: 'dev_1' });
 
   await fakeRelay.ensureRelayTunnelForUrl('https://inst_ok.relay.hermes.internal');
   await assert.rejects(() => fakeRelay.ensureRelayTunnelForUrl('https://inst_fail.relay.hermes.internal'));

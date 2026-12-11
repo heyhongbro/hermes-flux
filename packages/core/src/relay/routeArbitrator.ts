@@ -14,16 +14,18 @@ export interface RouteCandidate {
   readonly priority?: number;
 }
 
-export interface RouteProbeResult {
+export interface RouteProbeResult<TMeta = unknown> {
   readonly ok: boolean;
   readonly latencyMs: number;
   readonly error?: string;
+  readonly metadata?: TMeta;
 }
 
-export interface RouteArbitrationResult {
+export interface RouteArbitrationResult<TMeta = unknown> {
   readonly winner: RouteCandidate;
   readonly latencyMs: number;
   readonly fallbackUsed: boolean;
+  readonly metadata?: TMeta;
 }
 
 export type RouteMergeDecision = 'merge' | 'collision_block' | 'separate';
@@ -49,11 +51,11 @@ export function sortRouteCandidates(candidates: readonly RouteCandidate[]): Rout
  * 先在 `directBudgetMs`（默认 1500ms）内探测最优直连路由；
  * 若预算内直连成功则立即胜出（零中继消耗），若超时或失败则并发拉起 Relay 并取先成功者。
  */
-export async function arbitrateRoute(opts: {
+export async function arbitrateRoute<TMeta = unknown>(opts: {
   readonly candidates: readonly RouteCandidate[];
-  readonly probe: (candidate: RouteCandidate, signal: AbortSignal) => Promise<RouteProbeResult>;
+  readonly probe: (candidate: RouteCandidate, signal: AbortSignal) => Promise<RouteProbeResult<TMeta>>;
   readonly directBudgetMs?: number;
-}): Promise<RouteArbitrationResult> {
+}): Promise<RouteArbitrationResult<TMeta>> {
   const sorted = sortRouteCandidates(opts.candidates);
   const directCandidates = sorted.filter((c) => c.kind !== 'relay');
   const relayCandidates = sorted.filter((c) => c.kind === 'relay');
@@ -68,24 +70,34 @@ export async function arbitrateRoute(opts: {
     if (!res.ok) {
       throw new Error(res.error || `Relay route failed: ${relay.target}`);
     }
-    return { winner: relay, latencyMs: res.latencyMs, fallbackUsed: false };
+    return {
+      winner: relay,
+      latencyMs: res.latencyMs,
+      fallbackUsed: false,
+      ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
+    };
   }
 
   const budgetMs = opts.directBudgetMs ?? 1500;
   const directController = new AbortController();
   const relayController = new AbortController();
 
-  const tryDirect = async (): Promise<RouteArbitrationResult> => {
+  const tryDirect = async (): Promise<RouteArbitrationResult<TMeta>> => {
     let lastError = 'All direct routes failed';
     for (const cand of directCandidates) {
       if (directController.signal.aborted) break;
-      const res = await opts.probe(cand, directController.signal).catch((err: unknown) => ({
+      const res = await opts.probe(cand, directController.signal).catch((err: unknown): RouteProbeResult<TMeta> => ({
         ok: false,
         latencyMs: 0,
         error: err instanceof Error ? err.message : String(err),
       }));
       if (res.ok) {
-        return { winner: cand, latencyMs: res.latencyMs, fallbackUsed: false };
+        return {
+          winner: cand,
+          latencyMs: res.latencyMs,
+          fallbackUsed: false,
+          ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
+        };
       }
       if (res.error) lastError = res.error;
     }
@@ -99,7 +111,7 @@ export async function arbitrateRoute(opts: {
   const relayPrimary = relayCandidates[0];
   let budgetTimer: ReturnType<typeof setTimeout> | null = null;
 
-  return new Promise<RouteArbitrationResult>((resolve, reject) => {
+  return new Promise<RouteArbitrationResult<TMeta>>((resolve, reject) => {
     let settled = false;
     let relayStarted = false;
     let directError: Error | null = null;
@@ -136,7 +148,12 @@ export async function arbitrateRoute(opts: {
           settled = true;
           cleanup();
           directController.abort();
-          resolve({ winner: relayPrimary, latencyMs: res.latencyMs, fallbackUsed: true });
+          resolve({
+            winner: relayPrimary,
+            latencyMs: res.latencyMs,
+            fallbackUsed: true,
+            ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
+          });
         })
         .catch((err: unknown) => {
           if (settled) return;

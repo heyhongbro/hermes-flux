@@ -23,6 +23,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     url: string;
     username?: string;
     password?: string;
+    probeOnly?: boolean;
   }) => Promise<GatewayAuthResult>;
   httpProxy: (options: {
     baseUrl: string;
@@ -189,6 +190,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     gwPubKeyHex?: string;
     keyEpoch?: number;
     label?: string;
+    forceRefreshPop?: boolean;
   }) => Promise<import('../main/relayAccountService.js').RelayConnectResult>;
   relayDisconnectInstance?: (instanceId: string) => Promise<boolean>;
   relayRpcOpen?: (wsUrl: string) => Promise<number>;

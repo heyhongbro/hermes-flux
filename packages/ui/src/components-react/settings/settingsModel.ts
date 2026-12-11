@@ -311,6 +311,8 @@ export interface SettingsGatewayItem {
   profileName?: string;
   enabled: boolean;
   routeKind?: 'direct' | 'lan' | 'relay';
+  activeRouteKind?: 'direct' | 'lan' | 'relay';
+  activeEndpointUrl?: string;
   status: SettingsGatewayStatus;
   version?: string;
   protocolMode?: 'classic' | 'canonical';

@@ -571,7 +571,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     'gateway:authenticate',
-    async (_event, options: { url: string; username?: string; password?: string }) => {
+    async (_event, options: { url: string; username?: string; password?: string; probeOnly?: boolean }) => {
       const baseUrl = normalizeGatewayBaseUrl(options.url);
       if (!baseUrl) {
         return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
@@ -598,7 +598,7 @@ export function registerIpcHandlers(
           {
             headers: { Accept: 'application/json' },
           },
-          10_000,
+          options.probeOnly ? 3_000 : 10_000,
           relayBridge.fetchImpl,
         );
         const latency = Date.now() - start;
@@ -615,6 +615,16 @@ export function registerIpcHandlers(
           typeof statusData.install_id === 'string' && statusData.install_id.trim()
             ? statusData.install_id.trim()
             : undefined;
+
+        if (options.probeOnly) {
+          return {
+            ok: true,
+            message: `Probe ok (${latency}ms)`,
+            latency,
+            version: gatewayVersion,
+            installId,
+          };
+        }
 
         if (!authRequired) {
           cookiePool.clear(baseUrl);

@@ -125,6 +125,7 @@ export interface IPlatformBridge {
     url: string;
     username?: string;
     password?: string;
+    probeOnly?: boolean;
   }): Promise<GatewayAuthResult>;
   httpProxy?(options: {
     baseUrl: string;

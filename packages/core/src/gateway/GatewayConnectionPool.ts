@@ -58,6 +58,8 @@ export interface GatewayAuthAttemptResult {
   version?: string;
   installId?: string;
   authError?: boolean;
+  activeRouteKind?: GatewayRouteKind;
+  activeEndpointUrl?: string;
 }
 
 export interface GatewayRuntimeSlot {
@@ -74,6 +76,8 @@ export interface GatewayRuntimeSlot {
   installId?: string;
   ticket?: string;
   latencyMs?: number;
+  activeRouteKind?: GatewayRouteKind;
+  activeEndpointUrl?: string;
   phase: GatewayConnectionPhase;
   connected: boolean;
   reconnectAttempt: number;
@@ -109,6 +113,16 @@ export interface GatewayConnectionPoolOptions {
   readonly enableHeartbeat?: boolean;
   readonly enableLifecycleWake?: boolean;
   readonly clientCapabilities?: ClientCapabilitiesParams;
+  readonly resolveSlotTimeouts?: (
+    config: GatewayInstanceConfig,
+    routeKind: GatewayRouteKind,
+  ) => {
+    timeoutMs?: number;
+    heartbeatIntervalMs?: number;
+    heartbeatTimeoutMs?: number;
+    probeTimeoutMs?: number;
+    staleConnectingMs?: number;
+  };
 }
 
 export type PoolSlotEventListener = (gatewayId: GatewayInstanceId, params: unknown) => void;
@@ -176,12 +190,20 @@ export class GatewayConnectionPool {
     const slotRef: { current: GatewayRuntimeSlot | null } = { current: null };
     const restProxy: GatewayRestProxy = async (request) => {
       const targetSlot = slotRef.current!;
-      const expectedOrigin = normalizeGatewayOriginUrl(targetSlot.config.url);
+      const allowedOrigins = new Set<string>();
+      const primaryOrigin = normalizeGatewayOriginUrl(targetSlot.config.url);
+      if (primaryOrigin) allowedOrigins.add(primaryOrigin);
+      const activeOrigin = normalizeGatewayOriginUrl(targetSlot.activeEndpointUrl || '');
+      if (activeOrigin) allowedOrigins.add(activeOrigin);
+      for (const ep of targetSlot.config.endpoints ?? []) {
+        const epOrigin = normalizeGatewayOriginUrl(ep.url);
+        if (epOrigin) allowedOrigins.add(epOrigin);
+      }
       if (request.baseUrl) {
         const requestedOrigin = normalizeGatewayOriginUrl(request.baseUrl);
-        if (requestedOrigin && expectedOrigin && requestedOrigin !== expectedOrigin) {
+        if (requestedOrigin && allowedOrigins.size > 0 && !allowedOrigins.has(requestedOrigin)) {
           throw new Error(
-            `Cross-gateway REST proxy rejected for slot "${targetSlot.gatewayId}": expected ${expectedOrigin}, got ${requestedOrigin}`,
+            `Cross-gateway REST proxy rejected for slot "${targetSlot.gatewayId}": expected ${primaryOrigin}, got ${requestedOrigin}`,
           );
         }
       }
@@ -190,7 +212,7 @@ export class GatewayConnectionPool {
       }
       return this.options.executeRestProxy(targetSlot.gatewayId, targetSlot.config, {
         ...request,
-        baseUrl: targetSlot.config.url,
+        baseUrl: targetSlot.activeEndpointUrl || targetSlot.config.url,
         ticket: request.ticket ?? targetSlot.ticket,
       });
     };
@@ -346,6 +368,8 @@ export class GatewayConnectionPool {
         slot.latencyMs = auth.latency;
         if (auth.version) slot.version = auth.version;
         if (auth.installId) slot.installId = auth.installId;
+        if (auth.activeRouteKind) slot.activeRouteKind = auth.activeRouteKind;
+        if (auth.activeEndpointUrl !== undefined) slot.activeEndpointUrl = auth.activeEndpointUrl;
       }
       wsUrl = this.options.resolveWsUrl
         ? this.options.resolveWsUrl(slot.config, slot.ticket)
@@ -449,7 +473,9 @@ export class GatewayConnectionPool {
       phase: slot.phase,
       connected: slot.connected,
       latencyMs: slot.latencyMs,
-      routeKind: (slot.config.routeKind || 'direct') as GatewayRouteKind,
+      routeKind: (slot.activeRouteKind || slot.config.routeKind || 'direct') as GatewayRouteKind,
+      activeRouteKind: slot.activeRouteKind,
+      activeEndpointUrl: slot.activeEndpointUrl,
       reconnectAttempt: slot.reconnectAttempt,
       authError: slot.authError,
       reason: slot.reason || undefined,
@@ -562,18 +588,50 @@ export class GatewayConnectionPool {
         slot.latencyMs = auth.latency;
         if (auth.version) slot.version = auth.version;
         if (auth.installId) slot.installId = auth.installId;
+        if (auth.activeRouteKind) slot.activeRouteKind = auth.activeRouteKind;
+        if (auth.activeEndpointUrl !== undefined) slot.activeEndpointUrl = auth.activeEndpointUrl;
+        const resolvedTimeouts = this.options.resolveSlotTimeouts?.(
+          slot.config,
+          slot.activeRouteKind ?? (slot.config.routeKind || 'direct'),
+        );
+        if (resolvedTimeouts) {
+          slot.client.updateTimeouts(resolvedTimeouts);
+        }
       }
       const nextUrl = this.options.resolveWsUrl
         ? this.options.resolveWsUrl(slot.config, slot.ticket)
         : buildSlotDefaultWsUrl(slot.config.url, slot.ticket);
       return nextUrl || null;
     };
+    const currentSlot = this.slots.get(gatewayId)?.slot;
+    const initialTimeouts = this.options.resolveSlotTimeouts?.(
+      config,
+      currentSlot?.activeRouteKind ?? (config.routeKind || 'direct'),
+    );
     const client = new HermesGatewayClient({
       url: wsUrl || 'ws://127.0.0.1:0',
       socketFactory: this.options.socketFactory,
       autoConnect: false,
-      timeoutMs: this.options.clientTimeoutMs ?? 25_000,
+      timeoutMs: initialTimeouts?.timeoutMs ?? this.options.clientTimeoutMs ?? 25_000,
       enableHeartbeat: this.options.enableHeartbeat ?? true,
+      ...(initialTimeouts?.heartbeatIntervalMs !== undefined
+        ? { heartbeatIntervalMs: initialTimeouts.heartbeatIntervalMs }
+        : {}),
+      ...(initialTimeouts?.heartbeatTimeoutMs !== undefined
+        ? { heartbeatTimeoutMs: initialTimeouts.heartbeatTimeoutMs }
+        : {}),
+      ...(initialTimeouts?.probeTimeoutMs !== undefined
+        ? { probeTimeoutMs: initialTimeouts.probeTimeoutMs }
+        : {}),
+      ...(initialTimeouts?.staleConnectingMs !== undefined
+        ? { staleConnectingMs: initialTimeouts.staleConnectingMs }
+        : {}),
+      onPingLatency: (latencyMs) => {
+        const targetSlot = this.slots.get(gatewayId)?.slot;
+        if (!targetSlot) return;
+        targetSlot.latencyMs = latencyMs;
+        this.emitHealth();
+      },
       enableLifecycleWake: this.options.enableLifecycleWake ?? true,
       clientCapabilities: this.options.clientCapabilities ?? {
         server_requests: true,
@@ -586,7 +644,7 @@ export class GatewayConnectionPool {
       client.setRestFallbackHandler(async (path: string, opts?: RestFallbackOptions) => {
         const slot = this.slots.get(gatewayId)?.slot;
         return restProxyFn(gatewayId, slot ? slot.config : config, {
-          baseUrl: slot ? slot.config.url : config.url,
+          baseUrl: slot?.activeEndpointUrl || (slot ? slot.config.url : config.url),
           path,
           method: opts?.method,
           ticket: slot?.ticket,

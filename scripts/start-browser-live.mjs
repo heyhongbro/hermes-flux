@@ -94,7 +94,7 @@ function normalizeGatewayUrl(rawUrl) {
   return base.replace(/\/+$/, '');
 }
 
-async function authenticateWithCredentials(baseUrl, username, password) {
+async function authenticateWithCredentials(baseUrl, username, password, opts = {}) {
   const base = normalizeGatewayUrl(baseUrl);
   if (!base) throw new Error('未配置网关地址，请先在连接面板填写');
   await relayLive.ensureRelayTunnelForUrl(base);
@@ -102,21 +102,39 @@ async function authenticateWithCredentials(baseUrl, username, password) {
   // 1. 先探测 /api/status：判断是否免密或者服务是否正常
   let statusData = {};
   let statusErr = null;
+  let statusOk = false;
   try {
-    const statusRes = await relayLive.fetchImpl(`${base}/api/status`, { headers: { Accept: 'application/json' } });
+    const statusRes = await relayLive.fetchImpl(`${base}/api/status`, {
+      headers: { Accept: 'application/json' },
+      ...(opts?.probeOnly ? { signal: AbortSignal.timeout(3000) } : {}),
+    });
     if (statusRes.ok) {
+      statusOk = true;
       statusData = await statusRes.json().catch(() => ({}));
-    } else if (statusRes.status >= 500) {
+    } else if (opts?.probeOnly || statusRes.status >= 500) {
       statusErr = new Error(`HTTP ${statusRes.status}`);
     }
   } catch (err) {
     statusErr = err;
   }
+  const version = typeof statusData?.version === 'string' && statusData.version.trim()
+    ? statusData.version.trim()
+    : undefined;
+  const installId = typeof statusData?.install_id === 'string' && statusData.install_id.trim()
+    ? statusData.install_id.trim()
+    : undefined;
+
+  if (opts?.probeOnly) {
+    if (!statusOk) {
+      throw statusErr || new Error(`Probe failed (${base})`);
+    }
+    return { ticket: null, version, installId };
+  }
 
   // 免密网关判定：如果不需要认证，且用户没有输入密码，清理对应 Origin 旧凭据后直接放行无需 Basic Auth
   if (statusData && statusData.auth_required === false && !password) {
     clearOriginCookie(base);
-    return null;
+    return { ticket: null, version, installId };
   }
 
   // 仅按目标网关 Origin 检索会话 Cookie 换取 ticket（刷新后密码为空但 cookie 仍有效时直接复用）
@@ -129,7 +147,7 @@ async function authenticateWithCredentials(baseUrl, username, password) {
       });
       if (ticketRes.ok) {
         const ticketData = await ticketRes.json().catch(() => ({}));
-        if (ticketData?.ticket) return ticketData.ticket;
+        if (ticketData?.ticket) return { ticket: ticketData.ticket, version, installId };
       } else if (ticketRes.status === 401) {
         clearOriginCookie(base);
       }
@@ -146,7 +164,7 @@ async function authenticateWithCredentials(baseUrl, username, password) {
     if (statusData.auth_required || username) {
       throw new Error('该网关开启了安全拦截，必须输入用户名与密码');
     }
-    return null;
+    return { ticket: null, version, installId };
   }
 
   const loginRes = await relayLive.fetchImpl(`${base}/auth/password-login`, {
@@ -191,7 +209,7 @@ async function authenticateWithCredentials(baseUrl, username, password) {
   if (typeof ticketData.ticket !== 'string' || !ticketData.ticket) {
     throw new Error('网关未返回有效的 WebSocket ticket');
   }
-  return ticketData.ticket;
+  return { ticket: ticketData.ticket, version, installId };
 }
 
 async function httpProxy(cookie, { baseUrl, path: p = '', method = 'GET', params, body, ticket } = {}) {
@@ -490,12 +508,20 @@ async function start() {
       const startAt = Date.now();
       try {
         const body = await readBody(req);
-        const ticket = await authenticateWithCredentials(
+        const authResult = await authenticateWithCredentials(
           body.url || body.baseUrl || GW_BASE,
           typeof body.username === 'string' ? body.username : '',
           typeof body.password === 'string' ? body.password : '',
+          { probeOnly: Boolean(body?.probeOnly) },
         );
-        return sendJson({ ok: true, ticket, latency: Date.now() - startAt, message: `认证就绪 · Gateway ${body.url || body.baseUrl || GW_BASE || '未配置'}` });
+        return sendJson({
+          ok: true,
+          ticket: authResult.ticket,
+          latency: Date.now() - startAt,
+          ...(authResult.version ? { version: authResult.version } : {}),
+          ...(authResult.installId ? { installId: authResult.installId } : {}),
+          message: `认证就绪 · Gateway ${body.url || body.baseUrl || GW_BASE || '未配置'}`,
+        });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         const isAuthOrConfig = /40[13]|安全拦截|用户名|密码|认证失败|Cookie|ticket|请先填写网关地址/i.test(msg);
@@ -1234,6 +1260,8 @@ async function start() {
           relayVerifyOtp: (input) => relayPost('/__relay/otp-verify', input),
           relayCreatePreAuthKey: (input) => relayPost('/__relay/pre-auth-key', input),
           relayRenameInstance: (input) => relayPost('/__relay/rename-instance', input),
+          relayUpdateInstanceRoutes: (input) => relayPost('/__relay/update-instance-routes', input),
+          relayUpsertDirectInstance: (input) => relayPost('/__relay/upsert-direct-instance', input),
           relayUnbindInstance: (input) => relayPost('/__relay/unbind-instance', input),
           relayRevokeDevice: (input) => relayPost('/__relay/revoke-device', input),
           relayLogout: async () => {

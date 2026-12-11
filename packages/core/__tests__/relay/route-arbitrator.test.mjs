@@ -108,3 +108,44 @@ test('evaluateRouteMerge merges matching installId+fingerprint and blocks cloned
     'separate',
   );
 });
+
+test('arbitrateRoute preserves typed probe metadata for winner and fallback paths', async () => {
+  const directWin = await arbitrateRoute({
+    candidates: [
+      { kind: 'custom-direct', target: 'https://fn.example.com' },
+      { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
+    ],
+    directBudgetMs: 100,
+    probe: async (cand) => ({
+      ok: true,
+      latencyMs: 12,
+      metadata: { target: cand.target, kind: cand.kind },
+    }),
+  });
+  assert.equal(directWin.winner.kind, 'custom-direct');
+  assert.deepEqual(directWin.metadata, { target: 'https://fn.example.com', kind: 'custom-direct' });
+
+  const relayFallback = await arbitrateRoute({
+    candidates: [
+      { kind: 'custom-direct', target: 'https://fn.example.com' },
+      { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
+    ],
+    directBudgetMs: 1,
+    probe: async (cand, signal) => {
+      if (cand.kind !== 'relay') {
+        await new Promise((resolve) => {
+          if (signal.aborted) {
+            resolve();
+            return;
+          }
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { ok: false, latencyMs: 0, error: 'timeout' };
+      }
+      return { ok: true, latencyMs: 35, metadata: { via: 'relay-pop' } };
+    },
+  });
+  assert.equal(relayFallback.winner.kind, 'relay');
+  assert.equal(relayFallback.fallbackUsed, true);
+  assert.deepEqual(relayFallback.metadata, { via: 'relay-pop' });
+});

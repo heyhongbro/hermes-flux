@@ -170,6 +170,12 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
         case '/__relay/rename-instance':
           sendJson(await svc.renameInstance(body || {}));
           return true;
+        case '/__relay/update-instance-routes':
+          sendJson(await svc.updateInstanceRoutes(body || {}));
+          return true;
+        case '/__relay/upsert-direct-instance':
+          sendJson(await svc.upsertDirectInstance(body || {}));
+          return true;
         case '/__relay/unbind-instance':
           sendJson(await svc.unbindInstance(body || {}));
           return true;

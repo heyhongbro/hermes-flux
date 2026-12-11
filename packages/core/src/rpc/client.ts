@@ -158,6 +158,12 @@ export interface RpcClientOptions {
   heartbeatIntervalMs?: number;
   /** 心跳超时判定阈值（毫秒，默认 5000ms） */
   heartbeatTimeoutMs?: number;
+  /** 主动探活超时阈值（毫秒，默认 2500ms） */
+  probeTimeoutMs?: number;
+  /** 连接/握手卡死判定阈值（毫秒，默认 5000ms） */
+  staleConnectingMs?: number;
+  /** 每次 `ping` RPC 成功测得 RTT（毫秒）时回调 */
+  onPingLatency?: (latencyMs: number) => void;
   /** 是否监听移动端/浏览器前后台可见性与网络状态实现即刻唤醒自愈（默认开启） */
   enableLifecycleWake?: boolean;
   /** 建连握手阶段声明的客户端反向请求能力，配置后在 HANDSHAKING 阶段自动协商 `client.capabilities` */
@@ -207,6 +213,9 @@ export class HermesGatewayClient {
   private enableHeartbeat: boolean;
   private heartbeatIntervalMs: number;
   private heartbeatTimeoutMs: number;
+  private probeTimeoutMs: number;
+  private staleConnectingMs: number;
+  private onPingLatency?: (latencyMs: number) => void;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
   private activeBulkTransfers = 0;
@@ -227,6 +236,9 @@ export class HermesGatewayClient {
     this.enableHeartbeat = options.enableHeartbeat ?? true;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15000;
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 5000;
+    this.probeTimeoutMs = options.probeTimeoutMs ?? 2500;
+    this.staleConnectingMs = options.staleConnectingMs ?? 5000;
+    this.onPingLatency = options.onPingLatency;
     this.enableLifecycleWake = options.enableLifecycleWake ?? true;
     this.clientCapabilities = options.clientCapabilities;
 
@@ -273,6 +285,33 @@ export class HermesGatewayClient {
   public setInstallId(installId: string | undefined): void {
     const trimmed = typeof installId === 'string' ? installId.trim() : '';
     this.gatewayInstallId = trimmed || undefined;
+  }
+
+  public updateTimeouts(opts: {
+    timeoutMs?: number;
+    heartbeatIntervalMs?: number;
+    heartbeatTimeoutMs?: number;
+    probeTimeoutMs?: number;
+    staleConnectingMs?: number;
+  }): void {
+    if (typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) {
+      this.timeoutMs = opts.timeoutMs;
+    }
+    if (typeof opts.heartbeatIntervalMs === 'number' && opts.heartbeatIntervalMs > 0) {
+      this.heartbeatIntervalMs = opts.heartbeatIntervalMs;
+    }
+    if (typeof opts.heartbeatTimeoutMs === 'number' && opts.heartbeatTimeoutMs > 0) {
+      this.heartbeatTimeoutMs = opts.heartbeatTimeoutMs;
+    }
+    if (typeof opts.probeTimeoutMs === 'number' && opts.probeTimeoutMs > 0) {
+      this.probeTimeoutMs = opts.probeTimeoutMs;
+    }
+    if (typeof opts.staleConnectingMs === 'number' && opts.staleConnectingMs > 0) {
+      this.staleConnectingMs = opts.staleConnectingMs;
+    }
+    if (this.heartbeatTimer) {
+      this.startHeartbeat();
+    }
   }
 
   public getFsm(): WebSocketFsm {
@@ -508,8 +547,8 @@ export class HermesGatewayClient {
   ): Promise<ProbeOrWakeResult> {
     if (this.intentionalClose) return 'disconnected';
 
-    const probeTimeoutMs = opts.probeTimeoutMs ?? 2500;
-    const staleConnectingMs = opts.staleConnectingMs ?? 5000;
+    const probeTimeoutMs = opts.probeTimeoutMs ?? this.probeTimeoutMs;
+    const staleConnectingMs = opts.staleConnectingMs ?? this.staleConnectingMs;
     const current = this.fsm.getState();
 
     if (current === 'CONNECTED') {
@@ -526,7 +565,9 @@ export class HermesGatewayClient {
       let probePromise: Promise<ProbeOrWakeResult> | null = null;
       probePromise = (async (): Promise<ProbeOrWakeResult> => {
         try {
+          const pingStartedAt = Date.now();
           await this.call('ping', {}, probeTimeoutMs);
+          this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
           return 'alive';
         } catch (err) {
           if (isLegacyRpcMethodError(err)) {
@@ -618,9 +659,11 @@ export class HermesGatewayClient {
         }
       }, this.heartbeatTimeoutMs);
 
-      this.call('ping', {})
+      const pingStartedAt = Date.now();
+      this.call('ping', {}, this.heartbeatTimeoutMs)
         .then(() => {
           this.clearHeartbeatTimeout();
+          this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
         })
         .catch((err: unknown) => {
           const code = (err as { code?: unknown } | null)?.code;
@@ -736,7 +779,7 @@ export class HermesGatewayClient {
       void negotiateClientCapabilities(
         this,
         this.clientCapabilities,
-        Math.min(this.heartbeatTimeoutMs, 3000),
+        this.heartbeatTimeoutMs,
       ).then((caps) => {
         if (this.intentionalClose || this.ws !== socket) return;
         this.negotiatedCapabilities = caps;
@@ -760,10 +803,12 @@ export class HermesGatewayClient {
         this.fsm.transitionTo('HANDSHAKING');
         log.info('websocket open, handshaking', { url: targetUrl });
         // 握手探针：网关 `ping` 返回 { pong: true }，是最轻量的存活确认
-        const handshakeTimeoutMs = Math.min(this.heartbeatTimeoutMs, 5000);
+        const handshakeTimeoutMs = this.heartbeatTimeoutMs;
+        const pingStartedAt = Date.now();
         this.call('ping', {}, handshakeTimeoutMs)
           .then(() => {
             if (this.intentionalClose || this.ws !== socket) return;
+            this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
             void this.completeHandshake(socket);
           })
           .catch((err: unknown) => {

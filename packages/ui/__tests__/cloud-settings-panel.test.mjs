@@ -968,6 +968,39 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   assert.equal(mergedRows.length, 1, 'Direct + Relay with matching installId must merge into 1 row');
   assert.match(signedInHtml, /云端加密/);
   assert.match(signedInHtml, /直连 ×2/);
+  assert.doesNotMatch(signedInHtml, /us-west/, 'POP region must stay hidden while actively connected via direct');
+  assert.match(signedInHtml, /当前直连/);
+
+  const relayActiveSnap = makeSnapshot({
+    gateways: [
+      {
+        id: 'gw_direct_1',
+        name: 'Studio Box',
+        url: 'http://192.168.1.50:18789',
+        installId: 'inst_same',
+        enabled: true,
+        status: 'connected',
+        routeKind: 'relay',
+        activeRouteKind: 'relay',
+        latencyMs: 85,
+        endpoints: [
+          { id: 'ep1', kind: 'lan', url: 'http://192.168.1.50:18789', enabled: true },
+        ],
+        hasRelay: true,
+        relayInstanceId: 'inst_cloud_1',
+        activePopRegion: 'cn-east',
+      },
+    ],
+  });
+  const relayActiveHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: relayActiveSnap,
+      actions: makeActions({}),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  assert.match(relayActiveHtml, /当前中继/);
+  assert.match(relayActiveHtml, /cn-east/);
 
   const signedInView = driver.mount(() =>
     React.createElement(GatewaySettingsPanel, {

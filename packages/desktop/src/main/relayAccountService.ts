@@ -127,6 +127,7 @@ export interface DesktopRelayAccountService {
     gwPubKeyHex?: string;
     keyEpoch?: number;
     label?: string;
+    forceRefreshPop?: boolean;
   }): Promise<RelayConnectResult>;
   disconnectInstance(instanceId: string): boolean;
   openRpcSocket(wsUrl: string, emitEvent: (ev: RelayRpcEventPayload) => void): number;
@@ -598,14 +599,19 @@ export function createDesktopRelayAccountService(deps: {
         return { ok: false, error: 'Relay account not logged in' };
       }
       const normId = input.instanceId.trim().toLowerCase();
-      const existing = deps.relayBridge.manager.getClient?.(normId);
-      if (existing?.isConnected()) {
-        return {
-          ok: true,
-          instanceId: input.instanceId,
-          gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
-          ...(activePopMeta.get(normId) ?? {}),
-        };
+      if (input.forceRefreshPop) {
+        activePopMeta.delete(normId);
+        deps.relayBridge.manager?.disposeSession?.(input.instanceId);
+      } else {
+        const existing = deps.relayBridge.manager.getClient?.(normId);
+        if (existing?.isConnected()) {
+          return {
+            ok: true,
+            instanceId: input.instanceId,
+            gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
+            ...(activePopMeta.get(normId) ?? {}),
+          };
+        }
       }
       const inflight = connectingByInstance.get(normId);
       if (inflight) {
@@ -681,6 +687,9 @@ export function createDesktopRelayAccountService(deps: {
             clientPubKey: hexToBytes(identity.pubKeyHex),
             gwPubKey: hexToBytes(gwPubKeyHex),
             transportFactory,
+            onTunnelInvalidated: () => {
+              activePopMeta.delete(normId);
+            },
           });
           await client.connect();
           await commitPinnedGwKey(normId, normGwHex, effectiveEpoch);

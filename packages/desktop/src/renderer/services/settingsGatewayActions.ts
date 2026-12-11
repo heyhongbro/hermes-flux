@@ -163,6 +163,8 @@ export function buildSettingsGatewayItems(input: {
     const hasRelay = Boolean(cfg.relay?.instanceId) || Boolean(matchedRelay?.hasRelay ?? matchedRelay?.gwPubKeyHex);
     const mergedEndpoints = (cfg.endpoints && cfg.endpoints.length > 0 ? cfg.endpoints : matchedRelay?.endpoints) ?? undefined;
     const resolvedInstallId = cfg.installId ?? matchedRelay?.installId ?? undefined;
+    const activeRouteKind = slotHealth?.activeRouteKind ?? slotHealth?.routeKind ?? cfg.routeKind;
+    const resolvedPopRegion = matchedRelay?.activePopRegion ?? cfg.relay?.regionHint ?? null;
     return {
       id: cfg.id,
       name: cfg.name,
@@ -170,7 +172,8 @@ export function buildSettingsGatewayItems(input: {
       username: cfg.username,
       profileName: profileNamesByGateway?.get(cfg.id) || (index === 0 ? state.profileName || 'default' : 'default'),
       enabled: cfg.enabled !== false,
-      ...(cfg.routeKind ? { routeKind: cfg.routeKind } : {}),
+      ...(activeRouteKind ? { routeKind: activeRouteKind, activeRouteKind } : {}),
+      ...(slotHealth?.activeEndpointUrl ? { activeEndpointUrl: slotHealth.activeEndpointUrl } : {}),
       status,
       ...(slotHealth?.version ? { version: slotHealth.version } : {}),
       ...(slotHealth?.protocolMode ? { protocolMode: slotHealth.protocolMode } : {}),
@@ -183,7 +186,7 @@ export function buildSettingsGatewayItems(input: {
       ...(cfg.routePolicy || matchedRelay?.routePolicy ? { routePolicy: (cfg.routePolicy ?? matchedRelay?.routePolicy) as RelayRoutePolicyView } : {}),
       hasRelay,
       ...(cfg.relay?.instanceId || matchedRelay?.instanceId ? { relayInstanceId: cfg.relay?.instanceId || matchedRelay?.instanceId } : {}),
-      ...(cfg.relay?.regionHint || matchedRelay?.activePopRegion ? { activePopRegion: cfg.relay?.regionHint ?? matchedRelay?.activePopRegion ?? null } : {}),
+      ...(resolvedPopRegion ? { activePopRegion: resolvedPopRegion } : {}),
       ...(matchedRelay ? { relayOnline: Boolean(matchedRelay.online ?? matchedRelay.activePopHealthy) } : {}),
     };
   });

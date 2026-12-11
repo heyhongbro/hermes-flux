@@ -481,9 +481,23 @@ export function GatewaySettingsPanel({
             <div className="flex flex-col gap-2" data-testid="gateway-list">
               {unifiedGateways.map((item) => {
                 const isEnabled = item.enabled !== false;
-                const publicDirectUrl = !isInternalRelayUrl(item.url) ? item.url : '';
-                const directCount = item.endpoints?.length || (publicDirectUrl ? 1 : 0);
-                const hasRelayBadge = Boolean(item.hasRelay || item.routeKind === 'relay');
+                const effectiveRouteKind = item.activeRouteKind ?? item.routeKind;
+                const publicDirectUrl = !isInternalRelayUrl(item.activeEndpointUrl)
+                  ? item.activeEndpointUrl!
+                  : !isInternalRelayUrl(item.url)
+                    ? item.url
+                    : (!isInternalRelayUrl(item.endpoints?.[0]?.url) ? item.endpoints![0].url : '');
+                const directCount = item.endpoints?.length || (!isInternalRelayUrl(item.url) ? 1 : 0);
+                const hasRelayBadge = Boolean(item.hasRelay || effectiveRouteKind === 'relay');
+                const showActivePopRegion = Boolean(
+                  item.status === 'connected' && effectiveRouteKind === 'relay' && item.activePopRegion,
+                );
+                const activeRouteText =
+                  effectiveRouteKind === 'relay'
+                    ? t('settings.gatewayActiveRelay')
+                    : effectiveRouteKind === 'lan'
+                      ? t('settings.gatewayActiveLan')
+                      : t('settings.gatewayActiveDirect');
                 const showRemoveBtn = hasRelayBadge
                   ? Boolean(item.relayInstanceId && actions.onRelayUnbindInstance)
                   : Boolean(actions.onRemoveGateway);
@@ -529,18 +543,24 @@ export function GatewaySettingsPanel({
                           </Badge>
                         ) : null}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground font-code">
-                        <span>{statusLabel(item)}</span>
-                        {publicDirectUrl ? (
-                          <span className="truncate max-w-xs">{publicDirectUrl}</span>
-                        ) : null}
-                        {item.activePopRegion ? (
-                          <span className="px-2 py-1 rounded-card bg-muted text-foreground">
-                            {item.activePopRegion}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground font-ui">
+                        <span className="font-medium text-foreground">{statusLabel(item)}</span>
+                        {item.status === 'connected' ? (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0 rounded bg-muted text-foreground text-caption"
+                            data-testid={`gateway-active-route-${item.id}`}
+                          >
+                            <span>{activeRouteText}</span>
+                            {showActivePopRegion ? (
+                              <span className="font-code text-muted-foreground">{item.activePopRegion}</span>
+                            ) : null}
                           </span>
                         ) : null}
+                        {publicDirectUrl && (item.status !== 'connected' || effectiveRouteKind !== 'relay') ? (
+                          <span className="font-code truncate max-w-xs">{publicDirectUrl}</span>
+                        ) : null}
                         {item.version ? (
-                          <span>
+                          <span className="font-code">
                             {item.version.startsWith('v') ? item.version : `v${item.version}`}
                             {item.protocolMode
                               ? ` · ${
@@ -557,11 +577,13 @@ export function GatewaySettingsPanel({
                               : t('settings.aboutProtocolClassic')}
                           </span>
                         ) : null}
-                        {typeof item.latencyMs === 'number' ? <span>{item.latencyMs}ms</span> : null}
+                        {typeof item.latencyMs === 'number' ? (
+                          <span className="font-code tabular-nums">{item.latencyMs}ms</span>
+                        ) : null}
                       </div>
                     </div>
 
-                    <div className="flex w-full items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:pt-0">
+                    <div className="flex w-full items-center justify-between gap-2 pt-2 border-t border-border/40 sm:w-auto sm:shrink-0 sm:pt-0 sm:border-t-0">
                       <Switch
                         checked={isEnabled}
                         onCheckedChange={(checked) =>

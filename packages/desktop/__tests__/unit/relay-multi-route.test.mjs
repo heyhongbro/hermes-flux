@@ -372,3 +372,104 @@ test('onAddGateway merges matching installId, syncs multi-address endpoints with
   assert.equal(freshConfigs[0].url, 'http://192.168.2.5:9119');
   assert.equal(freshConfigs[0].endpoints.length, 2);
 });
+
+test('multiGatewayRuntime uses 1-RTT probeOnly, falls back to relay on transient winner auth failure, and tracks activeRouteKind', async () => {
+  const authCalls = [];
+  const relayCalls = [];
+  let winnerAuthShouldFailTransiently = true;
+
+  const rt = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      relayConnectInstance: async (input) => {
+        relayCalls.push(input);
+        return { ok: true, gatewayUrl: 'https://inst_probe.relay.hermes.internal', popId: 'pop-cn-1', regionId: 'cn-east' };
+      },
+      authenticateGateway: async ({ url, probeOnly }) => {
+        authCalls.push({ url, probeOnly: Boolean(probeOnly) });
+        if (probeOnly) {
+          return { ok: true, latency: url.includes('.relay.') ? 90 : 25, installId: 'install_probe_1', version: '0.24.0' };
+        }
+        if (!url.includes('.relay.') && winnerAuthShouldFailTransiently) {
+          return { ok: false, message: 'ECONNRESET during login', authError: false };
+        }
+        return {
+          ok: true,
+          ticket: url.includes('.relay.') ? 'tkt_relay_fallback' : 'tkt_direct_full',
+          latency: url.includes('.relay.') ? 95 : 22,
+          installId: 'install_probe_1',
+          version: '0.24.0',
+        };
+      },
+      httpProxy: async () => ({}),
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory: () => ({ readyState: 1, send() {}, close() {} }),
+  });
+
+  rt.syncGateways([
+    {
+      id: 'relay_inst_probe',
+      name: 'Probe GW',
+      url: 'https://fn.hermesflux.com:1519',
+      routeKind: 'direct',
+      routePolicy: 'auto',
+      endpoints: [{ id: 'ep_pub', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true }],
+      relay: { instanceId: 'inst_probe', gwPubKey: '11'.repeat(32), keyEpoch: 1 },
+    },
+  ]);
+
+  await rt.connectGateway('relay_inst_probe');
+  assert.equal(authCalls[0].probeOnly, true);
+  assert.equal(authCalls[0].url, 'https://fn.hermesflux.com:1519');
+  assert.equal(rt.getSlot('relay_inst_probe').ticket, 'tkt_relay_fallback');
+  assert.equal(rt.getSlot('relay_inst_probe').activeRouteKind, 'relay');
+  assert.equal(rt.getHealthSummary().slots[0].activeRouteKind, 'relay');
+
+  // Transient winner failure puts direct on cooldown so immediate reconnect stays stably on relay without flapping or spurious forceRefreshPop
+  winnerAuthShouldFailTransiently = false;
+  authCalls.length = 0;
+  await rt.connectGateway('relay_inst_probe');
+  assert.equal(rt.getSlot('relay_inst_probe').ticket, 'tkt_relay_fallback');
+  assert.equal(rt.getSlot('relay_inst_probe').activeRouteKind, 'relay');
+  assert.equal(relayCalls.every((c) => !c.forceRefreshPop), true);
+  rt.dispose();
+});
+
+test('resolveGatewayUrlFromRuntime prefers activeEndpointUrl over synthetic relay config.url when direct wins', async () => {
+  const { resolveGatewayUrlFromRuntime } = await import('../../dist/renderer/gateway/multiGatewayCoordinator.mjs');
+  const rt = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      relayConnectInstance: async () => ({ ok: true, gatewayUrl: 'https://inst_url.relay.hermes.internal' }),
+      authenticateGateway: async ({ url }) => ({
+        ok: true,
+        ticket: `tkt_${url.includes('.relay.') ? 'relay' : 'direct'}`,
+        latency: 15,
+        installId: 'install_url_1',
+      }),
+      httpProxy: async ({ baseUrl, path }) => ({ baseUrl, path }),
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory: () => ({ readyState: 1, send() {}, close() {} }),
+  });
+
+  rt.syncGateways([
+    {
+      id: 'relay_inst_url',
+      name: 'Merged GW',
+      url: 'https://inst_url.relay.hermes.internal',
+      routeKind: 'relay',
+      routePolicy: 'auto',
+      endpoints: [{ id: 'ep_pub', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true }],
+      relay: { instanceId: 'inst_url', gwPubKey: '11'.repeat(32), keyEpoch: 1 },
+    },
+  ]);
+
+  await rt.connectGateway('relay_inst_url');
+  assert.equal(rt.getSlot('relay_inst_url').activeRouteKind, 'direct');
+  assert.equal(rt.getSlot('relay_inst_url').activeEndpointUrl, 'https://fn.hermesflux.com:1519');
+  assert.equal(
+    resolveGatewayUrlFromRuntime(rt, () => ({ gatewayUrl: '' }), 'relay_inst_url'),
+    'https://fn.hermesflux.com:1519',
+  );
+  rt.dispose();
+});

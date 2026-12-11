@@ -58,12 +58,16 @@ import type { HermesDesktopBridge } from '../../preload/index.js';
 import { resolveColdStartFocus } from '../coldStartFocus.js';
 import { type AppState, resolveScopedEntityRuntimeKey } from '../state/appState.js';
 import {
-  areAllConfiguredGatewaysDisabled, loadGatewayConfigs,
+  loadGatewayConfigs,
   migrateLegacyGatewaySecrets,
   resolveGatewayPassword,
   saveGatewayConfigs,
   upsertGatewayConfig,
 } from './gatewayRegistryStore.js';
+export {
+  createAppBootstrapGatewayHandlers,
+  resolveSessionEnterPhase,
+} from './multiGatewayBootstrapHandlers.js';
 import { gcOrphanGatewayCredentials } from './gatewayPurgeService.js';
 import {
   createMultiGatewayRuntime,
@@ -226,10 +230,12 @@ export function resolveGatewayUrlFromRuntime(
   gatewayId?: string,
 ): string {
   if (gatewayId) {
-    const slotUrl = runtime.getSlot(gatewayId)?.config.url;
-    if (slotUrl) return slotUrl;
+    const slot = runtime.getSlot(gatewayId);
+    const resolved = slot?.activeEndpointUrl || slot?.config.url;
+    if (resolved) return resolved;
   }
-  return runtime.getSlot()?.config.url || getState().gatewayUrl || '';
+  const primary = runtime.getSlot();
+  return primary?.activeEndpointUrl || primary?.config.url || getState().gatewayUrl || '';
 }
 
 /** 构建多网关协调器实例。 */
@@ -903,9 +909,14 @@ export function createDesktopMultiGatewayWiring(deps: {
       const st = deps.getState();
       const slotOrigin = normalizeGatewayOriginUrl(cfg.url || '');
       const legacyOrigin = normalizeGatewayOriginUrl(st.gatewayUrl || '');
+      const matchesEndpointOrigin = Boolean(
+        legacyOrigin &&
+        cfg.endpoints?.some((ep) => normalizeGatewayOriginUrl(ep.url) === legacyOrigin),
+      );
       const isSameLegacyOrigin =
         cfg.id === DEFAULT_CACHE_GATEWAY_ID ||
-        (Boolean(slotOrigin) && Boolean(legacyOrigin) && slotOrigin === legacyOrigin);
+        (Boolean(slotOrigin) && Boolean(legacyOrigin) && slotOrigin === legacyOrigin) ||
+        matchesEndpointOrigin;
       const fallbackPwd =
         deps.getFallbackPassword?.() ??
         (isSameLegacyOrigin && 'password' in st ? String((st as AppState).password || '') : '');
@@ -939,6 +950,20 @@ export function createDesktopMultiGatewayWiring(deps: {
     onSlotSocketClosed: deps.onSlotSocketClosed,
     socketFactory: deps.socketFactory ?? createDesktopRelaySocketFactory(deps.getDesktopApi),
     clientCapabilities: deps.clientCapabilities,
+    isStreaming: () => Boolean((deps.getState() as { isStreaming?: boolean }).isStreaming),
+    onSlotIdentityDiscovered: (gwId, identity) => {
+      if (!identity.installId) return;
+      const latest = loadGatewayConfigs();
+      const target = latest.find((cfg) => cfg.id === gwId);
+      if (target && target.installId !== identity.installId) {
+        saveGatewayConfigs(
+          upsertGatewayConfig(latest, {
+            ...target,
+            installId: identity.installId,
+          }),
+        );
+      }
+    },
     onHealthChange: (summary) => {
       if (!started) return;
       const wasAnyOnline = Array.from(prevConnected.values()).some(Boolean);
@@ -1008,8 +1033,17 @@ export function createDesktopMultiGatewayWiring(deps: {
   });
   coordinatorRef = coordinator;
 
+  function isMultiRouteConfig(cfg: GatewayInstanceConfig): boolean {
+    return (
+      cfg.routeKind === 'relay' ||
+      Boolean(cfg.relay?.instanceId) ||
+      Boolean(cfg.endpoints && cfg.endpoints.length > 0)
+    );
+  }
+
   function isMultiGatewayConfigured(): boolean {
-    return loadGatewayConfigs().length >= 2;
+    const cfgs = loadGatewayConfigs();
+    return cfgs.length >= 2 || (cfgs.length === 1 && isMultiRouteConfig(cfgs[0]));
   }
 
   function ensureLegacyMigration(configured: GatewayInstanceConfig[]): Promise<void> {
@@ -1049,12 +1083,20 @@ export function createDesktopMultiGatewayWiring(deps: {
       started = true;
       const configured = loadGatewayConfigs();
       const migrationPromise = ensureLegacyMigration(configured);
-      if (configured.length >= 2) {
+      if (configured.length >= 2 || (configured.length === 1 && isMultiRouteConfig(configured[0]))) {
+        if (configured.length === 1) {
+          coordinator.setPoolOwnsSingleGateway(true);
+        }
         runtime.syncGateways(configured);
         coordinator.seedCachedSlicesFromState();
         await migrationPromise;
         runtime.syncGateways(configured);
-        await runtime.connectAll();
+        const toConnect = configured.filter((cfg) => {
+          if (cfg.enabled === false) return false;
+          const slot = runtime.getSlot(cfg.id);
+          return !slot || (!slot.connected && slot.client.getState() === 'DISCONNECTED');
+        });
+        await Promise.allSettled(toConnect.map((cfg) => runtime.connectGateway(cfg.id)));
         const st = deps.getState();
         st.profilesPhase = 'ready';
         st.sessionsPhase = 'ready';
@@ -1102,7 +1144,11 @@ export function createDesktopMultiGatewayWiring(deps: {
       const st = deps.getState();
       st.profilesPhase = 'ready';
       st.sessionsPhase = 'ready';
-    } else if (connectTargets.length > 0 && options?.connectIds && options.connectIds.length > 0) {
+    } else if (
+      connectTargets.length > 0 &&
+      ((options?.connectIds && options.connectIds.length > 0) ||
+        (configured.length === 1 && isMultiRouteConfig(configured[0])))
+    ) {
       coordinator.setPoolOwnsSingleGateway(true);
       await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
       const st = deps.getState();
@@ -1432,67 +1478,5 @@ export function createModelCatalogFetcher(deps: {
     }
     if (options.clearNotice !== false) latestState.dockNotice = '';
     deps.render();
-  };
-}
-
-/** 解析会话/群聊进入视口阶段：强贴底或无活跃客户端时直接 ready，其余先进入 loading 等待权威页。 */
-export function resolveSessionEnterPhase(
-  forcePinToBottom: boolean | undefined,
-  hasActiveClient: boolean,
-): 'loading' | 'ready' {
-  return forcePinToBottom ? 'ready' : hasActiveClient ? 'loading' : 'ready';
-}
-
-/** 创建冷启动/休眠恢复期单双模网关生命周期编排适配器。 */
-export function createAppBootstrapGatewayHandlers(deps: {
-  readonly multiGateway: {
-    isMultiGatewayConfigured(): boolean;
-    isPoolOwningSingleGateway?: () => boolean;
-    bootstrap(): Promise<void>;
-    wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult | void>;
-  };
-  readonly connectLegacy: () => Promise<void> | void;
-  readonly onAllGatewaysDisabled?: () => void;
-  readonly wakeLegacy: (reason: string) => Promise<ProbeOrWakeResult>;
-  readonly syncOnConnected: () => Promise<void> | void;
-  readonly syncOnResumeAlive: () => Promise<void> | void;
-}): {
-  connect(): void;
-  onWakeOrRetry(reason: string): Promise<ProbeOrWakeResult>;
-  onSettingsConnect(): Promise<void>;
-  bootstrapPostInit(): void;
-} {
-  return {
-    connect(): void {
-      if (areAllConfiguredGatewaysDisabled()) { deps.onAllGatewaysDisabled?.(); return; }
-      if (deps.multiGateway.isMultiGatewayConfigured()) {
-        void deps.multiGateway.bootstrap().then(() => deps.syncOnConnected());
-        return;
-      }
-      void deps.connectLegacy();
-    },
-    async onWakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
-      if (areAllConfiguredGatewaysDisabled()) return 'disconnected';
-      if (deps.multiGateway.isMultiGatewayConfigured() || deps.multiGateway.isPoolOwningSingleGateway?.()) {
-        const res = (await deps.multiGateway.wakeAllSlots(reason)) ?? 'alive';
-        if (res !== 'disconnected') {
-          await deps.syncOnResumeAlive();
-        }
-        return res;
-      }
-      return deps.wakeLegacy(reason);
-    },
-    async onSettingsConnect(): Promise<void> {
-      if (deps.multiGateway.isMultiGatewayConfigured()) {
-        await deps.multiGateway.bootstrap();
-        return;
-      }
-      await deps.connectLegacy();
-    },
-    bootstrapPostInit(): void {
-      if (!deps.multiGateway.isMultiGatewayConfigured()) {
-        void deps.multiGateway.bootstrap();
-      }
-    },
   };
 }

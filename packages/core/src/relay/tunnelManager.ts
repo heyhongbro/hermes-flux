@@ -19,6 +19,8 @@ export const WS_CLOSE_AUTH_FAILED = 4001;
 export const WS_CLOSE_DEVICE_REVOKED = 4003;
 export const WS_CLOSE_SESSION_DISPLACED = 4009;
 export const WS_CLOSE_CREDIT_VIOLATION = 4010;
+export const WS_CLOSE_GATEWAY_OFFLINE = 4011;
+export const WS_CLOSE_GATEWAY_MIGRATED = 4012;
 
 export interface IBinaryWsTransport {
   sendBinary(data: Uint8Array): void;
@@ -86,6 +88,7 @@ export interface RelayClientSessionConfig {
   readonly onQuotaState?: (state: QuotaStateWire) => void;
   readonly onDisplaced?: () => void;
   readonly onRevoked?: () => void;
+  readonly onTunnelInvalidated?: (code: number, reason: string) => void;
 }
 
 export interface ClampedQuotaState {
@@ -267,6 +270,8 @@ export class RelayTunnelClient {
         } else if (code === WS_CLOSE_DEVICE_REVOKED) {
           this.revoked = true;
           this.config.onRevoked?.();
+        } else if (code === WS_CLOSE_GATEWAY_OFFLINE || code === WS_CLOSE_GATEWAY_MIGRATED) {
+          this.config.onTunnelInvalidated?.(code, reason || '');
         }
         const closeErrMsg = `Relay closed (${code}): ${reason || 'disconnected'}`;
         if (this.ws === ws) {

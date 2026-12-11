@@ -79,6 +79,8 @@ export interface GatewaySlotHealth {
   connected: boolean;
   latencyMs?: number;
   routeKind: GatewayRouteKind;
+  activeRouteKind?: GatewayRouteKind;
+  activeEndpointUrl?: string;
   reconnectAttempt: number;
   authError: boolean;
   reason?: string;

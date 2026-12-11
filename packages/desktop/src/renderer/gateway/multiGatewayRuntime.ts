@@ -25,9 +25,12 @@ import {
   GatewayConnectionPool,
   aggregateMultiGatewaySnapshots,
   buildSlotDefaultWsUrl,
+  shouldSwitchBackToDirect,
+  sortRouteCandidates,
   type AggregatedMultiGatewayView,
   type AgentProfile,
   type ClientCapabilitiesParams,
+  type GatewayAuthResult,
   type GatewayEndpointConfig,
   type GatewayInstanceConfig,
   type GatewayInstanceId,
@@ -79,6 +82,12 @@ export interface MultiGatewayRuntimeDeps {
   readonly clientTimeoutMs?: number;
   readonly enableHeartbeat?: boolean;
   readonly enableLifecycleWake?: boolean;
+  readonly isStreaming?: () => boolean;
+  readonly directRecoveryIntervalMs?: number;
+  readonly onSlotIdentityDiscovered?: (
+    gatewayId: GatewayInstanceId,
+    identity: { installId?: string; version?: string },
+  ) => void;
 }
 
 export interface MultiGatewayRuntime {
@@ -161,10 +170,62 @@ function buildCandidatesForGateway(config: GatewayInstanceConfig): RouteCandidat
   return out;
 }
 
+function toGatewayRouteKind(kind: RouteKind): GatewayRouteKind {
+  if (kind === 'relay') return 'relay';
+  if (kind === 'lan') return 'lan';
+  return 'direct';
+}
+
+function resolveRouteTimeouts(routeKind: GatewayRouteKind): {
+  timeoutMs: number;
+  heartbeatIntervalMs: number;
+  heartbeatTimeoutMs: number;
+  probeTimeoutMs: number;
+  staleConnectingMs: number;
+} {
+  if (routeKind === 'relay') {
+    return {
+      timeoutMs: 30_000,
+      heartbeatIntervalMs: 20_000,
+      heartbeatTimeoutMs: 10_000,
+      probeTimeoutMs: 8_000,
+      staleConnectingMs: 15_000,
+    };
+  }
+  return {
+    timeoutMs: 20_000,
+    heartbeatIntervalMs: 15_000,
+    heartbeatTimeoutMs: 5_000,
+    probeTimeoutMs: 2_500,
+    staleConnectingMs: 5_000,
+  };
+}
+
+const DIRECT_FAILURE_COOLDOWN_MS = 120_000;
+
 /** 构建面向 Desktop Renderer 的多网关连接池与聚合视图运行时。 */
 export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiGatewayRuntime {
   const sliceCache = new Map<GatewayInstanceId, SlotSnapshotData>();
   const activeRouteByGatewayId = new Map<GatewayInstanceId, { url: string; routeKind: GatewayRouteKind }>();
+  const forcePopRefreshOnceByGatewayId = new Set<GatewayInstanceId>();
+  const routeSelectedAtByGatewayId = new Map<GatewayInstanceId, number>();
+  const directCooldownUntilByTarget = new Map<string, number>();
+  const directRecoveryInFlight = new Set<GatewayInstanceId>();
+
+  const cooldownKey = (gatewayId: GatewayInstanceId, targetUrl: string): string =>
+    `${gatewayId}:${targetUrl.trim().replace(/\/+$/, '')}`;
+  const isDirectInCooldown = (gatewayId: GatewayInstanceId, targetUrl: string, nowMs = Date.now()): boolean => {
+    const until = directCooldownUntilByTarget.get(cooldownKey(gatewayId, targetUrl));
+    if (!until) return false;
+    if (nowMs >= until) {
+      directCooldownUntilByTarget.delete(cooldownKey(gatewayId, targetUrl));
+      return false;
+    }
+    return true;
+  };
+  const markDirectCooldown = (gatewayId: GatewayInstanceId, targetUrl: string, nowMs = Date.now()): void => {
+    directCooldownUntilByTarget.set(cooldownKey(gatewayId, targetUrl), nowMs + DIRECT_FAILURE_COOLDOWN_MS);
+  };
 
   const pool = new GatewayConnectionPool({
     socketFactory: deps.socketFactory,
@@ -172,27 +233,49 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     enableHeartbeat: deps.enableHeartbeat,
     enableLifecycleWake: deps.enableLifecycleWake,
     clientCapabilities: deps.clientCapabilities,
+    resolveSlotTimeouts: (_cfg, routeKind) => resolveRouteTimeouts(routeKind),
     authenticateGateway: async (config) => {
       const desktopApi = deps.getDesktopApi();
       if (!desktopApi?.authenticateGateway) {
         return { ok: false, message: 'Gateway auth bridge unavailable', authError: false };
       }
 
-      const candidates = buildCandidatesForGateway(config);
+      const allCandidates = buildCandidatesForGateway(config);
+      const nowMs = Date.now();
+      const filteredCandidates = allCandidates.filter(
+        (c) => c.kind === 'relay' || !isDirectInCooldown(config.id, c.target, nowMs),
+      );
+      const candidates = filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
       const hasMultiOrRelay = candidates.length > 1 || (candidates.length === 1 && candidates[0].kind === 'relay');
+      const connectRelayRoute = async (): Promise<{ ok: boolean; url?: string; error?: string }> => {
+        if (!config.relay?.instanceId) {
+          return { ok: false, error: 'Relay instance config missing' };
+        }
+        if (!desktopApi.relayConnectInstance) {
+          return { ok: false, error: 'Relay bridge unavailable' };
+        }
+        const forceRefresh = forcePopRefreshOnceByGatewayId.delete(config.id);
+        const relayRes = await desktopApi.relayConnectInstance({
+          instanceId: config.relay.instanceId,
+          gwPubKeyHex: config.relay.gwPubKey,
+          keyEpoch: config.relay.keyEpoch,
+          ...(forceRefresh ? { forceRefreshPop: true } : {}),
+        });
+        if (!relayRes.ok || !relayRes.gatewayUrl) {
+          return { ok: false, error: relayRes.error || 'Relay tunnel connect failed' };
+        }
+        return { ok: true, url: relayRes.gatewayUrl };
+      };
 
       if (!hasMultiOrRelay) {
         const directUrl = candidates[0]?.target || config.url;
-        if (config.routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
-          const relayRes = await desktopApi.relayConnectInstance({
-            instanceId: config.relay.instanceId,
-            gwPubKeyHex: config.relay.gwPubKey,
-            keyEpoch: config.relay.keyEpoch,
-          });
-          if (!relayRes.ok) {
+        const routeKind: GatewayRouteKind = config.routeKind ?? 'direct';
+        if (routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
+          const relayConn = await connectRelayRoute();
+          if (!relayConn.ok) {
             return {
               ok: false,
-              message: relayRes.error || 'Relay tunnel connect failed',
+              message: relayConn.error || 'Relay tunnel connect failed',
               authError: false,
             };
           }
@@ -204,10 +287,17 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           password,
         });
         if (res.ok) {
+          routeSelectedAtByGatewayId.set(config.id, Date.now());
           activeRouteByGatewayId.set(config.id, {
             url: directUrl,
-            routeKind: config.routeKind ?? 'direct',
+            routeKind,
           });
+          if (res.installId || res.version) {
+            deps.onSlotIdentityDiscovered?.(config.id, {
+              installId: res.installId,
+              version: res.version,
+            });
+          }
         }
         return {
           ok: res.ok,
@@ -216,52 +306,55 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           message: res.message,
           version: res.version,
           installId: res.installId,
+          activeRouteKind: routeKind,
+          activeEndpointUrl: directUrl,
           authError: !res.ok && detectAuthFailureFlag(res),
         };
       }
 
       const password = await deps.resolvePassword(config);
-      let lastAuthSuccessPayload: {
-        ticket?: string;
-        latency?: number;
-        version?: string;
-        installId?: string;
-        routeKind: GatewayRouteKind;
-        url: string;
-      } | null = null;
+      interface ProbeMeta {
+        readonly url: string;
+        readonly probeRes: GatewayAuthResult;
+        readonly cand: RouteCandidate;
+      }
       let sawAuthRejection = false;
       let lastAuthMessage = '';
 
+      let arbResult;
       try {
-        await arbitrateRoute({
+        arbResult = await arbitrateRoute<ProbeMeta>({
           candidates,
-          directBudgetMs: 1500,
-          probe: async (cand) => {
+          directBudgetMs: 2000,
+          probe: async (cand, signal) => {
+            if (signal.aborted) {
+              return { ok: false, latencyMs: 0, error: 'Probe aborted' };
+            }
             const startedAt = Date.now();
             let targetUrl = cand.target;
             if (cand.kind === 'relay' && config.relay?.instanceId) {
-              if (!desktopApi.relayConnectInstance) {
-                return { ok: false, latencyMs: 0, error: 'Relay bridge unavailable' };
+              const relayConn = await connectRelayRoute();
+              if (signal.aborted) {
+                return { ok: false, latencyMs: Date.now() - startedAt, error: 'Probe aborted' };
               }
-              const relayRes = await desktopApi.relayConnectInstance({
-                instanceId: config.relay.instanceId,
-                gwPubKeyHex: config.relay.gwPubKey,
-                keyEpoch: config.relay.keyEpoch,
-              });
-              if (!relayRes.ok || !relayRes.gatewayUrl) {
+              if (!relayConn.ok || !relayConn.url) {
                 return {
                   ok: false,
                   latencyMs: Date.now() - startedAt,
-                  error: relayRes.error || 'Relay tunnel connect failed',
+                  error: relayConn.error || 'Relay tunnel connect failed',
                 };
               }
-              targetUrl = relayRes.gatewayUrl;
+              targetUrl = relayConn.url;
             }
             const res = await desktopApi.authenticateGateway({
               url: targetUrl,
               username: config.username || '',
               password,
+              probeOnly: true,
             });
+            if (signal.aborted) {
+              return { ok: false, latencyMs: Date.now() - startedAt, error: 'Probe aborted' };
+            }
             const latencyMs = typeof res.latency === 'number' ? res.latency : Date.now() - startedAt;
             if (!res.ok) {
               if (detectAuthFailureFlag(res)) sawAuthRejection = true;
@@ -271,15 +364,11 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             if (cand.kind !== 'relay' && config.installId && res.installId && res.installId !== config.installId) {
               return { ok: false, latencyMs, error: 'Gateway installId mismatch' };
             }
-            lastAuthSuccessPayload = {
-              ticket: res.ticket,
-              latency: latencyMs,
-              version: res.version,
-              installId: res.installId,
-              routeKind: cand.kind === 'relay' ? 'relay' : cand.kind === 'lan' ? 'lan' : 'direct',
-              url: targetUrl,
+            return {
+              ok: true,
+              latencyMs,
+              metadata: { url: targetUrl, probeRes: res, cand },
             };
-            return { ok: true, latencyMs };
           },
         });
       } catch (err) {
@@ -290,29 +379,91 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         };
       }
 
-      if (!lastAuthSuccessPayload) {
+      const winnerCand = arbResult.winner;
+      const orderedFallback = [
+        winnerCand,
+        ...sortRouteCandidates(candidates).filter((c) => c.target !== winnerCand.target),
+      ];
+
+      for (const cand of orderedFallback) {
+        let targetUrl =
+          cand.target === winnerCand.target && arbResult.metadata?.url
+            ? arbResult.metadata.url
+            : cand.target;
+        const probeRes =
+          cand.target === winnerCand.target ? arbResult.metadata?.probeRes : undefined;
+
+        let fullRes: GatewayAuthResult;
+        if (probeRes?.ok && typeof probeRes.ticket === 'string' && probeRes.ticket.length > 0) {
+          fullRes = probeRes;
+        } else {
+          if (cand.kind === 'relay' && config.relay?.instanceId && (!probeRes || cand.target !== winnerCand.target)) {
+            const relayConn = await connectRelayRoute();
+            if (!relayConn.ok || !relayConn.url) {
+              lastAuthMessage = relayConn.error || 'Relay tunnel connect failed';
+              continue;
+            }
+            targetUrl = relayConn.url;
+          }
+          fullRes = await desktopApi.authenticateGateway({
+            url: targetUrl,
+            username: config.username || '',
+            password,
+            probeOnly: false,
+          });
+        }
+
+        if (!fullRes.ok) {
+          const isAuthErr = detectAuthFailureFlag(fullRes);
+          if (isAuthErr) sawAuthRejection = true;
+          if (fullRes.message) lastAuthMessage = fullRes.message;
+          if (isAuthErr) {
+            return {
+              ok: false,
+              message: lastAuthMessage || 'Authentication failed',
+              authError: true,
+            };
+          }
+          if (cand.kind !== 'relay') {
+            markDirectCooldown(config.id, cand.target);
+          }
+          continue;
+        }
+        if (cand.kind !== 'relay' && config.installId && fullRes.installId && fullRes.installId !== config.installId) {
+          lastAuthMessage = 'Gateway installId mismatch';
+          markDirectCooldown(config.id, cand.target);
+          continue;
+        }
+
+        const routeKind = toGatewayRouteKind(cand.kind);
+        routeSelectedAtByGatewayId.set(config.id, Date.now());
+        activeRouteByGatewayId.set(config.id, { url: targetUrl, routeKind });
+        const discoveredInstallId = fullRes.installId ?? probeRes?.installId;
+        const discoveredVersion = fullRes.version ?? probeRes?.version;
+        if (discoveredInstallId || discoveredVersion) {
+          deps.onSlotIdentityDiscovered?.(config.id, {
+            installId: discoveredInstallId,
+            version: discoveredVersion,
+          });
+        }
+        const finalLatency =
+          typeof fullRes.latency === 'number' ? fullRes.latency : arbResult.latencyMs;
         return {
-          ok: false,
-          message: lastAuthMessage || 'Authentication failed',
-          authError: sawAuthRejection,
+          ok: true,
+          ticket: fullRes.ticket,
+          latency: finalLatency,
+          version: discoveredVersion,
+          installId: discoveredInstallId,
+          activeRouteKind: routeKind,
+          activeEndpointUrl: targetUrl,
+          authError: false,
         };
       }
-      const winner = lastAuthSuccessPayload as {
-        ticket?: string;
-        latency?: number;
-        version?: string;
-        installId?: string;
-        routeKind: GatewayRouteKind;
-        url: string;
-      };
-      activeRouteByGatewayId.set(config.id, { url: winner.url, routeKind: winner.routeKind });
+
       return {
-        ok: true,
-        ticket: winner.ticket,
-        latency: winner.latency,
-        version: winner.version,
-        installId: winner.installId,
-        authError: false,
+        ok: false,
+        message: lastAuthMessage || 'Authentication failed',
+        authError: sawAuthRejection,
       };
     },
     resolveWsUrl: (config, ticket) => {
@@ -355,9 +506,19 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   const unsubInteractiveReq = deps.onSlotInteractiveRequest
     ? pool.onSlotInteractiveRequest(deps.onSlotInteractiveRequest)
     : () => {};
-  const unsubSocketClosed = deps.onSlotSocketClosed
-    ? pool.onSlotSocketClosed(deps.onSlotSocketClosed)
-    : () => {};
+  const unsubSocketClosed = pool.onSlotSocketClosed((gatewayId, closedGeneration) => {
+    const slot = pool.getSlot(gatewayId);
+    const activeRoute = activeRouteByGatewayId.get(gatewayId);
+    if (slot && !slot.manualDisconnected && activeRoute) {
+      const selectedAt = routeSelectedAtByGatewayId.get(gatewayId) ?? 0;
+      if (activeRoute.routeKind !== 'relay' && Date.now() - selectedAt < 15_000) {
+        markDirectCooldown(gatewayId, activeRoute.url);
+      } else if (activeRoute.routeKind === 'relay') {
+        forcePopRefreshOnceByGatewayId.add(gatewayId);
+      }
+    }
+    deps.onSlotSocketClosed?.(gatewayId, closedGeneration);
+  });
 
   function syncGateways(configs: readonly GatewayInstanceConfig[]): void {
     const targetIds = new Set(configs.map((c) => c.id));
@@ -462,7 +623,80 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     return gatewayId ? pool.getSlot(gatewayId) : pool.getPrimarySlot();
   }
 
+  const recoveryIntervalMs = deps.directRecoveryIntervalMs ?? 90_000;
+  const directRecoveryTimer =
+    recoveryIntervalMs > 0
+      ? setInterval(() => {
+          const desktopApi = deps.getDesktopApi();
+          if (!desktopApi?.authenticateGateway || deps.isStreaming?.()) return;
+          for (const slot of pool.listSlots()) {
+            if (slot.config.enabled === false || !slot.connected || slot.manualDisconnected) continue;
+            if (slot.config.routePolicy === 'relay-only') continue;
+            const activeRoute = activeRouteByGatewayId.get(slot.gatewayId);
+            if ((activeRoute?.routeKind ?? slot.activeRouteKind ?? slot.config.routeKind) !== 'relay') continue;
+            if (directRecoveryInFlight.has(slot.gatewayId)) continue;
+            const directCandidates = sortRouteCandidates(buildCandidatesForGateway(slot.config)).filter(
+              (c) => c.kind !== 'relay' && !isDirectInCooldown(slot.gatewayId, c.target),
+            );
+            if (directCandidates.length === 0) continue;
+
+            directRecoveryInFlight.add(slot.gatewayId);
+            void (async () => {
+              try {
+                const pwd = await deps.resolvePassword(slot.config);
+                for (const cand of directCandidates) {
+                  const res = await desktopApi.authenticateGateway!({
+                    url: cand.target,
+                    username: slot.config.username || '',
+                    probeOnly: true,
+                  });
+                  if (!res.ok) continue;
+                  if (slot.config.installId && res.installId && res.installId !== slot.config.installId) {
+                    continue;
+                  }
+                  const fullCheck = await desktopApi.authenticateGateway!({
+                    url: cand.target,
+                    username: slot.config.username || '',
+                    password: pwd,
+                    probeOnly: false,
+                  });
+                  if (!fullCheck.ok) {
+                    markDirectCooldown(slot.gatewayId, cand.target);
+                    continue;
+                  }
+                  if (
+                    shouldSwitchBackToDirect({
+                      activeKind: 'relay',
+                      directRecovered: true,
+                      isStreaming: deps.isStreaming?.() ?? false,
+                    })
+                  ) {
+                    await pool.connectGateway(slot.gatewayId);
+                    break;
+                  }
+                }
+              // gate-degrade: background direct probe errors keep existing relay session
+              } catch {
+                // ignore
+              } finally {
+                directRecoveryInFlight.delete(slot.gatewayId);
+              }
+            })();
+          }
+        }, recoveryIntervalMs)
+      : null;
+  if (directRecoveryTimer && typeof (directRecoveryTimer as { unref?: () => void }).unref === 'function') {
+    (directRecoveryTimer as { unref: () => void }).unref();
+  }
+
   function dispose(): void {
+    if (directRecoveryTimer) {
+      clearInterval(directRecoveryTimer);
+    }
+    directRecoveryInFlight.clear();
+    forcePopRefreshOnceByGatewayId.clear();
+    routeSelectedAtByGatewayId.clear();
+    directCooldownUntilByTarget.clear();
     activeRouteByGatewayId.clear();
     unsubHealth();
     unsubEvent();
@@ -477,7 +711,12 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     syncGateways,
     connectAll: () => pool.connectAll(),
     connectGateway: (gatewayId, wsUrlOverride) => pool.connectGateway(gatewayId, wsUrlOverride),
-    reconnectGateway: (gatewayId) => pool.reconnectGateway(gatewayId),
+    reconnectGateway: (gatewayId) => {
+      if (activeRouteByGatewayId.get(gatewayId)?.routeKind === 'relay') {
+        forcePopRefreshOnceByGatewayId.add(gatewayId);
+      }
+      return pool.reconnectGateway(gatewayId);
+    },
     wakeSlot: (gatewayId, reason) => pool.wakeSlot(gatewayId, reason),
     disconnectGateway: (gatewayId, manual = true) => pool.disconnectGateway(gatewayId, manual),
     disconnectAll(manual = true) {
