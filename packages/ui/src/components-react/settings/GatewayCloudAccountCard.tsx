@@ -36,7 +36,7 @@ export function GatewayCloudAccountCard({
   if (!signedIn) {
     return (
       <div
-        className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3"
+        className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         data-testid="gateway-cloud-pitch-card"
       >
         <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
@@ -44,7 +44,7 @@ export function GatewayCloudAccountCard({
           <span className="text-body font-semibold text-foreground shrink-0">
             {t('settings.gatewayCloudPitchTitle')}
           </span>
-          <span className="text-caption text-muted-foreground truncate">
+          <span className="text-caption text-muted-foreground sm:truncate">
             {t('settings.gatewayCloudPitchCompact')}
           </span>
         </div>
@@ -52,7 +52,7 @@ export function GatewayCloudAccountCard({
           type="button"
           variant="default"
           size="sm"
-          className="shrink-0"
+          className="self-start sm:self-auto shrink-0"
           data-testid="gateway-cloud-login-btn"
           onClick={onOpenCloudLogin}
         >
@@ -67,7 +67,7 @@ export function GatewayCloudAccountCard({
 
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3"
+      className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
       data-testid="gateway-cloud-signedin-card"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -87,7 +87,7 @@ export function GatewayCloudAccountCard({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
         <Button
           type="button"
           variant="outline"

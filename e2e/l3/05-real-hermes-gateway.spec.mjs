@@ -47,8 +47,10 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
       await page.getByTestId('onboard-direct-host').fill(gwHost);
       await page.getByTestId('onboard-direct-user').fill(REAL_GW_USER);
       await page.getByTestId('onboard-direct-pass').fill('wrong-password-l3');
-      await page.getByTestId('onboard-connect-btn').click();
-      await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 15_000 });
+      await guard.allowExpectedHttpErrors(async () => {
+        await page.getByTestId('onboard-connect-btn').click();
+        await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 15_000 });
+      });
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
 
       await page.getByTestId('onboard-direct-pass').fill(REAL_GW_PASSWORD);
@@ -65,7 +67,9 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
       const input = page.locator('#dock-prompt-input');
       await expect(input).toBeVisible({ timeout: 20_000 });
       await expect(input).toBeEnabled({ timeout: 20_000 });
-      await expect(page.locator('#dock-model-selector-btn')).toBeVisible({ timeout: 15_000 });
+      const modelBtn = page.locator('#dock-model-selector-btn');
+      await expect(modelBtn).toBeVisible({ timeout: 15_000 });
+      await expect(modelBtn).toContainText(/l3[- ]mock[- ]model/i, { timeout: 15_000 });
 
       // 4. Send a real prompt -> real Hermes Gateway -> Mock OpenAI -> real WS stream back into #conversation-stream
       const promptText = 'Ping Real Hermes Gateway L3';

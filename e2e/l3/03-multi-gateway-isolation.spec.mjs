@@ -51,13 +51,21 @@ test.describe('L3 03 · Multi-Gateway Avatar Isolation & Disabled Entity Hiding'
       await expect(leftRail).toContainText('AlphaGW Active Session', { timeout: 15_000 });
       await expect(leftRail).toContainText('BetaGW Active Session', { timeout: 15_000 });
 
-      // Both gateways have a `default` bot row; their rendered avatar images must remain distinct (no cross-gateway overwrite)
+      // Both gateways have a `default` bot row; both avatars must load properly and remain distinct
       const defaultBotImgs = leftRail.locator('[data-profile="default"] img');
       await expect(defaultBotImgs).toHaveCount(2, { timeout: 15_000 });
-      const srcs = await defaultBotImgs.evaluateAll((imgs) => imgs.map((el) => el.getAttribute('src') || ''));
-      expect(srcs[0]).toBeTruthy();
-      expect(srcs[1]).toBeTruthy();
-      expect(srcs[0]).not.toEqual(srcs[1]);
+      const avatarMeta = await defaultBotImgs.evaluateAll((imgs) =>
+        imgs.map((el) => ({
+          src: el.getAttribute('src') || '',
+          complete: el.complete,
+          naturalWidth: el.naturalWidth,
+        })),
+      );
+      expect(avatarMeta[0].src).toBeTruthy();
+      expect(avatarMeta[1].src).toBeTruthy();
+      expect(avatarMeta[0].complete && avatarMeta[0].naturalWidth > 0).toBe(true);
+      expect(avatarMeta[1].complete && avatarMeta[1].naturalWidth > 0).toBe(true);
+      expect(avatarMeta[0].src).not.toEqual(avatarMeta[1].src);
 
       // Disable Beta Node in Settings -> 网关
       await openDesktopGatewaySettings(page);

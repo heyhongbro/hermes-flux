@@ -1,0 +1,179 @@
+import { test, expect } from './harness/pw.mjs';
+import {
+  createEphemeralCloudPlane,
+  createEphemeralGateway,
+  startEphemeralBrowserLive,
+} from './harness/ephemeral-gateway-harness.mjs';
+import {
+  assertLayoutIntegrity,
+  assertNoHorizontalOverflow,
+  attachPageErrorGuard,
+} from './harness/ui-helpers.mjs';
+
+async function connectMobileDirectGateway(page, baseUrl, gw) {
+  await page.goto(`${baseUrl}/?shell=mobile&reset=1`);
+  await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
+  await page.getByTestId('onboard-mobile-tab-direct').click();
+  await expect(page.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
+  await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+  await page.getByTestId('onboard-direct-user').fill(gw.username);
+  await page.getByTestId('onboard-direct-pass').fill(gw.password);
+  await page.getByTestId('onboard-connect-btn').click();
+  await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId('mobile-settings-trigger')).toBeVisible({ timeout: 15_000 });
+}
+
+test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
+  let gwA;
+  let gwB;
+  let cloud;
+  let live;
+
+  test.beforeAll(async () => {
+    gwA = await createEphemeralGateway({ tag: 'MobA' });
+    gwB = await createEphemeralGateway({ tag: 'MobB' });
+    cloud = await createEphemeralCloudPlane();
+    live = await startEphemeralBrowserLive({ controlPlaneUrl: cloud.baseUrl });
+  });
+
+  test.afterAll(async () => {
+    await live?.close();
+    await gwA?.close();
+    await gwB?.close();
+    await cloud?.close();
+  });
+
+  test('Mobile Settings -> Gateway, Add Gateway Choice & Direct Subpage render without crush, squeeze, or overflow at 390x844', async ({ page }) => {
+    const guard = attachPageErrorGuard(page);
+    try {
+      await connectMobileDirectGateway(page, live.baseUrl, gwA);
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-gateway').click();
+      await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
+
+      // 1. Signed-out gateway page geometry
+      await assertNoHorizontalOverflow(page);
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
+        minTextWidthSelectors: [
+          { selector: '[data-testid="gateway-cloud-pitch-card"]', minWidth: 300 },
+        ],
+        noOverlapGroupSelectors: ['[data-testid="gateway-list"]'],
+      });
+
+      // 2. Sign in to Cloud inside Settings -> Gateway and assert Cloud status card does not collapse into thin column
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill('l3-mobile@example.com');
+      await page.getByTestId('onboard-cloud-password-input').fill(cloud.password);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
+        minTextWidthSelectors: [
+          { selector: '[data-testid="gateway-cloud-email"]', minWidth: 160, maxHeight: 32 },
+          { selector: '[data-testid="gateway-cloud-summary"]', minWidth: 160, maxHeight: 48 },
+        ],
+        noOverlapGroupSelectors: ['[data-testid="gateway-list"]'],
+      });
+
+      // 3. Open Add Gateway choice modal -> both multi-line card buttons must expand cleanly (>= 60px tall, zero overlap, inside dialog)
+      await page.getByTestId('gateway-add-btn').click();
+      const choiceDlg = page.getByTestId('gateway-add-choice-dialog');
+      await expect(choiceDlg).toBeVisible();
+      await assertLayoutIntegrity(page, '[data-testid="gateway-add-choice-dialog"]', {
+        noOverlapGroupSelectors: ['[data-testid="gateway-add-choice-dialog"] .grid'],
+      });
+      const choiceBoxes = await page.evaluate(() => {
+        const relay = document.querySelector('[data-testid="gateway-choice-relay-btn"]')?.getBoundingClientRect();
+        const local = document.querySelector('[data-testid="gateway-choice-local-btn"]')?.getBoundingClientRect();
+        const dlg = document.querySelector('[data-testid="gateway-add-choice-dialog"]')?.getBoundingClientRect();
+        return { relay, local, dlg };
+      });
+      expect(choiceBoxes.relay.height).toBeGreaterThanOrEqual(60);
+      expect(choiceBoxes.local.height).toBeGreaterThanOrEqual(60);
+      expect(choiceBoxes.relay.bottom).toBeLessThanOrEqual(choiceBoxes.local.top + 1);
+      expect(choiceBoxes.local.bottom).toBeLessThanOrEqual(choiceBoxes.dlg.bottom + 1);
+
+      // 4. Enter Direct Gateway Add subpage -> check back button alignment (no -ml-2 negative shift) + 2nd endpoint row
+      await page.getByTestId('gateway-choice-local-btn').click();
+      await expect(page.getByTestId('gateway-direct-subpage')).toBeVisible();
+      await page.getByTestId('gateway-direct-add-endpoint-btn').click();
+      await expect(page.getByTestId('gateway-direct-endpoint-row-1')).toBeVisible();
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
+
+      const backVsTitle = await page.evaluate(() => {
+        const back = document.querySelector('[data-testid="gateway-subpage-back-btn"]')?.getBoundingClientRect();
+        const panel = document.querySelector('.m-settings-embedded-panel')?.getBoundingClientRect();
+        return { backLeft: back?.left ?? -1, panelLeft: panel?.left ?? -1 };
+      });
+      expect(backVsTitle.backLeft).toBeGreaterThanOrEqual(backVsTitle.panelLeft - 1);
+
+      // Add gwB so dual-gateway scope bar can also be exercised on Providers subpage
+      await page.getByTestId('gateway-form-name').fill('MobB');
+      await page.getByTestId('gateway-form-url').fill(gwB.baseUrl);
+      await page.getByTestId('gateway-form-username').fill(gwB.username);
+      await page.getByTestId('gateway-form-password').fill(gwB.password);
+      await page.getByTestId('gateway-form-save').click();
+      await expect(page.getByTestId('gateway-direct-subpage')).toHaveCount(0, { timeout: 15_000 });
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+    }
+  });
+
+  test('Mobile Settings -> Models & Providers and Add Provider CLI dialog keep full-width cards and readable rows at 390x844', async ({ page }) => {
+    const guard = attachPageErrorGuard(page);
+    try {
+      await connectMobileDirectGateway(page, live.baseUrl, gwA);
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-providers').click();
+      await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
+
+      // Wait for real fixture providers rendered from ephemeral harness
+      await expect(page.locator('[data-provider-key="custom:fn"]')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('[data-provider-key="subscription:xai-oauth"]')).toBeVisible({ timeout: 15_000 });
+
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
+        minTextWidthSelectors: [
+          { selector: '[data-provider-key] .min-w-0.flex-1', minWidth: 200 },
+          { selector: '[data-provider-key="subscription:xai-oauth"] .text-body', minWidth: 200 },
+        ],
+        noOverlapGroupSelectors: ['[data-testid="mobile-settings-providers"] .flex.flex-col.gap-2'],
+      });
+
+      // Verify provider card edges align symmetrically inside panel (fixing `-mx-3` 24px right-edge shift)
+      const alignment = await page.evaluate(() => {
+        const panel = document.querySelector('[data-testid="mobile-settings-providers"]')?.getBoundingClientRect();
+        const card = document.querySelector('[data-provider-key="custom:fn"]')?.getBoundingClientRect();
+        return {
+          panelLeft: panel?.left ?? -1,
+          panelRight: panel?.right ?? -1,
+          cardLeft: card?.left ?? -1,
+          cardRight: card?.right ?? -1,
+        };
+      });
+      expect(Math.abs(alignment.cardLeft - alignment.panelLeft)).toBeLessThanOrEqual(2);
+      expect(Math.abs(alignment.cardRight - alignment.panelRight)).toBeLessThanOrEqual(2);
+
+      // Verify Add Provider Subscription tab CLI rows are stacked cleanly without 77px title truncation
+      await page
+        .getByTestId('mobile-settings-providers')
+        .getByRole('button', { name: /添加提供商|Add provider/i })
+        .click();
+      await expect(page.locator('[data-subscription-id="qwen-cli"]')).toBeVisible({ timeout: 10_000 });
+      await assertLayoutIntegrity(page, '.m-settings-page [role="dialog"]', {
+        minTextWidthSelectors: [
+          { selector: '[data-subscription-id] > .min-w-0', minWidth: 240 },
+          { selector: '[data-subscription-id] > .min-w-0 > span.font-medium', minWidth: 240 },
+          { selector: '[data-subscription-id] p', minWidth: 140 },
+        ],
+      });
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+    }
+  });
+});

@@ -27,14 +27,14 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
-      testIgnore: [/mobile/, /05-real-hermes-gateway/],
+      testIgnore: [/mobile/, /05-real-hermes-gateway/, /06-mobile-settings/],
       use: {
         viewport: { width: 1280, height: 800 },
       },
     },
     {
       name: 'mobile',
-      testMatch: /01-onboarding-and-ui\.spec\.mjs$/,
+      testMatch: /(01-onboarding-and-ui|06-mobile-settings-and-workspace-geometry)\.spec\.mjs$/,
       use: {
         viewport: { width: 390, height: 844 },
         isMobile: true,

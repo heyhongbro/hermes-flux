@@ -220,7 +220,7 @@ export function GatewayManageSubpage({
           type="button"
           variant="ghost"
           size="sm"
-          className="-ml-2"
+          className="sm:-ml-2"
           data-testid="gateway-subpage-back-btn"
           onClick={onBack}
         >

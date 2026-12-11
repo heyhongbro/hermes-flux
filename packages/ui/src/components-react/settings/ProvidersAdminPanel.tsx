@@ -399,10 +399,10 @@ function ProviderRow({
       padding="normal"
       bordered={false}
       specular={false}
-      className="-mx-3 flex flex-col transition-colors hover:bg-card-hover"
+      className="sm:-mx-3 flex flex-col transition-colors hover:bg-card-hover"
       data-provider-key={view.key}
     >
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <AvailabilityDot availability={view.availability} />
           <div className="min-w-0 flex-1">
@@ -420,7 +420,7 @@ function ProviderRow({
                   placement="bottom"
                 >
                   <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground">
-                    {modelLabel ? <span aria-hidden="true" className="text-caption">·</span> : null}
+                    {modelLabel ? <span aria-hidden="true" className="hidden text-caption sm:inline">·</span> : null}
                     <span>{scopeLabel}</span>
                   </span>
                 </Tooltip>
@@ -432,7 +432,7 @@ function ProviderRow({
           </div>
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 flex-wrap items-center gap-1 sm:ml-auto">
           <Tooltip content={t('settings.providerNoModels')} placement="bottom" disabled={view.models.length > 0}>
             <span className="inline-flex">
               <Button

@@ -3430,23 +3430,22 @@
   max-height: calc(100% - env(safe-area-inset-top, 0px) - var(--m-bottom-inset) - 24px);
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row),
+.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]),
 .m-dir-picker--mobile button:not([role="switch"]),
-.m-settings-page [role="dialog"] button:not([role="switch"]),
-.m-bot-subpage [role="dialog"] button:not([role="switch"]) {
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]),
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]) {
   position: relative;
-  height: 32px;
   min-height: 32px;
   min-width: 32px;
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row)::before,
+.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"])::before,
 .m-dir-picker--mobile button:not([role="switch"])::before,
-.m-settings-page [role="dialog"] button:not([role="switch"])::before,
-.m-bot-subpage [role="dialog"] button:not([role="switch"])::before {
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"])::before,
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"])::before {
   content: '';
   position: absolute;
-  inset: -6px;
+  inset: -4px;
 }
 
 .m-settings-embedded-panel button[data-variant="ghost"] {

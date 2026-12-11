@@ -1002,7 +1002,7 @@ const inputDockController = createInputDockController({
   getSlashCanon: () => inputCompletion.getSlashCanon(),
   reloadSessionMessages: async (sId) => { await loadMessages(sId, undefined, resolveFocusedGatewayId(state)); },
   getSessionProtocol: (sid) => interactivePromptService.getProtocolForSession(sid), getGatewaySessionAuthority: (gw) => Boolean(multiGateway.coordinator.resolveClient(gw)?.isSessionAuthority?.()),
-  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage, onSteerAccepted: queueLifecycle.appendSteerMessage,
+  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage, onSteerAccepted: queueLifecycle.appendSteerMessage, fetchModelOptions: () => fetchModelOptions(),
 });
 
 const handleSend = (source: 'button' | 'enter') => inputDockController.handleSend(source);

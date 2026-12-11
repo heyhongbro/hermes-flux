@@ -45,8 +45,10 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill('wrong-password');
-      await page.getByTestId('onboard-connect-btn').click();
-      await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 10_000 });
+      await guard.allowExpectedHttpErrors(async () => {
+        await page.getByTestId('onboard-connect-btn').click();
+        await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 10_000 });
+      });
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
 
       // Cloud password login against local ephemeral Cloud Plane works cleanly

@@ -365,7 +365,7 @@ export function AddProviderDialog({
                       {available.map((row) => (
                         <div
                           key={row.id}
-                          className="flex items-center justify-between gap-3 border-b border-border-subtle py-3 last:border-b-0"
+                          className="flex flex-col gap-2 border-b border-border-subtle py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                           data-subscription-id={row.id}
                         >
                           <div className="min-w-0">
@@ -375,7 +375,7 @@ export function AddProviderDialog({
                             ) : null}
                           </div>
                           {row.flow === 'external' ? (
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end sm:gap-1">
                               <span className="text-caption text-muted-foreground">{t('settings.loginManual')}</span>
                               {row.cliCommand ? (
                                 <Button

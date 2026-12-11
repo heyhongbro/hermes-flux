@@ -228,6 +228,7 @@ export async function createEphemeralGateway(opts = {}) {
     }
 
     if (req.method === 'GET' && p === '/api/sessions') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       const arch = urlObj.searchParams.get('archived');
       if (arch === 'only') {
         return sendJson(res, 200, { sessions: archivedSessions });
@@ -237,6 +238,7 @@ export async function createEphemeralGateway(opts = {}) {
 
     const msgMatch = /^\/api\/sessions\/([^/]+)\/messages$/.exec(p);
     if (req.method === 'GET' && msgMatch) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       const sid = decodeURIComponent(msgMatch[1]);
       const rows = messagesBySession.get(sid) || [];
       return sendJson(res, 200, {
@@ -246,13 +248,63 @@ export async function createEphemeralGateway(opts = {}) {
     }
 
     if (req.method === 'GET' && p === '/api/model/options') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       return sendJson(res, 200, buildModelPayload());
     }
 
     if (req.method === 'GET' && p === '/api/config') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       return sendJson(res, 200, {
         model: emptyModels ? { default: '', provider: '' } : { default: activeModel, provider: activeProvider },
         gateway: { install_id: installId },
+      });
+    }
+
+    if (req.method === 'GET' && p === '/api/providers/custom-endpoints') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendJson(res, 200, {
+        endpoints: [
+          {
+            id: 'fn',
+            name: 'fn',
+            base_url: 'https://fn.example.com/v1',
+            model: 'fn-chat',
+            models: ['fn-chat', 'fn-reasoner', 'fn-fast', 'fn-code', 'fn-vision', 'fn-lite', 'fn-pro', 'fn-mini', 'fn-max', 'fn-embed'],
+            api_mode: 'chat_completions',
+            discover_models: true,
+            has_api_key: true,
+            is_current: false,
+            source: 'providers',
+          },
+        ],
+      });
+    }
+
+    if (req.method === 'GET' && p === '/api/providers/oauth') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendJson(res, 200, {
+        providers: [
+          {
+            id: 'xai-oauth',
+            name: 'xAI Grok OAuth (SuperGrok / Premium+)',
+            flow: 'device_code',
+            status: { logged_in: true, account_tier: 'SuperGrok' },
+          },
+          {
+            id: 'qwen-cli',
+            name: 'Qwen (via Qwen CLI)',
+            flow: 'external',
+            cli_command: 'hermes auth login qwen',
+            status: { logged_in: false },
+          },
+          {
+            id: 'anthropic-oauth',
+            name: 'Anthropic OAuth: Required Extra Usage Credits to Use Subscription',
+            flow: 'external',
+            cli_command: 'claude setup-token --scope user:inference',
+            status: { logged_in: false },
+          },
+        ],
       });
     }
 
@@ -669,15 +721,23 @@ export async function startEphemeralBrowserLive({ controlPlaneUrl = '' } = {}) {
   child.stderr.on('data', (d) => { stderrBuf += d.toString('utf8'); });
 
   const deadline = Date.now() + 15_000;
+  let ready = false;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       throw new Error(`start-browser-live exited early (${child.exitCode}): ${stderrBuf}`);
     }
     try {
       const res = await fetch(baseUrl);
-      if (res.ok) break;
+      if (res.ok) {
+        ready = true;
+        break;
+      }
     } catch {}
     await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!ready) {
+    try { child.kill('SIGKILL'); } catch {}
+    throw new Error(`start-browser-live timed out waiting for HTTP 200 on ${baseUrl}: ${stderrBuf}`);
   }
 
   return {

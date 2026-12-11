@@ -46,8 +46,9 @@ test.describe('L3 02 · Gateway Lifecycle, All-Disabled Guard & Last Gateway Del
       await expect(disabledPill).not.toContainText('连接已断开');
       await expect(disabledPill).not.toContainText('重试');
 
-      // 3. Reset request counters & confirm zero unsolicited reconnect attempts occur
+      // 3. Reset request counters & wait past reconnect backoff window to prove zero unsolicited reconnects
       gw.resetRequestCounts();
+      await page.waitForTimeout(2500);
       await expect(disabledPill).toBeVisible();
       const countsWhileDisabled = gw.getRequestCounts();
       expect(countsWhileDisabled.login).toBe(0);

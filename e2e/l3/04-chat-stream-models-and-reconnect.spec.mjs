@@ -47,12 +47,15 @@ test.describe('L3 04 · Chat Streaming, Empty Model Clearing & Single-Use Ticket
         timeout: 15_000,
       });
 
-      // 3. Submit a slow streaming turn and interrupt via stop button
+      // 3. Submit a slow streaming turn and interrupt via stop button -> verify session.interrupt RPC hits gateway
       await input.fill('[SLOW] Cancel Me');
       await page.locator('#dock-send-btn').click();
       await expect(page.locator('#dock-stop-btn')).toBeVisible({ timeout: 10_000 });
       await page.locator('#dock-stop-btn').click();
       await expect(page.locator('#dock-send-btn')).toBeVisible({ timeout: 10_000 });
+      await expect
+        .poll(() => gw.getRequestCounts().rpcCalls.includes('session.interrupt'), { timeout: 5_000 })
+        .toBe(true);
 
       // 4. Simulate WS drop -> stage stays preserved (no onboarding flash), mints fresh WS ticket, and auto-recovers
       const before = gw.getRequestCounts();
@@ -65,16 +68,12 @@ test.describe('L3 04 · Chat Streaming, Empty Model Clearing & Single-Use Ticket
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0);
       await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 15_000 });
 
-      // 5. Switch gateway to empty model catalog -> refreshing models must NOT show stale model label
+      // 5. Switch gateway to empty model catalog -> refreshing models via real popover button clears stale model label
       gw.setEmptyModels(true);
       await page.locator('#dock-model-selector-btn').click();
-      const refreshBtn = page.locator('.model-popover button[aria-label*="刷新"], .model-popover button[title*="刷新"], button[data-action="refresh-models"]').first();
-      if (await refreshBtn.count()) {
-        await refreshBtn.click();
-      } else {
-        // Trigger reconnect/focus sync if popover button uses icon-only
-        gw.dropAllSockets();
-      }
+      const refreshBtn = page.locator('#btn-refresh-models');
+      await expect(refreshBtn).toBeVisible({ timeout: 10_000 });
+      await refreshBtn.click();
       await expect(page.locator('#dock-model-selector-btn')).not.toContainText('GPT-4o Mini', {
         timeout: 15_000,
       });

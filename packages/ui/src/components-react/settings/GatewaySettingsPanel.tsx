@@ -294,7 +294,7 @@ export function GatewaySettingsPanel({
             type="button"
             variant="ghost"
             size="sm"
-            className="-ml-2"
+            className="sm:-ml-2"
             onClick={() => setSubpage(null)}
             data-testid="gateway-subpage-back-btn"
           >
@@ -713,7 +713,7 @@ export function GatewaySettingsPanel({
         <Dialog open onOpenChange={setAddChoiceOpen}>
           <DialogContent
             portal={false}
-            className="max-w-md"
+            className="max-h-modal-md max-w-md overflow-y-auto"
             data-testid="gateway-add-choice-dialog"
           >
             <DialogTitle>{t('settings.gatewayAddChoiceTitle')}</DialogTitle>
@@ -721,6 +721,7 @@ export function GatewaySettingsPanel({
             <div className="grid grid-cols-1 gap-3 pt-2">
               <button
                 type="button"
+                data-card-option="true"
                 onClick={() => {
                   setAddChoiceOpen(false);
                   setSubpage({ kind: 'add-relay' });
@@ -743,6 +744,7 @@ export function GatewaySettingsPanel({
 
               <button
                 type="button"
+                data-card-option="true"
                 onClick={() => {
                   setAddChoiceOpen(false);
                   setSubpage({ kind: 'add-direct' });
