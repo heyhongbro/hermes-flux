@@ -20,6 +20,7 @@
 import * as React from 'react';
 import {
   Check,
+  ExternalLink,
   Folder,
   Info,
   KeyRound,
@@ -47,7 +48,9 @@ import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from '../settings/GatewaySettingsPanel.js';
 import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
 import {
+  hasPendingAppUpdate,
   isSelectedSettingsGatewayConnected,
+  type AppUpdateSnapshot,
   type GatewayDraft,
   type SettingsActions,
   type SettingsSnapshot,
@@ -206,8 +209,26 @@ export function MobileSettingsPage({
       ? `${statusText} · ${relayAccount.email}`
       : statusText;
 
-  const renderRootMenu = (): React.ReactElement => (
-    <>
+  const resolveAboutUpdateBadge = (appUpdate?: AppUpdateSnapshot): string | undefined => {
+    if (!hasPendingAppUpdate(appUpdate) || !appUpdate) return undefined;
+    const latest = appUpdate.latestVersion?.trim();
+    if (appUpdate.status === 'downloading') {
+      return t('mobile.settings.aboutUpdateDownloading', { percent: String(appUpdate.downloadPercent ?? 0) });
+    }
+    if (appUpdate.status === 'downloaded') {
+      return latest
+        ? t('mobile.settings.aboutUpdateReady', { version: latest })
+        : t('mobile.settings.aboutUpdateReadyGeneric');
+    }
+    return latest
+      ? t('mobile.settings.aboutUpdateNew', { version: latest })
+      : t('mobile.settings.aboutUpdateAvailable');
+  };
+
+  const renderRootMenu = (): React.ReactElement => {
+    const aboutUpdateBadge = resolveAboutUpdateBadge(snapshot.appUpdate);
+    return (
+      <>
       <MobileMenuGroup title={t('mobile.settings.groupSystem')}>
         <MobileMenuCard>
           <MobileMenuRow
@@ -258,14 +279,19 @@ export function MobileSettingsPage({
           <MobileMenuRow
             icon={<Info size={18} strokeWidth={1.85} />}
             title={t('mobile.settings.rowAbout')}
-            summary={`v${snapshot.appVersion || '0.1.0'}`}
+            badge={aboutUpdateBadge}
+            badgeTone={aboutUpdateBadge ? 'info' : undefined}
+            badgeDot={Boolean(aboutUpdateBadge)}
+            badgeTestId={aboutUpdateBadge ? 'mobile-settings-about-update-badge' : undefined}
+            summary={aboutUpdateBadge ? undefined : snapshot.appVersion ? `v${snapshot.appVersion}` : undefined}
             testId="mobile-settings-row-about"
             onClick={() => onSelectSubpage('about')}
           />
         </MobileMenuCard>
       </MobileMenuGroup>
     </>
-  );
+    );
+  };
 
   const renderGeneralSubpage = (): React.ReactElement => (
     <>
@@ -734,7 +760,7 @@ export function MobileSettingsPage({
       <div className="m-settings-card">
         <div className="m-settings-kv-row">
           <span className="m-settings-kv-row__label">{t('mobile.settings.version')}</span>
-          <span className="m-settings-kv-row__val">{snapshot.appVersion || '0.1.0'}</span>
+          <span className="m-settings-kv-row__val">{snapshot.appVersion || t('settings.aboutVersionUnknown')}</span>
         </div>
         <div className="m-settings-kv-row">
           <span className="m-settings-kv-row__label">{t('mobile.settings.platform')}</span>
@@ -752,21 +778,27 @@ export function MobileSettingsPage({
         ) : null}
         <button
           type="button"
-          className="m-settings-kv-row w-full text-left"
+          className="m-settings-kv-row m-settings-kv-row--btn"
           data-testid="mobile-about-website"
           onClick={() => settingsActions.onOpenExternalUrl?.('https://www.hermesflux.com')}
         >
           <span className="m-settings-kv-row__label">{t('settings.aboutWebsite')}</span>
-          <span className="m-settings-kv-row__val underline underline-offset-2">www.hermesflux.com</span>
+          <span className="m-settings-kv-row__val m-settings-kv-row__link-val">
+            <span>www.hermesflux.com</span>
+            <ExternalLink size={13} strokeWidth={1.85} aria-hidden="true" />
+          </span>
         </button>
         <button
           type="button"
-          className="m-settings-kv-row w-full text-left"
+          className="m-settings-kv-row m-settings-kv-row--btn"
           data-testid="mobile-about-github"
           onClick={() => settingsActions.onOpenExternalUrl?.('https://github.com/heyhongbro/hermes-flux')}
         >
           <span className="m-settings-kv-row__label">{t('settings.aboutGithub')}</span>
-          <span className="m-settings-kv-row__val underline underline-offset-2">heyhongbro/hermes-flux</span>
+          <span className="m-settings-kv-row__val m-settings-kv-row__link-val">
+            <span>heyhongbro/hermes-flux</span>
+            <ExternalLink size={13} strokeWidth={1.85} aria-hidden="true" />
+          </span>
         </button>
       </div>
       {(settingsActions.onCheckForUpdates || (snapshot.appUpdate && snapshot.appUpdate.status !== 'idle')) ? (

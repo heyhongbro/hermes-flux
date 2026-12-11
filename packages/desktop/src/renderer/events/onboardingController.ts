@@ -222,6 +222,14 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
         state.password = (doc.getElementById('onboarding-password') as HTMLInputElement)?.value || '';
         const profileInputVal = (doc.getElementById('onboarding-profile-name') as HTMLInputElement | null)?.value;
         state.profileName = (profileInputVal || state.profileName || 'default').trim() || 'default';
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('hermes_flux_gateway_url', state.gatewayUrl);
+          localStorage.setItem('hermes_aura_gateway_url', state.gatewayUrl);
+          localStorage.setItem('hermes_flux_username', state.username);
+          localStorage.setItem('hermes_aura_username', state.username);
+          localStorage.setItem('hermes_flux_profile', state.profileName);
+          localStorage.setItem('hermes_aura_profile', state.profileName);
+        }
         syncGatewaySecret(urlInput, state.password);
         connect();
       };

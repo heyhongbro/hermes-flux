@@ -24,7 +24,7 @@
  * 3. 所有异步原生调用必须用 try/catch 包含并输出明确错误或安全降级，严禁未处理 Promise 拒绝。
  */
 
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Clipboard } from '@capacitor/clipboard';
 import { Browser } from '@capacitor/browser';
@@ -66,8 +66,26 @@ export {
   type RelayConnectResult,
   type RelayRpcEventPayload,
 } from './mobileRelayAccountService';
-import { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
+import {
+  createMobileUpdater,
+  DEFAULT_FALLBACK_VERSION as BUILD_FALLBACK_APP_VERSION,
+  type MobileUpdateState,
+} from './mobileUpdater.js';
 export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
+import {
+  dedupeBatchFileNames,
+  resolveCssKeyboardHeight,
+  resolveVisualViewportKeyboardHeight,
+  sanitizeSaveFileName,
+  type KeyboardInsetResolutionInput,
+} from './mobileBridgeHelpers.js';
+export {
+  dedupeBatchFileNames,
+  resolveCssKeyboardHeight,
+  resolveVisualViewportKeyboardHeight,
+  sanitizeSaveFileName,
+  type KeyboardInsetResolutionInput,
+} from './mobileBridgeHelpers.js';
 
 export type PlatformType = 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
 
@@ -213,9 +231,25 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
   listGatewaySecretKeys?(): Promise<string[]>;
   getUpdateState?(): Promise<MobileUpdateState>;
   checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
+  downloadUpdate?(): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
   onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
 }
+
+export interface ApkUpdaterPluginInterface {
+  downloadAndInstall(options: {
+    url: string;
+    sha256: string;
+    fileName: string;
+    version?: string;
+  }): Promise<{ status: string }>;
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: { percent?: number }) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const NativeApkUpdater = registerPlugin<ApkUpdaterPluginInterface>('ApkUpdater');
 
 export interface CapacitorBridgePluginOverrides {
   platform?: string;
@@ -229,121 +263,12 @@ export interface CapacitorBridgePluginOverrides {
   network?: Pick<typeof Network, 'getStatus' | 'addListener'>;
   filesystem?: Pick<typeof Filesystem, 'readFile' | 'writeFile'>;
   share?: Pick<typeof Share, 'share'>;
+  apkUpdater?: ApkUpdaterPluginInterface;
   authTimeoutMs?: number;
   httpProxyTimeoutMs?: number;
   relayAccountClient?: RelayAccountClient;
   relayTransportFactory?: BinaryWsTransportFactory;
   relayNativeSecureStorage?: NativeSecureStoragePlugin;
-}
-
-/**
- * 软键盘 CSS 避让高度求解输入。
- */
-export interface KeyboardInsetResolutionInput {
-  isNativeAndroid: boolean;
-  reportedKeyboardHeight: number;
-  baselineViewportHeight: number;
-  currentViewportHeight: number;
-  phase: 'willShow' | 'didShow';
-}
-
-/**
- * 根据宿主平台与原生视口收缩情况，计算前端应当注入的 `--keyboard-height` 像素值。
- *
- * 【设计意图 (Why)】
- *   Android 与 iOS 在 Capacitor 8 下的软键盘避让物理机制完全不同：
- *   1. iOS 配置了 `KeyboardResize.None`，WebView 尺寸在键盘弹出时保持不变，必须由 JS 注入
- *      `--keyboard-height` 将底部输入舱与抽屉整体上抬；
- *   2. Android 在 `adjustResize` 下，Capacitor 8 内置核心插件 `SystemBars` 会直接修改
- *      `decorView` 底部 padding（`imeInsets.bottom`）收缩整个 WebView。此时若再叠加非零
- *      `--keyboard-height`，输入舱会被双重叠加的键盘高度顶到屏幕最顶端。
- *
- * 【防范的历史坑 (Pitfall)】
- *   1. 不可在 Android 上用 `reportedKeyboardHeight - actualShrink` 作为差值补偿：WebView < 140
- *      在三键导航栏机型上 `imeHeight` 含导航栏（~48px），`actualShrink` 不含导航栏，相减会
- *      多出 ~48px 悬空缝隙；只要原生视口已产生真实收缩（`actualShrink >= 32`）即应锁死为 0；
- *   2. Android 上 `keyboardWillShow` 往往先于布局收缩触发，必须返回 0 防止 1 帧跳顶闪烁，
- *      仅在 `didShow` 阶段发现 WebView 纹丝未动（老旧 ROM 失效）才回退注入 `reported`。
- *
- * 【约束与规则 (Rules)】
- *   - 任意非有限数或 `<= 0` 的高度一律收敛为 `0`；
- *   - `actualShrink >= 32` 或 `reported < 80`（浮动小键盘/快捷栏）在 Android 下恒返回 `0`。
- */
-export function resolveCssKeyboardHeight(input: KeyboardInsetResolutionInput): number {
-  const reported = Number.isFinite(input.reportedKeyboardHeight)
-    ? Math.max(0, Math.round(input.reportedKeyboardHeight))
-    : 0;
-  if (reported === 0) return 0;
-  if (!input.isNativeAndroid) return reported;
-  if (input.phase === 'willShow') return 0;
-
-  const hasValidViewport =
-    Number.isFinite(input.baselineViewportHeight) &&
-    input.baselineViewportHeight > 0 &&
-    Number.isFinite(input.currentViewportHeight) &&
-    input.currentViewportHeight > 0;
-  if (!hasValidViewport) return 0;
-
-  const actualShrink = input.baselineViewportHeight - input.currentViewportHeight;
-  if (actualShrink >= 32 || reported < 80) {
-    return 0;
-  }
-  return reported;
-}
-
-/**
- * 移动浏览器（无原生 Keyboard 插件时）通过 `window.visualViewport` 推算键盘遮挡高度。
- *
- * 【设计意图 (Why)】
- *   Mobile Web / PWA（尤其是 iOS Safari）不会收缩 `window.innerHeight`，仅缩小 `visualViewport.height`；
- *   Android Chrome 则已直接收缩 `innerHeight`，差值为 0。统一通过该函数兼容移动浏览器。
- *
- * 【防范的历史坑 (Pitfall)】
- *   移动浏览器地址栏收起/展开会造成 10~56px 的 `visualViewport` 高度微颤，若直接注入会触发输入舱抖动。
- *
- * 【约束与规则 (Rules)】
- *   - 仅当遮挡量 `>= 60px` 时才判定为软键盘弹起；低于阈值或非有限值一律返回 `0`。
- */
-export function resolveVisualViewportKeyboardHeight(
-  innerHeight: number,
-  viewportHeight: number,
-  viewportOffsetTop: number,
-): number {
-  if (
-    !Number.isFinite(innerHeight) ||
-    !Number.isFinite(viewportHeight) ||
-    !Number.isFinite(viewportOffsetTop)
-  ) {
-    return 0;
-  }
-  const occluded = Math.round(innerHeight - viewportHeight - viewportOffsetTop);
-  return occluded >= 60 ? occluded : 0;
-}
-
-/** 清理文件名中的非法路径字符，保留中英文与扩展名。 */
-export function sanitizeSaveFileName(rawName: string): string {
-  const base = (rawName || '').split(/[\\/]/).pop()?.trim() || '';
-  const cleaned = base.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '');
-  return cleaned || 'download.txt';
-}
-
-/** 为批量导出/分享生成不重名的安全文件名列表。 */
-export function dedupeBatchFileNames(rawNames: readonly string[]): string[] {
-  const used = new Set<string>();
-  return rawNames.map((rawName) => {
-    const safe = sanitizeSaveFileName(rawName);
-    const dotIdx = safe.lastIndexOf('.');
-    const stem = dotIdx > 0 ? safe.slice(0, dotIdx) : safe;
-    const ext = dotIdx > 0 ? safe.slice(dotIdx) : '';
-    let candidate = safe;
-    let seq = 2;
-    while (used.has(candidate.toLowerCase())) {
-      candidate = `${stem}-${seq}${ext}`;
-      seq += 1;
-    }
-    used.add(candidate.toLowerCase());
-    return candidate;
-  });
 }
 
 export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginOverrides): HermesMobileBridge {
@@ -509,10 +434,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const bridge: HermesMobileBridge = {
     // 1. 系统与平台信息
     async getSystemInfo(): Promise<SystemInfo> {
-      let appVersion = '0.1.0';
+      let appVersion = BUILD_FALLBACK_APP_VERSION;
       try {
         const info = await capApp.getInfo();
-        appVersion = info.version || '0.1.0';
+        appVersion = info.version || BUILD_FALLBACK_APP_VERSION;
       } catch (err) {
         // gate-degrade: 版本号只用于显示；原生插件不可用（如浏览器直开）时回落默认值并留痕
         console.warn('[Mobile PAL] App.getInfo 不可用，版本号回落默认值:', describeError(err, 'unknown'));
@@ -1242,6 +1167,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       return mobileUpdater.checkForUpdates(options);
     },
 
+    async downloadUpdate(): Promise<MobileUpdateState> {
+      return mobileUpdater.downloadUpdate();
+    },
+
     async openUpdateUrl(url: string): Promise<boolean> {
       return mobileUpdater.openUpdateUrl(url);
     },
@@ -1251,20 +1180,42 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     },
   };
 
+  const apkUpdaterPlugin =
+    overrides?.apkUpdater ??
+    (currentPlatform === 'android' && checkPlugin('ApkUpdater') ? NativeApkUpdater : undefined);
+
   const mobileUpdater = createMobileUpdater({
     platform: currentPlatform,
     getAppVersion: async () => {
       try {
         const info = await capApp.getInfo();
-        return info.version || '0.1.0';
+        return info.version || BUILD_FALLBACK_APP_VERSION;
       } catch (err) {
         // gate-degrade: 原生版本插件不可用时安全回落默认版本号
         console.warn('[Mobile PAL] App.getInfo unavailable for updater:', describeError(err, 'unknown'));
-        return '0.1.0';
+        return BUILD_FALLBACK_APP_VERSION;
       }
     },
     fetchImpl: (...args: Parameters<typeof fetch>) => fetchWithTimeout(String(args[0]), args[1] ?? {}, 12000),
     openExternal: (url: string) => bridge.openExternal(url),
+    downloadAndInstallApk: apkUpdaterPlugin
+      ? async (req, onProgress) => {
+          let handle: PluginListenerHandle | undefined;
+          try {
+            handle = await apkUpdaterPlugin.addListener('downloadProgress', (ev) => {
+              if (typeof ev?.percent === 'number') {
+                onProgress(ev.percent);
+              }
+            });
+            return await apkUpdaterPlugin.downloadAndInstall(req);
+          } finally {
+            // gate-degrade: 监听句柄释放失败时仅记录警告，不影响更新结果返回
+            await handle?.remove().catch((err) => {
+              console.warn('[Mobile PAL] ApkUpdater removeListener degraded:', describeError(err, 'unknown'));
+            });
+          }
+        }
+      : undefined,
   });
 
   const logBridgeDegrade = (err: unknown): void => {

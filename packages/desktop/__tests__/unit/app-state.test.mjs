@@ -57,7 +57,7 @@ test('AppState 领域状态模型测试', async (t) => {
 
       installStorage('narrow');
       assert.equal(createInitialState({ platform: 'windows' }).conversationWidth, 'narrow');
-      assert.equal(readPresenceLayout(), 'stage', '宽度偏好注入不得影响其它偏好键的默认回退');
+      assert.equal(readPresenceLayout(), 'dock', '宽度偏好注入不得影响其它偏好键的默认回退');
 
       installStorage('full');
       assert.equal(createInitialState({ platform: 'windows' }).conversationWidth, 'full');
@@ -95,7 +95,7 @@ test('AppState 领域状态模型测试', async (t) => {
       assert.equal(state.password, '');
       assert.deepEqual(state.favoriteModels, []);
       assert.deepEqual(state.recentModels, []);
-      assert.equal(state.presenceLayout, 'stage');
+      assert.equal(state.presenceLayout, 'dock');
       assert.equal(state.conversationWidth, 'wide');
       assert.equal('leftRailLayout' in state, false);
       assert.equal(state.isBotsGroupExpanded, true);
@@ -142,10 +142,27 @@ test('AppState 领域状态模型测试', async (t) => {
     }
   });
 
-  await t.test('2. readPresenceLayout 默认 stage 并支持 dock', () => {
+  await t.test('2. readPresenceLayout 默认 dock 并支持 stage 与脏值收敛', () => {
     assert.equal(PRESENCE_LAYOUT_STORAGE_KEY, 'hermes_flux_presence_layout');
-    const layout = readPresenceLayout();
-    assert.ok(layout === 'stage' || layout === 'dock');
+    const hadStorage = 'localStorage' in globalThis;
+    const savedStorage = globalThis.localStorage;
+    try {
+      delete globalThis.localStorage;
+      assert.equal(readPresenceLayout(), 'dock');
+
+      let stored = null;
+      globalThis.localStorage = { getItem: () => stored, setItem() {} };
+      assert.equal(readPresenceLayout(), 'dock');
+      stored = 'stage';
+      assert.equal(readPresenceLayout(), 'stage');
+      stored = 'dock';
+      assert.equal(readPresenceLayout(), 'dock');
+      stored = 'bogus';
+      assert.equal(readPresenceLayout(), 'dock');
+    } finally {
+      if (hadStorage) globalThis.localStorage = savedStorage;
+      else delete globalThis.localStorage;
+    }
   });
 
   await t.test('3. resolveActiveWorkspaceCwd 严格按当前会话/Bot解析并禁止跨工程劫持', () => {

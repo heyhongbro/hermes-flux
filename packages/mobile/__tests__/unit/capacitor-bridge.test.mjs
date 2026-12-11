@@ -9,6 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const TEST_ROOT_PKG = JSON.parse(
+  fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../package.json'), 'utf8'),
+);
+const EXPECTED_BUILD_VERSION = String(TEST_ROOT_PKG.version || '0.1.0').trim().replace(/^v/, '');
+
 function createDomEnv(initialStorage = {}, viewport = {}) {
   const prevWindow = globalThis.window;
   const prevDocument = globalThis.document;
@@ -133,7 +138,7 @@ test('createCapacitorPlatformBridge 支持 Android / iOS 平台识别与 UA 回�
   });
   const sysIos = await iosFromUa.getSystemInfo();
   assert.equal(sysIos.platform, 'ios');
-  assert.equal(sysIos.appVersion, '0.1.0');
+  assert.equal(sysIos.appVersion, EXPECTED_BUILD_VERSION);
   await assert.doesNotReject(() => iosFromUa.minimize());
   await assert.doesNotReject(() => iosFromUa.close());
   assert.equal(await iosFromUa.maximize(), false);
@@ -154,7 +159,7 @@ test('createCapacitorPlatformBridge 支持 Android / iOS 平台识别与 UA 回�
   });
   const sysAndroidUa = await androidFromUa.getSystemInfo();
   assert.equal(sysAndroidUa.platform, 'android');
-  assert.equal(sysAndroidUa.appVersion, '0.1.0');
+  assert.equal(sysAndroidUa.appVersion, EXPECTED_BUILD_VERSION);
 
   const webFallback = createCapacitorPlatformBridge({
     platform: 'web',

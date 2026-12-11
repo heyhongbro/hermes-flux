@@ -567,6 +567,12 @@ export interface AppUpdateSnapshot {
   errorMessage?: string;
 }
 
+/** 是否存在待处理的应用新版本（发现可用 / 下载中 / 已下载待安装）。 */
+export function hasPendingAppUpdate(appUpdate?: AppUpdateSnapshot): boolean {
+  const status = appUpdate?.status;
+  return status === 'available' || status === 'downloading' || status === 'downloaded';
+}
+
 /** 连接表单草稿：只存在于组件内部，提交时才回到壳层。 */
 export interface GatewayDraft {
   url: string;

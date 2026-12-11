@@ -778,6 +778,8 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     dispatcher.disconnect();
 
     // appBootstrap 启动时自动从 secretBridge 水合 password (以及无 localStorage 分支)
+    lsMap.clear();
+    clearRuntimeGatewaySecrets();
     delete globalThis.document;
     const bootState = {
       theme: 'obsidian-gold',

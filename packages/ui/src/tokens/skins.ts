@@ -10,7 +10,7 @@
  *   2. 新增皮肤必须填满 SkinSlots 全部键，TS 编译强制；别名皮肤只进 SKIN_ALIASES。
  *   3. 旧变量名以 alias 形式继续输出，组件波③迁移时逐舱删除对应 alias。
  */
-export const SLOT_IDS = ['--background', '--card', '--card-hover', '--card-active', '--popover', '--sidebar', '--panel', '--input', '--code', '--backdrop', '--secondary', '--muted', '--foreground', '--secondary-foreground', '--muted-foreground', '--faint', '--primary', '--primary-hover', '--primary-dim', '--primary-glow', '--primary-subtle', '--primary-border', '--primary-foreground', '--ring', '--success', '--success-glow', '--warning', '--destructive', '--border', '--border-subtle', '--border-strong', '--shadow-window', '--shadow-card', '--shadow-dock', '--hl-comment', '--hl-string', '--hl-keyword', '--hl-number', '--hl-type', '--specular-line', '--theme-thumb-color', '--chat-user-message-bg', 'badge-palette'] as const;
+export const SLOT_IDS = ['--background', '--card', '--card-hover', '--card-active', '--popover', '--sidebar', '--panel', '--input', '--code', '--backdrop', '--secondary', '--muted', '--foreground', '--secondary-foreground', '--muted-foreground', '--faint', '--primary', '--primary-hover', '--primary-dim', '--primary-glow', '--primary-subtle', '--primary-border', '--primary-foreground', '--ring', '--success', '--success-glow', '--warning', '--info', '--destructive', '--border', '--border-subtle', '--border-strong', '--shadow-window', '--shadow-card', '--shadow-dock', '--hl-comment', '--hl-string', '--hl-keyword', '--hl-number', '--hl-type', '--specular-line', '--theme-thumb-color', '--chat-user-message-bg', 'badge-palette'] as const;
 export type SlotId = (typeof SLOT_IDS)[number];
 export const BADGE_LANGS = ['ts', 'js', 'py', 'html', 'css'] as const;
 export type BadgeLang = (typeof BADGE_LANGS)[number];
@@ -131,6 +131,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "#10B981",
       "--success-glow": "rgba(16, 185, 129, 0.20)",
       "--warning": "#F59E0B",
+      "--info": "#60A5FA",
       "--destructive": "#EF4444",
       "--border": "rgba(255, 255, 255, 0.09)",
       "--border-subtle": "rgba(255, 255, 255, 0.06)",
@@ -176,6 +177,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "HEAD:--jade-pulse",
       "--success-glow": "HEAD:--jade-glow",
       "--warning": "CONST:#F59E0B",
+      "--info": "CONST:#60A5FA",
       "--destructive": "CONST:#EF4444",
       "--border": "HEAD:--border-medium",
       "--border-subtle": "HEAD:--border-subtle",
@@ -225,6 +227,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "#047857",
       "--success-glow": "rgba(16, 185, 129, 0.25)",
       "--warning": "#B45309",
+      "--info": "#2563EB",
       "--destructive": "#DC2626",
       "--border": "rgba(0, 0, 0, 0.10)",
       "--border-subtle": "rgba(0, 0, 0, 0.06)",
@@ -270,6 +273,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "HEAD:--jade-pulse",
       "--success-glow": "HEAD:--jade-glow",
       "--warning": "CONST:#B45309",
+      "--info": "CONST:#2563EB",
       "--destructive": "HEAD:--danger-color",
       "--border": "HEAD:--border-medium",
       "--border-subtle": "HEAD:--border-subtle",
@@ -319,6 +323,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "#047857",
       "--success-glow": "rgba(16, 185, 129, 0.40)",
       "--warning": "#B45309",
+      "--info": "#2563EB",
       "--destructive": "#DC2626",
       "--border": "rgba(31, 35, 40, 0.14)",
       "--border-subtle": "rgba(31, 35, 40, 0.08)",
@@ -364,6 +369,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "HEAD:--jade-pulse",
       "--success-glow": "HEAD:--jade-glow",
       "--warning": "CONST:#B45309",
+      "--info": "CONST:#2563EB",
       "--destructive": "HEAD:--danger-color",
       "--border": "HEAD:--border-medium",
       "--border-subtle": "HEAD:--border-subtle",
@@ -413,6 +419,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "#5FB978",
       "--success-glow": "rgba(95, 185, 120, 0.35)",
       "--warning": "#A64A08",
+      "--info": "#2563EB",
       "--destructive": "#B4343B",
       "--border": "#ECE5D9",
       "--border-subtle": "#E6DDCF",
@@ -458,6 +465,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "HEAD:--jade-pulse",
       "--success-glow": "HEAD:--jade-glow",
       "--warning": "CONST:#A64A08",
+      "--info": "CONST:#2563EB",
       "--destructive": "HEAD:--danger-color",
       "--border": "HEAD:--border-medium",
       "--border-subtle": "HEAD:--border-subtle",
@@ -507,6 +515,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "#78D05C",
       "--success-glow": "rgba(120, 208, 92, 0.22)",
       "--warning": "#E4A75C",
+      "--info": "#60A5FA",
       "--destructive": "#F58572",
       "--border": "#292C30",
       "--border-subtle": "#2B3440",
@@ -552,6 +561,7 @@ export const SKINS: Record<string, SkinDefinition> = {
       "--success": "OPENCHAMBER:ayu-dark.status.success",
       "--success-glow": "DERIVE:ayu-dark.success-glow",
       "--warning": "OPENCHAMBER:ayu-dark.status.warning",
+      "--info": "CONST:#60A5FA",
       "--destructive": "OPENCHAMBER:ayu-dark.status.error",
       "--border": "OPENCHAMBER:ayu-dark.interactive.border",
       "--border-subtle": "OPENCHAMBER:ayu-dark.chat.divider",

@@ -3,17 +3,17 @@ apply plugin: 'com.android.application'
 import groovy.json.JsonSlurper
 
 def resolveMonorepoAppVersion() {
-    def rootPkgFile = rootProject.file('../../../../package.json')
-    def fallbackPkgFile = rootProject.file('../../package.json')
+    def rootPkgFile = rootProject.file('../../../package.json')
+    def fallbackPkgFile = rootProject.file('../package.json')
     def targetFile = rootPkgFile.exists() ? rootPkgFile : fallbackPkgFile
     if (!targetFile.exists()) {
-        return [name: '0.1.0', code: 1]
+        throw new GradleException("Cannot locate package.json to resolve app version (checked ${rootPkgFile} and ${fallbackPkgFile})")
     }
     def parsed = new JsonSlurper().parse(targetFile)
-    def rawVersion = (parsed?.version ?: '0.1.0').toString().trim().replaceFirst(/^v/, '')
+    def rawVersion = (parsed?.version ?: '').toString().trim().replaceFirst(/^v/, '')
     def m = (rawVersion =~ /^(\d+)\.(\d+)\.(\d+)/)
     if (!m.find()) {
-        return [name: rawVersion, code: 1]
+        throw new GradleException("Invalid semver version '${rawVersion}' in ${targetFile}")
     }
     def major = m.group(1) as int
     def minor = m.group(2) as int

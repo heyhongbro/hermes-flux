@@ -122,7 +122,7 @@ test('Theme System standard skin definition validation', async (t) => {
     assert.ok(lightSkin, 'Must contain jade-white light skin');
     assert.equal(darkSkin.variant, 'dark');
     assert.equal(lightSkin.variant, 'light');
-    assert.equal(SLOT_IDS.length, 43, 'Must define exactly 43 slots');
+    assert.equal(SLOT_IDS.length, 44, 'Must define exactly 44 slots');
 
     assert.ok(darkSkin.slots['--background'], 'Must define --background');
     assert.ok(darkSkin.slots['--code'], 'Must define --code');

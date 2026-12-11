@@ -382,6 +382,13 @@ async function buildAll() {
       format: 'esm',
       external: ['@capacitor/*'],
       sourcemap: true,
+      define: {
+        __HERMES_APP_VERSION__: JSON.stringify(
+          String(JSON.parse(fs.readFileSync(path.join(repoDir, 'package.json'), 'utf8')).version || '0.1.0')
+            .trim()
+            .replace(/^v/, ''),
+        ),
+      },
     },
 
     // 模型下拉与全局热键控制器

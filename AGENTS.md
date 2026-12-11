@@ -30,7 +30,14 @@ Run only the smallest tier that covers your change; leave full cross-platform re
 - **Default (no subagent review)**: Rely on Tier S/M/L checks and PR CI for routine changes.
 - **When to run read-only review**: Invoke an independent read-only review only for major refactors, protocol/security-sensitive changes, or explicit user requests. Reviewers inspect `git diff` and test completeness only and must not re-run full builds or full test suites.
 
-## 4. References
+## 4. Release & Version Alignment Rules
+
+- **Tag after all target PRs land**: Never cut a `vX.Y.Z` release tag until all intended PRs are merged into `main`. If any fix lands after a tag is pushed, bump to `vX.Y.(Z+1)` and cut a new tag — never reuse or move an existing release tag, and never assume post-tag `main` commits are included in the earlier release.
+- **Keep all versioned manifests aligned**: Every release bump must update `package.json`, `package-lock.json`, `packages/{core,ui,desktop,mobile}/package.json`, and `packages/mobile/ios/App/App.xcodeproj/project.pbxproj` (`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`) together.
+- **No silent `'0.1.0'` fallbacks in native builds**: `packages/mobile/android/app/build.gradle` resolves `rootProject.file('../../../package.json')` relative to `packages/mobile/android` (Gradle `rootProject`) and must throw `GradleException` if missing rather than falling back to `'0.1.0'`.
+- **Mandatory pre-tag check**: Always run `node scripts/release/release-manifests.mjs --verify-version-only --tag=vX.Y.Z` before creating or pushing a release tag.
+
+## 5. References
 
 - [Quality Gates Reference](docs/quality-gates.md)
 - [Testing Strategy & Gate Architecture](docs/testing-strategy.md)

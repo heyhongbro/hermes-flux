@@ -72,24 +72,24 @@ test('Grouped Left Rail Architecture & State Invariants (React)', async (t) => {
     assert.ok(li.includes('<time'), '已读 Agent 必须保留最后活跃时间');
   });
 
-  await t.test('3. 列表副标题默认隐藏（单行 40px），开启 showRowSubtitle 后展示副标题与 48px 行高', () => {
+  await t.test('3. 列表副标题默认开启（双行 48px），关闭 showRowSubtitle 后切换为单行 40px', () => {
     const singleHtml = renderRail({
       activeFocus: { type: 'bot', botName: 'arch-wang' },
       profileName: 'arch-wang',
       profiles: baseProfiles,
+      showRowSubtitle: false,
     });
-    assert.equal(singleHtml.includes('已完成 SQLite WAL 锁模型复查'), false, '默认单行模式隐藏副标题');
+    assert.equal(singleHtml.includes('已完成 SQLite WAL 锁模型复查'), false, '关闭副标题后单行模式隐藏副标题');
     assert.ok(singleHtml.includes('min-h-10'));
 
     const dualHtml = renderRail({
       activeFocus: { type: 'bot', botName: 'arch-wang' },
       profileName: 'arch-wang',
       profiles: baseProfiles,
-      showRowSubtitle: true,
     });
     const card = botButton(dualHtml, 'arch-wang');
     assert.ok(card.includes('架构老王'), '必须包含当前 Agent 显示名称');
-    assert.ok(card.includes('已完成 SQLite WAL 锁模型复查'), '开启副标题后必须包含最新消息摘要');
+    assert.ok(card.includes('已完成 SQLite WAL 锁模型复查'), '默认开启副标题后必须包含最新消息摘要');
     assert.ok(card.includes('min-h-12'));
   });
 

@@ -288,6 +288,7 @@
 }
 
 .m-float-circle-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -308,6 +309,18 @@
 .m-float-circle-btn:active {
   opacity: 0.72;
   transform: scale(0.92);
+}
+
+.m-float-circle-btn__update-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--info);
+  box-shadow: 0 0 0 2px var(--card);
+  pointer-events: none;
 }
 
 .m-float-back-bar__title {
@@ -464,12 +477,31 @@
 }
 
 .m-menu-row__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: var(--fs-micro);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--secondary);
   color: var(--secondary-foreground);
+  flex-shrink: 0;
+}
+
+.m-menu-row__badge--info {
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  color: var(--info);
+  border: 1px solid color-mix(in srgb, var(--info) 28%, transparent);
+}
+
+.m-menu-row__badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--info);
   flex-shrink: 0;
 }
 
@@ -2832,11 +2864,28 @@
 .m-settings-kv-row--btn {
   min-height: 44px;
   box-sizing: border-box;
+  padding: 4px 0;
   border: none;
   background: transparent;
+  box-shadow: none;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
   color: var(--foreground);
   text-align: left;
   cursor: pointer;
+}
+
+.m-settings-kv-row--btn:active {
+  opacity: 0.65;
+}
+
+.m-settings-kv-row__link-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .m-settings-kv-row__label {

@@ -10,6 +10,11 @@ const repoRoot = path.resolve(mobileRoot, '../..');
 const rendererDist = path.join(repoRoot, 'packages/desktop/dist/renderer');
 const mobileDist = path.join(mobileRoot, 'dist');
 const bridgeSrc = path.join(mobileRoot, 'src/capacitor-bridge.ts');
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const appVersion = String(rootPkg.version || '').trim().replace(/^v/, '');
+if (!appVersion) {
+  throw new Error('Root package.json is missing a valid version');
+}
 
 console.log('[Hermes Flux Mobile Assets Preparer]');
 console.log(`  Source: ${rendererDist}`);
@@ -42,6 +47,9 @@ await build({
   target: 'es2022',
   minify: false,
   sourcemap: true,
+  define: {
+    __HERMES_APP_VERSION__: JSON.stringify(appVersion),
+  },
   // 外部依赖全部由 Capacitor 插件 node_modules 接入内联
   nodePaths: [path.join(mobileRoot, 'node_modules'), path.join(repoRoot, 'node_modules')],
 });
@@ -55,6 +63,9 @@ await build({
   external: ['@capacitor/*'],
   minify: false,
   sourcemap: true,
+  define: {
+    __HERMES_APP_VERSION__: JSON.stringify(appVersion),
+  },
 });
 console.log('  ✔ capacitor-bridge.js & capacitor-bridge.mjs compiled successfully.');
 

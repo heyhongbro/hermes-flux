@@ -22,7 +22,7 @@ export interface ConversationOrgPrefs {
   autoReopenOnSend: boolean;
   /** 多网关模式下是否在会话与 BOT 列表行尾展示所属网关名称（默认关闭） */
   showGatewayBadge: boolean;
-  /** 是否在左侧栏 BOT / 群聊 / 会话列表中显示第二行副标题摘要（默认关闭，开启后恢复双行展示） */
+  /** 是否在左侧栏 BOT / 群聊 / 会话列表中显示第二行副标题摘要（默认开启，关闭后切换为紧凑单行展示） */
   showRowSubtitle: boolean;
   /** 在会话栏中隐藏文件夹（及其内部会话）的项目 ID 列表；不影响关联该项目但位于其它位置的会话 */
   hiddenProjectIds: string[];
@@ -47,7 +47,7 @@ export const DEFAULT_CONVERSATION_ORG_PREFS: Readonly<ConversationOrgPrefs> = Ob
   showDoneSection: true,
   autoReopenOnSend: true,
   showGatewayBadge: false,
-  showRowSubtitle: false,
+  showRowSubtitle: true,
   hiddenProjectIds: EMPTY_HIDDEN_PROJECT_IDS,
 });
 

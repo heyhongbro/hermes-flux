@@ -306,7 +306,7 @@ function extractSecretFromStored(
 /** 按「credentialRef 信封 ➔ 只读旧键回退 ➔ 运行时内存隔离缓存 ➔ 显式兜底值」解析网关口令。 */
 export async function resolveGatewayPassword(
   config: Pick<GatewayInstanceConfig, 'id' | 'url' | 'username' | 'credentialRef'>,
-  secretBridge?: Pick<HermesDesktopBridge, 'getGatewaySecret'> | null,
+  secretBridge?: Partial<Pick<HermesDesktopBridge, 'getGatewaySecret'>> | null,
   fallbackPassword = '',
 ): Promise<string> {
   const effectiveRef = isCredentialRef(config.credentialRef)
@@ -456,6 +456,7 @@ export async function saveSingleGatewaySecret(options: {
   const target: GatewayInstanceConfig = matched
     ? {
         ...matched,
+        url: cleanUrl,
         ...(options.username?.trim() ? { username: options.username.trim() } : {}),
       }
     : {
@@ -471,9 +472,21 @@ export async function saveSingleGatewaySecret(options: {
     source: options.source ?? 'user',
   });
 
-  if (matched && result.credentialRef && matched.credentialRef !== result.credentialRef) {
-    const updated: GatewayInstanceConfig = { ...target, credentialRef: result.credentialRef };
-    saveGatewayConfigs(upsertGatewayConfig(configs, updated), options.storage);
+  if (options.password) {
+    if (result.ok && result.credentialRef) {
+      const updated: GatewayInstanceConfig = { ...target, credentialRef: result.credentialRef };
+      const changed =
+        !matched ||
+        matched.credentialRef !== updated.credentialRef ||
+        matched.url !== updated.url ||
+        (matched.username ?? '') !== (updated.username ?? '');
+      if (changed) {
+        saveGatewayConfigs(upsertGatewayConfig(configs, updated), options.storage);
+      }
+    }
+  } else if (matched?.credentialRef) {
+    const { credentialRef: _removed, ...withoutRef } = target;
+    saveGatewayConfigs(upsertGatewayConfig(configs, withoutRef), options.storage);
   }
   return result;
 }
@@ -555,4 +568,64 @@ export function areAllConfiguredGatewaysDisabled(
   configs: readonly GatewayInstanceConfig[] = loadGatewayConfigs(),
 ): boolean {
   return configs.length > 0 && configs.every((cfg) => cfg.enabled === false);
+}
+
+/**
+ * 单网关冷启动凭据水合与历史明文迁移：
+ * - 若存在 `initialPassword` 或遗留 `localStorage` 明文口令，按 `cred1_*` 写入安全密钥库并在确认成功后清除明文；
+ * - 否则从 `hermes_flux_gateways_v1` 匹配目标网关（`gatewayId` 或 `origin`），经 `resolveGatewayPassword`
+ *   优先读取 `credentialRef` 信封并兼容只读回退旧键（`gw-id:<id>` / `gw:<origin>`）。
+ */
+export async function hydrateSingleGatewaySecret(options: {
+  gatewayUrl: string;
+  username?: string;
+  gatewayId?: string;
+  initialPassword?: string;
+  storage?: (PlainStorageLike & RegistryStorageLike) | null;
+  secretBridge?: Partial<Pick<HermesDesktopBridge, 'setGatewaySecret' | 'getGatewaySecret' | 'deleteGatewaySecret'>> | null;
+}): Promise<string> {
+  const legacyStored = readLegacyPlaintextPasswords(options.storage);
+  const effectiveLegacy = options.initialPassword || legacyStored;
+  const cleanUrl = (options.gatewayUrl || '').trim();
+  if (!cleanUrl || !options.secretBridge) {
+    return effectiveLegacy;
+  }
+  try {
+    if (effectiveLegacy) {
+      const saved = await saveSingleGatewaySecret({
+        gatewayUrl: cleanUrl,
+        password: effectiveLegacy,
+        username: options.username,
+        gatewayId: options.gatewayId,
+        secretBridge: options.secretBridge,
+        storage: options.storage,
+        source: legacyStored ? 'legacy-plain' : 'user',
+      });
+      if (saved.ok && legacyStored) {
+        purgeLegacyPlaintextPasswords(options.storage);
+      }
+      return effectiveLegacy;
+    }
+    const configs = loadGatewayConfigs(options.storage);
+    const targetOrigin = normalizeGatewayOriginUrl(cleanUrl);
+    const byId = options.gatewayId ? configs.find((c) => c.id === options.gatewayId) : undefined;
+    const byOrigin = targetOrigin ? configs.find((c) => normalizeGatewayOriginUrl(c.url) === targetOrigin) : undefined;
+    const matched = byId && (!targetOrigin || normalizeGatewayOriginUrl(byId.url) === targetOrigin) ? byId : byOrigin;
+    const target: Pick<GatewayInstanceConfig, 'id' | 'url' | 'username' | 'credentialRef'> = matched
+      ? {
+          id: matched.id,
+          url: cleanUrl,
+          username: options.username?.trim() || matched.username,
+          credentialRef: matched.credentialRef,
+        }
+      : {
+          id: options.gatewayId || DEFAULT_CACHE_GATEWAY_ID,
+          url: cleanUrl,
+          ...(options.username?.trim() ? { username: options.username.trim() } : {}),
+        };
+    return await resolveGatewayPassword(target, options.secretBridge, '');
+  // gate-degrade: 安全密钥库读取或迁移异常时回退内存/遗留口令，不阻断启动流程
+  } catch {
+    return effectiveLegacy;
+  }
 }
