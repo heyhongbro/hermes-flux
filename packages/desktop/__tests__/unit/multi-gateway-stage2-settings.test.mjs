@@ -738,6 +738,7 @@ test('settingsExtensionsActions, mcpOAuthService, projectDirectoryActions, proje
 import {
   clearRuntimeGatewaySecrets,
   deleteGatewayPassword,
+  resolveGatewayInstancePassword,
   resolveGatewayPassword,
   saveGatewayConfigs,
   saveGatewayPassword,
@@ -1205,4 +1206,131 @@ test('Non-keychain runtime gateway secret isolation & cross-origin fallback guar
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
   }
+});
+
+test('multi-route gateway reuses stored credentials across added direct endpoints and primary endpoint removal', async () => {
+  clearRuntimeGatewaySecrets();
+  const vault = new Map();
+  const desktopApi = {
+    setGatewaySecret: async (k, v) => {
+      vault.set(k, v);
+      return true;
+    },
+    getGatewaySecret: async (k) => vault.get(k) ?? null,
+    deleteGatewaySecret: async (k) => {
+      vault.delete(k);
+      return true;
+    },
+  };
+  let storedConfigs = [
+    {
+      id: 'relay_inst_reuse',
+      name: 'Office Mac',
+      url: 'https://inst_reuse.relay.hermes.internal',
+      username: 'alice',
+      enabled: true,
+      routeKind: 'relay',
+      relay: { instanceId: 'inst_reuse', gwPubKey: '11'.repeat(32) },
+    },
+    {
+      id: 'gw_direct_multi',
+      name: 'Lab Box',
+      url: 'http://192.168.1.10:9119',
+      username: 'labuser',
+      enabled: true,
+      routeKind: 'direct',
+      endpoints: [
+        { id: 'ep1', kind: 'lan', url: 'http://192.168.1.10:9119', enabled: true },
+        { id: 'ep2', kind: 'public', url: 'https://lab.example.com', enabled: true },
+      ],
+    },
+  ];
+  const relaySaved = await saveGatewayPassword(storedConfigs[0], 'relay-secret', desktopApi);
+  storedConfigs[0] = { ...storedConfigs[0], credentialRef: relaySaved.credentialRef };
+  const directSaved = await saveGatewayPassword(storedConfigs[1], 'lab-secret', desktopApi);
+  storedConfigs[1] = { ...storedConfigs[1], credentialRef: directSaved.credentialRef };
+
+  const tested = [];
+  const state = makeBaseState({ gatewayUrl: '', username: '', password: '' });
+  const controller = createSettingsGatewayController({
+    getState: () => state,
+    getGatewayConfigs: () => storedConfigs,
+    saveGatewayConfigs: (cfgs) => {
+      storedConfigs = [...cfgs];
+      return { ok: true };
+    },
+    getDesktopApi: () => desktopApi,
+    testConnection: async (url, user, pass) => {
+      tested.push({ url, user, pass });
+      return { ok: true, latency: 5 };
+    },
+    connect: async () => {},
+    disconnect: () => {},
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (task) => task(),
+    applyLegacyGatewayDraft: () => {},
+  });
+
+  // 1. Adding a new direct endpoint to a Relay gateway reuses stored credentials even when draft.username/password are empty
+  const probeRelayDirect = await controller.actions.onTestGatewayInstance({
+    id: 'relay_inst_reuse',
+    name: 'Office Mac',
+    url: 'http://192.168.1.50:9119',
+    username: '',
+    password: '',
+    profileName: 'default',
+  });
+  assert.equal(probeRelayDirect.ok, true);
+  assert.deepEqual(tested[0], {
+    url: 'http://192.168.1.50:9119',
+    user: 'alice',
+    pass: 'relay-secret',
+  });
+
+  // 2. Removing the first endpoint of a multi-endpoint direct gateway preserves & rebinds credentialRef to the new primary endpoint
+  const updateRes = await controller.actions.onUpdateGateway('gw_direct_multi', {
+    id: 'gw_direct_multi',
+    name: 'Lab Box',
+    url: 'https://lab.example.com',
+    username: 'labuser',
+    password: '',
+    profileName: 'default',
+    endpoints: [{ id: 'ep2', kind: 'public', url: 'https://lab.example.com', enabled: true }],
+    routePolicy: 'auto',
+  });
+  assert.equal(updateRes.ok, true);
+  const updatedLab = storedConfigs.find((c) => c.id === 'gw_direct_multi');
+  assert.ok(updatedLab?.credentialRef);
+  assert.equal(await resolveGatewayInstancePassword(updatedLab, desktopApi, ''), 'lab-secret');
+
+  // 3. resolveGatewayInstancePassword falls back across registered endpoints when anchor URL shifted prior to rebind
+  const shifted = {
+    id: 'gw_shifted',
+    url: 'https://shifted.relay.hermes.internal',
+    username: 'u1',
+    endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://10.0.0.8:9119', enabled: true }],
+  };
+  const shiftedSaved = await saveGatewayPassword(
+    { id: 'gw_shifted', url: 'http://10.0.0.8:9119', username: 'u1' },
+    'shifted-pw',
+    desktopApi,
+  );
+  shifted.credentialRef = shiftedSaved.credentialRef;
+  assert.equal(await resolveGatewayInstancePassword(shifted, desktopApi, ''), 'shifted-pw');
+
+  // 4. onSetDefaultGateway reorders chosen gateway to index 0 and updates isDefault
+  const setMissing = await controller.actions.onSetDefaultGateway('no-such-gw');
+  assert.equal(setMissing.ok, false);
+  const setDefRes = await controller.actions.onSetDefaultGateway('gw_direct_multi');
+  assert.equal(setDefRes.ok, true);
+  assert.equal(storedConfigs[0].id, 'gw_direct_multi');
+  const itemsAfterDefault = controller.getItems();
+  assert.equal(itemsAfterDefault[0].id, 'gw_direct_multi');
+  assert.equal(itemsAfterDefault[0].isDefault, true);
+  assert.equal(itemsAfterDefault[1].isDefault, undefined);
+
+  clearRuntimeGatewaySecrets();
 });

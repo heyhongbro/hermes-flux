@@ -34,7 +34,7 @@ import {
   areAllConfiguredGatewaysDisabled,
   deleteGatewayPassword,
   removeGatewayConfig,
-  resolveGatewayPassword as resolveStoredGatewayPassword,
+  resolveGatewayInstancePassword,
   saveGatewayPassword,
   setGatewayEnabled,
   upsertGatewayConfig,
@@ -44,6 +44,7 @@ import { reportStorageFailure } from './settingsStorageHelpers.js';
 
 export interface GatewayTestResult {
   ok: boolean;
+  authError?: boolean;
   message?: string;
   latency?: number;
   installId?: string;
@@ -259,6 +260,7 @@ export interface SettingsGatewayController {
     | 'onAddGateway'
     | 'onUpdateGateway'
     | 'onRemoveGateway'
+    | 'onSetDefaultGateway'
     | 'onToggleGatewayEnabled'
     | 'onConnectGatewayInstance'
     | 'onDisconnectGatewayInstance'
@@ -502,10 +504,35 @@ export function createSettingsGatewayController(
             updated = { ...updated, credentialRef: saved.credentialRef };
           }
           hasPasswordByGateway.set(gatewayId, true);
-        } else if (normalizeGatewayOriginUrl(existing.url) !== normalizeGatewayOriginUrl(cleanUrl)) {
+        } else if (
+          draft.endpoints === undefined &&
+          normalizeGatewayOriginUrl(existing.url) !== normalizeGatewayOriginUrl(cleanUrl)
+        ) {
           const { credentialRef: _droppedRef, ...withoutRef } = updated;
           updated = withoutRef;
           hasPasswordByGateway.set(gatewayId, false);
+        } else if (
+          draft.endpoints !== undefined &&
+          !updated.relay &&
+          normalizeGatewayOriginUrl(existing.url) !== normalizeGatewayOriginUrl(updated.url)
+        ) {
+          const st = deps.getState();
+          const sameLegacy =
+            existing.id === DEFAULT_CACHE_GATEWAY_ID ||
+            (Boolean(st.gatewayUrl) &&
+              normalizeGatewayOriginUrl(existing.url) === normalizeGatewayOriginUrl(st.gatewayUrl));
+          const existingPwd = await resolveGatewayInstancePassword(
+            existing,
+            deps.getDesktopApi?.(),
+            sameLegacy ? st.password || '' : '',
+          );
+          if (existingPwd) {
+            const saved = await saveGatewayPassword(updated, existingPwd, deps.getDesktopApi?.());
+            if (saved.credentialRef) {
+              updated = { ...updated, credentialRef: saved.credentialRef };
+            }
+            hasPasswordByGateway.set(gatewayId, true);
+          }
         }
         const nextConfigs = upsertGatewayConfig(configs, updated);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
@@ -631,6 +658,24 @@ export function createSettingsGatewayController(
         return { ok: true };
       },
 
+      onSetDefaultGateway: async (gatewayId: string) => {
+        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
+        const target = configs.find((c) => c.id === gatewayId);
+        if (!target) {
+          return { ok: false, message: deps.t('settings.loadFailed') };
+        }
+        const reordered = [target, ...configs.filter((c) => c.id !== gatewayId)];
+        reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(reordered));
+        const state = deps.getState();
+        state.settingsGatewayId = gatewayId;
+        state.settingsProfiles = { status: 'idle' };
+        if (deps.syncConfiguredGateways) {
+          await deps.syncConfiguredGateways({ configs: reordered });
+        }
+        deps.render();
+        return { ok: true };
+      },
+
       onToggleGatewayEnabled: async (gatewayId: string, enabled: boolean) => {
         const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
         const target = configs.find((c) => c.id === gatewayId);
@@ -688,21 +733,38 @@ export function createSettingsGatewayController(
         if (!cleanUrl) {
           return { ok: false, message: deps.t('gateway.urlRequired') };
         }
+        const existing = draft.id
+          ? deps.getGatewayConfigs().find((c) => c.id === draft.id)
+          : undefined;
+        const effectiveUsername = draft.username.trim() || existing?.username || '';
         let password = draft.password;
         if (!password && draft.id) {
-          const existing = deps.getGatewayConfigs().find((c) => c.id === draft.id);
-          password = await resolveStoredGatewayPassword(
+          const st = deps.getState();
+          const legacyAnchorUrl =
+            !existing && draft.id === DEFAULT_CACHE_GATEWAY_ID && st.gatewayUrl?.trim()
+              ? st.gatewayUrl.trim()
+              : '';
+          const anchorUrl = existing?.url || legacyAnchorUrl || cleanUrl;
+          const legacyOrigin = normalizeGatewayOriginUrl(st.gatewayUrl || '');
+          const anchorMatchesLegacy =
+            !existing ||
+            existing.id === DEFAULT_CACHE_GATEWAY_ID ||
+            (Boolean(legacyOrigin) &&
+              (normalizeGatewayOriginUrl(anchorUrl) === legacyOrigin ||
+                Boolean(existing.endpoints?.some((ep) => normalizeGatewayOriginUrl(ep.url) === legacyOrigin))));
+          password = await resolveGatewayInstancePassword(
             {
               id: draft.id,
-              url: cleanUrl,
-              username: draft.username.trim() || existing?.username,
+              url: anchorUrl,
+              username: effectiveUsername || undefined,
               credentialRef: existing?.credentialRef,
+              endpoints: existing?.endpoints,
             },
             deps.getDesktopApi?.(),
-            deps.getState().password || '',
+            anchorMatchesLegacy ? st.password || '' : '',
           );
         }
-        return await deps.testConnection(cleanUrl, draft.username, password);
+        return await deps.testConnection(cleanUrl, effectiveUsername, password);
       },
 
       onTestGateway: (draft: GatewayDraft) => {

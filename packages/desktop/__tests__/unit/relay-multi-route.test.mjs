@@ -329,3 +329,119 @@ test('L2: createSettingsRelayController 安全处理缺失 devices 字段的云�
   assert.equal(snap.instances.length, 1);
   assert.equal(snap.instances[0].deviceCount, 0);
 });
+
+test('L2: 同时配置公网与局域网直连且均可达时，优先选中局域网并透传 activeEndpointUrl', async () => {
+  const desktopApi = {
+    authenticateGateway: async (input) => {
+      if (input.url === 'http://192.168.1.50:9119') {
+        return { ok: true, ticket: 'tkt_lan', latency: 3, installId: 'inst_dual_1', version: '1.2.3' };
+      }
+      return { ok: true, ticket: 'tkt_pub', latency: 12, installId: 'inst_dual_1', version: '1.2.3' };
+    },
+  };
+
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => desktopApi,
+    resolvePassword: async () => 'pass-123',
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    directRecoveryIntervalMs: 0,
+    socketFactory: () => createMockRpcSocket(),
+  });
+
+  try {
+    const cfg = {
+      id: 'gw_dual',
+      name: 'fn',
+      url: 'https://fn.hermesflux.com:1519',
+      username: 'admin',
+      profileName: 'default',
+      installId: 'inst_dual_1',
+      routePolicy: 'auto',
+      endpoints: [
+        { id: 'ep_pub', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true, priority: 0 },
+        { id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', enabled: true, priority: 1 },
+      ],
+    };
+    runtime.syncGateways([cfg]);
+    assert.equal(await runtime.connectGateway('gw_dual'), true);
+    const health = runtime.getHealthSummary();
+    assert.equal(health.slots[0].activeRouteKind, 'lan');
+    assert.equal(health.slots[0].activeEndpointUrl, 'http://192.168.1.50:9119');
+
+    const items = buildSettingsGatewayItems({
+      configs: [cfg],
+      state: {
+        gatewayConnected: true,
+        gatewayConnecting: false,
+        connectionAuthError: false,
+        gatewayLatencyMs: 3,
+        password: 'secret',
+        profileName: 'default',
+      },
+      health,
+    });
+    assert.equal(items[0].activeRouteKind, 'lan');
+    assert.equal(items[0].activeEndpointUrl, 'http://192.168.1.50:9119');
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('L2: onRelayUpdateInstanceRoutes 修改路由后触发 syncConfiguredGateways 重连以切换到新局域网地址', async () => {
+  const state = createInitialState({ platform: 'windows' });
+  const syncCalls = [];
+  let savedConfigs = [
+    {
+      id: 'relay_inst_1',
+      name: 'fn',
+      url: 'https://inst_1.relay.hermes.internal',
+      enabled: true,
+      routeKind: 'relay',
+      relay: { instanceId: 'inst_1', gwPubKey: '11'.repeat(32) },
+    },
+  ];
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayUpdateInstanceRoutes: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u1', email: 'u@example.com', displayName: 'U', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 0 },
+          deviceId: 'dev_1',
+          clientPubKeyHex: '11'.repeat(32),
+          instances: [
+            {
+              instanceId: 'inst_1',
+              installId: 'inst_1',
+              hostname: 'fn',
+              gwPubKeyHex: '11'.repeat(32),
+              activePopId: 'pop-1',
+              activePopRegion: 'cn-east',
+              activePopHealthy: true,
+              online: true,
+              endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', enabled: true }],
+              routePolicy: 'auto',
+            },
+          ],
+          devices: [],
+        },
+      }),
+    }),
+    getGatewayConfigs: () => savedConfigs,
+    saveGatewayConfigs: (next) => { savedConfigs = [...next]; return { ok: true }; },
+    syncConfiguredGateways: async (opts) => { syncCalls.push(opts); },
+    applyLegacyGatewayDraft: () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  const res = await ctrl.actions.onRelayUpdateInstanceRoutes('inst_1', [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', enabled: true }], 'auto');
+  assert.equal(res.ok, true);
+  assert.equal(syncCalls.length, 1);
+  assert.deepEqual(syncCalls[0].connectIds, ['relay_inst_1']);
+});

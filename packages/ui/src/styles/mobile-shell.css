@@ -3544,16 +3544,27 @@
   box-sizing: border-box;
 }
 
+.m-settings-embedded-panel [data-testid="gateway-cloud-pitch-card"],
+.m-settings-embedded-panel [data-testid="gateway-cloud-signedin-card"] {
+  padding: 12px 14px;
+  border-radius: var(--radius-window);
+  border: 1px solid var(--border-subtle);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
 .m-settings-embedded-panel [data-testid="gateway-list"] {
   gap: 0;
-  background: var(--card);
+  border-radius: var(--radius-window);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-panel);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
 .m-settings-embedded-panel [data-testid="gateway-list"] > [data-gateway-id] {
   border-radius: 0;
+  padding: 12px 14px;
 }
 
 .m-settings-embedded-panel [data-testid="gateway-list"] > [data-gateway-id] + [data-gateway-id] {

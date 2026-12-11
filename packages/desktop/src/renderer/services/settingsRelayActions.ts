@@ -4,6 +4,7 @@ import {
   DEFAULT_RELAY_CONTROL_PLANE_URL,
   deriveGatewayShortLabel,
   isRelaySyntheticUrl,
+  normalizeGatewayOriginUrl,
   type GatewayEndpointConfig,
   type GatewayInstanceConfig,
   type GatewayRoutePolicy,
@@ -21,7 +22,11 @@ import type {
 } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import type { RelayAccountStatusView } from '../../main/relayAccountService.js';
-import { upsertGatewayConfig } from '../gateway/gatewayRegistryStore.js';
+import {
+  resolveGatewayInstancePassword,
+  saveGatewayPassword,
+  upsertGatewayConfig,
+} from '../gateway/gatewayRegistryStore.js';
 import type { AppState } from '../state/appState.js';
 import { reportStorageFailure } from './settingsStorageHelpers.js';
 
@@ -146,7 +151,7 @@ export function createSettingsRelayController(
 
   async function syncCloudInstancesToGateways(
     instances: readonly RelayAccountInstance[],
-    options: { autoConnect: boolean; notifyToast?: boolean },
+    options: { autoConnect: boolean; notifyToast?: boolean; reconnectInstanceId?: string },
   ): Promise<void> {
     let nextConfigs = deps.getGatewayConfigs();
     const activeInstanceIds = new Set(instances.map((i) => i.instanceId));
@@ -231,7 +236,7 @@ export function createSettingsRelayController(
         ? buildRelaySyntheticOrigin(inst.instanceId)
         : cloudEndpoints.find((e) => e.enabled)?.url ?? existing?.url ?? '';
 
-      const nextEntry: GatewayInstanceConfig = {
+      let nextEntry: GatewayInstanceConfig = {
         ...(existing ?? {}),
         id: entryId,
         name: inst.displayName || inst.hostname || existing?.name || inst.instanceId,
@@ -252,6 +257,30 @@ export function createSettingsRelayController(
             }
           : {}),
       };
+      if (
+        existing &&
+        (existing.id !== nextEntry.id ||
+          normalizeGatewayOriginUrl(existing.url) !== normalizeGatewayOriginUrl(nextEntry.url))
+      ) {
+        const legacyOrigin = normalizeGatewayOriginUrl(state.gatewayUrl || '');
+        const matchesLegacy =
+          existing.id === DEFAULT_CACHE_GATEWAY_ID ||
+          (Boolean(legacyOrigin) &&
+            (normalizeGatewayOriginUrl(existing.url) === legacyOrigin ||
+              Boolean(existing.endpoints?.some((ep) => normalizeGatewayOriginUrl(ep.url) === legacyOrigin))));
+        const desktopApi = deps.getDesktopApi();
+        const existingPwd = await resolveGatewayInstancePassword(
+          existing,
+          desktopApi,
+          matchesLegacy ? state.password || '' : '',
+        );
+        if (existingPwd) {
+          const saved = await saveGatewayPassword(nextEntry, existingPwd, desktopApi);
+          if (saved.credentialRef) {
+            nextEntry = { ...nextEntry, credentialRef: saved.credentialRef };
+          }
+        }
+      }
       nextConfigs = upsertGatewayConfig(nextConfigs, nextEntry);
     }
 
@@ -265,11 +294,20 @@ export function createSettingsRelayController(
         return Boolean(cfg && cfg.enabled !== false);
       });
 
-    const connectTargets = options.autoConnect ? onlineConnectIds : [];
+    const reconnectId = options.reconnectInstanceId ? `relay_${options.reconnectInstanceId}` : undefined;
+    const reconnectCfg = reconnectId ? nextConfigs.find((c) => c.id === reconnectId) : undefined;
+    const reconnectTarget = reconnectCfg && reconnectCfg.enabled !== false ? [reconnectCfg.id] : [];
+    const connectTargets = options.autoConnect ? onlineConnectIds : reconnectTarget;
     if (staleIds.length === 0 && connectTargets.length === 0) return;
 
     if (nextConfigs.length <= 1) {
-      if (connectTargets.length > 0 && nextConfigs.length === 1) {
+      if (options.reconnectInstanceId && deps.syncConfiguredGateways) {
+        await deps.syncConfiguredGateways({
+          configs: nextConfigs,
+          connectIds: connectTargets,
+          disconnectIds: staleIds,
+        });
+      } else if (connectTargets.length > 0 && nextConfigs.length === 1) {
         const firstEntry = nextConfigs[0];
         if (state.settingsGatewayId !== firstEntry.id) {
           state.settingsGatewayId = firstEntry.id;
@@ -569,7 +607,10 @@ export function createSettingsRelayController(
         }
         applyStatusView(res.status);
         if (res.status.loggedIn) {
-          await syncCloudInstancesToGateways(res.status.instances, { autoConnect: false });
+          await syncCloudInstancesToGateways(res.status.instances, {
+            autoConnect: false,
+            reconnectInstanceId: instanceId,
+          });
         }
         deps.render();
         return { ok: true };

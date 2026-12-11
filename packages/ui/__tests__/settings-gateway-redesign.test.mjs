@@ -16,6 +16,7 @@ import {
   isSelectedSettingsGatewayConnected,
   SettingsModal,
   GatewaySettingsPanel,
+  GatewayManageSubpage,
   CloudSettingsPanel,
   SettingsGatewayScopeBar,
   GeneralSettingsPanel,
@@ -979,8 +980,9 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
 
-  // Trigger auth_error reconnect + remove fail without message -> cancel remove
-  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-a')[0].props.onClick();
+  // Trigger connecting reconnect + auth_error reauth + remove fail without message -> cancel remove
+  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-b')[0].props.onClick();
+  assert.equal(findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-reauth-btn-gw-a').length, 1);
   findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0].props.onClick();
   panel.rerender();
   await findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn')[0].props.onClick();
@@ -1048,13 +1050,13 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   findAll(ncOffline.tree, (n) => n.props?.['data-new-chat-bot'] === 'b1')[0].props.onClick();
 
-  // GatewaySettingsPanel version + protocolMode badge (classic & canonical) & SettingsModal About macOS/rounded-full
+  // GatewaySettingsPanel compact version + latency meta (no protocolMode noise, no raw URL, no border)
   const gwMetaHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
       snapshot: makeBaseSnapshot({
         gateways: [
-          { id: 'g1', name: 'Classic GW', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: 'v0.23.2', protocolMode: 'classic', latencyMs: 12 },
-          { id: 'g2', name: 'Canon GW', url: 'ws://127.0.0.1:8766', enabled: true, status: 'offline', version: '0.24.0', protocolMode: 'canonical' },
+          { id: 'g1', name: 'GW One', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: 'v0.23.2', protocolMode: 'classic', latencyMs: 12 },
+          { id: 'g2', name: 'GW Two', url: 'ws://127.0.0.1:8766', enabled: true, status: 'connected', version: '0.24.0', protocolMode: 'canonical' },
         ],
       }),
       gateway: { draft: { url: '', username: '', password: '', profileName: '' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
@@ -1063,6 +1065,7 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   assert.match(gwMetaHtml, /v0\.23\.2/);
   assert.match(gwMetaHtml, /v0\.24\.0/);
+  assert.doesNotMatch(gwMetaHtml, /127\.0\.0\.1/);
   const rowHtml = (html, id) => {
     const marker = `data-gateway-id="${id}"`;
     const idx = html.indexOf(marker);
@@ -1072,17 +1075,16 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   };
   const g1Row = rowHtml(gwMetaHtml, 'g1');
   const g2Row = rowHtml(gwMetaHtml, 'g2');
-  assert.ok(g1Row.includes(`v0.23.2 · ${t('settings.aboutProtocolClassic')}`));
-  assert.equal(g1Row.includes(t('settings.aboutProtocolCanonical')), false);
-  assert.ok(g2Row.includes(`v0.24.0 · ${t('settings.aboutProtocolCanonical')}`));
-  assert.equal(g2Row.includes(t('settings.aboutProtocolClassic')), false);
+  assert.ok(g1Row.includes('v0.23.2 · 12ms'));
+  assert.equal(g1Row.includes(t('settings.aboutProtocolClassic')), false);
+  assert.ok(g2Row.includes('>v0.24.0<'));
+  assert.equal(g2Row.includes(t('settings.aboutProtocolCanonical')), false);
 
-  const gwBareAndProtoOnlyHtml = renderToStaticMarkup(
+  const gwBareAndOfflineHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
       snapshot: makeBaseSnapshot({
         gateways: [
-          { id: 'g-bare', name: 'Bare GW', url: 'ws://127.0.0.1:8767', enabled: true, status: 'offline' },
-          { id: 'g-proto', name: 'Proto GW', url: 'ws://127.0.0.1:8768', enabled: true, status: 'connected', protocolMode: 'canonical' },
+          { id: 'g-bare', name: 'Bare GW', url: 'ws://127.0.0.1:8767', enabled: true, status: 'offline', version: '1.0.0' },
           { id: 'g-unknown', name: 'Unk GW', url: 'ws://127.0.0.1:8769', enabled: true, status: 'connected', version: '2.0.0' },
         ],
       }),
@@ -1094,17 +1096,12 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
       },
     }),
   );
-  assert.match(gwBareAndProtoOnlyHtml, /v2\.0\.0/);
-  assert.doesNotMatch(gwBareAndProtoOnlyHtml, /data-gateway-id="g-proto"[^>]*>[\s\S]*?>\s*·/);
-  const bareRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-bare');
-  const protoRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-proto');
-  const unknownRow = rowHtml(gwBareAndProtoOnlyHtml, 'g-unknown');
+  assert.match(gwBareAndOfflineHtml, /v2\.0\.0/);
+  const bareRow = rowHtml(gwBareAndOfflineHtml, 'g-bare');
+  const unknownRow = rowHtml(gwBareAndOfflineHtml, 'g-unknown');
   assert.equal(bareRow.includes('border-border-subtle'), false);
-  assert.ok(protoRow.includes(`>${t('settings.aboutProtocolCanonical')}<`));
-  assert.equal(protoRow.includes('·'), false);
+  assert.equal(bareRow.includes('v1.0.0'), false, 'Offline gateway hides version/latency meta');
   assert.ok(unknownRow.includes('>v2.0.0<'));
-  assert.equal(unknownRow.includes(t('settings.aboutProtocolCanonical')), false);
-  assert.equal(unknownRow.includes(t('settings.aboutProtocolClassic')), false);
 
   const aboutHtml = renderToStaticMarkup(
     React.createElement(SettingsModal, {
@@ -1352,8 +1349,54 @@ test('CloudSettingsPanel renders flat inline OTP/password auth, signed-in instan
       },
     }),
   );
-  assert.match(cloudPanelHtml, /云端加密/);
+  assert.match(cloudPanelHtml, /Relay/);
+  assert.match(cloudPanelHtml, /badge-tint-cloud/);
   assert.match(cloudPanelHtml, /data-testid="gateway-enable-switch-relay_inst_1"/);
   assert.equal(cloudPanelHtml.includes('gateway-remove-btn-relay_inst_1'), false);
   assert.equal(cloudPanelHtml.includes('relay.hermes.internal'), false);
+
+  // Dual endpoints (public primary url + lan activeEndpointUrl): UI displays 局域网 and highlights active endpoint in Manage
+  setLocale('zh-CN');
+  const dualGateway = {
+    id: 'gw_dual',
+    name: 'fn',
+    url: 'https://fn.hermesflux.com:1519',
+    enabled: true,
+    routeKind: 'lan',
+    activeRouteKind: 'lan',
+    activeEndpointUrl: 'http://192.168.1.50:9119',
+    status: 'connected',
+    endpoints: [
+      { id: 'ep_pub', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true },
+      { id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', enabled: true },
+    ],
+  };
+  const dualPanelHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({ gateways: [dualGateway] }),
+      actions: makeBaseActions(),
+      gateway: {
+        draft: { url: '', username: '', password: '', profileName: 'default' },
+        onDraftChange: () => {},
+        testedDraft: null,
+      },
+    }),
+  );
+  assert.match(dualPanelHtml, /data-testid="gateway-active-route-gw_dual">局域网<\/span>/);
+  assert.equal(/data-testid="gateway-active-route-gw_dual">公网<\/span>/.test(dualPanelHtml), false);
+
+  const manageDualHtml = renderToStaticMarkup(
+    React.createElement(GatewayManageSubpage, {
+      gateway: dualGateway,
+      cloudSignedIn: false,
+      canRemove: false,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeBaseActions(),
+    }),
+  );
+  assert.match(manageDualHtml, /data-testid="gateway-manage-active-addr-ep_lan"/);
+  assert.equal(manageDualHtml.includes('data-testid="gateway-manage-active-addr-ep_pub"'), false);
 });

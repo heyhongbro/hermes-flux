@@ -1,9 +1,10 @@
-export type RouteKind = 'custom-direct' | 'lan' | 'tailscale' | 'p2p-direct' | 'relay';
+export type RouteKind = 'lan' | 'tailscale' | 'custom-direct' | 'public' | 'p2p-direct' | 'relay';
 
 export const ROUTE_PRIORITY_ORDER: readonly RouteKind[] = [
-  'custom-direct',
   'lan',
   'tailscale',
+  'custom-direct',
+  'public',
   'p2p-direct',
   'relay',
 ];
@@ -48,13 +49,14 @@ export function sortRouteCandidates(candidates: readonly RouteCandidate[]): Rout
 
 /**
  * Happy Eyeballs 路由仲裁：
- * 先在 `directBudgetMs`（默认 1500ms）内探测最优直连路由；
- * 若预算内直连成功则立即胜出（零中继消耗），若超时或失败则并发拉起 Relay 并取先成功者。
+ * 并发探测所有直连候选，并在短优先窗口内保持「局域网 -> Tailscale -> 自定义/公网」优先级；
+ * 若 `directBudgetMs`（默认 1500ms）内无直连胜出，则并发拉起 Relay 并取先成功者。
  */
 export async function arbitrateRoute<TMeta = unknown>(opts: {
   readonly candidates: readonly RouteCandidate[];
   readonly probe: (candidate: RouteCandidate, signal: AbortSignal) => Promise<RouteProbeResult<TMeta>>;
   readonly directBudgetMs?: number;
+  readonly directPriorityGraceMs?: number;
 }): Promise<RouteArbitrationResult<TMeta>> {
   const sorted = sortRouteCandidates(opts.candidates);
   const directCandidates = sorted.filter((c) => c.kind !== 'relay');
@@ -79,13 +81,13 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
   }
 
   const budgetMs = opts.directBudgetMs ?? 1500;
+  const priorityGraceMs = Math.max(0, opts.directPriorityGraceMs ?? 350);
   const directController = new AbortController();
   const relayController = new AbortController();
 
   const tryDirect = async (): Promise<RouteArbitrationResult<TMeta>> => {
-    let lastError = 'All direct routes failed';
-    for (const cand of directCandidates) {
-      if (directController.signal.aborted) break;
+    if (directCandidates.length === 1) {
+      const cand = directCandidates[0];
       const res = await opts.probe(cand, directController.signal).catch((err: unknown): RouteProbeResult<TMeta> => ({
         ok: false,
         latencyMs: 0,
@@ -99,9 +101,114 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
           ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
         };
       }
-      if (res.error) lastError = res.error;
+      throw new Error(res.error || 'All direct routes failed');
     }
-    throw new Error(lastError);
+
+    return new Promise<RouteArbitrationResult<TMeta>>((resolve, reject) => {
+      const localAc = new AbortController();
+      let done = false;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      const settledFlags = new Array<boolean>(directCandidates.length).fill(false);
+      const succeeded = new Array<RouteArbitrationResult<TMeta> | null>(directCandidates.length).fill(null);
+      let lastError = 'All direct routes failed';
+
+      const clearGrace = (): void => {
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
+        }
+      };
+
+      const onOuterAbort = (): void => {
+        clearGrace();
+        localAc.abort();
+        if (!done) {
+          done = true;
+          reject(new Error('Direct probes aborted'));
+        }
+      };
+
+      if (directController.signal.aborted) {
+        onOuterAbort();
+        return;
+      }
+      directController.signal.addEventListener('abort', onOuterAbort, { once: true });
+
+      const finishResolve = (result: RouteArbitrationResult<TMeta>): void => {
+        if (done) return;
+        done = true;
+        clearGrace();
+        directController.signal.removeEventListener('abort', onOuterAbort);
+        localAc.abort();
+        resolve(result);
+      };
+
+      const finishReject = (msg: string): void => {
+        if (done) return;
+        done = true;
+        clearGrace();
+        directController.signal.removeEventListener('abort', onOuterAbort);
+        localAc.abort();
+        reject(new Error(msg));
+      };
+
+      const evaluate = (): void => {
+        if (done) return;
+        const bestIdx = succeeded.findIndex((item) => item !== null);
+        if (bestIdx >= 0) {
+          let higherPending = false;
+          for (let j = 0; j < bestIdx; j += 1) {
+            if (!settledFlags[j]) {
+              higherPending = true;
+              break;
+            }
+          }
+          if (!higherPending || priorityGraceMs === 0) {
+            finishResolve(succeeded[bestIdx]!);
+            return;
+          }
+          if (!graceTimer) {
+            graceTimer = setTimeout(() => {
+              graceTimer = null;
+              const winnerIdx = succeeded.findIndex((item) => item !== null);
+              if (winnerIdx >= 0) {
+                finishResolve(succeeded[winnerIdx]!);
+              }
+            }, priorityGraceMs);
+          }
+          return;
+        }
+        if (settledFlags.every(Boolean)) {
+          finishReject(lastError);
+        }
+      };
+
+      for (let i = 0; i < directCandidates.length; i += 1) {
+        const cand = directCandidates[i];
+        void opts
+          .probe(cand, localAc.signal)
+          .catch((err: unknown): RouteProbeResult<TMeta> => ({
+            ok: false,
+            latencyMs: 0,
+            error: err instanceof Error ? err.message : String(err),
+          }))
+          .then((res) => {
+            if (done) return;
+            settledFlags[i] = true;
+            if (res.ok) {
+              succeeded[i] = {
+                winner: cand,
+                latencyMs: res.latencyMs,
+                fallbackUsed: false,
+                ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
+              };
+            } else if (res.error) {
+              lastError = res.error;
+            }
+            evaluate();
+          });
+      }
+    });
   };
 
   if (relayCandidates.length === 0) {

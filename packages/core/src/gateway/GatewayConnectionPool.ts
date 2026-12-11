@@ -274,6 +274,8 @@ export class GatewayConnectionPool {
     const nextOrigin = normalizeGatewayOriginUrl(record.slot.config.url);
     if (patch.url !== undefined && nextOrigin !== prevOrigin) {
       record.slot.ticket = undefined;
+      record.slot.activeRouteKind = undefined;
+      record.slot.activeEndpointUrl = undefined;
       record.epoch += 1;
       record.unbindClient();
       record.slot.client.disconnect();
@@ -530,6 +532,8 @@ export class GatewayConnectionPool {
   }
 
   private clearSlotTransientState(slot: GatewayRuntimeSlot): void {
+    slot.activeRouteKind = undefined;
+    slot.activeEndpointUrl = undefined;
     slot.sessionHandleRegistry.clear();
     slot.liveStreamRegistry.clear();
     slot.runningSessionIds.clear();

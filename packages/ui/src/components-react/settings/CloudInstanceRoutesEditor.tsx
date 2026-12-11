@@ -5,11 +5,12 @@ import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { SegmentedControl } from './SegmentedControl.js';
-import type {
-  RelayAccountInstanceView,
-  RelayEndpointView,
-  RelayRoutePolicyView,
-  SettingsActions,
+import {
+  endpointKindLabelKey,
+  type RelayAccountInstanceView,
+  type RelayEndpointView,
+  type RelayRoutePolicyView,
+  type SettingsActions,
 } from './settingsModel.js';
 
 export interface CloudInstanceRoutesEditorProps {
@@ -125,7 +126,7 @@ export function CloudInstanceRoutesEditor({
       {(instance.endpoints ?? []).map((ep) => (
         <div key={ep.id} className="flex items-center justify-between gap-2 text-caption">
           <div className="flex min-w-0 items-center gap-2">
-            <Badge variant="outline">{ep.label || ep.kind}</Badge>
+            <Badge variant="outline">{ep.label || t(endpointKindLabelKey(ep.kind))}</Badge>
             <span className="truncate font-code text-foreground">{ep.url}</span>
           </div>
           <Button
@@ -147,9 +148,9 @@ export function CloudInstanceRoutesEditor({
           ariaLabel={t('settings.cloudRouteAddBtn')}
           value={newEndpointKind}
           options={[
-            { value: 'lan', label: 'LAN' },
+            { value: 'lan', label: t('settings.gatewayAddressKindLan') },
             { value: 'tailscale', label: 'TS' },
-            { value: 'public', label: 'Pub' },
+            { value: 'public', label: t('settings.gatewayAddressKindPublic') },
           ]}
           onChange={(val) => setNewEndpointKind(val as RelayEndpointView['kind'])}
         />

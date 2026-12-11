@@ -8,16 +8,17 @@ import {
   sortRouteCandidates,
 } from '../../dist/index.js';
 
-test('sortRouteCandidates orders direct routes before relay', () => {
+test('sortRouteCandidates orders direct routes (lan -> tailscale -> custom-direct -> public) before relay', () => {
   const sorted = sortRouteCandidates([
     { kind: 'relay', target: 'https://inst_1.relay.hermes.internal' },
+    { kind: 'public', target: 'https://fn.example.com:1519' },
     { kind: 'lan', target: 'http://192.168.1.20:9119' },
     { kind: 'custom-direct', target: 'https://gw.local' },
     { kind: 'tailscale', target: 'http://100.64.0.2:9119' },
   ]);
   assert.deepEqual(
     sorted.map((c) => c.kind),
-    ['custom-direct', 'lan', 'tailscale', 'relay'],
+    ['lan', 'tailscale', 'custom-direct', 'public', 'relay'],
   );
 });
 
@@ -109,16 +110,17 @@ test('evaluateRouteMerge merges matching installId+fingerprint and blocks cloned
   );
 });
 
-test('L1: sortRouteCandidates orders custom-direct -> lan -> tailscale -> relay and honors priority', () => {
+test('L1: sortRouteCandidates orders lan -> tailscale -> custom-direct -> public -> relay and honors priority', () => {
   const ordered = sortRouteCandidates([
     { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
-    { kind: 'custom-direct', target: 'https://fn.example.com:1519' },
+    { kind: 'public', target: 'https://fn.example.com:1519' },
+    { kind: 'custom-direct', target: 'https://gw.local:9119' },
     { kind: 'tailscale', target: 'http://100.64.0.2:9119' },
     { kind: 'lan', target: 'http://192.168.1.50:9119' },
   ]);
   assert.deepEqual(
     ordered.map((c) => c.kind),
-    ['custom-direct', 'lan', 'tailscale', 'relay'],
+    ['lan', 'tailscale', 'custom-direct', 'public', 'relay'],
   );
 
   const customPriority = sortRouteCandidates([
@@ -170,4 +172,72 @@ test('arbitrateRoute preserves typed probe metadata for winner and fallback path
   assert.equal(relayFallback.winner.kind, 'relay');
   assert.equal(relayFallback.fallbackUsed, true);
   assert.deepEqual(relayFallback.metadata, { via: 'relay-pop' });
+});
+
+test('arbitrateRoute prefers LAN over faster Public inside grace window, and falls back to Public when LAN blackholes', async (t) => {
+  // 1. Public returns before LAN while grace window is open -> LAN still wins
+  let resolveLan;
+  let resolvePublic;
+  const lanDeferred = new Promise((r) => { resolveLan = r; });
+  const publicDeferred = new Promise((r) => { resolvePublic = r; });
+
+  const lanWinPromise = arbitrateRoute({
+    candidates: [
+      { kind: 'public', target: 'https://fn.example.com:1519' },
+      { kind: 'lan', target: 'http://192.168.1.50:9119' },
+      { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
+    ],
+    directBudgetMs: 500,
+    directPriorityGraceMs: 200,
+    probe: async (cand) => {
+      if (cand.kind === 'public') return publicDeferred;
+      if (cand.kind === 'lan') return lanDeferred;
+      return { ok: true, latencyMs: 80 };
+    },
+  });
+  resolvePublic({ ok: true, latencyMs: 5 });
+  await Promise.resolve();
+  await Promise.resolve();
+  resolveLan({ ok: true, latencyMs: 30 });
+  const lanWin = await lanWinPromise;
+  assert.equal(lanWin.winner.kind, 'lan');
+  assert.equal(lanWin.fallbackUsed, false);
+
+  // 2. LAN blackholes, Public succeeds -> Public wins at grace window without hitting Relay
+  let relayCalled = false;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const publicWinPromise = arbitrateRoute({
+      candidates: [
+        { kind: 'lan', target: 'http://192.168.1.50:9119' },
+        { kind: 'public', target: 'https://fn.example.com:1519' },
+        { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
+      ],
+      directBudgetMs: 400,
+      directPriorityGraceMs: 40,
+      probe: async (cand, signal) => {
+        if (cand.kind === 'lan') {
+          await new Promise((resolve) => {
+            if (signal.aborted) { resolve(); return; }
+            signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { ok: false, latencyMs: 0, error: 'aborted' };
+        }
+        if (cand.kind === 'public') {
+          return { ok: true, latencyMs: 10 };
+        }
+        relayCalled = true;
+        return { ok: true, latencyMs: 60 };
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(45);
+    const publicWin = await publicWinPromise;
+    assert.equal(publicWin.winner.kind, 'public');
+    assert.equal(publicWin.fallbackUsed, false);
+    assert.equal(relayCalled, false);
+  } finally {
+    t.mock.timers.reset();
+  }
 });

@@ -966,10 +966,10 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   }
   const mergedRows = signedInHtml.match(/data-testid="gateway-item-/g) || [];
   assert.equal(mergedRows.length, 1, 'Direct + Relay with matching installId must merge into 1 row');
-  assert.match(signedInHtml, /云端加密/);
-  assert.match(signedInHtml, /直连 ×2/);
+  assert.doesNotMatch(signedInHtml, /gateway-default-badge-/, 'Single gateway must hide 默认 label');
+  assert.doesNotMatch(signedInHtml, /云端加密|直连 ×2|192\.168\.1\.50/, 'List row shows active route only without capability pills or raw URL');
   assert.doesNotMatch(signedInHtml, /us-west/, 'POP region must stay hidden while actively connected via direct');
-  assert.match(signedInHtml, /当前直连/);
+  assert.match(signedInHtml, /局域网/);
 
   const relayActiveSnap = makeSnapshot({
     gateways: [
@@ -999,8 +999,8 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
       gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
     }),
   );
-  assert.match(relayActiveHtml, /当前中继/);
-  assert.match(relayActiveHtml, /cn-east/);
+  assert.match(relayActiveHtml, /badge-tint-cloud/);
+  assert.match(relayActiveHtml, /Relay/);
 
   const signedInView = driver.mount(() =>
     React.createElement(GatewaySettingsPanel, {
@@ -1115,7 +1115,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   assert.equal(findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-address-dialog').length, 0);
   manageView.unmount();
 
-  // 5. LAN active route badge & MobileSettingsPage active route parity
+  // 5. LAN active route badge, custom endpoint label, multi-gateway 默认 badge & MobileSettingsPage parity
   const lanSnap = makeSnapshot({
     gateways: [
       {
@@ -1124,15 +1124,28 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
         url: 'http://192.168.1.2:9119',
         installId: 'inst_lan',
         enabled: true,
+        isDefault: true,
         status: 'connected',
         routeKind: 'lan',
         activeRouteKind: 'lan',
         activeEndpointUrl: 'http://192.168.1.2:9119',
         latencyMs: 6,
-        endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.2:9119', enabled: true }],
+        endpoints: [{ id: 'ep1', kind: 'lan', label: '家里内网', url: 'http://192.168.1.2:9119', enabled: true }],
         hasRelay: true,
         relayInstanceId: 'inst_lan_relay',
         activePopRegion: 'us-west',
+      },
+      {
+        id: 'gw_office_2',
+        name: 'Office Box',
+        url: 'https://office.example.com',
+        enabled: true,
+        status: 'connected',
+        routeKind: 'direct',
+        activeRouteKind: 'direct',
+        activeEndpointUrl: 'https://office.example.com',
+        latencyMs: 18,
+        endpoints: [{ id: 'ep2', kind: 'public', url: 'https://office.example.com', enabled: true }],
       },
     ],
   });
@@ -1144,7 +1157,11 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
     }),
   );
   assert.match(lanDesktopHtml, /data-testid="gateway-active-route-gw_lan_1"/);
-  assert.match(lanDesktopHtml, /当前局域网/);
+  assert.match(lanDesktopHtml, /家里内网/);
+  assert.match(lanDesktopHtml, /data-testid="gateway-default-badge-gw_lan_1"/);
+  assert.match(lanDesktopHtml, /· 默认/);
+  assert.doesNotMatch(lanDesktopHtml, /gateway-default-badge-gw_office_2/);
+  assert.doesNotMatch(lanDesktopHtml, /192\.168\.1\.2|office\.example\.com/, 'List row must omit raw URLs');
   assert.doesNotMatch(lanDesktopHtml, /us-west/, 'LAN active route must suppress POP region badge');
 
   const mobileGatewayHtml = renderToStaticMarkup(
@@ -1160,6 +1177,165 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
     }),
   );
   assert.match(mobileGatewayHtml, /data-testid="gateway-active-route-gw_direct_1"/);
-  assert.match(mobileGatewayHtml, /当前中继/);
-  assert.match(mobileGatewayHtml, /cn-east/);
+  assert.match(mobileGatewayHtml, /Relay/);
+  assert.doesNotMatch(mobileGatewayHtml, /gateway-remove-btn-gw_direct_1/, 'Mobile list hides trash icon in favor of Manage subpage');
+
+  // 5b. GatewayManageSubpage renders 云服务 icon badge, 直连 ×2, and Set Default action when >=2 gateways
+  const manageHtml = renderToStaticMarkup(
+    React.createElement(GatewayManageSubpage, {
+      gateway: {
+        ...lanSnap.gateways[1],
+        endpoints: [
+          { id: 'ep_pub', kind: 'public', url: 'https://office.example.com', enabled: true },
+          { id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.2:9119', enabled: true },
+        ],
+      },
+      cloudSignedIn: true,
+      canRemove: true,
+      showDefaultOption: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions({}),
+    }),
+  );
+  assert.match(manageHtml, />公网</);
+  assert.match(manageHtml, />局域网</);
+  assert.doesNotMatch(manageHtml, />public</);
+  assert.doesNotMatch(manageHtml, />lan</);
+  assert.doesNotMatch(manageHtml, /rounded-window border border-border-subtle bg-card/, 'Desktop Manage stays borderless');
+  assert.equal((manageHtml.match(/直连 ×2/g) || []).length, 1, '直连 ×2 appears only once in Manage');
+  assert.ok(
+    manageHtml.indexOf('支持为同一台网关添加多个直连地址') < manageHtml.indexOf('https://office.example.com'),
+    'Multi-route hint appears above endpoint rows',
+  );
+
+  const mobileManageHtml = renderToStaticMarkup(
+    React.createElement(GatewayManageSubpage, {
+      gateway: {
+        ...lanSnap.gateways[1],
+        endpoints: [
+          { id: 'ep_pub', kind: 'public', url: 'https://office.example.com', enabled: true },
+        ],
+      },
+      cloudSignedIn: true,
+      canRemove: true,
+      showDefaultOption: true,
+      hideBackHeader: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions({}),
+    }),
+  );
+  assert.match(mobileManageHtml, /rounded-window border border-border-subtle bg-card/, 'Mobile Manage uses iOS Inset Grouped cards');
+
+  const setDefaultCalls = [];
+  const renameCalls = [];
+  const manageDefaultView = driver.mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway: lanSnap.gateways[1],
+      cloudSignedIn: true,
+      canRemove: true,
+      showDefaultOption: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions({
+        onSetDefaultGateway: async (id) => {
+          setDefaultCalls.push(id);
+          return { ok: true };
+        },
+        onUpdateGateway: async (id, draft) => {
+          renameCalls.push([id, draft.name]);
+          return { ok: true };
+        },
+      }),
+    }),
+  );
+  await findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-set-default-btn')[0].props.onClick();
+  await Promise.resolve();
+  assert.deepEqual(setDefaultCalls, ['gw_office_2']);
+  const nameInput = findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0];
+  nameInput.props.onChange({ target: { value: 'Office Renamed' } });
+  manageDefaultView.rerender();
+  await findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0].props.onBlur();
+  await Promise.resolve();
+  assert.deepEqual(renameCalls, [['gw_office_2', 'Office Renamed']]);
+  manageDefaultView.unmount();
+
+  // 6. GatewayManageSubpage Add Address: reveals inline username/password on authError and persists credentials on save
+  const authProbes = [];
+  const authUpdates = [];
+  let failAuthOnce = true;
+  const authManageView = driver.mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway: {
+        ...signedInSnap.gateways[0],
+        id: 'relay_inst_auth',
+        url: 'https://inst_auth.relay.hermes.internal',
+        username: 'alice',
+        hasRelay: true,
+        relayInstanceId: 'inst_auth',
+        endpoints: [],
+      },
+      cloudSignedIn: true,
+      canRemove: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions({
+        onTestGatewayInstance: async (draft) => {
+          authProbes.push(draft);
+          if (failAuthOnce) {
+            failAuthOnce = false;
+            return { ok: false, authError: true, message: '该网关开启了安全拦截，必须输入用户名与密码' };
+          }
+          return { ok: true };
+        },
+        onUpdateGateway: async (id, draft) => {
+          authUpdates.push([id, draft]);
+          return { ok: true };
+        },
+      }),
+    }),
+  );
+  findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-add-address-btn')[0].props.onClick();
+  authManageView.rerender();
+  assert.equal(findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-password-input').length, 0);
+  findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-url-input')[0].props.onChange({
+    target: { value: 'http://192.168.1.9:9119' },
+  });
+  authManageView.rerender();
+  await findAll(authManageView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
+    preventDefault: () => {},
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  authManageView.rerender();
+  assert.equal(findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-username-input').length, 1);
+  assert.equal(findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-password-input').length, 1);
+  findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-addr-password-input')[0].props.onChange({
+    target: { value: 'typed-secret' },
+  });
+  authManageView.rerender();
+  await findAll(authManageView.tree, (n) => n.type === 'form' && typeof n.props?.onSubmit === 'function')[0].props.onSubmit({
+    preventDefault: () => {},
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  authManageView.rerender();
+  assert.equal(authProbes.length, 2);
+  assert.equal(authProbes[1].username, 'alice');
+  assert.equal(authProbes[1].password, 'typed-secret');
+  assert.equal(authUpdates.length, 1);
+  assert.equal(authUpdates[0][1].username, 'alice');
+  assert.equal(authUpdates[0][1].password, 'typed-secret');
+  assert.equal(authUpdates[0][1].endpoints.length, 1);
+  assert.equal(findAll(authManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-address-dialog').length, 0);
+  authManageView.unmount();
 });

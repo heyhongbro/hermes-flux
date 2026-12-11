@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
+  ChevronRight,
   Cloud,
   KeyRound,
   Monitor,
@@ -32,6 +33,7 @@ import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
 import {
   isGatewayTestStale,
+  resolveActiveRouteInfo,
   type GatewayDraft,
   type RelayAccountInstanceView,
   type SettingsActions,
@@ -83,8 +85,12 @@ function statusLabel(item: SettingsGatewayItem): string {
   }
 }
 
-function isInternalRelayUrl(url?: string): boolean {
-  return !url || url.includes('.relay.hermes.internal');
+function resolveActiveRouteDisplay(item: SettingsGatewayItem): { isRelay: boolean; label: string } {
+  const info = resolveActiveRouteInfo(item);
+  return {
+    isRelay: info.isRelay,
+    label: info.customLabel ?? t(info.labelKey),
+  };
 }
 
 function buildUnifiedGateways(
@@ -403,6 +409,7 @@ export function GatewaySettingsPanel({
           gateway={manageTarget}
           cloudSignedIn={cloudSignedIn}
           canRemove={canRemoveItem(manageTarget)}
+          showDefaultOption={unifiedGateways.length > 1}
           hideBackHeader={isMobileShell}
           onBack={() => setSubpage(null)}
           onBindRelay={() => setSubpage({ kind: 'add-relay' })}
@@ -478,112 +485,136 @@ export function GatewaySettingsPanel({
           </div>
 
           {unifiedGateways.length > 0 ? (
-            <div className="flex flex-col gap-2" data-testid="gateway-list">
+            <div className="flex flex-col gap-1" data-testid="gateway-list">
               {unifiedGateways.map((item) => {
                 const isEnabled = item.enabled !== false;
                 const effectiveRouteKind = item.activeRouteKind ?? item.routeKind;
-                const publicDirectUrl = !isInternalRelayUrl(item.activeEndpointUrl)
-                  ? item.activeEndpointUrl!
-                  : !isInternalRelayUrl(item.url)
-                    ? item.url
-                    : (!isInternalRelayUrl(item.endpoints?.[0]?.url) ? item.endpoints![0].url : '');
-                const directCount = item.endpoints?.length || (!isInternalRelayUrl(item.url) ? 1 : 0);
                 const hasRelayBadge = Boolean(item.hasRelay || effectiveRouteKind === 'relay');
-                const showActivePopRegion = Boolean(
-                  item.status === 'connected' && effectiveRouteKind === 'relay' && item.activePopRegion,
-                );
-                const activeRouteText =
-                  effectiveRouteKind === 'relay'
-                    ? t('settings.gatewayActiveRelay')
-                    : effectiveRouteKind === 'lan'
-                      ? t('settings.gatewayActiveLan')
-                      : t('settings.gatewayActiveDirect');
+                const activeRoute = resolveActiveRouteDisplay(item);
+                const showDefaultBadge = unifiedGateways.length > 1 && Boolean(item.isDefault);
                 const showRemoveBtn = hasRelayBadge
                   ? Boolean(item.relayInstanceId && actions.onRelayUnbindInstance)
                   : Boolean(actions.onRemoveGateway);
+                const formattedVersion = item.version
+                  ? item.version.startsWith('v')
+                    ? item.version
+                    : `v${item.version}`
+                  : '';
+                const versionLatencyText = [
+                  formattedVersion,
+                  typeof item.latencyMs === 'number' ? `${item.latencyMs}ms` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                const dotColor = !isEnabled ? 'bg-muted-foreground' : statusDotClass(item.status);
+                const statusTextClass = !isEnabled
+                  ? 'text-muted-foreground'
+                  : item.status === 'connected'
+                    ? 'font-medium text-success'
+                    : item.status === 'auth_error'
+                      ? 'font-medium text-destructive'
+                      : 'text-muted-foreground';
                 return (
                   <Surface
                     key={item.id}
                     level="flat"
-                    padding="normal"
+                    padding="none"
                     bordered={false}
                     specular={false}
-                    className={`hover:bg-card-hover transition-colors flex flex-col sm:flex-row sm:items-center gap-3 ${
+                    className={`hover:bg-card-hover transition-colors flex items-center justify-between gap-3 px-2 py-3 sm:px-3 sm:py-2 ${
                       !isEnabled ? 'opacity-60' : ''
                     }`}
                     data-gateway-id={item.id}
                     data-testid={`gateway-item-${item.id}`}
                   >
-                    <div className="min-w-0 flex-1 flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      className={`min-w-0 flex-1 flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2 ${
+                        isMobileShell ? 'cursor-pointer' : ''
+                      }`}
+                      onClick={
+                        isMobileShell
+                          ? () => setSubpage({ kind: 'manage', gatewayId: item.id })
+                          : undefined
+                      }
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
                         <span
-                          className={`inline-block w-2 h-2 rounded-full shrink-0 ${statusDotClass(
-                            item.status,
-                          )}`}
+                          className={`hidden sm:inline-block size-2 rounded-full shrink-0 ${dotColor}`}
                         />
-                        <span className="text-body font-semibold text-foreground truncate">
+                        <span className="text-section sm:text-body font-semibold text-foreground truncate">
                           {item.name}
                         </span>
-                        {hasRelayBadge ? (
-                          <Badge variant="secondary">{t('settings.gatewayCloudBadge')}</Badge>
-                        ) : null}
-                        {directCount > 0 ? (
-                          <Badge variant="outline">
-                            {directCount > 1
-                              ? t('settings.gatewayDirectCountBadge', { count: directCount })
-                              : t('settings.gatewayDirectBadge')}
-                          </Badge>
-                        ) : null}
-                        {item.isDefault ? (
-                          <Badge variant="default">{t('settings.gatewayDefaultBadge')}</Badge>
-                        ) : null}
-                        {item.status === 'auth_error' ? (
-                          <Badge variant="destructive">
-                            {t('settings.gatewayStatusAuthError')}
-                          </Badge>
+                        {showDefaultBadge ? (
+                          <span
+                            data-testid={`gateway-default-badge-${item.id}`}
+                            className="shrink-0 text-caption font-medium text-muted-foreground"
+                          >
+                            · {t('settings.gatewayDefaultBadge')}
+                          </span>
                         ) : null}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground font-ui">
-                        <span className="font-medium text-foreground">{statusLabel(item)}</span>
-                        {item.status === 'connected' ? (
-                          <span
-                            className="inline-flex items-center gap-1 px-2 py-0 rounded bg-muted text-foreground text-caption"
-                            data-testid={`gateway-active-route-${item.id}`}
-                          >
-                            <span>{activeRouteText}</span>
-                            {showActivePopRegion ? (
-                              <span className="font-code text-muted-foreground">{item.activePopRegion}</span>
-                            ) : null}
-                          </span>
+
+                      <div className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground font-ui">
+                        <span
+                          className={`inline-block sm:hidden size-2 rounded-full shrink-0 ${dotColor}`}
+                        />
+                        <span className={`shrink-0 ${statusTextClass}`}>{statusLabel(item)}</span>
+                        {item.status === 'connected' && isEnabled ? (
+                          activeRoute.isRelay ? (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-caption font-medium shrink-0"
+                              data-testid={`gateway-active-route-${item.id}`}
+                            >
+                              <Cloud size={12} aria-hidden="true" />
+                              <span>{activeRoute.label}</span>
+                            </span>
+                          ) : isMobileShell ? (
+                            <span
+                              className="font-medium text-secondary-foreground truncate"
+                              data-testid={`gateway-active-route-${item.id}`}
+                            >
+                              · {activeRoute.label}
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center rounded-full bg-secondary px-2 py-0 text-caption font-medium text-secondary-foreground shrink-0"
+                              data-testid={`gateway-active-route-${item.id}`}
+                            >
+                              {activeRoute.label}
+                            </span>
+                          )
                         ) : null}
-                        {publicDirectUrl && (item.status !== 'connected' || effectiveRouteKind !== 'relay') ? (
-                          <span className="font-code truncate max-w-xs">{publicDirectUrl}</span>
-                        ) : null}
-                        {item.version ? (
-                          <span className="font-code">
-                            {item.version.startsWith('v') ? item.version : `v${item.version}`}
-                            {item.protocolMode
-                              ? ` · ${
-                                  item.protocolMode === 'canonical'
-                                    ? t('settings.aboutProtocolCanonical')
-                                    : t('settings.aboutProtocolClassic')
-                                }`
-                              : ''}
+                        {item.status === 'connected' && isEnabled && versionLatencyText ? (
+                          <span className="font-code tabular-nums truncate text-muted-foreground">
+                            {isMobileShell ? `· ${versionLatencyText}` : versionLatencyText}
                           </span>
-                        ) : item.protocolMode ? (
-                          <span>
-                            {item.protocolMode === 'canonical'
-                              ? t('settings.aboutProtocolCanonical')
-                              : t('settings.aboutProtocolClassic')}
-                          </span>
-                        ) : null}
-                        {typeof item.latencyMs === 'number' ? (
-                          <span className="font-code tabular-nums">{item.latencyMs}ms</span>
                         ) : null}
                       </div>
                     </div>
 
-                    <div className="flex w-full items-center justify-between gap-2 pt-2 border-t border-border/40 sm:w-auto sm:shrink-0 sm:pt-0 sm:border-t-0">
+                    <div className="flex shrink-0 items-center gap-2">
+                      {item.status === 'auth_error' && isEnabled ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={() => setReauthTarget(item)}
+                          data-testid={`gateway-reauth-btn-${item.id}`}
+                        >
+                          <KeyRound size={14} aria-hidden="true" />
+                          <span>{t('settings.gatewayEnterCredentials')}</span>
+                        </Button>
+                      ) : item.status !== 'connected' && isEnabled ? (
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="xs"
+                          onClick={() => actions.onConnectGatewayInstance?.(item.id)}
+                          data-testid={`gateway-connect-btn-${item.id}`}
+                        >
+                          {t('settings.gatewayConnectBtn')}
+                        </Button>
+                      ) : null}
                       <Switch
                         checked={isEnabled}
                         onCheckedChange={(checked) =>
@@ -592,53 +623,43 @@ export function GatewaySettingsPanel({
                         aria-label={t('settings.gatewayEnabledLabel')}
                         data-testid={`gateway-enable-switch-${item.id}`}
                       />
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        {item.status === 'auth_error' ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            onClick={() => setReauthTarget(item)}
-                            data-testid={`gateway-reauth-btn-${item.id}`}
-                          >
-                            <KeyRound size={14} aria-hidden="true" />
-                            <span>{t('settings.gatewayEnterCredentials')}</span>
-                          </Button>
-                        ) : null}
-                        {item.status !== 'connected' && isEnabled ? (
-                          <Button
-                            type="button"
-                            variant="default"
-                            size="xs"
-                            onClick={() => actions.onConnectGatewayInstance?.(item.id)}
-                            data-testid={`gateway-connect-btn-${item.id}`}
-                          >
-                            {t('settings.gatewayConnectBtn')}
-                          </Button>
-                        ) : null}
+                      {isMobileShell ? (
                         <Button
                           type="button"
                           variant="ghost"
-                          size="xs"
+                          size="icon-xs"
                           onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                          aria-label={t('settings.gatewayManageBtn')}
                           data-testid={`gateway-manage-btn-${item.id}`}
                         >
-                          <SlidersHorizontal size={14} aria-hidden="true" />
-                          <span>{t('settings.gatewayManageBtn')}</span>
+                          <ChevronRight size={16} className="text-muted-foreground" aria-hidden="true" />
                         </Button>
-                        {showRemoveBtn ? (
+                      ) : (
+                        <>
                           <Button
                             type="button"
                             variant="ghost"
-                            size="icon-xs"
-                            onClick={() => setRemoveTarget(item)}
-                            aria-label={t('settings.gatewayRemoveBtn')}
-                            data-testid={`gateway-remove-btn-${item.id}`}
+                            size="xs"
+                            onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                            data-testid={`gateway-manage-btn-${item.id}`}
                           >
-                            <Trash2 size={14} className="text-muted-foreground" aria-hidden="true" />
+                            <SlidersHorizontal size={14} aria-hidden="true" />
+                            <span>{t('settings.gatewayManageBtn')}</span>
                           </Button>
-                        ) : null}
-                      </div>
+                          {showRemoveBtn ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              onClick={() => setRemoveTarget(item)}
+                              aria-label={t('settings.gatewayRemoveBtn')}
+                              data-testid={`gateway-remove-btn-${item.id}`}
+                            >
+                              <Trash2 size={14} className="text-muted-foreground" aria-hidden="true" />
+                            </Button>
+                          ) : null}
+                        </>
+                      )}
                     </div>
                   </Surface>
                 );

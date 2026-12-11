@@ -56,16 +56,18 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
 
       const activeBadge = page.locator('[data-testid^="gateway-active-route-"]').first();
       await expect(activeBadge).toBeVisible({ timeout: 10_000 });
-      await expect(activeBadge).toContainText(/当前直连|当前局域网/);
+      await expect(activeBadge).toContainText(/直连|局域网/);
       // Direct active route must not leak cloud region text onto the active badge
       await expect(activeBadge).not.toContainText(/us-west|cn-east/);
 
-      // 2. Add a second endpoint sharing the same installId -> merges into 1 card with `直连 ×2`
+      // 2. Add a second endpoint sharing the same installId -> merges into 1 card, and Manage shows `直连 ×2`
       await addLocalGatewayInSettings(page, gwBackup, 'RouteGW');
       await expect(cards).toHaveCount(1);
-      await expect(cards.first()).toContainText(/直连\s*×2/);
       await expect(activeBadge).toBeVisible();
-      await expect(activeBadge).toContainText(/当前直连|当前局域网/);
+      await expect(activeBadge).toContainText(/直连|局域网/);
+      await cards.first().locator('[data-testid^="gateway-manage-btn-"]').click();
+      await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toContainText(/直连\s*×2/);
+      await page.getByTestId('gateway-subpage-back-btn').click();
 
       await assertNoHorizontalOverflow(page);
       await assertLayoutIntegrity(page, '[data-testid="gateway-settings-panel"]');
@@ -81,7 +83,7 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
 
       const mobileActiveBadge = page.locator('[data-testid^="gateway-active-route-"]').first();
       await expect(mobileActiveBadge).toBeVisible({ timeout: 10_000 });
-      await expect(mobileActiveBadge).toContainText(/当前直连|当前局域网/);
+      await expect(mobileActiveBadge).toContainText(/直连|局域网/);
 
       await assertNoHorizontalOverflow(page);
       await assertLayoutIntegrity(page, '[data-testid="mobile-settings-gateway"]');

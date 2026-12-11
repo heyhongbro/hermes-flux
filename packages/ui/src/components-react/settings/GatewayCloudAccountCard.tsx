@@ -36,7 +36,7 @@ export function GatewayCloudAccountCard({
   if (!signedIn) {
     return (
       <div
-        className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        className="flex flex-col gap-3 py-2 sm:flex-row sm:items-center sm:justify-between"
         data-testid="gateway-cloud-pitch-card"
       >
         <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
@@ -67,12 +67,12 @@ export function GatewayCloudAccountCard({
 
   return (
     <div
-      className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      className="flex flex-col gap-3 py-2 sm:flex-row sm:items-center sm:justify-between"
       data-testid="gateway-cloud-signedin-card"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="hf-onboard-feature-icon hf-onboard-feature-icon--compact" data-tone="network">
-          <Cloud size={15} className="text-foreground" aria-hidden="true" />
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full badge-tint-cloud">
+          <Cloud size={15} aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="truncate text-body font-semibold text-foreground" data-testid="gateway-cloud-email">

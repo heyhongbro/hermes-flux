@@ -60,7 +60,7 @@ import { type AppState, resolveScopedEntityRuntimeKey } from '../state/appState.
 import {
   loadGatewayConfigs,
   migrateLegacyGatewaySecrets,
-  resolveGatewayPassword,
+  resolveGatewayInstancePassword,
   saveGatewayConfigs,
   upsertGatewayConfig,
 } from './gatewayRegistryStore.js';
@@ -920,7 +920,7 @@ export function createDesktopMultiGatewayWiring(deps: {
       const fallbackPwd =
         deps.getFallbackPassword?.() ??
         (isSameLegacyOrigin && 'password' in st ? String((st as AppState).password || '') : '');
-      return resolveGatewayPassword(cfg, deps.getDesktopApi(), fallbackPwd);
+      return resolveGatewayInstancePassword(cfg, deps.getDesktopApi(), fallbackPwd);
     },
     onSlotEvent: (gwId, params) => {
       deps.onSlotEvent?.(gwId, params);

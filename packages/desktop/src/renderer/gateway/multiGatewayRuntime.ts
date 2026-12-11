@@ -121,6 +121,7 @@ function detectAuthFailureFlag(res: { message?: string; authError?: boolean }): 
 function mapEndpointToRouteKind(kind: GatewayEndpointConfig['kind']): RouteKind {
   if (kind === 'lan') return 'lan';
   if (kind === 'tailscale') return 'tailscale';
+  if (kind === 'public') return 'public';
   return 'custom-direct';
 }
 
@@ -269,7 +270,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
 
       if (!hasMultiOrRelay) {
         const directUrl = candidates[0]?.target || config.url;
-        const routeKind: GatewayRouteKind = config.routeKind ?? 'direct';
+        const routeKind: GatewayRouteKind = candidates[0]
+          ? toGatewayRouteKind(candidates[0].kind)
+          : (config.routeKind ?? 'direct');
         if (routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
           const relayConn = await connectRelayRoute();
           if (!relayConn.ok) {

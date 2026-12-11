@@ -839,10 +839,13 @@ export interface SettingsActions {
   onAddGateway?: (draft: GatewayInstanceDraft) => Promise<{ ok: boolean; message?: string; gatewayId?: string }>;
   onUpdateGateway?: (gatewayId: string, draft: GatewayInstanceDraft) => Promise<{ ok: boolean; message?: string }>;
   onRemoveGateway?: (gatewayId: string) => Promise<{ ok: boolean; message?: string }>;
+  onSetDefaultGateway?: (gatewayId: string) => Promise<SettingsActionResult>;
   onToggleGatewayEnabled?: (gatewayId: string, enabled: boolean) => Promise<void>;
   onConnectGatewayInstance?: (gatewayId: string) => Promise<void>;
   onDisconnectGatewayInstance?: (gatewayId: string) => void;
-  onTestGatewayInstance?: (draft: GatewayInstanceDraft) => Promise<{ ok: boolean; message?: string; latency?: number }>;
+  onTestGatewayInstance?: (
+    draft: GatewayInstanceDraft,
+  ) => Promise<{ ok: boolean; authError?: boolean; message?: string; latency?: number }>;
   onRelayLogin?: (draft: RelayLoginDraft) => Promise<SettingsActionResult>;
   onRelayLogout?: () => Promise<void>;
   onRelayRefreshInstances?: () => Promise<void>;
@@ -940,4 +943,45 @@ export interface SettingsActions {
   onInstallUpdate?: () => void;
   onOpenUpdateUrl?: (url: string) => void;
   onCopyAltStoreSource?: (url: string) => void;
+}
+
+const ENDPOINT_KIND_LABEL_KEYS: Record<RelayEndpointView['kind'], I18nKey> = {
+  lan: 'settings.gatewayAddressKindLan',
+  tailscale: 'settings.gatewayAddressKindTailscale',
+  public: 'settings.gatewayAddressKindPublic',
+  'custom-direct': 'settings.gatewayAddressKindCustom',
+};
+
+/** 将直连端点内部枚举 `kind` 映射为本地化展示名称的 i18n key。 */
+export function endpointKindLabelKey(kind: RelayEndpointView['kind']): I18nKey {
+  return ENDPOINT_KIND_LABEL_KEYS[kind] ?? 'settings.gatewayAddressKindCustom';
+}
+
+/** 解析网关当前正在使用的连接通道展示信息（供列表卡片与管理页共用）。 */
+export function resolveActiveRouteInfo(item: SettingsGatewayItem): {
+  isRelay: boolean;
+  customLabel?: string;
+  labelKey: I18nKey;
+} {
+  const effectiveRouteKind = item.activeRouteKind ?? item.routeKind;
+  if (effectiveRouteKind === 'relay') {
+    return { isRelay: true, labelKey: 'settings.gatewayActiveRelay' };
+  }
+  const normalize = (u?: string): string => (u || '').trim().replace(/\/+$/, '').toLowerCase();
+  const targetUrl = normalize(item.activeEndpointUrl) || normalize(item.url);
+  const endpoints = item.endpoints ?? [];
+  const matchedEp =
+    (targetUrl ? endpoints.find((ep) => normalize(ep.url) === targetUrl) : undefined) ??
+    (endpoints.length === 1 ? endpoints[0] : undefined);
+  const customLabel = matchedEp?.label?.trim();
+  if (customLabel) {
+    return { isRelay: false, customLabel, labelKey: 'settings.gatewayActiveDirect' };
+  }
+  if (matchedEp) {
+    return { isRelay: false, labelKey: endpointKindLabelKey(matchedEp.kind) };
+  }
+  if (effectiveRouteKind === 'lan') {
+    return { isRelay: false, labelKey: 'settings.gatewayActiveLan' };
+  }
+  return { isRelay: false, labelKey: 'settings.gatewayActiveDirect' };
 }

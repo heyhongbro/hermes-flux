@@ -363,6 +363,39 @@ export async function resolveGatewayPassword(
   return readLegacyRuntimeSecret() || fallbackPassword;
 }
 
+/**
+ * 解析单台网关实例的复用口令：
+ * 优先按主锚点 `config.url` 校验 `credentialRef`（恪守 `INV-MULTIGW-03` 防克隆碰撞），
+ * 若主锚点刚切换（如 Direct 合并为 Relay）且未命中，仅在同 `gatewayId` 下回退校验
+ * 该实例自身已登记的 `endpoints[]` 源。
+ */
+export async function resolveGatewayInstancePassword(
+  config: Pick<GatewayInstanceConfig, 'id' | 'url' | 'username' | 'credentialRef' | 'endpoints'>,
+  secretBridge?: Partial<Pick<HermesDesktopBridge, 'getGatewaySecret'>> | null,
+  fallbackPassword = '',
+): Promise<string> {
+  const primary = await resolveGatewayPassword(config, secretBridge, fallbackPassword);
+  if (primary) return primary;
+  if (!config.endpoints?.length) return '';
+  const primaryOrigin = normalizeGatewayOriginUrl(config.url);
+  for (const ep of config.endpoints) {
+    const epUrl = ep.url.trim();
+    if (!epUrl || normalizeGatewayOriginUrl(epUrl) === primaryOrigin) continue;
+    const matched = await resolveGatewayPassword(
+      {
+        id: config.id,
+        url: epUrl,
+        username: config.username,
+        credentialRef: config.credentialRef,
+      },
+      secretBridge,
+      '',
+    );
+    if (matched) return matched;
+  }
+  return '';
+}
+
 export interface SaveGatewayPasswordResult {
   readonly ok: boolean;
   readonly credentialRef?: CredentialRef;
