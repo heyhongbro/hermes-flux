@@ -104,6 +104,18 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     });
     assert.ok(artifactsPaneHtml.includes('class="inspector-tree-resize-handle"') && artifactsPaneHtml.includes('data-inspector-tree-handle="true"'));
 
+    const automationTabHtml = renderInspectionPod({
+      collapsed: false,
+      activeTab: 'automation',
+      gatewayConnected: true,
+      automationActiveCount: 3,
+    });
+    assert.ok(automationTabHtml.includes('data-tab="automation"'));
+    assert.ok(automationTabHtml.includes('data-inspector-tab="automation"'));
+    assert.ok(automationTabHtml.includes('data-testid="desktop-automation-badge"') && automationTabHtml.includes('>3<'));
+    assert.ok(automationTabHtml.includes('id="react-automation-host"'));
+    assert.equal(automationTabHtml.includes('class="inspector-floating-window"'), false);
+
     // 过滤状态自动展开并支持关键字无匹配态
     const filtered = renderInspectionPod({
       collapsed: false,

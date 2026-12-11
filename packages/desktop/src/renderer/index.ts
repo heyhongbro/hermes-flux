@@ -116,6 +116,8 @@ import { createMessageWindowManager } from './messageWindowManager.js';
 import { createRenderCoordinator, type RenderMessagesSnapshot } from './renderCoordinator.js';
 import { createMobileShellCoordinator } from './mobile/mobileShellCoordinator.js';
 import { createDropdownKeybindController } from './dropdownKeybindController.js';
+import { createAutomationService } from './services/automationService.js';
+import { createAutomationMountController, prefillDesktopAutomationCommand } from './services/automationMount.js';
 import type { HermesDesktopBridge } from '../preload/index.js';
 import {
   LOG_LEVEL_STORAGE_KEY,
@@ -907,10 +909,11 @@ const gatewayEventDispatcher = createGatewayEventDispatcher({
   setTimedDockNotice: (msg, dur, opts) => turnExecutionService.setTimedDockNotice(msg, dur, opts), isStreamNearBottom: () => isStreamNearBottom(document.getElementById('conversation-stream')), setPendingScrollToBottom: (val) => renderCoordinator.setPendingScrollToBottom(val),
   refreshActiveSession: (o) => messageLoadingService.refreshActiveSession(o), onForceSyncMessageList: (f) => syncReactMessageList(f), ensureMessageWindow: (n) => ensureMessageWindow(n), setMessageWindowUserExpanded: (v) => messageWindowManager.setMessageWindowUserExpanded(v),
   render: () => render(), t,
-  onStatusConnected: () => { void statusIntegration.onConnected(); },
+  onStatusConnected: () => { void statusIntegration.onConnected(); void automationService.loadJobs({ silent: true }); },
   onStatusDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); },
   onActiveFocusChanged: handleActiveFocusChanged,
   onReadyEnsureDoneSessions: () => { if (state.orgPrefs.showDoneSection && state.orgContainerCollapsed.done === false && !state.doneSessionsLoaded && !state.doneLoading) void conversationOrgCoordinator.ensureDoneSessionsLoaded(); },
+  onCronChanged: (gw) => automationService.handleCronChanged(gw),
   onStatusTurnAction: (a, fn, gwId) => statusIntegration.onGatewayTurnAction(a, fn, gwId),
   onGatewayClientCreated: interactiveSubsystem.attachClient,
   onGatewayDisconnect: () => { interactivePromptService.resetOnDisconnect(); queueLifecycle.pruneRemoteOnDisconnect(resolveFocusedGatewayId(state)); },
@@ -1087,7 +1090,7 @@ const renderCoordinator = createRenderCoordinator({
   getLeftRailSnapshot: () => getLeftRailSnapshot(), createLeftRailActions: () => createLeftRailActions(),
   getPromptNavigatorSnapshot: () => getPromptNavigatorSnapshot(), createPromptNavigatorActions: () => createPromptNavigatorActions(),
   setPromptNavigatorUpdateHandler: (handler) => promptNavigatorManager.setUpdateHandler(handler), rebuildPromptEntries: () => rebuildPromptEntries(), syncPromptNavigatorMeta: () => syncPromptNavigatorMeta(),
-  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
+  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), syncReactAutomation: () => automationMount.syncDesktopHost(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   syncAgentPresenceHost: () => syncAgentPresenceHost(), syncInteractiveHosts: () => interactiveWiring?.syncHosts(), syncAgentPresence: () => syncAgentPresence(),
   captureStreamAnchor: () => captureStreamAnchor(), applyStreamAnchor: (anchor, pin) => applyStreamAnchor(anchor, pin), stabilizeStreamAnchor: (anchor) => stabilizeStreamAnchor(anchor),
   isStreamNearBottom: (stream) => isStreamNearBottom(stream), syncStreamBottomInset: () => syncStreamBottomInset(), settleInitialBottom: () => settleInitialBottom(), bindEvents: () => bindEvents(),
@@ -1254,6 +1257,8 @@ const getSettingsSnapshot = () => settingsDataService.getSettingsSnapshot();
 const ensureSettingsSectionData = (section: SettingsSectionId, force = false) => settingsDataService.ensureSettingsSectionData(section, force);
 const createSettingsActions = (): SettingsActions => settingsDataService.createSettingsActions();
 const syncReactSettings = () => settingsDataService.syncReactSettings();
+const automationService = createAutomationService({ getState: () => state, render: () => render(), t, showToast, describeRpcError, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, resolveFocusedGatewayId, onOpenDesktopRightPod: () => { if (renderCoordinator.isMobileShellActive()) return; if (state.inspectorCollapsed || state.activeInspectorTab !== 'automation' || state.rightPodMode?.kind !== 'files') { fileViewerService.toggleInspectorRailTab('automation'); } }, onCloseDesktopRightPod: () => { if (state.activeInspectorTab === 'automation' && !state.inspectorCollapsed) { fileViewerService.closeInspector(); } }, onToggleDesktopFullscreen: () => fileViewerService.toggleInspectorFullscreen(), getHttpProxy: () => (desktopApi?.httpProxy ? (opts) => desktopApi.httpProxy(opts) : null), getRestTarget: (gw) => { const baseUrl = getEffectiveUrl((gw ? multiGateway.coordinator.getGatewayUrl(gw) : undefined) ?? multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)); const ticket = (gw ? multiGateway.runtime.getSlot(gw)?.ticket : undefined) ?? currentTicket ?? undefined; return baseUrl ? { baseUrl, ...(ticket ? { ticket } : {}) } : null; } });
+const automationMount = createAutomationMountController({ getState: () => state, service: automationService, t, showToast, render: () => render(), resolveAgentAvatar, getGatewayItems: () => getSettingsSnapshot().gateways ?? [], onConnectGateway: (gid) => createSettingsActions().onConnectGatewayInstance?.(gid), onToggleGatewayEnabled: (gid, en) => createSettingsActions().onToggleGatewayEnabled?.(gid, en), onOpenGatewaySettings: () => { automationService.closeDashboard(); state.settingsSection = 'gateway'; state.isSettingsOpen = true; ensureSettingsSectionData('gateway'); render(); }, isMobileViewport: () => renderCoordinator.isMobileShellActive(), onPrefillDesktopChat: (command, targetProfile) => prefillDesktopAutomationCommand({ command, targetProfile, getState: () => state, closeDashboard: () => automationService.closeDashboard(), openBotChat, showToast, prefillMessage: t('automation.prefillSentNotice') }), onPrefillMobileChat: (command, targetProfile) => { automationService.closeDashboard(); if (targetProfile) { void openBotChat(targetProfile); } mobileShellCoordinator.refillStageComposer(command); showToast(t('automation.prefillSentNotice')); } });
 const syncLocale = () => { setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN'); scrollEndController.syncHost(); };
 const mountReactShellComponents = () => renderCoordinator.mountReactShellComponents();
 const render = () => renderCoordinator.render();
@@ -1266,6 +1271,7 @@ const fileViewerService = createFileViewerService({
   onBackFromFiles: () => statusIntegration.onBackFromFiles(), onInspectorStateChange: () => statusIntegration.onInspectorStateChange(),
   onMobileOpenFile: async (p, u) => { if (!renderCoordinator.isMobileShellActive()) return false; await mobileShellCoordinator.openFileInReader(p, u); return true; },
   onOpenMediaLightbox: renderCoordinator.openMediaLightbox, resolveMediaUrl: mediaResolver.resolveMediaUrl, getSessionDeliverables: deliverableCoordinator.getSessionDeliverables,
+  onAutomationTabOpened: () => { automationService.openDashboard(); }, onAutomationTabClosed: () => { state.isAutomationOpen = false; },
 });
 syncFileViewerScope = () => fileViewerService.syncConversationScope();
 const handleOpenFilePreview = fileViewerService.handleOpenFilePreview;
@@ -1294,6 +1300,7 @@ const mobileShellCoordinator = createMobileShellCoordinator({
   onEnterStage: () => { void messageLoadingService.refreshActiveSession({ checkLiveTurn: true }); }, onRetryConnect: handleRetryConnect,
   onCancelRollback: () => conversationStreamController.handleRollbackCancel(),
   switchApproval, interactivePromptService, openInteractiveExternalUrl: interactiveWiring.openSafeExternalUrl, onSelectWaitingSummary: interactiveWiring.selectBackgroundSummary,
+  automationBridge: { getSnapshot: automationMount.buildSnapshot, getActions: automationMount.getActions, ensureLoaded: () => { void automationService.ensureLoaded(); }, setProfileFilter: (p) => automationService.selectProfileFilter(p) },
 });
 renderCoordinator.setMobileShellCoordinator(mobileShellCoordinator);
 const foregroundSyncCoordinator = createForegroundSyncCoordinator({
@@ -1403,7 +1410,7 @@ const dropdownKeybindController = createDropdownKeybindController({
   modalInteractionController, ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   requestSettingsExit: () => settingsDataService.requestSettingsExit(), getLastInputDockSnapshot: () => renderCoordinator.getLastInputDockSnapshot(),
   setLastInputDockSnapshot: (snapshot) => renderCoordinator.setLastInputDockSnapshot(snapshot),
-  onToggleInspector: () => statusIntegration.onToggleInspector(),
+  onToggleInspector: () => statusIntegration.onToggleInspector(), onCloseAutomation: () => automationService.closeDashboard(),
 });
 
 // streamScrollCooldown = false; streamEl.scrollTop > lastStreamScrollTop + 4
@@ -1416,28 +1423,14 @@ modelBtn.onclick = (e) => {
 */
 // Bind dropdown options
 const bindModelDropdownEvents = () => dropdownKeybindController.bindModelDropdownEvents();
-function pickReasoningLevel(item: HTMLElement): void {
-  // returnToModel .focus({ preventScroll: true })
-  dropdownKeybindController.pickReasoningLevel(item);
-}
+function pickReasoningLevel(item: HTMLElement): void { dropdownKeybindController.pickReasoningLevel(item); } // returnToModel .focus({ preventScroll: true })
 const hideModelCascade = () => dropdownKeybindController.hideModelCascade();
 const scheduleHideModelCascade = () => dropdownKeybindController.scheduleHideModelCascade();
 const cancelHideModelCascade = () => dropdownKeybindController.cancelHideModelCascade();
-function resetModelSearchOnOpen(): void {
-  dropdownKeybindController.resetModelSearchOnOpen();
-  state.modelSearchQuery = '';
-  // lastInputDockSnapshot updateModelDropdownSubtree()
-}
-function showModelCascade(row: HTMLElement): void {
-  dropdownKeybindController.showModelCascade(row);
-}
-function closeModelMenu(): void {
-  // hideModelCascade() dropdown.style.display = 'none' trigger.setAttribute('aria-expanded', 'false')
-  dropdownKeybindController.closeModelMenu();
-}
-function updateModelDropdownSubtree(): void {
-  dropdownKeybindController.updateModelDropdownSubtree();
-}
+function resetModelSearchOnOpen(): void { dropdownKeybindController.resetModelSearchOnOpen(); state.modelSearchQuery = ''; } // lastInputDockSnapshot updateModelDropdownSubtree()
+function showModelCascade(row: HTMLElement): void { dropdownKeybindController.showModelCascade(row); }
+function closeModelMenu(): void { dropdownKeybindController.closeModelMenu(); } // hideModelCascade() dropdown.style.display = 'none' trigger.setAttribute('aria-expanded', 'false')
+function updateModelDropdownSubtree(): void { dropdownKeybindController.updateModelDropdownSubtree(); }
 
 dropdownKeybindController.setupGlobalKeybinds();
 dropdownKeybindController.setupOutsideClickHandlers();
@@ -1482,7 +1475,7 @@ async function init(): Promise<void> {
   await appBootstrap.init();
   bootstrapGwHandlers.bootstrapPostInit();
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', () => interactiveWiring.dispose(), { once: true });
+    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); automationService.dispose(); automationMount.dispose(); }, { once: true });
   }
 }
 

@@ -11,6 +11,7 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities" source(none);
 @import "./styles/constellation.css";
+@import "./styles/automation.css";
 
 /* 只扫 React 组件目录。
    设计意图(Why)：Tailwind v4 默认自动检测会扫全仓，把 docs/prototypes 里的任意值 class

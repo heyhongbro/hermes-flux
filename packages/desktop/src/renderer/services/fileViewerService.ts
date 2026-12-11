@@ -88,6 +88,8 @@ export interface FileViewerServiceDeps {
   onMobileOpenFile?: (filePath: string, previewUrl?: string) => Promise<boolean>;
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
   getSessionDeliverables?: () => readonly DeliverableItem[];
+  onAutomationTabOpened?: () => void;
+  onAutomationTabClosed?: () => void;
 }
 
 export interface FileViewerService {
@@ -462,6 +464,17 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       state.inspectorCollapsed = false;
       state.activeInspectorTab = tab;
       state.fileTreeCollapsed = false;
+      if (tab === 'automation') {
+        state.isAutomationOpen = true;
+        deps.onInspectorStateChange?.();
+        deps.onAutomationTabOpened?.();
+        render();
+        return;
+      }
+      if (state.isAutomationOpen) {
+        state.isAutomationOpen = false;
+        deps.onAutomationTabClosed?.();
+      }
       deps.onInspectorStateChange?.();
       render();
       if (tab === 'preview') {
@@ -473,9 +486,21 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       closeInspector();
       return;
     }
+    const wasAutomation = state.isAutomationOpen || state.activeInspectorTab === 'automation';
     state.inspectorCollapsed = false;
     state.activeInspectorTab = tab;
     state.fileTreeCollapsed = false;
+    if (tab === 'automation') {
+      state.isAutomationOpen = true;
+      deps.onInspectorStateChange?.();
+      deps.onAutomationTabOpened?.();
+      render();
+      return;
+    }
+    if (wasAutomation) {
+      state.isAutomationOpen = false;
+      deps.onAutomationTabClosed?.();
+    }
     deps.onInspectorStateChange?.();
     render();
     if (tab === 'preview') {
@@ -1220,9 +1245,14 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
 
   function closeInspector(): void {
     const state = getState();
+    const wasAutomation = state.isAutomationOpen;
     state.rightPodMode = reduceRightPodMode(readPodMode(state), { type: 'close' });
     state.inspectorCollapsed = true;
     state.inspectorFullscreen = false;
+    if (wasAutomation) {
+      state.isAutomationOpen = false;
+      deps.onAutomationTabClosed?.();
+    }
     deps.onInspectorStateChange?.();
     render();
   }
@@ -1251,6 +1281,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     const treePhase = state.fileTreeState?.status ?? 'idle';
     if (
       readPodMode(state).kind === 'files' &&
+      state.activeInspectorTab !== 'automation' &&
       treePhase !== 'loading' &&
       (treePhase === 'idle' ||
         (state.fileTreeLoadedCwd ?? '') !== activeCwd ||

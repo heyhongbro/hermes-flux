@@ -29,7 +29,7 @@ import { renderFileTypeIcon } from './fileTypeIcons.js';
 import type { DeliverableListRowVM } from './deliverableViewModel.js';
 import { t } from '../i18n/index.js';
 
-export type InspectorTab = 'artifacts' | 'browser' | 'git' | 'memory' | 'preview';
+export type InspectorTab = 'artifacts' | 'automation' | 'browser' | 'git' | 'memory' | 'preview';
 export type FileViewMode = 'rendered' | 'raw';
 
 export interface OpenFilePreviewProjection {

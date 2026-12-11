@@ -1,0 +1,354 @@
+/**
+ * 定时任务数据归一化、筛选排序与表单校验 (packages/core/src/automation/cronNormalizer.ts)
+ *
+ * 【设计意图 (Why)】
+ *   将网关 `cron.manage` 返回的弱约束 JSON 统一收敛为强类型 `CronJobItem`，
+ *   提取统计指标、状态筛选与新建草稿校验，使桌面端与移动端零分歧复用同一套状态判定。
+ *
+ * 【约束与规则 (Rules)】
+ *   - 在边界做完宽松类型收窄后，内部只消费 `CronJobItem`；
+ *   - 绝不在本模块硬编码自然语言提示。
+ */
+
+import { validateCronSchedule } from './cronSchedule.js';
+import type {
+  AutomationSummaryMetrics,
+  CronJobCreateDraft,
+  CronJobItem,
+  CronJobStatus,
+  CronJobValidationErrors,
+} from './types.js';
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readOptionalString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push(item.trim());
+    }
+  }
+  return out;
+}
+
+function deriveJobStatus(
+  enabled: boolean,
+  stateStr: string | null,
+  lastStatus: string | null,
+  lastError: string | null,
+  lastFireError: string | null,
+  lastDeliveryError: string | null,
+  pausedAt: string | null,
+): CronJobStatus {
+  const lowerState = (stateStr || '').toLowerCase();
+  const lowerLast = (lastStatus || '').toLowerCase();
+  if (lowerState === 'completed' || lowerState === 'done') return 'completed';
+  if (!enabled || lowerState === 'paused' || lowerState === 'disabled' || Boolean(pausedAt)) {
+    return 'paused';
+  }
+  if (
+    Boolean(lastError) ||
+    Boolean(lastFireError) ||
+    Boolean(lastDeliveryError) ||
+    lowerLast === 'error' ||
+    lowerLast === 'failed'
+  ) {
+    return 'error';
+  }
+  return 'active';
+}
+
+export function normalizeCronJobRow(
+  raw: unknown,
+  fallbackProfile = 'default',
+): CronJobItem | null {
+  const row = asRecord(raw);
+  if (!row) return null;
+
+  const jobId =
+    readOptionalString(row.job_id) ??
+    readOptionalString(row.id) ??
+    readOptionalString(row.name);
+  if (!jobId) return null;
+
+  const name = readOptionalString(row.name) ?? jobId;
+  const profile =
+    readOptionalString(row.profile) ??
+    readOptionalString(row.profile_name) ??
+    (fallbackProfile.trim() || 'default');
+  const schedule = readOptionalString(row.schedule) ?? '';
+  const promptFull =
+    readOptionalString(row.prompt) ??
+    readOptionalString(row.prompt_preview) ??
+    '';
+  const promptPreview =
+    readOptionalString(row.prompt_preview) ??
+    (promptFull.length > 140 ? `${promptFull.slice(0, 140)}...` : promptFull);
+
+  const stateStr = readOptionalString(row.state);
+  const pausedAt = readOptionalString(row.paused_at);
+  const enabled =
+    typeof row.enabled === 'boolean'
+      ? row.enabled
+      : stateStr?.toLowerCase() !== 'paused' && stateStr?.toLowerCase() !== 'disabled' && !pausedAt;
+
+  const lastStatus = readOptionalString(row.last_status);
+  const lastError = readOptionalString(row.last_error);
+  const lastFireError = readOptionalString(row.last_fire_error);
+  const lastDeliveryError = readOptionalString(row.last_delivery_error);
+
+  const status = deriveJobStatus(
+    enabled,
+    stateStr,
+    lastStatus,
+    lastError,
+    lastFireError,
+    lastDeliveryError,
+    pausedAt,
+  );
+
+  const repeat =
+    typeof row.repeat === 'number' || typeof row.repeat === 'string'
+      ? row.repeat
+      : null;
+
+  return {
+    jobId,
+    name,
+    profile,
+    schedule,
+    promptPreview,
+    promptFull,
+    enabled,
+    status,
+    skill: readOptionalString(row.skill),
+    skills: readStringArray(row.skills),
+    model: readOptionalString(row.model),
+    provider: readOptionalString(row.provider),
+    deliver: readOptionalString(row.deliver),
+    repeat,
+    continuity: Boolean(row.continuity),
+    workdir: readOptionalString(row.workdir),
+    nextRunAt: readOptionalString(row.next_run_at),
+    lastRunAt: readOptionalString(row.last_run_at),
+    lastStatus,
+    lastError,
+    lastFireError,
+    lastDeliveryError,
+    pausedAt,
+    pausedReason: readOptionalString(row.paused_reason),
+    noAgent: Boolean(row.no_agent),
+    attachToSession: Boolean(row.attach_to_session),
+    script: readOptionalString(row.script),
+    monitorScript: readOptionalString(row.monitor_script),
+  };
+}
+
+export function normalizeCronListResult(
+  raw: unknown,
+  fallbackProfile = 'default',
+): {
+  readonly jobs: CronJobItem[];
+  readonly gatewayRunning?: boolean;
+  readonly warning?: string;
+} {
+  const root = asRecord(raw);
+  if (!root) {
+    return { jobs: [] };
+  }
+  const rawJobs = Array.isArray(root.jobs)
+    ? root.jobs
+    : Array.isArray(root.items)
+      ? root.items
+      : [];
+  const jobs: CronJobItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of rawJobs) {
+    const normalized = normalizeCronJobRow(entry, fallbackProfile);
+    if (!normalized) continue;
+    const key = `${normalized.profile.toLowerCase()}::${normalized.jobId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    jobs.push(normalized);
+  }
+  return {
+    jobs,
+    gatewayRunning:
+      typeof root.gateway_running === 'boolean' ? root.gateway_running : undefined,
+    warning: readOptionalString(root.warning) ?? undefined,
+  };
+}
+
+/** 跨 Profile 聚合并按 profile+jobId 大小写不敏感去重，缺省 profile 时回填所属批次名。 */
+export function mergeMultiProfileCronJobs(
+  batches: readonly { readonly profile: string; readonly jobs: readonly CronJobItem[] }[],
+): CronJobItem[] {
+  const merged: CronJobItem[] = [];
+  const seen = new Set<string>();
+  for (const batch of batches) {
+    const batchProfile = batch.profile.trim() || 'default';
+    for (const job of batch.jobs) {
+      const resolvedProfile = job.profile.trim() || batchProfile;
+      const key = `${resolvedProfile.toLowerCase()}::${job.jobId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(resolvedProfile === job.profile ? job : { ...job, profile: resolvedProfile });
+    }
+  }
+  return merged;
+}
+
+export function parseTimestampMs(isoOrNum: string | number | null | undefined): number | null {
+  if (typeof isoOrNum === 'number') {
+    return Number.isFinite(isoOrNum) ? isoOrNum : null;
+  }
+  if (typeof isoOrNum !== 'string' || !isoOrNum.trim()) return null;
+  const parsed = Date.parse(isoOrNum);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function computeAutomationMetrics(
+  jobs: readonly CronJobItem[],
+  nowMs?: number,
+): AutomationSummaryMetrics {
+  let active = 0;
+  let paused = 0;
+  let error = 0;
+  let nextFireJobId: string | null = null;
+  let nextFireJobName: string | null = null;
+  let nextFireAtMs: number | null = null;
+
+  for (const job of jobs) {
+    if (job.status === 'error') {
+      error += 1;
+      active += 1;
+    } else if (job.status === 'active') {
+      active += 1;
+    } else if (job.status === 'paused') {
+      paused += 1;
+    }
+
+    if (job.enabled && job.nextRunAt) {
+      const candidateMs = parseTimestampMs(job.nextRunAt);
+      if (candidateMs !== null && (nowMs === undefined || candidateMs >= nowMs - 60_000)) {
+        if (nextFireAtMs === null || candidateMs < nextFireAtMs) {
+          nextFireAtMs = candidateMs;
+          nextFireJobId = job.jobId;
+          nextFireJobName = job.name;
+        }
+      }
+    }
+  }
+
+  return {
+    total: jobs.length,
+    active,
+    paused,
+    error,
+    nextFireJobId,
+    nextFireJobName,
+    nextFireAtMs,
+  };
+}
+
+export function filterCronJobs(
+  jobs: readonly CronJobItem[],
+  filter: {
+    readonly query?: string;
+    readonly status?: 'all' | 'active' | 'paused' | 'error';
+    readonly profile?: string;
+  },
+): CronJobItem[] {
+  const needle = (filter.query || '').trim().toLowerCase();
+  const profileNeedle = (filter.profile || '').trim().toLowerCase();
+  const statusFilter = filter.status ?? 'all';
+
+  return jobs.filter((job) => {
+    if (profileNeedle && profileNeedle !== 'all' && job.profile.toLowerCase() !== profileNeedle) {
+      return false;
+    }
+    if (statusFilter === 'active' && job.status !== 'active' && job.status !== 'error') {
+      return false;
+    }
+    if (statusFilter === 'paused' && job.status !== 'paused') {
+      return false;
+    }
+    if (statusFilter === 'error' && job.status !== 'error') {
+      return false;
+    }
+    if (!needle) return true;
+    const haystack = [
+      job.name,
+      job.jobId,
+      job.profile,
+      job.schedule,
+      job.promptPreview,
+      job.promptFull,
+      job.skill ?? '',
+      ...job.skills,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
+const STATUS_PRIORITY: Readonly<Record<CronJobStatus, number>> = {
+  error: 0,
+  active: 1,
+  paused: 2,
+  completed: 3,
+};
+
+export function sortCronJobs(jobs: readonly CronJobItem[]): CronJobItem[] {
+  return [...jobs].sort((a, b) => {
+    const statusDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
+    if (statusDiff !== 0) return statusDiff;
+    const nextA = parseTimestampMs(a.nextRunAt);
+    const nextB = parseTimestampMs(b.nextRunAt);
+    if (nextA !== null && nextB !== null && nextA !== nextB) {
+      return nextA - nextB;
+    }
+    if (nextA !== null && nextB === null) return -1;
+    if (nextA === null && nextB !== null) return 1;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
+}
+
+export function validateCronJobDraft(draft: CronJobCreateDraft): {
+  readonly valid: boolean;
+  readonly errors: CronJobValidationErrors;
+} {
+  const errors: CronJobValidationErrors = {};
+  if (!draft.name.trim()) {
+    errors.name = 'required';
+  }
+  const scheduleCheck = validateCronSchedule(draft.schedule);
+  if (!scheduleCheck.valid) {
+    errors.schedule = scheduleCheck.reason ?? 'invalid_syntax';
+  }
+  if (!draft.prompt.trim()) {
+    errors.prompt = 'required';
+  }
+  if (draft.repeat !== undefined && draft.repeat.trim() !== '') {
+    const parsed = Number(draft.repeat.trim());
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      errors.repeat = 'invalid_repeat';
+    }
+  }
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}

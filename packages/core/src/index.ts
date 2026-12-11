@@ -70,6 +70,7 @@ export * from './session/displayKind.js';
 export * from './session/messageAttachments.js';
 export * from './session/deliverables.js';
 export * from './learning/learningConstellation.js';
+export * from './automation/index.js';
 export * from './viewport/sessionScrollMemory.js';
 export * from './viewport/adaptiveMedianEstimator.js';
 export * from './viewport/renderScrollDecision.js';

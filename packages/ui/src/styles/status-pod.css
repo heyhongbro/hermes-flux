@@ -53,7 +53,8 @@
 }
 
 #flux-inspector-pod[data-pod-mode="subagent"] > #react-right-pod-host,
-#flux-inspector-pod[data-pod-mode="files"] > #flux-inspector-files-host {
+#flux-inspector-pod[data-pod-mode="files"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #react-automation-host {
   flex: 1 1 0%;
   min-width: 0;
   width: 100%;
@@ -73,10 +74,15 @@
 }
 
 #flux-inspector-pod[data-pod-mode="files"] > #react-right-pod-host,
+#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="automation"]) > #react-automation-host,
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="status"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="status"] > #react-automation-host,
 #flux-inspector-pod[data-pod-mode="subagent"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="subagent"] > #react-automation-host,
 #flux-inspector-pod[data-pod-mode="closed"] > #react-right-pod-host,
-#flux-inspector-pod[data-pod-mode="closed"] > #flux-inspector-files-host {
+#flux-inspector-pod[data-pod-mode="closed"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="closed"] > #react-automation-host {
   display: none;
 }
 
@@ -148,6 +154,12 @@
     height: 100%;
     position: relative;
     align-items: stretch;
+  }
+
+  #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] {
+    flex: 0 0 min(var(--rail-w-right, 520px), 46vw);
+    width: min(var(--rail-w-right, 520px), 46vw);
+    min-width: 380px;
   }
 
   #flux-inspector-pod[data-pod-mode="files"]:has(.inspector-floating-window[data-artifacts-empty="true"]) {

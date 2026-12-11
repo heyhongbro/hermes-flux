@@ -51,12 +51,16 @@ import {
   loadFollowUpMode,
   type FollowUpMode,
 } from '@hermes-flux/ui';
-import type { ConversationWidthMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
+import type { AutomationViewTab, ConversationWidthMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
 
 import {
   normalizeWorkspacePath,
   scopedBotKey,
   scopedEntityKey,
+  type AutomationLoadState,
+  type BlueprintItem,
+  type CronJobItem,
+  type CronRunState,
   type FileTreeLoadState,
   type LearningDetailState,
   type LearningLoadState,
@@ -279,6 +283,15 @@ export interface AppState {
     expireTimer?: ReturnType<typeof setTimeout>;
   }>;
   pickedMention: { profile: string; token: string } | null;
+  isAutomationOpen: boolean;
+  automationTab: AutomationViewTab;
+  automationProfileFilter: string;
+  automationGatewayId: string;
+  automationJobsState: AutomationLoadState<readonly CronJobItem[]>;
+  automationBlueprintsState: AutomationLoadState<readonly BlueprintItem[]>;
+  automationRunStates: Record<string, CronRunState>;
+  automationPendingJobIds: string[];
+  automationGatewayRunning: boolean | undefined;
 }
 
 export const PRESENCE_LAYOUT_STORAGE_KEY = 'hermes_flux_presence_layout';
@@ -470,6 +483,15 @@ export function createInitialState(params: InitialStateParams): AppState {
     rollbackArmed: null,
     sideAgentCapsules: [],
     pickedMention: null,
+    isAutomationOpen: false,
+    automationTab: 'jobs',
+    automationProfileFilter: 'all',
+    automationGatewayId: '',
+    automationJobsState: { status: 'idle' },
+    automationBlueprintsState: { status: 'idle' },
+    automationRunStates: {},
+    automationPendingJobIds: [],
+    automationGatewayRunning: undefined,
   };
 }
 

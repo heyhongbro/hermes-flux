@@ -38,6 +38,15 @@ test('AppState 领域状态模型测试', async (t) => {
     assert.equal(state.artifactsSelectMode, false);
     assert.deepEqual(state.artifactsSelectedPaths, []);
     assert.deepEqual(state.settingsProjects, { status: 'idle' });
+    assert.equal(state.isAutomationOpen, false);
+    assert.equal(state.automationTab, 'jobs');
+    assert.equal(state.automationProfileFilter, 'all');
+    assert.equal(state.automationGatewayId, '');
+    assert.deepEqual(state.automationJobsState, { status: 'idle' });
+    assert.deepEqual(state.automationBlueprintsState, { status: 'idle' });
+    assert.deepEqual(state.automationRunStates, {});
+    assert.deepEqual(state.automationPendingJobIds, []);
+    assert.equal(state.automationGatewayRunning, undefined);
   });
 
   await t.test('1b. conversationWidth 冷启动确实经 localStorage 偏好加载并收敛脏值', () => {

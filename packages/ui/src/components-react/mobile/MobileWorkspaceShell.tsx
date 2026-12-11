@@ -53,6 +53,7 @@ import { MobileNewChatSheet } from './MobileNewChatSheet.js';
 import { MobileSubagentSheet } from './MobileSubagentSheet.js';
 import { MobileSettingsPage } from './MobileSettingsPage.js';
 import { MobileBotSubpagePanel, MobileBotWizardSheet } from './MobileBotSubpage.js';
+import type { MobileAutomationOverlayState } from '../automation/MobileAutomationScreen.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
 import { MediaLightbox } from '../conversation/MediaLightbox.js';
 
@@ -85,6 +86,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [approvalPickerOpen, setApprovalPickerOpen] = React.useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
+  const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
+  const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
 
   const dragRef = React.useRef<{
     active: boolean;
@@ -120,6 +123,15 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
     }
   }, [snapshot.newChatOpen]);
 
+  React.useEffect(() => {
+    if (snapshot.homeTab !== 'automation') {
+      setAutomationOverlay(null);
+    }
+    if (snapshot.homeTab !== 'chats' || snapshot.activePane !== 'home') {
+      setHubMenuOpen(false);
+    }
+  }, [snapshot.homeTab, snapshot.activePane]);
+
   const botWizardOpen = Boolean(snapshot.settingsSnapshot.botManagement?.wizard?.open);
   const mediaLightboxOpen = Boolean(snapshot.mediaLightbox && snapshot.mediaLightbox.items.length > 0);
   const anySheetOpen =
@@ -153,9 +165,11 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         newChatStep: snapshot.newChatStep,
         newChatProjectPickerOpen: projectPickerOpen,
         searchOpen: snapshot.searchOpen,
+        hubMenuOpen,
         settingsOpen: snapshot.settingsOpen,
         settingsSubpage: snapshot.settingsSubpage,
         botSubpage: snapshot.botSubpage,
+        automationOverlayOpen: Boolean(automationOverlay),
         inspectorReaderOpen: snapshot.inspectorReaderOpen,
       });
 
@@ -200,6 +214,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         case 'closeSearch':
           actions.onCloseSearch();
           break;
+        case 'closeHubMenu':
+          setHubMenuOpen(false);
+          break;
         case 'settingsBackToRoot':
           actions.onSelectSettingsSubpage(null);
           break;
@@ -208,6 +225,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           break;
         case 'botBackToRoot':
           actions.onSelectBotSubpage(null);
+          break;
+        case 'closeAutomationOverlay':
+          setAutomationOverlay(null);
           break;
         case 'closeInspectorReader':
           actions.onCloseInspectorReader();
@@ -223,7 +243,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen]);
 
   const isMobileOnboardingActive =
     !snapshot.gatewayConnected &&
@@ -235,7 +255,18 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
     !snapshot.settingsSnapshot.gateway.url.trim();
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
-    if (isMobileOnboardingActive || anySheetOpen || snapshot.settingsOpen || snapshot.searchOpen || snapshot.botSubpage !== null) return;
+    if (
+      isMobileOnboardingActive ||
+      anySheetOpen ||
+      snapshot.settingsOpen ||
+      snapshot.searchOpen ||
+      hubMenuOpen ||
+      snapshot.homeTab !== 'chats' ||
+      snapshot.botSubpage !== null ||
+      automationOverlay !== null
+    ) {
+      return;
+    }
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     if (shouldIgnoreSwipeTarget(event.target)) return;
 
@@ -399,6 +430,13 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             backgroundWaitingSummaries={snapshot.backgroundWaitingSummaries}
             resolveWaitingEntityLabel={resolveWaitingEntityLabel}
             onSelectWaitingSummary={actions.onSelectWaitingSummary}
+            automationSnapshot={snapshot.automationSnapshot}
+            automationActions={actions.automationActions}
+            automationOverlay={automationOverlay}
+            onChangeAutomationOverlay={setAutomationOverlay}
+            onOpenBotAutomation={actions.onOpenBotAutomation}
+            hubMenuOpen={hubMenuOpen}
+            onChangeHubMenuOpen={setHubMenuOpen}
           />
 
           <MobileConversationScreen

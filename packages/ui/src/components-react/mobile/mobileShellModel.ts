@@ -45,7 +45,7 @@ import {
 
 export type WorkspaceShellMode = 'mobile' | 'desktop';
 export type MobilePaneId = 'home' | 'stage' | 'inspector';
-export type MobileHomeTab = 'chats' | 'bots';
+export type MobileHomeTab = 'chats' | 'bots' | 'automation';
 export type MobileInspectorTab = 'artifacts' | 'diffs' | 'files' | 'memory';
 export type MobileAppearancePreference = 'dark' | 'light' | 'system';
 export type MobileSkinId = 'obsidian-gold' | 'jade-white';
@@ -592,9 +592,11 @@ export interface MobileBackNavState {
   newChatStep: MobileNewChatStep;
   newChatProjectPickerOpen?: boolean;
   searchOpen: boolean;
+  hubMenuOpen?: boolean;
   settingsOpen: boolean;
   settingsSubpage: MobileSettingsSubpage;
   botSubpage?: MobileBotSubpage;
+  automationOverlayOpen?: boolean;
   inspectorReaderOpen: boolean;
 }
 
@@ -611,9 +613,11 @@ export type MobileBackAction =
   | { handled: true; effect: 'newChatBackToCompose' }
   | { handled: true; effect: 'closeNewChatSheet' }
   | { handled: true; effect: 'closeSearch' }
+  | { handled: true; effect: 'closeHubMenu' }
   | { handled: true; effect: 'settingsBackToRoot' }
   | { handled: true; effect: 'closeSettings' }
   | { handled: true; effect: 'botBackToRoot' }
+  | { handled: true; effect: 'closeAutomationOverlay' }
   | { handled: true; effect: 'closeInspectorReader' }
   | { handled: true; effect: 'navigatePane'; nextPane: 'stage' | 'home' }
   | { handled: true; effect: 'switchHomeTab'; nextTab: 'chats' }
@@ -646,6 +650,7 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
     return { handled: true, effect: 'closeNewChatSheet' };
   }
   if (state.searchOpen) return { handled: true, effect: 'closeSearch' };
+  if (state.hubMenuOpen) return { handled: true, effect: 'closeHubMenu' };
   if (state.settingsOpen) {
     if (state.settingsSubpage !== null) {
       return { handled: true, effect: 'settingsBackToRoot' };
@@ -667,6 +672,12 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
   if (state.homeTab === 'bots') {
     if (state.botSubpage != null) {
       return { handled: true, effect: 'botBackToRoot' };
+    }
+    return { handled: true, effect: 'switchHomeTab', nextTab: 'chats' };
+  }
+  if (state.homeTab === 'automation') {
+    if (state.automationOverlayOpen) {
+      return { handled: true, effect: 'closeAutomationOverlay' };
     }
     return { handled: true, effect: 'switchHomeTab', nextTab: 'chats' };
   }

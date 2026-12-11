@@ -35,6 +35,7 @@ import type {
   MobilePaneId,
   MobileSettingsSubpage,
 } from './mobileShellModel.js';
+import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '../automation/types.js';
 
 export interface MobileModelOption {
   id: string;
@@ -203,6 +204,7 @@ export interface MobileWorkspaceSnapshot {
     answer?: string;
     status: string;
   }>;
+  automationSnapshot?: AutomationDashboardSnapshot;
 }
 
 export interface MobileWorkspaceActions {
@@ -297,6 +299,8 @@ export interface MobileWorkspaceActions {
   onSetAppearancePreference: (pref: MobileAppearancePreference) => void;
   onSetConversationOrgPrefs?: (patch: Partial<ConversationOrgPrefs>) => void;
   onRetryConnect?: () => void;
+  onOpenBotAutomation?: (botName: string) => void;
+  automationActions?: AutomationDashboardActions;
   settingsActions: SettingsActions;
 }
 

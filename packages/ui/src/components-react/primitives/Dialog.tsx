@@ -51,6 +51,7 @@ export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrim
         <DialogOverlay className={overlayClassName} />
         <DialogPrimitive.Content
           ref={ref}
+          data-flux-island=""
           className={cn(
             'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-window border border-border-subtle bg-popover p-6 text-foreground shadow-window focus:outline-none',
             className,

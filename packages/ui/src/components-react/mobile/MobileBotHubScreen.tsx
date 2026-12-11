@@ -24,6 +24,7 @@ import * as React from 'react';
 import {
   Blocks,
   Brain,
+  CalendarClock,
   Cpu,
   FileCode2,
   MessageSquare,
@@ -65,6 +66,8 @@ export interface MobileBotHubScreenProps {
   onSelectBotSubpage: (subpage: Exclude<MobileBotSubpage, null>) => void;
   onOpenBotChat: (botName: string, gatewayId?: string) => void;
   onOpenSettingsGateway: () => void;
+  onOpenBotAutomation?: (botName: string) => void;
+  botCronCount?: number;
   onHapticSelection?: () => void;
   settingsActions: SettingsActions;
 }
@@ -106,6 +109,8 @@ export function MobileBotHubScreen({
   onSelectBotSubpage,
   onOpenBotChat,
   onOpenSettingsGateway,
+  onOpenBotAutomation,
+  botCronCount = 0,
   onHapticSelection,
   settingsActions,
 }: MobileBotHubScreenProps): React.ReactElement {
@@ -604,6 +609,19 @@ export function MobileBotHubScreen({
                 testId="mobile-bot-row-memory"
                 onClick={() => onSelectBotSubpage('memory')}
               />
+              {onOpenBotAutomation ? (
+                <MobileMenuRow
+                  icon={<CalendarClock size={18} strokeWidth={1.85} />}
+                  title={t('automation.mobileBotRowTitle')}
+                  summary={
+                    botCronCount > 0
+                      ? t('automation.mobileBotRowSummary', { count: String(botCronCount) })
+                      : t('automation.mobileBotRowNone')
+                  }
+                  testId="mobile-bot-row-automation"
+                  onClick={() => onOpenBotAutomation(current.id)}
+                />
+              ) : null}
             </MobileMenuCard>
           </MobileMenuGroup>
         </div>

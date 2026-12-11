@@ -227,6 +227,7 @@ export {
 } from './components-react/onboarding/GatewayOnboardingFlow.js';
 export { mountGatewayOnboarding } from './components-react/onboarding/mount.js';
 export * from './components-react/learning/index.js';
+export * from './components-react/automation/index.js';
 export { getStatusBarSnapshot, getTitlebarSnapshot } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';
