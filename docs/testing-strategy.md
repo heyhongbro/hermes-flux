@@ -240,7 +240,9 @@ Every new feature test or bug regression must pass through this filter in order:
 Each repository closes its own L2 + L3 verification internally in CI without cross-repo coupling to client GUIs:
 - `hermes-flux-relay-plugin`: Python `unittest` (L2 + loopback mock gateway/control-plane L3 lifecycle) + Rust `cargo test`.
 - `flux-cloud-platform`: Control Plane HTTP API + SQLite WAL L2/L3 integration tests + `relay-pop` Rust `e2e_dataplane_l3`.
-- `hermes-flux`: Monorepo Gates/Unit/Formal (`L0–L5`) + `npm run test:e2e:l3` Playwright headless Chromium suite against ephemeral protocol-faithful Gateway & Cloud harnesses.
+- `hermes-flux`: Monorepo Gates/Unit/Formal (`L0–L5`) + `.github/workflows/e2e-l3.yml` running two headless jobs:
+  - `playwright-l3` (`npm run test:e2e:l3`): Playwright headless Chromium suite against ephemeral protocol-faithful Gateway & Cloud harnesses for fast UI geometry, fault-injection, and multi-gateway isolation verification.
+  - `real-hermes-gateway-l3` (`npm run test:e2e:l3:real`): Playwright headless Chromium driving a live `hermes-flux` client against an ephemeral upstream **`NousResearch/hermes-agent` (`nousresearch/hermes-agent:stable`)** Gateway process (`hermes serve`) backed by the deterministic local Mock OpenAI server (`e2e/l3/harness/mock-openai-server.mjs`).
 
 ### 10.3 Headless UI Testing Contract (`npm run test:e2e:l3`)
 

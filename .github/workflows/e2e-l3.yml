@@ -48,3 +48,122 @@ jobs:
             e2e/l3/.report
             e2e/l3/test-results
           retention-days: 7
+
+  real-hermes-gateway-l3:
+    name: L3 Real Upstream Hermes Gateway E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build packages & renderer
+        run: npm run build
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Start deterministic Mock OpenAI server
+        shell: bash
+        run: |
+          set -euo pipefail
+          nohup node e2e/l3/harness/mock-openai-server.mjs > e2e/l3/mock-openai.log 2>&1 &
+          echo $! > /tmp/mock-openai.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then
+              echo "Mock OpenAI server is ready."
+              exit 0
+            fi
+            sleep 0.5
+          done
+          cat e2e/l3/mock-openai.log || true
+          exit 1
+
+      - name: Prepare Hermes data dir & Mock LLM config
+        run: node e2e/l3/harness/prepare-real-gateway-config.mjs /tmp/hermes-e2e-data http://127.0.0.1:18080/v1
+
+      - name: Pull upstream Hermes Agent image and configure gateway password
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull nousresearch/hermes-agent:stable
+          printf '%s\n' 'l3-real-pass' | docker run --rm -i \
+            -v /tmp/hermes-e2e-data:/opt/data \
+            -e HERMES_UID="$(id -u)" \
+            -e HERMES_GID="$(id -g)" \
+            nousresearch/hermes-agent:stable \
+            dashboard password --username admin --password-stdin
+
+      - name: Start real upstream Hermes Gateway container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name hermes-real-gw --network host \
+            -v /tmp/hermes-e2e-data:/opt/data \
+            -e HERMES_UID="$(id -u)" \
+            -e HERMES_GID="$(id -g)" \
+            nousresearch/hermes-agent:stable \
+            serve --host 127.0.0.1 --port 9119
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:9119/api/status >/dev/null 2>&1; then
+              echo "Real Hermes Gateway is ready on 127.0.0.1:9119:"
+              curl -fsS http://127.0.0.1:9119/api/status
+              echo ""
+              exit 0
+            fi
+            running="$(docker inspect -f '{{.State.Running}}' hermes-real-gw 2>/dev/null || echo false)"
+            if [ "$running" != "true" ]; then
+              echo "Hermes Gateway container exited unexpectedly:"
+              docker logs hermes-real-gw || true
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "Timed out waiting for Hermes Gateway on 127.0.0.1:9119"
+          docker logs hermes-real-gw || true
+          exit 1
+
+      - name: Run Playwright E2E against real Hermes Gateway
+        env:
+          E2E_REAL_GATEWAY_URL: http://127.0.0.1:9119
+          E2E_REAL_GATEWAY_USER: admin
+          E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
+          E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
+        run: npm run test:e2e:l3:real
+
+      - name: Collect real Gateway & Mock OpenAI logs and cleanup
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          docker logs hermes-real-gw > e2e/l3/real-gateway.log 2>&1 || true
+          echo "=== Real Gateway log tail ==="
+          tail -n 80 e2e/l3/real-gateway.log || true
+          echo "=== Mock OpenAI log ==="
+          cat e2e/l3/mock-openai.log || true
+          docker rm -f hermes-real-gw >/dev/null 2>&1 || true
+          if [ -f /tmp/mock-openai.pid ]; then
+            kill "$(cat /tmp/mock-openai.pid)" >/dev/null 2>&1 || true
+          fi
+
+      - name: Upload real Gateway L3 report & logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-hermes-gateway-l3-report
+          path: |
+            e2e/l3/.report
+            e2e/l3/test-results
+            e2e/l3/real-gateway.log
+            e2e/l3/mock-openai.log
+          retention-days: 7
