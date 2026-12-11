@@ -573,15 +573,17 @@ test('CloudSettingsPanel signed-in: binding code, Agent/Manual tabs, polling cle
     mounted.rerender();
     assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-bind-section').length, 1);
 
-    // Generate client-issued binding code -> Agent prompt contains code, upgrade cache cleanup, Unix/Windows bind & Gateway restart hint
+    // Generate client-issued binding code -> Agent prompt contains code, mirror install scripts, Unix/Windows bind & no --start warning
     await findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-generate-code-btn')[0].props.onClick();
     mounted.rerender();
     await findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-copy-agent-prompt-btn')[0].props.onClick();
     assert.ok(copied[0].includes('hfr_preauth_secret_123456'));
-    assert.ok(copied[0].includes('~/.hermes/relay/bin/'));
+    assert.ok(copied[0].includes('https://www.hermesflux.com/install-relay.sh'));
+    assert.ok(copied[0].includes('https://www.hermesflux.com/install-relay.ps1'));
     assert.ok(copied[0].includes('hermes-flux-relay up --auth-key-stdin'));
     assert.ok(copied[0].includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin"));
     assert.ok(copied[0].includes('hermes-flux-relay serve'));
+    assert.ok(copied[0].includes('--start'));
 
     // Switch to Manual terminal tab
     const manualTabBtn = findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'manual')[0];
