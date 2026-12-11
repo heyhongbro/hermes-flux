@@ -1114,4 +1114,52 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   assert.equal(manageUpdates[0][1].endpoints.length, 3);
   assert.equal(findAll(manageView.tree, (n) => n.props?.['data-testid'] === 'gateway-add-address-dialog').length, 0);
   manageView.unmount();
+
+  // 5. LAN active route badge & MobileSettingsPage active route parity
+  const lanSnap = makeSnapshot({
+    gateways: [
+      {
+        id: 'gw_lan_1',
+        name: 'Home Box',
+        url: 'http://192.168.1.2:9119',
+        installId: 'inst_lan',
+        enabled: true,
+        status: 'connected',
+        routeKind: 'lan',
+        activeRouteKind: 'lan',
+        activeEndpointUrl: 'http://192.168.1.2:9119',
+        latencyMs: 6,
+        endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.2:9119', enabled: true }],
+        hasRelay: true,
+        relayInstanceId: 'inst_lan_relay',
+        activePopRegion: 'us-west',
+      },
+    ],
+  });
+  const lanDesktopHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: lanSnap,
+      actions: makeActions({}),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  assert.match(lanDesktopHtml, /data-testid="gateway-active-route-gw_lan_1"/);
+  assert.match(lanDesktopHtml, /当前局域网/);
+  assert.doesNotMatch(lanDesktopHtml, /us-west/, 'LAN active route must suppress POP region badge');
+
+  const mobileGatewayHtml = renderToStaticMarkup(
+    React.createElement(MobileSettingsPage, {
+      open: true,
+      subpage: 'cloud',
+      appearancePref: 'dark',
+      snapshot: relayActiveSnap,
+      onClose: () => {},
+      onSelectSubpage: () => {},
+      onSetAppearancePreference: () => {},
+      settingsActions: makeActions(),
+    }),
+  );
+  assert.match(mobileGatewayHtml, /data-testid="gateway-active-route-gw_direct_1"/);
+  assert.match(mobileGatewayHtml, /当前中继/);
+  assert.match(mobileGatewayHtml, /cn-east/);
 });

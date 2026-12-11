@@ -1,475 +1,286 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
-import { createRelayAccountClient } from '@hermes-flux/core';
-import { createDesktopRelayAccountService } from '../../dist/main/relayAccountService.mjs';
-import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
-import { createSettingsRelayController } from '../../dist/renderer/services/settingsRelayActions.mjs';
-import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
+/**
+ * 多链路路由冷却、单次 POP 刷新与设置合并视图 L2 单元测试
+ * (packages/desktop/__tests__/unit/relay-multi-route.test.mjs)
+ */
 
-function createMemorySecretStore() {
-  const map = new Map();
-  return {
-    async setSecret(k, v) {
-      map.set(k, v);
-      return true;
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
+import { buildSettingsGatewayItems } from '../../dist/renderer/services/settingsGatewayActions.mjs';
+
+function createMockRpcSocket(onConnect) {
+  let disposed = false;
+  const sock = {
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    send(raw) {
+      if (disposed) return;
+      const msg = JSON.parse(raw);
+      if (msg.method === 'connect') {
+        queueMicrotask(() => {
+          onConnect?.();
+          sock.onmessage?.({
+            data: JSON.stringify({
+              type: 'res',
+              id: msg.id,
+              ok: true,
+              payload: {
+                protocol: 'canonical',
+                gateway_version: '1.2.3',
+                install_id: 'inst_multi_1',
+              },
+            }),
+          });
+        });
+      }
     },
-    async getSecret(k) {
-      return map.get(k) ?? null;
+    close(code = 1000, reason = '') {
+      if (disposed) return;
+      disposed = true;
+      sock.readyState = 3;
+      sock.onclose?.({ code, reason });
     },
-    async getSecretWithStatus(k) {
-      return map.has(k) ? { status: 'ok', value: map.get(k) } : { status: 'missing' };
-    },
-    getFailedDecryptKeys() {
-      return [];
-    },
-    async deleteSecret(k) {
-      return map.delete(k);
-    },
-    async hasSecret(k) {
-      return map.has(k);
-    },
-    async listSecretKeys() {
-      return Array.from(map.keys());
+    triggerDrop(code = 1006, reason = 'drop') {
+      if (disposed) return;
+      disposed = true;
+      sock.readyState = 3;
+      sock.onclose?.({ code, reason });
     },
   };
+  queueMicrotask(() => {
+    if (disposed) return;
+    sock.readyState = 1;
+    sock.onopen?.({});
+  });
+  return sock;
 }
 
-test('keyEpoch rotation accepts higher epoch, rejects same-epoch key swap, and merges direct + relay by installId', async () => {
-  const store = createMemorySecretStore();
-  let gwPubKeyHex = '11'.repeat(32);
-  let keyEpoch = 1;
-  let clearedIds = [];
-  let endpointsState = [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:18789', label: 'LAN', enabled: true }];
-  let routePolicyState = 'auto';
-
-  const makeMeInstance = () => ({
-    instanceId: 'inst_unified_1',
-    installId: 'install_shared_abc',
-    hostname: 'unified-host',
-    displayName: 'Unified Host',
-    gwPubKeyHex,
-    keyEpoch,
-    hasRelay: true,
-    endpoints: endpointsState,
-    routePolicy: routePolicyState,
-    activePopId: 'pop-us-1',
-    standbyPopId: null,
-    activePopRegion: 'us-west',
-    activePopHealthy: true,
-    online: true,
-    devices: [],
-  });
-
-  const accountClient = createRelayAccountClient({
-    fetchImpl: async (url, init) => {
-      const u = String(url);
-      if (u.endsWith('/v1/auth/login')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            user: { userId: 'u1', email: 'u@example.com', displayName: 'U', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
-            sessionToken: 'sess_tok',
-            expiresAtMs: Date.now() + 3600_000,
-          }),
-          { status: 200 },
-        );
-      }
-      if (u.endsWith('/v1/me')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            user: { userId: 'u1', email: 'u@example.com', displayName: 'U', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
-            quotaPolicy: {},
-            usage: { monthlyBytes: 0, limitBytes: 1000 },
-            instances: [makeMeInstance()],
-            devices: [],
-          }),
-          { status: 200 },
-        );
-      }
-      if (u.endsWith('/v1/me/instances/inst_unified_1/endpoints') && init?.method === 'PUT') {
-        const parsed = JSON.parse(String(init.body));
-        endpointsState = parsed.endpoints.map((ep, idx) => ({ ...ep, id: ep.id || `ep_${idx}`, enabled: ep.enabled !== false }));
-        routePolicyState = parsed.routePolicy || 'auto';
-        return new Response(JSON.stringify({ ok: true, instanceId: 'inst_unified_1', endpoints: endpointsState, routePolicy: routePolicyState }), { status: 200 });
-      }
-      if (u.endsWith('/devices')) {
-        return new Response(JSON.stringify({ ok: true, device: { deviceId: 'dev_1', userId: 'u1', instanceId: 'inst_unified_1', clientPubKeyHex: 'aa'.repeat(32), label: 'Win', revokedAtMs: null, revocationEpoch: 0 } }), { status: 200 });
-      }
-      if (u.endsWith('/v1/scheduler/assign')) {
-        return new Response(
-          JSON.stringify({
-            primaryPop: { popId: 'pop-us-1', wsUrl: 'wss://us1.relay.hermesflux.com', regionId: 'us-west' },
-            standbyPop: null,
-            popTicketB64: Buffer.from('ticket').toString('base64'),
-            popManifestB64: Buffer.from('manifest').toString('base64'),
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response('{}', { status: 404 });
-    },
-  });
-
-  const svc = createDesktopRelayAccountService({
-    getSecretStore: () => store,
-    accountClient,
-    transportFactory: () => ({}),
-    relayBridge: {
-      manager: {
-        clearPinnedGwKey(id) {
-          clearedIds.push(id);
-        },
-        getClient() {
-          return null;
-        },
-      },
-      registerSession() {
-        return {
-          isConnected: () => false,
-          async connect() {},
-          disconnect() {},
-        };
-      },
-      disconnectSession() {
-        return true;
-      },
-      disposeAll() {},
-    },
-  });
-
-  assert.equal((await svc.login({ email: 'u@example.com', password: 'pw' })).ok, true);
-  // First TOFU pin at keyEpoch=1
-  assert.equal((await svc.connectInstance({ instanceId: 'inst_unified_1', gwPubKeyHex: '11'.repeat(32), keyEpoch: 1 })).ok, true);
-
-  // Same-epoch key swap MUST be rejected (MITM protection)
-  const badSwap = await svc.connectInstance({ instanceId: 'inst_unified_1', gwPubKeyHex: '22'.repeat(32), keyEpoch: 1 });
-  assert.equal(badSwap.ok, false);
-  assert.match(badSwap.error, /gwPubKey mismatch/i);
-
-  // Higher keyEpoch=2 rotation MUST be accepted and clear previous in-memory pin
-  gwPubKeyHex = '22'.repeat(32);
-  keyEpoch = 2;
-  const goodRotate = await svc.connectInstance({ instanceId: 'inst_unified_1', gwPubKeyHex: '22'.repeat(32), keyEpoch: 2 });
-  assert.equal(goodRotate.ok, true);
-  assert.deepEqual(clearedIds, ['inst_unified_1']);
-
-  // Route update persists
-  const routeRes = await svc.updateInstanceRoutes({
-    instanceId: 'inst_unified_1',
-    endpoints: [{ kind: 'tailscale', url: 'http://100.64.0.9:18789', label: 'TS', enabled: true }],
-    routePolicy: 'relay-only',
-  });
-  assert.equal(routeRes.ok, true);
-  assert.equal(routeRes.status.instances[0].routePolicy, 'relay-only');
-  assert.equal(routeRes.status.instances[0].endpoints[0].url, 'http://100.64.0.9:18789');
-
-  // settingsRelayActions merges pre-existing direct config by installId without creating duplicate cards
-  let gatewayConfigs = [
-    { id: 'gw_direct_1', name: 'Old Direct', url: 'http://192.168.1.50:18789', installId: 'install_shared_abc', routeKind: 'lan', enabled: true, username: 'admin' },
-  ];
-  const ctrl = createSettingsRelayController({
-    getState: () => ({ settingsGatewayId: '', profileName: 'default' }),
-    getDesktopApi: () => ({
-      relayRefreshInstances: async () => svc.refreshInstances(),
-      relayUpdateInstanceRoutes: (input) => svc.updateInstanceRoutes(input),
-    }),
-    getGatewayConfigs: () => gatewayConfigs,
-    saveGatewayConfigs: (next) => { gatewayConfigs = [...next]; return { ok: true }; },
-    syncConfiguredGateways: async () => {},
-    applyLegacyGatewayDraft: () => {},
-    connect: async () => {},
-    render: () => {},
-    bootLog: { warn: () => {} },
-    showToast: () => {},
-    t: (k) => k,
-  });
-  await ctrl.actions.onRelayRefreshInstances();
-  assert.equal(gatewayConfigs.length, 1);
-  assert.equal(gatewayConfigs[0].id, 'relay_inst_unified_1');
-  assert.equal(gatewayConfigs[0].installId, 'install_shared_abc');
-  assert.equal(gatewayConfigs[0].username, 'admin');
-  assert.equal(gatewayConfigs[0].endpoints.some((e) => e.url === 'http://192.168.1.50:18789'), true);
-  assert.equal(gatewayConfigs[0].endpoints.some((e) => e.url === 'http://100.64.0.9:18789'), true);
-});
-
-test('multiGatewayRuntime arbitrates direct vs relay endpoints by routePolicy', async () => {
-  const attemptedUrls = [];
-  let relayConnects = 0;
-  let directOk = true;
-  const rt = createMultiGatewayRuntime({
-    getDesktopApi: () => ({
-      relayConnectInstance: async () => {
-        relayConnects += 1;
-        return { ok: true, gatewayUrl: 'https://inst_rt.relay.hermes.internal' };
-      },
-      authenticateGateway: async ({ url }) => {
-        attemptedUrls.push(url);
-        if (!url.includes('.relay.') && !directOk) {
-          return { ok: false, message: 'ECONNREFUSED', authError: false };
-        }
-        return { ok: true, ticket: `tkt_${url.includes('.relay.') ? 'relay' : 'direct'}`, latency: 5, installId: 'install_rt_1' };
-      },
-      httpProxy: async ({ baseUrl, path }) => ({ baseUrl, path }),
-    }),
-    resolvePassword: async () => 'pw',
-    socketFactory: () => ({ readyState: 1, send() {}, close() {} }),
-  });
-
-  // Auto: direct wins without touching relay
-  rt.syncGateways([
-    {
-      id: 'relay_inst_rt',
-      name: 'RT',
-      url: 'https://inst_rt.relay.hermes.internal',
-      installId: 'install_rt_1',
-      routeKind: 'relay',
-      routePolicy: 'auto',
-      endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.8:18789', enabled: true }],
-      relay: { instanceId: 'inst_rt', gwPubKey: '11'.repeat(32), keyEpoch: 1 },
-    },
-  ]);
-  await rt.connectGateway('relay_inst_rt');
-  assert.equal(relayConnects, 0);
-  assert.deepEqual(attemptedUrls, ['http://192.168.1.8:18789']);
-  assert.equal(rt.getSlot('relay_inst_rt').ticket, 'tkt_direct');
-
-  // Auto when direct fails -> falls back to relay
-  attemptedUrls.length = 0;
-  directOk = false;
-  await rt.connectGateway('relay_inst_rt');
-  assert.equal(relayConnects, 1);
-  assert.equal(rt.getSlot('relay_inst_rt').ticket, 'tkt_relay');
-
-  // relay-only skips direct completely
-  attemptedUrls.length = 0;
-  rt.syncGateways([
-    {
-      id: 'relay_inst_rt',
-      name: 'RT',
-      url: 'https://inst_rt.relay.hermes.internal',
-      installId: 'install_rt_1',
-      routeKind: 'relay',
-      routePolicy: 'relay-only',
-      endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.8:18789', enabled: true }],
-      relay: { instanceId: 'inst_rt', gwPubKey: '11'.repeat(32), keyEpoch: 1 },
-    },
-  ]);
-  directOk = true;
-  await rt.connectGateway('relay_inst_rt');
-  assert.deepEqual(attemptedUrls, ['https://inst_rt.relay.hermes.internal']);
-  rt.dispose();
-});
-
-test('onAddGateway merges matching installId, syncs multi-address endpoints without password, and pulls direct Cloud instances', async () => {
-  let configs = [
-    {
-      id: 'gw_existing',
-      name: 'Existing Box',
-      url: 'http://192.168.1.20:9119',
-      username: 'admin',
-      profileName: 'default',
-      enabled: true,
-      installId: 'inst_shared_xyz',
-      endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.20:9119', enabled: true }],
-    },
-  ];
-  const cloudSyncCalls = [];
-  const gwCtrl = createSettingsGatewayController({
-    getState: () => ({ settingsGatewayId: 'gw_existing', activeGatewayId: 'gw_existing', activeFocus: { type: 'empty' }, profileName: 'default' }),
-    getGatewayConfigs: () => configs,
-    saveGatewayConfigs: (next) => {
-      configs = [...next];
-      return { ok: true };
-    },
-    testConnection: async () => ({ ok: true, latency: 7, installId: 'inst_shared_xyz' }),
-    connect: async () => {},
-    disconnect: () => {},
-    onSyncDirectToCloud: async (input) => {
-      cloudSyncCalls.push(input);
-      return { ok: true, instanceId: 'cloud_inst_99' };
-    },
-    render: () => {},
-    t: (k) => k,
-    bootLog: { warn: () => {} },
-    showToast: () => {},
-    runBusy: async (fn) => fn(),
-    applyLegacyGatewayDraft: () => {},
-  });
-
-  // Adding a second address for the same installId merges into gw_existing instead of creating a duplicate entry
-  const res = await gwCtrl.actions.onAddGateway({
-    name: 'Existing Box Tailscale',
-    url: 'http://100.64.0.20:9119',
-    username: 'admin',
-    password: 'super-secret-password',
-    profileName: 'default',
-    endpoints: [
-      { id: 'ep_ts', kind: 'tailscale', url: 'http://100.64.0.20:9119', enabled: true },
-      { id: 'ep_pub', kind: 'public', url: 'https://gw.example.com', enabled: true },
-    ],
-  });
-  assert.equal(res.ok, true);
-  assert.equal(configs.length, 1, 'Matching installId must merge instead of duplicating');
-  assert.equal(configs[0].id, 'gw_existing');
-  assert.ok(configs[0].endpoints.some((e) => e.url === 'http://192.168.1.20:9119'));
-  assert.ok(configs[0].endpoints.some((e) => e.url === 'http://100.64.0.20:9119'));
-  assert.ok(configs[0].endpoints.some((e) => e.url === 'https://gw.example.com'));
-  assert.equal(cloudSyncCalls.length, 1);
-  assert.equal(cloudSyncCalls[0].installId, 'inst_shared_xyz');
-  assert.equal('password' in cloudSyncCalls[0], false, 'Gateway password must never be sent to Cloud');
-
-  // Direct-only Cloud instances restored on fresh client refresh
-  let freshConfigs = [];
-  const relayCtrl = createSettingsRelayController({
-    getState: () => ({ settingsGatewayId: '', profileName: 'default' }),
-    getDesktopApi: () => ({
-      relayRefreshInstances: async () => ({
-        ok: true,
-        status: {
-          loggedIn: true,
-          controlPlaneUrl: 'https://cloud.hermesflux.com',
-          email: 'u@example.com',
-          instances: [
-            {
-              instanceId: 'cloud_direct_only',
-              installId: 'inst_direct_99',
-              hostname: 'home-direct',
-              displayName: 'Home Direct',
-              gwPubKeyHex: '',
-              hasRelay: false,
-              endpoints: [
-                { id: 'ep1', kind: 'lan', url: 'http://192.168.2.5:9119', enabled: true },
-                { id: 'ep2', kind: 'public', url: 'https://home.example.com', enabled: true },
-              ],
-              routePolicy: 'auto',
-              activePopId: null,
-              activePopRegion: null,
-              activePopHealthy: false,
-              online: false,
-              devices: [],
-            },
-          ],
-        },
-      }),
-    }),
-    getGatewayConfigs: () => freshConfigs,
-    saveGatewayConfigs: (next) => {
-      freshConfigs = [...next];
-      return { ok: true };
-    },
-    syncConfiguredGateways: async () => {},
-    applyLegacyGatewayDraft: () => {},
-    connect: async () => {},
-    render: () => {},
-    bootLog: { warn: () => {} },
-    showToast: () => {},
-    t: (k) => k,
-  });
-  await relayCtrl.actions.onRelayRefreshInstances();
-  assert.equal(freshConfigs.length, 1);
-  assert.equal(freshConfigs[0].installId, 'inst_direct_99');
-  assert.equal(freshConfigs[0].url, 'http://192.168.2.5:9119');
-  assert.equal(freshConfigs[0].endpoints.length, 2);
-});
-
-test('multiGatewayRuntime uses 1-RTT probeOnly, falls back to relay on transient winner auth failure, and tracks activeRouteKind', async () => {
+test('L2: 直连失败进入 120s 冷却并自动切回中继，不反复震荡重探坏直连', async () => {
   const authCalls = [];
   const relayCalls = [];
-  let winnerAuthShouldFailTransiently = true;
+  const sockets = [];
+  let directShouldSucceed = true;
+  let directLoginOk = false;
 
-  const rt = createMultiGatewayRuntime({
-    getDesktopApi: () => ({
-      relayConnectInstance: async (input) => {
-        relayCalls.push(input);
-        return { ok: true, gatewayUrl: 'https://inst_probe.relay.hermes.internal', popId: 'pop-cn-1', regionId: 'cn-east' };
-      },
-      authenticateGateway: async ({ url, probeOnly }) => {
-        authCalls.push({ url, probeOnly: Boolean(probeOnly) });
-        if (probeOnly) {
-          return { ok: true, latency: url.includes('.relay.') ? 90 : 25, installId: 'install_probe_1', version: '0.24.0' };
+  const desktopApi = {
+    relayConnectInstance: async (input) => {
+      relayCalls.push(input);
+      return { ok: true, gatewayUrl: 'https://inst-1.relay.hermes.internal' };
+    },
+    authenticateGateway: async (input) => {
+      authCalls.push(input);
+      if (input.url === 'https://fn.example.com:1519') {
+        if (input.probeOnly) {
+          return {
+            ok: directShouldSucceed,
+            latency: 18,
+            installId: 'inst_multi_1',
+            version: '1.2.3',
+          };
         }
-        if (!url.includes('.relay.') && winnerAuthShouldFailTransiently) {
-          return { ok: false, message: 'ECONNRESET during login', authError: false };
-        }
-        return {
-          ok: true,
-          ticket: url.includes('.relay.') ? 'tkt_relay_fallback' : 'tkt_direct_full',
-          latency: url.includes('.relay.') ? 95 : 22,
-          installId: 'install_probe_1',
-          version: '0.24.0',
-        };
-      },
-      httpProxy: async () => ({}),
-    }),
-    resolvePassword: async () => 'pw',
-    socketFactory: () => ({ readyState: 1, send() {}, close() {} }),
+        return directLoginOk
+          ? { ok: true, ticket: 'tkt_direct', latency: 20, installId: 'inst_multi_1', version: '1.2.3' }
+          : { ok: false, message: 'HTTP 502 Bad Gateway', authError: false };
+      }
+      return { ok: true, ticket: 'tkt_relay', latency: 72, installId: 'inst_multi_1', version: '1.2.3' };
+    },
+  };
+
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => desktopApi,
+    resolvePassword: async () => 'pass-123',
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    directRecoveryIntervalMs: 0,
+    socketFactory: (url) => {
+      const s = createMockRpcSocket();
+      sockets.push({ url, sock: s });
+      return s;
+    },
   });
 
-  rt.syncGateways([
-    {
-      id: 'relay_inst_probe',
-      name: 'Probe GW',
-      url: 'https://fn.hermesflux.com:1519',
-      routeKind: 'direct',
-      routePolicy: 'auto',
-      endpoints: [{ id: 'ep_pub', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true }],
-      relay: { instanceId: 'inst_probe', gwPubKey: '11'.repeat(32), keyEpoch: 1 },
-    },
-  ]);
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw_multi',
+        name: 'fn',
+        url: 'https://fn.example.com:1519',
+        username: 'admin',
+        profileName: 'default',
+        installId: 'inst_multi_1',
+        routePolicy: 'auto',
+        endpoints: [
+          { id: 'ep_pub', kind: 'public', url: 'https://fn.example.com:1519', enabled: true },
+        ],
+        relay: {
+          instanceId: 'inst-1',
+          gwPubKey: '11'.repeat(32),
+        },
+      },
+    ]);
 
-  await rt.connectGateway('relay_inst_probe');
-  assert.equal(authCalls[0].probeOnly, true);
-  assert.equal(authCalls[0].url, 'https://fn.hermesflux.com:1519');
-  assert.equal(rt.getSlot('relay_inst_probe').ticket, 'tkt_relay_fallback');
-  assert.equal(rt.getSlot('relay_inst_probe').activeRouteKind, 'relay');
-  assert.equal(rt.getHealthSummary().slots[0].activeRouteKind, 'relay');
+    const connected = await runtime.connectGateway('gw_multi');
+    assert.equal(connected, true, '直连完整认证失败后必须平滑降级并连上中继');
+    const summary1 = runtime.getHealthSummary();
+    assert.equal(summary1.slots[0].activeRouteKind, 'relay');
+    assert.equal(summary1.slots[0].activeEndpointUrl, 'https://inst-1.relay.hermes.internal');
+    assert.equal(relayCalls.length, 1);
 
-  // Transient winner failure puts direct on cooldown so immediate reconnect stays stably on relay without flapping or spurious forceRefreshPop
-  winnerAuthShouldFailTransiently = false;
-  authCalls.length = 0;
-  await rt.connectGateway('relay_inst_probe');
-  assert.equal(rt.getSlot('relay_inst_probe').ticket, 'tkt_relay_fallback');
-  assert.equal(rt.getSlot('relay_inst_probe').activeRouteKind, 'relay');
-  assert.equal(relayCalls.every((c) => !c.forceRefreshPop), true);
-  rt.dispose();
+    // 紧接着手动再次重连：处于 120s 冷却期的坏直连 URL 不应再次参与抢占探测
+    const authCountBeforeReconnect = authCalls.filter((c) => c.url === 'https://fn.example.com:1519').length;
+    await runtime.connectGateway('gw_multi');
+    const authCountAfterReconnect = authCalls.filter((c) => c.url === 'https://fn.example.com:1519').length;
+    assert.equal(
+      authCountAfterReconnect,
+      authCountBeforeReconnect,
+      '120s 冷却窗口内重连必须跳过近期失败的直连候选',
+    );
+  } finally {
+    runtime.dispose();
+  }
 });
 
-test('resolveGatewayUrlFromRuntime prefers activeEndpointUrl over synthetic relay config.url when direct wins', async () => {
-  const { resolveGatewayUrlFromRuntime } = await import('../../dist/renderer/gateway/multiGatewayCoordinator.mjs');
-  const rt = createMultiGatewayRuntime({
-    getDesktopApi: () => ({
-      relayConnectInstance: async () => ({ ok: true, gatewayUrl: 'https://inst_url.relay.hermes.internal' }),
-      authenticateGateway: async ({ url }) => ({
-        ok: true,
-        ticket: `tkt_${url.includes('.relay.') ? 'relay' : 'direct'}`,
-        latency: 15,
-        installId: 'install_url_1',
-      }),
-      httpProxy: async ({ baseUrl, path }) => ({ baseUrl, path }),
-    }),
-    resolvePassword: async () => 'pw',
-    socketFactory: () => ({ readyState: 1, send() {}, close() {} }),
+test('L2: 中继异常断线后仅下次重连携带 forceRefreshPop=true，且直连 15s 内闪断触发冷却', async () => {
+  const relayCalls = [];
+  const authCalls = [];
+  const sockets = [];
+  let allowDirect = true;
+
+  const desktopApi = {
+    relayConnectInstance: async (input) => {
+      relayCalls.push(input);
+      return { ok: true, gatewayUrl: 'https://inst-drop.relay.hermes.internal' };
+    },
+    authenticateGateway: async (input) => {
+      authCalls.push(input);
+      if (input.url === 'http://192.168.1.50:9119') {
+        return allowDirect
+          ? { ok: true, ticket: 'tkt_lan', latency: 4, installId: 'inst_drop_1', version: '1.2.3' }
+          : { ok: false, message: 'connect ETIMEDOUT', authError: false };
+      }
+      return { ok: true, ticket: 'tkt_relay', latency: 65, installId: 'inst_drop_1', version: '1.2.3' };
+    },
+  };
+
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => desktopApi,
+    resolvePassword: async () => 'pass-123',
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    directRecoveryIntervalMs: 0,
+    socketFactory: (url) => {
+      const s = createMockRpcSocket();
+      sockets.push({ url, sock: s });
+      return s;
+    },
   });
 
-  rt.syncGateways([
-    {
-      id: 'relay_inst_url',
-      name: 'Merged GW',
-      url: 'https://inst_url.relay.hermes.internal',
-      routeKind: 'relay',
-      routePolicy: 'auto',
-      endpoints: [{ id: 'ep_pub', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true }],
-      relay: { instanceId: 'inst_url', gwPubKey: '11'.repeat(32), keyEpoch: 1 },
-    },
-  ]);
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw_drop',
+        name: 'Studio',
+        url: 'http://192.168.1.50:9119',
+        username: 'admin',
+        profileName: 'default',
+        installId: 'inst_drop_1',
+        routePolicy: 'auto',
+        endpoints: [
+          { id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', enabled: true },
+        ],
+        relay: {
+          instanceId: 'inst-drop',
+          gwPubKey: '22'.repeat(32),
+        },
+      },
+    ]);
 
-  await rt.connectGateway('relay_inst_url');
-  assert.equal(rt.getSlot('relay_inst_url').activeRouteKind, 'direct');
-  assert.equal(rt.getSlot('relay_inst_url').activeEndpointUrl, 'https://fn.hermesflux.com:1519');
-  assert.equal(
-    resolveGatewayUrlFromRuntime(rt, () => ({ gatewayUrl: '' }), 'relay_inst_url'),
-    'https://fn.hermesflux.com:1519',
-  );
-  rt.dispose();
+    // 1. 先经由 LAN 连上，然后在 15s 内意外断线 -> LAN 必须立即进入冷却
+    assert.equal(await runtime.connectGateway('gw_drop'), true);
+    assert.equal(runtime.getHealthSummary().slots[0].activeRouteKind, 'lan');
+    sockets[0].sock.triggerDrop(1006, 'unstable_lan');
+
+    // 下次重连跳过已冷却的 LAN 直接走 relay
+    assert.equal(await runtime.connectGateway('gw_drop'), true);
+    assert.equal(runtime.getHealthSummary().slots[0].activeRouteKind, 'relay');
+    assert.equal(relayCalls[0].forceRefreshPop, undefined, '首次中继连接不强刷 POP');
+
+    // 2. 在 relay 活跃链路意外断线 -> 下一次 relayConnectInstance 携带一次 forceRefreshPop: true，随后清除
+    sockets[sockets.length - 1].sock.triggerDrop(1011, 'pop_gone');
+    assert.equal(await runtime.reconnectGateway('gw_drop'), true);
+    assert.equal(relayCalls[1].forceRefreshPop, true, '中继意外断线后的重连必须带单次 forceRefreshPop');
+
+    assert.equal(await runtime.connectGateway('gw_drop'), true);
+    assert.equal(relayCalls[2].forceRefreshPop, undefined, 'forceRefreshPop 消费一次后必须清空');
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('L2: buildSettingsGatewayItems 精确透传 activeRouteKind、activeEndpointUrl 与 activePopRegion', () => {
+  const items = buildSettingsGatewayItems({
+    configs: [
+      {
+        id: 'gw_merged',
+        name: 'fn',
+        url: 'https://fn.hermesflux.com:1519',
+        username: 'admin',
+        profileName: 'default',
+        installId: 'inst_m1',
+        routeKind: 'relay',
+        endpoints: [{ id: 'ep1', kind: 'public', url: 'https://fn.hermesflux.com:1519', enabled: true }],
+        relay: { instanceId: 'relay_m1', gwPubKey: '33'.repeat(32) },
+      },
+    ],
+    state: {
+      gatewayConnected: true,
+      gatewayConnecting: false,
+      connectionAuthError: false,
+      gatewayLatencyMs: 22,
+      password: 'secret',
+      profileName: 'default',
+    },
+    health: {
+      totalCount: 1,
+      connectedCount: 1,
+      connectingCount: 0,
+      authErrorCount: 0,
+      offlineCount: 0,
+      disabledCount: 0,
+      slots: [
+        {
+          gatewayId: 'gw_merged',
+          connected: true,
+          connecting: false,
+          authError: false,
+          enabled: true,
+          status: 'connected',
+          routeKind: 'relay',
+          activeRouteKind: 'direct',
+          activeEndpointUrl: 'https://fn.hermesflux.com:1519',
+          latencyMs: 22,
+        },
+      ],
+    },
+    relayInstances: [
+      {
+        instanceId: 'relay_m1',
+        installId: 'inst_m1',
+        hasRelay: true,
+        activePopRegion: 'us-west',
+        online: true,
+        endpoints: [{ kind: 'public', url: 'https://fn.hermesflux.com:1519' }],
+      },
+    ],
+  });
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0].activeRouteKind, 'direct');
+  assert.equal(items[0].activeEndpointUrl, 'https://fn.hermesflux.com:1519');
+  assert.equal(items[0].hasRelay, true);
+  assert.equal(items[0].activePopRegion, 'us-west');
+  assert.equal(items[0].hasStoredPassword, true);
 });

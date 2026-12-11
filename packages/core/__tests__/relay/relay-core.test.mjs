@@ -28,6 +28,8 @@ import {
   rekeyAesGcm256,
   RelayTunnelManager,
   SubstreamFrameAccumulator,
+  WS_CLOSE_GATEWAY_MIGRATED,
+  WS_CLOSE_GATEWAY_OFFLINE,
   YAMUX_FLAG_FIN,
   YAMUX_FLAG_SYN,
   YAMUX_TYPE_DATA,
@@ -1025,5 +1027,67 @@ test('RelayTunnelClient pauses uplink sends when sessionCredit is exhausted and 
   await closedPromise;
   assert.equal(client.isConnected(), false);
 
+  mgr.disposeAll();
+});
+
+test('L1: RelayTunnelClient 4011/4012 closes trigger onTunnelInvalidated without permanent lock', async () => {
+  const gwPub = hexToBytes(V.noise_ik_full.s_r_pub_hex);
+  const clientPriv = hexToBytes(V.noise_ik_full.s_i_priv_hex);
+  const clientPub = hexToBytes(V.noise_ik_full.s_i_pub_hex);
+  const invalidations = [];
+  let revokedCalled = false;
+  let displacedCalled = false;
+  let onCloseCb = () => {};
+
+  const mgr = new RelayTunnelManager();
+  const client = mgr.registerSession({
+    instanceId: 'inst_close_codes',
+    popWsUrl: 'ws://mock.local',
+    popTicket: Uint8Array.of(1, 2),
+    clientPrivKey: clientPriv,
+    clientPubKey: clientPub,
+    gwPubKey: gwPub,
+    onRevoked: () => {
+      revokedCalled = true;
+    },
+    onDisplaced: () => {
+      displacedCalled = true;
+    },
+    onTunnelInvalidated: (code, reason) => {
+      invalidations.push({ code, reason });
+    },
+    transportFactory: () => ({
+      sendBinary: () => {},
+      close: (code = 1000, reason = '') => onCloseCb(code, reason),
+      onOpen: (h) => {
+        queueMicrotask(() => h());
+        return () => {};
+      },
+      onBinaryMessage: () => () => {},
+      onClose: (h) => {
+        onCloseCb = h;
+        return () => {};
+      },
+      onError: () => () => {},
+    }),
+  });
+
+  await assert.rejects(() => {
+    const p = client.connect();
+    queueMicrotask(() => onCloseCb(WS_CLOSE_GATEWAY_OFFLINE, 'GATEWAY_OFFLINE'));
+    return p;
+  });
+  await assert.rejects(() => {
+    const p = client.connect();
+    queueMicrotask(() => onCloseCb(WS_CLOSE_GATEWAY_MIGRATED, 'GATEWAY_MIGRATED'));
+    return p;
+  });
+
+  assert.equal(revokedCalled, false);
+  assert.equal(displacedCalled, false);
+  assert.deepEqual(invalidations, [
+    { code: 4011, reason: 'GATEWAY_OFFLINE' },
+    { code: 4012, reason: 'GATEWAY_MIGRATED' },
+  ]);
   mgr.disposeAll();
 });

@@ -109,6 +109,28 @@ test('evaluateRouteMerge merges matching installId+fingerprint and blocks cloned
   );
 });
 
+test('L1: sortRouteCandidates orders custom-direct -> lan -> tailscale -> relay and honors priority', () => {
+  const ordered = sortRouteCandidates([
+    { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
+    { kind: 'custom-direct', target: 'https://fn.example.com:1519' },
+    { kind: 'tailscale', target: 'http://100.64.0.2:9119' },
+    { kind: 'lan', target: 'http://192.168.1.50:9119' },
+  ]);
+  assert.deepEqual(
+    ordered.map((c) => c.kind),
+    ['custom-direct', 'lan', 'tailscale', 'relay'],
+  );
+
+  const customPriority = sortRouteCandidates([
+    { kind: 'custom-direct', target: 'https://slow.example.com', priority: 20 },
+    { kind: 'custom-direct', target: 'https://fast.example.com', priority: 5 },
+  ]);
+  assert.deepEqual(
+    customPriority.map((c) => c.target),
+    ['https://fast.example.com', 'https://slow.example.com'],
+  );
+});
+
 test('arbitrateRoute preserves typed probe metadata for winner and fallback paths', async () => {
   const directWin = await arbitrateRoute({
     candidates: [
