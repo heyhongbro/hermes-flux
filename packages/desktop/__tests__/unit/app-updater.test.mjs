@@ -325,14 +325,43 @@ test('Desktop updater skips re-download when cached, supports direct client down
     assert.equal(launched.length, 1);
     assert.ok(launched[0].endsWith('Hermes-Flux-0.2.0-win-x64-portable.exe'));
 
+    // Capability matrix: canAutoInstall requires both updatesDir+launchInstaller or native autoUpdater on non-portable win32/darwin
+    assert.equal(
+      createAppUpdater({ currentVersion: '0.1.0', platform: 'win32', arch: 'x64', env: {} }).getState().canAutoInstall,
+      false,
+    );
+    assert.equal(
+      createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        updatesDir: tmpDir,
+      }).getState().canAutoInstall,
+      false,
+    );
+    assert.equal(
+      createAppUpdater({
+        currentVersion: '0.1.0',
+        platform: 'win32',
+        arch: 'x64',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
+        launchInstaller: () => {},
+      }).getState().canAutoInstall,
+      false,
+    );
+
     // Native autoUpdater skips duplicate downloads and sets autoInstallOnAppQuit
     let nativeDownloads = 0;
     const quitAndInstallArgs = [];
     let nativePrepareQuit = 0;
+    const nativeListeners = {};
     const fakeAutoUpdater = {
       autoDownload: true,
       autoInstallOnAppQuit: false,
-      on() {},
+      on(event, cb) {
+        nativeListeners[event] = cb;
+      },
       async checkForUpdates() {},
       async downloadUpdate() {
         nativeDownloads += 1;
@@ -352,6 +381,7 @@ test('Desktop updater skips re-download when cached, supports direct client down
       },
       fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
     });
+    assert.equal(nativeUpdater.getState().canAutoInstall, true);
     assert.equal(fakeAutoUpdater.autoDownload, false);
     assert.equal(fakeAutoUpdater.autoInstallOnAppQuit, true);
     assert.equal(nativeUpdater.installOnQuitIfNeeded(), false);
@@ -366,6 +396,36 @@ test('Desktop updater skips re-download when cached, supports direct client down
     assert.equal(quitAndInstallArgs.length, 0);
     assert.equal(nativeUpdater.quitAndInstall(), true);
     assert.deepEqual(quitAndInstallArgs, [[false, true]]);
+
+    // Native 'update-downloaded' event sets downloadedVersion and quitAndInstall() suppresses subsequent installOnQuitIfNeeded()
+    const eventListeners = {};
+    const eventQuitArgs = [];
+    const eventUpdater = createAppUpdater({
+      currentVersion: '0.1.0',
+      platform: 'win32',
+      arch: 'x64',
+      env: {},
+      autoUpdater: {
+        autoDownload: true,
+        autoInstallOnAppQuit: false,
+        on(event, cb) {
+          eventListeners[event] = cb;
+        },
+        async checkForUpdates() {},
+        async downloadUpdate() {},
+        quitAndInstall(silent, forceRun) {
+          eventQuitArgs.push([silent, forceRun]);
+        },
+      },
+      fetchImpl: async () => new Response(JSON.stringify(makeValidManifest('0.2.0')), { status: 200 }),
+    });
+    await eventUpdater.checkForUpdates();
+    eventListeners['update-downloaded']();
+    assert.equal(eventUpdater.getState().status, 'downloaded');
+    assert.equal((await eventUpdater.checkForUpdates()).status, 'downloaded');
+    assert.equal(eventUpdater.quitAndInstall(), true);
+    assert.deepEqual(eventQuitArgs, [[false, true]]);
+    assert.equal(eventUpdater.installOnQuitIfNeeded(), false);
 
     // Direct download error cases: HTTP error, SHA-256 mismatch, and multi-chunk progress + quitAndInstall
     const errTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-desk-err-'));
@@ -431,12 +491,11 @@ test('Desktop updater skips re-download when cached, supports direct client down
           if (String(url).endsWith('manifest.json')) {
             return new Response(JSON.stringify(manifest), { status: 200 });
           }
-          const half = Math.floor(payload.length / 2);
           const stream = new ReadableStream({
             start(controller) {
-              controller.enqueue(payload.subarray(0, half));
+              controller.enqueue(payload.subarray(0, 1));
               controller.enqueue(new Uint8Array(0));
-              controller.enqueue(payload.subarray(half));
+              controller.enqueue(payload.subarray(1));
               controller.close();
             },
           });
@@ -453,9 +512,7 @@ test('Desktop updater skips re-download when cached, supports direct client down
       assert.equal(resA.status, 'downloaded');
       assert.equal(resA.downloadPercent, 100);
       assert.deepEqual(resA, resB);
-      assert.equal(chunkedStates[0], 0);
-      assert.ok(chunkedStates.includes(48) || chunkedStates.includes(50));
-      assert.equal(chunkedStates[chunkedStates.length - 1], 100);
+      assert.deepEqual(chunkedStates, [0, 4, 100]);
       assert.deepEqual(fs.readFileSync(corruptTarget), payload);
       assert.equal(chunkedUpdater.quitAndInstall(), true);
       assert.equal(directPrepareQuit, 1);
@@ -466,17 +523,22 @@ test('Desktop updater skips re-download when cached, supports direct client down
       fs.rmSync(corruptTarget, { force: true });
       assert.equal(chunkedUpdater.quitAndInstall(), false);
 
-      // Response without content-length still completes and verifies uppercase SHA-256
+      // Response without content-length still completes, verifies uppercase SHA-256, and auto-installs on quit
       const upperManifest = makeValidManifest('0.2.0');
       upperManifest.platforms['win-x64-portable'].sha256 = payloadSha.toUpperCase();
       const noLengthPcts = [];
+      const noLengthLaunched = [];
+      let noLengthPrepared = 0;
       const noLengthUpdater = createAppUpdater({
         currentVersion: '0.1.0',
         platform: 'win32',
         arch: 'x64',
         env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Apps' },
         updatesDir: errTmp,
-        launchInstaller: () => {},
+        prepareForQuit: () => {
+          noLengthPrepared += 1;
+        },
+        launchInstaller: (p) => noLengthLaunched.push(p),
         onStateChange: (s) => {
           if (s.status === 'downloading') noLengthPcts.push(s.downloadPercent);
         },
@@ -488,6 +550,10 @@ test('Desktop updater skips re-download when cached, supports direct client down
       await noLengthUpdater.checkForUpdates();
       assert.equal((await noLengthUpdater.downloadUpdate()).status, 'downloaded');
       assert.deepEqual(noLengthPcts, [0]);
+      assert.equal(noLengthUpdater.installOnQuitIfNeeded(), true);
+      assert.equal(noLengthUpdater.installOnQuitIfNeeded(), false);
+      assert.equal(noLengthPrepared, 1);
+      assert.equal(noLengthLaunched.length, 1);
 
       // Invalid sha256 in manifest skips cache hit
       const invalidShaManifest = makeValidManifest('0.2.0');
