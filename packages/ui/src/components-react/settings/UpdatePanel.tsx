@@ -1,4 +1,5 @@
 import React from 'react';
+import { RotateCw } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Surface } from '../primitives/Surface.js';
@@ -140,6 +141,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
             onClick={() => actions.onInstallUpdate?.()}
             data-testid="settings-update-install-btn"
           >
+            <RotateCw className="size-4" aria-hidden="true" />
             {t('settings.updateInstallBtn')}
           </Button>
         ) : null}

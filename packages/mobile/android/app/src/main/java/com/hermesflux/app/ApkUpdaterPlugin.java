@@ -50,19 +50,25 @@ public class ApkUpdaterPlugin extends Plugin {
         final String safeFileName = sanitized.endsWith(".apk") ? sanitized : sanitized + ".apk";
         EXECUTOR.execute(() -> {
             final Context ctx = getContext();
-            File targetFile = null;
+            File targetFile = resolveTargetApkFile(ctx, safeFileName);
+            boolean usedCache = false;
             try {
-                DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
-                if (dm != null) {
-                    targetFile = downloadWithSystemManager(ctx, dm, rawUrl, safeFileName, versionLabel);
+                if (targetFile.exists() && verifySha256(targetFile, expectedSha256)) {
+                    usedCache = true;
+                    emitProgress(100);
                 } else {
-                    targetFile = downloadWithHttpFallback(ctx, rawUrl, safeFileName);
-                }
+                    DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        targetFile = downloadWithSystemManager(ctx, dm, rawUrl, safeFileName, versionLabel);
+                    } else {
+                        targetFile = downloadWithHttpFallback(ctx, rawUrl, safeFileName);
+                    }
 
-                if (!verifySha256(targetFile, expectedSha256)) {
-                    targetFile.delete();
-                    call.reject("APK SHA-256 verification failed");
-                    return;
+                    if (!verifySha256(targetFile, expectedSha256)) {
+                        targetFile.delete();
+                        call.reject("APK SHA-256 verification failed");
+                        return;
+                    }
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
@@ -74,6 +80,7 @@ public class ApkUpdaterPlugin extends Plugin {
                     ctx.startActivity(permIntent);
                     JSObject res = new JSObject();
                     res.put("status", "permission-required");
+                    res.put("cached", usedCache);
                     call.resolve(res);
                     return;
                 }
@@ -86,14 +93,23 @@ public class ApkUpdaterPlugin extends Plugin {
 
                 JSObject res = new JSObject();
                 res.put("status", "installer-launched");
+                res.put("cached", usedCache);
                 call.resolve(res);
             } catch (Exception err) {
                 if (targetFile != null && targetFile.exists()) {
                     targetFile.delete();
                 }
-                call.reject(err.getMessage() != null ? err.getMessage() : "APK update error");
+                call.reject(err.getMessage() != null ? err.message : "APK update error");
             }
         });
+    }
+
+    private static File resolveTargetApkFile(Context ctx, String safeFileName) {
+        File downloadDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (downloadDir != null) {
+            return new File(downloadDir, safeFileName);
+        }
+        return new File(new File(ctx.getCacheDir(), "updates"), safeFileName);
     }
 
     private File downloadWithSystemManager(

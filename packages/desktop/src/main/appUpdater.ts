@@ -8,6 +8,9 @@
  *      （Windows Portable / Linux tar.gz），并在 `quitAndInstall()` 前销毁托盘防止进程锁死安装包。
  */
 
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   DEFAULT_TRUSTED_RELEASE_REPO,
   evaluateUpdateManifest,
@@ -44,6 +47,8 @@ export interface AppUpdateState {
 }
 
 export interface ElectronAutoUpdaterLike {
+  autoDownload?: boolean;
+  autoInstallOnAppQuit?: boolean;
   checkForUpdates(): Promise<unknown>;
   downloadUpdate(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
@@ -61,6 +66,8 @@ export interface AppUpdaterDeps {
   readonly fetchImpl?: typeof fetch;
   readonly openExternal?: (url: string) => Promise<void> | void;
   readonly autoUpdater?: ElectronAutoUpdaterLike | null;
+  readonly updatesDir?: string;
+  readonly launchInstaller?: (filePath: string) => Promise<void> | void;
   readonly prepareForQuit?: () => void;
   readonly onStateChange?: (state: AppUpdateState) => void;
   readonly now?: () => string;
@@ -71,6 +78,7 @@ export interface AppUpdaterController {
   checkForUpdates(options?: { locale?: UpdateLocale }): Promise<AppUpdateState>;
   downloadUpdate(): Promise<AppUpdateState>;
   quitAndInstall(): boolean;
+  installOnQuitIfNeeded(): boolean;
 }
 
 /** 根据宿主机平台、架构与环境变量识别更新资产键与是否支持 `electron-updater` 原生自更新。 */
@@ -138,6 +146,39 @@ function normalizeOriginAllowlist(updateOrigin?: string): string[] {
   return [];
 }
 
+function sanitizeArtifactFileName(rawName: string): string {
+  return path.basename(rawName.trim()).replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+function isCachedArtifactValid(filePath: string, expectedSha256: string): boolean {
+  if (!fs.existsSync(filePath) || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+    return false;
+  }
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').toLowerCase();
+  return actual === expectedSha256.toLowerCase();
+}
+
+export interface DesktopInstallerLauncherDeps {
+  readonly platform: NodeJS.Platform;
+  readonly spawnExe: (filePath: string) => void;
+  readonly openPath: (filePath: string) => Promise<string>;
+  readonly quitApp: () => void;
+}
+
+/** 创建跨平台安装包拉起器（Windows .exe 独立进程启动，其他平台交由系统默认打开）。 */
+export function createDesktopInstallerLauncher(
+  deps: DesktopInstallerLauncherDeps,
+): (filePath: string) => Promise<void> {
+  return async (filePath: string): Promise<void> => {
+    if (deps.platform === 'win32' && filePath.toLowerCase().endsWith('.exe')) {
+      deps.spawnExe(filePath);
+    } else {
+      await deps.openPath(filePath);
+    }
+    deps.quitApp();
+  };
+}
+
 /** 创建桌面端主进程自动更新控制器。 */
 export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
   const channel: UpdateChannel = deps.channel ?? 'stable';
@@ -145,11 +186,14 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
   const fetchFn = deps.fetchImpl ?? fetch;
   const nowFn = deps.now ?? (() => new Date().toISOString());
   const allowedOrigins = normalizeOriginAllowlist(deps.updateOrigin);
-  const { platformKey, canAutoInstall } = detectDesktopPlatformKey({
+  const { platformKey, canAutoInstall: nativePlatformSupportsAutoInstall } = detectDesktopPlatformKey({
     platform: deps.platform,
     arch: deps.arch,
     env: deps.env,
   });
+  const canUseDirectDownload = Boolean(deps.updatesDir && deps.launchInstaller);
+  const canAutoInstall =
+    (nativePlatformSupportsAutoInstall && Boolean(deps.autoUpdater)) || canUseDirectDownload;
 
   let state: AppUpdateState = {
     status: 'idle',
@@ -157,6 +201,11 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
     platformKey,
     canAutoInstall,
   };
+  let downloadedVersion: string | null = null;
+  let pendingArtifact: { file: string; sha256: string } | null = null;
+  let cachedDirectFile: string | null = null;
+  let inflightDownload: Promise<AppUpdateState> | null = null;
+  let quitInstallDispatched = false;
 
   const setState = (patch: Partial<AppUpdateState>): AppUpdateState => {
     state = { ...state, ...patch };
@@ -165,6 +214,8 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
   };
 
   if (deps.autoUpdater) {
+    deps.autoUpdater.autoDownload = false;
+    deps.autoUpdater.autoInstallOnAppQuit = true;
     deps.autoUpdater.on('download-progress', (info: unknown) => {
       if (info && typeof info === 'object' && 'percent' in info) {
         const pct = Number((info as { percent?: unknown }).percent);
@@ -177,6 +228,7 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
       }
     });
     deps.autoUpdater.on('update-downloaded', () => {
+      downloadedVersion = state.latestVersion ?? null;
       setState({ status: 'downloaded', downloadPercent: 100 });
     });
     deps.autoUpdater.on('error', (err: unknown) => {
@@ -184,6 +236,27 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
       setState({ status: 'error', errorMessage: msg });
     });
   }
+
+  const dispatchInstall = (isQuitEvent: boolean): boolean => {
+    if (state.status !== 'downloaded' || (isQuitEvent && quitInstallDispatched)) {
+      return false;
+    }
+    if (nativePlatformSupportsAutoInstall && deps.autoUpdater) {
+      quitInstallDispatched = true;
+      deps.prepareForQuit?.();
+      if (!isQuitEvent) {
+        deps.autoUpdater.quitAndInstall(false, true);
+      }
+      return true;
+    }
+    if (cachedDirectFile && fs.existsSync(cachedDirectFile) && deps.launchInstaller) {
+      quitInstallDispatched = true;
+      deps.prepareForQuit?.();
+      void deps.launchInstaller(cachedDirectFile);
+      return true;
+    }
+    return false;
+  };
 
   return {
     getState(): AppUpdateState {
@@ -220,13 +293,29 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
             locale,
           });
 
+          pendingArtifact = evaluation.artifact
+            ? { file: evaluation.artifact.file, sha256: evaluation.artifact.sha256 }
+            : null;
+          let alreadyDownloaded = Boolean(
+            evaluation.hasUpdate && downloadedVersion && downloadedVersion === evaluation.latestVersion,
+          );
+          if (!alreadyDownloaded && evaluation.hasUpdate && canUseDirectDownload && deps.updatesDir && pendingArtifact) {
+            const candidate = path.join(deps.updatesDir, sanitizeArtifactFileName(pendingArtifact.file));
+            if (isCachedArtifactValid(candidate, pendingArtifact.sha256)) {
+              cachedDirectFile = candidate;
+              downloadedVersion = evaluation.latestVersion;
+              alreadyDownloaded = true;
+            }
+          }
+
           return setState({
-            status: evaluation.hasUpdate ? 'available' : 'up-to-date',
+            status: evaluation.hasUpdate ? (alreadyDownloaded ? 'downloaded' : 'available') : 'up-to-date',
             latestVersion: evaluation.latestVersion,
             minSupportedVersion: evaluation.minSupportedVersion,
             forceUpdate: evaluation.forceUpdate,
             combinedNotesMarkdown: evaluation.combinedNotesMarkdown,
             downloadUrl: evaluation.artifact?.url,
+            downloadPercent: alreadyDownloaded ? 100 : undefined,
             checkedAt: nowFn(),
             errorMessage: undefined,
           });
@@ -244,19 +333,98 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
     },
 
     async downloadUpdate(): Promise<AppUpdateState> {
-      if (canAutoInstall && deps.autoUpdater) {
-        setState({ status: 'downloading', downloadPercent: 0, errorMessage: undefined });
-        try {
-          await deps.autoUpdater.checkForUpdates();
-          await deps.autoUpdater.downloadUpdate();
-          return setState({ status: 'downloaded', downloadPercent: 100 });
-          // gate-degrade: 原生下载器失败时转为错误态并保留手动下载链接
-        } catch (err) {
-          return setState({
-            status: 'error',
-            errorMessage: err instanceof Error ? err.message : String(err),
-          });
-        }
+      if (inflightDownload) return inflightDownload;
+      if (state.status === 'downloaded' || (downloadedVersion && downloadedVersion === state.latestVersion)) {
+        return setState({ status: 'downloaded', downloadPercent: 100 });
+      }
+
+      if (nativePlatformSupportsAutoInstall && deps.autoUpdater) {
+        const nativeUpdater = deps.autoUpdater;
+        inflightDownload = (async () => {
+          setState({ status: 'downloading', downloadPercent: 0, errorMessage: undefined });
+          try {
+            await nativeUpdater.checkForUpdates();
+            await nativeUpdater.downloadUpdate();
+            downloadedVersion = state.latestVersion ?? null;
+            return setState({ status: 'downloaded', downloadPercent: 100 });
+            // gate-degrade: 原生下载器失败时转为错误态并保留手动下载链接
+          } catch (err) {
+            return setState({
+              status: 'error',
+              errorMessage: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            inflightDownload = null;
+          }
+        })();
+        return inflightDownload;
+      }
+
+      if (canUseDirectDownload && deps.updatesDir && pendingArtifact && state.downloadUrl && isTrustedDownloadUrl(state.downloadUrl, allowedOrigins)) {
+        const updatesDir = deps.updatesDir;
+        const downloadUrl = state.downloadUrl;
+        const fileName = sanitizeArtifactFileName(pendingArtifact.file);
+        const expectedSha256 = pendingArtifact.sha256;
+        const targetFile = path.join(updatesDir, fileName);
+
+        inflightDownload = (async () => {
+          setState({ status: 'downloading', downloadPercent: 0, errorMessage: undefined });
+          try {
+            if (isCachedArtifactValid(targetFile, expectedSha256)) {
+              cachedDirectFile = targetFile;
+              downloadedVersion = state.latestVersion ?? null;
+              return setState({ status: 'downloaded', downloadPercent: 100 });
+            }
+
+            const res = await fetchFn(downloadUrl);
+            if (!res.ok || !res.body) {
+              throw new Error(`HTTP ${res.status}`);
+            }
+
+            const totalBytes = Number(res.headers.get('content-length') || 0);
+            let receivedBytes = 0;
+            let lastPct = -1;
+            const hash = crypto.createHash('sha256');
+            const chunks: Buffer[] = [];
+            const reader = res.body.getReader();
+
+            for (let part = await reader.read(); !part.done; part = await reader.read()) {
+              const value = part.value;
+              if (value && value.byteLength > 0) {
+                hash.update(value);
+                chunks.push(Buffer.from(value));
+                receivedBytes += value.byteLength;
+                if (totalBytes > 0) {
+                  const pct = Math.max(0, Math.min(100, Math.round((receivedBytes * 100) / totalBytes)));
+                  if (pct !== lastPct) {
+                    lastPct = pct;
+                    setState({ status: 'downloading', downloadPercent: pct });
+                  }
+                }
+              }
+            }
+
+            const actualHex = hash.digest('hex').toLowerCase();
+            if (actualHex !== expectedSha256.toLowerCase()) {
+              throw new Error('Update package SHA-256 verification failed');
+            }
+
+            fs.mkdirSync(updatesDir, { recursive: true });
+            fs.writeFileSync(targetFile, Buffer.concat(chunks));
+            cachedDirectFile = targetFile;
+            downloadedVersion = state.latestVersion ?? null;
+            return setState({ status: 'downloaded', downloadPercent: 100 });
+            // gate-degrade: 直连下载失败时透出错误态并保留手动外链
+          } catch (err) {
+            return setState({
+              status: 'error',
+              errorMessage: err instanceof Error ? err.message : String(err),
+            });
+          } finally {
+            inflightDownload = null;
+          }
+        })();
+        return inflightDownload;
       }
 
       if (state.downloadUrl && isTrustedDownloadUrl(state.downloadUrl, allowedOrigins)) {
@@ -266,12 +434,11 @@ export function createAppUpdater(deps: AppUpdaterDeps): AppUpdaterController {
     },
 
     quitAndInstall(): boolean {
-      if (state.status !== 'downloaded' || !deps.autoUpdater) {
-        return false;
-      }
-      deps.prepareForQuit?.();
-      deps.autoUpdater.quitAndInstall(false, true);
-      return true;
+      return dispatchInstall(false);
+    },
+
+    installOnQuitIfNeeded(): boolean {
+      return dispatchInstall(true);
     },
   };
 }
