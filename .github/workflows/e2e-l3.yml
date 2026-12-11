@@ -44,6 +44,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-l3-report
+          include-hidden-files: true
           path: |
             e2e/l3/.report
             e2e/l3/test-results
@@ -113,7 +114,7 @@ jobs:
             -e HERMES_UID="$(id -u)" \
             -e HERMES_GID="$(id -g)" \
             nousresearch/hermes-agent:stable \
-            serve --host 127.0.0.1 --port 9119
+            serve --host 0.0.0.0 --port 9119
           for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:9119/api/status >/dev/null 2>&1; then
               echo "Real Hermes Gateway is ready on 127.0.0.1:9119:"
@@ -161,6 +162,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: real-hermes-gateway-l3-report
+          include-hidden-files: true
           path: |
             e2e/l3/.report
             e2e/l3/test-results
