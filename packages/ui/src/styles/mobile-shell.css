@@ -3414,6 +3414,35 @@
   box-sizing: border-box;
 }
 
+.m-settings-embedded-panel .agent-grid {
+  --spacing: 4px;
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  justify-items: stretch;
+  gap: 12px 8px;
+}
+
+.m-settings-embedded-panel .agent-grid > div {
+  min-width: 0;
+  width: 100%;
+}
+
+.m-settings-embedded-panel .agent-grid [data-agent-profile][data-avatar-size="regular"] {
+  width: 100%;
+  container-type: inline-size;
+}
+
+.m-settings-embedded-panel .agent-grid [data-agent-profile][data-avatar-size="regular"] [data-avatar-face="true"] {
+  width: clamp(36px, 60cqi, 52px);
+  height: clamp(36px, 60cqi, 52px);
+}
+
+.m-settings-embedded-panel .agent-grid [data-agent-profile][data-avatar-size="regular"] [data-avatar-face="true"] > svg {
+  width: 52%;
+  height: 52%;
+}
+
 .m-shell [role="switch"] {
   position: relative;
 }

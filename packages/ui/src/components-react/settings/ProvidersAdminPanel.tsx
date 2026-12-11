@@ -432,7 +432,7 @@ function ProviderRow({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1 sm:ml-auto">
+        <div className="ml-auto flex w-full shrink-0 flex-wrap items-center justify-end gap-1 sm:w-auto">
           <Tooltip content={t('settings.providerNoModels')} placement="bottom" disabled={view.models.length > 0}>
             <span className="inline-flex">
               <Button

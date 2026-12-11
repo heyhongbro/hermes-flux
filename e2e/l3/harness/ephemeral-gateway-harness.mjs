@@ -106,6 +106,7 @@ export async function createEphemeralGateway(opts = {}) {
   const password = opts.password ?? 'l3-pass-123';
   const defaultAvatarB64 = opts.avatarBase64 ?? PNG_RED_B64;
   const gatewayTag = opts.tag ?? 'GW';
+  const extraProfiles = Array.isArray(opts.extraProfiles) ? opts.extraProfiles : [];
   let emptyModels = Boolean(opts.emptyModels);
   let activeModel = opts.initialModel ?? 'gpt-4o-mini';
   let activeProvider = opts.initialProvider ?? 'openai';
@@ -396,6 +397,13 @@ export async function createEphemeralGateway(opts = {}) {
                   model: emptyModels ? '' : activeModel,
                   has_avatar: true,
                 },
+                ...extraProfiles.map((p) => ({
+                  name: p.name,
+                  display_name: p.display_name || p.name,
+                  is_default: false,
+                  model: emptyModels ? '' : activeModel,
+                  has_avatar: false,
+                })),
               ],
             });
             break;

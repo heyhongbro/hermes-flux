@@ -518,7 +518,7 @@ export function GatewaySettingsPanel({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="flex w-full items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:pt-0">
                       <Switch
                         checked={isEnabled}
                         onCheckedChange={(checked) =>
@@ -527,51 +527,53 @@ export function GatewaySettingsPanel({
                         aria-label={t('settings.gatewayEnabledLabel')}
                         data-testid={`gateway-enable-switch-${item.id}`}
                       />
-                      {item.status === 'auth_error' ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          onClick={() => setReauthTarget(item)}
-                          data-testid={`gateway-reauth-btn-${item.id}`}
-                        >
-                          <KeyRound size={14} aria-hidden="true" />
-                          <span>{t('settings.gatewayEnterCredentials')}</span>
-                        </Button>
-                      ) : null}
-                      {item.status !== 'connected' && isEnabled ? (
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="xs"
-                          onClick={() => actions.onConnectGatewayInstance?.(item.id)}
-                          data-testid={`gateway-connect-btn-${item.id}`}
-                        >
-                          {t('settings.gatewayConnectBtn')}
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
-                        data-testid={`gateway-manage-btn-${item.id}`}
-                      >
-                        <SlidersHorizontal size={14} aria-hidden="true" />
-                        <span>{t('settings.gatewayManageBtn')}</span>
-                      </Button>
-                      {showRemoveBtn ? (
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {item.status === 'auth_error' ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={() => setReauthTarget(item)}
+                            data-testid={`gateway-reauth-btn-${item.id}`}
+                          >
+                            <KeyRound size={14} aria-hidden="true" />
+                            <span>{t('settings.gatewayEnterCredentials')}</span>
+                          </Button>
+                        ) : null}
+                        {item.status !== 'connected' && isEnabled ? (
+                          <Button
+                            type="button"
+                            variant="default"
+                            size="xs"
+                            onClick={() => actions.onConnectGatewayInstance?.(item.id)}
+                            data-testid={`gateway-connect-btn-${item.id}`}
+                          >
+                            {t('settings.gatewayConnectBtn')}
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon-xs"
-                          onClick={() => setRemoveTarget(item)}
-                          aria-label={t('settings.gatewayRemoveBtn')}
-                          data-testid={`gateway-remove-btn-${item.id}`}
+                          size="xs"
+                          onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                          data-testid={`gateway-manage-btn-${item.id}`}
                         >
-                          <Trash2 size={14} className="text-muted-foreground" aria-hidden="true" />
+                          <SlidersHorizontal size={14} aria-hidden="true" />
+                          <span>{t('settings.gatewayManageBtn')}</span>
                         </Button>
-                      ) : null}
+                        {showRemoveBtn ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() => setRemoveTarget(item)}
+                            aria-label={t('settings.gatewayRemoveBtn')}
+                            data-testid={`gateway-remove-btn-${item.id}`}
+                          >
+                            <Trash2 size={14} className="text-muted-foreground" aria-hidden="true" />
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   </Surface>
                 );

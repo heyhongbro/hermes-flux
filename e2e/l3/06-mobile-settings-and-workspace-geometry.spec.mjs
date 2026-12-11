@@ -30,7 +30,17 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
   let live;
 
   test.beforeAll(async () => {
-    gwA = await createEphemeralGateway({ tag: 'MobA' });
+    gwA = await createEphemeralGateway({
+      tag: 'MobA',
+      extraProfiles: [
+        { name: 'media-ops', display_name: '自媒体运营' },
+        { name: 'chief', display_name: '大总管' },
+        { name: 'flux-probe', display_name: 'flux-probe-bot' },
+        { name: 'qa-bro', display_name: '测试大哥' },
+        { name: 'aura', display_name: 'aura' },
+        { name: 'codeboy', display_name: 'CodeBoy' },
+      ],
+    });
     gwB = await createEphemeralGateway({ tag: 'MobB' });
     cloud = await createEphemeralCloudPlane();
     live = await startEphemeralBrowserLive({ controlPlaneUrl: cloud.baseUrl });
@@ -51,7 +61,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('mobile-settings-row-gateway').click();
       await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
 
-      // 1. Signed-out gateway page geometry
+      // 1. Signed-out gateway page geometry & full-width Cloud CTA + Gateway action row
       await assertNoHorizontalOverflow(page);
       await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
         minTextWidthSelectors: [
@@ -59,6 +69,21 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         ],
         noOverlapGroupSelectors: ['[data-testid="gateway-list"]'],
       });
+      const signedOutSpan = await page.evaluate(() => {
+        const pitch = document.querySelector('[data-testid="gateway-cloud-pitch-card"]')?.getBoundingClientRect();
+        const loginBtn = document.querySelector('[data-testid="gateway-cloud-login-btn"]')?.getBoundingClientRect();
+        const gwItem = document.querySelector('[data-testid^="gateway-item-"]')?.getBoundingClientRect();
+        const gwActions = Array.from(document.querySelectorAll('[data-testid^="gateway-item-"] button')).map((b) => b.getBoundingClientRect());
+        const rightmostAction = Math.max(...gwActions.map((r) => r.right));
+        return {
+          pitchRightGap: pitch && loginBtn ? Math.round((pitch.right - loginBtn.right) * 10) / 10 : -1,
+          loginWidth: loginBtn ? Math.round(loginBtn.width) : 0,
+          gwActionRightGap: gwItem ? Math.round((gwItem.right - rightmostAction) * 10) / 10 : -1,
+        };
+      });
+      expect(signedOutSpan.loginWidth).toBeGreaterThanOrEqual(290);
+      expect(signedOutSpan.pitchRightGap).toBeLessThanOrEqual(20);
+      expect(signedOutSpan.gwActionRightGap).toBeLessThanOrEqual(20);
 
       // 2. Sign in to Cloud inside Settings -> Gateway and assert Cloud status card does not collapse into thin column
       await page.getByTestId('gateway-cloud-login-btn').click();
@@ -156,6 +181,50 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       });
       expect(Math.abs(alignment.cardLeft - alignment.panelLeft)).toBeLessThanOrEqual(2);
       expect(Math.abs(alignment.cardRight - alignment.panelRight)).toBeLessThanOrEqual(2);
+
+      // Verify adaptive agent-grid (7 bots) fills full width without right-side empty strip across mobile viewports
+      const measureGrid = () =>
+        page.evaluate(() => {
+          const grid = document.querySelector('[data-provider-key="custom:fn"] .agent-grid');
+          if (!grid) return null;
+          const gr = grid.getBoundingClientRect();
+          const cells = Array.from(grid.children).map((el) => el.getBoundingClientRect());
+          const firstRowY = cells[0]?.top ?? 0;
+          const firstRowCols = cells.filter((r) => Math.abs(r.top - firstRowY) < 4);
+          const rightmostEdge = Math.max(...firstRowCols.map((r) => r.right));
+          const face = grid.querySelector('[data-avatar-face="true"]')?.getBoundingClientRect();
+          return {
+            totalCells: cells.length,
+            cols: firstRowCols.length,
+            gridRight: gr.right,
+            rightGap: Math.round((gr.right - rightmostEdge) * 10) / 10,
+            avatarWidth: face ? Math.round(face.width * 10) / 10 : 0,
+            avatarHeight: face ? Math.round(face.height * 10) / 10 : 0,
+          };
+        });
+
+      const grid390 = await measureGrid();
+      expect(grid390.totalCells).toBe(7);
+      expect(grid390.cols).toBe(4);
+      expect(grid390.rightGap).toBeLessThanOrEqual(4);
+      expect(grid390.avatarWidth).toBeGreaterThanOrEqual(40);
+
+      // Wider mobile viewport (430px): full-width fill + strictly larger adaptive avatar diameter
+      await page.setViewportSize({ width: 430, height: 932 });
+      const grid430 = await measureGrid();
+      expect(grid430.cols).toBe(4);
+      expect(grid430.rightGap).toBeLessThanOrEqual(4);
+      expect(grid430.avatarWidth).toBeGreaterThan(grid390.avatarWidth);
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
+
+      // Compact mobile viewport (320px): drops gracefully to 3 equal full-width columns without overflow
+      await page.setViewportSize({ width: 320, height: 740 });
+      const grid320 = await measureGrid();
+      expect(grid320.cols).toBe(3);
+      expect(grid320.rightGap).toBeLessThanOrEqual(4);
+      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
+
+      await page.setViewportSize({ width: 390, height: 844 });
 
       // Verify Add Provider Subscription tab CLI rows are stacked cleanly without 77px title truncation
       await page

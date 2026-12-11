@@ -52,7 +52,7 @@ export function GatewayCloudAccountCard({
           type="button"
           variant="default"
           size="sm"
-          className="self-start sm:self-auto shrink-0"
+          className="w-full justify-center sm:w-auto sm:shrink-0"
           data-testid="gateway-cloud-login-btn"
           onClick={onOpenCloudLogin}
         >
@@ -87,7 +87,7 @@ export function GatewayCloudAccountCard({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+      <div className="flex w-full items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:pt-0">
         <Button
           type="button"
           variant="outline"
@@ -99,34 +99,36 @@ export function GatewayCloudAccountCard({
           <Smartphone size={12} aria-hidden="true" />
           <span>{t('settings.gatewayCloudDevicesBtn', { count: String(activeDevices) })}</span>
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="whitespace-nowrap"
-          disabled={Boolean(relayAccount?.busy)}
-          data-testid="cloud-refresh-btn"
-          onClick={() => void onRefresh()}
-        >
-          <RefreshCw
-            size={12}
-            className={relayAccount?.busy ? 'animate-spin' : undefined}
-            aria-hidden="true"
-          />
-          <span>{t('settings.relayRefreshBtn')}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          className="whitespace-nowrap"
-          disabled={Boolean(relayAccount?.busy)}
-          data-testid="cloud-logout-btn"
-          onClick={() => setLogoutOpen(true)}
-        >
-          <LogOut size={12} aria-hidden="true" />
-          <span>{t('settings.relayLogoutBtn')}</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="whitespace-nowrap"
+            disabled={Boolean(relayAccount?.busy)}
+            data-testid="cloud-refresh-btn"
+            onClick={() => void onRefresh()}
+          >
+            <RefreshCw
+              size={12}
+              className={relayAccount?.busy ? 'animate-spin' : undefined}
+              aria-hidden="true"
+            />
+            <span>{t('settings.relayRefreshBtn')}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="whitespace-nowrap"
+            disabled={Boolean(relayAccount?.busy)}
+            data-testid="cloud-logout-btn"
+            onClick={() => setLogoutOpen(true)}
+          >
+            <LogOut size={12} aria-hidden="true" />
+            <span>{t('settings.relayLogoutBtn')}</span>
+          </Button>
+        </div>
       </div>
 
       <Dialog open={logoutOpen} onOpenChange={(next) => !busyLogout && setLogoutOpen(next)}>

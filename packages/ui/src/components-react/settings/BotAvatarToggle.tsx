@@ -160,6 +160,7 @@ export function BotAvatarToggle({
       {/* 头像本身就是勾选面：36px 竖排格（与 BOT 列表头像 36px 对齐）把「默认」移至名字下方，绝不遮挡头像脸部。 */}
       <span className="relative">
         <span
+          data-avatar-face="true"
           className={[
             'flex items-center justify-center overflow-hidden rounded-full bg-popover',
             s.face,
@@ -168,7 +169,7 @@ export function BotAvatarToggle({
           ].join(' ')}
         >
           {avatar ? (
-            <img src={avatar} alt="" className={`${s.face} object-cover`} />
+            <img src={avatar} alt="" className="size-full object-cover" />
           ) : (
             <BotIcon aria-hidden="true" className={`${s.glyph} text-muted-foreground`} />
           )}

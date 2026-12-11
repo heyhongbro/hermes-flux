@@ -79,6 +79,9 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
         timeout: 45_000,
       });
 
+      // Wait for real streaming turn to settle before reloading so Gateway SQLite persistence completes
+      await expect(page.locator('#dock-send-btn')).toBeVisible({ timeout: 25_000 });
+
       if (MOCK_OPENAI_URL) {
         const statsResp = await fetch(`${MOCK_OPENAI_URL}/stats`);
         expect(statsResp.status).toBe(200);
@@ -87,15 +90,15 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
         expect(String(statsJson.lastPrompt || '')).toContain('Ping Real Hermes Gateway L3');
       }
 
-      // 5. Page reload preserves saved gateway connection and real Gateway session history
+      // 5. Page reload preserves saved gateway connection and real Gateway conversation history
       await page.reload();
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
-      const firstSess = leftRail.locator('.session-item').first();
-      await expect(firstSess).toBeVisible({ timeout: 20_000 });
+      await expect(leftRail.locator('[data-profile="default"]').first()).toBeVisible({ timeout: 20_000 });
+      const sessItems = leftRail.locator('.session-item');
       const streamTextAfterReload = (await page.locator('#conversation-stream').textContent()) || '';
-      if (!streamTextAfterReload.includes('REAL_GW_E2E_OK')) {
-        await firstSess.click();
+      if (!streamTextAfterReload.includes('REAL_GW_E2E_OK') && (await sessItems.count()) > 0) {
+        await sessItems.first().click();
       }
       await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
         timeout: 25_000,
