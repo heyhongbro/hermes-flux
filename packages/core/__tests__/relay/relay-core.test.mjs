@@ -43,6 +43,7 @@ function resolveVectorsPath() {
   const candidates = [
     process.env.HERMES_RELAY_VECTORS_PATH,
     path.resolve(repoRoot, '../hermes-flux-relay-plugin/protocol/test-vectors/vectors-v0.1.0.json'),
+    path.resolve(__dirname, 'vectors-v0.1.0.json'),
   ].filter(Boolean);
   const dotGit = path.join(repoRoot, '.git');
   try {
@@ -54,8 +55,11 @@ function resolveVectorsPath() {
         candidates.push(path.resolve(gitCommonRoot, '../../hermes-flux-relay-plugin/protocol/test-vectors/vectors-v0.1.0.json'));
       }
     }
-  } catch {}
-  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+  // gate-degrade: worktree pointer lookup falls back to vendored L1 golden vectors
+  } catch {
+    // ignore
+  }
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[candidates.length - 1];
 }
 const vectorsPath = resolveVectorsPath();
 const V = JSON.parse(fs.readFileSync(vectorsPath, 'utf8'));
