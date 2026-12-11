@@ -311,9 +311,12 @@ export function createDesktopRelayAccountService(deps: {
         user: me.user,
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
-        instances: me.instances,
+        instances: (me.instances ?? []).map((inst) => ({
+          ...inst,
+          devices: Array.isArray(inst.devices) ? inst.devices : [],
+        })),
         usage: me.usage,
-        devices: me.devices ?? [],
+        devices: Array.isArray(me.devices) ? me.devices : [],
       };
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {

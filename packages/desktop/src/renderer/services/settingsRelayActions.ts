@@ -135,7 +135,7 @@ export function createSettingsRelayController(
         activePopHealthy: inst.activePopHealthy,
         ...(inst.online !== undefined ? { online: inst.online } : {}),
         ...(inst.lastSeenMs !== undefined ? { lastSeenMs: inst.lastSeenMs } : {}),
-        deviceCount: inst.devices.filter((d) => d.revokedAtMs === null).length,
+        deviceCount: (inst.devices ?? []).filter((d) => d.revokedAtMs === null).length,
       })),
       ...(devices ? { devices } : {}),
       bindingCode: view.loggedIn ? getActiveBindingCode() : null,

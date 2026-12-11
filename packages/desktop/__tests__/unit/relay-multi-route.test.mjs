@@ -7,6 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 import { buildSettingsGatewayItems } from '../../dist/renderer/services/settingsGatewayActions.mjs';
+import { createSettingsRelayController } from '../../dist/renderer/services/settingsRelayActions.mjs';
+import { createInitialState } from '../../dist/renderer/state/appState.mjs';
 
 function createMockRpcSocket(onConnect) {
   let disposed = false;
@@ -283,4 +285,47 @@ test('L2: buildSettingsGatewayItems 精确透传 activeRouteKind、activeEndpoin
   assert.equal(items[0].hasRelay, true);
   assert.equal(items[0].activePopRegion, 'us-west');
   assert.equal(items[0].hasStoredPassword, true);
+});
+
+test('L2: createSettingsRelayController 安全处理缺失 devices 字段的云端直连实例', async () => {
+  const state = createInitialState({ platform: 'windows' });
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayGetAccountStatus: async () => ({
+        loggedIn: true,
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        user: { userId: 'u1', email: 'u@example.com', displayName: 'U', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 0 },
+        deviceId: 'dev_1',
+        clientPubKeyHex: '11'.repeat(32),
+        instances: [
+          {
+            instanceId: 'inst_no_dev',
+            installId: 'install_no_dev',
+            hostname: 'gw-nod',
+            gwPubKeyHex: '',
+            activePopId: null,
+            activePopRegion: null,
+            activePopHealthy: false,
+            online: false,
+            endpoints: [{ id: 'ep1', kind: 'public', url: 'https://gw.example.com', enabled: true }],
+          },
+        ],
+        devices: [],
+      }),
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    applyLegacyGatewayDraft: () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  await ctrl.ensureLoaded(true);
+  const snap = ctrl.getSnapshot();
+  assert.equal(snap.status, 'signed_in');
+  assert.equal(snap.instances.length, 1);
+  assert.equal(snap.instances[0].deviceCount, 0);
 });

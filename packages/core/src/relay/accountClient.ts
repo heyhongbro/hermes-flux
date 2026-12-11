@@ -344,12 +344,20 @@ export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): R
     },
 
     async getMe(input) {
-      return callControlPlane<RelayAccountOverview>(fetchImpl, {
+      const overview = await callControlPlane<RelayAccountOverview>(fetchImpl, {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/me',
         method: 'GET',
         sessionToken: input.sessionToken,
       });
+      return {
+        ...overview,
+        instances: (overview.instances ?? []).map((inst) => ({
+          ...inst,
+          devices: Array.isArray(inst.devices) ? inst.devices : [],
+        })),
+        devices: Array.isArray(overview.devices) ? overview.devices : [],
+      };
     },
 
     async renameInstance(input) {
