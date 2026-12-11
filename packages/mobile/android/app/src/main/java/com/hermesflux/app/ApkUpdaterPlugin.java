@@ -99,7 +99,7 @@ public class ApkUpdaterPlugin extends Plugin {
                 if (targetFile != null && targetFile.exists()) {
                     targetFile.delete();
                 }
-                call.reject(err.getMessage() != null ? err.message : "APK update error");
+                call.reject(err.getMessage() != null ? err.getMessage() : "APK update error");
             }
         });
     }
