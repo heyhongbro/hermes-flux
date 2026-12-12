@@ -542,6 +542,11 @@ export interface SettingsSnapshot {
    */
   presenceLayout: 'stage' | 'dock';
   followUpMode?: FollowUpMode;
+  telemetry?: {
+    enabled: boolean;
+    anonIdShort?: string;
+    recentSummaries?: readonly unknown[];
+  };
 }
 
 export type AppUpdateStatus =
@@ -943,6 +948,9 @@ export interface SettingsActions {
   onInstallUpdate?: () => void;
   onOpenUpdateUrl?: (url: string) => void;
   onCopyAltStoreSource?: (url: string) => void;
+  onTelemetryToggle?: (enabled: boolean) => void;
+  onTelemetryResetAnonId?: () => void;
+  onExportDiagnostics?: () => void;
 }
 
 const ENDPOINT_KIND_LABEL_KEYS: Record<RelayEndpointView['kind'], I18nKey> = {

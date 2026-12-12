@@ -6,6 +6,7 @@ import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from './SegmentedControl.js';
 import { SettingInset, SettingRow, SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
+import { PrivacyDiagnosticsPanel } from './PrivacyDiagnosticsPanel.js';
 import type { SettingsActions, SettingsSnapshot } from './settingsModel.js';
 
 export function GeneralSettingsPanel({
@@ -146,6 +147,17 @@ export function GeneralSettingsPanel({
           </SettingRow>
         </SettingInset>
       </SettingSection>
+
+      {snapshot.telemetry || actions.onTelemetryToggle ? (
+        <PrivacyDiagnosticsPanel
+          enabled={Boolean(snapshot.telemetry?.enabled)}
+          anonIdShort={snapshot.telemetry?.anonIdShort}
+          recentSummaries={snapshot.telemetry?.recentSummaries}
+          onToggle={(enabled) => actions.onTelemetryToggle?.(enabled)}
+          onResetAnonId={actions.onTelemetryResetAnonId}
+          onExportDiagnostics={actions.onExportDiagnostics}
+        />
+      ) : null}
     </div>
   );
 }

@@ -8,7 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveTitlebarMaximized, resolveWindowIconPath } from './windowControl';
 
-export function createMainWindow(): BrowserWindow {
+export interface CreateMainWindowOptions {
+  onRendererGone?: (reason: string) => void;
+}
+
+export function createMainWindow(options?: CreateMainWindowOptions): BrowserWindow {
   const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
 
@@ -129,6 +133,10 @@ export function createMainWindow(): BrowserWindow {
   });
 
   // Native desktop context menu: enable standard Copy/Cut/Paste/SelectAll across the app
+  win.webContents.on('render-process-gone', (_event, details) => {
+    options?.onRendererGone?.(details.reason || 'unknown');
+  });
+
   win.webContents.on('context-menu', (_event, params) => {
     const menu = new Menu();
 

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const mobileRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(mobileRoot, '../..');
+let buildId = 'dev';
+try {
+  const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+  if (/^[0-9a-f]{4,16}$/i.test(sha)) buildId = sha;
+} catch {
+  buildId = 'dev';
+}
 const rendererDist = path.join(repoRoot, 'packages/desktop/dist/renderer');
 const mobileDist = path.join(mobileRoot, 'dist');
 const bridgeSrc = path.join(mobileRoot, 'src/capacitor-bridge.ts');
@@ -49,6 +57,7 @@ await build({
   sourcemap: true,
   define: {
     __HERMES_APP_VERSION__: JSON.stringify(appVersion),
+    __HERMES_BUILD_ID__: JSON.stringify(buildId),
   },
   // 外部依赖全部由 Capacitor 插件 node_modules 接入内联
   nodePaths: [path.join(mobileRoot, 'node_modules'), path.join(repoRoot, 'node_modules')],
@@ -65,6 +74,7 @@ await build({
   sourcemap: true,
   define: {
     __HERMES_APP_VERSION__: JSON.stringify(appVersion),
+    __HERMES_BUILD_ID__: JSON.stringify(buildId),
   },
 });
 console.log('  ✔ capacitor-bridge.js & capacitor-bridge.mjs compiled successfully.');
@@ -138,6 +148,24 @@ if (fs.existsSync(cssPath)) {
 `;
   fs.appendFileSync(cssPath, mobileCss, 'utf8');
   console.log('  ✔ Mobile safe-area styles appended.');
+}
+
+if (process.env.HERMES_RELEASE_STRIP_MAPS === '1') {
+  const mapArchiveDir = path.join(mobileRoot, 'dist-sourcemaps', buildId);
+  const stripMaps = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) stripMaps(full);
+      else if (entry.name.endsWith('.map')) {
+        const rel = path.relative(mobileDist, full);
+        const dst = path.join(mapArchiveDir, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.renameSync(full, dst);
+      }
+    }
+  };
+  stripMaps(mobileDist);
+  console.log(`  ✔ Release mode: mobile .map files archived to dist-sourcemaps/${buildId}`);
 }
 
 console.log('✔ Mobile assets prepared and reinforced successfully.');

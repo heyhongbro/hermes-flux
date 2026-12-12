@@ -13,6 +13,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
+function resolveBuildId(repoDir) {
+  const res = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoDir, encoding: 'utf8' });
+  const sha = (res.stdout || '').trim();
+  return res.status === 0 && /^[0-9a-f]{4,16}$/i.test(sha) ? sha : 'dev';
+}
+
 /**
  * 校验 workspace 包的 dist 不比源码陈旧。
  *
@@ -207,6 +213,7 @@ async function buildAll() {
       // 需要调试 React 警告时用 NODE_ENV=development 重新构建即可。
       define: {
         'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV === 'development' ? 'development' : 'production'),
+        __HERMES_BUILD_ID__: JSON.stringify(resolveBuildId(repoDir)),
       },
       /**
        * 【跨包依赖走编译产物 (Why)】core / ui 直接以源码内联时，入口 bundle 的 sourcemap
@@ -389,6 +396,7 @@ async function buildAll() {
             .trim()
             .replace(/^v/, ''),
         ),
+        __HERMES_BUILD_ID__: JSON.stringify(resolveBuildId(repoDir)),
       },
     },
 
@@ -556,6 +564,26 @@ async function buildAll() {
     }
   }
   console.log(`  ✔ Static renderer assets ready (icons: ${shippedIcons.join(', ') || 'none'})`);
+
+  if (process.env.HERMES_RELEASE_STRIP_MAPS === '1') {
+    const buildId = resolveBuildId(repoDir);
+    const mapArchiveDir = path.join(rootDir, 'dist-sourcemaps', buildId);
+    const distRoot = path.join(rootDir, 'dist');
+    const moveMaps = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) moveMaps(full);
+        else if (entry.name.endsWith('.map')) {
+          const rel = path.relative(distRoot, full);
+          const dst = path.join(mapArchiveDir, rel);
+          fs.mkdirSync(path.dirname(dst), { recursive: true });
+          fs.renameSync(full, dst);
+        }
+      }
+    };
+    moveMaps(distRoot);
+    console.log(`  ✔ Release mode: .map files archived to dist-sourcemaps/${buildId}`);
+  }
 
   const elapsed = Date.now() - startTime;
   console.log(`[Hermes Flux Build] Compilation complete in ${elapsed}ms`);

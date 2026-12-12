@@ -132,3 +132,5 @@ export { GatewayCloudAccountCard } from './GatewayCloudAccountCard.js';
 export { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
 export { GatewayManageSubpage } from './GatewayManageSubpage.js';
 export { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
+export { PrivacyDiagnosticsPanel, type PrivacyDiagnosticsPanelProps } from './PrivacyDiagnosticsPanel.js';
+export { TelemetryConsentModal, type TelemetryConsentModalProps } from '../telemetry/TelemetryConsentModal.js';

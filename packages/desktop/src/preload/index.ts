@@ -199,6 +199,12 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   onRelayRpcEvent?: (
     listener: (ev: import('../main/relayAccountService.js').RelayRpcEventPayload) => void,
   ) => () => void;
+  telemetryGetState?: () => Promise<import('@hermes-flux/core').TelemetryConsentState>;
+  telemetrySetConsent?: (choice: 'accepted' | 'declined') => Promise<import('@hermes-flux/core').TelemetryConsentState>;
+  telemetryResetAnonId?: () => Promise<import('@hermes-flux/core').TelemetryConsentState>;
+  telemetryConsumeCrashMarker?: () => Promise<{ category: string; code: string; stack: unknown[] } | null>;
+  telemetryLoadQueue?: () => Promise<import('@hermes-flux/core').TelemetryQueuedBatch[]>;
+  telemetrySaveQueue?: (items: import('@hermes-flux/core').TelemetryQueuedBatch[]) => Promise<boolean>;
 }
 
 const bridge: HermesDesktopBridge = {
@@ -297,6 +303,12 @@ const bridge: HermesDesktopBridge = {
     ipcRenderer.on('relay:rpc-event', handler);
     return () => ipcRenderer.removeListener('relay:rpc-event', handler);
   },
+  telemetryGetState: () => ipcRenderer.invoke('telemetry:get-state'),
+  telemetrySetConsent: (choice) => ipcRenderer.invoke('telemetry:set-consent', choice),
+  telemetryResetAnonId: () => ipcRenderer.invoke('telemetry:reset-anon-id'),
+  telemetryConsumeCrashMarker: () => ipcRenderer.invoke('telemetry:consume-crash-marker'),
+  telemetryLoadQueue: () => ipcRenderer.invoke('telemetry:load-queue'),
+  telemetrySaveQueue: (items) => ipcRenderer.invoke('telemetry:save-queue', items),
 };
 
 contextBridge.exposeInMainWorld('hermesDesktop', bridge);

@@ -47,6 +47,7 @@ import {
   type PreviewProtocolController,
 } from './previewProtocol';
 import { createDesktopRelayHostBridge } from './relayHostBridge';
+import { createDesktopTelemetryStore, type DesktopTelemetryStore } from './telemetryStore';
 import { createDesktopRelayAccountService } from './relayAccountService';
 import {
   detectMediaMimeFromRequestPath,
@@ -126,6 +127,7 @@ let activePreviewSlot: PreviewControllerSlot | undefined;
 
 export interface RegisterIpcOptions {
   onPrepareForQuit?: () => void;
+  telemetryStore?: DesktopTelemetryStore;
 }
 
 export function registerIpcHandlers(
@@ -134,6 +136,7 @@ export function registerIpcHandlers(
 ): { installOnQuitIfNeeded: () => boolean } {
   const cookiePool = new GatewayCookiePool();
   const relayBridge = createDesktopRelayHostBridge();
+  const telemetryStore = options?.telemetryStore ?? createDesktopTelemetryStore(app.getPath('userData'));
 
   let lazySecretStore: ReturnType<typeof createSecretStore> | null = null;
   const getSecretStore = () => {
@@ -1258,6 +1261,28 @@ export function registerIpcHandlers(
   ipcMain.handle('fs:rename-directory', (_event, dirPath: string, newName: string) => {
     return renameWorkspaceDirectory(dirPath, newName, { cwd: process.cwd() });
   });
+
+  // Anonymous Opt-in Telemetry authoritative userData store
+  ipcMain.removeHandler('telemetry:get-state');
+  ipcMain.handle('telemetry:get-state', () => telemetryStore.getState());
+  ipcMain.removeHandler('telemetry:set-consent');
+  ipcMain.handle('telemetry:set-consent', (_event, choice: 'accepted' | 'declined') =>
+    telemetryStore.setConsent(choice),
+  );
+  ipcMain.removeHandler('telemetry:reset-anon-id');
+  ipcMain.handle('telemetry:reset-anon-id', () => telemetryStore.resetAnonId());
+  ipcMain.removeHandler('telemetry:consume-crash-marker');
+  ipcMain.handle('telemetry:consume-crash-marker', () => telemetryStore.consumeCrashMarker());
+  ipcMain.removeHandler('telemetry:load-queue');
+  ipcMain.handle('telemetry:load-queue', () => telemetryStore.loadPendingQueue());
+  ipcMain.removeHandler('telemetry:save-queue');
+  ipcMain.handle(
+    'telemetry:save-queue',
+    (_event, items: import('@hermes-flux/core').TelemetryQueuedBatch[]) => {
+      telemetryStore.savePendingQueue(Array.isArray(items) ? items : []);
+      return true;
+    },
+  );
 
   return {
     installOnQuitIfNeeded: () => lazyUpdater?.installOnQuitIfNeeded() ?? false,

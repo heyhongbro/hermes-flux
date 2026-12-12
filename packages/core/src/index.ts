@@ -82,6 +82,7 @@ export * from './rpc/serverRequestRouter.js';
 export * from './interactive/index.js';
 export * from './update/index.js';
 export * from './persistence/index.js';
+export * from './telemetry/index.js';
 export type {
   AttachedImageResult,
   FileAttachResult,

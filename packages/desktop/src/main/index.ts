@@ -15,6 +15,7 @@ import { registerPowerEvents } from './powerEvents';
 import { HermesFluxTray } from './tray';
 import { initFileLogging } from './logFile';
 import { resolveRemoteDebuggingPort } from './debugPortPolicy';
+import { createDesktopTelemetryStore } from './telemetryStore';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -145,6 +146,7 @@ if (!gotTheLock) {
    * 主进程启动早期的窗口创建失败、迁移异常与单实例冲突都需要留下证据。
    */
   let fileLogHandle: ReturnType<typeof initFileLogging> | null = null;
+  const telemetryStore = createDesktopTelemetryStore(app.getPath('userData'));
   try {
     fileLogHandle = initFileLogging(app.getPath('userData'));
     appLog.info('desktop boot', {
@@ -160,6 +162,12 @@ if (!gotTheLock) {
   // 主进程未捕获异常同样必须落盘，否则崩溃后只剩一个空白窗口
   process.on('uncaughtException', (err) => {
     appLog.error('uncaughtException', err);
+    telemetryStore.writeCrashMarker({
+      category: 'electron_main_crash',
+      code: err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || 'UNCAUGHT') : 'UNCAUGHT',
+      stack: [],
+      recordedAtMs: Date.now(),
+    });
   });
   process.on('unhandledRejection', (reason) => {
     appLog.error('unhandledRejection', reason);
@@ -182,11 +190,21 @@ if (!gotTheLock) {
     });
 
     // Create main window
-    const win = createMainWindow();
+    const win = createMainWindow({
+      onRendererGone: (reason) => {
+        telemetryStore.writeCrashMarker({
+          category: 'renderer_gone',
+          code: String(reason || 'GONE').slice(0, 64),
+          stack: [],
+          recordedAtMs: Date.now(),
+        });
+      },
+    });
     mainWindow = win;
 
     // Register IPC channels
     ipcHandle = registerIpcHandlers(win, {
+      telemetryStore,
       onPrepareForQuit: () => {
         if (trayManager) {
           trayManager.destroy();
@@ -209,9 +227,18 @@ if (!gotTheLock) {
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
-        const next = createMainWindow();
+        const next = createMainWindow({
+          onRendererGone: (reason) => {
+            telemetryStore.writeCrashMarker({
+              category: 'renderer_gone',
+              code: String(reason || 'GONE').slice(0, 64),
+              stack: [],
+              recordedAtMs: Date.now(),
+            });
+          },
+        });
         mainWindow = next;
-        registerIpcHandlers(next);
+        registerIpcHandlers(next, { telemetryStore });
         loadRenderer(next);
       }
     });

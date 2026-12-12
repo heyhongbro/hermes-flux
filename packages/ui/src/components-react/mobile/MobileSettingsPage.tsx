@@ -387,6 +387,50 @@ export function MobileSettingsPage({
           </div>
         </div>
       </section>
+
+      {snapshot.telemetry || settingsActions.onTelemetryToggle ? (
+        <section className="m-settings-group">
+          <h2 className="m-settings-group__title">{t('settings.privacyTitle')}</h2>
+          <div className="m-settings-card">
+            <div className="m-settings-kv-row">
+              <div>
+                <div className="m-settings-kv-row__label">{t('settings.privacyToggleLabel')}</div>
+                <div className="m-settings-kv-row__sub">{t('settings.privacyToggleHint')}</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(snapshot.telemetry?.enabled)}
+                data-state={snapshot.telemetry?.enabled ? 'checked' : 'unchecked'}
+                aria-label={t('settings.privacyToggleLabel')}
+                data-testid="mobile-telemetry-opt-in-switch"
+                className="m-toggle-switch"
+                onClick={() => settingsActions.onTelemetryToggle?.(!snapshot.telemetry?.enabled)}
+              >
+                <span className="m-toggle-switch__thumb" />
+              </button>
+            </div>
+            {settingsActions.onTelemetryResetAnonId ? (
+              <button
+                type="button"
+                className="m-settings-nav-row"
+                onClick={() => settingsActions.onTelemetryResetAnonId?.()}
+              >
+                <span className="m-settings-nav-row__label">{t('settings.privacyResetIdBtn')}</span>
+              </button>
+            ) : null}
+            {settingsActions.onExportDiagnostics ? (
+              <button
+                type="button"
+                className="m-settings-nav-row"
+                onClick={() => settingsActions.onExportDiagnostics?.()}
+              >
+                <span className="m-settings-nav-row__label">{t('settings.privacyExportBtn')}</span>
+              </button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
     </>
   );
 

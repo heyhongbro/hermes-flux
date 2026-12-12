@@ -33,6 +33,7 @@ import { App } from '@capacitor/app';
 import { Keyboard } from '@capacitor/keyboard';
 import { createMobileRelayBridge } from './mobileRelayBridge';
 export { createMobileRelayBridge, parseDeepLinkCallback } from './mobileRelayBridge';
+import { createMobileTelemetryStorage } from './telemetryStorage';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
@@ -235,6 +236,11 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
   installUpdate?(): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
   onUpdateStateChange?(listener: (state: MobileUpdateState) => void): () => void;
+  telemetryLoadState?(): Promise<import('@hermes-flux/core').TelemetryConsentState | null>;
+  telemetrySaveState?(state: import('@hermes-flux/core').TelemetryConsentState): Promise<void>;
+  telemetryLoadPendingQueue?(): Promise<import('@hermes-flux/core').TelemetryQueuedBatch[]>;
+  telemetrySavePendingQueue?(items: import('@hermes-flux/core').TelemetryQueuedBatch[]): Promise<void>;
+  onTelemetryLifecycle?(handlers: { onPause?: () => void | Promise<void>; onResume?: () => void | Promise<void> }): () => void;
 }
 
 export interface ApkUpdaterPluginInterface {
@@ -1183,7 +1189,22 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     onUpdateStateChange(listener: (state: MobileUpdateState) => void): () => void {
       return mobileUpdater.onUpdateStateChange(listener);
     },
+
+    ...createMobileTelemetryStorage(filesystemApi, Directory.Data, Encoding.UTF8, (err) => logBridgeDegrade(err)),
+
+    onTelemetryLifecycle(handlers: {
+      onPause?: () => void | Promise<void>;
+      onResume?: () => void | Promise<void>;
+    }): () => void {
+      telemetryLifecycleHandlers.add(handlers);
+      return () => telemetryLifecycleHandlers.delete(handlers);
+    },
   };
+
+  const telemetryLifecycleHandlers = new Set<{
+    onPause?: () => void | Promise<void>;
+    onResume?: () => void | Promise<void>;
+  }>();
 
   const apkUpdaterPlugin =
     overrides?.apkUpdater ??
@@ -1319,6 +1340,13 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     capApp.addListener('appStateChange', (state) => {
       if (state.isActive) {
         void mobileRelayBridge.handleAppResume().catch(logBridgeDegrade);
+        for (const h of telemetryLifecycleHandlers) {
+          void Promise.resolve(h.onResume?.()).catch(logBridgeDegrade);
+        }
+      } else {
+        for (const h of telemetryLifecycleHandlers) {
+          void Promise.resolve(h.onPause?.()).catch(logBridgeDegrade);
+        }
       }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(state.isActive ? 'hermes-mobile-resume' : 'hermes-mobile-pause'));
