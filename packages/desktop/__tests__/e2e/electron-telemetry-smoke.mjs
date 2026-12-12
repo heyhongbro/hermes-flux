@@ -206,11 +206,13 @@ async function main() {
 
   let instance1 = null;
   let instance2 = null;
+  let cdp1 = null;
+  let cdp2 = null;
   try {
     // --- Boot 1: verify file:// origin, 0 pre-consent traffic, IPC telemetry:send, anonId rotation ---
     const cdpPort1 = await getFreePort();
     instance1 = await launchElectronInstance({ electronBin, userDataDir, cdpPort: cdpPort1 });
-    const cdp1 = await connectCdp(cdpPort1);
+    cdp1 = await connectCdp(cdpPort1);
 
     // Wait for hermesDesktop preload bridge to be exposed on file:// renderer
     const deadline1 = Date.now() + 15_000;
@@ -271,6 +273,7 @@ async function main() {
     await cdp1.evalJs('location.reload()');
     await new Promise((r) => setTimeout(r, 500));
     await cdp1.close();
+    cdp1 = null;
     await instance1.waitExit(5000);
     await instance1.terminate();
     instance1 = null;
@@ -288,7 +291,7 @@ async function main() {
     const countBeforeBoot2 = received.length;
     const cdpPort2 = await getFreePort();
     instance2 = await launchElectronInstance({ electronBin, userDataDir, cdpPort: cdpPort2 });
-    const cdp2 = await connectCdp(cdpPort2);
+    cdp2 = await connectCdp(cdpPort2);
 
     // Wait up to 15s for Electron renderer TelemetryClient init() to consume & deliver crash marker
     const deadline2 = Date.now() + 15_000;
@@ -312,16 +315,24 @@ async function main() {
     assert.equal(diskAfterCrashBoot.pendingCrashMarker, null, 'pendingCrashMarker must be cleared after flush');
 
     await cdp2.close();
+    cdp2 = null;
     await instance2.terminate();
     instance2 = null;
 
     console.log('[TTT-L3-ELECTRON-01] PASS: Real Electron file:// IPC delivery, disk persistence, UUID rotation, and crash-marker flush verified.');
   } finally {
+    await cdp1?.close();
+    await cdp2?.close();
     await instance1?.terminate();
     await instance2?.terminate();
     collector.closeAllConnections?.();
     await new Promise((resolve) => collector.close(resolve));
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    // gate-degrade: Windows Chromium child handles can briefly hold temp userDataDir after exit
+    } catch {
+      // temp cleanup best-effort on Windows
+    }
   }
 }
 

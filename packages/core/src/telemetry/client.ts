@@ -124,6 +124,7 @@ export class TelemetryClient {
   private startupTimer?: ReturnType<typeof setTimeout>;
   private pendingStartupPayload?: TelemetryIngestPayload;
   private errorTimer?: ReturnType<typeof setTimeout>;
+  private queueOpChain: Promise<void> = Promise.resolve();
 
   private readonly perfAgg = new Map<
     TelemetryPerfMetricName,
@@ -152,16 +153,24 @@ export class TelemetryClient {
     this.lastFlushAtMs = this.now();
   }
 
+  private enqueueStorageOp<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queueOpChain.then(fn, fn);
+    this.queueOpChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   async init(): Promise<TelemetryConsentState> {
     const loaded = await this.adapter.loadState();
     if (loaded && loaded.anonInstallId) {
       this.state = {
         anonInstallId: loaded.anonInstallId,
         consent: loaded.consent,
-        consentSchemaVersion:
-          typeof loaded.consentSchemaVersion === 'number'
-            ? loaded.consentSchemaVersion
-            : TELEMETRY_CONSENT_SCHEMA_VERSION,
+        consentSchemaVersion: Number.isInteger(loaded.consentSchemaVersion)
+          ? loaded.consentSchemaVersion
+          : 0,
         updatedAtMs: loaded.updatedAtMs || this.now(),
       };
     } else {
@@ -193,6 +202,7 @@ export class TelemetryClient {
   isConsented(): boolean {
     return (
       this.state.consent === 'accepted' &&
+      Number.isInteger(this.state.consentSchemaVersion) &&
       this.state.consentSchemaVersion >= TELEMETRY_CONSENT_SCHEMA_VERSION
     );
   }
@@ -201,7 +211,8 @@ export class TelemetryClient {
     return (
       this.state.consent === 'unset' ||
       (this.state.consent === 'accepted' &&
-        this.state.consentSchemaVersion < TELEMETRY_CONSENT_SCHEMA_VERSION)
+        (!Number.isInteger(this.state.consentSchemaVersion) ||
+          this.state.consentSchemaVersion < TELEMETRY_CONSENT_SCHEMA_VERSION))
     );
   }
 
@@ -223,13 +234,17 @@ export class TelemetryClient {
       consentSchemaVersion: TELEMETRY_CONSENT_SCHEMA_VERSION,
       updatedAtMs: this.now(),
     };
-    await this.adapter.saveState(this.state);
-
     if (choice === 'declined') {
       this.clearAllQueues();
-      await this.adapter.savePendingQueue([]);
-      await this.adapter.consumeCrashMarker?.();
     }
+    await this.enqueueStorageOp(async () => {
+      await this.adapter.saveState(this.state);
+      if (choice === 'declined') {
+        this.clearAllQueues();
+        await this.adapter.savePendingQueue([]);
+        await this.adapter.consumeCrashMarker?.();
+      }
+    });
   }
 
   setGatewayVersion(version: string | undefined): void {
@@ -237,13 +252,25 @@ export class TelemetryClient {
     this.gatewayVersion = clean || undefined;
   }
 
-  async resetAnonId(): Promise<string> {
+  syncAnonId(anonInstallId: string): void {
+    if (!anonInstallId) return;
     this.state = {
       ...this.state,
-      anonInstallId: generateUuidV4(),
+      anonInstallId,
       updatedAtMs: this.now(),
     };
-    await this.adapter.saveState(this.state);
+    if (this.pendingStartupPayload) {
+      this.pendingStartupPayload = {
+        ...this.pendingStartupPayload,
+        anon_id: anonInstallId,
+      };
+    }
+  }
+
+  async resetAnonId(): Promise<string> {
+    const nextId = generateUuidV4();
+    this.syncAnonId(nextId);
+    await this.enqueueStorageOp(() => this.adapter.saveState(this.state));
     return this.state.anonInstallId;
   }
 
@@ -303,7 +330,10 @@ export class TelemetryClient {
       this.startupTimer = undefined;
       this.pendingStartupPayload = undefined;
       if (this.isConsented()) {
-        void this.sendOrQueue('startup', payload);
+        void this.sendOrQueue('startup', {
+          ...payload,
+          anon_id: this.state.anonInstallId,
+        });
       }
     }, this.startupDelayMs);
     tryUnrefTimer(this.startupTimer);
@@ -422,56 +452,78 @@ export class TelemetryClient {
    * Mobile / lifecycle pause: persist pending data locally WITHOUT attempting network calls.
    */
   async persistQueueOnPause(): Promise<void> {
-    if (!this.isConsented()) return;
-    if (this.startupTimer) {
-      clearTimeout(this.startupTimer);
-      this.startupTimer = undefined;
-    }
-    if (this.errorTimer) {
-      clearTimeout(this.errorTimer);
-      this.errorTimer = undefined;
-    }
-    const existing = await this.adapter.loadPendingQueue();
-    const nowMs = this.now();
-    const fresh = existing.filter((b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS);
+    return this.enqueueStorageOp(async () => {
+      if (!this.isConsented()) return;
+      if (this.startupTimer) {
+        clearTimeout(this.startupTimer);
+        this.startupTimer = undefined;
+      }
+      if (this.errorTimer) {
+        clearTimeout(this.errorTimer);
+        this.errorTimer = undefined;
+      }
+      const existing = await this.adapter.loadPendingQueue();
+      if (!this.isConsented()) return;
+      const nowMs = this.now();
+      const fresh = existing.filter((b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS);
 
-    if (this.pendingStartupPayload) {
-      fresh.push({ queuedAtMs: nowMs, kind: 'startup', payload: this.pendingStartupPayload });
-      this.pendingStartupPayload = undefined;
-    }
-    const perfPayload = this.drainPerfPayload();
-    if (perfPayload) {
-      fresh.push({ queuedAtMs: nowMs, kind: 'periodic', payload: perfPayload });
-    }
-    if (this.errorBatch.length > 0) {
-      const errors = this.errorBatch.splice(0, 20);
-      fresh.push({
-        queuedAtMs: nowMs,
-        kind: 'error',
-        payload: { ...this.buildBasePayload(), errors },
-      });
-    }
-    await this.adapter.savePendingQueue(fresh.slice(-MAX_OFFLINE_QUEUE));
+      if (this.pendingStartupPayload) {
+        fresh.push({
+          queuedAtMs: nowMs,
+          kind: 'startup',
+          payload: { ...this.pendingStartupPayload, anon_id: this.state.anonInstallId },
+        });
+        this.pendingStartupPayload = undefined;
+      }
+      const perfPayload = this.drainPerfPayload();
+      if (perfPayload) {
+        fresh.push({ queuedAtMs: nowMs, kind: 'periodic', payload: perfPayload });
+      }
+      if (this.errorBatch.length > 0) {
+        const errors = this.errorBatch.splice(0, 20);
+        fresh.push({
+          queuedAtMs: nowMs,
+          kind: 'error',
+          payload: { ...this.buildBasePayload(), errors },
+        });
+      }
+      if (!this.isConsented()) return;
+      await this.adapter.savePendingQueue(fresh.slice(-MAX_OFFLINE_QUEUE));
+    });
   }
 
   async flushOnResume(): Promise<void> {
-    if (!this.isConsented()) return;
-    const nowMs = this.now();
-    const queued = (await this.adapter.loadPendingQueue()).filter(
-      (b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS,
-    );
-    if (queued.length === 0) return;
+    return this.enqueueStorageOp(async () => {
+      if (!this.isConsented()) return;
+      const nowMs = this.now();
+      const queued = (await this.adapter.loadPendingQueue()).filter(
+        (b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS,
+      );
+      if (queued.length === 0 || !this.isConsented()) return;
 
-    const remaining: TelemetryQueuedBatch[] = [];
-    for (let i = 0; i < queued.length; i += 1) {
-      const ok = await this.postPayload(queued[i].payload);
-      if (!ok) {
-        remaining.push(...queued.slice(i));
-        break;
+      const remaining: TelemetryQueuedBatch[] = [];
+      for (let i = 0; i < queued.length; i += 1) {
+        if (!this.isConsented()) {
+          await this.adapter.savePendingQueue([]);
+          return;
+        }
+        const ok = await this.postPayload(queued[i].payload);
+        if (!this.isConsented()) {
+          await this.adapter.savePendingQueue([]);
+          return;
+        }
+        if (!ok) {
+          remaining.push(...queued.slice(i));
+          break;
+        }
+        this.recordSentSummary(queued[i].kind ?? 'periodic', queued[i].payload);
       }
-      this.recordSentSummary(queued[i].kind ?? 'periodic', queued[i].payload);
-    }
-    await this.adapter.savePendingQueue(remaining.slice(-MAX_OFFLINE_QUEUE));
+      if (!this.isConsented()) {
+        await this.adapter.savePendingQueue([]);
+        return;
+      }
+      await this.adapter.savePendingQueue(remaining.slice(-MAX_OFFLINE_QUEUE));
+    });
   }
 
   private recordSentSummary(kind: 'startup' | 'periodic' | 'error', payload: TelemetryIngestPayload): void {
@@ -504,12 +556,16 @@ export class TelemetryClient {
       this.recordSentSummary(kind, payload);
       return true;
     }
-    const existing = await this.adapter.loadPendingQueue();
-    const nowMs = this.now();
-    const fresh = existing.filter((b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS);
-    fresh.push({ queuedAtMs: nowMs, kind, payload });
-    await this.adapter.savePendingQueue(fresh.slice(-MAX_OFFLINE_QUEUE));
-    return false;
+    return this.enqueueStorageOp(async () => {
+      if (!this.isConsented()) return false;
+      const existing = await this.adapter.loadPendingQueue();
+      if (!this.isConsented()) return false;
+      const nowMs = this.now();
+      const fresh = existing.filter((b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS);
+      fresh.push({ queuedAtMs: nowMs, kind, payload });
+      await this.adapter.savePendingQueue(fresh.slice(-MAX_OFFLINE_QUEUE));
+      return false;
+    });
   }
 
   dispose(): void {

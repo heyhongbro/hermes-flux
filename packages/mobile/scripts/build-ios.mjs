@@ -81,7 +81,7 @@ if (process.platform !== 'darwin') {
 }
 
 // 0. Build shared workspace layers & mobile web assets
-const assetEnv = signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS: '1' } : env;
+const assetEnv = { ...env, HERMES_RELEASE_STRIP_MAPS: '1' };
 console.log('  0. Building core, ui, and renderer bundles...');
 execSync('npm run build', { cwd: repoRoot, stdio: 'inherit', env: assetEnv });
 

@@ -135,7 +135,7 @@ function main() {
     console.error('✖ 找不到 TypeScript CLI 入口，请先在仓库根执行 npm ci');
     process.exit(1);
   }
-  const buildEnv = signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS: '1' } : env;
+  const buildEnv = { ...env, HERMES_RELEASE_STRIP_MAPS: '1' };
   const tscRes = spawnSync(
     process.execPath,
     [tscCli, '--build', 'packages/core/tsconfig.json', 'packages/ui/tsconfig.json'],

@@ -17,64 +17,82 @@ export function createMobileTelemetryStorage(
   telemetryLoadPendingQueue: () => Promise<TelemetryQueuedBatch[]>;
   telemetrySavePendingQueue: (items: TelemetryQueuedBatch[]) => Promise<void>;
 } {
+  let fsChain: Promise<void> = Promise.resolve();
+  const enqueueFsOp = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = fsChain.then(fn, fn);
+    fsChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+
   return {
-    async telemetryLoadState(): Promise<TelemetryConsentState | null> {
-      try {
-        const res = await filesystemApi.readFile({
-          path: 'telemetry-state.json',
-          directory: dataDir,
-          encoding: utf8Encoding,
-        });
-        return typeof res.data === 'string'
-          ? (JSON.parse(res.data) as TelemetryConsentState)
-          : null;
-      // gate-degrade: missing or unreadable telemetry-state.json before first consent returns null
-      } catch {
-        return null;
-      }
+    telemetryLoadState(): Promise<TelemetryConsentState | null> {
+      return enqueueFsOp(async () => {
+        try {
+          const res = await filesystemApi.readFile({
+            path: 'telemetry-state.json',
+            directory: dataDir,
+            encoding: utf8Encoding,
+          });
+          return typeof res.data === 'string'
+            ? (JSON.parse(res.data) as TelemetryConsentState)
+            : null;
+        // gate-degrade: missing or unreadable telemetry-state.json before first consent returns null
+        } catch {
+          return null;
+        }
+      });
     },
 
-    async telemetrySaveState(state: TelemetryConsentState): Promise<void> {
-      try {
-        await filesystemApi.writeFile({
-          path: 'telemetry-state.json',
-          directory: dataDir,
-          data: JSON.stringify(state),
-          encoding: utf8Encoding,
-          recursive: true,
-        });
-      } catch (err) {
-        logBridgeDegrade(err);
-      }
+    telemetrySaveState(state: TelemetryConsentState): Promise<void> {
+      return enqueueFsOp(async () => {
+        try {
+          await filesystemApi.writeFile({
+            path: 'telemetry-state.json',
+            directory: dataDir,
+            data: JSON.stringify(state),
+            encoding: utf8Encoding,
+            recursive: true,
+          });
+        } catch (err) {
+          logBridgeDegrade(err);
+        }
+      });
     },
 
-    async telemetryLoadPendingQueue(): Promise<TelemetryQueuedBatch[]> {
-      try {
-        const res = await filesystemApi.readFile({
-          path: 'telemetry-queue.json',
-          directory: dataDir,
-          encoding: utf8Encoding,
-        });
-        const parsed = typeof res.data === 'string' ? JSON.parse(res.data) : [];
-        return Array.isArray(parsed) ? (parsed as TelemetryQueuedBatch[]) : [];
-      // gate-degrade: missing or unreadable telemetry-queue.json on fresh install returns empty queue
-      } catch {
-        return [];
-      }
+    telemetryLoadPendingQueue(): Promise<TelemetryQueuedBatch[]> {
+      return enqueueFsOp(async () => {
+        try {
+          const res = await filesystemApi.readFile({
+            path: 'telemetry-queue.json',
+            directory: dataDir,
+            encoding: utf8Encoding,
+          });
+          const parsed = typeof res.data === 'string' ? JSON.parse(res.data) : [];
+          return Array.isArray(parsed) ? (parsed as TelemetryQueuedBatch[]) : [];
+        // gate-degrade: missing or unreadable telemetry-queue.json on fresh install returns empty queue
+        } catch {
+          return [];
+        }
+      });
     },
 
-    async telemetrySavePendingQueue(items: TelemetryQueuedBatch[]): Promise<void> {
-      try {
-        await filesystemApi.writeFile({
-          path: 'telemetry-queue.json',
-          directory: dataDir,
-          data: JSON.stringify(items.slice(-5)),
-          encoding: utf8Encoding,
-          recursive: true,
-        });
-      } catch (err) {
-        logBridgeDegrade(err);
-      }
+    telemetrySavePendingQueue(items: TelemetryQueuedBatch[]): Promise<void> {
+      return enqueueFsOp(async () => {
+        try {
+          await filesystemApi.writeFile({
+            path: 'telemetry-queue.json',
+            directory: dataDir,
+            data: JSON.stringify(items.slice(-5)),
+            encoding: utf8Encoding,
+            recursive: true,
+          });
+        } catch (err) {
+          logBridgeDegrade(err);
+        }
+      });
     },
   };
 }

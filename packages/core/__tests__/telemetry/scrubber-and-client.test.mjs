@@ -463,3 +463,97 @@ test('TTT-L1-07: Default 20s startup delay, 15m periodic timer, and pause timer 
     t.mock.timers.reset();
   }
 });
+
+test('TTT-L1-08: Scrubber handles usernames with spaces & iOS JSC stack frames', () => {
+  const dirty = 'User C:\\Users\\John Doe\\hermes\\secret.txt and /Users/Jane Smith/app/cfg.json failed';
+  const scrubbed = scrubTextTokens(dirty);
+  assert.equal(scrubbed.includes('John'), false);
+  assert.equal(scrubbed.includes('Doe'), false);
+  assert.equal(scrubbed.includes('Jane'), false);
+  assert.equal(scrubbed.includes('Smith'), false);
+
+  assert.equal(scrubStackFile('C:\\Users\\John Doe\\hermes\\tunnel.js'), 'hermes/tunnel.js');
+  const jscFrames = scrubStackTrace('handleConnect@capacitor://localhost/assets/app.js:42:9\n@https://localhost/index.js:7:3');
+  assert.equal(jscFrames.length, 2);
+  assert.equal(jscFrames[0].fn, 'handleConnect');
+  assert.equal(jscFrames[0].line, 42);
+  assert.equal(jscFrames[1].file, '<ORIGIN>/index.js');
+});
+
+test('TTT-L1-09: Post-decline queue resurrection race, concurrent pause/resume serialization, NaN schema fail-closed, and syncAnonId', async () => {
+  const baseAdapter = createMemoryAdapter({
+    anonInstallId: generateUuidV4(),
+    consent: 'accepted',
+    consentSchemaVersion: Number.NaN,
+    updatedAtMs: 1_750_000_000_000,
+  });
+  const nanClient = new TelemetryClient({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    platform: 'ios',
+    appVersion: '0.1.4',
+    adapter: baseAdapter,
+  });
+  await nanClient.init();
+  assert.equal(nanClient.isConsented(), false);
+  assert.equal(nanClient.needsConsentPrompt(), true);
+  nanClient.dispose();
+
+  // In-flight postPayload fails AFTER user clicks Decline -> queue MUST remain empty
+  let releasePost;
+  const inFlightGate = new Promise((r) => { releasePost = r; });
+  const raceAdapter = createMemoryAdapter({
+    anonInstallId: generateUuidV4(),
+    consent: 'accepted',
+    consentSchemaVersion: 1,
+    updatedAtMs: 1_750_000_000_000,
+  });
+  const raceClient = new TelemetryClient({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    platform: 'android',
+    appVersion: '0.1.4',
+    adapter: raceAdapter,
+    startupDelayMs: 0,
+    fetchImpl: async () => {
+      await inFlightGate;
+      return new Response('down', { status: 503 });
+    },
+  });
+  await raceClient.init();
+  raceClient.recordStartup({ cold_start_ms: 100 });
+  const declinePromise = raceClient.setConsent('declined');
+  releasePost();
+  await declinePromise;
+  await flushMicrotasks();
+  assert.equal((await raceAdapter.loadPendingQueue()).length, 0);
+  raceClient.dispose();
+
+  // Concurrent persistQueueOnPause + concurrent flushOnResume + syncAnonId
+  const concAdapter = createMemoryAdapter();
+  const posted = [];
+  const concClient = new TelemetryClient({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    platform: 'android',
+    appVersion: '0.1.4',
+    adapter: concAdapter,
+    startupDelayMs: 5000,
+    fetchImpl: async (_u, init) => {
+      posted.push(JSON.parse(String(init?.body || '{}')));
+      return new Response('{"ok":true}', { status: 202 });
+    },
+  });
+  await concClient.init();
+  await concClient.setConsent('accepted');
+  const nextAnon = generateUuidV4();
+  concClient.recordStartup({ cold_start_ms: 210 });
+  concClient.syncAnonId(nextAnon);
+
+  await Promise.all([concClient.persistQueueOnPause(), concClient.persistQueueOnPause()]);
+  const savedAfterPause = await concAdapter.loadPendingQueue();
+  assert.equal(savedAfterPause.length, 1);
+  assert.equal(savedAfterPause[0].payload.anon_id, nextAnon);
+
+  await Promise.all([concClient.flushOnResume(), concClient.flushOnResume()]);
+  assert.equal(posted.length, 1);
+  assert.equal((await concAdapter.loadPendingQueue()).length, 0);
+  concClient.dispose();
+});

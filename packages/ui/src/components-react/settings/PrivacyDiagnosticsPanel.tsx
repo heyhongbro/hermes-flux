@@ -46,7 +46,7 @@ export function PrivacyDiagnosticsPanel({
         </SettingRow>
 
         <SettingRow
-          label={t('settings.privacyRecentBtn')}
+          label={t('settings.privacyControlsLabel')}
           hint={anonIdShort ? `ID: ${anonIdShort}` : undefined}
         >
           <div className="flex flex-wrap items-center gap-2">

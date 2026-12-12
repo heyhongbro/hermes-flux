@@ -137,15 +137,13 @@ test('TTT-L2-ANDROID-02: Android appStateChange(false) persists queue with 0 fet
 
     // Pause -> 0 network fetches, persists queue to Directory.Data
     appMock.emit('appStateChange', { isActive: false });
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
     assert.equal(sent.length, 0);
     assert.equal((await bridge.telemetryLoadPendingQueue()).length, 1);
 
     // Resume -> flushes persisted queue to network and clears queue file
     appMock.emit('appStateChange', { isActive: true });
-    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
     assert.equal(sent.length, 1);
     assert.equal(sent[0].perf[0].metric, 'first_render_ms');
     assert.equal((await bridge.telemetryLoadPendingQueue()).length, 0);
@@ -189,4 +187,17 @@ test('TTT-L2-ANDROID-03: onTelemetryLifecycle unsubscribes cleanly and isolates 
   appMock.emit('appStateChange', { isActive: false });
   await Promise.resolve();
   assert.equal(healthyCalls, 1);
+
+  // Concurrent telemetrySavePendingQueue writes serialize cleanly and keep the latest write
+  await Promise.all([
+    bridge.telemetrySavePendingQueue([
+      { queuedAtMs: 1, kind: 'startup', payload: { schema_version: 1, anon_id: 'first' } },
+    ]),
+    bridge.telemetrySavePendingQueue([
+      { queuedAtMs: 2, kind: 'periodic', payload: { schema_version: 1, anon_id: 'second' } },
+    ]),
+  ]);
+  const finalQueue = await bridge.telemetryLoadPendingQueue();
+  assert.equal(finalQueue.length, 1);
+  assert.equal(finalQueue[0].payload.anon_id, 'second');
 });

@@ -25,7 +25,6 @@ import {
   type ElectronAutoUpdaterLike,
 } from './appUpdater';
 import {
-  classifyPrePopSocketError,
   DEFAULT_UPDATE_ORIGIN,
   isTrustedDownloadUrl,
   parseRelaySyntheticOrigin,
@@ -48,7 +47,11 @@ import {
   type PreviewProtocolController,
 } from './previewProtocol';
 import { createDesktopRelayHostBridge } from './relayHostBridge';
-import { createDesktopTelemetryStore, type DesktopTelemetryStore } from './telemetryStore';
+import {
+  createDesktopTelemetryStore,
+  sendDesktopTelemetryPayload,
+  type DesktopTelemetryStore,
+} from './telemetryStore';
 import { createDesktopRelayAccountService } from './relayAccountService';
 import {
   detectMediaMimeFromRequestPath,
@@ -1291,33 +1294,13 @@ export function registerIpcHandlers(
       _event,
       endpointUrl: string,
       payload: unknown,
-    ): Promise<{ ok: boolean; status: number; errorCategory?: string }> => {
-      try {
-        const parsed = new URL(String(endpointUrl || ''));
-        const isLoopbackHttp =
-          parsed.protocol === 'http:' &&
-          (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
-        if (parsed.protocol !== 'https:' && !isLoopbackHttp) {
-          return { ok: false, status: 400 };
-        }
-        if (parsed.pathname !== '/v1/telemetry/ingest') {
-          return { ok: false, status: 400 };
-        }
-        const res = await fetch(parsed.toString(), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(8_000),
-        });
-        return { ok: res.ok || res.status === 202, status: res.status };
-      } catch (err: unknown) {
-        return {
-          ok: false,
-          status: 0,
-          errorCategory: classifyPrePopSocketError(err, true),
-        };
-      }
-    },
+    ): Promise<{ ok: boolean; status: number; errorCategory?: string }> =>
+      sendDesktopTelemetryPayload({
+        store: telemetryStore,
+        endpointUrl,
+        payload,
+        isPackaged: app.isPackaged,
+      }),
   );
 
   return {

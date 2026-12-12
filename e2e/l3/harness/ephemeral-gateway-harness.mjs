@@ -740,7 +740,10 @@ export async function createEphemeralCloudPlane(opts = {}) {
     setTelemetryStatus: (code) => {
       telemetryStatus = code;
     },
-    close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
+    close: () => {
+      server.closeAllConnections?.();
+      return new Promise((resolve) => server.close(() => resolve(undefined)));
+    },
   };
 }
 

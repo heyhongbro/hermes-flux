@@ -18,6 +18,9 @@
   ],
   "files": [
     "dist/**/*",
+    "!**/*.map",
+    "!**/*.mjs",
+    "!dist/main/ipc.cjs",
     "package.json"
   ],
   "win": {

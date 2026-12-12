@@ -36,7 +36,7 @@ const GW_BASE = (process.env.FLUX_GATEWAY_URL || '').replace(/\/+$/, '');
 const PORT = Number(process.env.PORT) || 9120;
 const SUPPRESS_TELEMETRY_PROMPT = process.env.FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT === '1';
 const RAW_CP_URL = (process.env.FLUX_RELAY_CONTROL_PLANE_URL || '').trim().replace(/\/+$/, '');
-const LOOPBACK_TELEMETRY_ENDPOINT = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(RAW_CP_URL)
+const LOOPBACK_TELEMETRY_ENDPOINT = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{2,5}$/i.test(RAW_CP_URL)
   ? RAW_CP_URL
   : '';
 

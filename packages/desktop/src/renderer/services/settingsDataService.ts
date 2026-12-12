@@ -1442,6 +1442,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       mountedOnboardingHost = host;
       updateReactOnboarding = mountGatewayOnboarding(host, getSettingsSnapshot, createSettingsActions(), {
         onDismissOnboarding: () => {
+          deps.telemetryService?.notifyOnboardingComplete();
           const st = deps.getState();
           st.isSettingsOpen = true;
           st.settingsSection = 'gateway';

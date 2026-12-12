@@ -438,6 +438,11 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     return { writeData, isRawBase64 };
   };
 
+  const telemetryLifecycleHandlers = new Set<{
+    onPause?: () => void | Promise<void>;
+    onResume?: () => void | Promise<void>;
+  }>();
+
   const bridge: HermesMobileBridge = {
     // 1. 系统与平台信息
     async getSystemInfo(): Promise<SystemInfo> {
@@ -1200,11 +1205,6 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       return () => telemetryLifecycleHandlers.delete(handlers);
     },
   };
-
-  const telemetryLifecycleHandlers = new Set<{
-    onPause?: () => void | Promise<void>;
-    onResume?: () => void | Promise<void>;
-  }>();
 
   const apkUpdaterPlugin =
     overrides?.apkUpdater ??

@@ -100,9 +100,12 @@ export function scrubTextTokens(raw: string): string {
   return raw
     .replace(/file:\/\/\/[A-Za-z]:[^\s)"']+/gi, '<LOCAL_FILE>')
     .replace(/file:\/\/[^\s)"']+/gi, '<LOCAL_FILE>')
-    .replace(/[A-Za-z]:\\Users\\[^\\/\s]+(?:\\[^\s)"']*)*/gi, '<USER_PATH>')
-    .replace(/\/Users\/[^/\s]+(?:\/[^\s)"']*)*/gi, '<USER_PATH>')
-    .replace(/\/home\/[^/\s]+(?:\/[^\s)"']*)*/gi, '<USER_PATH>')
+    .replace(/[A-Za-z]:\\Users\\[^\\/\r\n]+\\[^\s)"']*/gi, '<USER_PATH>')
+    .replace(/[A-Za-z]:\\Users\\[^\\/\s)"']+/gi, '<USER_PATH>')
+    .replace(/\/Users\/[^/\r\n]+\/[^\s)"']*/gi, '<USER_PATH>')
+    .replace(/\/Users\/[^/\s)"']+/gi, '<USER_PATH>')
+    .replace(/\/home\/[^/\r\n]+\/[^\s)"']*/gi, '<USER_PATH>')
+    .replace(/\/home\/[^/\s)"']+/gi, '<USER_PATH>')
     .replace(/https?:\/\/[^\s)"']+/gi, '<URL>')
     .replace(/wss?:\/\/[^\s)"']+/gi, '<WS_URL>')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<EMAIL>')
@@ -115,9 +118,9 @@ export function scrubTextTokens(raw: string): string {
 export function scrubStackFile(raw: string): string {
   let s = raw.trim();
   s = s.replace(/^file:\/\/\/[A-Za-z]:/i, '').replace(/^file:\/\//i, '');
-  s = s.replace(/[A-Za-z]:\\Users\\[^\\/\s]+/gi, '<USER>');
-  s = s.replace(/\/Users\/[^/\s]+/gi, '<USER>');
-  s = s.replace(/\/home\/[^/\s]+/gi, '<USER>');
+  s = s.replace(/[A-Za-z]:\\Users\\[^\\/]+/gi, '<USER>');
+  s = s.replace(/\/Users\/[^/]+/gi, '<USER>');
+  s = s.replace(/\/home\/[^/]+/gi, '<USER>');
   s = s.replace(/https?:\/\/[^\s/]+/gi, '<ORIGIN>');
   s = s.split('?')[0].split('#')[0];
   const parts = s.split(/[/\\]+/).filter(Boolean);
@@ -126,13 +129,15 @@ export function scrubStackFile(raw: string): string {
 }
 
 const STACK_LINE_RE = /^\s*at\s+(?:(?<fn>[^\s(]+)\s+\()?(?<file>[^()]+?):(?<line>\d+):(?<col>\d+)\)?/;
+const JSC_STACK_LINE_RE =
+  /^\s*(?:(?<fn>[^\s@]*)@)?(?<file>(?:https?:|file:|capacitor:|ionic:|\/)[^:\s]+|[^\s@]+\.[a-z]{2,4}):(?<line>\d+):(?<col>\d+)\s*$/i;
 
 export function scrubStackTrace(rawStack?: string): SanitizedStackFrame[] {
   if (!rawStack || typeof rawStack !== 'string') return [];
   const frames: SanitizedStackFrame[] = [];
   for (const line of rawStack.split(/\r?\n/)) {
     if (frames.length >= 8) break;
-    const m = STACK_LINE_RE.exec(line);
+    const m = STACK_LINE_RE.exec(line) ?? JSC_STACK_LINE_RE.exec(line);
     if (!m || !m.groups) continue;
     const file = scrubStackFile(m.groups.file || '');
     const lineNum = Math.max(0, Math.min(10_000_000, Number.parseInt(m.groups.line || '0', 10) || 0));

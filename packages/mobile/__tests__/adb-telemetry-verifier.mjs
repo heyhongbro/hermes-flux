@@ -6,8 +6,15 @@ import path from 'node:path';
 import { createEphemeralGateway } from '../../../e2e/l3/harness/ephemeral-gateway-harness.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
-const ADB_PATH = path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk/platform-tools/adb.exe');
-const EMULATOR_PATH = path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk/emulator/emulator.exe');
+const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
+const SDK_ROOT =
+  process.env.ANDROID_HOME ||
+  process.env.ANDROID_SDK_ROOT ||
+  (process.platform === 'win32'
+    ? path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk')
+    : path.join(process.env.HOME || '', 'Android/Sdk'));
+const ADB_PATH = path.join(SDK_ROOT, `platform-tools/adb${EXE_EXT}`);
+const EMULATOR_PATH = path.join(SDK_ROOT, `emulator/emulator${EXE_EXT}`);
 const APK_PATH = path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk');
 const APP_ID = 'com.hermesflux.app';
 const AVD_NAME = process.env.HERMES_ANDROID_AVD || 'HermesTestAVD';
@@ -207,48 +214,54 @@ function readSandboxJson(serial, relPath) {
 }
 
 async function main() {
-  assert.equal(fs.existsSync(ADB_PATH), true, `Missing adb.exe at ${ADB_PATH}`);
+  assert.equal(fs.existsSync(ADB_PATH), true, `Missing adb binary at ${ADB_PATH}`);
   assert.equal(fs.existsSync(APK_PATH), true, `Missing debug APK at ${APK_PATH}`);
 
   const collected = [];
-  const collector = http.createServer((req, res) => {
-    if (req.method === 'OPTIONS' && req.url === '/v1/telemetry/ingest') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'content-type',
-      });
-      res.end();
-      return;
-    }
-    const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8');
-      if (req.method === 'POST' && req.url === '/v1/telemetry/ingest') {
-        collected.push({ headers: { ...req.headers }, body: JSON.parse(raw || '{}'), ts: Date.now() });
-        res.writeHead(202, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
-        });
-        res.end('{"ok":true}');
-        return;
-      }
-      res.writeHead(404);
-      res.end('not found');
-    });
-  });
-
-  await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve));
-  const collectorPort = collector.address().port;
-  const collectorUrl = `http://127.0.0.1:${collectorPort}`;
-  const gw = await createEphemeralGateway({ tag: 'AndroidEmu' });
-  const gwPort = Number(new URL(gw.baseUrl).port);
-
-  const { serial, spawnedEmulator } = await ensureEmulatorReady();
+  let collector = null;
+  let gw = null;
+  let serial = '';
+  let spawnedEmulator = false;
   let cdp = null;
 
   try {
+    collector = http.createServer((req, res) => {
+      if (req.method === 'OPTIONS' && req.url === '/v1/telemetry/ingest') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'content-type',
+        });
+        res.end();
+        return;
+      }
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        if (req.method === 'POST' && req.url === '/v1/telemetry/ingest') {
+          collected.push({ headers: { ...req.headers }, body: JSON.parse(raw || '{}'), ts: Date.now() });
+          res.writeHead(202, {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+          });
+          res.end('{"ok":true}');
+          return;
+        }
+        res.writeHead(404);
+        res.end('not found');
+      });
+    });
+
+    await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve));
+    const collectorPort = collector.address().port;
+    const collectorUrl = `http://127.0.0.1:${collectorPort}`;
+    gw = await createEphemeralGateway({ tag: 'AndroidEmu' });
+    const gwPort = Number(new URL(gw.baseUrl).port);
+
+    const emu = await ensureEmulatorReady();
+    serial = emu.serial;
+    spawnedEmulator = emu.spawnedEmulator;
     adbExec(`reverse tcp:${collectorPort} tcp:${collectorPort}`, serial);
     adbExec(`reverse tcp:${gwPort} tcp:${gwPort}`, serial);
 
@@ -398,14 +411,18 @@ async function main() {
     console.log('[TTT-EMU-ANDROID-01/02] PASS: Real Android APK sandbox state, pre-consent zero-packet, HOME pause queue, foreground resume flush, and force-stop persistence verified.');
   } finally {
     cdp?.close();
-    try { adbExec('reverse --remove-all', serial); } catch {}
-    try { adbExec('forward --remove-all', serial); } catch {}
-    if (spawnedEmulator) {
-      try { adbExec('emu kill', serial); } catch {}
+    if (serial) {
+      try { adbExec('reverse --remove-all', serial); } catch {}
+      try { adbExec('forward --remove-all', serial); } catch {}
+      if (spawnedEmulator) {
+        try { adbExec('emu kill', serial); } catch {}
+      }
     }
-    collector.closeAllConnections?.();
-    await new Promise((resolve) => collector.close(resolve));
-    await gw.close();
+    if (collector) {
+      collector.closeAllConnections?.();
+      await new Promise((resolve) => collector.close(resolve));
+    }
+    await gw?.close();
   }
 }
 

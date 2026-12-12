@@ -118,6 +118,20 @@ function normalizeArch(raw: string | undefined): TelemetryArch {
   return 'unknown';
 }
 
+export function formatOsMajor(platform: TelemetryPlatform, rawOsVersion: string | undefined): string {
+  const raw = String(rawOsVersion || '').trim();
+  if (!raw) return '';
+  if (platform === 'android') {
+    const m = /Android\s+([0-9]+(?:\.[0-9]+)?)/i.exec(raw);
+    return m ? `Android ${m[1]}`.slice(0, 32) : 'Android';
+  }
+  if (platform === 'ios') {
+    const m = /(?:iPhone\s+OS|CPU\s+OS|iOS)\s+([0-9_]+)/i.exec(raw);
+    return m ? `iOS ${m[1].replace(/_/g, '.')}`.slice(0, 32) : 'iOS';
+  }
+  return raw.slice(0, 32);
+}
+
 function mapPlatform(raw: string | undefined): TelemetryPlatform {
   const s = (raw || '').trim().toLowerCase();
   if (s === 'windows' || s === 'win32') return 'desktop_win';
@@ -238,6 +252,7 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
   let modalOpen = false;
   let onboardingDismissed = false;
   let disposed = false;
+  let bootElapsedMs = 0;
 
   const isOnboardingCurrentlyVisible = (): boolean => {
     if (typeof document === 'undefined') return false;
@@ -280,8 +295,7 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     modalOpen = false;
     renderModal();
     if (choice === 'accepted') {
-      const elapsed = Math.max(0, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - bootT0));
-      client.recordStartup({ cold_start_ms: elapsed, first_render_ms: elapsed });
+      client.recordStartup({ cold_start_ms: bootElapsedMs, first_render_ms: bootElapsedMs });
     }
     deps.render();
   };
@@ -289,6 +303,12 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
   const syncPromptVisibility = (): void => {
     if (!initialized || !client || disposed) return;
     const state = deps.getState();
+    const activeSlot =
+      state.gatewayHealthSummary?.slots?.find((s) => s.connected) ??
+      state.gatewayHealthSummary?.slots?.[0];
+    if (activeSlot?.version) {
+      client.setGatewayVersion(activeSlot.version);
+    }
     const shouldPrompt =
       client.needsConsentPrompt() &&
       !isPromptSuppressed() &&
@@ -363,12 +383,13 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
       if (info) {
         platform = mapPlatform(info.platform);
         arch = normalizeArch(info.arch);
-        osMajor = String(info.osVersion || '').slice(0, 32);
+        osMajor = formatOsMajor(platform, info.osVersion);
         if (info.appVersion) appVersion = info.appVersion;
       }
     } catch (err) {
       console.warn('[Telemetry] getSystemInfo note:', err);
     }
+    if (disposed) return;
 
     const endpoint = resolveTelemetryEndpoint();
     const { adapter, useDesktopReset: desktopReset } = createStateAdapter(desktopApi, mobileBridge);
@@ -399,11 +420,16 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     });
 
     await client.init();
+    if (disposed) {
+      client.dispose();
+      client = null;
+      return;
+    }
     initialized = true;
 
-    const renderElapsed = Math.max(0, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - bootT0));
+    bootElapsedMs = Math.max(0, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - bootT0));
     if (client.isConsented()) {
-      client.recordStartup({ cold_start_ms: renderElapsed, first_render_ms: renderElapsed });
+      client.recordStartup({ cold_start_ms: bootElapsedMs, first_render_ms: bootElapsedMs });
     }
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -482,8 +508,8 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     resetAnonId: async () => {
       if (!client) return;
       if (useDesktopReset && deps.getDesktopApi()?.telemetryResetAnonId) {
-        await deps.getDesktopApi()!.telemetryResetAnonId!();
-        await client.init();
+        const updated = await deps.getDesktopApi()!.telemetryResetAnonId!();
+        client.syncAnonId(updated.anonInstallId);
       } else {
         await client.resetAnonId();
       }
@@ -532,6 +558,12 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     captureError,
     dispose: () => {
       disposed = true;
+      modalOpen = false;
+      renderModal();
+      updateConsentModal = null;
+      if (typeof document !== 'undefined') {
+        document.getElementById('react-telemetry-consent-host')?.remove();
+      }
       if (periodicTimer) clearInterval(periodicTimer);
       periodicTimer = null;
       longTaskObserver?.disconnect();

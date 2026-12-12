@@ -3,8 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createDesktopTelemetryStore } from '../../dist/main/telemetryStore.mjs';
-import { createTelemetryService } from '../../dist/renderer/services/telemetryService.mjs';
+import {
+  createDesktopTelemetryStore,
+  sendDesktopTelemetryPayload,
+} from '../../dist/main/telemetryStore.mjs';
+import {
+  createTelemetryService,
+  formatOsMajor,
+} from '../../dist/renderer/services/telemetryService.mjs';
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -217,4 +223,125 @@ test('TTT-L2-DESKTOP-04: Release build & packaging scripts enforce sourcemap str
   assert.match(pkgMac, /HERMES_RELEASE_STRIP_MAPS/);
   assert.match(prepMobile, /HERMES_RELEASE_STRIP_MAPS/);
   assert.match(buildAndroid, /HERMES_RELEASE_STRIP_MAPS/);
+
+  const buildIos = fs.readFileSync(path.join(repoRoot, 'packages/mobile/scripts/build-ios.mjs'), 'utf8');
+  const builderJson = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'packages/desktop/electron-builder.json'), 'utf8'),
+  );
+  assert.equal(buildAndroid.includes('signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS'), false);
+  assert.equal(buildIos.includes('signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS'), false);
+  assert.equal(pkgWin.includes('signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS'), false);
+  assert.equal(pkgMac.includes('signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS'), false);
+  assert.equal(builderJson.files.includes('!**/*.map'), true);
+  assert.equal(builderJson.files.includes('!**/*.mjs'), true);
+  assert.equal(builderJson.files.includes('!dist/main/ipc.cjs'), true);
+});
+
+test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin allowlist, redirect:error, credentials:omit, and 16KiB cap', async () => {
+  const dir = makeTempDir('hermes-telemetry-ipc-');
+  try {
+    const store = createDesktopTelemetryStore(dir);
+    let fetchCalls = 0;
+    const mockFetch = async (_url, init) => {
+      fetchCalls += 1;
+      return { ok: true, status: 202, init };
+    };
+
+    // Denied when consent is unset (403)
+    const rUnset = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      payload: { schema_version: 1 },
+      isPackaged: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(rUnset.status, 403);
+    assert.equal(fetchCalls, 0);
+
+    // Schema v0 corrupted disk also blocked on store + send
+    store.setConsent('accepted');
+    const diskPath = path.join(dir, 'telemetry.json');
+    const raw = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
+    raw.consentSchemaVersion = 0;
+    fs.writeFileSync(diskPath, JSON.stringify(raw), 'utf8');
+    assert.equal(store.writeCrashMarker({ category: 'electron_main_crash', code: 'E', stack: [], recordedAtMs: 1 }), false);
+    const rSchema0 = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      payload: { schema_version: 1 },
+      isPackaged: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(rSchema0.status, 403);
+
+    store.setConsent('accepted');
+    // Untrusted HTTPS host rejected (400)
+    const rEvil = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'https://evil.example.com/v1/telemetry/ingest',
+      payload: { schema_version: 1 },
+      isPackaged: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(rEvil.status, 400);
+
+    // Loopback HTTP rejected in packaged builds (400), allowed unpackaged (202)
+    const rPackagedLoop = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'http://127.0.0.1:43199/v1/telemetry/ingest',
+      payload: { schema_version: 1 },
+      isPackaged: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(rPackagedLoop.status, 400);
+
+    // Query / credentials rejected (400)
+    const rQuery = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest?foo=1',
+      payload: { schema_version: 1 },
+      isPackaged: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(rQuery.status, 400);
+
+    // >16 KiB payload rejected (413)
+    const rTooBig = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      payload: { schema_version: 1, pad: 'x'.repeat(17 * 1024) },
+      isPackaged: true,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(rTooBig.status, 413);
+
+    // Official origin succeeds with redirect: 'error' & credentials: 'omit'
+    let capturedInit = null;
+    const rOk = await sendDesktopTelemetryPayload({
+      store,
+      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      payload: { schema_version: 1 },
+      isPackaged: true,
+      fetchImpl: async (_url, init) => {
+        capturedInit = init;
+        return new Response('{"ok":true}', { status: 202 });
+      },
+    });
+    assert.equal(rOk.ok, true);
+    assert.equal(rOk.status, 202);
+    assert.equal(capturedInit.redirect, 'error');
+    assert.equal(capturedInit.credentials, 'omit');
+
+    // formatOsMajor cleanly extracts Mobile OS major version
+    assert.equal(
+      formatOsMajor('android', 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36'),
+      'Android 14',
+    );
+    assert.equal(
+      formatOsMajor('ios', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)'),
+      'iOS 18.2',
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

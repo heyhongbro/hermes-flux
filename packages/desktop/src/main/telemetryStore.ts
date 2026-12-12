@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  classifyPrePopSocketError,
+  DEFAULT_RELAY_CONTROL_PLANE_URL,
   TELEMETRY_CONSENT_SCHEMA_VERSION,
   type SanitizedStackFrame,
   type TelemetryConsentChoice,
@@ -9,6 +11,9 @@ import {
   type TelemetryErrorCategory,
   type TelemetryQueuedBatch,
 } from '@hermes-flux/core';
+
+export const TELEMETRY_MAX_PAYLOAD_BYTES = 16 * 1024;
+const ALLOWED_CONTROL_PLANE_ORIGIN = new URL(DEFAULT_RELAY_CONTROL_PLANE_URL).origin;
 
 export interface DesktopTelemetryCrashMarker {
   category: TelemetryErrorCategory;
@@ -61,10 +66,9 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
       return {
         anonInstallId: typeof parsed.anonInstallId === 'string' && parsed.anonInstallId ? parsed.anonInstallId : crypto.randomUUID(),
         consent: parsed.consent === 'accepted' || parsed.consent === 'declined' ? parsed.consent : 'unset',
-        consentSchemaVersion:
-          typeof parsed.consentSchemaVersion === 'number'
-            ? parsed.consentSchemaVersion
-            : TELEMETRY_CONSENT_SCHEMA_VERSION,
+        consentSchemaVersion: Number.isInteger(parsed.consentSchemaVersion)
+          ? Number(parsed.consentSchemaVersion)
+          : 0,
         updatedAtMs: Number(parsed.updatedAtMs || Date.now()),
         pendingQueue: Array.isArray(parsed.pendingQueue) ? parsed.pendingQueue.slice(-5) : [],
         pendingCrashMarker: parsed.pendingCrashMarker ?? null,
@@ -89,6 +93,11 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
       return false;
     }
   };
+
+  const isConsentActive = (d: DesktopTelemetryDiskFile): boolean =>
+    d.consent === 'accepted' &&
+    Number.isInteger(d.consentSchemaVersion) &&
+    d.consentSchemaVersion >= TELEMETRY_CONSENT_SCHEMA_VERSION;
 
   return {
     getState(): TelemetryConsentState {
@@ -130,16 +139,17 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
       };
     },
     loadPendingQueue(): TelemetryQueuedBatch[] {
-      return readDisk().pendingQueue;
+      const d = readDisk();
+      return isConsentActive(d) ? d.pendingQueue : [];
     },
     savePendingQueue(items: TelemetryQueuedBatch[]): void {
       const d = readDisk();
-      d.pendingQueue = d.consent === 'accepted' ? items.slice(-5) : [];
+      d.pendingQueue = isConsentActive(d) ? items.slice(-5) : [];
       writeDisk(d);
     },
     writeCrashMarker(marker: DesktopTelemetryCrashMarker): boolean {
       const d = readDisk();
-      if (d.consent !== 'accepted') return false;
+      if (!isConsentActive(d)) return false;
       const candidate: DesktopTelemetryCrashMarker = {
         ...marker,
         stack: Array.isArray(marker.stack) ? [...marker.stack] : [],
@@ -160,4 +170,73 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
       return marker;
     },
   };
+}
+
+export async function sendDesktopTelemetryPayload(opts: {
+  store: DesktopTelemetryStore;
+  endpointUrl: string;
+  payload: unknown;
+  isPackaged: boolean;
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: boolean; status: number; errorCategory?: string }> {
+  const st = opts.store.getState();
+  if (
+    st.consent !== 'accepted' ||
+    !Number.isInteger(st.consentSchemaVersion) ||
+    st.consentSchemaVersion < TELEMETRY_CONSENT_SCHEMA_VERSION
+  ) {
+    return { ok: false, status: 403 };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(String(opts.endpointUrl || ''));
+  // gate-degrade: invalid URL rejected cleanly with status 400
+  } catch {
+    return { ok: false, status: 400 };
+  }
+
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return { ok: false, status: 400 };
+  }
+  if (parsed.pathname !== '/v1/telemetry/ingest') {
+    return { ok: false, status: 400 };
+  }
+
+  const isAllowedProduction = parsed.protocol === 'https:' && parsed.origin === ALLOWED_CONTROL_PLANE_ORIGIN;
+  const isAllowedLoopback =
+    !opts.isPackaged &&
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+    Boolean(parsed.port);
+  if (!isAllowedProduction && !isAllowedLoopback) {
+    return { ok: false, status: 400 };
+  }
+
+  if (typeof opts.payload !== 'object' || opts.payload === null || Array.isArray(opts.payload)) {
+    return { ok: false, status: 400 };
+  }
+  const body = JSON.stringify(opts.payload);
+  if (Buffer.byteLength(body, 'utf8') > TELEMETRY_MAX_PAYLOAD_BYTES) {
+    return { ok: false, status: 413 };
+  }
+
+  try {
+    const fetchFn = opts.fetchImpl ?? fetch;
+    const res = await fetchFn(parsed.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+      redirect: 'error',
+      credentials: 'omit',
+      signal: AbortSignal.timeout(8_000),
+    });
+    return { ok: res.ok || res.status === 202, status: res.status };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      status: 0,
+      errorCategory: classifyPrePopSocketError(err, true),
+    };
+  }
 }
