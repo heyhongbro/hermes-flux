@@ -26,6 +26,7 @@ import {
   filterProjectsForGateway,
   buildNewChatSubmitPayload,
 } from '../dist/index.js';
+import { resolveActiveRouteInfo } from '../dist/components-react/settings/settingsModel.js';
 import {
   MobileNewChatSheet,
   MobileBotHubScreen,
@@ -1399,4 +1400,72 @@ test('CloudSettingsPanel renders flat inline OTP/password auth, signed-in instan
   );
   assert.match(manageDualHtml, /data-testid="gateway-manage-active-addr-ep_lan"/);
   assert.equal(manageDualHtml.includes('data-testid="gateway-manage-active-addr-ep_pub"'), false);
+});
+
+test('resolveActiveRouteInfo resolves unlabeled custom-direct endpoints as direct or lan instead of custom', () => {
+  setLocale('zh-CN');
+
+  const directUnlabeled = {
+    id: 'gw_custom_direct',
+    name: 'Local Box',
+    url: 'http://127.0.0.1:9119',
+    enabled: true,
+    status: 'connected',
+    routeKind: 'direct',
+    activeRouteKind: 'direct',
+    activeEndpointUrl: 'http://127.0.0.1:9119',
+    endpoints: [{ id: 'ep1', kind: 'custom-direct', url: 'http://127.0.0.1:9119', enabled: true }],
+  };
+  assert.deepEqual(resolveActiveRouteInfo(directUnlabeled), {
+    isRelay: false,
+    labelKey: 'settings.gatewayActiveDirect',
+  });
+  const htmlDirect = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeBaseSnapshot({ gateways: [directUnlabeled] }),
+      actions: makeBaseActions(),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null },
+    }),
+  );
+  assert.match(htmlDirect, /data-testid="gateway-active-route-gw_custom_direct">直连<\/span>/);
+  assert.equal(htmlDirect.includes('>自定义<'), false);
+
+  assert.deepEqual(
+    resolveActiveRouteInfo({ ...directUnlabeled, routeKind: 'lan', activeRouteKind: 'lan' }),
+    { isRelay: false, labelKey: 'settings.gatewayActiveLan' },
+  );
+
+  assert.deepEqual(
+    resolveActiveRouteInfo({
+      ...directUnlabeled,
+      endpoints: [{ id: 'ep1', kind: 'custom-direct', label: '公司专线', url: 'http://127.0.0.1:9119', enabled: true }],
+    }),
+    { isRelay: false, customLabel: '公司专线', labelKey: 'settings.gatewayActiveDirect' },
+  );
+
+  assert.deepEqual(
+    resolveActiveRouteInfo({
+      ...directUnlabeled,
+      endpoints: [{ id: 'ep1', kind: 'public', url: 'http://127.0.0.1:9119', enabled: true }],
+    }),
+    { isRelay: false, labelKey: 'settings.gatewayAddressKindPublic' },
+  );
+  assert.deepEqual(
+    resolveActiveRouteInfo({
+      ...directUnlabeled,
+      endpoints: [{ id: 'ep1', kind: 'tailscale', url: 'http://127.0.0.1:9119', enabled: true }],
+    }),
+    { isRelay: false, labelKey: 'settings.gatewayAddressKindTailscale' },
+  );
+  assert.deepEqual(
+    resolveActiveRouteInfo({
+      ...directUnlabeled,
+      endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://127.0.0.1:9119', enabled: true }],
+    }),
+    { isRelay: false, labelKey: 'settings.gatewayAddressKindLan' },
+  );
+  assert.deepEqual(
+    resolveActiveRouteInfo({ ...directUnlabeled, activeRouteKind: 'relay' }),
+    { isRelay: true, labelKey: 'settings.gatewayActiveRelay' },
+  );
 });

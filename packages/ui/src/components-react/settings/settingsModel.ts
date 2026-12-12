@@ -986,7 +986,7 @@ export function resolveActiveRouteInfo(item: SettingsGatewayItem): {
   if (customLabel) {
     return { isRelay: false, customLabel, labelKey: 'settings.gatewayActiveDirect' };
   }
-  if (matchedEp) {
+  if (matchedEp && matchedEp.kind !== 'custom-direct') {
     return { isRelay: false, labelKey: endpointKindLabelKey(matchedEp.kind) };
   }
   if (effectiveRouteKind === 'lan') {
