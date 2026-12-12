@@ -95,14 +95,20 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
       await expect(leftRail.locator('[data-profile="default"]').first()).toBeVisible({ timeout: 20_000 });
-      const sessItems = leftRail.locator('.session-item');
-      const streamTextAfterReload = (await page.locator('#conversation-stream').textContent()) || '';
-      if (!streamTextAfterReload.includes('REAL_GW_E2E_OK') && (await sessItems.count()) > 0) {
-        await sessItems.first().click();
+      await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 20_000 });
+      try {
+        await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
+          timeout: 10_000,
+        });
+      } catch {
+        const visibleSessionItem = leftRail.locator('.session-item:visible').first();
+        if ((await visibleSessionItem.count()) > 0) {
+          await visibleSessionItem.click();
+        }
+        await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
+          timeout: 25_000,
+        });
       }
-      await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
-        timeout: 25_000,
-      });
 
       // 6. Disable single real gateway -> disabled pill (`所有网关已停用`) without reconnect loop -> re-enable -> recovers
       await openDesktopGatewaySettings(page);
