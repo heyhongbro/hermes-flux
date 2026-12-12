@@ -5,7 +5,7 @@
 import { app, BrowserWindow, powerMonitor, protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createLogger } from '@hermes-flux/core';
+import { createLogger, scrubStackTrace } from '@hermes-flux/core';
 import { createMainWindow } from './window';
 import { applyMacDockIcon } from './windowControl';
 import { registerIpcHandlers } from './ipc';
@@ -162,10 +162,12 @@ if (!gotTheLock) {
   // 主进程未捕获异常同样必须落盘，否则崩溃后只剩一个空白窗口
   process.on('uncaughtException', (err) => {
     appLog.error('uncaughtException', err);
+    const rawCode: unknown = err && typeof err === 'object' ? Reflect.get(err, 'code') : undefined;
+    const code = rawCode ? String(rawCode) : err instanceof Error && err.name ? err.name : 'UNCAUGHT';
     telemetryStore.writeCrashMarker({
       category: 'electron_main_crash',
-      code: err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || 'UNCAUGHT') : 'UNCAUGHT',
-      stack: [],
+      code: code.slice(0, 64),
+      stack: scrubStackTrace(err instanceof Error ? err.stack : undefined),
       recordedAtMs: Date.now(),
     });
   });

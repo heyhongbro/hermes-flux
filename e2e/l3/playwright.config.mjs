@@ -34,7 +34,7 @@ export default defineConfig({
     },
     {
       name: 'mobile',
-      testMatch: /(01-onboarding-and-ui|06-mobile-settings-and-workspace-geometry)\.spec\.mjs$/,
+      testMatch: /(01-onboarding-and-ui|06-mobile-settings-and-workspace-geometry|08-telemetry-privacy)\.spec\.mjs$/,
       use: {
         viewport: { width: 390, height: 844 },
         isMobile: true,

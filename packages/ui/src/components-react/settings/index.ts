@@ -134,3 +134,4 @@ export { GatewayManageSubpage } from './GatewayManageSubpage.js';
 export { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
 export { PrivacyDiagnosticsPanel, type PrivacyDiagnosticsPanelProps } from './PrivacyDiagnosticsPanel.js';
 export { TelemetryConsentModal, type TelemetryConsentModalProps } from '../telemetry/TelemetryConsentModal.js';
+export { mountTelemetryConsentModal } from '../telemetry/mount.js';

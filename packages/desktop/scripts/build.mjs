@@ -187,6 +187,9 @@ async function buildAll() {
       format: 'cjs',
       external: ['electron'],
       sourcemap: true,
+      define: {
+        __HERMES_BUILD_ID__: JSON.stringify(resolveBuildId(repoDir)),
+      },
     },
     // 2. Build Preload Script
     {
@@ -268,6 +271,7 @@ async function buildAll() {
       'scrollEndController',
       'logBridge',
     ].map((moduleName) => nodeModuleTask(`src/renderer/${moduleName}.ts`, `dist/renderer/${moduleName}.mjs`)),
+    nodeModuleTask('src/renderer/services/telemetryService.ts', 'dist/renderer/services/telemetryService.mjs'),
 
     // 主进程单测独立产物
     nodeModuleTask('src/main/cookieHeader.ts', 'dist/main/cookieHeader.mjs', null),
@@ -283,6 +287,7 @@ async function buildAll() {
     nodeModuleTask('src/main/mediaStreamProtocol.ts', 'dist/main/mediaStreamProtocol.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/previewProtocol.ts', 'dist/main/previewProtocol.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/powerEvents.ts', 'dist/main/powerEvents.mjs', null),
+    nodeModuleTask('src/main/telemetryStore.ts', 'dist/main/telemetryStore.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/windowControl.ts', 'dist/main/windowControl.mjs', null),
     {
       entryPoints: [path.join(rootDir, 'src/main/ipc.ts')],

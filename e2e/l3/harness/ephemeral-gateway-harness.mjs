@@ -604,6 +604,8 @@ export async function createEphemeralCloudPlane(opts = {}) {
   const sessions = new Map();
   const instances = new Map();
   const preAuthKeys = [];
+  const telemetryRequests = [];
+  let telemetryStatus = 202;
 
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
@@ -611,6 +613,34 @@ export async function createEphemeralCloudPlane(opts = {}) {
     const auth = String(req.headers.authorization || '');
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
     const userId = token ? sessions.get(token) : null;
+
+    if (req.method === 'OPTIONS' && p === '/v1/telemetry/ingest') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'content-type',
+        Vary: 'Origin',
+      });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'POST' && p === '/v1/telemetry/ingest') {
+      const body = await readJsonReqBody(req);
+      telemetryRequests.push({
+        headers: { ...req.headers },
+        body,
+        ts: Date.now(),
+      });
+      const out = Buffer.from(JSON.stringify({ ok: telemetryStatus < 400 }), 'utf8');
+      res.writeHead(telemetryStatus, {
+        'Content-Type': 'application/json',
+        'Content-Length': out.length,
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.end(out);
+      return;
+    }
 
     const send = (status, data) => {
       const body = Buffer.from(JSON.stringify(data), 'utf8');
@@ -703,6 +733,13 @@ export async function createEphemeralCloudPlane(opts = {}) {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     password,
+    getTelemetryRequests: () => [...telemetryRequests],
+    clearTelemetryRequests: () => {
+      telemetryRequests.length = 0;
+    },
+    setTelemetryStatus: (code) => {
+      telemetryStatus = code;
+    },
     close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
   };
 }
@@ -710,7 +747,10 @@ export async function createEphemeralCloudPlane(opts = {}) {
 /**
  * Spawns built `scripts/start-browser-live.mjs` on an ephemeral port with L3 env isolation.
  */
-export async function startEphemeralBrowserLive({ controlPlaneUrl = '' } = {}) {
+export async function startEphemeralBrowserLive({
+  controlPlaneUrl = '',
+  suppressTelemetryPrompt = true,
+} = {}) {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'start-browser-live.mjs')], {
@@ -721,6 +761,7 @@ export async function startEphemeralBrowserLive({ controlPlaneUrl = '' } = {}) {
       PORT: String(port),
       FLUX_NO_OPEN_BROWSER: '1',
       FLUX_GATEWAY_URL: '',
+      FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT: suppressTelemetryPrompt ? '1' : '0',
       ...(controlPlaneUrl ? { FLUX_RELAY_CONTROL_PLANE_URL: controlPlaneUrl } : {}),
     },
   });

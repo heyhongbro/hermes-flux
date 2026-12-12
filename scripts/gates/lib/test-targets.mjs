@@ -48,9 +48,9 @@ export const SUITES = {
     ],
     pattern: /\.test\.mjs$/,
     excludeDirs: ['formal'],
-    // 实测 292 个（core + ui + desktop/unit + mobile/unit + scripts）。
+    // 实测 295 个（core + ui + desktop/unit + mobile/unit + scripts）。
     // 下限只允许调高：删测试或目录改名会让枚举变少，本层随即失败。
-    minFiles: 292,
+    minFiles: 295,
   },
   formal: {
     label: '形式化不变量',

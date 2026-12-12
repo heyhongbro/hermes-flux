@@ -135,10 +135,11 @@ function main() {
     console.error('✖ 找不到 TypeScript CLI 入口，请先在仓库根执行 npm ci');
     process.exit(1);
   }
+  const buildEnv = signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS: '1' } : env;
   const tscRes = spawnSync(
     process.execPath,
     [tscCli, '--build', 'packages/core/tsconfig.json', 'packages/ui/tsconfig.json'],
-    { cwd: repoRoot, stdio: 'inherit', env },
+    { cwd: repoRoot, stdio: 'inherit', env: buildEnv },
   );
   if (tscRes.error || tscRes.status !== 0) {
     console.error(`Core/UI TypeScript build failed with code ${tscRes.status}`);
@@ -148,7 +149,7 @@ function main() {
   const buildRes = spawnSync(process.execPath, ['scripts/build.mjs'], {
     cwd: rootDir,
     stdio: 'inherit',
-    env,
+    env: buildEnv,
   });
   if (buildRes.error || buildRes.status !== 0) {
     console.error(`Build failed with code ${buildRes.status}`);

@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  SanitizedStackFrame,
-  TelemetryConsentChoice,
-  TelemetryConsentState,
-  TelemetryErrorCategory,
-  TelemetryQueuedBatch,
+import {
+  TELEMETRY_CONSENT_SCHEMA_VERSION,
+  type SanitizedStackFrame,
+  type TelemetryConsentChoice,
+  type TelemetryConsentState,
+  type TelemetryErrorCategory,
+  type TelemetryQueuedBatch,
 } from '@hermes-flux/core';
 
 export interface DesktopTelemetryCrashMarker {
@@ -39,7 +40,7 @@ function defaultDiskFile(): DesktopTelemetryDiskFile {
   return {
     anonInstallId: crypto.randomUUID(),
     consent: 'unset',
-    consentSchemaVersion: 1,
+    consentSchemaVersion: TELEMETRY_CONSENT_SCHEMA_VERSION,
     updatedAtMs: Date.now(),
     pendingQueue: [],
     pendingCrashMarker: null,
@@ -60,14 +61,19 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
       return {
         anonInstallId: typeof parsed.anonInstallId === 'string' && parsed.anonInstallId ? parsed.anonInstallId : crypto.randomUUID(),
         consent: parsed.consent === 'accepted' || parsed.consent === 'declined' ? parsed.consent : 'unset',
-        consentSchemaVersion: Number(parsed.consentSchemaVersion || 1),
+        consentSchemaVersion:
+          typeof parsed.consentSchemaVersion === 'number'
+            ? parsed.consentSchemaVersion
+            : TELEMETRY_CONSENT_SCHEMA_VERSION,
         updatedAtMs: Number(parsed.updatedAtMs || Date.now()),
         pendingQueue: Array.isArray(parsed.pendingQueue) ? parsed.pendingQueue.slice(-5) : [],
         pendingCrashMarker: parsed.pendingCrashMarker ?? null,
       };
     // gate-degrade: corrupted or missing telemetry disk state resets to fresh anonymous UUID
     } catch {
-      return defaultDiskFile();
+      const fresh = defaultDiskFile();
+      writeDisk(fresh);
+      return fresh;
     }
   };
 
@@ -97,7 +103,7 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
     setConsent(choice: Exclude<TelemetryConsentChoice, 'unset'>): TelemetryConsentState {
       const d = readDisk();
       d.consent = choice;
-      d.consentSchemaVersion = 1;
+      d.consentSchemaVersion = TELEMETRY_CONSENT_SCHEMA_VERSION;
       d.updatedAtMs = Date.now();
       if (choice === 'declined') {
         d.pendingQueue = [];
@@ -134,9 +140,15 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
     writeCrashMarker(marker: DesktopTelemetryCrashMarker): boolean {
       const d = readDisk();
       if (d.consent !== 'accepted') return false;
-      const serialized = JSON.stringify(marker);
-      if (Buffer.byteLength(serialized, 'utf8') > 2048) return false;
-      d.pendingCrashMarker = marker;
+      const candidate: DesktopTelemetryCrashMarker = {
+        ...marker,
+        stack: Array.isArray(marker.stack) ? [...marker.stack] : [],
+      };
+      while (Buffer.byteLength(JSON.stringify(candidate), 'utf8') > 2048 && candidate.stack.length > 0) {
+        candidate.stack.pop();
+      }
+      if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') > 2048) return false;
+      d.pendingCrashMarker = candidate;
       return writeDisk(d);
     },
     consumeCrashMarker(): DesktopTelemetryCrashMarker | null {

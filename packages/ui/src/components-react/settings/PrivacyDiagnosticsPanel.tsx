@@ -25,7 +25,7 @@ export function PrivacyDiagnosticsPanel({
   const [showRecent, setShowRecent] = React.useState(false);
 
   return (
-    <SettingSection anchorId="privacy-diagnostics">
+    <SettingSection>
       <SettingsSectionHeading
         title={t('settings.privacyTitle')}
         hint={t('settings.privacyHint')}
@@ -40,6 +40,7 @@ export function PrivacyDiagnosticsPanel({
           <Switch
             checked={enabled}
             aria-label={t('settings.privacyToggleLabel')}
+            data-testid="telemetry-opt-in-switch"
             onCheckedChange={(checked) => onToggle(checked)}
           />
         </SettingRow>
@@ -53,17 +54,30 @@ export function PrivacyDiagnosticsPanel({
               type="button"
               variant="outline"
               size="sm"
+              data-testid="telemetry-recent-btn"
               onClick={() => setShowRecent((v) => !v)}
             >
               {t('settings.privacyRecentBtn')}
             </Button>
             {onResetAnonId ? (
-              <Button type="button" variant="outline" size="sm" onClick={onResetAnonId}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="telemetry-reset-id-btn"
+                onClick={onResetAnonId}
+              >
                 {t('settings.privacyResetIdBtn')}
               </Button>
             ) : null}
             {onExportDiagnostics ? (
-              <Button type="button" variant="outline" size="sm" onClick={onExportDiagnostics}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="telemetry-export-btn"
+                onClick={onExportDiagnostics}
+              >
                 {t('settings.privacyExportBtn')}
               </Button>
             ) : null}
@@ -73,7 +87,10 @@ export function PrivacyDiagnosticsPanel({
         {showRecent ? (
           <div className="border-t border-border-subtle px-4 py-3">
             {recentSummaries && recentSummaries.length > 0 ? (
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-code text-aux text-muted-foreground">
+              <pre
+                data-testid="telemetry-recent-pre"
+                className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-code text-aux text-muted-foreground"
+              >
                 {JSON.stringify(recentSummaries, null, 2)}
               </pre>
             ) : (

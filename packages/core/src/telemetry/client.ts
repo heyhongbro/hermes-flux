@@ -45,6 +45,7 @@ export function telemetryBucketIndex(ms: number): number {
 }
 
 function tryUnrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  if (!timer || typeof timer !== 'object') return;
   const unrefFn: unknown = Reflect.get(timer, 'unref');
   if (typeof unrefFn === 'function') {
     Reflect.apply(unrefFn, timer, []);
@@ -102,7 +103,7 @@ export class TelemetryClient {
   private readonly arch: TelemetryArch;
   private readonly osMajor: string;
   private readonly appVersion: string;
-  private readonly gatewayVersion?: string;
+  private gatewayVersion?: string;
   private readonly buildId?: string;
   private readonly capabilityFlags: TelemetryCapabilityFlags;
   private readonly adapter: TelemetryStateAdapter;
@@ -121,6 +122,7 @@ export class TelemetryClient {
   private initialized = false;
   private lastFlushAtMs = 0;
   private startupTimer?: ReturnType<typeof setTimeout>;
+  private pendingStartupPayload?: TelemetryIngestPayload;
   private errorTimer?: ReturnType<typeof setTimeout>;
 
   private readonly perfAgg = new Map<
@@ -156,7 +158,10 @@ export class TelemetryClient {
       this.state = {
         anonInstallId: loaded.anonInstallId,
         consent: loaded.consent,
-        consentSchemaVersion: loaded.consentSchemaVersion || TELEMETRY_CONSENT_SCHEMA_VERSION,
+        consentSchemaVersion:
+          typeof loaded.consentSchemaVersion === 'number'
+            ? loaded.consentSchemaVersion
+            : TELEMETRY_CONSENT_SCHEMA_VERSION,
         updatedAtMs: loaded.updatedAtMs || this.now(),
       };
     } else {
@@ -178,6 +183,7 @@ export class TelemetryClient {
           code: marker.code,
           preScrubbedFrames: marker.stack,
         });
+        await this.flushErrors();
       }
       await this.flushOnResume();
     }
@@ -185,7 +191,10 @@ export class TelemetryClient {
   }
 
   isConsented(): boolean {
-    return this.state.consent === 'accepted';
+    return (
+      this.state.consent === 'accepted' &&
+      this.state.consentSchemaVersion >= TELEMETRY_CONSENT_SCHEMA_VERSION
+    );
   }
 
   needsConsentPrompt(): boolean {
@@ -219,7 +228,13 @@ export class TelemetryClient {
     if (choice === 'declined') {
       this.clearAllQueues();
       await this.adapter.savePendingQueue([]);
+      await this.adapter.consumeCrashMarker?.();
     }
+  }
+
+  setGatewayVersion(version: string | undefined): void {
+    const clean = typeof version === 'string' ? version.trim() : '';
+    this.gatewayVersion = clean || undefined;
   }
 
   async resetAnonId(): Promise<string> {
@@ -237,6 +252,7 @@ export class TelemetryClient {
       clearTimeout(this.startupTimer);
       this.startupTimer = undefined;
     }
+    this.pendingStartupPayload = undefined;
     if (this.errorTimer) {
       clearTimeout(this.errorTimer);
       this.errorTimer = undefined;
@@ -278,11 +294,14 @@ export class TelemetryClient {
       ...(Object.keys(startup).length > 0 ? { startup } : {}),
     };
     if (this.startupDelayMs <= 0) {
+      this.pendingStartupPayload = undefined;
       void this.sendOrQueue('startup', payload);
       return;
     }
+    this.pendingStartupPayload = payload;
     this.startupTimer = setTimeout(() => {
       this.startupTimer = undefined;
+      this.pendingStartupPayload = undefined;
       if (this.isConsented()) {
         void this.sendOrQueue('startup', payload);
       }
@@ -354,6 +373,10 @@ export class TelemetryClient {
   }
 
   async flushErrors(): Promise<void> {
+    if (this.errorTimer) {
+      clearTimeout(this.errorTimer);
+      this.errorTimer = undefined;
+    }
     if (!this.isConsented() || this.errorBatch.length === 0) return;
     const errors = this.errorBatch.splice(0, 20);
     await this.sendOrQueue('error', {
@@ -400,18 +423,31 @@ export class TelemetryClient {
    */
   async persistQueueOnPause(): Promise<void> {
     if (!this.isConsented()) return;
+    if (this.startupTimer) {
+      clearTimeout(this.startupTimer);
+      this.startupTimer = undefined;
+    }
+    if (this.errorTimer) {
+      clearTimeout(this.errorTimer);
+      this.errorTimer = undefined;
+    }
     const existing = await this.adapter.loadPendingQueue();
     const nowMs = this.now();
     const fresh = existing.filter((b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS);
 
+    if (this.pendingStartupPayload) {
+      fresh.push({ queuedAtMs: nowMs, kind: 'startup', payload: this.pendingStartupPayload });
+      this.pendingStartupPayload = undefined;
+    }
     const perfPayload = this.drainPerfPayload();
     if (perfPayload) {
-      fresh.push({ queuedAtMs: nowMs, payload: perfPayload });
+      fresh.push({ queuedAtMs: nowMs, kind: 'periodic', payload: perfPayload });
     }
     if (this.errorBatch.length > 0) {
       const errors = this.errorBatch.splice(0, 20);
       fresh.push({
         queuedAtMs: nowMs,
+        kind: 'error',
         payload: { ...this.buildBasePayload(), errors },
       });
     }
@@ -433,7 +469,7 @@ export class TelemetryClient {
         remaining.push(...queued.slice(i));
         break;
       }
-      this.recordSentSummary('periodic', queued[i].payload);
+      this.recordSentSummary(queued[i].kind ?? 'periodic', queued[i].payload);
     }
     await this.adapter.savePendingQueue(remaining.slice(-MAX_OFFLINE_QUEUE));
   }
@@ -471,7 +507,7 @@ export class TelemetryClient {
     const existing = await this.adapter.loadPendingQueue();
     const nowMs = this.now();
     const fresh = existing.filter((b) => nowMs - b.queuedAtMs <= OFFLINE_QUEUE_TTL_MS);
-    fresh.push({ queuedAtMs: nowMs, payload });
+    fresh.push({ queuedAtMs: nowMs, kind, payload });
     await this.adapter.savePendingQueue(fresh.slice(-MAX_OFFLINE_QUEUE));
     return false;
   }

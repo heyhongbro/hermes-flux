@@ -107,6 +107,7 @@ export interface TelemetryIngestPayload {
 
 export interface TelemetryQueuedBatch {
   queuedAtMs: number;
+  kind?: 'startup' | 'periodic' | 'error';
   payload: TelemetryIngestPayload;
 }
 

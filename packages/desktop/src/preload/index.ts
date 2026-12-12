@@ -205,6 +205,10 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   telemetryConsumeCrashMarker?: () => Promise<{ category: string; code: string; stack: unknown[] } | null>;
   telemetryLoadQueue?: () => Promise<import('@hermes-flux/core').TelemetryQueuedBatch[]>;
   telemetrySaveQueue?: (items: import('@hermes-flux/core').TelemetryQueuedBatch[]) => Promise<boolean>;
+  telemetrySend?: (
+    endpointUrl: string,
+    payload: unknown,
+  ) => Promise<{ ok: boolean; status: number; errorCategory?: string }>;
 }
 
 const bridge: HermesDesktopBridge = {
@@ -309,6 +313,7 @@ const bridge: HermesDesktopBridge = {
   telemetryConsumeCrashMarker: () => ipcRenderer.invoke('telemetry:consume-crash-marker'),
   telemetryLoadQueue: () => ipcRenderer.invoke('telemetry:load-queue'),
   telemetrySaveQueue: (items) => ipcRenderer.invoke('telemetry:save-queue', items),
+  telemetrySend: (endpointUrl, payload) => ipcRenderer.invoke('telemetry:send', endpointUrl, payload),
 };
 
 contextBridge.exposeInMainWorld('hermesDesktop', bridge);

@@ -189,6 +189,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'show-row-subtitle', sectionId: 'general', labelKey: 'settings.showRowSubtitle' },
   { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceLayout' },
   { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpMode' },
+  { id: 'telemetry-opt-in', sectionId: 'general', labelKey: 'settings.privacyToggleLabel' },
   { id: 'theme', sectionId: 'appearance', labelKey: 'settings.themeTitle' },
   { id: 'activity', sectionId: 'appearance', labelKey: 'settings.activityTitle' },
   { id: 'ui-font', sectionId: 'appearance', labelKey: 'settings.uiFont' },

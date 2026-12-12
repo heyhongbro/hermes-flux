@@ -143,6 +143,7 @@ export function MobileSettingsPage({
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
   const [nestedNav, setNestedNav] = React.useState<{ title: string; onBack: () => void } | null>(null);
+  const [showTelemetryRecent, setShowTelemetryRecent] = React.useState(false);
 
   React.useEffect(() => {
     if (!open || (subpage !== 'gateway' && subpage !== 'cloud')) {
@@ -395,7 +396,10 @@ export function MobileSettingsPage({
             <div className="m-settings-kv-row">
               <div>
                 <div className="m-settings-kv-row__label">{t('settings.privacyToggleLabel')}</div>
-                <div className="m-settings-kv-row__sub">{t('settings.privacyToggleHint')}</div>
+                <div className="m-settings-kv-row__sub">
+                  {t('settings.privacyToggleHint')}
+                  {snapshot.telemetry?.anonIdShort ? ` (ID: ${snapshot.telemetry.anonIdShort})` : ''}
+                </div>
               </div>
               <button
                 type="button"
@@ -410,9 +414,32 @@ export function MobileSettingsPage({
                 <span className="m-toggle-switch__thumb" />
               </button>
             </div>
+            <button
+              type="button"
+              data-testid="mobile-telemetry-recent-btn"
+              className="m-settings-nav-row"
+              onClick={() => setShowTelemetryRecent((v) => !v)}
+            >
+              <span className="m-settings-nav-row__label">{t('settings.privacyRecentBtn')}</span>
+            </button>
+            {showTelemetryRecent ? (
+              <div className="border-t border-border-subtle p-3">
+                {snapshot.telemetry?.recentSummaries && snapshot.telemetry.recentSummaries.length > 0 ? (
+                  <pre
+                    data-testid="mobile-telemetry-recent-pre"
+                    className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-code text-aux text-muted-foreground"
+                  >
+                    {JSON.stringify(snapshot.telemetry.recentSummaries, null, 2)}
+                  </pre>
+                ) : (
+                  <p className="text-caption text-muted-foreground">{t('settings.privacyRecentEmpty')}</p>
+                )}
+              </div>
+            ) : null}
             {settingsActions.onTelemetryResetAnonId ? (
               <button
                 type="button"
+                data-testid="mobile-telemetry-reset-id-btn"
                 className="m-settings-nav-row"
                 onClick={() => settingsActions.onTelemetryResetAnonId?.()}
               >
@@ -422,6 +449,7 @@ export function MobileSettingsPage({
             {settingsActions.onExportDiagnostics ? (
               <button
                 type="button"
+                data-testid="mobile-telemetry-export-btn"
                 className="m-settings-nav-row"
                 onClick={() => settingsActions.onExportDiagnostics?.()}
               >

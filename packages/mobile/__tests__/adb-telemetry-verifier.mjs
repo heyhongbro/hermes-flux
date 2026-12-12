@@ -1,0 +1,412 @@
+import assert from 'node:assert/strict';
+import { execSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { createEphemeralGateway } from '../../../e2e/l3/harness/ephemeral-gateway-harness.mjs';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
+const ADB_PATH = path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk/platform-tools/adb.exe');
+const EMULATOR_PATH = path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk/emulator/emulator.exe');
+const APK_PATH = path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk');
+const APP_ID = 'com.hermesflux.app';
+const AVD_NAME = process.env.HERMES_ANDROID_AVD || 'HermesTestAVD';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function adbExec(args, serial = '') {
+  const prefix = serial ? `"${ADB_PATH}" -s ${serial}` : `"${ADB_PATH}"`;
+  return execSync(`${prefix} ${args}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+async function getFreePort() {
+  const srv = http.createServer();
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  await new Promise((resolve) => srv.close(resolve));
+  return port;
+}
+
+function listOnlineDevices() {
+  try {
+    const out = adbExec('devices');
+    return out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('List of devices') && l.endsWith('\tdevice'))
+      .map((l) => l.split('\t')[0]);
+  // gate-degrade: adb server cold-start may return non-zero during initial poll
+  } catch {
+    return [];
+  }
+}
+
+async function ensureEmulatorReady() {
+  let devices = listOnlineDevices();
+  let spawnedEmulator = false;
+
+  if (devices.length === 0) {
+    assert.equal(fs.existsSync(EMULATOR_PATH), true, `Missing Android emulator binary: ${EMULATOR_PATH}`);
+    console.log(`[TTT-EMU-ANDROID] Launching ${AVD_NAME} headless...`);
+    const emuProc = spawn(
+      EMULATOR_PATH,
+      ['-avd', AVD_NAME, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save'],
+      { detached: true, stdio: 'ignore' },
+    );
+    emuProc.unref();
+    spawnedEmulator = true;
+
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      devices = listOnlineDevices();
+      if (devices.length > 0) break;
+      await sleep(2000);
+    }
+  }
+  assert.ok(devices.length > 0, 'Timed out waiting for Android emulator device');
+  const serial = devices[0];
+
+  const bootDeadline = Date.now() + 120_000;
+  let booted = false;
+  while (Date.now() < bootDeadline) {
+    try {
+      const bootProp = adbExec('shell getprop sys.boot_completed', serial).trim();
+      if (bootProp === '1') {
+        adbExec('shell pm path android', serial);
+        booted = true;
+        break;
+      }
+    // gate-degrade: PackageManager and sys.boot_completed settle gradually during AVD boot
+    } catch {
+      // retry
+    }
+    await sleep(2000);
+  }
+  assert.equal(booted, true, `Android emulator ${serial} failed to complete boot`);
+  return { serial, spawnedEmulator };
+}
+
+async function connectWebViewCdp(serial, pid) {
+  let socketName = '';
+  const sockDeadline = Date.now() + 20_000;
+  while (Date.now() < sockDeadline && !socketName) {
+    try {
+      const unixOut = adbExec('shell cat /proc/net/unix', serial);
+      const exact = `webview_devtools_remote_${pid}`;
+      if (unixOut.includes(exact)) {
+        socketName = exact;
+        break;
+      }
+      const match = unixOut.match(/@?(webview_devtools_remote_\d+)/);
+      if (match) {
+        socketName = match[1];
+        break;
+      }
+    // gate-degrade: WebView DevTools unix socket initializes asynchronously after Activity launch
+    } catch {
+      // retry
+    }
+    await sleep(300);
+  }
+  assert.ok(socketName, `WebView DevTools socket not found for PID ${pid}`);
+
+  const localCdpPort = await getFreePort();
+  adbExec(`forward tcp:${localCdpPort} localabstract:${socketName}`, serial);
+
+  let wsUrl = '';
+  const targetDeadline = Date.now() + 15_000;
+  while (Date.now() < targetDeadline && !wsUrl) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${localCdpPort}/json`);
+      if (res.ok) {
+        const targets = await res.json();
+        const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl) ?? targets[0];
+        if (page?.webSocketDebuggerUrl) {
+          const parsed = new URL(page.webSocketDebuggerUrl);
+          parsed.hostname = '127.0.0.1';
+          parsed.port = String(localCdpPort);
+          wsUrl = parsed.toString();
+        }
+      }
+    // gate-degrade: CDP JSON endpoint may take a moment after adb forward setup
+    } catch {
+      // retry
+    }
+    if (!wsUrl) await sleep(250);
+  }
+  assert.ok(wsUrl, `Failed to resolve WebView CDP WebSocket on port ${localCdpPort}`);
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let nextId = 1;
+  const pending = new Map();
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else p.resolve(msg.result);
+    }
+  });
+  ws.addEventListener('close', () => {
+    for (const p of pending.values()) p.reject(new Error('WebView CDP WebSocket closed'));
+    pending.clear();
+  });
+
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('WebView CDP WebSocket not open'));
+        return;
+      }
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  await send('Runtime.enable');
+
+  const evalJs = async (expression) => {
+    const res = await send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res?.exceptionDetails) {
+      throw new Error(`WebView CDP eval error: ${JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res?.result?.value;
+  };
+
+  return {
+    evalJs,
+    close: () => {
+      try {
+        ws.close();
+      // gate-degrade: WebSocket shutdown close race is harmless
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
+function readSandboxJson(serial, relPath) {
+  try {
+    const raw = adbExec(`shell run-as ${APP_ID} cat ${relPath}`, serial).trim();
+    return raw ? JSON.parse(raw) : null;
+  // gate-degrade: app sandbox file may not exist yet prior to consent or queue flush
+  } catch {
+    return null;
+  }
+}
+
+async function main() {
+  assert.equal(fs.existsSync(ADB_PATH), true, `Missing adb.exe at ${ADB_PATH}`);
+  assert.equal(fs.existsSync(APK_PATH), true, `Missing debug APK at ${APK_PATH}`);
+
+  const collected = [];
+  const collector = http.createServer((req, res) => {
+    if (req.method === 'OPTIONS' && req.url === '/v1/telemetry/ingest') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'content-type',
+      });
+      res.end();
+      return;
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (req.method === 'POST' && req.url === '/v1/telemetry/ingest') {
+        collected.push({ headers: { ...req.headers }, body: JSON.parse(raw || '{}'), ts: Date.now() });
+        res.writeHead(202, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.end('{"ok":true}');
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+  });
+
+  await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve));
+  const collectorPort = collector.address().port;
+  const collectorUrl = `http://127.0.0.1:${collectorPort}`;
+  const gw = await createEphemeralGateway({ tag: 'AndroidEmu' });
+  const gwPort = Number(new URL(gw.baseUrl).port);
+
+  const { serial, spawnedEmulator } = await ensureEmulatorReady();
+  let cdp = null;
+
+  try {
+    adbExec(`reverse tcp:${collectorPort} tcp:${collectorPort}`, serial);
+    adbExec(`reverse tcp:${gwPort} tcp:${gwPort}`, serial);
+
+    console.log(`[TTT-EMU-ANDROID] Installing debug APK on ${serial}...`);
+    const installOut = adbExec(`install -r "${APK_PATH}"`, serial);
+    assert.equal(installOut.includes('Success'), true, `APK install failed: ${installOut}`);
+
+    adbExec(`shell pm clear ${APP_ID}`, serial);
+    adbExec('logcat -c', serial);
+    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+
+    let pid = '';
+    const pidDeadline = Date.now() + 20_000;
+    while (Date.now() < pidDeadline && !pid) {
+      try {
+        pid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+      // gate-degrade: app process may still be spawning during initial poll
+      } catch {
+        // retry
+      }
+      if (!pid) await sleep(400);
+    }
+    assert.ok(pid, 'Android MainActivity process must be alive');
+    await sleep(2000);
+
+    const crashLog = adbExec('logcat -d -b crash', serial);
+    assert.equal(crashLog.includes('FATAL EXCEPTION'), false, `Unexpected Android crash: ${crashLog}`);
+    assert.equal(collected.length, 0, 'Must emit 0 telemetry packets before user consent');
+
+    cdp = await connectWebViewCdp(serial, pid);
+
+    // Wait for hermesMobile bridge + configure loopback collector endpoint override
+    const bridgeDeadline = Date.now() + 15_000;
+    let mobileReady = false;
+    while (Date.now() < bridgeDeadline && !mobileReady) {
+      mobileReady = Boolean(await cdp.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'));
+      if (!mobileReady) await sleep(200);
+    }
+    assert.equal(mobileReady, true, 'window.hermesMobile telemetry bridge must be present in APK WebView');
+
+    await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
+    await cdp.evalJs('location.reload()');
+    await sleep(1500);
+
+    // Wait for mobile direct connect tab, connect to ephemeral gateway via adb reverse -> reveals Consent Modal
+    const uiDeadline = Date.now() + 15_000;
+    let tabReady = false;
+    while (Date.now() < uiDeadline && !tabReady) {
+      tabReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="onboard-mobile-tab-direct"]'))`));
+      if (!tabReady) await sleep(250);
+    }
+    assert.equal(tabReady, true, 'Mobile onboarding screen must render in APK WebView');
+    assert.equal(collected.length, 0, 'Still 0 telemetry packets before consent');
+
+    await cdp.evalJs(`document.querySelector('[data-testid="onboard-mobile-tab-direct"]').click()`);
+    await sleep(300);
+
+    // Fill React controlled inputs safely via native value setter and connect
+    await cdp.evalJs(`(() => {
+      const setVal = (sel, val) => {
+        const el = document.querySelector(sel);
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`127.0.0.1:${gwPort}`)});
+      setVal('[data-testid="onboard-direct-user"]', ${JSON.stringify(gw.username)});
+      setVal('[data-testid="onboard-direct-pass"]', ${JSON.stringify(gw.password)});
+    })()`);
+    await sleep(150);
+    await cdp.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
+
+    // Wait for TelemetryConsentModal after onboarding closes
+    const modalDeadline = Date.now() + 15_000;
+    let modalReady = false;
+    while (Date.now() < modalDeadline && !modalReady) {
+      modalReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="telemetry-consent-accept"]'))`));
+      if (!modalReady) await sleep(250);
+    }
+    assert.equal(modalReady, true, 'Post-onboarding TelemetryConsentModal must appear on Android');
+    assert.equal(collected.length, 0, 'Must still have 0 telemetry packets before clicking Accept');
+
+    // Accept consent in real UI -> persists files/telemetry-state.json inside Android app sandbox
+    await cdp.evalJs(`document.querySelector('[data-testid="telemetry-consent-accept"]').click()`);
+    let stateJson = null;
+    const stateDeadline = Date.now() + 8000;
+    while (Date.now() < stateDeadline && !stateJson) {
+      stateJson = readSandboxJson(serial, 'files/telemetry-state.json');
+      if (stateJson?.consent !== 'accepted') {
+        stateJson = null;
+        await sleep(250);
+      }
+    }
+    assert.equal(stateJson?.consent, 'accepted');
+    assert.match(String(stateJson?.anonInstallId || ''), /^[0-9a-f-]{36}$/i);
+
+    // TTT-EMU-ANDROID-02: Press HOME immediately (before 20s timer) -> 0 packets emitted, queue written to sandbox
+    adbExec('shell input keyevent KEYCODE_HOME', serial);
+    await sleep(1500);
+    assert.equal(collected.length, 0, 'Background pause (KEYCODE_HOME) must emit ZERO network telemetry');
+
+    let queueJson = null;
+    const queueDeadline = Date.now() + 6000;
+    while (Date.now() < queueDeadline && !(Array.isArray(queueJson) && queueJson.length > 0)) {
+      queueJson = readSandboxJson(serial, 'files/telemetry-queue.json');
+      await sleep(250);
+    }
+    assert.ok(Array.isArray(queueJson) && queueJson.length >= 1, 'Android background pause must persist pending queue');
+
+    // Resume Activity -> Capacitor appStateChange(true) flushes queued telemetry batch over adb reverse
+    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+    const flushDeadline = Date.now() + 15_000;
+    while (Date.now() < flushDeadline && collected.length === 0) {
+      await sleep(300);
+    }
+    assert.ok(collected.length >= 1, 'Returning to foreground must flush queued telemetry batch');
+    const firstPayload = collected[0].body;
+    assert.equal(firstPayload.schema_version, 1);
+    assert.equal(firstPayload.platform, 'android');
+    assert.equal(firstPayload.anon_id, stateJson.anonInstallId);
+    assert.equal(JSON.stringify(firstPayload).includes('"message"'), false);
+
+    // Verify queue drains after flush
+    const drainDeadline = Date.now() + 6000;
+    let drainedQueue = queueJson;
+    while (Date.now() < drainDeadline && Array.isArray(drainedQueue) && drainedQueue.length > 0) {
+      drainedQueue = readSandboxJson(serial, 'files/telemetry-queue.json');
+      await sleep(250);
+    }
+    assert.deepEqual(drainedQueue, []);
+
+    // Verify persistence across force-stop & cold relaunch
+    cdp.close();
+    cdp = null;
+    adbExec(`shell am force-stop ${APP_ID}`, serial);
+    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+    await sleep(2500);
+
+    const stateAfterRestart = readSandboxJson(serial, 'files/telemetry-state.json');
+    assert.equal(stateAfterRestart?.consent, 'accepted');
+    assert.equal(stateAfterRestart?.anonInstallId, stateJson.anonInstallId);
+
+    const finalCrashLog = adbExec('logcat -d -b crash', serial);
+    assert.equal(finalCrashLog.includes('FATAL EXCEPTION'), false, `Android crash after restart: ${finalCrashLog}`);
+
+    console.log('[TTT-EMU-ANDROID-01/02] PASS: Real Android APK sandbox state, pre-consent zero-packet, HOME pause queue, foreground resume flush, and force-stop persistence verified.');
+  } finally {
+    cdp?.close();
+    try { adbExec('reverse --remove-all', serial); } catch {}
+    try { adbExec('forward --remove-all', serial); } catch {}
+    if (spawnedEmulator) {
+      try { adbExec('emu kill', serial); } catch {}
+    }
+    collector.closeAllConnections?.();
+    await new Promise((resolve) => collector.close(resolve));
+    await gw.close();
+  }
+}
+
+await main();

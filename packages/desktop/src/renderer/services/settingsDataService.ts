@@ -90,6 +90,7 @@ import { createSettingsRelayController } from './settingsRelayActions.js';
 import { createSettingsExtensionsActions } from './settingsExtensionsActions.js';
 import { createSettingsProviderActions, type BindingFlightResult } from './settingsProviderActions.js';
 import type { LearningService } from './learningService.js';
+import type { TelemetryService } from './telemetryService.js';
 
 export interface GatewayConnectionTestResult {
   ok: boolean;
@@ -156,6 +157,7 @@ export interface SettingsDataDeps {
   readonly deleteProject?: (projectId: string, gatewayId?: string) => Promise<{ ok: boolean; message?: string }>;
   readonly onOrgPrefsChange?: (patch: Partial<ConversationOrgPrefs>) => void;
   readonly learningService?: LearningService;
+  readonly telemetryService?: TelemetryService;
 }
 
 export interface SettingsDataService {
@@ -932,6 +934,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       busy: state.settingsBusy,
       presenceLayout: state.presenceLayout,
       followUpMode: state.followUpMode,
+      ...(deps.telemetryService ? { telemetry: deps.telemetryService.getSnapshot() } : {}),
     };
   }
 
@@ -1395,6 +1398,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         void api?.openUpdateUrl?.(url);
       },
       ...createMcpOAuthActions({ getState: () => state, getGatewayClient: resolveSettingsClient, isGatewayConnected: isSettingsGatewayConnected, getDesktopApi: deps.getDesktopApi, describeRpcError: deps.describeRpcError, t: deps.t, onNotify: (msg) => deps.showToast(msg), onExtensionsChanged: () => { void getSettingsController().loadExtensions(); } }),
+      ...(deps.telemetryService ? { onTelemetryToggle: (enabled: boolean) => { void deps.telemetryService?.setEnabled(enabled); }, onTelemetryResetAnonId: () => { void deps.telemetryService?.resetAnonId(); }, onExportDiagnostics: () => { void deps.telemetryService?.exportDiagnostics(); } } : {}),
     };
   }
 
@@ -1421,6 +1425,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   }
 
   function syncReactOnboarding(): void {
+    deps.telemetryService?.syncPromptVisibility();
     if (typeof document === 'undefined') return;
     const host = document.getElementById('react-onboarding-host');
     if (!host || !host.isConnected) {

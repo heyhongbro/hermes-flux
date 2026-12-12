@@ -37,8 +37,14 @@ if (!fs.existsSync(rendererDist)) {
 fs.rmSync(mobileDist, { recursive: true, force: true });
 fs.mkdirSync(mobileDist, { recursive: true });
 
-// 2. Copy desktop renderer bundle
-fs.cpSync(rendererDist, mobileDist, { recursive: true });
+// 2. Copy desktop renderer bundle (exclude Node unit-test .mjs / .mjs.map bundles from APK/IPA assets)
+fs.cpSync(rendererDist, mobileDist, {
+  recursive: true,
+  filter: (src) => {
+    const base = path.basename(src);
+    return !base.endsWith('.mjs') && !base.endsWith('.mjs.map');
+  },
+});
 console.log('  ✔ Desktop renderer assets mirrored.');
 
 // 3. Compile capacitor-bridge.ts with esbuild (IIFE for WebView, ESM + sourcemap for Node unit tests & coverage)
@@ -161,6 +167,8 @@ if (process.env.HERMES_RELEASE_STRIP_MAPS === '1') {
         const dst = path.join(mapArchiveDir, rel);
         fs.mkdirSync(path.dirname(dst), { recursive: true });
         fs.renameSync(full, dst);
+      } else if (entry.name === 'capacitor-bridge.mjs') {
+        fs.rmSync(full, { force: true });
       }
     }
   };

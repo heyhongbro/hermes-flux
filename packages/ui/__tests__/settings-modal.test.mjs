@@ -2620,6 +2620,7 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
   const allSource = [
     readSettingsSource('SettingsModal.tsx'),
     readSettingsSource('GeneralSettingsPanel.tsx'),
+    readSettingsSource('PrivacyDiagnosticsPanel.tsx'),
     readSettingsSource('GatewaySettingsPanel.tsx'),
     readSettingsSource('CloudSettingsPanel.tsx'),
     readSettingsSource('BotManagerView.tsx'),

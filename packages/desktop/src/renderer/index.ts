@@ -91,6 +91,7 @@ import {
   createProfileManagementService,
 } from './services/profileManagementService.js';
 import { createSettingsDataService } from './services/settingsDataService.js';
+import { createTelemetryService } from './services/telemetryService.js';
 import { createConversationOrgCoordinator } from './services/conversationOrgCoordinator.js';
 import {
   HermesGatewayClient, TokenCoalescer, readSessionHandles,
@@ -1216,6 +1217,7 @@ const learningService = createLearningService({
   getUrlForGateway: (gw) => multiGateway.coordinator.getGatewayUrl(gw),
   t, describeRpcError,
 });
+const telemetryService = createTelemetryService({ getState: () => state, getDesktopApi: () => desktopApi, render: () => render() });
 const settingsDataService = createSettingsDataService({
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewaySlot: (gw) => multiGateway.runtime.getSlot(gw),
@@ -1246,6 +1248,7 @@ const settingsDataService = createSettingsDataService({
   persistAgentsToCache: (profiles) => persistAgentsToCache(profiles), learningService,
   fetchProjects: (gw) => fetchProjects(gw), createProject: (p, gw) => projectOperationService.createProject(p, gw),
   updateProject: (id, patch, gw) => projectOperationService.updateProject(id, patch, gw), deleteProject: (id, gw) => projectOperationService.deleteProject(id, gw), onOrgPrefsChange: (p) => conversationOrgCoordinator.setOrgPrefs(p),
+  telemetryService,
 });
 const scopedProfileName = () => settingsDataService.scopedProfileName();
 const subscriptionProfileName = () => settingsDataService.subscriptionProfileName();
@@ -1474,8 +1477,9 @@ async function init(): Promise<void> {
   localStorage.setItem('hermes_flux_rail_w_left', String(restoredLeft));
   await appBootstrap.init();
   bootstrapGwHandlers.bootstrapPostInit();
+  void telemetryService.init();
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); automationService.dispose(); automationMount.dispose(); }, { once: true });
+    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); automationService.dispose(); automationMount.dispose(); telemetryService.dispose(); }, { once: true });
   }
 }
 

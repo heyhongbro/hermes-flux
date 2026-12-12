@@ -34,6 +34,11 @@ const ROOT = path.resolve(__dirname, '..');
 // 开源项目不内置默认网关：地址只能来自 deployments 配置环境变量 FLUX_GATEWAY_URL 或用户在连接面板填写，凭据绝不落盘
 const GW_BASE = (process.env.FLUX_GATEWAY_URL || '').replace(/\/+$/, '');
 const PORT = Number(process.env.PORT) || 9120;
+const SUPPRESS_TELEMETRY_PROMPT = process.env.FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT === '1';
+const RAW_CP_URL = (process.env.FLUX_RELAY_CONTROL_PLANE_URL || '').trim().replace(/\/+$/, '');
+const LOOPBACK_TELEMETRY_ENDPOINT = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(RAW_CP_URL)
+  ? RAW_CP_URL
+  : '';
 
 const cookieByOrigin = new Map();
 const secretStore = new Map();
@@ -1290,6 +1295,8 @@ async function start() {
             return Boolean(data && data.ok);
           },
         };
+        window.__hermesSuppressTelemetryPrompt = ${JSON.stringify(SUPPRESS_TELEMETRY_PROMPT)};
+        ${LOOPBACK_TELEMETRY_ENDPOINT ? `window.__HERMES_TELEMETRY_ENDPOINT__ = ${JSON.stringify(LOOPBACK_TELEMETRY_ENDPOINT)};` : ''}
         try {
           const bootParams = new URLSearchParams(location.search);
           if (bootParams.get('reset') === '1') {

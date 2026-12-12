@@ -59,12 +59,13 @@ if (isDryRun) {
 }
 
 // 0. Build shared workspace layers (core -> ui -> desktop renderer)
+const assetEnv = signingRequired ? { ...env, HERMES_RELEASE_STRIP_MAPS: '1' } : env;
 console.log('  0. Building core, ui, and renderer bundles...');
-execSync('npm run build', { cwd: repoRoot, stdio: 'inherit' });
+execSync('npm run build', { cwd: repoRoot, stdio: 'inherit', env: assetEnv });
 
 // 1. Sync web assets
 console.log('  1. Preparing mobile web assets...');
-execSync(`node "${path.join(mobileRoot, 'scripts/prepare-assets.mjs')}"`, { stdio: 'inherit' });
+execSync(`node "${path.join(mobileRoot, 'scripts/prepare-assets.mjs')}"`, { stdio: 'inherit', env: assetEnv });
 
 // 2. Sync Capacitor
 console.log('  2. Syncing Capacitor assets & plugins to Android native project...');

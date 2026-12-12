@@ -42,7 +42,7 @@ export function TelemetryConsentModal({
         if (!nextOpen) onDecline();
       }}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg" data-testid="telemetry-consent-modal">
         <div className="flex flex-col gap-1">
           <DialogTitle className="text-title font-semibold text-foreground">
             {t('settings.telemetryModalTitle')}
@@ -75,7 +75,10 @@ export function TelemetryConsentModal({
           <summary className="cursor-pointer select-none font-medium text-foreground">
             {t('settings.telemetrySampleToggle')}
           </summary>
-          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all font-code text-aux leading-snug text-muted-foreground">
+          <pre
+            data-testid="telemetry-sample-json"
+            className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all font-code text-aux leading-snug text-muted-foreground"
+          >
             {sampleJson}
           </pre>
         </details>
