@@ -17,7 +17,7 @@ import {
   SpawnTreeLoadResult,
 } from './types.js';
 import { WebSocketFsm, FsmState } from './fsm.js';
-import { isLegacyRpcMethodError } from './connectionPhase.js';
+import { isLegacyRpcMethodError, isRelaySessionDisplacedError } from './connectionPhase.js';
 import { createLogger } from '../log/logger.js';
 import { redactInteractivePayload } from '../log/redact.js';
 import { CONTRACT_METHODS } from './contracts/contractTable.generated.js';
@@ -844,13 +844,17 @@ export class HermesGatewayClient {
         console.warn('[HermesGatewayClient] WebSocket error:', err);
       };
 
-      socket.onclose = () => {
+      socket.onclose = (ev?: unknown) => {
         if (this.ws !== socket) return;
         this.stopHeartbeat();
         this.ws = null;
         this.bumpSocketGeneration();
         this.clearPendingRequests('WebSocket closed');
-        if (!this.intentionalClose) {
+        const closeEvent = ev as { code?: number; reason?: string } | undefined;
+        const terminalRelayClose =
+          !this.intentionalClose &&
+          (isRelaySessionDisplacedError(closeEvent?.reason, closeEvent?.code) || closeEvent?.code === 4003);
+        if (!this.intentionalClose && !terminalRelayClose) {
           this.scheduleReconnect();
         } else {
           this.fsm.transitionTo('DISCONNECTED');

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
 import {
   HERMES_MEDIA_SCHEME,
   createMediaStreamController,
@@ -389,6 +390,61 @@ test('createMediaStreamController: buildStreamUrl 本地分片/远端网关/敏�
     assert.equal(noCtRes.status, 200);
     assert.equal(noCtRes.headers.get('content-type'), 'video/webm');
     await noCtRes.arrayBuffer();
+
+    // 8. TC-SW-P2-02: 50 MB large video hermes-media:// Range 206 seek at offset ~50 MB
+    const fiftyMb = 50 * 1024 * 1024;
+    let remoteSeekRange = '';
+    const bigCtrl = createMediaStreamController({
+      nonce: 'n-50mb',
+      getGatewayAuth: () => authState,
+      getFallbackCwd: () => tmpDir,
+      resolveLocalFile: () => sampleVideoPath,
+      statFile: () => ({ size: fiftyMb, isFile: () => true }),
+      createReadStream: (_abs, opts) => {
+        const len = opts ? opts.end - opts.start + 1 : 0;
+        const ee = new EventEmitter();
+        ee.pause = () => {};
+        ee.resume = () => {};
+        ee.destroy = () => {};
+        queueMicrotask(() => {
+          ee.emit('data', Buffer.alloc(len, 0x5a));
+          ee.emit('end');
+        });
+        return ee;
+      },
+      fetchImpl: async (_url, init) => {
+        remoteSeekRange = String(new Headers(init?.headers).get('range') || '');
+        const body = Buffer.alloc(1024, 0x4b);
+        return new Response(body, {
+          status: 206,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Length': '1024',
+            'Content-Range': `bytes ${fiftyMb - 1024}-${fiftyMb - 1}/${fiftyMb}`,
+            'Accept-Ranges': 'bytes',
+          },
+        });
+      },
+    });
+    const bigLocalUrl = bigCtrl.buildStreamUrl({ filePath: sampleVideoPath });
+    const bigLocalRes = await bigCtrl.handleProtocolRequest(
+      new Request(bigLocalUrl, { headers: { Range: `bytes=${fiftyMb - 1024}-${fiftyMb - 1}` } }),
+    );
+    assert.equal(bigLocalRes.status, 206);
+    assert.equal(bigLocalRes.headers.get('content-range'), `bytes ${fiftyMb - 1024}-${fiftyMb - 1}/${fiftyMb}`);
+    assert.equal((await bigLocalRes.arrayBuffer()).byteLength, 1024);
+
+    const bigGwUrl = bigCtrl.buildStreamUrl({
+      filePath: '/opt/data/movie-50mb.mp4',
+      gatewayUrl: 'https://inst-p2.relay.hermes.internal',
+    });
+    const bigGwRes = await bigCtrl.handleProtocolRequest(
+      new Request(bigGwUrl, { headers: { Range: `bytes=${fiftyMb - 1024}-${fiftyMb - 1}` } }),
+    );
+    assert.equal(bigGwRes.status, 206);
+    assert.equal(remoteSeekRange, `bytes=${fiftyMb - 1024}-${fiftyMb - 1}`);
+    assert.equal(bigGwRes.headers.get('content-range'), `bytes ${fiftyMb - 1024}-${fiftyMb - 1}/${fiftyMb}`);
+    assert.equal((await bigGwRes.arrayBuffer()).byteLength, 1024);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

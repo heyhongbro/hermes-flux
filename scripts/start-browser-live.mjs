@@ -333,6 +333,12 @@ function isAuthorizedSecretRequest(req) {
   return req.headers['x-flux-secret-token'] === SECRET_CSRF_TOKEN;
 }
 
+function isAuthorizedRelayRequest(req) {
+  if (req.method !== 'GET' && req.method !== 'POST') return false;
+  if (!isExactLocalOrigin(req, { requireOrigin: req.method === 'POST' })) return false;
+  return req.headers['x-flux-secret-token'] === SECRET_CSRF_TOKEN;
+}
+
 function isEnvSecretFile(name) {
   const lower = String(name || '').trim().toLowerCase();
   return lower === '.env' || (lower.startsWith('.env.') && lower !== '.env.example');
@@ -536,7 +542,7 @@ async function start() {
 
     // 1a. 云端中继账号与 E2EE 隧道管理
     if (url.pathname.startsWith('/__relay/')) {
-      if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
+      if (!isAuthorizedRelayRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
       const body = req.method === 'POST' ? await readBody(req) : {};
       const handled = await relayLive.handleHttpRoute(url.pathname, body, sendJson);
       if (handled) return;
@@ -814,6 +820,7 @@ async function start() {
         const upstreamHeaders = {
           Origin: base,
           ...(cookie ? { Cookie: cookie } : {}),
+          ...(req.headers.range ? { Range: String(req.headers.range) } : {}),
         };
         const upstreamMethod = req.method === 'HEAD' ? 'HEAD' : 'GET';
         let dlRes = await relayLive.fetchImpl(`${base}/api/fs/download?${qPrimary.toString()}`, {
@@ -827,12 +834,13 @@ async function start() {
             headers: upstreamHeaders,
           });
         }
-        if (!dlRes.ok) {
+        if (!dlRes.ok && dlRes.status !== 206) {
           await dlRes.body?.cancel?.();
           return sendJson({ error: `HTTP ${dlRes.status}` }, dlRes.status);
         }
         const fileName = path.basename(filePath.replace(/\\/g, '/')) || 'download';
         const safeAscii = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+        const outStatus = dlRes.status === 206 ? 206 : 200;
         const outHeaders = {
           'Content-Type': dlRes.headers.get('content-type') || 'application/octet-stream',
           'Content-Disposition':
@@ -841,7 +849,11 @@ async function start() {
         };
         const contentLen = dlRes.headers.get('content-length');
         if (contentLen) outHeaders['Content-Length'] = contentLen;
-        res.writeHead(200, outHeaders);
+        const contentRange = dlRes.headers.get('content-range');
+        if (contentRange) outHeaders['Content-Range'] = contentRange;
+        const acceptRanges = dlRes.headers.get('accept-ranges');
+        if (acceptRanges || outStatus === 206) outHeaders['Accept-Ranges'] = acceptRanges || 'bytes';
+        res.writeHead(outStatus, outHeaders);
         if (req.method === 'HEAD' || !dlRes.body) return res.end();
         Readable.fromWeb(dlRes.body).pipe(res);
         return;
@@ -853,8 +865,7 @@ async function start() {
 
     // 2f. 批量打包下载（本地文件 / 远程网关流 / Data URL / 纯文本 -> 单一 ZIP 附件）
     if (url.pathname === '/__gw/download-batch') {
-      if (!isLoopbackOrigin(req)) return sendJson({ error: 'Forbidden origin' }, 403);
-      if (req.method !== 'POST') return sendJson({ error: 'Method not allowed' }, 405);
+      if (!isAuthorizedSecretRequest(req)) return sendJson({ error: 'Forbidden' }, 403);
       const body = await readBody(req);
       const items = Array.isArray(body?.items) ? body.items : [];
       if (items.length === 0) {
@@ -899,12 +910,17 @@ async function start() {
               Origin: parsedRemote.origin,
               ...(cookie ? { Cookie: cookie } : {}),
             };
-            let dlRes = await relayLive.fetchImpl(remoteTarget, { headers: upstreamHeaders });
+            let dlRes = await relayLive.fetchImpl(remoteTarget, { headers: upstreamHeaders, redirect: 'manual' });
             if (dlRes.status === 404 && parsedRemote.pathname.endsWith('/api/fs/download')) {
               await dlRes.body?.cancel?.();
               const pathParam = parsedRemote.searchParams.get('path') || '';
               const fallbackUrl = `${parsedRemote.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
-              dlRes = await relayLive.fetchImpl(fallbackUrl, { headers: upstreamHeaders });
+              dlRes = await relayLive.fetchImpl(fallbackUrl, { headers: upstreamHeaders, redirect: 'manual' });
+            }
+            if (dlRes.status >= 300 && dlRes.status < 400) {
+              await dlRes.body?.cancel?.();
+              errors.push(`${rawName}: 重定向被安全拦截 (HTTP ${dlRes.status})`);
+              continue;
             }
             if (!dlRes.ok) {
               await dlRes.body?.cancel?.();
@@ -1012,7 +1028,7 @@ async function start() {
         const relayPost = async (pathname, payload) => {
           const r = await fetch(pathname, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: secretHeaders(),
             body: JSON.stringify(payload || {}),
           });
           return await r.json();
@@ -1156,7 +1172,7 @@ async function start() {
             try {
               const r = await fetch('/__gw/download-batch', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: secretHeaders(),
                 body: JSON.stringify({ items: list, title }),
               });
               if (!r.ok) {
@@ -1257,7 +1273,9 @@ async function start() {
             return Boolean(data && data.ok);
           },
           relayGetAccountStatus: async () => {
-            const r = await fetch('/__relay/status');
+            const r = await fetch('/__relay/status', {
+              headers: { 'X-Flux-Secret-Token': secretToken },
+            });
             return await r.json();
           },
           relayLogin: (input) => relayPost('/__relay/login', input),
@@ -1269,29 +1287,11 @@ async function start() {
           relayUpsertDirectInstance: (input) => relayPost('/__relay/upsert-direct-instance', input),
           relayUnbindInstance: (input) => relayPost('/__relay/unbind-instance', input),
           relayRevokeDevice: (input) => relayPost('/__relay/revoke-device', input),
-          relayLogout: async () => {
-            const r = await fetch('/__relay/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-            return await r.json();
-          },
-          relayRefreshInstances: async () => {
-            const r = await fetch('/__relay/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-            return await r.json();
-          },
-          relayConnectInstance: async (input) => {
-            const r = await fetch('/__relay/connect', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(input || {}),
-            });
-            return await r.json();
-          },
+          relayLogout: async () => relayPost('/__relay/logout', {}),
+          relayRefreshInstances: async () => relayPost('/__relay/refresh', {}),
+          relayConnectInstance: async (input) => relayPost('/__relay/connect', input),
           relayDisconnectInstance: async (instanceId) => {
-            const r = await fetch('/__relay/disconnect', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ instanceId }),
-            });
-            const data = await r.json().catch(() => null);
+            const data = await relayPost('/__relay/disconnect', { instanceId });
             return Boolean(data && data.ok);
           },
         };

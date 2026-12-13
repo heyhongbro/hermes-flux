@@ -26,6 +26,11 @@ export interface RpcSocketMessageEvent {
   readonly data: unknown;
 }
 
+export interface RpcSocketCloseEvent {
+  readonly code?: number;
+  readonly reason?: string;
+}
+
 /** 逆变兼容 DOM WebSocket (`Event`/`MessageEvent`/`CloseEvent`) 与无 DOM 抽象回调参数。 */
 export type RpcSocketEventInput = never;
 
@@ -34,7 +39,7 @@ export interface IRpcSocket {
   onopen: ((event: RpcSocketEventInput) => void) | null;
   onmessage: ((event: RpcSocketMessageEvent & RpcSocketEventInput) => void) | null;
   onerror: ((event: RpcSocketEventInput) => void) | null;
-  onclose: ((event: RpcSocketEventInput) => void) | null;
+  onclose: ((event: RpcSocketCloseEvent & RpcSocketEventInput) => void) | null;
   send(data: string): void;
   close(code?: number, reason?: string): void;
 }

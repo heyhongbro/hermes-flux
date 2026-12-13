@@ -25,6 +25,7 @@ import {
   GatewayConnectionPool,
   aggregateMultiGatewaySnapshots,
   buildSlotDefaultWsUrl,
+  isRelaySyntheticUrl,
   shouldSwitchBackToDirect,
   sortRouteCandidates,
   type AggregatedMultiGatewayView,
@@ -473,7 +474,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       const baseUrl = activeRouteByGatewayId.get(config.id)?.url ?? config.url;
       const raw = buildSlotDefaultWsUrl(baseUrl, ticket);
       if (!raw) return '';
-      const proxy = deps.getDesktopApi()?.proxyWebSocketUrl;
+      const desktopApi = deps.getDesktopApi();
+      if (desktopApi?.relayRpcOpen && isRelaySyntheticUrl(raw)) return raw;
+      const proxy = desktopApi?.proxyWebSocketUrl;
       return proxy ? proxy(raw) : raw;
     },
     executeRestProxy: async (

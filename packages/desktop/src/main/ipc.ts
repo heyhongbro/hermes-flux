@@ -294,7 +294,7 @@ export function registerIpcHandlers(
   ipcMain.removeHandler('relay:connect-instance');
   ipcMain.handle(
     'relay:connect-instance',
-    (_event, input: { instanceId: string; gwPubKeyHex?: string; keyEpoch?: number; label?: string }) =>
+    (_event, input: { instanceId: string; gwPubKeyHex?: string; keyEpoch?: number; label?: string; forceRefreshPop?: boolean }) =>
       relayAccountService.connectInstance(input),
   );
   ipcMain.removeHandler('relay:disconnect-instance');

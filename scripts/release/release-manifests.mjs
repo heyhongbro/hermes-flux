@@ -21,6 +21,13 @@ export const DEFAULT_RELEASE_REPO = 'heyhongbro/hermes-flux';
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
+const PRERELEASE_TAG_RE = /^v\d+\.\d+\.\d+-(pre|rc|alpha|beta)\.[0-9A-Za-z.-]+$/i;
+
+/** 判断 Git Tag 是否为测试预发布通道（-pre.* / -rc.* / -alpha.* / -beta.*）。 */
+export function isPrereleaseTag(tag) {
+  return PRERELEASE_TAG_RE.test(String(tag || '').trim());
+}
+
 /** 校验发布 tag 与 monorepo 各 package.json 版本号严格一致。 */
 export function assertReleaseVersionAlignment({
   tag,
@@ -32,12 +39,15 @@ export function assertReleaseVersionAlignment({
     throw new Error(`根 package.json 版本号非法: "${rootVersion}"`);
   }
 
+  let resolvedTag = `v${cleanRoot}`;
   if (tag !== undefined && tag !== null && String(tag).trim() !== '') {
     const cleanTag = String(tag).trim();
     const expectedTag = `v${cleanRoot}`;
-    if (cleanTag !== expectedTag) {
+    const matchesPreTag = isPrereleaseTag(cleanTag) && cleanTag.startsWith(`${expectedTag}-`);
+    if (cleanTag !== expectedTag && !matchesPreTag) {
       throw new Error(`发布 Tag (${cleanTag}) 与根 package.json 版本 (${expectedTag}) 不一致`);
     }
+    resolvedTag = cleanTag;
   }
 
   for (const [pkgName, pkgVersion] of Object.entries(workspaceVersions)) {
@@ -47,7 +57,7 @@ export function assertReleaseVersionAlignment({
     }
   }
 
-  return { ok: true, version: cleanRoot, tag: `v${cleanRoot}` };
+  return { ok: true, version: cleanRoot, tag: resolvedTag };
 }
 
 /** 校验 Android build.gradle 能从 rootProject（packages/mobile/android）真实解析到根版本号。 */

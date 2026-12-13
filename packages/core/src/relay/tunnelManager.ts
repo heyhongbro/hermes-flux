@@ -1,4 +1,9 @@
-import { RPC_SOCKET_READY_STATE, type IRpcSocket, type RpcSocketEventInput } from '../rpc/socket.js';
+import {
+  RPC_SOCKET_READY_STATE,
+  type IRpcSocket,
+  type RpcSocketCloseEvent,
+  type RpcSocketEventInput,
+} from '../rpc/socket.js';
 import {
   encodeCanonicalPrologue,
   MAX_NOISE_PLAINTEXT_LEN,
@@ -21,6 +26,17 @@ export const WS_CLOSE_SESSION_DISPLACED = 4009;
 export const WS_CLOSE_CREDIT_VIOLATION = 4010;
 export const WS_CLOSE_GATEWAY_OFFLINE = 4011;
 export const WS_CLOSE_GATEWAY_MIGRATED = 4012;
+
+const relayRawSetCookies = new WeakMap<Response, readonly string[]>();
+
+/**
+ * 读取经由 RelayTunnelClient 隧道接收到的原始 `Set-Cookie` 头列表。
+ * 浏览器 / WebView 的 Fetch Response 规范会在 `res.headers` 上剥离 `Set-Cookie`，
+ * 因此移动端等浏览器宿主必须通过本辅助函数获取未受 Response guard 过滤的 Cookie。
+ */
+export function getRelayRawSetCookieHeaders(res: Response): readonly string[] {
+  return relayRawSetCookies.get(res) ?? [];
+}
 
 export interface IBinaryWsTransport {
   sendBinary(data: Uint8Array): void;
@@ -125,6 +141,8 @@ export class RelayTunnelClient {
   private quotaState: ClampedQuotaState | null = null;
   private displaced = false;
   private revoked = false;
+  private lastCloseCode: number | undefined;
+  private lastCloseReason = '';
   private connectPromise: Promise<void> | null = null;
   private consumedSinceCredit = 0;
   private readonly creditWindowBytes = 65_536;
@@ -186,6 +204,8 @@ export class RelayTunnelClient {
   }
 
   private async performConnect(): Promise<void> {
+    this.lastCloseCode = undefined;
+    this.lastCloseReason = '';
     this.consumedSinceCredit = 0;
     this.sendCreditTrackingActive = false;
     this.sendCreditBytes = 0;
@@ -263,6 +283,8 @@ export class RelayTunnelClient {
       disposers.push(ws.onError((err) => abortTunnel(err)));
       disposers.push(ws.onClose((code, reason) => {
         if (aborted) return;
+        this.lastCloseCode = code;
+        this.lastCloseReason = reason || '';
         cleanupListeners();
         if (code === WS_CLOSE_SESSION_DISPLACED) {
           this.displaced = true;
@@ -450,10 +472,21 @@ export class RelayTunnelClient {
     const method = (init?.method || 'GET').toUpperCase();
     const headers: HttpHeaderWire[] = [];
     if (init?.headers) {
-      const h = new Headers(init.headers);
-      h.forEach((value, name) => {
-        headers.push({ name, value });
-      });
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((value, name) => {
+          headers.push({ name, value });
+        });
+      } else if (Array.isArray(init.headers)) {
+        for (const [name, value] of init.headers) {
+          headers.push({ name: String(name), value: String(value) });
+        }
+      } else {
+        for (const [name, value] of Object.entries(init.headers)) {
+          if (value !== undefined) {
+            headers.push({ name, value: String(value) });
+          }
+        }
+      }
     }
 
     let bodyBytes: Uint8Array | null = null;
@@ -487,7 +520,11 @@ export class RelayTunnelClient {
             if (!headResolved) {
               headResolved = true;
               const resHeaders = new Headers();
+              const rawSetCookies: string[] = [];
               for (const h of sf.payload.value.headers) {
+                if (h.name.toLowerCase() === 'set-cookie') {
+                  rawSetCookies.push(h.value);
+                }
                 try {
                   resHeaders.append(h.name, h.value);
                 // gate-degrade: 忽略非法响应头名，防止阻断合法流式响应
@@ -495,7 +532,14 @@ export class RelayTunnelClient {
                   // skip invalid header
                 }
               }
-              resolveHead(new Response(readable, { status: sf.payload.value.status, headers: resHeaders }));
+              const response = new Response(readable, {
+                status: sf.payload.value.status,
+                headers: resHeaders,
+              });
+              if (rawSetCookies.length > 0) {
+                relayRawSetCookies.set(response, rawSetCookies);
+              }
+              resolveHead(response);
             }
           } else if (sf.payload.kind === 'httpBodyChunk') {
             const chunk = sf.payload.value;
@@ -569,6 +613,32 @@ export class RelayTunnelClient {
     let readyState: number = RPC_SOCKET_READY_STATE.CONNECTING;
     let streamId = -1;
     let closedByPeer = false;
+    const emitClose = (code?: number, reason?: string): void => {
+      const effectiveCode =
+        code !== undefined
+          ? code
+          : this.displaced
+            ? WS_CLOSE_SESSION_DISPLACED
+            : this.revoked
+              ? WS_CLOSE_DEVICE_REVOKED
+              : this.lastCloseCode;
+      const effectiveReason =
+        reason !== undefined
+          ? reason
+          : this.displaced
+            ? 'SESSION_DISPLACED'
+            : this.revoked
+              ? 'DEVICE_REVOKED'
+              : this.lastCloseReason;
+      const payload =
+        effectiveCode !== undefined || effectiveReason
+          ? {
+              ...(effectiveCode !== undefined ? { code: effectiveCode } : {}),
+              ...(effectiveReason ? { reason: effectiveReason } : {}),
+            }
+          : {};
+      socket.onclose?.(payload as RpcSocketCloseEvent & RpcSocketEventInput);
+    };
 
     const socket: IRpcSocket = {
       get readyState() {
@@ -606,7 +676,7 @@ export class RelayTunnelClient {
           );
           this.mux.closeStream(streamId);
         }
-        socket.onclose?.({} as RpcSocketEventInput);
+        emitClose(code, reason);
       },
     };
 
@@ -624,7 +694,7 @@ export class RelayTunnelClient {
               } else {
                 readyState = RPC_SOCKET_READY_STATE.CLOSED;
                 socket.onerror?.({} as RpcSocketEventInput);
-                socket.onclose?.({} as RpcSocketEventInput);
+                emitClose();
               }
             } else if (sf.payload.kind === 'wsFrame') {
               const payload = sf.payload.value.isBinary
@@ -634,14 +704,14 @@ export class RelayTunnelClient {
             } else if (sf.payload.kind === 'wsClose') {
               closedByPeer = true;
               readyState = RPC_SOCKET_READY_STATE.CLOSED;
-              socket.onclose?.({} as RpcSocketEventInput);
+              emitClose(sf.payload.value.code, sf.payload.value.reason);
             }
           },
           onClose: () => {
             if (readyState !== RPC_SOCKET_READY_STATE.CLOSED) {
               closedByPeer = true;
               readyState = RPC_SOCKET_READY_STATE.CLOSED;
-              socket.onclose?.({} as RpcSocketEventInput);
+              emitClose();
             }
           },
         });
@@ -656,7 +726,7 @@ export class RelayTunnelClient {
       .catch(() => {
         readyState = RPC_SOCKET_READY_STATE.CLOSED;
         socket.onerror?.({} as RpcSocketEventInput);
-        socket.onclose?.({} as RpcSocketEventInput);
+        emitClose();
       });
 
     return socket;

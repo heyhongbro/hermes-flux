@@ -25,6 +25,11 @@ test('connectionPhase: classifyConnectionError distinguishes auth, config, and t
   assert.equal(classifyConnectionError('未配置网关地址'), 'config');
   assert.equal(classifyConnectionError('Invalid URL: bad host'), 'config');
 
+  // Bug #5: 4009 SESSION_DISPLACED and 4003 DEVICE_REVOKED classify as terminal auth failures
+  assert.equal(classifyConnectionError('4009 SESSION_DISPLACED'), 'auth');
+  assert.equal(classifyConnectionError('Relay closed (4009): SESSION_DISPLACED', 4009), 'auth');
+  assert.equal(classifyConnectionError('DEVICE_REVOKED', 4003), 'auth');
+
   assert.equal(classifyConnectionError(undefined), 'transient');
   assert.equal(classifyConnectionError('   '), 'transient');
   assert.equal(classifyConnectionError('fetch failed: ECONNREFUSED'), 'transient');

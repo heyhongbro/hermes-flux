@@ -1043,6 +1043,9 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     ...(wsProxyPort > 0
       ? {
           proxyWebSocketUrl(wsUrl: string): string {
+            if (relayRuntime.isRelayUrl(wsUrl)) {
+              return wsUrl;
+            }
             const tokenSuffix = wsProxyNonce ? `&token=${encodeURIComponent(wsProxyNonce)}` : '';
             return `ws://127.0.0.1:${wsProxyPort}/__gw/ws?target=${encodeURIComponent(wsUrl)}${tokenSuffix}`;
           },

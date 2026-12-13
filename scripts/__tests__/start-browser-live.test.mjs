@@ -131,6 +131,15 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
       }
     }
 
+    if (url.pathname === '/api/fs/redirect-trap') {
+      res.writeHead(302, { Location: `http://127.0.0.1:${gateway.address().port}/api/fs/redirect-target` });
+      return res.end();
+    }
+    if (url.pathname === '/api/fs/redirect-target') {
+      seen.proxy.push({ path: '/api/fs/redirect-target' });
+      return send(200, { reachedRedirectTarget: true });
+    }
+
     return send(404, { error: 'not_found' });
   });
 
@@ -873,6 +882,122 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     assert.match(ticket401Res.data.message, /401/);
     await postJson('/__gw/proxy', { baseUrl: gwOrigin, path: '/api/probe', method: 'GET' });
     assert.equal(seen.proxy.at(-1).headers.cookie, undefined, 'ws-ticket 401 后必须清除失效 cookie');
+  });
+
+  await t.test('10. TC-SW-P1-01 (Bug #11): /__relay/* Token 校验与 /__gw/download-batch Origin/Token/3xx 重定向阻断', async () => {
+    const html = await (await fetch(`${baseUrl}/`)).text();
+    const tokenMatch = html.match(/<meta\s+name="flux-secret-token"\s+content="([0-9a-f]+)"/i);
+    assert.ok(tokenMatch && tokenMatch[1], 'index.html 必须注入 CSRF token');
+    const csrfToken = tokenMatch[1];
+
+    // 1. /__relay/* 缺失或错误 X-Flux-Secret-Token 必须返回 403
+    assert.equal((await fetch(`${baseUrl}/__relay/status`)).status, 403);
+    assert.equal(
+      (await fetch(`${baseUrl}/__relay/status`, { headers: { 'X-Flux-Secret-Token': 'bad-tok' } })).status,
+      403,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/__relay/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: baseUrl, 'Sec-Fetch-Site': 'same-origin' },
+          body: '{}',
+        })
+      ).status,
+      403,
+    );
+    const okRelayStatus = await fetch(`${baseUrl}/__relay/status`, {
+      headers: { 'X-Flux-Secret-Token': csrfToken, 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.equal(okRelayStatus.status, 200);
+
+    // 2. /__gw/download-batch 拒绝跨源 Origin 或缺失 CSRF Token，并拦截 302 重定向
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/__gw/download-batch`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'http://127.0.0.1:3000',
+            'X-Flux-Secret-Token': csrfToken,
+          },
+          body: JSON.stringify({ items: [{ fileName: 'x.txt', content: 'hi' }] }),
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/__gw/download-batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: baseUrl, 'Sec-Fetch-Site': 'same-origin' },
+          body: JSON.stringify({ items: [{ fileName: 'x.txt', content: 'hi' }] }),
+        })
+      ).status,
+      403,
+    );
+
+    const proxyLenBefore = seen.proxy.length;
+    const redirRes = await fetch(`${baseUrl}/__gw/download-batch`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: baseUrl,
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Flux-Secret-Token': csrfToken,
+      },
+      body: JSON.stringify({
+        items: [{ fileName: 'trap.txt', remoteUrl: `http://127.0.0.1:${gwPort}/api/fs/redirect-trap` }],
+      }),
+    });
+    assert.notEqual(redirRes.status, 200);
+    assert.equal(
+      seen.proxy.slice(proxyLenBefore).some((p) => p.path === '/api/fs/redirect-target'),
+      false,
+      'download-batch 禁止跟随 HTTP 3xx 重定向',
+    );
+  });
+
+  await t.test('11. TC-SW-P2-02: /__gw/download forwards Range header and preserves 206 Content-Range', async () => {
+    const payload = Buffer.from('0123456789ABCDEF');
+    const mediaSrv = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      if (reqUrl.pathname === '/api/fs/download') {
+        const range = String(req.headers.range || '');
+        const m = /^bytes=(\d+)-(\d+)$/.exec(range);
+        if (m) {
+          const start = Number(m[1]);
+          const end = Number(m[2]);
+          const slice = payload.subarray(start, end + 1);
+          res.writeHead(206, {
+            'Content-Type': 'video/mp4',
+            'Content-Length': String(slice.length),
+            'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+            'Accept-Ranges': 'bytes',
+          });
+          res.end(slice);
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': String(payload.length) });
+        res.end(payload);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const mediaPort = await new Promise((resolve) => mediaSrv.listen(0, '127.0.0.1', () => resolve(mediaSrv.address().port)));
+    try {
+      const mediaOrigin = `http://127.0.0.1:${mediaPort}`;
+      const r = await fetch(`${baseUrl}/__gw/download?path=demo.mp4&baseUrl=${encodeURIComponent(mediaOrigin)}`, {
+        headers: { Range: 'bytes=4-9' },
+      });
+      assert.equal(r.status, 206);
+      assert.equal(r.headers.get('content-range'), `bytes 4-9/${payload.length}`);
+      assert.equal(r.headers.get('accept-ranges'), 'bytes');
+      assert.equal(await r.text(), '456789');
+    } finally {
+      await new Promise((r) => mediaSrv.close(r));
+    }
   });
 });
 

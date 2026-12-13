@@ -392,4 +392,37 @@ test('HermesGatewayClient Resilience - Dual-Channel Fallback', async (t) => {
     assert.equal(await client.readFileText('/opt/data/prim.txt'), null);
     assert.equal(await client.readFileText('/opt/data/missing.log'), null);
   });
+
+  await t.test('4009 SESSION_DISPLACED and 4003 DEVICE_REVOKED close codes stop auto-reconnect (Bug #5)', async () => {
+    for (const [code, reason] of [
+      [4009, 'SESSION_DISPLACED'],
+      [4003, 'DEVICE_REVOKED'],
+    ]) {
+      let openCount = 0;
+      let sockRef = null;
+      const client = new HermesGatewayClient({
+        url: 'wss://inst_p0.relay.hermes.internal/api/ws',
+        autoConnect: false,
+        socketFactory: () => {
+          openCount += 1;
+          sockRef = {
+            readyState: 1,
+            onopen: null,
+            onmessage: null,
+            onerror: null,
+            onclose: null,
+            send() {},
+            close() {},
+          };
+          return sockRef;
+        },
+      });
+      client.connect();
+      assert.equal(openCount, 1);
+      sockRef.readyState = 3;
+      sockRef.onclose?.({ code, reason });
+      assert.equal(client.fsm.getState(), 'DISCONNECTED', `close ${code} must stop in DISCONNECTED without scheduling RECONNECTING`);
+      assert.equal(client.reconnectTimer, null);
+    }
+  });
 });

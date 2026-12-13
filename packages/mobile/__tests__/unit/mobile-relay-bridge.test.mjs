@@ -767,3 +767,109 @@ test('Mobile Relay runtime prefers NativeSecureStoragePlugin over sandbox file a
   });
   assert.equal(runtimeFallback.secretStorageBackend, 'sandbox_file');
 });
+
+test('MobileRelayAccountService supports forceRefreshPop excludePopIds, onTunnelInvalidated, and 4009/4003 close propagation (Bug #5, #7, #8)', async () => {
+  const filesystem = createMemoryFilesystem();
+  const { createMobileRelayAccountService } = await import('../../dist/capacitor-bridge.mjs');
+  const gwPubKeyHex = '33'.repeat(32);
+  let registeredCfg = null;
+  let connected = false;
+  const ticketCalls = [];
+  const fakeSock = {
+    readyState: 1,
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    closeCalls: [],
+    send() {},
+    close(code, reason) {
+      this.closeCalls.push({ code, reason });
+      this.readyState = 3;
+      this.onclose?.({ code, reason });
+    },
+  };
+
+  const svc = createMobileRelayAccountService({
+    secretStore: {
+      getSecret: async (k) => filesystem.files.get(k) ?? null,
+      setSecret: async (k, v) => { filesystem.files.set(k, v); return true; },
+      deleteSecret: async (k) => filesystem.files.delete(k),
+      hasSecret: async (k) => filesystem.files.has(k),
+      listSecretKeys: async () => Array.from(filesystem.files.keys()),
+    },
+    relayBridge: {
+      manager: {
+        getClient: () => ({ isConnected: () => connected }),
+        disposeSession: () => { connected = false; return true; },
+      },
+      registerSession(cfg) {
+        registeredCfg = cfg;
+        return {
+          connect: async () => { connected = true; },
+        };
+      },
+      openRpcSocket: () => fakeSock,
+      disposeAll: () => {},
+    },
+    accountClient: {
+      login: async () => ({
+        ok: true,
+        user: { userId: 'u_mob', email: 'm@test.com', displayName: null, policyId: 'default', disabled: false, hasPassword: true, createdAtMs: 1 },
+        sessionToken: 'mob_sess',
+        expiresAtMs: Date.now() + 60_000,
+      }),
+      getMe: async () => ({
+        ok: true,
+        user: { userId: 'u_mob', email: 'm@test.com', displayName: null, policyId: 'default', disabled: false, hasPassword: true, createdAtMs: 1 },
+        instances: [{
+          instanceId: 'inst_mob_p0',
+          hostname: 'mob-gw',
+          gwPubKeyHex,
+          keyEpoch: 1,
+          activePopId: 'pop-1',
+          standbyPopId: 'pop-2',
+          activePopRegion: 'local',
+          activePopHealthy: true,
+          devices: [],
+        }],
+        devices: [],
+      }),
+      authorizeDevice: async () => ({ ok: true }),
+      assignClientTicket: async (inp) => {
+        ticketCalls.push(inp);
+        const excluded = Array.isArray(inp.excludePopIds) && inp.excludePopIds.includes('pop-1');
+        return {
+          ok: true,
+          primaryPop: {
+            popId: excluded ? 'pop-2' : 'pop-1',
+            regionId: 'local',
+            wsUrl: excluded ? 'wss://pop2.example/ws' : 'wss://pop1.example/ws',
+          },
+          popTicketB64: Buffer.from('tkt').toString('base64'),
+        };
+      },
+    },
+  });
+
+  await svc.login({ email: 'm@test.com', password: 'pw' });
+  const c1 = await svc.connectInstance({ instanceId: 'inst_mob_p0' });
+  assert.equal(c1.ok, true);
+  assert.equal(c1.popId, 'pop-1');
+  assert.equal(typeof registeredCfg.onTunnelInvalidated, 'function');
+
+  // forceRefreshPop excludes pop-1 and lands on pop-2
+  const c2 = await svc.connectInstance({ instanceId: 'inst_mob_p0', forceRefreshPop: true });
+  assert.equal(c2.ok, true);
+  assert.equal(c2.popId, 'pop-2');
+  assert.deepEqual(ticketCalls[1].excludePopIds, ['pop-1']);
+
+  // onRevoked propagates 4003 DEVICE_REVOKED through RPC socket close
+  const evs = [];
+  await svc.openRpcSocket('wss://inst_mob_p0.relay.hermes.internal/api/ws', (ev) => evs.push(ev));
+  registeredCfg.onRevoked();
+  assert.deepEqual(fakeSock.closeCalls.at(-1), { code: 4003, reason: 'DEVICE_REVOKED' });
+  const closeEv = evs.find((e) => e.kind === 'close');
+  assert.equal(closeEv?.code, 4003);
+  assert.equal(closeEv?.reason, 'DEVICE_REVOKED');
+});

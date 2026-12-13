@@ -3,6 +3,7 @@ import {
   isRelaySyntheticUrl,
   RPC_SOCKET_READY_STATE,
   type IRpcSocket,
+  type RpcSocketCloseEvent,
   type RpcSocketEventInput,
   type RpcSocketFactory,
   type RpcSocketMessageEvent,
@@ -59,7 +60,11 @@ export function createDesktopRelaySocketFactory(
         readyState = RPC_SOCKET_READY_STATE.CLOSED;
         unsubscribe?.();
         unsubscribe = null;
-        sock.onclose?.(undefined as RpcSocketEventInput);
+        const closePayload =
+          ev.code !== undefined || ev.reason
+            ? { ...(ev.code !== undefined ? { code: ev.code } : {}), ...(ev.reason ? { reason: ev.reason } : {}) }
+            : undefined;
+        sock.onclose?.((closePayload ?? {}) as RpcSocketCloseEvent & RpcSocketEventInput);
       }
     };
 

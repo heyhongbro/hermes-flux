@@ -8,9 +8,10 @@ import {
   sortRouteCandidates,
 } from '../../dist/index.js';
 
-test('sortRouteCandidates orders direct routes (lan -> tailscale -> custom-direct -> public) before relay', () => {
+test('sortRouteCandidates orders direct routes (custom-direct -> lan -> tailscale -> public -> p2p-direct) before relay', () => {
   const sorted = sortRouteCandidates([
     { kind: 'relay', target: 'https://inst_1.relay.hermes.internal' },
+    { kind: 'p2p-direct', target: 'quic://203.0.113.5:4443' },
     { kind: 'public', target: 'https://fn.example.com:1519' },
     { kind: 'lan', target: 'http://192.168.1.20:9119' },
     { kind: 'custom-direct', target: 'https://gw.local' },
@@ -18,7 +19,7 @@ test('sortRouteCandidates orders direct routes (lan -> tailscale -> custom-direc
   ]);
   assert.deepEqual(
     sorted.map((c) => c.kind),
-    ['lan', 'tailscale', 'custom-direct', 'public', 'relay'],
+    ['custom-direct', 'lan', 'tailscale', 'public', 'p2p-direct', 'relay'],
   );
 });
 
@@ -110,7 +111,7 @@ test('evaluateRouteMerge merges matching installId+fingerprint and blocks cloned
   );
 });
 
-test('L1: sortRouteCandidates orders lan -> tailscale -> custom-direct -> public -> relay and honors priority', () => {
+test('L1: sortRouteCandidates orders custom-direct -> lan -> tailscale -> public -> relay and honors priority', () => {
   const ordered = sortRouteCandidates([
     { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
     { kind: 'public', target: 'https://fn.example.com:1519' },
@@ -120,7 +121,7 @@ test('L1: sortRouteCandidates orders lan -> tailscale -> custom-direct -> public
   ]);
   assert.deepEqual(
     ordered.map((c) => c.kind),
-    ['lan', 'tailscale', 'custom-direct', 'public', 'relay'],
+    ['custom-direct', 'lan', 'tailscale', 'public', 'relay'],
   );
 
   const customPriority = sortRouteCandidates([
@@ -240,4 +241,24 @@ test('arbitrateRoute prefers LAN over faster Public inside grace window, and fal
   } finally {
     t.mock.timers.reset();
   }
+});
+
+test('TC-SW-P1-02: custom-direct wins immediately with zero interference when relay candidate fails (CP outage)', async () => {
+  const res = await arbitrateRoute({
+    candidates: [
+      { kind: 'relay', target: 'https://inst.relay.hermes.internal' },
+      { kind: 'custom-direct', target: 'https://direct.home.arpa:9119' },
+      { kind: 'lan', target: 'http://192.168.1.50:9119' },
+    ],
+    directBudgetMs: 100,
+    probe: async (cand) => {
+      if (cand.kind === 'relay') {
+        return { ok: false, latencyMs: 0, error: '503 control-plane unavailable' };
+      }
+      return { ok: true, latencyMs: cand.kind === 'custom-direct' ? 14 : 25 };
+    },
+  });
+  assert.equal(res.winner.kind, 'custom-direct');
+  assert.equal(res.winner.target, 'https://direct.home.arpa:9119');
+  assert.equal(res.fallbackUsed, false);
 });

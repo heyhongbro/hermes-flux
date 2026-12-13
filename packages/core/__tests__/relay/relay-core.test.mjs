@@ -28,6 +28,8 @@ import {
   rekeyAesGcm256,
   RelayTunnelManager,
   SubstreamFrameAccumulator,
+  x25519DhRaw,
+  x25519ScalarMultPure,
   WS_CLOSE_GATEWAY_MIGRATED,
   WS_CLOSE_GATEWAY_OFFLINE,
   YAMUX_FLAG_FIN,
@@ -1094,4 +1096,216 @@ test('L1: RelayTunnelClient 4011/4012 closes trigger onTunnelInvalidated without
     { code: 4012, reason: 'GATEWAY_MIGRATED' },
   ]);
   mgr.disposeAll();
+});
+
+test('pure-TS X25519 scalar mult matches RFC 7748 vector and interoperates with SubtleCrypto', async () => {
+  const alicePriv = hexToBytes('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a');
+  const alicePubExpected = '8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a';
+  const bobPriv = hexToBytes('5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb');
+  const bobPubExpected = 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f';
+  const sharedExpected = '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742';
+
+  const base9 = new Uint8Array(32);
+  base9[0] = 9;
+  assert.equal(Buffer.from(x25519ScalarMultPure(alicePriv, base9)).toString('hex'), alicePubExpected);
+  assert.equal(Buffer.from(x25519ScalarMultPure(bobPriv, base9)).toString('hex'), bobPubExpected);
+  assert.equal(Buffer.from(x25519ScalarMultPure(alicePriv, hexToBytes(bobPubExpected))).toString('hex'), sharedExpected);
+  assert.equal(Buffer.from(x25519ScalarMultPure(bobPriv, hexToBytes(alicePubExpected))).toString('hex'), sharedExpected);
+  assert.equal(Buffer.from(await x25519DhRaw(alicePriv, hexToBytes(bobPubExpected))).toString('hex'), sharedExpected);
+});
+
+test('RelayTunnelClient completes full Noise_IK handshake and HTTP/WS RPC when SubtleCrypto X25519 is unavailable', async () => {
+  const {
+    __resetX25519SupportCacheForTests,
+    getRelayRawSetCookieHeaders,
+    NOISE_PROTOCOL_NAME,
+    encodeNoiseNonce,
+    RelayTunnelManager,
+  } = await import('../../dist/index.js');
+
+  const clientKp = await generateX25519KeyPairRaw();
+  const gwKp = await generateX25519KeyPairRaw();
+  const subtle = globalThis.crypto.subtle;
+  const origGenerateKey = subtle.generateKey.bind(subtle);
+  const origImportKey = subtle.importKey.bind(subtle);
+  const origDeriveBits = subtle.deriveBits.bind(subtle);
+  const toAb = (u8) => Uint8Array.from(u8).buffer;
+  const sha = async (d) => new Uint8Array(await subtle.digest('SHA-256', toAb(d)));
+  const hk2 = async (ck, ikm) => {
+    const prkKey = await origImportKey('raw', toAb(ck), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const prk = new Uint8Array(await subtle.sign('HMAC', prkKey, toAb(ikm)));
+    const okmKey = await origImportKey('raw', toAb(prk), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const t1 = new Uint8Array(await subtle.sign('HMAC', okmKey, toAb(Uint8Array.of(1))));
+    const t2 = new Uint8Array(await subtle.sign('HMAC', okmKey, toAb(Uint8Array.from([...t1, 2]))));
+    return [t1, t2];
+  };
+  const aesEnc = async (k, n, ad, pt) => {
+    const key = await origImportKey('raw', toAb(k), { name: 'AES-GCM' }, false, ['encrypt']);
+    return new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: toAb(n), additionalData: toAb(ad), tagLength: 128 }, key, toAb(pt)));
+  };
+  const aesDec = async (k, n, ad, ct) => {
+    const key = await origImportKey('raw', toAb(k), { name: 'AES-GCM' }, false, ['decrypt']);
+    return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: toAb(n), additionalData: toAb(ad), tagLength: 128 }, key, toAb(ct)));
+  };
+
+  const isX25519Alg = (alg) =>
+    alg === 'X25519' || (typeof alg === 'object' && alg !== null && alg.name === 'X25519');
+
+  __resetX25519SupportCacheForTests();
+  subtle.generateKey = async (alg, extractable, usages) => {
+    if (isX25519Alg(alg)) {
+      throw new DOMException('Algorithm: Unrecognized name', 'NotSupportedError');
+    }
+    return origGenerateKey(alg, extractable, usages);
+  };
+  subtle.importKey = async (format, keyData, alg, extractable, usages) => {
+    if (isX25519Alg(alg)) {
+      throw new DOMException('Algorithm: Unrecognized name', 'NotSupportedError');
+    }
+    return origImportKey(format, keyData, alg, extractable, usages);
+  };
+  subtle.deriveBits = async (alg, baseKey, length) => {
+    if (isX25519Alg(alg)) {
+      throw new DOMException('Algorithm: Unrecognized name', 'NotSupportedError');
+    }
+    return origDeriveBits(alg, baseKey, length);
+  };
+
+  const mgr = new RelayTunnelManager();
+  try {
+    // Client keygen under forced SubtleCrypto X25519 absence (Android WebView 113 / iOS < 17)
+    const degradedClientKp = await generateX25519KeyPairRaw();
+    assert.equal(degradedClientKp.publicKeyRaw.length, 32);
+
+    let onOpenCb = () => {};
+    let onMsgCb = () => {};
+    let respSend = null;
+    let respRecv = null;
+    const respParser = new YamuxParser();
+    let queue = Promise.resolve();
+
+    const sendPlainYamux = async (streamId, subFrame, flags = 0) => {
+      const yf = encodeYamuxFrame({
+        frameType: YAMUX_TYPE_DATA,
+        flags,
+        streamId,
+        length: 0,
+        data: encodeLengthPrefixedSubstream(subFrame),
+      });
+      const ct = await respSend.encrypt(yf);
+      onMsgCb(encodeTunnelFrame({ version: 1, clientId: 'c_fallback', transportEpoch: 0, body: { kind: 'noiseData', value: { ciphertext: ct } } }));
+    };
+
+    mgr.registerSession({
+      instanceId: 'inst_fallback',
+      popWsUrl: 'ws://mock.local',
+      popTicket: Uint8Array.of(7, 7),
+      clientPrivKey: degradedClientKp.privateKeyRaw,
+      clientPubKey: degradedClientKp.publicKeyRaw,
+      gwPubKey: gwKp.publicKeyRaw,
+      transportFactory: () => ({
+        sendBinary: (raw) => {
+          queue = queue.then(async () => {
+            const tf = decodeTunnelFrame(raw);
+            if (tf.body?.kind === 'authHello') {
+              onMsgCb(encodeTunnelFrame({ version: 1, clientId: 'c_fallback', transportEpoch: 0, body: { kind: 'authAck', value: { ok: true, popId: 'p1', errorCode: '' } } }));
+            } else if (tf.body?.kind === 'connectReq') {
+              onMsgCb(encodeTunnelFrame({ version: 1, clientId: 'c_fallback', transportEpoch: 0, body: { kind: 'connectAck', value: { ok: true, errorCode: '' } } }));
+            } else if (tf.body?.kind === 'noiseData' && !respSend) {
+              const msg1 = tf.body.value.ciphertext;
+              const re = msg1.subarray(0, 32);
+              const encS = msg1.subarray(32, 80);
+              const encP1 = msg1.subarray(80, 96);
+              const prologue = encodeCanonicalPrologue({
+                version: '1',
+                instanceId: 'inst_fallback',
+                clientPubKey: degradedClientKp.publicKeyRaw,
+                gwPubKey: gwKp.publicKeyRaw,
+                tunnelKind: 'client_admin',
+              });
+              const h0 = new Uint8Array(32);
+              h0.set(NOISE_PROTOCOL_NAME);
+              let ck = Uint8Array.from(h0);
+              let h = await sha(Uint8Array.from([...h0, ...prologue]));
+              h = await sha(Uint8Array.from([...h, ...gwKp.publicKeyRaw]));
+              h = await sha(Uint8Array.from([...h, ...re]));
+              let k;
+              [ck, k] = await hk2(ck, await x25519DhRaw(gwKp.privateKeyRaw, re));
+              const sI = await aesDec(k, encodeNoiseNonce(0n), h, encS);
+              h = await sha(Uint8Array.from([...h, ...encS]));
+              [ck, k] = await hk2(ck, await x25519DhRaw(gwKp.privateKeyRaw, sI));
+              await aesDec(k, encodeNoiseNonce(0n), h, encP1);
+              h = await sha(Uint8Array.from([...h, ...encP1]));
+
+              const eR = await generateX25519KeyPairRaw();
+              h = await sha(Uint8Array.from([...h, ...eR.publicKeyRaw]));
+              [ck, k] = await hk2(ck, await x25519DhRaw(eR.privateKeyRaw, re));
+              [ck, k] = await hk2(ck, await x25519DhRaw(eR.privateKeyRaw, sI));
+              const encP2 = await aesEnc(k, encodeNoiseNonce(0n), h, new Uint8Array(0));
+              const [cI2R, cR2I] = await hk2(ck, new Uint8Array(0));
+              respRecv = new NoiseCipherState(cI2R);
+              respSend = new NoiseCipherState(cR2I);
+              const msg2 = new Uint8Array(48);
+              msg2.set(eR.publicKeyRaw, 0);
+              msg2.set(encP2, 32);
+              onMsgCb(encodeTunnelFrame({ version: 1, clientId: 'c_fallback', transportEpoch: 0, body: { kind: 'noiseData', value: { ciphertext: msg2 } } }));
+            } else if (tf.body?.kind === 'noiseData' && respRecv) {
+              const pt = await respRecv.decrypt(tf.body.value.ciphertext);
+              for (const yf of respParser.push(pt)) {
+                if (yf.frameType !== YAMUX_TYPE_DATA) continue;
+                for (const sf of new SubstreamFrameAccumulator().push(yf.data)) {
+                  if (sf.payload?.kind === 'httpReqHead') {
+                    await sendPlainYamux(yf.streamId, {
+                      payload: {
+                        kind: 'httpResHead',
+                        value: {
+                          status: 200,
+                          headers: [
+                            { name: 'content-type', value: 'application/json' },
+                            { name: 'set-cookie', value: 'hermes_session=s1; Path=/; HttpOnly' },
+                          ],
+                          hasBody: true,
+                        },
+                      },
+                    });
+                    await sendPlainYamux(yf.streamId, { payload: { kind: 'httpBodyChunk', value: { data: new TextEncoder().encode('{"fallback":"ok"}'), eof: true } } }, YAMUX_FLAG_FIN);
+                  } else if (sf.payload?.kind === 'wsOpen') {
+                    await sendPlainYamux(yf.streamId, { payload: { kind: 'wsOpenAck', value: { ok: true, status: 101, errorMessage: '' } } });
+                  } else if (sf.payload?.kind === 'wsFrame') {
+                    await sendPlainYamux(yf.streamId, { payload: { kind: 'wsFrame', value: { isBinary: false, data: new TextEncoder().encode('{"ok":true}') } } });
+                  }
+                }
+              }
+            }
+          });
+        },
+        close: () => {},
+        onOpen: (h) => { onOpenCb = h; queueMicrotask(() => onOpenCb()); return () => {}; },
+        onBinaryMessage: (h) => { onMsgCb = h; return () => {}; },
+        onClose: () => () => {},
+        onError: () => () => {},
+      }),
+    });
+
+    const adapter = mgr.createFetchAdapter(async () => {
+      throw new Error('Unexpected direct fallback');
+    });
+    const res = await adapter('https://inst_fallback.relay.hermes.internal/api/status');
+    assert.deepEqual(getRelayRawSetCookieHeaders(res), ['hermes_session=s1; Path=/; HttpOnly']);
+    assert.deepEqual(await res.json(), { fallback: 'ok' });
+
+    const rpc = mgr.openRpcSocketForUrl('wss://inst_fallback.relay.hermes.internal/api/ws?ticket=t1');
+    const wsReply = await new Promise((resolve, reject) => {
+      rpc.onopen = () => rpc.send('{"id":"1","method":"ping"}');
+      rpc.onmessage = (ev) => resolve(ev.data);
+      rpc.onerror = () => reject(new Error('WS error under X25519 fallback'));
+    });
+    assert.equal(wsReply, '{"ok":true}');
+  } finally {
+    mgr.disposeAll();
+    subtle.generateKey = origGenerateKey;
+    subtle.importKey = origImportKey;
+    subtle.deriveBits = origDeriveBits;
+    __resetX25519SupportCacheForTests();
+  }
 });

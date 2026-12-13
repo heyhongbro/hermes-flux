@@ -1,9 +1,9 @@
 export type RouteKind = 'lan' | 'tailscale' | 'custom-direct' | 'public' | 'p2p-direct' | 'relay';
 
 export const ROUTE_PRIORITY_ORDER: readonly RouteKind[] = [
+  'custom-direct',
   'lan',
   'tailscale',
-  'custom-direct',
   'public',
   'p2p-direct',
   'relay',
@@ -49,7 +49,7 @@ export function sortRouteCandidates(candidates: readonly RouteCandidate[]): Rout
 
 /**
  * Happy Eyeballs 路由仲裁：
- * 并发探测所有直连候选，并在短优先窗口内保持「局域网 -> Tailscale -> 自定义/公网」优先级；
+ * 并发探测所有直连候选，并在短优先窗口内保持「自定义直连 -> 局域网 -> Tailscale -> 公网」优先级；
  * 若 `directBudgetMs`（默认 1500ms）内无直连胜出，则并发拉起 Relay 并取先成功者。
  */
 export async function arbitrateRoute<TMeta = unknown>(opts: {

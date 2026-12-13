@@ -49,7 +49,13 @@ const appLog = createLogger('main');
  * userData folder; copy the old profile over so gateway credentials, theme,
  * language and rail widths survive the rename.
  */
+const customUserDataDir = (process.env.FLUX_USER_DATA_DIR || '').trim();
+if (customUserDataDir) {
+  app.setPath('userData', path.resolve(customUserDataDir));
+}
+
 function migrateLegacyUserData(): void {
+  if ((process.env.FLUX_USER_DATA_DIR || '').trim()) return;
   try {
     const appDataRoot = app.getPath('appData');
     const currentDir = app.getPath('userData');

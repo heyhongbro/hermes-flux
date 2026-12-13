@@ -1,141 +1,368 @@
+#!/usr/bin/env node
 /**
- * Hermes Flux Android Emulator Automated Runner & Screencap Tester
- * 
- * 【检验目标】
- * 1. 等待模拟器启动完成 (sys.boot_completed == 1)
- * 2. 真实安装刚刚编译落盘的 Hermes-Flux-0.1.0-debug.apk
- * 3. 真实启动 Activity：com.hermesflux.app/.MainActivity
- * 4. 验证进程存活 (无 crash, 无 ANR, pidof > 0)
- * 5. 抓取 logcat 中的 Capacitor 初始化日志与 Web 容器日志
- * 6. 截取屏幕保存为物理 PNG 图片，断言界面真实有效渲染
+ * Hermes Flux Cross-Platform Android Emulator Automated Runner & Relay E2E Verifier.
+ *
+ * Modes:
+ *   Default: wait for booted emulator, install debug APK, launch MainActivity, verify alive + screencap.
+ *   --relay-e2e (or RELAY_E2E=1): additionally runs full end-to-end Relay-Only E2EE verification
+ *     inside the real Android WebView via ADB reverse + DevTools CDP (X25519 keygen, Noise_IK tunnel,
+ *     httpProxy /api/status, authenticateGateway Cookie/ws-ticket, and relayRpcOpen JSON-RPC ping/pong).
  */
-
-import { execSync } from 'node:child_process';
-import path from 'node:path';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const adbPath = path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk/platform-tools/adb.exe');
-const apkPath = path.resolve('packages/mobile/release/Hermes-Flux-0.1.0-debug.apk');
-const screencapPath = path.resolve('packages/mobile/release/mobile-emulator-screen.png');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '../../..');
+const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+const appVersion = String(rootPkg.version || '0.1.4').trim();
 
-console.log('[Hermes Flux Emulator ADB Automated Verifier]');
-console.log(`  ADB: ${adbPath}`);
-console.log(`  APK: ${apkPath}`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-if (!fs.existsSync(adbPath)) {
-  console.error('Error: adb.exe not found!');
-  process.exit(1);
-}
-if (!fs.existsSync(apkPath)) {
-  console.error('Error: debug APK not found! Run build first.');
-  process.exit(1);
-}
+function resolveAdbBinary() {
+  const exeName = process.platform === 'win32' ? 'adb.exe' : 'adb';
+  const sdkCandidates = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk') : '',
+    process.env.HOME ? path.join(process.env.HOME, 'Android', 'Sdk') : '',
+    process.env.HOME ? path.join(process.env.HOME, 'Library', 'Android', 'sdk') : '',
+  ].filter(Boolean);
 
-const adb = (cmd, opts = {}) => {
-  return execSync(`"${adbPath}" ${cmd}`, { encoding: 'utf8', ...opts });
-};
-
-// 1. 等待设备连接
-console.log('1. Waiting for Android emulator to appear in ADB...');
-let deviceId = '';
-for (let i = 0; i < 45; i++) {
-  try {
-    const out = adb('devices');
-    const lines = out.split('\n').filter(l => l.includes('\tdevice') || l.includes('emulator-'));
-    if (lines.length > 0) {
-      deviceId = lines[0].split('\t')[0].trim();
-      if (lines[0].includes('\tdevice')) {
-        console.log(`  ✔ Device connected: ${deviceId}`);
-        break;
-      }
-    }
-  } catch {}
-  execSync('powershell -Command "Start-Sleep -Seconds 2"');
-}
-
-if (!deviceId) {
-  console.error('Timeout waiting for emulator device to register.');
-  process.exit(1);
-}
-
-// 2. 等待 boot completed
-console.log('2. Waiting for Android OS boot to complete (sys.boot_completed = 1)...');
-let booted = false;
-for (let i = 0; i < 60; i++) {
-  try {
-    const status = adb('shell getprop sys.boot_completed').trim();
-    if (status === '1') {
-      booted = true;
-      console.log('  ✔ Android OS boot completed successfully.');
-      break;
-    }
-  } catch {}
-  execSync('powershell -Command "Start-Sleep -Seconds 2"');
-}
-
-if (!booted) {
-  console.error('Timeout waiting for Android boot_completed.');
-  process.exit(1);
-}
-
-// 3. 安装 APK
-console.log('3. Installing Hermes-Flux-0.1.0-debug.apk into emulator...');
-const installOut = adb(`install -r "${apkPath}"`);
-console.log(`  ✔ APK install result: ${installOut.trim()}`);
-if (!installOut.includes('Success')) {
-  console.error('Error: APK installation failed!');
-  process.exit(1);
-}
-
-// 4. 清理旧日志并启动 MainActivity
-console.log('4. Launching com.hermesflux.app/.MainActivity...');
-adb('logcat -c'); // 清空旧日志
-const startOut = adb('shell am start -n com.hermesflux.app/.MainActivity');
-console.log(`  ✔ Activity launch result: ${startOut.trim()}`);
-
-// 等待 4 秒让 WebView 与 Capacitor 完成渲染
-execSync('powershell -Command "Start-Sleep -Seconds 4"');
-
-// 5. 检查进程存活性
-console.log('5. Verifying App process is alive...');
-let pid = '';
-try {
-  pid = adb('shell pidof com.hermesflux.app').trim();
-} catch {}
-
-if (!pid) {
-  console.error('Error: App process died immediately after launch! Checking crash log:');
-  const crash = adb('logcat -d -b crash');
-  console.error(crash);
-  process.exit(1);
-}
-console.log(`  ✔ App process running with PID: ${pid}`);
-
-// 6. 抓取 Capacitor & Web 容器关键日志
-console.log('6. Inspecting Capacitor logs...');
-let logs = '';
-try {
-  logs = adb('logcat -d -s Capacitor:D Capacitor/Console:D CapacitorPlugins:D');
-} catch {}
-const logLines = logs.split('\n').filter(l => l.trim().length > 0).slice(-20);
-console.log('  Last 20 Capacitor log lines:');
-logLines.forEach(l => console.log(`    ${l}`));
-
-// 7. 物理屏幕截图取证
-console.log('7. Capturing emulator screen to PNG...');
-try {
-  execSync(`"${adbPath}" exec-out screencap -p > "${screencapPath}"`, { stdio: 'inherit' });
-  const stat = fs.statSync(screencapPath);
-  console.log(`  ✔ Physical screencap saved: ${screencapPath} (${(stat.size / 1024).toFixed(1)} KB)`);
-  if (stat.size < 10000) {
-    console.error('Warning: Screenshot file too small, screen might be black.');
-  } else {
-    console.log('  ✔ Screenshot size verified, valid UI rendered!');
+  for (const sdk of sdkCandidates) {
+    const candidate = path.join(sdk, 'platform-tools', exeName);
+    if (fs.existsSync(candidate)) return candidate;
   }
-} catch (e) {
-  console.warn('Screenshot capture notice:', e.message);
+  return exeName;
 }
 
-console.log('\n======================================================');
-console.log('✔ Tier 3: Android Emulator Live Verification PASSED!');
-console.log('======================================================\n');
+function resolveDebugApk() {
+  const candidates = [
+    path.join(REPO_ROOT, `packages/mobile/release/Hermes-Flux-${appVersion}-debug.apk`),
+    path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+}
+
+const adbBin = resolveAdbBinary();
+const apkPath = resolveDebugApk();
+const screencapPath = path.join(REPO_ROOT, 'packages/mobile/release/mobile-emulator-screen.png');
+const enableRelayE2E = process.argv.includes('--relay-e2e') || process.env.RELAY_E2E === '1';
+
+function runAdb(args, { deviceId = '', encoding = 'utf8' } = {}) {
+  const fullArgs = deviceId ? ['-s', deviceId, ...args] : args;
+  return execFileSync(adbBin, fullArgs, { encoding, maxBuffer: 32 * 1024 * 1024 });
+}
+
+async function waitForEmulatorDevice() {
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      const out = runAdb(['devices']);
+      const lines = out.split(/\r?\n/).filter((l) => l.includes('\tdevice'));
+      if (lines.length > 0) {
+        return lines[0].split('\t')[0].trim();
+      }
+    } catch {
+      // ignore transient adb daemon startup
+    }
+    await sleep(2000);
+  }
+  throw new Error('Timeout waiting for Android emulator device to appear in adb devices');
+}
+
+async function waitForBootCompleted(deviceId) {
+  for (let i = 0; i < 90; i += 1) {
+    try {
+      const status = runAdb(['shell', 'getprop', 'sys.boot_completed'], { deviceId }).trim();
+      if (status === '1') return;
+    } catch {
+      // still booting
+    }
+    await sleep(2000);
+  }
+  throw new Error('Timeout waiting for Android sys.boot_completed = 1');
+}
+
+async function waitForWebViewDevtoolsSocket(deviceId) {
+  for (let i = 0; i < 30; i += 1) {
+    try {
+      const unix = runAdb(['shell', 'cat /proc/net/unix'], { deviceId });
+      const match = /@(webview_devtools_remote_\d+)/.exec(unix);
+      if (match) return match[1];
+    } catch {
+      // retry
+    }
+    await sleep(1000);
+  }
+  throw new Error('Timeout waiting for @webview_devtools_remote_<pid> socket on Android');
+}
+
+async function connectCdpPage(cdpPort) {
+  let page = null;
+  for (let i = 0; i < 20; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+      const pages = await res.json();
+      page = pages.find((p) => p.type === 'page' && p.webSocketDebuggerUrl);
+      if (page) break;
+    } catch {
+      // wait for port forward readiness
+    }
+    await sleep(500);
+  }
+  if (!page) throw new Error(`No inspectable WebView page found on 127.0.0.1:${cdpPort}`);
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let seq = 1;
+  const cdp = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = seq++;
+      const onMsg = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.id === id) {
+          ws.removeEventListener('message', onMsg);
+          if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+          else resolve(msg.result);
+        }
+      };
+      ws.addEventListener('message', onMsg);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  const evalExpr = async (expression) => {
+    const r = await cdp('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (r.exceptionDetails) {
+      throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'CDP eval failed');
+    }
+    return r.result?.value;
+  };
+
+  await cdp('Runtime.enable');
+  return { ws, evalExpr };
+}
+
+async function runRelayWebViewE2E(deviceId) {
+  console.log('8. Running Android WebView Relay-Only E2EE CDP E2E...');
+  const { startRelayE2EStack } = await import('../../../e2e/l3/harness/relay-e2e-stack.mjs');
+  const stack = await startRelayE2EStack({
+    instanceId: `inst_relay_e2e_${Date.now().toString(36)}`,
+  });
+  const cdpPort = 9229;
+  let socketName = '';
+  let cdpClient = null;
+
+  try {
+    runAdb(['reverse', `tcp:${stack.controlPlanePort}`, `tcp:${stack.controlPlanePort}`], { deviceId });
+    runAdb(['reverse', `tcp:${stack.popPort}`, `tcp:${stack.popPort}`], { deviceId });
+
+    // Relaunch fresh Activity to inspect clean WebView state
+    runAdb(['shell', 'am', 'force-stop', 'com.hermesflux.app'], { deviceId });
+    runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
+    socketName = await waitForWebViewDevtoolsSocket(deviceId);
+    runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
+    cdpClient = await connectCdpPage(cdpPort);
+
+    // Wait for window.hermesDesktop Capacitor bridge injection
+    for (let i = 0; i < 20; i += 1) {
+      const ready = await cdpClient.evalExpr('Boolean(window.hermesDesktop?.relayLogin)');
+      if (ready) break;
+      await sleep(500);
+    }
+
+    // 1. Verify synthetic relay WS URLs bypass GatewayWsProxyServer rewrite
+    const proxiedSynthetic = await cdpClient.evalExpr(
+      'window.hermesDesktop.proxyWebSocketUrl("wss://inst_test.relay.hermes.internal/api/ws?ticket=abc")',
+    );
+    assert.equal(
+      proxiedSynthetic,
+      'wss://inst_test.relay.hermes.internal/api/ws?ticket=abc',
+      'Android Capacitor bridge must not rewrite synthetic relay WS URLs to local WS proxy',
+    );
+
+    // 2. Authenticate + connect E2EE tunnel + verify HTTP status & JSON-RPC ping/pong
+    const result = await cdpClient.evalExpr(`(async () => {
+      await window.hermesDesktop.relayLogout().catch(() => {});
+      const login = await window.hermesDesktop.relayLogin({
+        email: ${JSON.stringify(stack.email)},
+        password: ${JSON.stringify(stack.password)},
+        controlPlaneUrl: ${JSON.stringify(stack.controlPlaneUrl)},
+      });
+      if (!login?.ok) throw new Error('relayLogin failed: ' + JSON.stringify(login));
+
+      const conn = await window.hermesDesktop.relayConnectInstance({
+        instanceId: ${JSON.stringify(stack.instanceId)},
+      });
+      if (!conn?.ok) throw new Error('relayConnectInstance failed: ' + JSON.stringify(conn));
+
+      const origin = conn.gatewayUrl;
+      const status = await window.hermesDesktop.httpProxy({
+        baseUrl: origin,
+        path: '/api/status',
+        method: 'GET',
+      });
+
+      const auth = await window.hermesDesktop.authenticateGateway({
+        url: origin,
+        username: ${JSON.stringify(stack.gatewayUsername)},
+        password: ${JSON.stringify(stack.gatewayPassword)},
+      });
+      if (!auth?.ok || !auth?.ticket) {
+        throw new Error('authenticateGateway failed: ' + JSON.stringify(auth));
+      }
+
+      const rawWsUrl = origin.replace(/^https:/, 'wss:') + '/api/ws?ticket=' + encodeURIComponent(auth.ticket);
+      const effectiveWsUrl = window.hermesDesktop.proxyWebSocketUrl(rawWsUrl);
+      if (effectiveWsUrl !== rawWsUrl) {
+        throw new Error('Expected synthetic WS URL unchanged, got: ' + effectiveWsUrl);
+      }
+
+      const rpc = await new Promise((resolve) => {
+        let done = false;
+        let targetId = null;
+        const earlyBySocket = new Map();
+        const trace = [];
+        const finish = (out) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          try { off?.(); } catch {}
+          resolve({ ...out, trace });
+        };
+        const timer = setTimeout(() => finish({ ok: false, error: 'RPC timeout' }), 15000);
+        const handleEv = (ev) => {
+          trace.push({ socketId: ev.socketId, kind: ev.kind, message: ev.message, data: ev.data ? String(ev.data).slice(0, 160) : undefined });
+          if (ev.kind === 'open') {
+            window.hermesDesktop.relayRpcSend(
+              ev.socketId,
+              JSON.stringify({ jsonrpc: '2.0', id: 'adb-ping-1', method: 'ping' }),
+            );
+          } else if (ev.kind === 'message') {
+            let parsed = null;
+            try { parsed = JSON.parse(ev.data); } catch {}
+            if (parsed && parsed.id === 'adb-ping-1') {
+              finish({ ok: true, parsed });
+              try { window.hermesDesktop.relayRpcClose(ev.socketId); } catch {}
+            }
+          } else if (ev.kind === 'error' || ev.kind === 'close') {
+            finish({ ok: false, stage: ev.kind, message: ev.message });
+          }
+        };
+        const off = window.hermesDesktop.onRelayRpcEvent((ev) => {
+          if (targetId === null) {
+            const list = earlyBySocket.get(ev.socketId) || [];
+            list.push(ev);
+            earlyBySocket.set(ev.socketId, list);
+            return;
+          }
+          if (ev.socketId !== targetId) return;
+          handleEv(ev);
+        });
+        window.hermesDesktop.relayRpcOpen(effectiveWsUrl).then((sid) => {
+          targetId = sid;
+          const queued = earlyBySocket.get(sid) || [];
+          earlyBySocket.clear();
+          for (const ev of queued) handleEv(ev);
+        }).catch((err) => {
+          finish({ ok: false, stage: 'relayRpcOpen', error: err?.message || String(err) });
+        });
+      });
+
+      await window.hermesDesktop.relayLogout().catch(() => {});
+      return { status, authOk: auth.ok, rpc };
+    })()`);
+
+    assert.equal(result.status?.overall, 'ok', 'httpProxy(/api/status) over Android Relay tunnel failed');
+    assert.equal(result.authOk, true, 'authenticateGateway over Android Relay tunnel failed');
+    assert.equal(result.rpc?.ok, true, `Android relayRpcOpen JSON-RPC failed: ${JSON.stringify(result.rpc)}`);
+    assert.deepEqual(result.rpc?.parsed?.result, { pong: true });
+
+    const stats = stack.getStats();
+    assert.equal(stats.noiseHandshakes, 1, 'Expected 1 Noise_IK handshake on POP');
+    assert.ok(stats.httpRequests >= 3, `Expected >=3 tunneled HTTP requests, got ${stats.httpRequests}`);
+    assert.ok(stats.wsOpens >= 1, `Expected >=1 tunneled WS open, got ${stats.wsOpens}`);
+    console.log('  ✔ Android WebView Relay-Only E2EE CDP check PASSED:', stats);
+  } finally {
+    try { cdpClient?.ws?.close(); } catch {}
+    try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
+    try { runAdb(['reverse', '--remove', `tcp:${stack.controlPlanePort}`], { deviceId }); } catch {}
+    try { runAdb(['reverse', '--remove', `tcp:${stack.popPort}`], { deviceId }); } catch {}
+    await stack.close();
+  }
+}
+
+async function main() {
+  console.log('[Hermes Flux Emulator ADB Automated Verifier]');
+  console.log(`  ADB: ${adbBin}`);
+  console.log(`  APK: ${apkPath}`);
+  console.log(`  Relay E2E: ${enableRelayE2E ? 'enabled' : 'disabled'}`);
+
+  if (!fs.existsSync(apkPath)) {
+    throw new Error(`Debug APK not found: ${apkPath}. Run Android build first.`);
+  }
+
+  console.log('1. Waiting for Android emulator to appear in ADB...');
+  const deviceId = await waitForEmulatorDevice();
+  console.log(`  ✔ Device connected: ${deviceId}`);
+
+  console.log('2. Waiting for Android OS boot to complete (sys.boot_completed = 1)...');
+  await waitForBootCompleted(deviceId);
+  console.log('  ✔ Android OS boot completed successfully.');
+
+  console.log(`3. Installing ${path.basename(apkPath)} into emulator...`);
+  const installOut = runAdb(['install', '-r', apkPath], { deviceId });
+  console.log(`  ✔ APK install result: ${installOut.trim()}`);
+  if (!installOut.includes('Success')) {
+    throw new Error('APK installation failed');
+  }
+
+  console.log('4. Launching com.hermesflux.app/.MainActivity...');
+  try { runAdb(['logcat', '-c'], { deviceId }); } catch {}
+  const startOut = runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
+  console.log(`  ✔ Activity launch result: ${startOut.trim()}`);
+  await sleep(4000);
+
+  console.log('5. Verifying App process is alive...');
+  let pid = '';
+  try {
+    pid = runAdb(['shell', 'pidof', 'com.hermesflux.app'], { deviceId }).trim();
+  } catch {}
+  if (!pid) {
+    const crash = runAdb(['logcat', '-d', '-b', 'crash'], { deviceId });
+    throw new Error(`App process died immediately after launch:\n${crash}`);
+  }
+  console.log(`  ✔ App process running with PID: ${pid}`);
+
+  console.log('6. Capturing emulator screen to PNG...');
+  try {
+    fs.mkdirSync(path.dirname(screencapPath), { recursive: true });
+    const pngBuf = runAdb(['exec-out', 'screencap', '-p'], { deviceId, encoding: 'buffer' });
+    fs.writeFileSync(screencapPath, pngBuf);
+    console.log(`  ✔ Physical screencap saved: ${screencapPath} (${(pngBuf.length / 1024).toFixed(1)} KB)`);
+  } catch (e) {
+    console.warn('Screenshot capture notice:', e.message);
+  }
+
+  if (enableRelayE2E) {
+    await runRelayWebViewE2E(deviceId);
+  }
+
+  console.log('\n======================================================');
+  console.log('✔ Android Emulator Live Verification PASSED!');
+  console.log('======================================================\n');
+}
+
+main().catch((err) => {
+  console.error('✖ Android Emulator Verification failed:', err);
+  process.exit(1);
+});

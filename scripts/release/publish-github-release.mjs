@@ -17,6 +17,7 @@ import {
   DEFAULT_RELEASE_REPO,
   collectStagingFiles,
   generateReleaseOutputs,
+  isPrereleaseTag,
   verifyRepoVersionAlignment,
 } from './release-manifests.mjs';
 import { triggerCloudflareDeployHook } from './trigger-site-deploy.mjs';
@@ -139,6 +140,15 @@ async function main() {
   const uploadedCount = Array.isArray(assetsJson?.assets) ? assetsJson.assets.length : 0;
   if (uploadedCount < uploadFiles.length) {
     throw new Error(`Uploaded asset count mismatch: expected >= ${uploadFiles.length}, got ${uploadedCount}`);
+  }
+
+  const prerelease = isPrereleaseTag(aligned.tag);
+  if (prerelease) {
+    runGh(['release', 'edit', aligned.tag, '--repo', repo, '--draft=false', '--prerelease', '--latest=false']);
+    console.log(
+      `✔ Published pre-release ${aligned.tag} (${generated.artifactCount} artifacts). Skipped latest/site sync.`,
+    );
+    return;
   }
 
   runGh(['release', 'edit', aligned.tag, '--repo', repo, '--draft=false']);

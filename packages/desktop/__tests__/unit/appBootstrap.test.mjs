@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { HermesGatewayClient } from '../../../core/dist/index.js';
 import {
   clampLeftRailWidth,
   clampRail,
@@ -495,5 +496,127 @@ test('AppBootstrap: INSPECTOR_TREE_WIDTH 夹取、restoreRailWidths 恢复与 bi
     globalThis.getComputedStyle = savedGCS;
     globalThis.requestAnimationFrame = savedRAF;
     globalThis.cancelAnimationFrame = savedCAF;
+  }
+});
+
+test('TC-SW-P2-01: visibilitychange, online, and Capacitor Network wake immediately break backoff via probeOrWake + Happy Eyeballs', async (t) => {
+  const savedDoc = globalThis.document;
+  const savedWin = globalThis.window;
+  const savedNav = globalThis.navigator;
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const addTo = (m, t, fn) => {
+    const arr = m.get(t) || [];
+    arr.push(fn);
+    m.set(t, arr);
+  };
+  const removeFrom = (m, t, fn) => {
+    const arr = m.get(t) || [];
+    m.set(t, arr.filter((x) => x !== fn));
+  };
+  const emit = (m, t, ev = {}) => {
+    for (const fn of [...(m.get(t) || [])]) fn(ev);
+  };
+
+  let visibilityState = 'hidden';
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      get visibilityState() {
+        return visibilityState;
+      },
+      documentElement: { dataset: {} },
+      addEventListener: (t, fn) => addTo(docListeners, t, fn),
+      removeEventListener: (t, fn) => removeFrom(docListeners, t, fn),
+    },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      addEventListener: (t, fn) => addTo(winListeners, t, fn),
+      removeEventListener: (t, fn) => removeFrom(winListeners, t, fn),
+    },
+  });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: undefined });
+
+  const sockets = [];
+  const savedWs = globalThis.WebSocket;
+  globalThis.WebSocket = class FakeWs {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      sockets.push(this);
+    }
+    send() {}
+    close() {
+      this.readyState = 3;
+    }
+  };
+
+  let cleanup = null;
+  let client = null;
+  const probeReasons = [];
+  const raceTriggers = [];
+
+  try {
+    client = new HermesGatewayClient({
+      url: 'ws://127.0.0.1:9119/api/ws',
+      candidateUrls: ['ws://127.0.0.1:9119/api/ws', 'wss://inst-p2.relay.hermes.internal/api/ws'],
+      enableHeartbeat: false,
+      enableLifecycleWake: false,
+    });
+
+    const triggerHappyEyeballs = async (reason) => {
+      probeReasons.push(reason);
+      raceTriggers.push(reason);
+      const res = await client.probeOrWake(reason);
+      return res;
+    };
+
+    const { deps } = createMockDeps();
+    deps.getDesktopApi = () => ({});
+    deps.getGatewayClient = () => client;
+    deps.onWakeOrRetry = (reason) => {
+      void triggerHappyEyeballs(reason);
+    };
+
+    const bootstrap = createAppBootstrap(deps);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    cleanup = bootstrap.setupGlobalEventListeners();
+
+    for (const [label, fireWake] of [
+      ['visibility', () => {
+        visibilityState = 'visible';
+        emit(docListeners, 'visibilitychange');
+      }],
+      ['online', () => emit(winListeners, 'online')],
+      ['mobile-network-change', () => emit(winListeners, 'hermes-mobile-network-change', { detail: { connected: true } })],
+    ]) {
+      // Put client in backed-off RECONNECTING state (attemptCount = 5)
+      client['teardownDeadSocket']('sim-drop');
+      client['fsm'].transitionTo('RECONNECTING');
+      client['fsm']['attemptCount'] = 5;
+      const beforeSockets = sockets.length;
+
+      fireWake();
+      // visibility uses a tiny 250ms debounce while online/Capacitor Network fire immediately
+      t.mock.timers.tick(300);
+      await Promise.resolve();
+
+      assert.equal(client['fsm']['attemptCount'], 0, `${label} must immediately reset exponential backoff attemptCount`);
+      assert.ok(probeReasons.includes(label), `${label} must invoke probeOrWake(${label})`);
+      assert.ok(raceTriggers.includes(label), `${label} must trigger Happy Eyeballs candidate reconnect`);
+      assert.ok(sockets.length > beforeSockets, `${label} must open a new socket without waiting out backoff`);
+      if (label === 'visibility') visibilityState = 'hidden';
+    }
+  } finally {
+    t.mock.timers.reset();
+    cleanup?.();
+    client?.disconnect();
+    globalThis.document = savedDoc;
+    globalThis.window = savedWin;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: savedNav });
+    globalThis.WebSocket = savedWs;
   }
 });

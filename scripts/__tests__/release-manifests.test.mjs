@@ -10,6 +10,7 @@ import {
   buildSha256Sums,
   detectArtifactPlatformKey,
   generateReleaseOutputs,
+  isPrereleaseTag,
   rewriteElectronUpdaterYml,
   verifyAndroidGradleVersionResolution,
   verifyIosProjectVersionAlignment,
@@ -27,6 +28,18 @@ test('assertReleaseVersionAlignment verifies tag and workspace versions', () => 
     }),
     { ok: true, version: '0.2.0', tag: 'v0.2.0' },
   );
+
+  assert.deepEqual(
+    assertReleaseVersionAlignment({
+      tag: 'v0.2.0-pre.1',
+      rootVersion: '0.2.0',
+      workspaceVersions: { '@hermes-flux/core': '0.2.0', '@hermes-flux/desktop': '0.2.0' },
+    }),
+    { ok: true, version: '0.2.0', tag: 'v0.2.0-pre.1' },
+  );
+  assert.equal(isPrereleaseTag('v0.2.0-pre.1'), true);
+  assert.equal(isPrereleaseTag('v0.2.0-rc.2'), true);
+  assert.equal(isPrereleaseTag('v0.2.0'), false);
 
   assert.throws(() => assertReleaseVersionAlignment({ tag: 'v0.2.1', rootVersion: '0.2.0' }), /不一致/);
   assert.throws(

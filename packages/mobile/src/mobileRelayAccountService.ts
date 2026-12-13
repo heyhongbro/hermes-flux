@@ -8,6 +8,7 @@ import {
   createRelayAccountClient,
   DEFAULT_RELAY_CONTROL_PLANE_URL,
   generateX25519KeyPairRaw,
+  getRelayRawSetCookieHeaders,
   hexToBytes,
   normalizeControlPlaneUrl,
   parseRelaySyntheticOrigin,
@@ -84,6 +85,8 @@ export interface RelayRpcEventPayload {
   readonly kind: 'open' | 'message' | 'error' | 'close';
   readonly data?: string;
   readonly message?: string;
+  readonly code?: number;
+  readonly reason?: string;
 }
 
 export interface MobileRelayAccountService {
@@ -140,6 +143,7 @@ export interface MobileRelayAccountService {
     gwPubKeyHex?: string;
     keyEpoch?: number;
     label?: string;
+    forceRefreshPop?: boolean;
   }): Promise<RelayConnectResult>;
   disconnectInstance(instanceId: string): boolean;
   reconnectActiveInstances(): Promise<void>;
@@ -465,6 +469,7 @@ export function createMobileRelayAccountService(deps: {
   const transportFactory = deps.transportFactory ?? createGlobalBinaryWsTransport;
   const deviceLabel = deps.deviceLabel?.trim() || 'hermes-mobile';
   const rpcSockets = new Map<number, IRpcSocket>();
+  const rpcSocketInstances = new Map<number, string>();
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
   let nextSocketId = 1;
@@ -580,6 +585,23 @@ export function createMobileRelayAccountService(deps: {
       }
     }
     rpcSockets.clear();
+    rpcSocketInstances.clear();
+  }
+
+  function closeRpcSocketsForInstance(normId: string, code: number, reason: string): void {
+    for (const [socketId, ownerInst] of Array.from(rpcSocketInstances.entries())) {
+      if (ownerInst !== normId) continue;
+      const sock = rpcSockets.get(socketId);
+      rpcSockets.delete(socketId);
+      rpcSocketInstances.delete(socketId);
+      if (!sock) continue;
+      try {
+        sock.close(code, reason);
+      // gate-degrade: 隧道失效关闭 RPC socket 异常不阻断其余清理
+      } catch {
+        // ignore close error
+      }
+    }
   }
 
   async function buildStatusFromSession(
@@ -889,14 +911,20 @@ export function createMobileRelayAccountService(deps: {
         return { ok: false, error: 'Relay account not logged in' };
       }
       const normId = input.instanceId.trim().toLowerCase();
-      const existing = deps.relayBridge.manager.getClient(normId);
-      if (existing?.isConnected()) {
-        return {
-          ok: true,
-          instanceId: input.instanceId,
-          gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
-          ...(activePopMeta.get(normId) ?? {}),
-        };
+      const prevPopId = input.forceRefreshPop ? activePopMeta.get(normId)?.popId : undefined;
+      if (input.forceRefreshPop) {
+        activePopMeta.delete(normId);
+        deps.relayBridge.manager.disposeSession(input.instanceId);
+      } else {
+        const existing = deps.relayBridge.manager.getClient(normId);
+        if (existing?.isConnected()) {
+          return {
+            ok: true,
+            instanceId: input.instanceId,
+            gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
+            ...(activePopMeta.get(normId) ?? {}),
+          };
+        }
       }
       const inflight = connectingByInstance.get(normId);
       if (inflight) {
@@ -962,6 +990,7 @@ export function createMobileRelayAccountService(deps: {
             instanceId: input.instanceId,
             deviceId: identity.deviceId,
             clientPubKeyHex: identity.pubKeyHex,
+            ...(prevPopId ? { excludePopIds: [prevPopId] } : {}),
           });
 
           const client = deps.relayBridge.registerSession({
@@ -972,6 +1001,17 @@ export function createMobileRelayAccountService(deps: {
             clientPubKey: hexToBytes(identity.pubKeyHex),
             gwPubKey: hexToBytes(normGwHex),
             transportFactory,
+            onDisplaced: () => {
+              activePopMeta.delete(normId);
+              closeRpcSocketsForInstance(normId, 4009, 'SESSION_DISPLACED');
+            },
+            onRevoked: () => {
+              activePopMeta.delete(normId);
+              closeRpcSocketsForInstance(normId, 4003, 'DEVICE_REVOKED');
+            },
+            onTunnelInvalidated: () => {
+              activePopMeta.delete(normId);
+            },
           });
           await client.connect();
           await commitPinnedGwKey(normId, normGwHex, effectiveEpoch);
@@ -1041,6 +1081,10 @@ export function createMobileRelayAccountService(deps: {
       nextSocketId += 1;
       const sock = deps.relayBridge.openRpcSocket(wsUrl);
       rpcSockets.set(socketId, sock);
+      const normInst = parsed?.instanceId.trim().toLowerCase() ?? '';
+      if (normInst) {
+        rpcSocketInstances.set(socketId, normInst);
+      }
 
       sock.onopen = () => {
         emitEvent({ socketId, kind: 'open' });
@@ -1053,9 +1097,16 @@ export function createMobileRelayAccountService(deps: {
       sock.onerror = () => {
         emitEvent({ socketId, kind: 'error', message: 'Relay RPC socket error' });
       };
-      sock.onclose = () => {
+      sock.onclose = (ev?: unknown) => {
+        const closeEv = ev as { code?: number; reason?: string } | undefined;
         rpcSockets.delete(socketId);
-        emitEvent({ socketId, kind: 'close' });
+        rpcSocketInstances.delete(socketId);
+        emitEvent({
+          socketId,
+          kind: 'close',
+          ...(closeEv?.code !== undefined ? { code: closeEv.code } : {}),
+          ...(closeEv?.reason ? { reason: closeEv.reason } : {}),
+        });
       };
       return socketId;
     },
@@ -1071,6 +1122,7 @@ export function createMobileRelayAccountService(deps: {
       const sock = rpcSockets.get(socketId);
       if (!sock) return;
       rpcSockets.delete(socketId);
+      rpcSocketInstances.delete(socketId);
       sock.close(code, reason);
     },
 
@@ -1106,7 +1158,8 @@ export function createMobileRelayRuntime(deps: {
   const captureCookies = (url: string, res: Response): void => {
     const parsedRelay = parseRelaySyntheticOrigin(url);
     if (!parsedRelay) return;
-    const setCookies = extractSetCookieHeaders(res.headers);
+    const rawCookies = getRelayRawSetCookieHeaders(res);
+    const setCookies = rawCookies.length > 0 ? rawCookies : extractSetCookieHeaders(res.headers);
     if (setCookies.length === 0) return;
     let jar = cookieJar.get(parsedRelay.instanceId);
     if (!jar) {
@@ -1177,14 +1230,27 @@ export function createMobileRelayRuntime(deps: {
       if (!parsedRelay) {
         return mobileRelayBridge.fetchImpl(url, { ...init, signal });
       }
-      const headers = new Headers(init.headers);
-      if (!headers.has('Cookie')) {
-        const cookieHeader = buildCookieHeader(parsedRelay.instanceId);
-        if (cookieHeader) {
-          headers.set('Cookie', cookieHeader);
+      const headerMap: Record<string, string> = {};
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((value, name) => {
+          headerMap[name] = value;
+        });
+      } else if (Array.isArray(init.headers)) {
+        for (const [name, value] of init.headers) {
+          headerMap[String(name)] = String(value);
+        }
+      } else if (init.headers) {
+        for (const [name, value] of Object.entries(init.headers)) {
+          if (value !== undefined) headerMap[name] = String(value);
         }
       }
-      const res = await mobileRelayBridge.fetchImpl(url, { ...init, headers, signal });
+      if (!Object.keys(headerMap).some((k) => k.toLowerCase() === 'cookie')) {
+        const cookieHeader = buildCookieHeader(parsedRelay.instanceId);
+        if (cookieHeader) {
+          headerMap['Cookie'] = cookieHeader;
+        }
+      }
+      const res = await mobileRelayBridge.fetchImpl(url, { ...init, headers: headerMap, signal });
       captureCookies(url, res);
       return res;
     },

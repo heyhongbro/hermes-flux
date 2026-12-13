@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import test from 'node:test';
 import {
+  aggregateMultiGatewaySnapshots,
   createRelayAccountClient,
+  detectCloneCollisions,
   RelayAccountError,
   RPC_SOCKET_READY_STATE,
 } from '@hermes-flux/core';

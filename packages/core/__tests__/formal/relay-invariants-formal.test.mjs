@@ -78,11 +78,14 @@ test('Formal invariant (INV-CONN-01): Relay token expiry vs Gateway/Revoked 401 
     fc.property(fc.constantFrom(4009, 1000), fc.string(), (code, msg) => {
       if (code === 4009) {
         assert.equal(isRelaySessionDisplacedError(msg, code), true);
+        assert.equal(classifyConnectionError(msg, code), 'auth');
       } else if (!/\b4009\b|\bSESSION_DISPLACED\b/i.test(msg)) {
         assert.equal(isRelaySessionDisplacedError(msg, code), false);
       }
     }),
   );
+  assert.equal(classifyConnectionError('4009 SESSION_DISPLACED'), 'auth');
+  assert.equal(classifyConnectionError('Relay closed (4003)', 4003), 'auth');
 });
 
 test('Formal invariant (INV-STREAM-03): mergeSessionEventsSince preserves strict order with zero loss and zero duplicates', () => {

@@ -190,38 +190,178 @@ export async function deriveV2EpochSubkey(
   return hmacSha256(prk, concatBytes(V2_SUBKEY_INFO, Uint8Array.of(1)));
 }
 
+let subtleX25519Supported: boolean | null = null;
+
+/** Test-only helper to clear the SubtleCrypto X25519 capability cache. */
+export function __resetX25519SupportCacheForTests(): void {
+  subtleX25519Supported = null;
+}
+
+const P25519 = (1n << 255n) - 19n;
+const A24_25519 = 121665n;
+const BASE_POINT_U9 = (() => {
+  const b = new Uint8Array(32);
+  b[0] = 9;
+  return b;
+})();
+
+function modP25519(x: bigint): bigint {
+  const r = x % P25519;
+  return r >= 0n ? r : r + P25519;
+}
+
+function modPow25519(base: bigint, exp: bigint): bigint {
+  let res = 1n;
+  let b = modP25519(base);
+  let e = exp;
+  while (e > 0n) {
+    if ((e & 1n) === 1n) res = (res * b) % P25519;
+    b = (b * b) % P25519;
+    e >>= 1n;
+  }
+  return res;
+}
+
+function decodeLittleEndian25519(bytes: Uint8Array, maskHighBit: boolean): bigint {
+  let acc = 0n;
+  for (let i = 31; i >= 0; i -= 1) {
+    let byte = bytes[i]!;
+    if (i === 31 && maskHighBit) byte &= 0x7f;
+    acc = (acc << 8n) | BigInt(byte);
+  }
+  return acc;
+}
+
+function encodeLittleEndian25519(val: bigint): Uint8Array {
+  const out = new Uint8Array(32);
+  let v = modP25519(val);
+  for (let i = 0; i < 32; i += 1) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+}
+
+function clampScalar25519(scalar: Uint8Array): Uint8Array {
+  const out = Uint8Array.from(scalar);
+  out[0] = out[0]! & 248;
+  out[31] = (out[31]! & 127) | 64;
+  return out;
+}
+
+/** Pure-TS RFC 7748 X25519 scalar multiplication fallback for runtimes without SubtleCrypto X25519. */
+export function x25519ScalarMultPure(scalarBytes: Uint8Array, uBytes: Uint8Array): Uint8Array {
+  if (scalarBytes.length !== 32 || uBytes.length !== 32) {
+    throw new Error('X25519 inputs must be 32 bytes');
+  }
+  const k = decodeLittleEndian25519(clampScalar25519(scalarBytes), false);
+  const u = decodeLittleEndian25519(uBytes, true);
+  let x2 = 1n;
+  let z2 = 0n;
+  let x3 = u;
+  let z3 = 1n;
+  let swap = 0n;
+  for (let t = 254; t >= 0; t -= 1) {
+    const kt = (k >> BigInt(t)) & 1n;
+    swap ^= kt;
+    if (swap !== 0n) {
+      [x2, x3] = [x3, x2];
+      [z2, z3] = [z3, z2];
+    }
+    swap = kt;
+    const A = modP25519(x2 + z2);
+    const AA = modP25519(A * A);
+    const B = modP25519(x2 - z2);
+    const BB = modP25519(B * B);
+    const E = modP25519(AA - BB);
+    const C = modP25519(x3 + z3);
+    const D = modP25519(x3 - z3);
+    const DA = modP25519(D * A);
+    const CB = modP25519(C * B);
+    const dacbSum = modP25519(DA + CB);
+    const dacbDiff = modP25519(DA - CB);
+    x3 = modP25519(dacbSum * dacbSum);
+    z3 = modP25519(u * modP25519(dacbDiff * dacbDiff));
+    x2 = modP25519(AA * BB);
+    z2 = modP25519(E * modP25519(AA + modP25519(A24_25519 * E)));
+  }
+  if (swap !== 0n) {
+    [x2, x3] = [x3, x2];
+    [z2, z3] = [z3, z2];
+  }
+  const res = modP25519(x2 * modPow25519(z2, P25519 - 2n));
+  return encodeLittleEndian25519(res);
+}
+
+function isAllZero32(bytes: Uint8Array): boolean {
+  let acc = 0;
+  for (let i = 0; i < bytes.length; i += 1) acc |= bytes[i]!;
+  return acc === 0;
+}
+
 export async function x25519DhRaw(privRaw: Uint8Array, pubRaw: Uint8Array): Promise<Uint8Array> {
-  const subtle = requireSubtle();
-  const privKey = await subtle.importKey(
-    'pkcs8',
-    toArrayBuffer(concatBytes(PKCS8_X25519_PREFIX, privRaw)),
-    { name: 'X25519' },
-    false,
-    ['deriveBits'],
-  );
-  const pubKey = await subtle.importKey(
-    'spki',
-    toArrayBuffer(concatBytes(SPKI_X25519_PREFIX, pubRaw)),
-    { name: 'X25519' },
-    false,
-    [],
-  );
-  const bits = await subtle.deriveBits({ name: 'X25519', public: pubKey }, privKey, 256);
-  return new Uint8Array(bits);
+  if (subtleX25519Supported !== false) {
+    try {
+      const subtle = requireSubtle();
+      const privKey = await subtle.importKey(
+        'pkcs8',
+        toArrayBuffer(concatBytes(PKCS8_X25519_PREFIX, privRaw)),
+        { name: 'X25519' },
+        false,
+        ['deriveBits'],
+      );
+      const pubKey = await subtle.importKey(
+        'spki',
+        toArrayBuffer(concatBytes(SPKI_X25519_PREFIX, pubRaw)),
+        { name: 'X25519' },
+        false,
+        [],
+      );
+      const bits = await subtle.deriveBits({ name: 'X25519', public: pubKey }, privKey, 256);
+      subtleX25519Supported = true;
+      return new Uint8Array(bits);
+    } catch (err) {
+      if (subtleX25519Supported === true) {
+        throw err;
+      }
+      subtleX25519Supported = false;
+    }
+  }
+  const shared = x25519ScalarMultPure(privRaw, pubRaw);
+  if (isAllZero32(shared)) {
+    throw new Error('X25519 shared secret is all zeros');
+  }
+  return shared;
 }
 
 export async function generateX25519KeyPairRaw(): Promise<{
   privateKeyRaw: Uint8Array;
   publicKeyRaw: Uint8Array;
 }> {
-  const subtle = requireSubtle();
-  const kp = (await subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair;
-  const pkcs8 = new Uint8Array(await subtle.exportKey('pkcs8', kp.privateKey));
-  const spki = new Uint8Array(await subtle.exportKey('spki', kp.publicKey));
-  return {
-    privateKeyRaw: pkcs8.slice(pkcs8.length - 32),
-    publicKeyRaw: spki.slice(spki.length - 32),
-  };
+  if (subtleX25519Supported !== false) {
+    try {
+      const subtle = requireSubtle();
+      const kp = (await subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as CryptoKeyPair;
+      const pkcs8 = new Uint8Array(await subtle.exportKey('pkcs8', kp.privateKey));
+      const spki = new Uint8Array(await subtle.exportKey('spki', kp.publicKey));
+      subtleX25519Supported = true;
+      return {
+        privateKeyRaw: pkcs8.slice(pkcs8.length - 32),
+        publicKeyRaw: spki.slice(spki.length - 32),
+      };
+    } catch (err) {
+      if (subtleX25519Supported === true) {
+        throw err;
+      }
+      subtleX25519Supported = false;
+    }
+  }
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new Error('crypto.getRandomValues is unavailable for X25519 key generation');
+  }
+  const privateKeyRaw = clampScalar25519(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+  const publicKeyRaw = x25519ScalarMultPure(privateKeyRaw, BASE_POINT_U9);
+  return { privateKeyRaw, publicKeyRaw };
 }
 
 export class NoiseCipherState {

@@ -64,7 +64,7 @@ export function classifyConnectionError(
   if (text && RELAY_TRANSIENT_AUTH_PATTERN.test(text)) {
     return 'transient';
   }
-  if (statusCode === 401 || statusCode === 403) {
+  if (statusCode === 401 || statusCode === 403 || statusCode === 4003 || isRelaySessionDisplacedError(text, statusCode)) {
     return 'auth';
   }
   if (!text) {

@@ -418,6 +418,10 @@ test('StatusBar、Keyboard 软键盘避让与 Android backButton 返回消费闭
       proxiedBridge.proxyWebSocketUrl('ws://10.0.0.8:8642/api/ws?ticket=abc'),
       'ws://127.0.0.1:43125/__gw/ws?target=ws%3A%2F%2F10.0.0.8%3A8642%2Fapi%2Fws%3Fticket%3Dabc',
     );
+    assert.equal(
+      proxiedBridge.proxyWebSocketUrl('wss://inst_abc.relay.hermes.internal/api/ws?ticket=abc'),
+      'wss://inst_abc.relay.hermes.internal/api/ws?ticket=abc',
+    );
   } finally {
     env.restore();
   }

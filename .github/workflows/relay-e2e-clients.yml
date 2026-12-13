@@ -1,0 +1,213 @@
+name: Relay E2E (All Clients)
+
+# 设计意图：
+#   避免仅靠 Node 单测产生“算法通过但真实宿主端建链失败”的盲区，
+#   对外部浏览器端 (9120)、Electron 桌面端 (Linux/Windows/macOS)、
+#   Android 模拟器 (WebView CDP) 与 iOS 模拟器端跑真实 Relay-Only 全链路验证。
+
+on:
+  push:
+    branches: [main, 'dev/**']
+  pull_request:
+    branches: [main, 'dev/**']
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: relay-e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relay-browser-and-core:
+    name: Relay E2E · Core Fallback + 9120 Browser Live
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build workspace bundles
+        run: npm run build
+
+      - name: Build mobile assets for unit tests
+        run: npm run build:mobile:assets
+
+      - name: Run forced X25519 fallback & relay core protocol tests
+        run: node --test packages/core/__tests__/relay/relay-core.test.mjs packages/desktop/__tests__/unit/ws-reconnect-ticket-wiring.test.mjs packages/mobile/__tests__/unit/capacitor-bridge.test.mjs scripts/__tests__/start-browser-live.test.mjs
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run 9120 Browser Live Relay-Only E2E
+        run: node e2e/l3/run-l3.mjs --project=desktop 09-relay-e2e-clients.spec.mjs
+
+      - name: Upload Playwright Relay report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-browser-l3-report
+          include-hidden-files: true
+          path: |
+            e2e/l3/.report
+            e2e/l3/test-results
+          retention-days: 7
+
+  relay-electron-matrix:
+    name: Relay E2E · Electron (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build workspace bundles
+        run: npm run build
+
+      - name: Build mobile assets for unit tests
+        run: npm run build:mobile:assets
+
+      - name: Run Electron Relay-Only E2E (Linux xvfb)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
+
+      - name: Run Electron Relay-Only E2E (Windows / macOS)
+        if: matrix.os != 'ubuntu-latest'
+        run: node scripts/e2e/run-electron-relay-e2e.mjs
+
+  relay-android-emulator:
+    name: Relay E2E · Android Emulator (WebView CDP)
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e-mobile')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build core, ui, and renderer bundles
+        run: npm run build
+
+      - name: Prepare mobile assets and sync Capacitor Android
+        run: npm --workspace=@hermes-flux/mobile run cap:sync
+
+      - name: Assemble Android Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd packages/mobile/android
+          ./gradlew assembleDebug
+
+      - name: Enable KVM for Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android Emulator Relay-Only CDP E2E
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
+          disable-animations: true
+          script: node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e
+
+      - name: Upload Android emulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-android-emulator-screen
+          path: packages/mobile/release/mobile-emulator-screen.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  relay-ios-simulator:
+    name: Relay E2E · iOS Simulator
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e-mobile')
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build core, ui, and renderer bundles
+        run: npm run build
+
+      - name: Prepare mobile assets and sync Capacitor iOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build:mobile:assets
+          cd packages/mobile
+          npx cap sync ios
+
+      - name: Build & boot iOS Simulator app smoke check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd packages/mobile/ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
+          UDID="$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/DerivedData/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$UDID" com.hermesflux.app
+          sleep 3
+          xcrun simctl terminate "$UDID" com.hermesflux.app || true

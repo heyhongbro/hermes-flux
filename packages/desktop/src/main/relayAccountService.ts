@@ -9,6 +9,7 @@ import {
   generateX25519KeyPairRaw,
   hexToBytes,
   normalizeControlPlaneUrl,
+  parseRelaySyntheticOrigin,
   RelayAccountError,
   type BinaryWsTransportFactory,
   type GatewayEndpointConfig,
@@ -28,6 +29,11 @@ import type { SecretStore } from './secretStore.js';
 const RELAY_IDENTITY_SECRET_KEY = 'relay:client-identity:v1';
 const RELAY_SESSION_SECRET_KEY = 'relay:account-session:v1';
 const RELAY_PINNED_GW_KEYS_SECRET_KEY = 'relay:pinned-gw-keys:v1';
+
+function resolveDefaultControlPlaneUrl(): string {
+  const override = (process.env.FLUX_RELAY_CONTROL_PLANE_URL || '').trim();
+  return override || DEFAULT_RELAY_CONTROL_PLANE_URL;
+}
 
 interface StoredClientIdentity {
   deviceId: string;
@@ -71,6 +77,8 @@ export interface RelayRpcEventPayload {
   readonly kind: 'open' | 'message' | 'error' | 'close';
   readonly data?: string;
   readonly message?: string;
+  readonly code?: number;
+  readonly reason?: string;
 }
 
 export interface DesktopRelayAccountService {
@@ -169,6 +177,7 @@ export function createDesktopRelayAccountService(deps: {
   const transportFactory = deps.transportFactory ?? createNodeBinaryWsTransport;
   const deviceLabel = (deps.hostname ?? os.hostname()) || 'hermes-desktop';
   const rpcSockets = new Map<number, IRpcSocket>();
+  const rpcSocketInstances = new Map<number, string>();
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
   let nextSocketId = 1;
@@ -284,6 +293,23 @@ export function createDesktopRelayAccountService(deps: {
       }
     }
     rpcSockets.clear();
+    rpcSocketInstances.clear();
+  }
+
+  function closeRpcSocketsForInstance(normId: string, code: number, reason: string): void {
+    for (const [socketId, ownerInst] of Array.from(rpcSocketInstances.entries())) {
+      if (ownerInst !== normId) continue;
+      const sock = rpcSockets.get(socketId);
+      rpcSockets.delete(socketId);
+      rpcSocketInstances.delete(socketId);
+      if (!sock) continue;
+      try {
+        sock.close(code, reason);
+      // gate-degrade: 隧道失效关闭 RPC socket 异常不阻断其余清理
+      } catch {
+        // ignore close error
+      }
+    }
   }
 
   async function buildStatusFromSession(
@@ -293,7 +319,7 @@ export function createDesktopRelayAccountService(deps: {
     if (!session) {
       return {
         loggedIn: false,
-        controlPlaneUrl: DEFAULT_RELAY_CONTROL_PLANE_URL,
+        controlPlaneUrl: resolveDefaultControlPlaneUrl(),
         deviceId: identity.deviceId,
         clientPubKeyHex: identity.pubKeyHex,
         instances: [],
@@ -375,7 +401,7 @@ export function createDesktopRelayAccountService(deps: {
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
     const identity = await ensureClientIdentity();
     try {
-      const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl);
+      const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl ?? resolveDefaultControlPlaneUrl());
       const loginRes = await authenticate(controlPlaneUrl);
       const session = await saveAccountSession(controlPlaneUrl, loginRes);
       const status = await buildStatusFromSession(session, identity);
@@ -445,7 +471,7 @@ export function createDesktopRelayAccountService(deps: {
 
     async requestOtp(input) {
       try {
-        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
+        const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl ?? resolveDefaultControlPlaneUrl());
         const res = await accountClient.requestOtp({
           controlPlaneUrl,
           email: input.email,
@@ -602,6 +628,7 @@ export function createDesktopRelayAccountService(deps: {
         return { ok: false, error: 'Relay account not logged in' };
       }
       const normId = input.instanceId.trim().toLowerCase();
+      const prevPopId = input.forceRefreshPop ? activePopMeta.get(normId)?.popId : undefined;
       if (input.forceRefreshPop) {
         activePopMeta.delete(normId);
         deps.relayBridge.manager?.disposeSession?.(input.instanceId);
@@ -680,6 +707,7 @@ export function createDesktopRelayAccountService(deps: {
             instanceId: input.instanceId,
             deviceId: identity.deviceId,
             clientPubKeyHex: identity.pubKeyHex,
+            ...(prevPopId ? { excludePopIds: [prevPopId] } : {}),
           });
 
           const client = deps.relayBridge.registerSession({
@@ -690,6 +718,14 @@ export function createDesktopRelayAccountService(deps: {
             clientPubKey: hexToBytes(identity.pubKeyHex),
             gwPubKey: hexToBytes(gwPubKeyHex),
             transportFactory,
+            onDisplaced: () => {
+              activePopMeta.delete(normId);
+              closeRpcSocketsForInstance(normId, 4009, 'SESSION_DISPLACED');
+            },
+            onRevoked: () => {
+              activePopMeta.delete(normId);
+              closeRpcSocketsForInstance(normId, 4003, 'DEVICE_REVOKED');
+            },
             onTunnelInvalidated: () => {
               activePopMeta.delete(normId);
             },
@@ -736,6 +772,10 @@ export function createDesktopRelayAccountService(deps: {
       nextSocketId += 1;
       const sock = deps.relayBridge.manager.openRpcSocketForUrl(wsUrl);
       rpcSockets.set(socketId, sock);
+      const normInst = parseRelaySyntheticOrigin(wsUrl)?.instanceId.trim().toLowerCase() ?? '';
+      if (normInst) {
+        rpcSocketInstances.set(socketId, normInst);
+      }
 
       sock.onopen = () => {
         emitEvent({ socketId, kind: 'open' });
@@ -748,9 +788,16 @@ export function createDesktopRelayAccountService(deps: {
       sock.onerror = () => {
         emitEvent({ socketId, kind: 'error', message: 'Relay RPC socket error' });
       };
-      sock.onclose = () => {
+      sock.onclose = (ev?: unknown) => {
+        const closeEv = ev as { code?: number; reason?: string } | undefined;
         rpcSockets.delete(socketId);
-        emitEvent({ socketId, kind: 'close' });
+        rpcSocketInstances.delete(socketId);
+        emitEvent({
+          socketId,
+          kind: 'close',
+          ...(closeEv?.code !== undefined ? { code: closeEv.code } : {}),
+          ...(closeEv?.reason ? { reason: closeEv.reason } : {}),
+        });
       };
       return socketId;
     },
@@ -766,6 +813,7 @@ export function createDesktopRelayAccountService(deps: {
       const sock = rpcSockets.get(socketId);
       if (!sock) return;
       rpcSockets.delete(socketId);
+      rpcSocketInstances.delete(socketId);
       sock.close(code, reason);
     },
 
