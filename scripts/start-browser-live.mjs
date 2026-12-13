@@ -108,10 +108,11 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
   let statusData = {};
   let statusErr = null;
   let statusOk = false;
+  const probeTimeoutMs = Number(opts?.timeoutMs) > 0 ? Number(opts.timeoutMs) : 1200;
   try {
     const statusRes = await relayLive.fetchImpl(`${base}/api/status`, {
       headers: { Accept: 'application/json' },
-      ...(opts?.probeOnly ? { signal: AbortSignal.timeout(3000) } : {}),
+      ...(opts?.probeOnly ? { signal: AbortSignal.timeout(probeTimeoutMs) } : {}),
     });
     if (statusRes.ok) {
       statusOk = true;
@@ -523,7 +524,10 @@ async function start() {
           body.url || body.baseUrl || GW_BASE,
           typeof body.username === 'string' ? body.username : '',
           typeof body.password === 'string' ? body.password : '',
-          { probeOnly: Boolean(body?.probeOnly) },
+          {
+            probeOnly: Boolean(body?.probeOnly),
+            ...(Number(body?.timeoutMs) > 0 ? { timeoutMs: Number(body.timeoutMs) } : {}),
+          },
         );
         return sendJson({
           ok: true,

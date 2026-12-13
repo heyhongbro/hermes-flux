@@ -24,6 +24,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     username?: string;
     password?: string;
     probeOnly?: boolean;
+    timeoutMs?: number;
   }) => Promise<GatewayAuthResult>;
   httpProxy: (options: {
     baseUrl: string;

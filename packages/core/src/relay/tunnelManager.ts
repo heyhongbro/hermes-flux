@@ -465,7 +465,31 @@ export class RelayTunnelClient {
   }
 
   public async fetch(path: string, query: string, init?: RequestInit): Promise<Response> {
-    await this.connect();
+    const signal = init?.signal;
+    if (signal?.aborted) {
+      throw new Error('Relay fetch aborted');
+    }
+    if (signal) {
+      let onConnectAbort: (() => void) | null = null;
+      try {
+        await Promise.race([
+          this.connect(),
+          new Promise<never>((_resolve, reject) => {
+            onConnectAbort = () => reject(new Error('Relay fetch aborted'));
+            signal.addEventListener('abort', onConnectAbort, { once: true });
+          }),
+        ]);
+      } finally {
+        if (onConnectAbort) {
+          signal.removeEventListener('abort', onConnectAbort);
+        }
+      }
+      if (signal.aborted) {
+        throw new Error('Relay fetch aborted');
+      }
+    } else {
+      await this.connect();
+    }
     const mux = this.mux;
     if (!mux) throw new Error('Relay tunnel is not connected');
 
@@ -502,6 +526,13 @@ export class RelayTunnelClient {
       let headResolved = false;
       let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
       let closed = false;
+      let onAbortListener: (() => void) | null = null;
+      const cleanupAbort = (): void => {
+        if (signal && onAbortListener) {
+          signal.removeEventListener('abort', onAbortListener);
+          onAbortListener = null;
+        }
+      };
 
       const readable = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -509,6 +540,7 @@ export class RelayTunnelClient {
         },
         cancel() {
           closed = true;
+          cleanupAbort();
           mux.closeStream(streamId);
         },
       });
@@ -548,10 +580,12 @@ export class RelayTunnelClient {
             }
             if (chunk.eof && !closed && streamController) {
               closed = true;
+              cleanupAbort();
               streamController.close();
             }
           } else if (sf.payload.kind === 'streamError') {
             const err = new Error(`${sf.payload.value.code}: ${sf.payload.value.message}`);
+            cleanupAbort();
             if (!headResolved) {
               headResolved = true;
               rejectHead(err);
@@ -562,6 +596,7 @@ export class RelayTunnelClient {
           }
         },
         onClose: (reason?: string) => {
+          cleanupAbort();
           if (!headResolved) {
             headResolved = true;
             rejectHead(new Error(reason || 'Relay HTTP stream closed before headers'));
@@ -572,6 +607,31 @@ export class RelayTunnelClient {
           }
         },
       });
+
+      if (signal) {
+        onAbortListener = () => {
+          cleanupAbort();
+          closed = true;
+          mux.closeStream(streamId);
+          const err = new Error('Relay fetch aborted');
+          if (!headResolved) {
+            headResolved = true;
+            rejectHead(err);
+          } else if (streamController) {
+            try {
+              streamController.error(err);
+            // gate-degrade: 若流已进入终态，忽略重复 error 投递
+            } catch {
+              // stream already finalized
+            }
+          }
+        };
+        if (signal.aborted) {
+          onAbortListener();
+          return;
+        }
+        signal.addEventListener('abort', onAbortListener, { once: true });
+      }
 
       const hasBody = Boolean(bodyBytes && bodyBytes.length > 0);
       mux.enqueueSubstreamFrame(

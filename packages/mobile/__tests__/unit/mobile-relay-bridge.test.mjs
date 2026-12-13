@@ -873,3 +873,76 @@ test('MobileRelayAccountService supports forceRefreshPop excludePopIds, onTunnel
   assert.equal(closeEv?.code, 4003);
   assert.equal(closeEv?.reason, 'DEVICE_REVOKED');
 });
+
+test('CapacitorPlatformBridge supports probeOnly default 1200ms timeout, custom timeoutMs, and error paths', async (t) => {
+  const seenUrls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    seenUrls.push(String(input));
+    return new Response(
+      JSON.stringify({ auth_required: true, version: '2.0.0', install_id: 'inst_mob_probe' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  try {
+    const bridge = createCapacitorPlatformBridge();
+    // Default timeoutMs path when probeOnly: true (also covers missing install_id branch next)
+    const res = await bridge.authenticateGateway({
+      url: 'http://192.168.1.50:9119',
+      probeOnly: true,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.version, '2.0.0');
+    assert.equal(res.installId, 'inst_mob_probe');
+    assert.deepEqual(seenUrls, ['http://192.168.1.50:9119/api/status']);
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ auth_required: false, version: '2.0.1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    const noInstallRes = await bridge.authenticateGateway({
+      url: 'http://192.168.1.50:9119',
+      probeOnly: true,
+      timeoutMs: 800,
+    });
+    assert.equal(noInstallRes.ok, true);
+    assert.equal(noInstallRes.installId, undefined);
+
+    globalThis.fetch = async () => new Response('down', { status: 503 });
+    const failRes = await bridge.authenticateGateway({
+      url: 'http://192.168.1.50:9119',
+      probeOnly: true,
+      timeoutMs: 1200,
+    });
+    assert.equal(failRes.ok, false);
+    assert.match(failRes.message || '', /503/);
+
+    // Verify 1200ms default probeOnly abort using mock timers (no real sleep)
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    try {
+      let aborted = false;
+      globalThis.fetch = async (_input, init) =>
+        await new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted = true;
+            reject(new Error('probe timed out'));
+          }, { once: true });
+        });
+      const hungPromise = bridge.authenticateGateway({
+        url: 'http://192.168.1.50:9119',
+        probeOnly: true,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      t.mock.timers.tick(1205);
+      const hungRes = await hungPromise;
+      assert.equal(aborted, true);
+      assert.equal(hungRes.ok, false);
+    } finally {
+      t.mock.timers.reset();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

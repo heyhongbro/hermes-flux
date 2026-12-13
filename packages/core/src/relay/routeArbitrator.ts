@@ -9,6 +9,37 @@ export const ROUTE_PRIORITY_ORDER: readonly RouteKind[] = [
   'relay',
 ];
 
+export const ROUTE_PROBE_DEFAULTS = {
+  cachedRouteTimeoutMs: 1200,
+  singleProbeTimeoutMs: 1200,
+  routeTotalTimeoutMs: 3000,
+  sampleCount: 3,
+  degradedRttThresholdMs: 600,
+  degradedConsecutiveRttCount: 3,
+  healthWindowSize: 5,
+  degradedLossCountInWindow: 2,
+  switchMinDeltaMs: 50,
+  switchMinImprovementRatio: 0.3,
+  switchCooldownMs: 120_000,
+  lossOnePenaltyMs: 400,
+  lossManyPenaltyMs: 2000,
+  allBadBackoffScheduleMs: [120_000, 300_000, 600_000] as readonly number[],
+} as const;
+
+export type RouteQualityTier = 'healthy' | 'degraded' | 'last-resort';
+
+export interface RouteQualityMetrics {
+  readonly sampleCount: number;
+  readonly successCount: number;
+  readonly lossCount: number;
+  readonly lossRate: number;
+  readonly medianRttMs: number;
+  readonly jitterMs: number;
+  readonly score: number;
+  readonly tier: RouteQualityTier;
+  readonly rttsMs: readonly number[];
+}
+
 export interface RouteCandidate {
   readonly kind: RouteKind;
   readonly target: string;
@@ -22,10 +53,21 @@ export interface RouteProbeResult<TMeta = unknown> {
   readonly metadata?: TMeta;
 }
 
+export interface RouteQualityProbeResult<TMeta = unknown> {
+  readonly ok: boolean;
+  readonly candidate: RouteCandidate;
+  readonly metrics?: RouteQualityMetrics;
+  readonly metadata?: TMeta;
+  readonly error?: string;
+}
+
 export interface RouteArbitrationResult<TMeta = unknown> {
   readonly winner: RouteCandidate;
   readonly latencyMs: number;
   readonly fallbackUsed: boolean;
+  readonly usedCache?: boolean;
+  readonly metrics?: RouteQualityMetrics;
+  readonly allResults?: readonly RouteQualityProbeResult<TMeta>[];
   readonly metadata?: TMeta;
 }
 
@@ -37,7 +79,7 @@ function routeRank(candidate: RouteCandidate): number {
 }
 
 /**
- * 按直连优先、Relay 兜底的确定性顺序排列候选路由。
+ * 按默认优先级排列候选路由（仅用于同分并列打破或向后兼容调用）。
  */
 export function sortRouteCandidates(candidates: readonly RouteCandidate[]): RouteCandidate[] {
   return [...candidates].sort((a, b) => {
@@ -48,246 +90,523 @@ export function sortRouteCandidates(candidates: readonly RouteCandidate[]): Rout
 }
 
 /**
- * Happy Eyeballs 路由仲裁：
- * 并发探测所有直连候选，并在短优先窗口内保持「自定义直连 -> 局域网 -> Tailscale -> 公网」优先级；
- * 若 `directBudgetMs`（默认 1500ms）内无直连胜出，则并发拉起 Relay 并取先成功者。
+ * 基于真实应用层采样 RTT 计算中位数、抖动、丢包分级与综合质量分。
+ * - `0` 成功样本返回 `null`（淘汰）
+ * - `0` 丢包 -> `healthy` (+0ms)
+ * - `1` 丢包 -> `degraded` (+400ms)
+ * - `>=2` 丢包 -> `last-resort` (+2000ms，仅在无更好候选时兜底)
  */
-export async function arbitrateRoute<TMeta = unknown>(opts: {
-  readonly candidates: readonly RouteCandidate[];
-  readonly probe: (candidate: RouteCandidate, signal: AbortSignal) => Promise<RouteProbeResult<TMeta>>;
-  readonly directBudgetMs?: number;
-  readonly directPriorityGraceMs?: number;
-}): Promise<RouteArbitrationResult<TMeta>> {
-  const sorted = sortRouteCandidates(opts.candidates);
-  const directCandidates = sorted.filter((c) => c.kind !== 'relay');
-  const relayCandidates = sorted.filter((c) => c.kind === 'relay');
-
-  if (sorted.length === 0) {
-    throw new Error('No route candidates available');
-  }
-  if (directCandidates.length === 0) {
-    const relay = relayCandidates[0];
-    const ac = new AbortController();
-    const res = await opts.probe(relay, ac.signal);
-    if (!res.ok) {
-      throw new Error(res.error || `Relay route failed: ${relay.target}`);
-    }
-    return {
-      winner: relay,
-      latencyMs: res.latencyMs,
-      fallbackUsed: false,
-      ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
-    };
+export function scoreRouteSamples(
+  rttsMs: readonly number[],
+  sampleCount: number = ROUTE_PROBE_DEFAULTS.sampleCount,
+): RouteQualityMetrics | null {
+  const valid = rttsMs
+    .filter((ms) => typeof ms === 'number' && Number.isFinite(ms))
+    .map((ms) => Math.max(0, ms));
+  if (sampleCount <= 0 || valid.length === 0) {
+    return null;
   }
 
-  const budgetMs = opts.directBudgetMs ?? 1500;
-  const priorityGraceMs = Math.max(0, opts.directPriorityGraceMs ?? 350);
-  const directController = new AbortController();
-  const relayController = new AbortController();
+  const sorted = [...valid].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const medianRttMs =
+    sorted.length % 2 === 1
+      ? sorted[mid]!
+      : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  const jitterMs = sorted.length > 1 ? sorted[sorted.length - 1]! - sorted[0]! : 0;
+  const clampedSuccess = Math.min(valid.length, sampleCount);
+  const lossCount = Math.max(0, sampleCount - clampedSuccess);
+  const lossRate = lossCount / sampleCount;
 
-  const tryDirect = async (): Promise<RouteArbitrationResult<TMeta>> => {
-    if (directCandidates.length === 1) {
-      const cand = directCandidates[0];
-      const res = await opts.probe(cand, directController.signal).catch((err: unknown): RouteProbeResult<TMeta> => ({
-        ok: false,
-        latencyMs: 0,
-        error: err instanceof Error ? err.message : String(err),
-      }));
-      if (res.ok) {
-        return {
-          winner: cand,
-          latencyMs: res.latencyMs,
-          fallbackUsed: false,
-          ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
-        };
-      }
-      throw new Error(res.error || 'All direct routes failed');
-    }
+  const tier: RouteQualityTier =
+    lossCount === 0 ? 'healthy' : lossCount === 1 ? 'degraded' : 'last-resort';
+  const lossPenalty =
+    lossCount === 0
+      ? 0
+      : lossCount === 1
+        ? ROUTE_PROBE_DEFAULTS.lossOnePenaltyMs
+        : ROUTE_PROBE_DEFAULTS.lossManyPenaltyMs;
 
-    return new Promise<RouteArbitrationResult<TMeta>>((resolve, reject) => {
-      const localAc = new AbortController();
-      let done = false;
-      let graceTimer: ReturnType<typeof setTimeout> | null = null;
-      const settledFlags = new Array<boolean>(directCandidates.length).fill(false);
-      const succeeded = new Array<RouteArbitrationResult<TMeta> | null>(directCandidates.length).fill(null);
-      let lastError = 'All direct routes failed';
+  const score = medianRttMs + jitterMs * 0.5 + lossPenalty;
 
-      const clearGrace = (): void => {
-        if (graceTimer) {
-          clearTimeout(graceTimer);
-          graceTimer = null;
-        }
+  return {
+    sampleCount,
+    successCount: clampedSuccess,
+    lossCount,
+    lossRate,
+    medianRttMs,
+    jitterMs,
+    score,
+    tier,
+    rttsMs: sorted,
+  };
+}
+
+async function runSingleBoundedProbe<TMeta = unknown>(opts: {
+  readonly candidate: RouteCandidate;
+  readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
+  readonly timeoutMs: number;
+  readonly parentSignal: AbortSignal;
+}): Promise<RouteProbeResult<TMeta>> {
+  if (opts.parentSignal.aborted || opts.timeoutMs <= 0) {
+    return { ok: false, latencyMs: 0, error: 'Probe timeout or aborted' };
+  }
+
+  const attemptAc = new AbortController();
+  const onParentAbort = (): void => {
+    attemptAc.abort();
+  };
+  opts.parentSignal.addEventListener('abort', onParentAbort, { once: true });
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await new Promise<RouteProbeResult<TMeta>>((resolve) => {
+      let settled = false;
+      const settle = (res: RouteProbeResult<TMeta>): void => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
       };
 
-      const onOuterAbort = (): void => {
-        clearGrace();
-        localAc.abort();
-        if (!done) {
-          done = true;
-          reject(new Error('Direct probes aborted'));
-        }
+      const onAbort = (): void => {
+        settle({ ok: false, latencyMs: 0, error: 'Probe aborted' });
       };
-
-      if (directController.signal.aborted) {
-        onOuterAbort();
+      if (attemptAc.signal.aborted) {
+        onAbort();
         return;
       }
-      directController.signal.addEventListener('abort', onOuterAbort, { once: true });
+      attemptAc.signal.addEventListener('abort', onAbort, { once: true });
 
-      const finishResolve = (result: RouteArbitrationResult<TMeta>): void => {
-        if (done) return;
-        done = true;
-        clearGrace();
-        directController.signal.removeEventListener('abort', onOuterAbort);
-        localAc.abort();
-        resolve(result);
-      };
+      timer = setTimeout(() => {
+        timer = null;
+        attemptAc.abort();
+        settle({ ok: false, latencyMs: 0, error: `Probe timed out after ${opts.timeoutMs}ms` });
+      }, opts.timeoutMs);
 
-      const finishReject = (msg: string): void => {
-        if (done) return;
-        done = true;
-        clearGrace();
-        directController.signal.removeEventListener('abort', onOuterAbort);
-        localAc.abort();
-        reject(new Error(msg));
-      };
-
-      const evaluate = (): void => {
-        if (done) return;
-        const bestIdx = succeeded.findIndex((item) => item !== null);
-        if (bestIdx >= 0) {
-          let higherPending = false;
-          for (let j = 0; j < bestIdx; j += 1) {
-            if (!settledFlags[j]) {
-              higherPending = true;
-              break;
-            }
-          }
-          if (!higherPending || priorityGraceMs === 0) {
-            finishResolve(succeeded[bestIdx]!);
-            return;
-          }
-          if (!graceTimer) {
-            graceTimer = setTimeout(() => {
-              graceTimer = null;
-              const winnerIdx = succeeded.findIndex((item) => item !== null);
-              if (winnerIdx >= 0) {
-                finishResolve(succeeded[winnerIdx]!);
-              }
-            }, priorityGraceMs);
-          }
-          return;
-        }
-        if (settledFlags.every(Boolean)) {
-          finishReject(lastError);
-        }
-      };
-
-      for (let i = 0; i < directCandidates.length; i += 1) {
-        const cand = directCandidates[i];
-        void opts
-          .probe(cand, localAc.signal)
-          .catch((err: unknown): RouteProbeResult<TMeta> => ({
+      Promise.resolve()
+        .then(() => opts.probe(opts.candidate, attemptAc.signal, opts.timeoutMs))
+        .then((res) => {
+          settle(res);
+        })
+        .catch((err: unknown) => {
+          settle({
             ok: false,
             latencyMs: 0,
             error: err instanceof Error ? err.message : String(err),
-          }))
-          .then((res) => {
-            if (done) return;
-            settledFlags[i] = true;
-            if (res.ok) {
-              succeeded[i] = {
-                winner: cand,
-                latencyMs: res.latencyMs,
-                fallbackUsed: false,
-                ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
-              };
-            } else if (res.error) {
-              lastError = res.error;
-            }
-            evaluate();
           });
-      }
+        });
     });
-  };
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    opts.parentSignal.removeEventListener('abort', onParentAbort);
+    attemptAc.abort();
+  }
+}
 
-  if (relayCandidates.length === 0) {
-    return tryDirect();
+/**
+ * 对单条候选路径执行「1 次预热建连 + N 次真实应用层往返采样」，
+ * 严格受限于 `singleProbeTimeoutMs`（默认 1200ms）和 `routeTotalTimeoutMs`（默认 3000ms）。
+ */
+export async function probeRouteQuality<TMeta = unknown>(opts: {
+  readonly candidate: RouteCandidate;
+  readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
+  readonly sampleCount?: number;
+  readonly singleProbeTimeoutMs?: number;
+  readonly routeTotalTimeoutMs?: number;
+  readonly warmup?: boolean;
+  readonly outerSignal?: AbortSignal;
+}): Promise<RouteQualityProbeResult<TMeta>> {
+  const sampleCount = Math.max(1, opts.sampleCount ?? ROUTE_PROBE_DEFAULTS.sampleCount);
+  const singleTimeoutMs = Math.max(1, opts.singleProbeTimeoutMs ?? ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs);
+  const routeTotalMs = Math.max(singleTimeoutMs, opts.routeTotalTimeoutMs ?? ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs);
+  const doWarmup = opts.warmup ?? true;
+
+  const routeAc = new AbortController();
+  const onOuterAbort = (): void => {
+    routeAc.abort();
+  };
+  if (opts.outerSignal) {
+    if (opts.outerSignal.aborted) {
+      return { ok: false, candidate: opts.candidate, error: 'Route probe aborted' };
+    }
+    opts.outerSignal.addEventListener('abort', onOuterAbort, { once: true });
   }
 
-  const relayPrimary = relayCandidates[0];
-  let budgetTimer: ReturnType<typeof setTimeout> | null = null;
+  const routeDeadline = Date.now() + routeTotalMs;
+  const routeTimer = setTimeout(() => {
+    routeAc.abort();
+  }, routeTotalMs);
 
-  return new Promise<RouteArbitrationResult<TMeta>>((resolve, reject) => {
-    let settled = false;
-    let relayStarted = false;
-    let directError: Error | null = null;
-    let relayError: Error | null = null;
+  let metadata: TMeta | undefined;
+  let lastError = 'All route probe samples failed';
 
-    const cleanup = (): void => {
-      if (budgetTimer) {
-        clearTimeout(budgetTimer);
-        budgetTimer = null;
-      }
-    };
-
-    const failIfBothFailed = (): void => {
-      if (settled) return;
-      if (directError && relayStarted && relayError) {
-        settled = true;
-        cleanup();
-        reject(new Error(`All routes failed (direct: ${directError.message}; relay: ${relayError.message})`));
-      }
-    };
-
-    const startRelay = (): void => {
-      if (settled || relayStarted) return;
-      relayStarted = true;
-      void opts
-        .probe(relayPrimary, relayController.signal)
-        .then((res) => {
-          if (settled) return;
-          if (!res.ok) {
-            relayError = new Error(res.error || 'Relay probe failed');
-            failIfBothFailed();
-            return;
-          }
-          settled = true;
-          cleanup();
-          directController.abort();
-          resolve({
-            winner: relayPrimary,
-            latencyMs: res.latencyMs,
-            fallbackUsed: true,
-            ...(res.metadata !== undefined ? { metadata: res.metadata } : {}),
-          });
-        })
-        .catch((err: unknown) => {
-          if (settled) return;
-          relayError = err instanceof Error ? err : new Error(String(err));
-          failIfBothFailed();
-        });
-    };
-
-    budgetTimer = setTimeout(() => {
-      budgetTimer = null;
-      startRelay();
-    }, budgetMs);
-
-    void tryDirect()
-      .then((result) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        relayController.abort();
-        resolve(result);
-      })
-      .catch((err: unknown) => {
-        if (settled) return;
-        directError = err instanceof Error ? err : new Error(String(err));
-        startRelay();
+  try {
+    if (doWarmup) {
+      const rem = routeDeadline - Date.now();
+      const warmupRes = await runSingleBoundedProbe({
+        candidate: opts.candidate,
+        probe: opts.probe,
+        timeoutMs: Math.min(singleTimeoutMs, rem),
+        parentSignal: routeAc.signal,
       });
+      if (!warmupRes.ok) {
+        return {
+          ok: false,
+          candidate: opts.candidate,
+          error: warmupRes.error || 'Warmup probe failed',
+        };
+      }
+      if (warmupRes.metadata !== undefined) {
+        metadata = warmupRes.metadata;
+      }
+    }
+
+    const rttsMs: number[] = [];
+    for (let i = 0; i < sampleCount; i += 1) {
+      if (routeAc.signal.aborted) break;
+      const rem = routeDeadline - Date.now();
+      if (rem <= 0) break;
+      const sampleRes = await runSingleBoundedProbe({
+        candidate: opts.candidate,
+        probe: opts.probe,
+        timeoutMs: Math.min(singleTimeoutMs, rem),
+        parentSignal: routeAc.signal,
+      });
+      if (sampleRes.ok) {
+        rttsMs.push(Math.max(0, sampleRes.latencyMs));
+        if (sampleRes.metadata !== undefined) {
+          metadata = sampleRes.metadata;
+        }
+      } else if (sampleRes.error) {
+        lastError = sampleRes.error;
+      }
+    }
+
+    const metrics = scoreRouteSamples(rttsMs, sampleCount);
+    if (!metrics) {
+      return {
+        ok: false,
+        candidate: opts.candidate,
+        error: lastError,
+      };
+    }
+
+    return {
+      ok: true,
+      candidate: opts.candidate,
+      metrics,
+      ...(metadata !== undefined ? { metadata } : {}),
+    };
+  } finally {
+    clearTimeout(routeTimer);
+    opts.outerSignal?.removeEventListener('abort', onOuterAbort);
+  }
+}
+
+/**
+ * 质量驱动路由仲裁：
+ * 1. 若存在命中候选项的 `cachedTarget`，先做单次 1200ms 缓存快速建连；成功立即返回；
+ * 2. 无缓存或缓存失败/超时时，对全部候选（直连 + Relay 同池公平竞争）并行执行 `1 预热 + 3 次应用层往返`，
+ *    按综合质量分 `medianRttMs + jitterMs * 0.5 + lossPenalty` 选出最优线路（`last-resort` 仅兜底）。
+ */
+export async function arbitrateRoute<TMeta = unknown>(opts: {
+  readonly candidates: readonly RouteCandidate[];
+  readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
+  readonly cachedTarget?: string;
+  readonly cachedRouteTimeoutMs?: number;
+  readonly sampleCount?: number;
+  readonly singleProbeTimeoutMs?: number;
+  readonly routeTotalTimeoutMs?: number;
+  readonly warmup?: boolean;
+  /** @deprecated 保留字段仅作兼容；直连与中转现按同池实测质量公平竞速。 */
+  readonly directBudgetMs?: number;
+  /** @deprecated 保留字段仅作兼容；不再固定类型等待优先窗。 */
+  readonly directPriorityGraceMs?: number;
+}): Promise<RouteArbitrationResult<TMeta>> {
+  if (opts.candidates.length === 0) {
+    throw new Error('No route candidates available');
+  }
+
+  let failedCachedCand: RouteCandidate | undefined;
+  const cachedTarget = opts.cachedTarget?.trim();
+  if (cachedTarget) {
+    const cachedCand = opts.candidates.find((c) => c.target === cachedTarget);
+    if (cachedCand) {
+      const fastAc = new AbortController();
+      const fastTimeoutMs = Math.max(1, opts.cachedRouteTimeoutMs ?? ROUTE_PROBE_DEFAULTS.cachedRouteTimeoutMs);
+      const fastRes = await runSingleBoundedProbe({
+        candidate: cachedCand,
+        probe: opts.probe,
+        timeoutMs: fastTimeoutMs,
+        parentSignal: fastAc.signal,
+      });
+      if (fastRes.ok) {
+        return {
+          winner: cachedCand,
+          latencyMs: Math.max(0, fastRes.latencyMs),
+          fallbackUsed: cachedCand.kind === 'relay',
+          usedCache: true,
+          ...(fastRes.metadata !== undefined ? { metadata: fastRes.metadata } : {}),
+        };
+      }
+      failedCachedCand = cachedCand;
+    }
+  }
+
+  const probeCandidate = (candidate: RouteCandidate) =>
+    probeRouteQuality({
+      candidate,
+      probe: opts.probe,
+      sampleCount: opts.sampleCount,
+      singleProbeTimeoutMs: opts.singleProbeTimeoutMs,
+      routeTotalTimeoutMs: opts.routeTotalTimeoutMs,
+      warmup: opts.warmup,
+    });
+
+  // 若缓存路由刚失败，先并发测其余候选（避免失效黑洞 IP 拖累整批）；全挂时再兜底重测该候选
+  const primaryBatch =
+    failedCachedCand && opts.candidates.length > 1
+      ? opts.candidates.filter((c) => c !== failedCachedCand)
+      : opts.candidates;
+
+  let allResults = await Promise.all(primaryBatch.map(probeCandidate));
+  let succeeded = allResults.filter(
+    (r): r is RouteQualityProbeResult<TMeta> & { readonly ok: true; readonly metrics: RouteQualityMetrics } =>
+      r.ok && r.metrics !== undefined,
+  );
+
+  if (succeeded.length === 0 && failedCachedCand && primaryBatch.length < opts.candidates.length) {
+    const retryFailedCached = await probeCandidate(failedCachedCand);
+    allResults = [...allResults, retryFailedCached];
+    if (retryFailedCached.ok && retryFailedCached.metrics !== undefined) {
+      succeeded = [
+        retryFailedCached as RouteQualityProbeResult<TMeta> & {
+          readonly ok: true;
+          readonly metrics: RouteQualityMetrics;
+        },
+      ];
+    }
+  }
+
+  if (succeeded.length === 0) {
+    const firstError = allResults.find((r) => r.error)?.error || 'All route candidates failed';
+    throw new Error(`All routes failed (${firstError})`);
+  }
+
+  succeeded.sort((a, b) => {
+    const aLastResort = a.metrics.tier === 'last-resort' ? 1 : 0;
+    const bLastResort = b.metrics.tier === 'last-resort' ? 1 : 0;
+    if (aLastResort !== bLastResort) return aLastResort - bLastResort;
+    const scoreDiff = a.metrics.score - b.metrics.score;
+    if (scoreDiff !== 0) return scoreDiff;
+    const rankDiff = routeRank(a.candidate) - routeRank(b.candidate);
+    if (rankDiff !== 0) return rankDiff;
+    return (a.candidate.priority ?? 0) - (b.candidate.priority ?? 0);
   });
+
+  const best = succeeded[0]!;
+  return {
+    winner: best.candidate,
+    latencyMs: best.metrics.medianRttMs,
+    fallbackUsed: best.candidate.kind === 'relay',
+    usedCache: false,
+    metrics: best.metrics,
+    allResults,
+    ...(best.metadata !== undefined ? { metadata: best.metadata } : {}),
+  };
+}
+
+/**
+ * 防抖滞回切线判定：
+ * - 活跃吐字流式回合中（`isStreaming === true`）禁止切线；
+ * - 距上次切线未满冷却期（默认 120s）禁止切线；
+ * - 非 `last-resort` 禁止切往 `last-resort`；
+ * - 当前有丢包且候选 0 丢包且不更差，或候选分数比当前低 `>=50ms` 且降幅 `>=30%` 时允许切线。
+ */
+export function shouldSwitchRoute(opts: {
+  readonly currentMetrics: RouteQualityMetrics | null;
+  readonly candidateMetrics: RouteQualityMetrics;
+  readonly isStreaming?: boolean;
+  readonly lastSwitchAtMs?: number;
+  readonly switchCooldownMs?: number;
+  readonly nowMs?: number;
+}): boolean {
+  if (opts.isStreaming) return false;
+
+  const nowMs = opts.nowMs ?? Date.now();
+  const cooldownMs = opts.switchCooldownMs ?? ROUTE_PROBE_DEFAULTS.switchCooldownMs;
+  if (opts.lastSwitchAtMs && opts.lastSwitchAtMs > 0 && nowMs - opts.lastSwitchAtMs < cooldownMs) {
+    return false;
+  }
+
+  const { currentMetrics, candidateMetrics } = opts;
+  if (!currentMetrics) {
+    return true;
+  }
+
+  if (currentMetrics.tier !== 'last-resort' && candidateMetrics.tier === 'last-resort') {
+    return false;
+  }
+
+  if (
+    currentMetrics.lossCount > 0 &&
+    candidateMetrics.lossCount === 0 &&
+    candidateMetrics.score <= currentMetrics.score
+  ) {
+    return true;
+  }
+
+  const delta = currentMetrics.score - candidateMetrics.score;
+  const improvementRatio = delta / Math.max(1, currentMetrics.score);
+  return (
+    delta >= ROUTE_PROBE_DEFAULTS.switchMinDeltaMs &&
+    improvementRatio >= ROUTE_PROBE_DEFAULTS.switchMinImprovementRatio
+  );
+}
+
+export interface RouteHealthSample {
+  readonly ok: boolean;
+  readonly rttMs?: number;
+  readonly nowMs?: number;
+}
+
+export interface RouteHealthDecision {
+  readonly degraded: boolean;
+  readonly reason: 'healthy' | 'high-rtt' | 'packet-loss' | 'backoff';
+  readonly consecutiveHighRtt: number;
+  readonly lossCountInWindow: number;
+  readonly suppressedByBackoff?: boolean;
+}
+
+/**
+ * 轻量被动健康监督器：
+ * 利用心跳与实发请求结果统计滑动窗口（5 次）丢包与连续高延迟（>600ms），
+ * 仅在连续 3 次 >600ms 或窗口内 >=2 次丢包时触发重测；
+ * 若重测后发现所有线路都差且未能切线，进入 `2m -> 5m -> 10m` 退避冷却避免死循环。
+ */
+export class RouteHealthMonitor {
+  private readonly highRttMs: number;
+  private readonly consecutiveHighRttCount: number;
+  private readonly windowSize: number;
+  private readonly lossTriggerCount: number;
+  private readonly backoffScheduleMs: readonly number[];
+
+  private window: Array<{ ok: boolean; rttMs?: number }> = [];
+  private consecutiveHighRtt = 0;
+  private allBadFailureCount = 0;
+  private backoffUntilMs = 0;
+  private lastSwitchAtMs = 0;
+
+  constructor(opts?: {
+    readonly highRttMs?: number;
+    readonly consecutiveHighRttCount?: number;
+    readonly windowSize?: number;
+    readonly lossTriggerCount?: number;
+    readonly backoffScheduleMs?: readonly number[];
+  }) {
+    this.highRttMs = opts?.highRttMs ?? ROUTE_PROBE_DEFAULTS.degradedRttThresholdMs;
+    this.consecutiveHighRttCount =
+      opts?.consecutiveHighRttCount ?? ROUTE_PROBE_DEFAULTS.degradedConsecutiveRttCount;
+    this.windowSize = Math.max(1, opts?.windowSize ?? ROUTE_PROBE_DEFAULTS.healthWindowSize);
+    this.lossTriggerCount = Math.max(1, opts?.lossTriggerCount ?? ROUTE_PROBE_DEFAULTS.degradedLossCountInWindow);
+    this.backoffScheduleMs = opts?.backoffScheduleMs ?? ROUTE_PROBE_DEFAULTS.allBadBackoffScheduleMs;
+  }
+
+  public recordSample(sample: RouteHealthSample): RouteHealthDecision {
+    const nowMs = sample.nowMs ?? Date.now();
+    this.window.push({
+      ok: sample.ok,
+      ...(sample.rttMs !== undefined ? { rttMs: Math.max(0, sample.rttMs) } : {}),
+    });
+    if (this.window.length > this.windowSize) {
+      this.window.shift();
+    }
+
+    if (sample.ok && (sample.rttMs ?? 0) > this.highRttMs) {
+      this.consecutiveHighRtt += 1;
+    } else {
+      this.consecutiveHighRtt = 0;
+    }
+
+    const lossCountInWindow = this.window.filter((item) => !item.ok).length;
+    const lossTriggered = lossCountInWindow >= this.lossTriggerCount;
+    const highRttTriggered = this.consecutiveHighRtt >= this.consecutiveHighRttCount;
+
+    if (!lossTriggered && !highRttTriggered) {
+      return {
+        degraded: false,
+        reason: 'healthy',
+        consecutiveHighRtt: this.consecutiveHighRtt,
+        lossCountInWindow,
+      };
+    }
+
+    // 严重丢包不受高延迟退避冷却抑制，确保真断流/黑洞及时逃生；高延迟则受全员烂网退避保护
+    if (!lossTriggered && nowMs < this.backoffUntilMs) {
+      return {
+        degraded: false,
+        reason: 'backoff',
+        consecutiveHighRtt: this.consecutiveHighRtt,
+        lossCountInWindow,
+        suppressedByBackoff: true,
+      };
+    }
+
+    return {
+      degraded: true,
+      reason: lossTriggered ? 'packet-loss' : 'high-rtt',
+      consecutiveHighRtt: this.consecutiveHighRtt,
+      lossCountInWindow,
+    };
+  }
+
+  public recordReprobeOutcome(opts: { readonly switched: boolean; readonly nowMs?: number }): void {
+    const nowMs = opts.nowMs ?? Date.now();
+    if (opts.switched) {
+      this.window = [];
+      this.consecutiveHighRtt = 0;
+      this.allBadFailureCount = 0;
+      this.backoffUntilMs = 0;
+      this.lastSwitchAtMs = nowMs;
+      return;
+    }
+
+    this.allBadFailureCount += 1;
+    const idx = Math.min(this.allBadFailureCount - 1, this.backoffScheduleMs.length - 1);
+    const delayMs = this.backoffScheduleMs[idx] ?? 600_000;
+    this.backoffUntilMs = nowMs + delayMs;
+    this.consecutiveHighRtt = 0;
+    this.window = [];
+  }
+
+  public onNetworkChange(): void {
+    this.window = [];
+    this.consecutiveHighRtt = 0;
+    this.allBadFailureCount = 0;
+    this.backoffUntilMs = 0;
+    this.lastSwitchAtMs = 0;
+  }
+
+  public getLastSwitchAtMs(): number {
+    return this.lastSwitchAtMs;
+  }
+
+  public getBackoffUntilMs(): number {
+    return this.backoffUntilMs;
+  }
+
+  public getAllBadFailureCount(): number {
+    return this.allBadFailureCount;
+  }
+
+  public getRecentQualityMetrics(): RouteQualityMetrics | null {
+    if (this.window.length === 0) return null;
+    const okRtts = this.window.filter((item) => item.ok && item.rttMs !== undefined).map((item) => item.rttMs!);
+    return scoreRouteSamples(okRtts, this.window.length);
+  }
 }
 
 /**

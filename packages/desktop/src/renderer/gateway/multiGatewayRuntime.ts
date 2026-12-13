@@ -26,7 +26,9 @@ import {
   aggregateMultiGatewaySnapshots,
   buildSlotDefaultWsUrl,
   isRelaySyntheticUrl,
-  shouldSwitchBackToDirect,
+  ROUTE_PROBE_DEFAULTS,
+  RouteHealthMonitor,
+  shouldSwitchRoute,
   sortRouteCandidates,
   type AggregatedMultiGatewayView,
   type AgentProfile,
@@ -47,6 +49,7 @@ import {
   type ProbeOrWakeResult,
   type RouteCandidate,
   type RouteKind,
+  type RouteQualityMetrics,
   type RpcSocketFactory,
   type ServerRequestFrame,
 } from '@hermes-flux/core';
@@ -56,6 +59,12 @@ export interface SlotSnapshotData {
   profiles: readonly AgentProfile[];
   sessions: readonly NormalizedSession[];
   groups: readonly GroupRoomSummary[];
+}
+
+export interface RouteCacheStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
 
 export interface MultiGatewayRuntimeDeps {
@@ -84,7 +93,10 @@ export interface MultiGatewayRuntimeDeps {
   readonly enableHeartbeat?: boolean;
   readonly enableLifecycleWake?: boolean;
   readonly isStreaming?: () => boolean;
+  /** @deprecated 已由被动心跳监督触发测速替代，保留字段仅作向后兼容 */
   readonly directRecoveryIntervalMs?: number;
+  readonly routeCacheStorage?: RouteCacheStorageLike | null;
+  readonly now?: () => number;
   readonly onSlotIdentityDiscovered?: (
     gatewayId: GatewayInstanceId,
     identity: { installId?: string; version?: string },
@@ -97,6 +109,8 @@ export interface MultiGatewayRuntime {
   connectGateway(gatewayId: GatewayInstanceId, wsUrlOverride?: string): Promise<boolean>;
   reconnectGateway(gatewayId: GatewayInstanceId): Promise<boolean>;
   wakeSlot(gatewayId: GatewayInstanceId, reason?: string): Promise<ProbeOrWakeResult>;
+  invalidateRouteCache(gatewayId?: GatewayInstanceId): void;
+  reprobeGateway(gatewayId: GatewayInstanceId): Promise<boolean>;
   disconnectGateway(gatewayId: GatewayInstanceId, manual?: boolean): boolean;
   disconnectAll(manual?: boolean): void;
   setSlotSlice(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): AggregatedMultiGatewayView;
@@ -204,19 +218,57 @@ function resolveRouteTimeouts(routeKind: GatewayRouteKind): {
 }
 
 const DIRECT_FAILURE_COOLDOWN_MS = 120_000;
+const ROUTE_CACHE_STORAGE_PREFIX = 'hermes.routeCache.v1.';
+const NETWORK_CHANGE_REASONS = new Set(['online', 'mobile-network-change', 'netinfo-change']);
+
+interface CachedRouteEntry {
+  readonly target: string;
+  readonly kind: RouteKind;
+  readonly updatedAtMs: number;
+}
+
+function safeRunStorage<T>(fn: () => T): T | undefined {
+  try {
+    return fn();
+  // gate-degrade: 受限环境或持久化存储损坏时安全降级为内存状态，不阻断连接流程
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveDefaultRouteCacheStorage(): RouteCacheStorageLike | null {
+  const candidate = safeRunStorage(
+    () => (globalThis as { localStorage?: RouteCacheStorageLike }).localStorage,
+  );
+  if (
+    candidate &&
+    typeof candidate.getItem === 'function' &&
+    typeof candidate.setItem === 'function' &&
+    typeof candidate.removeItem === 'function'
+  ) {
+    return candidate;
+  }
+  return null;
+}
 
 /** 构建面向 Desktop Renderer 的多网关连接池与聚合视图运行时。 */
 export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiGatewayRuntime {
+  const now = deps.now ?? (() => Date.now());
+  const routeCacheStorage =
+    deps.routeCacheStorage === undefined ? resolveDefaultRouteCacheStorage() : deps.routeCacheStorage;
   const sliceCache = new Map<GatewayInstanceId, SlotSnapshotData>();
   const activeRouteByGatewayId = new Map<GatewayInstanceId, { url: string; routeKind: GatewayRouteKind }>();
   const forcePopRefreshOnceByGatewayId = new Set<GatewayInstanceId>();
   const routeSelectedAtByGatewayId = new Map<GatewayInstanceId, number>();
   const directCooldownUntilByTarget = new Map<string, number>();
-  const directRecoveryInFlight = new Set<GatewayInstanceId>();
+  const lastGoodRouteByGatewayId = new Map<GatewayInstanceId, CachedRouteEntry>();
+  const healthMonitorByGatewayId = new Map<GatewayInstanceId, RouteHealthMonitor>();
+  const reprobeInFlight = new Set<GatewayInstanceId>();
+  let disposed = false;
 
   const cooldownKey = (gatewayId: GatewayInstanceId, targetUrl: string): string =>
     `${gatewayId}:${targetUrl.trim().replace(/\/+$/, '')}`;
-  const isDirectInCooldown = (gatewayId: GatewayInstanceId, targetUrl: string, nowMs = Date.now()): boolean => {
+  const isDirectInCooldown = (gatewayId: GatewayInstanceId, targetUrl: string, nowMs = now()): boolean => {
     const until = directCooldownUntilByTarget.get(cooldownKey(gatewayId, targetUrl));
     if (!until) return false;
     if (nowMs >= until) {
@@ -225,8 +277,100 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     }
     return true;
   };
-  const markDirectCooldown = (gatewayId: GatewayInstanceId, targetUrl: string, nowMs = Date.now()): void => {
+  const markDirectCooldown = (gatewayId: GatewayInstanceId, targetUrl: string, nowMs = now()): void => {
     directCooldownUntilByTarget.set(cooldownKey(gatewayId, targetUrl), nowMs + DIRECT_FAILURE_COOLDOWN_MS);
+  };
+  const clearGatewayCooldownsAndTracking = (gatewayId: GatewayInstanceId): void => {
+    const prefix = `${gatewayId}:`;
+    for (const k of directCooldownUntilByTarget.keys()) {
+      if (k.startsWith(prefix)) {
+        directCooldownUntilByTarget.delete(k);
+      }
+    }
+    routeSelectedAtByGatewayId.delete(gatewayId);
+    forcePopRefreshOnceByGatewayId.delete(gatewayId);
+  };
+  const getHealthMonitor = (gatewayId: GatewayInstanceId): RouteHealthMonitor => {
+    let monitor = healthMonitorByGatewayId.get(gatewayId);
+    if (!monitor) {
+      monitor = new RouteHealthMonitor();
+      healthMonitorByGatewayId.set(gatewayId, monitor);
+    }
+    return monitor;
+  };
+  const getCachedRoute = (gatewayId: GatewayInstanceId): CachedRouteEntry | null => {
+    const mem = lastGoodRouteByGatewayId.get(gatewayId);
+    if (mem) return mem;
+    if (!routeCacheStorage) return null;
+    const raw = safeRunStorage(() => routeCacheStorage.getItem(`${ROUTE_CACHE_STORAGE_PREFIX}${gatewayId}`));
+    if (!raw) return null;
+    const parsed = safeRunStorage(() => JSON.parse(raw) as Partial<CachedRouteEntry>);
+    if (parsed && typeof parsed.target === 'string' && parsed.target.trim() && typeof parsed.kind === 'string') {
+      const entry: CachedRouteEntry = {
+        target: parsed.target.trim(),
+        kind: parsed.kind as RouteKind,
+        updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : 0,
+      };
+      lastGoodRouteByGatewayId.set(gatewayId, entry);
+      return entry;
+    }
+    return null;
+  };
+  const setCachedRoute = (gatewayId: GatewayInstanceId, entry: CachedRouteEntry): void => {
+    lastGoodRouteByGatewayId.set(gatewayId, entry);
+    if (!routeCacheStorage) return;
+    safeRunStorage(() => routeCacheStorage.setItem(`${ROUTE_CACHE_STORAGE_PREFIX}${gatewayId}`, JSON.stringify(entry)));
+  };
+  const invalidateRouteCache = (gatewayId?: GatewayInstanceId): void => {
+    if (gatewayId) {
+      lastGoodRouteByGatewayId.delete(gatewayId);
+      if (routeCacheStorage) {
+        safeRunStorage(() => routeCacheStorage.removeItem(`${ROUTE_CACHE_STORAGE_PREFIX}${gatewayId}`));
+      }
+      return;
+    }
+    const knownIds = new Set<string>([
+      ...lastGoodRouteByGatewayId.keys(),
+      ...pool.listSlots().map((s) => s.gatewayId),
+    ]);
+    lastGoodRouteByGatewayId.clear();
+    if (routeCacheStorage) {
+      for (const id of knownIds) {
+        safeRunStorage(() => routeCacheStorage.removeItem(`${ROUTE_CACHE_STORAGE_PREFIX}${id}`));
+      }
+    }
+  };
+
+  const connectRelayForConfig = async (
+    desktopApi: HermesDesktopBridge,
+    config: GatewayInstanceConfig,
+  ): Promise<{ ok: boolean; url?: string; error?: string }> => {
+    if (!config.relay?.instanceId) {
+      return { ok: false, error: 'Relay instance config missing' };
+    }
+    if (!desktopApi.relayConnectInstance) {
+      return { ok: false, error: 'Relay bridge unavailable' };
+    }
+    const forceRefresh = forcePopRefreshOnceByGatewayId.delete(config.id);
+    const relayRes = await desktopApi.relayConnectInstance({
+      instanceId: config.relay.instanceId,
+      gwPubKeyHex: config.relay.gwPubKey,
+      keyEpoch: config.relay.keyEpoch,
+      ...(forceRefresh ? { forceRefreshPop: true } : {}),
+    });
+    if (!relayRes.ok || !relayRes.gatewayUrl) {
+      return { ok: false, error: relayRes.error || 'Relay tunnel connect failed' };
+    }
+    return { ok: true, url: relayRes.gatewayUrl };
+  };
+
+  const buildCandidateSetForAuth = (config: GatewayInstanceConfig): readonly RouteCandidate[] => {
+    const allCandidates = buildCandidatesForGateway(config);
+    const nowMs = now();
+    const filteredCandidates = allCandidates.filter(
+      (c) => c.kind === 'relay' || !isDirectInCooldown(config.id, c.target, nowMs),
+    );
+    return filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
   };
 
   const pool = new GatewayConnectionPool({
@@ -242,31 +386,18 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         return { ok: false, message: 'Gateway auth bridge unavailable', authError: false };
       }
 
-      const allCandidates = buildCandidatesForGateway(config);
-      const nowMs = Date.now();
-      const filteredCandidates = allCandidates.filter(
-        (c) => c.kind === 'relay' || !isDirectInCooldown(config.id, c.target, nowMs),
-      );
-      const candidates = filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
+      const candidates = buildCandidateSetForAuth(config);
       const hasMultiOrRelay = candidates.length > 1 || (candidates.length === 1 && candidates[0].kind === 'relay');
+      let cachedRelayTargetUrl: string | null = null;
       const connectRelayRoute = async (): Promise<{ ok: boolean; url?: string; error?: string }> => {
-        if (!config.relay?.instanceId) {
-          return { ok: false, error: 'Relay instance config missing' };
+        if (cachedRelayTargetUrl) {
+          return { ok: true, url: cachedRelayTargetUrl };
         }
-        if (!desktopApi.relayConnectInstance) {
-          return { ok: false, error: 'Relay bridge unavailable' };
+        const res = await connectRelayForConfig(desktopApi, config);
+        if (res.ok && res.url) {
+          cachedRelayTargetUrl = res.url;
         }
-        const forceRefresh = forcePopRefreshOnceByGatewayId.delete(config.id);
-        const relayRes = await desktopApi.relayConnectInstance({
-          instanceId: config.relay.instanceId,
-          gwPubKeyHex: config.relay.gwPubKey,
-          keyEpoch: config.relay.keyEpoch,
-          ...(forceRefresh ? { forceRefreshPop: true } : {}),
-        });
-        if (!relayRes.ok || !relayRes.gatewayUrl) {
-          return { ok: false, error: relayRes.error || 'Relay tunnel connect failed' };
-        }
-        return { ok: true, url: relayRes.gatewayUrl };
+        return res;
       };
 
       if (!hasMultiOrRelay) {
@@ -291,11 +422,19 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           password,
         });
         if (res.ok) {
-          routeSelectedAtByGatewayId.set(config.id, Date.now());
+          const selectedAtMs = now();
+          routeSelectedAtByGatewayId.set(config.id, selectedAtMs);
           activeRouteByGatewayId.set(config.id, {
             url: directUrl,
             routeKind,
           });
+          if (candidates[0]) {
+            setCachedRoute(config.id, {
+              target: candidates[0].target,
+              kind: candidates[0].kind,
+              updatedAtMs: selectedAtMs,
+            });
+          }
           if (res.installId || res.version) {
             deps.onSlotIdentityDiscovered?.(config.id, {
               installId: res.installId,
@@ -325,42 +464,63 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       let sawAuthRejection = false;
       let lastAuthMessage = '';
 
+      const cachedRoute = getCachedRoute(config.id);
+      const cachedTarget =
+        cachedRoute && candidates.some((c) => c.target === cachedRoute.target)
+          ? cachedRoute.target
+          : undefined;
+
       let arbResult;
       try {
         arbResult = await arbitrateRoute<ProbeMeta>({
           candidates,
-          directBudgetMs: 2000,
-          probe: async (cand, signal) => {
+          cachedTarget,
+          cachedRouteTimeoutMs: ROUTE_PROBE_DEFAULTS.cachedRouteTimeoutMs,
+          sampleCount: ROUTE_PROBE_DEFAULTS.sampleCount,
+          singleProbeTimeoutMs: ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs,
+          routeTotalTimeoutMs: ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs,
+          warmup: true,
+          probe: async (cand, signal, timeoutMs) => {
             if (signal.aborted) {
               return { ok: false, latencyMs: 0, error: 'Probe aborted' };
             }
-            const startedAt = Date.now();
+            const totalBudgetMs = timeoutMs ?? ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs;
+            let remainingBudgetMs = totalBudgetMs;
             let targetUrl = cand.target;
             if (cand.kind === 'relay' && config.relay?.instanceId) {
+              const relayStart = now();
               const relayConn = await connectRelayRoute();
+              const relayElapsed = Math.max(0, now() - relayStart);
+              remainingBudgetMs = totalBudgetMs - relayElapsed;
               if (signal.aborted) {
-                return { ok: false, latencyMs: Date.now() - startedAt, error: 'Probe aborted' };
+                return { ok: false, latencyMs: 0, error: 'Probe aborted' };
               }
               if (!relayConn.ok || !relayConn.url) {
                 return {
                   ok: false,
-                  latencyMs: Date.now() - startedAt,
+                  latencyMs: 0,
                   error: relayConn.error || 'Relay tunnel connect failed',
                 };
               }
+              if (remainingBudgetMs <= 0) {
+                cachedRelayTargetUrl = null;
+                return { ok: false, latencyMs: 0, error: 'Probe timeout after relay connect' };
+              }
               targetUrl = relayConn.url;
             }
+            const probeStartedAt = now();
             const res = await desktopApi.authenticateGateway({
               url: targetUrl,
               username: config.username || '',
-              password,
               probeOnly: true,
+              timeoutMs: Math.max(1, remainingBudgetMs),
             });
             if (signal.aborted) {
-              return { ok: false, latencyMs: Date.now() - startedAt, error: 'Probe aborted' };
+              return { ok: false, latencyMs: now() - probeStartedAt, error: 'Probe aborted' };
             }
-            const latencyMs = typeof res.latency === 'number' ? res.latency : Date.now() - startedAt;
+            const latencyMs = typeof res.latency === 'number' ? res.latency : now() - probeStartedAt;
             if (!res.ok) {
+              if (cand.kind === 'relay') cachedRelayTargetUrl = null;
               if (detectAuthFailureFlag(res)) sawAuthRejection = true;
               if (res.message) lastAuthMessage = res.message;
               return { ok: false, latencyMs, error: res.message || 'Authentication failed' };
@@ -383,11 +543,30 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         };
       }
 
+      const arbResultsByTarget = new Map<string, { score: number; tier: RouteQualityMetrics['tier'] }>();
+      for (const r of arbResult.allResults ?? []) {
+        if (r.ok && r.metrics) {
+          arbResultsByTarget.set(r.candidate.target, { score: r.metrics.score, tier: r.metrics.tier });
+        }
+      }
+      const remainingSorted = candidates
+        .filter((c) => c.target !== arbResult.winner.target)
+        .sort((a, b) => {
+          const ma = arbResultsByTarget.get(a.target);
+          const mb = arbResultsByTarget.get(b.target);
+          if (ma && mb) {
+            const aLast = ma.tier === 'last-resort' ? 1 : 0;
+            const bLast = mb.tier === 'last-resort' ? 1 : 0;
+            if (aLast !== bLast) return aLast - bLast;
+            if (ma.score !== mb.score) return ma.score - mb.score;
+          } else if (ma || mb) {
+            return ma ? -1 : 1;
+          }
+          return sortRouteCandidates([a, b])[0] === a ? -1 : 1;
+        });
+
       const winnerCand = arbResult.winner;
-      const orderedFallback = [
-        winnerCand,
-        ...sortRouteCandidates(candidates).filter((c) => c.target !== winnerCand.target),
-      ];
+      const orderedFallback = [winnerCand, ...remainingSorted];
 
       for (const cand of orderedFallback) {
         let targetUrl =
@@ -440,8 +619,14 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         }
 
         const routeKind = toGatewayRouteKind(cand.kind);
-        routeSelectedAtByGatewayId.set(config.id, Date.now());
+        const selectedAtMs = now();
+        routeSelectedAtByGatewayId.set(config.id, selectedAtMs);
         activeRouteByGatewayId.set(config.id, { url: targetUrl, routeKind });
+        setCachedRoute(config.id, {
+          target: cand.target,
+          kind: cand.kind,
+          updatedAtMs: selectedAtMs,
+        });
         const discoveredInstallId = fullRes.installId ?? probeRes?.installId;
         const discoveredVersion = fullRes.version ?? probeRes?.version;
         if (discoveredInstallId || discoveredVersion) {
@@ -498,6 +683,30 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         body: request.body,
       });
     },
+    onSlotPingSample: (gatewayId, sample) => {
+      if (disposed) return;
+      const slot = pool.getSlot(gatewayId);
+      if (!slot || slot.config.enabled === false || !slot.connected || slot.manualDisconnected) return;
+      const candidates = buildCandidateSetForAuth(slot.config);
+      if (candidates.length <= 1) return;
+      const monitor = getHealthMonitor(gatewayId);
+      const decision = monitor.recordSample({
+        ok: sample.ok,
+        rttMs: sample.latencyMs,
+        nowMs: now(),
+      });
+      // probe_error / heartbeat_timeout 触发底层立即断线重连，交给 socket-close + 完整重连流程处理避免并发双测速
+      if (
+        !decision.degraded ||
+        reprobeInFlight.has(gatewayId) ||
+        deps.isStreaming?.() ||
+        sample.reason === 'probe_error' ||
+        sample.reason === 'heartbeat_timeout'
+      ) {
+        return;
+      }
+      void reprobeGateway(gatewayId);
+    },
   });
 
   const unsubHealth = pool.onHealthChange((summary) => {
@@ -516,8 +725,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     const slot = pool.getSlot(gatewayId);
     const activeRoute = activeRouteByGatewayId.get(gatewayId);
     if (slot && !slot.manualDisconnected && activeRoute) {
+      invalidateRouteCache(gatewayId);
       const selectedAt = routeSelectedAtByGatewayId.get(gatewayId) ?? 0;
-      if (activeRoute.routeKind !== 'relay' && Date.now() - selectedAt < 15_000) {
+      if (activeRoute.routeKind !== 'relay' && now() - selectedAt < 15_000) {
         markDirectCooldown(gatewayId, activeRoute.url);
       } else if (activeRoute.routeKind === 'relay') {
         forcePopRefreshOnceByGatewayId.add(gatewayId);
@@ -533,6 +743,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         pool.removeGateway(existing.gatewayId);
         sliceCache.delete(existing.gatewayId);
         activeRouteByGatewayId.delete(existing.gatewayId);
+        healthMonitorByGatewayId.delete(existing.gatewayId);
+        invalidateRouteCache(existing.gatewayId);
+        clearGatewayCooldownsAndTracking(existing.gatewayId);
       }
     }
     for (const cfg of configs) {
@@ -629,80 +842,181 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     return gatewayId ? pool.getSlot(gatewayId) : pool.getPrimarySlot();
   }
 
-  const recoveryIntervalMs = deps.directRecoveryIntervalMs ?? 90_000;
-  const directRecoveryTimer =
-    recoveryIntervalMs > 0
-      ? setInterval(() => {
-          const desktopApi = deps.getDesktopApi();
-          if (!desktopApi?.authenticateGateway || deps.isStreaming?.()) return;
-          for (const slot of pool.listSlots()) {
-            if (slot.config.enabled === false || !slot.connected || slot.manualDisconnected) continue;
-            if (slot.config.routePolicy === 'relay-only') continue;
-            const activeRoute = activeRouteByGatewayId.get(slot.gatewayId);
-            if ((activeRoute?.routeKind ?? slot.activeRouteKind ?? slot.config.routeKind) !== 'relay') continue;
-            if (directRecoveryInFlight.has(slot.gatewayId)) continue;
-            const directCandidates = sortRouteCandidates(buildCandidatesForGateway(slot.config)).filter(
-              (c) => c.kind !== 'relay' && !isDirectInCooldown(slot.gatewayId, c.target),
-            );
-            if (directCandidates.length === 0) continue;
+  async function reprobeGateway(gatewayId: GatewayInstanceId): Promise<boolean> {
+    const desktopApi = deps.getDesktopApi();
+    const slot = pool.getSlot(gatewayId);
+    if (
+      !desktopApi?.authenticateGateway ||
+      !slot ||
+      slot.config.enabled === false ||
+      !slot.connected ||
+      slot.manualDisconnected ||
+      deps.isStreaming?.() ||
+      reprobeInFlight.has(gatewayId)
+    ) {
+      return false;
+    }
 
-            directRecoveryInFlight.add(slot.gatewayId);
-            void (async () => {
-              try {
-                const pwd = await deps.resolvePassword(slot.config);
-                for (const cand of directCandidates) {
-                  const res = await desktopApi.authenticateGateway!({
-                    url: cand.target,
-                    username: slot.config.username || '',
-                    probeOnly: true,
-                  });
-                  if (!res.ok) continue;
-                  if (slot.config.installId && res.installId && res.installId !== slot.config.installId) {
-                    continue;
-                  }
-                  const fullCheck = await desktopApi.authenticateGateway!({
-                    url: cand.target,
-                    username: slot.config.username || '',
-                    password: pwd,
-                    probeOnly: false,
-                  });
-                  if (!fullCheck.ok) {
-                    markDirectCooldown(slot.gatewayId, cand.target);
-                    continue;
-                  }
-                  if (
-                    shouldSwitchBackToDirect({
-                      activeKind: 'relay',
-                      directRecovered: true,
-                      isStreaming: deps.isStreaming?.() ?? false,
-                    })
-                  ) {
-                    await pool.connectGateway(slot.gatewayId);
-                    break;
-                  }
-                }
-              // gate-degrade: background direct probe errors keep existing relay session
-              } catch {
-                // ignore
-              } finally {
-                directRecoveryInFlight.delete(slot.gatewayId);
-              }
-            })();
+    const candidates = buildCandidateSetForAuth(slot.config);
+    if (candidates.length <= 1) {
+      return false;
+    }
+
+    reprobeInFlight.add(gatewayId);
+    const monitor = getHealthMonitor(gatewayId);
+    try {
+      const activeRoute = activeRouteByGatewayId.get(gatewayId);
+      const activeKind = activeRoute?.routeKind ?? slot.activeRouteKind ?? slot.config.routeKind ?? 'direct';
+      const activeUrl = activeRoute?.url ?? slot.activeEndpointUrl ?? slot.config.url;
+      let cachedRelayTargetUrl: string | null = null;
+      const connectRelayRoute = async (): Promise<{ ok: boolean; url?: string; error?: string }> => {
+        if (cachedRelayTargetUrl) {
+          return { ok: true, url: cachedRelayTargetUrl };
+        }
+        const res = await connectRelayForConfig(desktopApi, slot.config);
+        if (res.ok && res.url) {
+          cachedRelayTargetUrl = res.url;
+        }
+        return res;
+      };
+
+      const arbResult = await arbitrateRoute({
+        candidates,
+        sampleCount: ROUTE_PROBE_DEFAULTS.sampleCount,
+        singleProbeTimeoutMs: ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs,
+        routeTotalTimeoutMs: ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs,
+        warmup: true,
+        probe: async (cand, signal, timeoutMs) => {
+          if (signal.aborted) {
+            return { ok: false, latencyMs: 0, error: 'Probe aborted' };
           }
-        }, recoveryIntervalMs)
-      : null;
-  if (directRecoveryTimer && typeof (directRecoveryTimer as { unref?: () => void }).unref === 'function') {
-    (directRecoveryTimer as { unref: () => void }).unref();
+          const totalBudgetMs = timeoutMs ?? ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs;
+          let remainingBudgetMs = totalBudgetMs;
+          let targetUrl = cand.target;
+          if (cand.kind === 'relay' && slot.config.relay?.instanceId) {
+            const relayStart = now();
+            const relayConn = await connectRelayRoute();
+            const relayElapsed = Math.max(0, now() - relayStart);
+            remainingBudgetMs = totalBudgetMs - relayElapsed;
+            if (signal.aborted) {
+              return { ok: false, latencyMs: 0, error: 'Probe aborted' };
+            }
+            if (!relayConn.ok || !relayConn.url) {
+              return {
+                ok: false,
+                latencyMs: 0,
+                error: relayConn.error || 'Relay tunnel connect failed',
+              };
+            }
+            if (remainingBudgetMs <= 0) {
+              cachedRelayTargetUrl = null;
+              return { ok: false, latencyMs: 0, error: 'Probe timeout after relay connect' };
+            }
+            targetUrl = relayConn.url;
+          }
+          const probeStartedAt = now();
+          const res = await desktopApi.authenticateGateway!({
+            url: targetUrl,
+            username: slot.config.username || '',
+            probeOnly: true,
+            timeoutMs: Math.max(1, remainingBudgetMs),
+          });
+          if (signal.aborted) {
+            return { ok: false, latencyMs: now() - probeStartedAt, error: 'Probe aborted' };
+          }
+          const latencyMs = typeof res.latency === 'number' ? res.latency : now() - probeStartedAt;
+          if (!res.ok) {
+            if (cand.kind === 'relay') cachedRelayTargetUrl = null;
+            return { ok: false, latencyMs, error: res.message || 'Probe failed' };
+          }
+          if (cand.kind !== 'relay' && slot.config.installId && res.installId && res.installId !== slot.config.installId) {
+            return { ok: false, latencyMs, error: 'Gateway installId mismatch' };
+          }
+          return { ok: true, latencyMs };
+        },
+      });
+
+      const latestSlot = pool.getSlot(gatewayId);
+      if (
+        disposed ||
+        !latestSlot ||
+        latestSlot.config.enabled === false ||
+        latestSlot.manualDisconnected ||
+        !latestSlot.connected ||
+        deps.isStreaming?.()
+      ) {
+        return false;
+      }
+
+      const winnerIsCurrent =
+        activeKind === 'relay'
+          ? arbResult.winner.kind === 'relay'
+          : arbResult.winner.kind !== 'relay' && arbResult.winner.target === activeUrl;
+
+      if (winnerIsCurrent || !arbResult.metrics) {
+        monitor.recordReprobeOutcome({ switched: false, nowMs: now() });
+        return false;
+      }
+
+      const currentProbe = (arbResult.allResults ?? []).find((r) =>
+        activeKind === 'relay'
+          ? r.candidate.kind === 'relay'
+          : r.candidate.kind !== 'relay' && r.candidate.target === activeUrl,
+      );
+      const currentMetrics = currentProbe
+        ? currentProbe.ok && currentProbe.metrics
+          ? currentProbe.metrics
+          : null
+        : monitor.getRecentQualityMetrics();
+
+      const canSwitch = shouldSwitchRoute({
+        currentMetrics,
+        candidateMetrics: arbResult.metrics,
+        isStreaming: deps.isStreaming?.() ?? false,
+        lastSwitchAtMs: monitor.getLastSwitchAtMs(),
+        switchCooldownMs: ROUTE_PROBE_DEFAULTS.switchCooldownMs,
+        nowMs: now(),
+      });
+      if (!canSwitch) {
+        monitor.recordReprobeOutcome({ switched: false, nowMs: now() });
+        return false;
+      }
+
+      const prevCached = getCachedRoute(gatewayId);
+      setCachedRoute(gatewayId, {
+        target: arbResult.winner.target,
+        kind: arbResult.winner.kind,
+        updatedAtMs: now(),
+      });
+      const connectedOk = await pool.connectGateway(gatewayId);
+      if (!connectedOk) {
+        if (prevCached) {
+          setCachedRoute(gatewayId, prevCached);
+        } else {
+          invalidateRouteCache(gatewayId);
+        }
+        monitor.recordReprobeOutcome({ switched: false, nowMs: now() });
+        return false;
+      }
+      monitor.recordReprobeOutcome({ switched: true, nowMs: now() });
+      return true;
+    } catch {
+      // gate-degrade: 重测所有候选全失败时保持现有会话并进入退避冷却
+      monitor.recordReprobeOutcome({ switched: false, nowMs: now() });
+      return false;
+    } finally {
+      reprobeInFlight.delete(gatewayId);
+    }
   }
 
   function dispose(): void {
-    if (directRecoveryTimer) {
-      clearInterval(directRecoveryTimer);
-    }
-    directRecoveryInFlight.clear();
+    disposed = true;
+    reprobeInFlight.clear();
     forcePopRefreshOnceByGatewayId.clear();
     routeSelectedAtByGatewayId.clear();
     directCooldownUntilByTarget.clear();
+    lastGoodRouteByGatewayId.clear();
+    healthMonitorByGatewayId.clear();
     activeRouteByGatewayId.clear();
     unsubHealth();
     unsubEvent();
@@ -723,7 +1037,24 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       }
       return pool.reconnectGateway(gatewayId);
     },
-    wakeSlot: (gatewayId, reason) => pool.wakeSlot(gatewayId, reason),
+    wakeSlot: async (gatewayId, reason) => {
+      const isNetworkChange = Boolean(reason && NETWORK_CHANGE_REASONS.has(reason));
+      if (isNetworkChange) {
+        invalidateRouteCache(gatewayId);
+        clearGatewayCooldownsAndTracking(gatewayId);
+        healthMonitorByGatewayId.get(gatewayId)?.onNetworkChange();
+      }
+      const wakeResult = await pool.wakeSlot(gatewayId, reason);
+      if (isNetworkChange && wakeResult === 'alive' && !deps.isStreaming?.()) {
+        const slot = pool.getSlot(gatewayId);
+        if (slot && buildCandidateSetForAuth(slot.config).length > 1) {
+          void reprobeGateway(gatewayId);
+        }
+      }
+      return wakeResult;
+    },
+    invalidateRouteCache,
+    reprobeGateway,
     disconnectGateway: (gatewayId, manual = true) => pool.disconnectGateway(gatewayId, manual),
     disconnectAll(manual = true) {
       activeRouteByGatewayId.clear();

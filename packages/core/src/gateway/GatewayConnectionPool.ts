@@ -123,6 +123,10 @@ export interface GatewayConnectionPoolOptions {
     probeTimeoutMs?: number;
     staleConnectingMs?: number;
   };
+  readonly onSlotPingSample?: (
+    gatewayId: GatewayInstanceId,
+    sample: { ok: boolean; latencyMs?: number; reason?: string },
+  ) => void;
 }
 
 export type PoolSlotEventListener = (gatewayId: GatewayInstanceId, params: unknown) => void;
@@ -632,9 +636,15 @@ export class GatewayConnectionPool {
         : {}),
       onPingLatency: (latencyMs) => {
         const targetSlot = this.slots.get(gatewayId)?.slot;
-        if (!targetSlot) return;
+        if (!targetSlot || targetSlot.client !== client) return;
         targetSlot.latencyMs = latencyMs;
         this.emitHealth();
+        this.options.onSlotPingSample?.(gatewayId, { ok: true, latencyMs });
+      },
+      onPingFailure: (reason) => {
+        const targetSlot = this.slots.get(gatewayId)?.slot;
+        if (!targetSlot || targetSlot.client !== client) return;
+        this.options.onSlotPingSample?.(gatewayId, { ok: false, reason });
       },
       enableLifecycleWake: this.options.enableLifecycleWake ?? true,
       clientCapabilities: this.options.clientCapabilities ?? {

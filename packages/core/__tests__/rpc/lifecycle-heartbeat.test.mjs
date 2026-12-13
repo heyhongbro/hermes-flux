@@ -336,4 +336,109 @@ test('HermesGatewayClient Lifecycle, Heartbeat & Failover Suite', async (t) => {
       t.mock.timers.reset();
     }
   });
+
+  await t.test('6. onPingFailure 覆盖 heartbeat_timeout、heartbeat_error、probe_error、-32601 存活及主动断开静默', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    const failures = [];
+    const latencies = [];
+    let mode = 'timeout';
+    const sentFrames = [];
+    let client;
+    const mockWs = {
+      readyState: 1,
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+      send(raw) {
+        const f = JSON.parse(raw);
+        sentFrames.push(f);
+        if (f.method === 'ping') {
+          if (mode === 'throw') {
+            throw new Error('send failure');
+          }
+          if (mode === 'rpc-err') {
+            queueMicrotask(() => {
+              client['handleMessage'](JSON.stringify({ jsonrpc: '2.0', id: f.id, error: { code: -32601, message: 'Method not found' } }));
+            });
+          }
+        }
+      },
+      close() {
+        this.readyState = 3;
+      },
+    };
+
+    client = new HermesGatewayClient({
+      url: 'ws://127.0.0.1:9119/api/ws',
+      socketFactory: () => mockWs,
+      enableHeartbeat: true,
+      heartbeatIntervalMs: 100,
+      heartbeatTimeoutMs: 40,
+      probeTimeoutMs: 40,
+      enableLifecycleWake: false,
+      onPingLatency: (ms) => latencies.push(ms),
+      onPingFailure: (reason) => failures.push(reason),
+    });
+
+    try {
+      client['ws'] = mockWs;
+      client['fsm'].transitionTo('CONNECTED');
+
+      // 1. heartbeat_timeout（仅上报 1 次，且不重复报 heartbeat_error）
+      client['startHeartbeat']();
+      t.mock.timers.tick(100);
+      await Promise.resolve();
+      t.mock.timers.tick(45);
+      await Promise.resolve();
+      assert.deepEqual(failures, ['heartbeat_timeout']);
+
+      // 2. heartbeat_error（ws.send 抛错立即触发，不重复触发 heartbeat_timeout）
+      failures.length = 0;
+      mode = 'throw';
+      mockWs.readyState = 1;
+      client['ws'] = mockWs;
+      client['fsm'].transitionTo('CONNECTED');
+      client['startHeartbeat']();
+      t.mock.timers.tick(100);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      assert.deepEqual(failures, ['heartbeat_error']);
+      client['stopHeartbeat']();
+
+      // 3. numeric JSON-RPC error (-32601) 视为传输存活并记录延迟（不上报失败）
+      failures.length = 0;
+      latencies.length = 0;
+      mode = 'rpc-err';
+      client['startHeartbeat']();
+      t.mock.timers.tick(100);
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      assert.equal(failures.length, 0);
+      assert.ok(latencies.length >= 1);
+      client['stopHeartbeat']();
+
+      // 4. probeOrWake 超时触发 probe_error，且发生在脱离 CONNECTED 状态之后
+      failures.length = 0;
+      mode = 'timeout';
+      const probePromise = client.probeOrWake('manual');
+      t.mock.timers.tick(45);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      assert.equal(await probePromise, 'reconnecting');
+      assert.deepEqual(failures, ['probe_error']);
+      assert.notEqual(client.getState(), 'CONNECTED');
+
+      // 5. disconnect() 主动断开后清理未决请求不得触发 onPingFailure
+      failures.length = 0;
+      mockWs.readyState = 1;
+      client['ws'] = mockWs;
+      client['fsm'].transitionTo('CONNECTED');
+      client['startHeartbeat']();
+      t.mock.timers.tick(100);
+      client.disconnect();
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      assert.deepEqual(failures, []);
+    } finally {
+      client.disconnect();
+      t.mock.timers.reset();
+    }
+  });
 });

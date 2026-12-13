@@ -578,44 +578,61 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     'gateway:authenticate',
-    async (_event, options: { url: string; username?: string; password?: string; probeOnly?: boolean }) => {
+    async (_event, options: { url: string; username?: string; password?: string; probeOnly?: boolean; timeoutMs?: number }) => {
       const baseUrl = normalizeGatewayBaseUrl(options.url);
       if (!baseUrl) {
         return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
       }
 
-      const start = Date.now();
+      const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : 10_000);
+      const deadline = Date.now() + effectiveTimeoutMs;
       const parsedRelay = parseRelaySyntheticOrigin(baseUrl);
       if (parsedRelay && !relayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
-        const relayRes = await relayAccountService.connectInstance({
-          instanceId: parsedRelay.instanceId,
-        });
-        if (!relayRes.ok) {
-          return {
-            ok: false,
-            message: relayRes.error || 'Relay 隧道连接失败',
-            latency: Date.now() - start,
-          };
+        let connectTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          const relayRes = await Promise.race([
+            relayAccountService.connectInstance({ instanceId: parsedRelay.instanceId }),
+            new Promise<{ ok: false; error: string }>((resolve) => {
+              connectTimer = setTimeout(() => {
+                resolve({ ok: false, error: `Relay connect timed out after ${effectiveTimeoutMs}ms` });
+              }, effectiveTimeoutMs);
+            }),
+          ]);
+          if (!relayRes.ok) {
+            return {
+              ok: false,
+              message: relayRes.error || 'Relay 隧道连接失败',
+              latency: effectiveTimeoutMs,
+            };
+          }
+        } finally {
+          if (connectTimer) clearTimeout(connectTimer);
         }
       }
+      const start = Date.now();
+      const remainingFetchMs = Math.max(1, deadline - start);
       try {
-        // Dashboard flow: GET /api/status
-        const statusRes = await fetchWithTimeout(
-          `${baseUrl}/api/status`,
-          {
+        // Dashboard flow: GET /api/status (keep fetch + body read under same deadline)
+        const statusAc = new AbortController();
+        const statusTimer = setTimeout(() => statusAc.abort(), remainingFetchMs);
+        let statusRes: Response;
+        let latency: number;
+        let statusData: Record<string, unknown>;
+        try {
+          statusRes = await relayBridge.fetchImpl(`${baseUrl}/api/status`, {
             headers: { Accept: 'application/json' },
-          },
-          options.probeOnly ? 3_000 : 10_000,
-          relayBridge.fetchImpl,
-        );
-        const latency = Date.now() - start;
-        if (!statusRes.ok) {
-          await cancelResponseBody(statusRes);
-          return { ok: false, message: `服务返回异常 HTTP ${statusRes.status}`, latency };
+            signal: statusAc.signal,
+          });
+          latency = Date.now() - start;
+          if (!statusRes.ok) {
+            await cancelResponseBody(statusRes);
+            return { ok: false, message: `服务返回异常 HTTP ${statusRes.status}`, latency };
+          }
+          // gate-degrade: 路径越界判定失败一律按不安全处理（返回 false），这是安全默认值
+          statusData = asRecord(await statusRes.json().catch(() => ({})));
+        } finally {
+          clearTimeout(statusTimer);
         }
-
-        // gate-degrade: 路径越界判定失败一律按不安全处理（返回 false），这是安全默认值
-        const statusData = asRecord(await statusRes.json().catch(() => ({})));
         const authRequired = Boolean(statusData.auth_required);
         const gatewayVersion = typeof statusData.version === 'string' ? statusData.version : undefined;
         const installId =

@@ -164,6 +164,8 @@ export interface RpcClientOptions {
   staleConnectingMs?: number;
   /** 每次 `ping` RPC 成功测得 RTT（毫秒）时回调 */
   onPingLatency?: (latencyMs: number) => void;
+  /** 心跳或主动探活 `ping` 失败/超时时回调 */
+  onPingFailure?: (reason: string) => void;
   /** 是否监听移动端/浏览器前后台可见性与网络状态实现即刻唤醒自愈（默认开启） */
   enableLifecycleWake?: boolean;
   /** 建连握手阶段声明的客户端反向请求能力，配置后在 HANDSHAKING 阶段自动协商 `client.capabilities` */
@@ -216,6 +218,7 @@ export class HermesGatewayClient {
   private probeTimeoutMs: number;
   private staleConnectingMs: number;
   private onPingLatency?: (latencyMs: number) => void;
+  private onPingFailure?: (reason: string) => void;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
   private activeBulkTransfers = 0;
@@ -239,6 +242,7 @@ export class HermesGatewayClient {
     this.probeTimeoutMs = options.probeTimeoutMs ?? 2500;
     this.staleConnectingMs = options.staleConnectingMs ?? 5000;
     this.onPingLatency = options.onPingLatency;
+    this.onPingFailure = options.onPingFailure;
     this.enableLifecycleWake = options.enableLifecycleWake ?? true;
     this.clientCapabilities = options.clientCapabilities;
 
@@ -564,13 +568,14 @@ export class HermesGatewayClient {
       const probeSocket = this.ws;
       let probePromise: Promise<ProbeOrWakeResult> | null = null;
       probePromise = (async (): Promise<ProbeOrWakeResult> => {
+        const pingStartedAt = Date.now();
         try {
-          const pingStartedAt = Date.now();
           await this.call('ping', {}, probeTimeoutMs);
           this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
           return 'alive';
         } catch (err) {
           if (isLegacyRpcMethodError(err)) {
+            this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
             return 'alive';
           }
           if (this.intentionalClose) {
@@ -582,6 +587,7 @@ export class HermesGatewayClient {
           log.warn('active probe ping failed, recycling dead connection', { reason, err });
           this.teardownDeadSocket(`Probe failed (${reason})`);
           this.fsm.transitionTo('RECONNECTING');
+          this.onPingFailure?.('probe_error');
           this.wakeImmediately(reason);
           return 'reconnecting';
         } finally {
@@ -643,7 +649,9 @@ export class HermesGatewayClient {
         return;
       }
 
+      let pingSettled = false;
       this.heartbeatTimeoutHandle = setTimeout(() => {
+        if (this.intentionalClose) return;
         log.warn('heartbeat watchdog timeout, terminating half-open connection', {
           heartbeatTimeoutMs: this.heartbeatTimeoutMs,
           state: this.fsm.getState(),
@@ -657,21 +665,38 @@ export class HermesGatewayClient {
             log.debug('close() on half-open socket failed', err);
           }
         }
+        if (!pingSettled) {
+          pingSettled = true;
+          this.onPingFailure?.('heartbeat_timeout');
+        }
       }, this.heartbeatTimeoutMs);
 
       const pingStartedAt = Date.now();
       this.call('ping', {}, this.heartbeatTimeoutMs)
         .then(() => {
           this.clearHeartbeatTimeout();
-          this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
+          if (this.intentionalClose) return;
+          if (!pingSettled) {
+            pingSettled = true;
+            this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
+          }
         })
         .catch((err: unknown) => {
+          if (this.intentionalClose) return;
           const code = (err as { code?: unknown } | null)?.code;
           // 服务器回了 JSON-RPC 错误码说明链路是活的，可以清理看门狗；
           // 传输层超时/断开则保留看门狗，交给它关闭死连接。
           if (typeof code === 'number') {
             this.clearHeartbeatTimeout();
+            if (!pingSettled) {
+              pingSettled = true;
+              this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
+            }
             return;
+          }
+          if (!pingSettled) {
+            pingSettled = true;
+            this.onPingFailure?.('heartbeat_error');
           }
           log.warn('heartbeat ping failed without server response', err);
         });

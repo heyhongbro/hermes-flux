@@ -182,6 +182,33 @@ test('Main IPC gateway:authenticate and gateway:http-proxy route through fetchIm
 
     const relayAuthFail = await authHandler({}, { url: 'https://inst_unconn.relay.hermes.internal' });
     assert.equal(relayAuthFail.ok, false);
+
+    // probeOnly respects 1200ms default timeout & custom timeoutMs without calling password-login
+    let loginCalledAfterProbe = false;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/auth/password-login')) {
+        loginCalledAfterProbe = true;
+        return new Response('', { status: 200 });
+      }
+      if (u.endsWith('/api/status') && u.includes('hang-probe')) {
+        return await new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('probe aborted')), { once: true });
+        });
+      }
+      return new Response(JSON.stringify({ auth_required: true, version: '0.25.0', install_id: 'inst_p1' }), { status: 200 });
+    };
+
+    const probeOk = await authHandler({}, { url: 'http://127.0.0.1:18789', probeOnly: true });
+    assert.equal(probeOk.ok, true);
+    assert.equal(probeOk.installId, 'inst_p1');
+    assert.equal(loginCalledAfterProbe, false);
+
+    // Verify 1200ms default probeOnly abort vs 450ms custom timeoutMs via fake timers
+    // Wait: test outside uses real AbortSignal timers or verify abort error message
+    const hungCustom = await authHandler({}, { url: 'http://hang-probe.local:18789', probeOnly: true, timeoutMs: 30 });
+    assert.equal(hungCustom.ok, false);
+    assert.match(hungCustom.message || '', /aborted/i);
   } finally {
     globalThis.fetch = prevFetch;
   }

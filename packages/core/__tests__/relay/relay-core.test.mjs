@@ -1309,3 +1309,76 @@ test('RelayTunnelClient completes full Noise_IK handshake and HTTP/WS RPC when S
     __resetX25519SupportCacheForTests();
   }
 });
+
+test('RelayTunnelClient.fetch respects AbortSignal pre-abort and mid-flight abort without leaking Yamux streams', async () => {
+  const clientKp = await generateX25519KeyPairRaw();
+  const gwKp = await generateX25519KeyPairRaw();
+  const mgr = new RelayTunnelManager();
+  const sentFrames = [];
+  let client;
+
+  client = mgr.registerSession({
+    instanceId: 'inst_abort',
+    popWsUrl: 'ws://mock.pop',
+    popTicket: Uint8Array.of(1),
+    clientPrivKey: clientKp.privateKeyRaw,
+    clientPubKey: clientKp.publicKeyRaw,
+    gwPubKey: gwKp.publicKeyRaw,
+    transportFactory: () => {
+      let onOpenCb = () => {};
+      let onMsgCb = () => {};
+      return {
+        sendBinary: async (raw) => {
+          const f = decodeTunnelFrame(raw);
+          sentFrames.push(f);
+          if (f.body?.kind === 'noiseHandshake') {
+            queueMicrotask(() => {
+              onMsgCb(encodeTunnelFrame({ version: 1, clientId: 'c_ab', transportEpoch: 0, body: { kind: 'noiseData', value: { ciphertext: new Uint8Array(48) } } }));
+            });
+          }
+        },
+        close: () => {},
+        onOpen: (h) => { onOpenCb = h; queueMicrotask(() => onOpenCb()); return () => {}; },
+        onBinaryMessage: (h) => { onMsgCb = h; return () => {}; },
+        onClose: () => () => {},
+        onError: () => () => {},
+      };
+    },
+  });
+
+  // Pre-aborted signal rejects immediately before connecting
+  const preAc = new AbortController();
+  preAc.abort();
+  await assert.rejects(() => client.fetch('/api/status', '', { signal: preAc.signal }), /aborted/);
+
+  // Inject connected socket + txPair + mux with real trackable closeStream & abort mid-flight
+  const closedStreams = [];
+  const streams = new Map();
+  let nextId = 1;
+  client['ws'] = { close: () => {}, sendBinary: async () => {}, onOpen: () => () => {}, onBinaryMessage: () => () => {}, onClose: () => () => {}, onError: () => () => {} };
+  client['txPair'] = {};
+  client['mux'] = {
+    getLimits: () => ({ maxChunkBytes: 1024 }),
+    allocateStream: (cbs) => {
+      const id = nextId;
+      nextId += 2;
+      streams.set(id, cbs);
+      return id;
+    },
+    enqueueSubstreamFrame: () => {},
+    closeStream: (id) => {
+      closedStreams.push(id);
+      streams.delete(id);
+    },
+  };
+
+  const midAc = new AbortController();
+  const pendingFetch = client.fetch('/api/status', '', { signal: midAc.signal });
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  assert.equal(streams.size, 1);
+  midAc.abort();
+  await assert.rejects(() => pendingFetch, /aborted/);
+  assert.deepEqual(closedStreams, [1]);
+  assert.equal(streams.size, 0);
+  mgr.disposeAll();
+});

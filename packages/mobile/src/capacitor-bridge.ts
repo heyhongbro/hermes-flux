@@ -203,6 +203,8 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
     url: string;
     username?: string;
     password?: string;
+    probeOnly?: boolean;
+    timeoutMs?: number;
   }): Promise<GatewayAuthResult>;
   httpProxy(options: {
     baseUrl: string;
@@ -527,6 +529,8 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       url: string;
       username?: string;
       password?: string;
+      probeOnly?: boolean;
+      timeoutMs?: number;
     }): Promise<GatewayAuthResult> {
       let baseUrl = (options.url || '').trim();
       if (!baseUrl) {
@@ -537,22 +541,22 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       if (!baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) baseUrl = `https://${baseUrl}`;
       baseUrl = baseUrl.replace(/\/+$/, '');
 
-      const start = Date.now();
+      const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : authTimeoutMs);
       const relayCheck = await relayRuntime.ensureRelayConnected(baseUrl);
       if (!relayCheck.ok) {
-        return {
-          ok: false,
-          message: relayCheck.error || 'Relay 隧道连接失败',
-          latency: Date.now() - start,
-        };
+        return { ok: false, message: relayCheck.error || 'Relay 隧道连接失败', latency: 0 };
       }
+      const start = Date.now();
       try {
         // 第一跳：探测 /api/status
-        const statusRes = await fetchWithTimeout(`${baseUrl}/api/status`, {
-          headers: { Accept: 'application/json' },
-        });
+        const statusRes = await fetchWithTimeout(
+          `${baseUrl}/api/status`,
+          { headers: { Accept: 'application/json' } },
+          effectiveTimeoutMs,
+        );
         const latency = Date.now() - start;
         if (!statusRes.ok) {
+          await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch((e) => console.debug(e));
           return { ok: false, message: `服务返回异常 HTTP ${statusRes.status}`, latency };
         }
 
@@ -560,6 +564,16 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         const authRequired = statusData.auth_required === true;
         const statusVersion = readOptionalString(statusData, 'version');
         const installId = readOptionalString(statusData, 'install_id');
+
+        if (options.probeOnly) {
+          return {
+            ok: true,
+            message: `Probe ok (${latency}ms)`,
+            latency,
+            version: statusVersion,
+            ...(installId ? { installId } : {}),
+          };
+        }
 
         if (!authRequired) {
           return {

@@ -1166,13 +1166,19 @@ export function createDesktopMultiGatewayWiring(deps: {
     deps.render();
   }
 
+  const NETWORK_CHANGE_WAKE_REASONS = new Set(['online', 'mobile-network-change', 'netinfo-change']);
+
   async function wakeAllSlots(reason = 'focus'): Promise<ProbeOrWakeResult> {
     const before = runtime.getHealthSummary();
     const wakeFn = (runtime as { wakeSlot?: (id: string, wakeReason?: string) => Promise<ProbeOrWakeResult> }).wakeSlot;
+    const forceNetworkWake = NETWORK_CHANGE_WAKE_REASONS.has(reason);
     const settled = await Promise.allSettled(
       before.slots.map((s) => {
         const slot = runtime.getSlot?.(s.gatewayId);
         if (slot?.config?.enabled === false) return Promise.resolve('disconnected' as ProbeOrWakeResult);
+        if (forceNetworkWake && typeof wakeFn === 'function') {
+          return wakeFn(s.gatewayId, reason);
+        }
         if (
           !s.connected &&
           (!slot || (slot.client.getState() === 'DISCONNECTED' && !slot.manualDisconnected && !slot.authError))
