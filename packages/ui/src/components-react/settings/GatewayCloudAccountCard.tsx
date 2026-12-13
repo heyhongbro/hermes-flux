@@ -9,6 +9,7 @@ export interface GatewayCloudAccountCardProps {
   relayAccount?: RelayAccountSnapshot;
   syncedGatewayCount: number;
   onlineRelayCount: number;
+  mobileSheet?: boolean;
   onOpenCloudLogin: () => void;
   onRefresh: () => Promise<void> | void;
   onOpenDevices: () => void;
@@ -24,6 +25,7 @@ export function GatewayCloudAccountCard({
   relayAccount,
   syncedGatewayCount,
   onlineRelayCount,
+  mobileSheet = false,
   onOpenCloudLogin,
   onRefresh,
   onOpenDevices,
@@ -36,23 +38,27 @@ export function GatewayCloudAccountCard({
   if (!signedIn) {
     return (
       <div
-        className="flex flex-col gap-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+        className="hf-gw-cloud-card flex flex-col gap-3 rounded-window border border-border-subtle bg-card px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between"
         data-testid="gateway-cloud-pitch-card"
       >
-        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
-          <Cloud size={15} className="text-primary shrink-0" aria-hidden="true" />
-          <span className="text-body font-semibold text-foreground shrink-0">
-            {t('settings.gatewayCloudPitchTitle')}
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-card badge-tint-cloud">
+            <Cloud size={17} aria-hidden="true" />
           </span>
-          <span className="text-caption text-muted-foreground sm:truncate">
-            {t('settings.gatewayCloudPitchCompact')}
-          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-body font-semibold text-foreground truncate">
+              {t('settings.gatewayCloudPitchTitle')}
+            </span>
+            <span className="text-caption text-muted-foreground">
+              {t('settings.gatewayCloudPitchCompact')}
+            </span>
+          </div>
         </div>
         <Button
           type="button"
           variant="default"
           size="sm"
-          className="w-full justify-center sm:w-auto sm:shrink-0"
+          className="hf-press w-full justify-center sm:w-auto sm:shrink-0"
           data-testid="gateway-cloud-login-btn"
           onClick={onOpenCloudLogin}
         >
@@ -67,18 +73,21 @@ export function GatewayCloudAccountCard({
 
   return (
     <div
-      className="flex flex-col gap-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+      className="hf-gw-cloud-card flex flex-col gap-3 rounded-window border border-border-subtle bg-card px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between"
       data-testid="gateway-cloud-signedin-card"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full badge-tint-cloud">
-          <Cloud size={15} aria-hidden="true" />
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-card badge-tint-cloud">
+          <Cloud size={17} aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-micro text-muted-foreground">
+            {t('settings.gatewayCloudAccountEyebrow')}
+          </span>
           <span className="truncate text-body font-semibold text-foreground" data-testid="gateway-cloud-email">
             {relayAccount?.email}
           </span>
-          <span className="text-caption text-muted-foreground" data-testid="gateway-cloud-summary">
+          <span className="text-caption text-muted-foreground tabular-nums" data-testid="gateway-cloud-summary">
             {t('settings.gatewayCloudSignedInSummary', {
               count: String(syncedGatewayCount),
               online: String(onlineRelayCount),
@@ -87,12 +96,12 @@ export function GatewayCloudAccountCard({
         </div>
       </div>
 
-      <div className="flex w-full items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:pt-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:justify-end sm:pt-0">
         <Button
           type="button"
           variant="outline"
           size="xs"
-          className="whitespace-nowrap"
+          className="hf-press whitespace-nowrap tabular-nums"
           data-testid="gateway-open-devices-btn"
           onClick={onOpenDevices}
         >
@@ -104,7 +113,7 @@ export function GatewayCloudAccountCard({
             type="button"
             variant="outline"
             size="xs"
-            className="whitespace-nowrap"
+            className="hf-press whitespace-nowrap"
             disabled={Boolean(relayAccount?.busy)}
             data-testid="cloud-refresh-btn"
             onClick={() => void onRefresh()}
@@ -120,7 +129,7 @@ export function GatewayCloudAccountCard({
             type="button"
             variant="ghost"
             size="xs"
-            className="whitespace-nowrap"
+            className="hf-press whitespace-nowrap text-muted-foreground hover:text-destructive"
             disabled={Boolean(relayAccount?.busy)}
             data-testid="cloud-logout-btn"
             onClick={() => setLogoutOpen(true)}
@@ -131,45 +140,57 @@ export function GatewayCloudAccountCard({
         </div>
       </div>
 
-      <Dialog open={logoutOpen} onOpenChange={(next) => !busyLogout && setLogoutOpen(next)}>
-        <DialogContent portal={false} className="max-w-sm" data-testid="gateway-logout-confirm-dialog">
-          <DialogTitle className="text-section font-semibold text-foreground">
-            {t('settings.gatewayCloudLogoutConfirmTitle')}
-          </DialogTitle>
-          <DialogDescription className="text-aux text-muted-foreground">
-            {t('settings.gatewayCloudLogoutConfirmDesc')}
-          </DialogDescription>
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busyLogout}
-              onClick={() => setLogoutOpen(false)}
-            >
-              {t('settings.cancel')}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={busyLogout}
-              data-testid="gateway-logout-confirm-btn"
-              onClick={async () => {
-                setBusyLogout(true);
-                try {
-                  await onLogout();
-                  setLogoutOpen(false);
-                } finally {
-                  setBusyLogout(false);
-                }
-              }}
-            >
-              {t('settings.relayLogoutBtn')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {logoutOpen ? (
+        <Dialog open onOpenChange={(next) => !busyLogout && setLogoutOpen(next)}>
+          <DialogContent
+            portal={false}
+            mobileSheet={mobileSheet}
+            className="max-w-sm"
+            data-testid="gateway-logout-confirm-dialog"
+          >
+            <DialogTitle className="text-section font-semibold text-foreground">
+              {t('settings.gatewayCloudLogoutConfirmTitle')}
+            </DialogTitle>
+            <DialogDescription className="text-aux text-muted-foreground">
+              {t('settings.gatewayCloudLogoutConfirmDesc')}
+            </DialogDescription>
+            <div className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/50 px-3 py-2 text-caption text-secondary-foreground">
+              <span className="font-medium text-foreground">{t('settings.gatewayCloudLogoutImpactTitle')}</span>
+              <span>· {t('settings.gatewayCloudLogoutImpactKeep')}</span>
+              <span>· {t('settings.gatewayCloudLogoutImpactClear')}</span>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busyLogout}
+                onClick={() => setLogoutOpen(false)}
+              >
+                {t('settings.cancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={busyLogout}
+                data-testid="gateway-logout-confirm-btn"
+                onClick={async () => {
+                  setBusyLogout(true);
+                  try {
+                    await onLogout();
+                    setLogoutOpen(false);
+                  } finally {
+                    setBusyLogout(false);
+                  }
+                }}
+              >
+                {t('settings.relayLogoutBtn')}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

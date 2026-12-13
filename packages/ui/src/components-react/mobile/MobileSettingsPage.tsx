@@ -72,6 +72,7 @@ export interface MobileSettingsPageProps {
   onSelectSubpage: (subpage: MobileSettingsSubpage) => void;
   onSetAppearancePreference: (pref: MobileAppearancePreference) => void;
   onSetConversationOrgPrefs?: (patch: Partial<ConversationOrgPrefs>) => void;
+  onNestedBackStateChange?: (backHandler: (() => void) | null) => void;
   settingsActions: SettingsActions;
 }
 
@@ -131,6 +132,7 @@ export function MobileSettingsPage({
   onSetAppearancePreference,
   onSetConversationOrgPrefs,
   settingsActions,
+  onNestedBackStateChange,
 }: MobileSettingsPageProps): React.ReactElement {
   const [urlDraft, setUrlDraft] = React.useState(snapshot.gateway.url);
   const [userDraft, setUserDraft] = React.useState(snapshot.gateway.username);
@@ -150,6 +152,17 @@ export function MobileSettingsPage({
       setNestedNav(null);
     }
   }, [open, subpage]);
+
+  React.useEffect(() => {
+    if (!open || (subpage !== 'gateway' && subpage !== 'cloud') || !nestedNav) {
+      onNestedBackStateChange?.(null);
+      return;
+    }
+    onNestedBackStateChange?.(nestedNav.onBack);
+    return () => {
+      onNestedBackStateChange?.(null);
+    };
+  }, [open, subpage, nestedNav, onNestedBackStateChange]);
 
   const gatewayNestedNav = React.useMemo(
     () => ({ onNestedNavChange: setNestedNav }),

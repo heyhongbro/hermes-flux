@@ -3544,8 +3544,7 @@
   box-sizing: border-box;
 }
 
-.m-settings-embedded-panel [data-testid="gateway-cloud-pitch-card"],
-.m-settings-embedded-panel [data-testid="gateway-cloud-signedin-card"] {
+.m-settings-embedded-panel .hf-gw-cloud-card {
   padding: 12px 14px;
   border-radius: var(--radius-window);
   border: 1px solid var(--border-subtle);
@@ -3553,7 +3552,7 @@
   box-shadow: var(--shadow-card);
 }
 
-.m-settings-embedded-panel [data-testid="gateway-list"] {
+.m-settings-embedded-panel .hf-gw-list {
   gap: 0;
   border-radius: var(--radius-window);
   border: 1px solid var(--border-subtle);
@@ -3562,13 +3561,8 @@
   overflow: hidden;
 }
 
-.m-settings-embedded-panel [data-testid="gateway-list"] > [data-gateway-id] {
-  border-radius: 0;
+.m-settings-embedded-panel .hf-gw-list .hf-gw-row {
   padding: 12px 14px;
-}
-
-.m-settings-embedded-panel [data-testid="gateway-list"] > [data-gateway-id] + [data-gateway-id] {
-  border-top: 1px solid var(--border-subtle);
 }
 
 .m-settings-embedded-panel .agent-grid {
@@ -3602,33 +3596,34 @@
 
 .m-shell [role="switch"] {
   position: relative;
+  z-index: 1;
 }
 
 .m-shell [role="switch"]::after {
   content: '';
   position: absolute;
-  inset: -14px -6px;
+  inset: -10px -4px;
 }
 
-.m-settings-page [role="dialog"],
-.m-bot-subpage [role="dialog"] {
+.m-settings-page [role="dialog"]:not(.hf-dialog-sheet),
+.m-bot-subpage [role="dialog"]:not(.hf-dialog-sheet) {
   max-width: calc(100vw - 24px);
   max-height: calc(100% - env(safe-area-inset-top, 0px) - var(--m-bottom-inset) - 24px);
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]),
+.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye),
 .m-dir-picker--mobile button:not([role="switch"]),
-.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]),
-.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]) {
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye),
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye) {
   position: relative;
   min-height: 32px;
   min-width: 32px;
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"])::before,
+.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::before,
 .m-dir-picker--mobile button:not([role="switch"])::before,
-.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"])::before,
-.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"])::before {
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::before,
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::before {
   content: '';
   position: absolute;
   inset: -4px;
@@ -4440,3 +4435,15 @@
   gap: 8px;
   padding-top: 8px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .m-shell *,
+  .m-shell *::before,
+  .m-shell *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

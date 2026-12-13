@@ -595,6 +595,7 @@ export interface MobileBackNavState {
   hubMenuOpen?: boolean;
   settingsOpen: boolean;
   settingsSubpage: MobileSettingsSubpage;
+  settingsNestedBack?: boolean;
   botSubpage?: MobileBotSubpage;
   automationOverlayOpen?: boolean;
   inspectorReaderOpen: boolean;
@@ -614,6 +615,7 @@ export type MobileBackAction =
   | { handled: true; effect: 'closeNewChatSheet' }
   | { handled: true; effect: 'closeSearch' }
   | { handled: true; effect: 'closeHubMenu' }
+  | { handled: true; effect: 'settingsNestedBack' }
   | { handled: true; effect: 'settingsBackToRoot' }
   | { handled: true; effect: 'closeSettings' }
   | { handled: true; effect: 'botBackToRoot' }
@@ -652,6 +654,9 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
   if (state.searchOpen) return { handled: true, effect: 'closeSearch' };
   if (state.hubMenuOpen) return { handled: true, effect: 'closeHubMenu' };
   if (state.settingsOpen) {
+    if (state.settingsNestedBack) {
+      return { handled: true, effect: 'settingsNestedBack' };
+    }
     if (state.settingsSubpage !== null) {
       return { handled: true, effect: 'settingsBackToRoot' };
     }

@@ -71,7 +71,8 @@ test.describe('L3 02 · Gateway Lifecycle, All-Disabled Guard & Last Gateway Del
 
       // 6. Deleting the last remaining gateway succeeds cleanly and returns to onboarding
       await openDesktopGatewaySettings(page);
-      await page.locator('[data-testid^="gateway-remove-btn-"]').first().click();
+      await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
+      await page.getByTestId('gateway-manage-remove-btn').click();
       await expect(page.getByTestId('gateway-remove-dialog')).toBeVisible();
       await page.getByTestId('gateway-remove-confirm-btn').click();
       await expect(page.getByTestId('gateway-empty-list')).toBeVisible({ timeout: 10_000 });

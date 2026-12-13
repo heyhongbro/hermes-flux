@@ -88,6 +88,13 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
   const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
+  const settingsNestedBackRef = React.useRef<(() => void) | null>(null);
+  const [hasSettingsNestedBack, setHasSettingsNestedBack] = React.useState(false);
+
+  const handleSettingsNestedBackStateChange = React.useCallback((handler: (() => void) | null) => {
+    settingsNestedBackRef.current = handler;
+    setHasSettingsNestedBack(Boolean(handler));
+  }, []);
 
   const dragRef = React.useRef<{
     active: boolean;
@@ -168,6 +175,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         hubMenuOpen,
         settingsOpen: snapshot.settingsOpen,
         settingsSubpage: snapshot.settingsSubpage,
+        settingsNestedBack: hasSettingsNestedBack,
         botSubpage: snapshot.botSubpage,
         automationOverlayOpen: Boolean(automationOverlay),
         inspectorReaderOpen: snapshot.inspectorReaderOpen,
@@ -217,6 +225,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         case 'closeHubMenu':
           setHubMenuOpen(false);
           break;
+        case 'settingsNestedBack':
+          settingsNestedBackRef.current?.();
+          break;
         case 'settingsBackToRoot':
           actions.onSelectSettingsSubpage(null);
           break;
@@ -243,7 +254,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen, hasSettingsNestedBack]);
 
   const isMobileOnboardingActive =
     !snapshot.gatewayConnected &&
@@ -623,6 +634,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         onSetConversationOrgPrefs={
           actions.onSetConversationOrgPrefs ?? actions.settingsActions.onConversationOrgPrefsChange
         }
+        onNestedBackStateChange={handleSettingsNestedBackStateChange}
         settingsActions={actions.settingsActions}
       />
 

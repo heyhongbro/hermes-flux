@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ChevronLeft, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, Eye, EyeOff, Plus, Trash2, Wifi } from 'lucide-react';
 import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -18,8 +18,15 @@ interface DraftEndpointRow {
 export interface GatewayDirectSubpageProps {
   hideBackHeader?: boolean;
   onBack: () => void;
+  onTestConnection?: (
+    draft: GatewayInstanceDraft,
+  ) => Promise<{ ok: boolean; authError?: boolean; message?: string; latency?: number }>;
   onSubmit: (draft: GatewayInstanceDraft) => Promise<{ ok: boolean; message?: string }>;
 }
+
+const HAS_SCHEME_REGEX = /^[a-z][a-z0-9+.-]*:\/\//i;
+const VALID_GATEWAY_SCHEME_REGEX = /^(https?|wss?):\/\//i;
+const LOOPBACK_HOST_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i;
 
 /**
  * Level-2 Subpage: Add a Local / Direct Gateway with support for multiple custom addresses.
@@ -27,6 +34,7 @@ export interface GatewayDirectSubpageProps {
 export function GatewayDirectSubpage({
   hideBackHeader = false,
   onBack,
+  onTestConnection,
   onSubmit,
 }: GatewayDirectSubpageProps): React.ReactElement {
   const [name, setName] = React.useState('');
@@ -35,12 +43,22 @@ export function GatewayDirectSubpage({
   ]);
   const [username, setUsername] = React.useState('');
   const [password, setPassword] = React.useState('');
+  const [showPassword, setShowPassword] = React.useState(false);
+  const [testing, setTesting] = React.useState(false);
+  const [testFeedback, setTestFeedback] = React.useState<{
+    ok: boolean;
+    authError?: boolean;
+    message: string;
+  } | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [allowOfflineReady, setAllowOfflineReady] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const nextIdxRef = React.useRef(2);
 
   const updateRow = (key: string, patch: Partial<DraftEndpointRow>): void => {
     setErrorMsg(null);
+    setTestFeedback(null);
+    setAllowOfflineReady(false);
     setRows((prev) => prev.map((r) => (r.localKey === key ? { ...r, ...patch } : r)));
   };
 
@@ -54,29 +72,30 @@ export function GatewayDirectSubpage({
     setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.localKey !== key) : prev));
   };
 
-  const handleSave = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (saving) return;
+  const buildDraftPayload = (allowOffline = false): { draft?: GatewayInstanceDraft; error?: string } => {
     const validRows = rows.filter((r) => r.url.trim());
     if (validRows.length === 0) {
-      setErrorMsg(t('gateway.urlRequired'));
-      return;
+      return { error: t('settings.gatewayValidationUrlRequired') };
     }
-    setSaving(true);
-    setErrorMsg(null);
-    try {
-      const endpoints = validRows.map((r, i) => {
-        const cleanUrl = detectWebsocketScheme(r.url.trim()) ? convertWsToHttpUrl(r.url.trim()) : r.url.trim();
-        return {
-          id: `ep_${i + 1}`,
-          kind: r.kind,
-          url: cleanUrl,
-          ...(r.label.trim() ? { label: r.label.trim() } : {}),
-          priority: i,
-          enabled: true,
-        };
-      });
-      const res = await onSubmit({
+    for (const r of validRows) {
+      const trimmed = r.url.trim();
+      if (!VALID_GATEWAY_SCHEME_REGEX.test(trimmed)) {
+        return { error: t('settings.gatewayValidationUrlScheme') };
+      }
+    }
+    const endpoints = validRows.map((r, i) => {
+      const cleanUrl = detectWebsocketScheme(r.url.trim()) ? convertWsToHttpUrl(r.url.trim()) : r.url.trim();
+      return {
+        id: `ep_${i + 1}`,
+        kind: r.kind,
+        url: cleanUrl,
+        ...(r.label.trim() ? { label: r.label.trim() } : {}),
+        priority: i,
+        enabled: true,
+      };
+    });
+    return {
+      draft: {
         name: name.trim(),
         url: endpoints[0].url,
         username: username.trim(),
@@ -85,17 +104,83 @@ export function GatewayDirectSubpage({
         enabled: true,
         endpoints,
         routePolicy: 'auto',
+        ...(allowOffline ? { allowOffline: true } : {}),
+      },
+    };
+  };
+
+  const handleTest = async (): Promise<void> => {
+    if (!onTestConnection || testing || saving) return;
+    const built = buildDraftPayload(false);
+    if (built.error || !built.draft) {
+      setErrorMsg(built.error ?? t('gateway.urlRequired'));
+      return;
+    }
+    setTesting(true);
+    setErrorMsg(null);
+    setTestFeedback(null);
+    try {
+      const res = await onTestConnection(built.draft);
+      if (res.ok) {
+        setAllowOfflineReady(false);
+        setTestFeedback({
+          ok: true,
+          message:
+            typeof res.latency === 'number'
+              ? t('settings.gatewayTestPassed', { ms: String(res.latency) })
+              : res.message || t('settings.testOk'),
+        });
+      } else {
+        if (!res.authError) {
+          setAllowOfflineReady(true);
+        }
+        setTestFeedback({
+          ok: false,
+          authError: res.authError,
+          message: res.authError
+            ? t('settings.gatewayTestAuthError')
+            : res.message || t('settings.testFailed'),
+        });
+      }
+    } catch (err) {
+      setAllowOfflineReady(true);
+      setTestFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : t('settings.testFailed'),
       });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const submitDraft = async (allowOffline = false): Promise<void> => {
+    if (saving || testing) return;
+    const built = buildDraftPayload(allowOffline);
+    if (built.error || !built.draft) {
+      setErrorMsg(built.error ?? t('gateway.urlRequired'));
+      return;
+    }
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      const res = await onSubmit(built.draft);
       if (res.ok) {
         onBack();
       } else {
+        setAllowOfflineReady(true);
         setErrorMsg(res.message || t('settings.testFailed'));
       }
     } catch (err) {
+      setAllowOfflineReady(true);
       setErrorMsg(err instanceof Error ? err.message : t('settings.testFailed'));
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSave = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    await submitDraft(false);
   };
 
   return (
@@ -104,14 +189,16 @@ export function GatewayDirectSubpage({
       data-testid="gateway-direct-subpage"
       onSubmit={(event) => void handleSave(event)}
     >
-      {hideBackHeader ? null : (
+      {hideBackHeader ? (
+        <p className="px-1 text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
+      ) : (
         <>
           <div className="flex items-center justify-between gap-2">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="sm:-ml-2"
+              className="hf-press sm:-ml-2"
               data-testid="gateway-subpage-back-btn"
               onClick={onBack}
             >
@@ -149,6 +236,7 @@ export function GatewayDirectSubpage({
             type="button"
             variant="outline"
             size="xs"
+            className="hf-press"
             disabled={saving}
             data-testid="gateway-direct-add-endpoint-btn"
             onClick={addRow}
@@ -160,7 +248,15 @@ export function GatewayDirectSubpage({
 
         <div className="flex flex-col gap-3">
           {rows.map((row, idx) => {
-            const wsScheme = detectWebsocketScheme(row.url);
+            const trimmedUrl = row.url.trim();
+            const wsScheme = detectWebsocketScheme(trimmedUrl);
+            const missingScheme = Boolean(trimmedUrl && !HAS_SCHEME_REGEX.test(trimmedUrl));
+            const isCleartextHttp =
+              /^http:\/\//i.test(trimmedUrl) &&
+              row.kind === 'public' &&
+              !LOOPBACK_HOST_REGEX.test(trimmedUrl);
+            const urlInputId = `gateway-direct-url-${idx}`;
+            const labelInputId = `gateway-direct-label-${idx}`;
             return (
               <div
                 key={row.localKey}
@@ -195,23 +291,56 @@ export function GatewayDirectSubpage({
                     </Button>
                   ) : null}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    value={row.url}
-                    disabled={saving}
-                    placeholder={t('settings.gatewayUrlPlaceholder')}
-                    data-testid={idx === 0 ? 'gateway-form-url' : `gateway-form-url-${idx}`}
-                    onChange={(e) => updateRow(row.localKey, { url: e.target.value })}
-                    className="min-w-44 flex-1 font-code"
-                  />
-                  <Input
-                    value={row.label}
-                    disabled={saving}
-                    placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
-                    onChange={(e) => updateRow(row.localKey, { label: e.target.value })}
-                    className="w-full sm:w-48"
-                  />
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={urlInputId} className="sr-only">
+                      {t('settings.gatewayUrl')}
+                    </label>
+                    <Input
+                      id={urlInputId}
+                      value={row.url}
+                      disabled={saving}
+                      placeholder={t('settings.gatewayUrlPlaceholder')}
+                      data-testid={idx === 0 ? 'gateway-form-url' : `gateway-form-url-${idx}`}
+                      onChange={(e) => updateRow(row.localKey, { url: e.target.value })}
+                      className="w-full font-code"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={labelInputId} className="sr-only">
+                      {t('settings.cloudRouteAddLabelPlaceholder')}
+                    </label>
+                    <Input
+                      id={labelInputId}
+                      value={row.label}
+                      disabled={saving}
+                      placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
+                      onChange={(e) => updateRow(row.localKey, { label: e.target.value })}
+                      className="w-full"
+                    />
+                  </div>
                 </div>
+                {missingScheme ? (
+                  <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+                    <span>{t('settings.gatewayQuickSchemeHint')}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => updateRow(row.localKey, { url: `http://${trimmedUrl}` })}
+                    >
+                      http://
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => updateRow(row.localKey, { url: `https://${trimmedUrl}` })}
+                    >
+                      https://
+                    </Button>
+                  </div>
+                ) : null}
                 {wsScheme ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="text-caption text-warning">{t('settings.gatewayWsWarning')}</span>
@@ -226,6 +355,9 @@ export function GatewayDirectSubpage({
                       })}
                     </Button>
                   </div>
+                ) : null}
+                {isCleartextHttp ? (
+                  <p className="text-micro text-warning">{t('settings.gatewayCleartextWarning')}</p>
                 ) : null}
               </div>
             );
@@ -243,51 +375,117 @@ export function GatewayDirectSubpage({
               placeholder={t('gateway.onboardingOptionalPlaceholder')}
               autoComplete="off"
               data-testid="gateway-form-username"
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                setTestFeedback(null);
+              }}
               className="font-code"
             />
           </SettingField>
           <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-direct-subpage-pass">
-            <Input
-              id="gateway-direct-subpage-pass"
-              type="password"
-              value={password}
-              disabled={saving}
-              placeholder={t('gateway.onboardingOptionalPlaceholder')}
-              autoComplete="new-password"
-              data-testid="gateway-form-password"
-              onChange={(e) => setPassword(e.target.value)}
-              className="font-code"
-            />
+            <div className="hf-onboard-pass-wrap">
+              <Input
+                id="gateway-direct-subpage-pass"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                disabled={saving}
+                placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                autoComplete="new-password"
+                data-testid="gateway-form-password"
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setTestFeedback(null);
+                }}
+                className="pr-9 font-code"
+              />
+              <button
+                type="button"
+                className="hf-onboard-pass-eye"
+                aria-label={showPassword ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
+                onClick={() => setShowPassword((prev) => !prev)}
+              >
+                {showPassword ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+              </button>
+            </div>
           </SettingField>
         </SettingTwoColumn>
       </div>
 
       <p className="px-1 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
-      {errorMsg ? (
-        <p
-          role="alert"
-          data-testid="gateway-direct-error"
-          className="rounded-card border badge-tint-destructive px-3 py-2 text-aux"
+
+      {testFeedback ? (
+        <div
+          role="status"
+          data-testid="gateway-direct-test-result"
+          className={`flex items-center gap-2 rounded-card border px-3 py-2 text-aux ${
+            testFeedback.ok ? 'badge-tint-success' : 'badge-tint-destructive'
+          }`}
         >
-          {errorMsg}
-        </p>
+          <Wifi size={14} className="shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">{testFeedback.message}</span>
+        </div>
       ) : null}
 
-      <div className="flex items-center justify-end gap-2">
+      {errorMsg ? (
+        <div
+          role="alert"
+          data-testid="gateway-direct-error"
+          className="flex flex-col gap-1 rounded-card border badge-tint-destructive px-3 py-2 text-aux"
+        >
+          <span>{errorMsg}</span>
+          {allowOfflineReady ? (
+            <span className="text-caption opacity-90">{t('settings.gatewayOfflineSaveHint')}</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {hideBackHeader ? null : (
-          <Button type="button" variant="ghost" size="sm" disabled={saving} data-testid="gateway-form-cancel" onClick={onBack}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={saving || testing}
+            data-testid="gateway-form-cancel"
+            onClick={onBack}
+          >
             {t('settings.gatewayCancelBtn')}
           </Button>
         )}
+        {onTestConnection ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="hf-press"
+            disabled={saving || testing}
+            data-testid="gateway-direct-test-btn"
+            onClick={() => void handleTest()}
+          >
+            {testing ? t('settings.gatewayTestingBtn') : t('settings.gatewayTestBtn')}
+          </Button>
+        ) : null}
+        {allowOfflineReady ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="hf-press"
+            disabled={saving || testing}
+            data-testid="gateway-form-save-offline"
+            onClick={() => void submitDraft(true)}
+          >
+            {t('settings.gatewaySaveOfflineBtn')}
+          </Button>
+        ) : null}
         <Button
           type="submit"
           size="sm"
-          disabled={saving}
-          className={hideBackHeader ? 'w-full justify-center' : undefined}
+          disabled={saving || testing}
+          className={hideBackHeader && !onTestConnection && !allowOfflineReady ? 'hf-press w-full justify-center' : 'hf-press'}
           data-testid="gateway-form-save"
         >
-          {saving ? t('gateway.onboardingConnecting') : t('settings.saveAndConnect')}
+          {saving ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveAndConnectBtn')}
         </Button>
       </div>
     </form>

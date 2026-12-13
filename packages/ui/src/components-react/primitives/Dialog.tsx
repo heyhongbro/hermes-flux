@@ -33,7 +33,7 @@ export const DialogTitle = DialogPrimitive.Title;
 export const DialogDescription = DialogPrimitive.Description;
 
 export const DialogOverlay = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Overlay>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>>(
-  ({ className, ...props }, ref) => <DialogPrimitive.Overlay ref={ref} className={cn('fixed inset-0 z-50 bg-backdrop/80', className)} {...props} />
+  ({ className, ...props }, ref) => <DialogPrimitive.Overlay ref={ref} className={cn('fixed inset-0 z-50 bg-backdrop/80 hf-backdrop-in', className)} {...props} />
 );
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
@@ -42,22 +42,29 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeo
   portal?: boolean;
   /** 遮罩附加类；只用于调整层级或定位，不得改底色档位。 */
   overlayClassName?: string;
+  /** 移动端/窄屏是否以底部抽屉 Sheet 形态呈现，提升单手可达性与层次感。 */
+  mobileSheet?: boolean;
 }
 
 export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Content>, DialogContentProps>(
-  function DialogContent({ className, children, portal = true, overlayClassName, ...props }, ref) {
+  function DialogContent({ className, children, portal = true, overlayClassName, mobileSheet = false, ...props }, ref) {
     const body = (
       <>
         <DialogOverlay className={overlayClassName} />
         <DialogPrimitive.Content
           ref={ref}
           data-flux-island=""
+          data-mobile-sheet={mobileSheet ? 'true' : undefined}
           className={cn(
-            'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-window border border-border-subtle bg-popover p-6 text-foreground shadow-window focus:outline-none',
+            'fixed z-50 grid w-full gap-4 border border-border-subtle bg-popover text-foreground shadow-window focus:outline-none',
+            mobileSheet
+              ? 'hf-dialog-sheet hf-sheet-in left-0 right-0 bottom-0 top-auto max-w-none rounded-window p-6'
+              : 'left-1/2 top-1/2 max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-window p-6 hf-modal-in',
             className,
           )}
           {...props}
         >
+          {mobileSheet ? <div aria-hidden="true" className="hf-dialog-sheet-handle" /> : null}
           {children}
         </DialogPrimitive.Content>
       </>

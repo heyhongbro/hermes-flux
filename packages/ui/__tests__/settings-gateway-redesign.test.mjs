@@ -644,11 +644,13 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
     }),
   );
 
-  // List actions: enable toggle, reconnect, remove confirm cancel/fail/succeed (no redundant disconnect button)
+  // List actions: enable toggle, reconnect, manage -> remove confirm cancel/fail/succeed (trash moved into Manage)
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-disconnect-btn-gw-a').length, 0);
   view.findComponents((c) => c.props?.['data-testid'] === 'gateway-enable-switch-gw-a' && typeof c.props?.onCheckedChange === 'function')[0].props.onCheckedChange(false);
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-b')[0].props.onClick();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-b')[0].props.onClick();
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-b')[0].props.onClick();
+  view.rerender();
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-remove-btn')[0].props.onClick();
   view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn')[0].props.onClick();
   await Promise.resolve();
@@ -689,14 +691,19 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
   await Promise.resolve();
   view.rerender();
 
-  // Single-gateway mode (1 item) -> renders unified gateway-list with 1 item & disabled remove button
+  // Single-gateway mode (1 item) -> renders unified gateway-list with 1 item & remove inside Manage
   gateways = [gateways[0]];
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-list').length, 1);
   assert.equal(findAll(view.tree, (n) => n.props?.['data-gateway-id'] === 'gw-a').length, 1);
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a').length, 1);
-  const singleRemoveBtn = findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0];
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a').length, 0);
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a')[0].props.onClick();
+  view.rerender();
+  const singleRemoveBtn = findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-remove-btn')[0];
   assert.equal(Boolean(singleRemoveBtn.props.disabled), false);
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-subpage-back-btn')[0].props.onClick();
+  view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn')[0].props.onClick();
   view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-form-cancel')[0].props.onClick();
@@ -981,12 +988,16 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
 
-  // Trigger connecting reconnect + auth_error reauth + remove fail without message -> cancel remove
-  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-b')[0].props.onClick();
+  // Trigger connecting check + auth_error reauth + remove fail without message via Manage -> cancel remove
+  assert.equal(findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-connect-btn-gw-b').length, 0);
   assert.equal(findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-reauth-btn-gw-a').length, 1);
-  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-a')[0].props.onClick();
+  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a')[0].props.onClick();
+  panel.rerender();
+  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-remove-btn')[0].props.onClick();
   panel.rerender();
   await findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-confirm-btn')[0].props.onClick();
+  panel.rerender();
+  findAll(panel.tree, (n) => n.props?.['data-testid'] === 'gateway-subpage-back-btn')[0].props.onClick();
   panel.rerender();
 
   // Open direct add subpage -> empty url save validation -> async save -> cancel
@@ -1064,9 +1075,23 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
       actions: { ...makeBaseActions(), onAddGateway: async () => ({ ok: true }) },
     }),
   );
-  assert.match(gwMetaHtml, /v0\.23\.2/);
-  assert.match(gwMetaHtml, /v0\.24\.0/);
+  assert.doesNotMatch(gwMetaHtml, /v0\.23\.2/);
+  assert.doesNotMatch(gwMetaHtml, /v0\.24\.0/);
   assert.doesNotMatch(gwMetaHtml, /127\.0\.0\.1/);
+  const manageMetaHtml = renderToStaticMarkup(
+    React.createElement(GatewayManageSubpage, {
+      gateway: { id: 'g1', name: 'GW One', url: 'ws://127.0.0.1:8765', enabled: true, status: 'connected', version: 'v0.23.2', protocolMode: 'classic', latencyMs: 12 },
+      cloudSignedIn: false,
+      canRemove: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeBaseActions(),
+    }),
+  );
+  assert.match(manageMetaHtml, /v0\.23\.2/);
+  assert.match(manageMetaHtml, /classic/);
   const rowHtml = (html, id) => {
     const marker = `data-gateway-id="${id}"`;
     const idx = html.indexOf(marker);
@@ -1076,9 +1101,9 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   };
   const g1Row = rowHtml(gwMetaHtml, 'g1');
   const g2Row = rowHtml(gwMetaHtml, 'g2');
-  assert.ok(g1Row.includes('v0.23.2 · 12ms'));
+  assert.ok(g1Row.includes('12ms'));
   assert.equal(g1Row.includes(t('settings.aboutProtocolClassic')), false);
-  assert.ok(g2Row.includes('>v0.24.0<'));
+  assert.doesNotMatch(g2Row, /v0\.24\.0/);
   assert.equal(g2Row.includes(t('settings.aboutProtocolCanonical')), false);
 
   const gwBareAndOfflineHtml = renderToStaticMarkup(
@@ -1097,12 +1122,12 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
       },
     }),
   );
-  assert.match(gwBareAndOfflineHtml, /v2\.0\.0/);
+  assert.doesNotMatch(gwBareAndOfflineHtml, /v2\.0\.0/);
   const bareRow = rowHtml(gwBareAndOfflineHtml, 'g-bare');
   const unknownRow = rowHtml(gwBareAndOfflineHtml, 'g-unknown');
   assert.equal(bareRow.includes('border-border-subtle'), false);
   assert.equal(bareRow.includes('v1.0.0'), false, 'Offline gateway hides version/latency meta');
-  assert.ok(unknownRow.includes('>v2.0.0<'));
+  assert.ok(unknownRow.includes('已连接'));
 
   const aboutHtml = renderToStaticMarkup(
     React.createElement(SettingsModal, {
@@ -1418,6 +1443,7 @@ test('resolveActiveRouteInfo resolves unlabeled custom-direct endpoints as direc
   };
   assert.deepEqual(resolveActiveRouteInfo(directUnlabeled), {
     isRelay: false,
+    iconKind: 'public',
     labelKey: 'settings.gatewayActiveDirect',
   });
   const htmlDirect = renderToStaticMarkup(
@@ -1432,7 +1458,7 @@ test('resolveActiveRouteInfo resolves unlabeled custom-direct endpoints as direc
 
   assert.deepEqual(
     resolveActiveRouteInfo({ ...directUnlabeled, routeKind: 'lan', activeRouteKind: 'lan' }),
-    { isRelay: false, labelKey: 'settings.gatewayActiveLan' },
+    { isRelay: false, iconKind: 'lan', labelKey: 'settings.gatewayActiveLan' },
   );
 
   assert.deepEqual(
@@ -1440,7 +1466,7 @@ test('resolveActiveRouteInfo resolves unlabeled custom-direct endpoints as direc
       ...directUnlabeled,
       endpoints: [{ id: 'ep1', kind: 'custom-direct', label: '公司专线', url: 'http://127.0.0.1:9119', enabled: true }],
     }),
-    { isRelay: false, customLabel: '公司专线', labelKey: 'settings.gatewayActiveDirect' },
+    { isRelay: false, iconKind: 'public', customLabel: '公司专线', labelKey: 'settings.gatewayActiveDirect' },
   );
 
   assert.deepEqual(
@@ -1448,24 +1474,24 @@ test('resolveActiveRouteInfo resolves unlabeled custom-direct endpoints as direc
       ...directUnlabeled,
       endpoints: [{ id: 'ep1', kind: 'public', url: 'http://127.0.0.1:9119', enabled: true }],
     }),
-    { isRelay: false, labelKey: 'settings.gatewayAddressKindPublic' },
+    { isRelay: false, iconKind: 'public', labelKey: 'settings.gatewayAddressKindPublic' },
   );
   assert.deepEqual(
     resolveActiveRouteInfo({
       ...directUnlabeled,
       endpoints: [{ id: 'ep1', kind: 'tailscale', url: 'http://127.0.0.1:9119', enabled: true }],
     }),
-    { isRelay: false, labelKey: 'settings.gatewayAddressKindTailscale' },
+    { isRelay: false, iconKind: 'tailscale', labelKey: 'settings.gatewayAddressKindTailscale' },
   );
   assert.deepEqual(
     resolveActiveRouteInfo({
       ...directUnlabeled,
       endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://127.0.0.1:9119', enabled: true }],
     }),
-    { isRelay: false, labelKey: 'settings.gatewayAddressKindLan' },
+    { isRelay: false, iconKind: 'lan', labelKey: 'settings.gatewayAddressKindLan' },
   );
   assert.deepEqual(
     resolveActiveRouteInfo({ ...directUnlabeled, activeRouteKind: 'relay' }),
-    { isRelay: true, labelKey: 'settings.gatewayActiveRelay' },
+    { isRelay: true, iconKind: 'relay', labelKey: 'settings.gatewayActiveRelay' },
   );
 });

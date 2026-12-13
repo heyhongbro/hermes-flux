@@ -685,6 +685,7 @@ function renderPanel(
   actions: SettingsActions,
   gateway: GatewayFormBinding,
   botFocusAnchor: { anchorId: string; seq: number } | null,
+  gatewayFocusRequest: { gatewayId?: string; anchorId: string; seq: number } | null,
 ): React.ReactElement {
   const wrapGatewayScope = (node: React.ReactNode, fillHeight = false): React.ReactElement => (
     <SettingsGatewayScopeBar
@@ -693,7 +694,10 @@ function renderPanel(
       onSelectGateway={actions.onSelectSettingsGateway}
       onConnectGateway={actions.onConnectGatewayInstance}
       onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
-      onOpenGatewaySettings={() => actions.onSelectSection('gateway')}
+      onOpenGatewaySettings={(gatewayId) => {
+        if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
+        actions.onSelectSection('gateway');
+      }}
       fillHeight={fillHeight}
     >
       {node}
@@ -707,7 +711,14 @@ function renderPanel(
       return <AppearancePanel snapshot={snapshot} actions={actions} />;
     case 'gateway':
     case 'cloud':
-      return <GatewaySettingsPanel snapshot={snapshot} actions={actions} gateway={gateway} />;
+      return (
+        <GatewaySettingsPanel
+          snapshot={snapshot}
+          actions={actions}
+          gateway={gateway}
+          focusRequest={gatewayFocusRequest}
+        />
+      );
     case 'projects':
       return wrapGatewayScope(<ProjectsPanel snapshot={snapshot} actions={actions} />);
     case 'providers':
@@ -754,6 +765,11 @@ export function SettingsModal({
 }): React.ReactElement | null {
   const [query, setQuery] = React.useState('');
   const [botFocusAnchor, setBotFocusAnchor] = React.useState<{ anchorId: string; seq: number } | null>(null);
+  const [gatewayFocusRequest, setGatewayFocusRequest] = React.useState<{
+    gatewayId?: string;
+    anchorId: string;
+    seq: number;
+  } | null>(null);
   const dialogRef = React.useRef<HTMLDivElement>(null);
 
   /**
@@ -856,6 +872,12 @@ export function SettingsModal({
     if (snapshot.section !== entry.sectionId) actions.onSelectSection(entry.sectionId);
     if (entry.sectionId === 'agents') {
       setBotFocusAnchor((prev) => ({ anchorId: entry.id, seq: (prev?.seq ?? 0) + 1 }));
+    } else if (entry.sectionId === 'gateway' || entry.sectionId === 'cloud') {
+      setGatewayFocusRequest((prev) => ({
+        gatewayId: snapshot.selectedGatewayId,
+        anchorId: entry.id,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
     }
     setQuery('');
     const scheduler = jumpSchedulerRef.current;
@@ -982,7 +1004,7 @@ export function SettingsModal({
                 </button>
               );
             })}
-            {visible.length === 0 ? (
+            {visible.length === 0 && !query.trim() ? (
               <p className="px-3 py-3 text-caption text-muted-foreground">{t('settings.searchEmpty')}</p>
             ) : null}
 
@@ -1033,7 +1055,7 @@ export function SettingsModal({
             </Tooltip>
           </header>
           <div className={snapshot.section === 'agents' ? 'flex-1 min-h-0' : 'flex-1 overflow-y-auto px-6 py-4 scrollbar-thin'}>
-            {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor)}
+            {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor, gatewayFocusRequest)}
           </div>
         </section>
       </DialogContent>

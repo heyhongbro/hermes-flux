@@ -700,3 +700,31 @@ test('Bot 站位顺序由应用语言决定，不随运行环境 locale 变化',
   assert.equal(buildMobileHomeModel({ ...subtitleBase, showRowSubtitle: false }).showRowSubtitle, false);
   assert.equal(buildMobileHomeModel({ ...subtitleBase, showRowSubtitle: true }).showRowSubtitle, true);
 });
+
+test('reduceMobileBackAction prioritizes settingsNestedBack inside open settings subpages', () => {
+  const base = {
+    activePane: 'home',
+    homeTab: 'chats',
+    mediaLightboxOpen: false,
+    hasActionSheet: false,
+    actionSheetStep: 'menu',
+    hasModelSheet: false,
+    hasApprovalSheet: false,
+    hasSubagentSheet: false,
+    hasExpandedInteractiveDock: false,
+    botWizardOpen: false,
+    newChatOpen: false,
+    newChatStep: 'compose',
+    searchOpen: false,
+    hubMenuOpen: false,
+    settingsOpen: true,
+    settingsSubpage: 'gateway',
+    settingsNestedBack: true,
+    inspectorReaderOpen: false,
+  };
+  assert.deepEqual(reduceMobileBackAction(base), { handled: true, effect: 'settingsNestedBack' });
+  assert.deepEqual(reduceMobileBackAction({ ...base, settingsNestedBack: false }), {
+    handled: true,
+    effect: 'settingsBackToRoot',
+  });
+});

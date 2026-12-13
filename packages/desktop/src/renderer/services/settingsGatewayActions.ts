@@ -384,7 +384,7 @@ export function createSettingsGatewayController(
             });
           }
         }
-        if (!probePassed) {
+        if (!probePassed && !draft.allowOffline) {
           return { ok: false, message: lastProbeError || deps.t('settings.testFailed') };
         }
 
@@ -458,12 +458,19 @@ export function createSettingsGatewayController(
           state.settingsProfiles = { status: 'idle' };
         }
         if (deps.onSyncDirectToCloud && (entry.endpoints?.length ?? 0) > 0) {
-          void deps.onSyncDirectToCloud({
-            installId: entry.installId || `direct_${id}`,
-            hostname: deriveHostForCloud(primaryUrl),
-            displayName: entry.name,
-            endpoints: entry.endpoints as readonly Partial<RelayEndpointView>[],
-            routePolicy: (entry.routePolicy ?? 'auto') as RelayRoutePolicyView,
+          void Promise.resolve(
+            deps.onSyncDirectToCloud({
+              installId: entry.installId || `direct_${id}`,
+              hostname: deriveHostForCloud(primaryUrl),
+              displayName: entry.name,
+              endpoints: entry.endpoints as readonly Partial<RelayEndpointView>[],
+              routePolicy: (entry.routePolicy ?? 'auto') as RelayRoutePolicyView,
+            }),
+          ).catch((err: unknown) => {
+            deps.bootLog.warn('settings.addGateway.cloudSyncFailed', {
+              gatewayId: id,
+              error: err instanceof Error ? err.message : String(err),
+            });
           });
         }
         deps.render();
@@ -488,16 +495,28 @@ export function createSettingsGatewayController(
           draft.endpoints !== undefined
             ? endpoints
             : existing.endpoints;
+        const prevProfile = profileNamesByGateway.get(gatewayId) ?? 'default';
+        const nextProfile = (draft.profileName ?? '').trim() || 'default';
+        const nextUrl = existing.relay ? existing.url : cleanUrl;
+        const nextUser = draft.username.trim() || undefined;
+        const connectionUnchanged =
+          existing.url === nextUrl &&
+          (existing.username ?? undefined) === nextUser &&
+          !draft.password &&
+          (existing.enabled !== false) === (draft.enabled !== false) &&
+          (existing.routePolicy ?? 'auto') === ((draft.routePolicy as GatewayRoutePolicy | undefined) ?? existing.routePolicy ?? 'auto') &&
+          JSON.stringify(existing.endpoints ?? []) === JSON.stringify(effectiveEndpoints ?? []) &&
+          prevProfile === nextProfile;
         let updated: GatewayInstanceConfig = {
           ...existing,
           name: deriveGatewayShortLabel(draft.name, cleanUrl, existing.shortAlias),
-          url: existing.relay ? existing.url : cleanUrl,
+          url: nextUrl,
           enabled: draft.enabled !== false,
           ...(effectiveEndpoints !== undefined ? { endpoints: effectiveEndpoints } : {}),
           ...(draft.routePolicy ? { routePolicy: draft.routePolicy as GatewayRoutePolicy } : {}),
-          ...(draft.username.trim() ? { username: draft.username.trim() } : { username: undefined }),
+          ...(nextUser ? { username: nextUser } : { username: undefined }),
         };
-        profileNamesByGateway.set(gatewayId, (draft.profileName ?? '').trim() || 'default');
+        profileNamesByGateway.set(gatewayId, nextProfile);
         if (draft.password) {
           const saved = await saveGatewayPassword(updated, draft.password, deps.getDesktopApi?.());
           if (saved.credentialRef) {
@@ -545,10 +564,11 @@ export function createSettingsGatewayController(
           });
         }
         if (deps.syncConfiguredGateways) {
+          const shouldConnect = updated.enabled !== false && !connectionUnchanged;
           void Promise.resolve(
             deps.syncConfiguredGateways({
               configs: nextConfigs,
-              connectIds: updated.enabled !== false ? [gatewayId] : [],
+              connectIds: shouldConnect ? [gatewayId] : [],
               disconnectIds: updated.enabled === false ? [gatewayId] : [],
             }),
           ).catch((err: unknown) => {
@@ -561,21 +581,42 @@ export function createSettingsGatewayController(
 
         const cloudInstId = updated.relay?.instanceId || (updated.id.startsWith('relay_') ? updated.id.slice('relay_'.length) : undefined);
         if (cloudInstId && deps.onSyncRoutesToCloud && updated.endpoints) {
-          void deps.onSyncRoutesToCloud(
-            cloudInstId,
-            updated.endpoints as readonly Partial<RelayEndpointView>[],
-            (updated.routePolicy ?? 'auto') as RelayRoutePolicyView,
-          );
+          void Promise.resolve(
+            deps.onSyncRoutesToCloud(
+              cloudInstId,
+              updated.endpoints as readonly Partial<RelayEndpointView>[],
+              (updated.routePolicy ?? 'auto') as RelayRoutePolicyView,
+            ),
+          ).catch((err: unknown) => {
+            deps.bootLog.warn('settings.updateGateway.cloudRouteSyncFailed', {
+              gatewayId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
           if (draft.name.trim() && deps.onRenameCloudInstance && updated.name !== existing.name) {
-            void deps.onRenameCloudInstance(cloudInstId, updated.name);
+            void Promise.resolve(deps.onRenameCloudInstance(cloudInstId, updated.name)).catch(
+              (err: unknown) => {
+                deps.bootLog.warn('settings.updateGateway.cloudRenameFailed', {
+                  gatewayId,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              },
+            );
           }
         } else if (deps.onSyncDirectToCloud && (updated.endpoints?.length ?? 0) > 0) {
-          void deps.onSyncDirectToCloud({
-            installId: updated.installId || `direct_${gatewayId}`,
-            hostname: deriveHostForCloud(cleanUrl),
-            displayName: updated.name,
-            endpoints: updated.endpoints as readonly Partial<RelayEndpointView>[],
-            routePolicy: (updated.routePolicy ?? 'auto') as RelayRoutePolicyView,
+          void Promise.resolve(
+            deps.onSyncDirectToCloud({
+              installId: updated.installId || `direct_${gatewayId}`,
+              hostname: deriveHostForCloud(cleanUrl),
+              displayName: updated.name,
+              endpoints: updated.endpoints as readonly Partial<RelayEndpointView>[],
+              routePolicy: (updated.routePolicy ?? 'auto') as RelayRoutePolicyView,
+            }),
+          ).catch((err: unknown) => {
+            deps.bootLog.warn('settings.updateGateway.cloudDirectSyncFailed', {
+              gatewayId,
+              error: err instanceof Error ? err.message : String(err),
+            });
           });
         }
         deps.render();

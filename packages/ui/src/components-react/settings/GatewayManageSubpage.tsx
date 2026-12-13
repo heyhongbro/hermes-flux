@@ -1,5 +1,19 @@
 import * as React from 'react';
-import { ChevronLeft, Cloud, KeyRound, Plus, Trash2, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  Cloud,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Network,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Wifi,
+  X,
+} from 'lucide-react';
 import { classifyConnectionError, convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -11,6 +25,8 @@ import { SettingField, SettingTwoColumn } from './SettingRow.js';
 import {
   endpointKindLabelKey,
   resolveActiveRouteInfo,
+  resolveGatewayStatusVisual,
+  type GatewayRouteIconKind,
   type RelayEndpointView,
   type RelayRoutePolicyView,
   type SettingsActions,
@@ -23,6 +39,8 @@ export interface GatewayManageSubpageProps {
   canRemove: boolean;
   showDefaultOption?: boolean;
   hideBackHeader?: boolean;
+  mobileSheet?: boolean;
+  onSubModalBackChange?: (modalBack: { title: string; onBack: () => void } | null) => void;
   onBack: () => void;
   onBindRelay: () => void;
   onOpenCredentials: () => void;
@@ -33,9 +51,26 @@ export interface GatewayManageSubpageProps {
 const normalizeEndpointUrl = (u?: string): string =>
   (u || '').trim().replace(/\/+$/, '').toLowerCase();
 
+const VALID_ENDPOINT_SCHEME = /^(https?|wss?):\/\//i;
+const LOOPBACK_ENDPOINT_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i;
+
+function RouteTypeIcon({ kind }: { kind: GatewayRouteIconKind }): React.ReactElement {
+  switch (kind) {
+    case 'relay':
+      return <Cloud size={17} aria-hidden="true" />;
+    case 'lan':
+      return <Wifi size={17} aria-hidden="true" />;
+    case 'tailscale':
+      return <Network size={17} aria-hidden="true" />;
+    case 'public':
+    default:
+      return <Globe size={17} aria-hidden="true" />;
+  }
+}
+
 /**
- * Level-2 Subpage: Unified management for one Gateway (Display Name, Multi-Address Direct URLs,
- * Route Policy arbitration, Cloud Relay link, Local Credentials modal, and Delete/Unbind).
+ * Level-2 Subpage: Unified management for one Gateway (Telemetry Hero, Explicit Name Save,
+ * Multi-Address Direct URLs w/ Edit + Undo + Pinning, Route Policy, Cloud Relay link, Credentials, Remove).
  */
 export function GatewayManageSubpage({
   gateway,
@@ -43,6 +78,8 @@ export function GatewayManageSubpage({
   canRemove,
   showDefaultOption = false,
   hideBackHeader = false,
+  mobileSheet = false,
+  onSubModalBackChange,
   onBack,
   onBindRelay,
   onOpenCredentials,
@@ -52,19 +89,31 @@ export function GatewayManageSubpage({
   const [nameDraft, setNameDraft] = React.useState(gateway.name);
   const [savingName, setSavingName] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const [probing, setProbing] = React.useState(false);
+  const [probeNotice, setProbeNotice] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [savedNotice, setSavedNotice] = React.useState(false);
 
   const [addAddrOpen, setAddAddrOpen] = React.useState(false);
+  const [editingEpId, setEditingEpId] = React.useState<string | null>(null);
   const [addrKind, setAddrKind] = React.useState<RelayEndpointView['kind']>('lan');
   const [addrLabel, setAddrLabel] = React.useState('');
   const [addrUrl, setAddrUrl] = React.useState('');
   const [authNeeded, setAuthNeeded] = React.useState(false);
   const [addrUser, setAddrUser] = React.useState(gateway.username ?? '');
   const [addrPass, setAddrPass] = React.useState('');
+  const [showAddrPass, setShowAddrPass] = React.useState(false);
+  const [allowOfflineAddr, setAllowOfflineAddr] = React.useState(false);
   const [dialogError, setDialogError] = React.useState<string | null>(null);
+
+  const [undoDelete, setUndoDelete] = React.useState<{
+    endpoint: RelayEndpointView;
+    prevEndpoints: readonly RelayEndpointView[];
+    prevPolicy: RelayRoutePolicyView;
+  } | null>(null);
+
   const savedNameRef = React.useRef(gateway.name);
-  const renameTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(() => {
     savedNameRef.current = gateway.name;
@@ -77,12 +126,35 @@ export function GatewayManageSubpage({
 
   React.useEffect(() => {
     return () => {
-      if (renameTimerRef.current !== null) {
-        clearTimeout(renameTimerRef.current);
-        renameTimerRef.current = null;
+      if (undoTimerRef.current !== null) {
+        clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
       }
     };
   }, []);
+
+  const closeAddrDialog = React.useCallback((): void => {
+    setDialogError(null);
+    setAuthNeeded(false);
+    setAddrPass('');
+    setShowAddrPass(false);
+    setAllowOfflineAddr(false);
+    setEditingEpId(null);
+    setAddAddrOpen(false);
+  }, []);
+
+  React.useEffect(() => {
+    if (!onSubModalBackChange) return;
+    if (addAddrOpen) {
+      onSubModalBackChange({
+        title: editingEpId ? t('settings.gatewayEditAddressDialogTitle') : t('settings.gatewayAddressDialogTitle'),
+        onBack: closeAddrDialog,
+      });
+    } else {
+      onSubModalBackChange(null);
+    }
+    return () => onSubModalBackChange(null);
+  }, [addAddrOpen, editingEpId, closeAddrDialog, onSubModalBackChange]);
 
   const directEndpoints: readonly RelayEndpointView[] = React.useMemo(() => {
     if (gateway.endpoints && gateway.endpoints.length > 0) return gateway.endpoints;
@@ -161,10 +233,6 @@ export function GatewayManageSubpage({
   };
 
   const handleSaveName = async (candidateName = nameDraft): Promise<void> => {
-    if (renameTimerRef.current !== null) {
-      clearTimeout(renameTimerRef.current);
-      renameTimerRef.current = null;
-    }
     const trimmed = candidateName.trim();
     if (!trimmed || trimmed === savedNameRef.current || savingName) return;
     setSavingName(true);
@@ -205,31 +273,60 @@ export function GatewayManageSubpage({
   const handleNameChange = (nextVal: string): void => {
     setNameDraft(nextVal);
     setSavedNotice(false);
-    if (renameTimerRef.current !== null) {
-      clearTimeout(renameTimerRef.current);
-      renameTimerRef.current = null;
-    }
-    const trimmed = nextVal.trim();
-    if (trimmed && trimmed !== savedNameRef.current) {
-      renameTimerRef.current = setTimeout(() => {
-        renameTimerRef.current = null;
-        void handleSaveName(nextVal);
-      }, 450);
-    }
   };
 
-  const handleAddAddressSubmit = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
+  const openAddAddressDialog = (): void => {
+    setEditingEpId(null);
+    setAddrKind('lan');
+    setAddrLabel('');
+    setAddrUrl('');
+    setDialogError(null);
+    setAuthNeeded(false);
+    setAllowOfflineAddr(false);
+    setAddrPass('');
+    setShowAddrPass(false);
+    setAddrUser(gateway.username ?? '');
+    setAddAddrOpen(true);
+  };
+
+  const openEditAddressDialog = (ep: RelayEndpointView): void => {
+    setEditingEpId(ep.id);
+    setAddrKind(ep.kind);
+    setAddrLabel(ep.label ?? '');
+    setAddrUrl(ep.url);
+    setDialogError(null);
+    setAuthNeeded(false);
+    setAllowOfflineAddr(false);
+    setAddrPass('');
+    setShowAddrPass(false);
+    setAddrUser(gateway.username ?? '');
+    setAddAddrOpen(true);
+  };
+
+  const submitAddress = async (allowOffline = false): Promise<void> => {
     if (busy) return;
     const raw = addrUrl.trim();
     if (!raw) return;
+    if (!VALID_ENDPOINT_SCHEME.test(raw)) {
+      setDialogError(t('settings.gatewayValidationUrlScheme'));
+      return;
+    }
     const cleanUrl = (detectWebsocketScheme(raw) ? convertWsToHttpUrl(raw) : raw).replace(/\/+$/, '');
+    const normalized = normalizeEndpointUrl(cleanUrl);
+    const hasDuplicate = directEndpoints.some(
+      (ep) => ep.id !== editingEpId && normalizeEndpointUrl(ep.url) === normalized,
+    );
+    if (hasDuplicate) {
+      setDialogError(t('settings.gatewayAddressDuplicateErr'));
+      return;
+    }
+
     setBusy(true);
     setDialogError(null);
     try {
       const effectiveUser = (authNeeded ? addrUser.trim() : '') || gateway.username || '';
       const effectivePass = authNeeded ? addrPass : '';
-      if (actions.onTestGatewayInstance) {
+      if (!allowOffline && actions.onTestGatewayInstance) {
         const probe = await actions.onTestGatewayInstance({
           id: gateway.id,
           name: gateway.name,
@@ -243,21 +340,37 @@ export function GatewayManageSubpage({
             Boolean(probe.authError) || classifyConnectionError(probe.message) === 'auth';
           if (isAuthFailure) {
             setAuthNeeded(true);
+            setAllowOfflineAddr(false);
+          } else {
+            setAllowOfflineAddr(true);
           }
           setDialogError(probe.message || t('settings.testFailed'));
           return;
         }
       }
-      const nextEndpoints: RelayEndpointView[] = [
-        ...directEndpoints,
-        {
-          id: `ep_${Date.now().toString(36)}`,
-          kind: addrKind,
-          url: cleanUrl,
-          ...(addrLabel.trim() ? { label: addrLabel.trim() } : {}),
-          enabled: true,
-        },
-      ];
+
+      const nextEndpoints: RelayEndpointView[] = editingEpId
+        ? directEndpoints.map((ep) =>
+            ep.id === editingEpId
+              ? {
+                  ...ep,
+                  kind: addrKind,
+                  url: cleanUrl,
+                  ...(addrLabel.trim() ? { label: addrLabel.trim() } : { label: undefined }),
+                }
+              : ep,
+          )
+        : [
+            ...directEndpoints,
+            {
+              id: `ep_${Date.now().toString(36)}`,
+              kind: addrKind,
+              url: cleanUrl,
+              ...(addrLabel.trim() ? { label: addrLabel.trim() } : {}),
+              enabled: true,
+            },
+          ];
+
       const credsOverride =
         authNeeded && (effectivePass || effectiveUser !== (gateway.username ?? ''))
           ? { username: effectiveUser, password: effectivePass }
@@ -270,18 +383,21 @@ export function GatewayManageSubpage({
       if (res.ok) {
         setAddrUrl('');
         setAddrLabel('');
-        setAddrPass('');
-        setAuthNeeded(false);
-        setDialogError(null);
-        setAddAddrOpen(false);
+        closeAddrDialog();
       } else {
         setDialogError(res.message || t('settings.saveFailed'));
       }
     } catch (err) {
+      setAllowOfflineAddr(true);
       setDialogError(err instanceof Error ? err.message : t('settings.testFailed'));
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleAddAddressSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    await submitAddress(false);
   };
 
   const handleSetDefault = async (): Promise<void> => {
@@ -300,60 +416,234 @@ export function GatewayManageSubpage({
     }
   };
 
-  const handleRemoveAddress = async (epId: string): Promise<void> => {
+  const handleRemoveAddress = async (ep: RelayEndpointView): Promise<void> => {
     if (directEndpoints.length <= 1 && !hasRelay) return;
-    const nextEndpoints = directEndpoints.filter((e) => e.id !== epId);
-    const nextPolicy =
-      gateway.routePolicy === `pinned:${epId}` ? 'auto' : (gateway.routePolicy ?? 'auto');
-    await persistEndpointsAndPolicy(nextEndpoints, nextPolicy);
+    const prevEndpoints = [...directEndpoints];
+    const prevPolicy = gateway.routePolicy ?? 'auto';
+    const nextEndpoints = directEndpoints.filter((e) => e.id !== ep.id);
+    const nextPolicy = prevPolicy === `pinned:${ep.id}` ? 'auto' : prevPolicy;
+    const res = await persistEndpointsAndPolicy(nextEndpoints, nextPolicy);
+    if (res.ok) {
+      if (undoTimerRef.current !== null) {
+        clearTimeout(undoTimerRef.current);
+      }
+      setUndoDelete({ endpoint: ep, prevEndpoints, prevPolicy });
+      undoTimerRef.current = setTimeout(() => {
+        undoTimerRef.current = null;
+        setUndoDelete(null);
+      }, 5000);
+    }
+  };
+
+  const handleUndoRemoveAddress = async (): Promise<void> => {
+    if (!undoDelete || busy) return;
+    const snapshot = undoDelete;
+    if (undoTimerRef.current !== null) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoDelete(null);
+    await persistEndpointsAndPolicy(snapshot.prevEndpoints, snapshot.prevPolicy);
+  };
+
+  const handleReprobe = async (): Promise<void> => {
+    if (!actions.onReprobeGatewayRoutes || probing) return;
+    setProbing(true);
+    setProbeNotice(false);
+    setErrorMsg(null);
+    try {
+      await actions.onReprobeGatewayRoutes(gateway.id);
+      setProbeNotice(true);
+    } finally {
+      setProbing(false);
+    }
   };
 
   const isNameDirty = Boolean(nameDraft.trim() && nameDraft.trim() !== savedNameRef.current);
   const activeRouteInfo = resolveActiveRouteInfo(gateway);
   const activeRouteLabel = activeRouteInfo.customLabel ?? t(activeRouteInfo.labelKey);
   const isEnabled = gateway.enabled !== false;
-  const statusDotClass = !isEnabled
-    ? 'bg-muted-foreground'
-    : gateway.status === 'connected'
-      ? 'bg-success'
-      : gateway.status === 'auth_error'
-        ? 'bg-destructive'
-        : 'bg-warning';
+  const effectiveStatus = isEnabled ? gateway.status : 'disabled';
+  const statusVisual = resolveGatewayStatusVisual(effectiveStatus);
   const statusText = !isEnabled
     ? t('settings.gatewayStatusDisabled')
     : gateway.status === 'connected'
       ? `${t('settings.gatewayConnected')} · ${activeRouteLabel}`
-      : gateway.status === 'connecting'
-        ? t('settings.gatewayConnecting')
-        : gateway.status === 'auth_error'
-          ? t('settings.gatewayStatusAuthError')
-          : t('settings.gatewayDisconnected');
+      : t(statusVisual.labelKey);
+
+  const normalizedPolicy =
+    gateway.routePolicy === 'direct-only' || gateway.routePolicy === 'relay-only'
+      ? gateway.routePolicy
+      : 'auto';
+  const policyDescKey =
+    normalizedPolicy === 'direct-only'
+      ? 'settings.gatewayRoutePolicyDescDirect'
+      : normalizedPolicy === 'relay-only'
+        ? 'settings.gatewayRoutePolicyDescRelay'
+        : 'settings.gatewayRoutePolicyDescAuto';
+  const formattedVersion = gateway.version
+    ? gateway.version.startsWith('v')
+      ? gateway.version
+      : `v${gateway.version}`
+    : '—';
+  const isAddrCleartext =
+    addrUrl.trim() &&
+    /^http:\/\//i.test(addrUrl.trim()) &&
+    addrKind === 'public' &&
+    !LOOPBACK_ENDPOINT_REGEX.test(addrUrl.trim());
+
+  const squircleCls =
+    !isEnabled
+      ? 'hf-gw-squircle'
+      : activeRouteInfo.iconKind === 'relay'
+        ? 'hf-gw-squircle badge-tint-cloud'
+        : gateway.status === 'connected'
+          ? 'hf-gw-squircle hf-gw-squircle--connected'
+          : gateway.status === 'auth_error'
+            ? 'hf-gw-squircle hf-gw-squircle--error'
+            : 'hf-gw-squircle';
 
   return (
-    <div className="flex flex-col gap-6 pb-6" data-testid={`gateway-manage-subpage-${gateway.id}`}>
+    <div className="flex flex-col gap-5 pb-6" data-testid={`gateway-manage-subpage-${gateway.id}`}>
       {hideBackHeader ? null : (
         <div className="flex items-center justify-between gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="sm:-ml-2"
+            className="hf-press sm:-ml-2"
             data-testid="gateway-subpage-back-btn"
             onClick={onBack}
           >
             <ChevronLeft size={14} aria-hidden="true" />
             <span>{t('settings.gatewayBackToList')}</span>
           </Button>
-          <span className="inline-flex items-center gap-2 text-caption text-muted-foreground">
-            <span className={`size-2 rounded-full shrink-0 ${statusDotClass}`} />
-            <span className={gateway.status === 'connected' && isEnabled ? 'font-medium text-success' : undefined}>
-              {statusText}
-            </span>
-          </span>
+          <span className="text-aux font-medium text-muted-foreground">{gateway.name}</span>
         </div>
       )}
 
-      {/* General: Single Auto-Save Name Row, Enable Switch & Default Gateway */}
+      {/* Telemetry Summary Hero Card */}
+      <section
+        data-testid={`gateway-manage-telemetry-${gateway.id}`}
+        className={
+          hideBackHeader
+            ? 'flex flex-col gap-3 rounded-window border border-border-subtle bg-card p-4 shadow-card'
+            : 'flex flex-col gap-3 rounded-panel border border-border-subtle bg-secondary/40 p-4'
+        }
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className={squircleCls}>
+              <RouteTypeIcon kind={activeRouteInfo.iconKind} />
+              <span
+                className={`hf-gw-status-dot ${statusVisual.dotClass}${
+                  statusVisual.dotPulse && isEnabled ? ' hf-gw-status-dot--pulse' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="truncate text-section font-semibold text-foreground">{gateway.name}</span>
+              <span
+                className={`text-caption ${
+                  gateway.status === 'connected' && isEnabled
+                    ? 'font-medium text-success'
+                    : gateway.status === 'auth_error' && isEnabled
+                      ? 'font-medium text-destructive'
+                      : 'text-muted-foreground'
+                }`}
+              >
+                {statusText}
+                {gateway.activePopRegion && activeRouteInfo.isRelay ? ` (${gateway.activePopRegion})` : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {actions.onReprobeGatewayRoutes && isEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="hf-press"
+                disabled={probing}
+                data-testid="gateway-manage-reprobe-btn"
+                onClick={() => void handleReprobe()}
+              >
+                <RefreshCw size={12} className={probing ? 'animate-spin' : undefined} aria-hidden="true" />
+                <span>{t('settings.gatewayProbeBtn')}</span>
+              </Button>
+            ) : null}
+            {isEnabled && gateway.status === 'connected' && actions.onDisconnectGatewayInstance ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="hf-press"
+                data-testid="gateway-manage-disconnect-btn"
+                onClick={() => actions.onDisconnectGatewayInstance?.(gateway.id)}
+              >
+                {t('settings.gatewayDisconnectBtn')}
+              </Button>
+            ) : isEnabled && gateway.status === 'auth_error' ? (
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                className="hf-press"
+                onClick={onOpenCredentials}
+              >
+                {t('settings.gatewayEnterCredentials')}
+              </Button>
+            ) : isEnabled && gateway.status !== 'connected' && actions.onConnectGatewayInstance ? (
+              <Button
+                type="button"
+                variant="default"
+                size="xs"
+                className="hf-press"
+                disabled={gateway.status === 'connecting'}
+                data-testid="gateway-manage-reconnect-btn"
+                onClick={() => void actions.onConnectGatewayInstance?.(gateway.id)}
+              >
+                {t('settings.gatewayReconnectBtn')}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 border-t border-border-subtle pt-3 sm:grid-cols-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
+            <span className="truncate text-caption font-medium text-foreground">
+              {gateway.status === 'connected' && isEnabled ? activeRouteLabel : '—'}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryLatency')}</span>
+            <span className="font-code text-caption font-medium tabular-nums text-foreground">
+              {gateway.status === 'connected' && isEnabled && typeof gateway.latencyMs === 'number'
+                ? `${gateway.latencyMs} ms`
+                : '—'}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryVersion')}</span>
+            <span className="truncate font-code text-caption font-medium text-foreground">{formattedVersion}</span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryProtocol')}</span>
+            <span className="truncate font-code text-caption font-medium text-foreground">
+              {gateway.protocolMode ?? '—'}
+            </span>
+          </div>
+        </div>
+
+        {probeNotice ? (
+          <p className="text-micro text-success">{t('settings.gatewayProbeDone')}</p>
+        ) : null}
+      </section>
+
+      {/* General: Explicit Name Save, Enable Switch & Default Gateway */}
       <section
         className={
           hideBackHeader
@@ -392,11 +682,12 @@ export function GatewayManageSubpage({
                 type="button"
                 variant="outline"
                 size="sm"
+                className="hf-press shrink-0"
                 disabled={savingName}
                 data-testid="gateway-manage-name-save-btn"
                 onClick={() => void handleSaveName()}
               >
-                {t('settings.gatewaySaveBtn')}
+                {savingName ? t('settings.gatewaySavingNameBtn') : t('settings.gatewaySaveNameBtn')}
               </Button>
             ) : savedNotice ? (
               <span className="shrink-0 text-caption text-success">{t('settings.gatewayRenameSaved')}</span>
@@ -416,18 +707,12 @@ export function GatewayManageSubpage({
             <span className="text-body font-medium text-foreground">
               {t('settings.gatewayEnabledLabel')}
             </span>
-            {hideBackHeader ? (
-              <span className="inline-flex items-center gap-2 text-caption text-muted-foreground">
-                <span className={`size-2 rounded-full shrink-0 ${statusDotClass}`} />
-                <span className={gateway.status === 'connected' && isEnabled ? 'font-medium text-success' : undefined}>
-                  {statusText}
-                </span>
-              </span>
-            ) : null}
+            <span className="text-caption text-muted-foreground">{statusText}</span>
           </div>
           {actions.onToggleGatewayEnabled ? (
             <Switch
               checked={gateway.enabled}
+              disabled={gateway.status === 'connecting'}
               aria-label={`${t('settings.gatewayEnabledLabel')} ${gateway.name}`}
               data-testid="gateway-manage-enable-switch"
               onCheckedChange={(checked) => void actions.onToggleGatewayEnabled?.(gateway.id, checked)}
@@ -464,7 +749,7 @@ export function GatewayManageSubpage({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="shrink-0"
+                className="hf-press shrink-0"
                 disabled={busy}
                 data-testid="gateway-manage-set-default-btn"
                 onClick={() => void handleSetDefault()}
@@ -476,7 +761,7 @@ export function GatewayManageSubpage({
         ) : null}
       </section>
 
-      {/* Multi-Address Direct Routes + Route Policy (Explanation placed at TOP under heading) */}
+      {/* Multi-Address Direct Routes + Route Policy */}
       <section className="flex flex-col gap-3">
         <div className={hideBackHeader ? 'flex flex-col gap-1 px-1' : 'flex flex-col gap-1'}>
           <div className="flex items-center justify-between gap-2">
@@ -502,15 +787,10 @@ export function GatewayManageSubpage({
               type="button"
               variant="ghost"
               size="xs"
+              className="hf-press"
               disabled={busy}
               data-testid="gateway-manage-add-address-btn"
-              onClick={() => {
-                setDialogError(null);
-                setAuthNeeded(false);
-                setAddrPass('');
-                setAddrUser(gateway.username ?? '');
-                setAddAddrOpen(true);
-              }}
+              onClick={openAddAddressDialog}
             >
               <Plus size={12} aria-hidden="true" />
               <span>{t('settings.gatewayAddressAddBtn')}</span>
@@ -518,6 +798,28 @@ export function GatewayManageSubpage({
           </div>
           <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
         </div>
+
+        {undoDelete ? (
+          <div
+            data-testid="gateway-manage-undo-banner"
+            className="flex items-center justify-between gap-3 rounded-card border border-border bg-secondary/70 px-3 py-2 text-caption"
+          >
+            <span className="min-w-0 truncate text-foreground">
+              {t('settings.gatewayAddressDeletedUndo', { addr: undoDelete.endpoint.url })}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="hf-press shrink-0"
+              disabled={busy}
+              data-testid="gateway-manage-undo-btn"
+              onClick={() => void handleUndoRemoveAddress()}
+            >
+              {t('settings.gatewayUndoBtn')}
+            </Button>
+          </div>
+        ) : null}
 
         {hasRelay || directEndpoints.length > 0 ? (
           <div
@@ -531,26 +833,25 @@ export function GatewayManageSubpage({
               <div
                 className={
                   hideBackHeader
-                    ? 'flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between'
-                    : 'flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between'
+                    ? 'flex flex-col gap-2 px-4 py-3'
+                    : 'flex flex-col gap-2 py-2'
                 }
               >
-                <span className="text-body font-medium text-foreground">{t('settings.cloudRoutesBtn')}</span>
-                <SegmentedControl
-                  variant="compact"
-                  ariaLabel={t('settings.cloudRoutesBtn')}
-                  value={
-                    gateway.routePolicy === 'direct-only' || gateway.routePolicy === 'relay-only'
-                      ? gateway.routePolicy
-                      : 'auto'
-                  }
-                  options={[
-                    { value: 'auto', label: t('settings.cloudRoutePolicyAuto') },
-                    { value: 'direct-only', label: t('settings.cloudRoutePolicyDirectOnly') },
-                    { value: 'relay-only', label: t('settings.cloudRoutePolicyRelayOnly') },
-                  ]}
-                  onChange={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy as RelayRoutePolicyView)}
-                />
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-body font-medium text-foreground">{t('settings.cloudRoutesBtn')}</span>
+                  <SegmentedControl
+                    variant="compact"
+                    ariaLabel={t('settings.cloudRoutesBtn')}
+                    value={normalizedPolicy}
+                    options={[
+                      { value: 'auto', label: t('settings.cloudRoutePolicyAuto') },
+                      { value: 'direct-only', label: t('settings.cloudRoutePolicyDirectOnly') },
+                      { value: 'relay-only', label: t('settings.cloudRoutePolicyRelayOnly') },
+                    ]}
+                    onChange={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy as RelayRoutePolicyView)}
+                  />
+                </div>
+                <p className="text-micro text-muted-foreground">{t(policyDescKey)}</p>
               </div>
             ) : null}
 
@@ -561,6 +862,7 @@ export function GatewayManageSubpage({
                 isEnabled &&
                 gateway.activeRouteKind !== 'relay' &&
                 normalizeEndpointUrl(gateway.activeEndpointUrl || gateway.url) === normalizeEndpointUrl(ep.url);
+              const isPinned = gateway.routePolicy === `pinned:${ep.id}`;
               return (
                 <div
                   key={ep.id}
@@ -582,17 +884,53 @@ export function GatewayManageSubpage({
                       {ep.label || t(endpointKindLabelKey(ep.kind))}
                     </span>
                     <span className="min-w-0 truncate font-code text-foreground">{ep.url}</span>
+                    {isPinned ? (
+                      <span className="shrink-0 text-micro font-medium text-primary">
+                        {t('settings.gatewayRoutePinnedBadge')}
+                      </span>
+                    ) : null}
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={disableDel}
-                    data-testid={`gateway-manage-del-addr-${ep.id}`}
-                    onClick={() => void handleRemoveAddress(ep.id)}
-                  >
-                    <X size={12} aria-hidden="true" />
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {directEndpoints.length > 1 || hasRelay ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={busy}
+                        data-testid={`gateway-manage-pin-addr-${ep.id}`}
+                        onClick={() =>
+                          void persistEndpointsAndPolicy(
+                            directEndpoints,
+                            isPinned ? 'auto' : (`pinned:${ep.id}` as RelayRoutePolicyView),
+                          )
+                        }
+                      >
+                        {isPinned ? t('settings.gatewayRouteUnpinAction') : t('settings.gatewayRoutePinAction')}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={busy}
+                      aria-label={t('settings.gatewayEditBtn')}
+                      data-testid={`gateway-manage-edit-addr-${ep.id}`}
+                      onClick={() => openEditAddressDialog(ep)}
+                    >
+                      <Pencil size={12} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={disableDel}
+                      aria-label={t('settings.gatewayRemoveBtn')}
+                      data-testid={`gateway-manage-del-addr-${ep.id}`}
+                      onClick={() => void handleRemoveAddress(ep)}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </Button>
+                  </div>
                 </div>
               );
             })}
@@ -600,7 +938,7 @@ export function GatewayManageSubpage({
         ) : null}
       </section>
 
-      {/* Credentials & Cloud Relay Link (Explanation placed at TOP under heading) */}
+      {/* Credentials & Cloud Relay Link */}
       <section className="flex flex-col gap-3">
         <div className={hideBackHeader ? 'flex flex-col gap-1 px-1' : 'flex flex-col gap-1'}>
           <span className="text-aux font-semibold text-foreground">
@@ -631,7 +969,7 @@ export function GatewayManageSubpage({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="shrink-0"
+                className="hf-press shrink-0"
                 data-testid="gateway-manage-bind-relay-btn"
                 onClick={onBindRelay}
               >
@@ -648,12 +986,23 @@ export function GatewayManageSubpage({
                 : 'flex items-center justify-between gap-3 py-2'
             }
           >
-            <span className="text-body font-medium text-foreground">{t('settings.gatewayCredentialsBtn')}</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-body font-medium text-foreground">
+                {gateway.username
+                  ? `${t('settings.gatewayUsername')}: ${gateway.username}`
+                  : t('settings.gatewayCredentialsUserLabel')}
+              </span>
+              <span className="text-caption text-muted-foreground">
+                {gateway.hasStoredPassword
+                  ? t('settings.gatewayPasswordSaved')
+                  : t('gateway.onboardingOptionalPlaceholder')}
+              </span>
+            </div>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="shrink-0"
+              className="hf-press shrink-0"
               data-testid="gateway-manage-credentials-btn"
               onClick={onOpenCredentials}
             >
@@ -665,17 +1014,17 @@ export function GatewayManageSubpage({
       </section>
 
       {canRemove ? (
-        <div className="pt-1 sm:flex sm:justify-end">
+        <div className="border-t border-border-subtle pt-4 sm:flex sm:justify-end">
           <Button
             type="button"
             variant="destructive"
             size="sm"
-            className="w-full justify-center sm:w-auto"
+            className="hf-press w-full justify-center sm:w-auto"
             data-testid="gateway-manage-remove-btn"
             onClick={onOpenRemoveConfirm}
           >
             <Trash2 size={13} aria-hidden="true" />
-            <span>{hasRelay ? t('settings.cloudInstanceUnbindBtn') : t('settings.gatewayRemoveBtn')}</span>
+            <span>{hasRelay ? t('settings.cloudInstanceUnbindBtn') : t('settings.gatewayRemoveSectionBtn')}</span>
           </Button>
         </div>
       ) : null}
@@ -686,19 +1035,19 @@ export function GatewayManageSubpage({
         <Dialog
           open
           onOpenChange={(next) => {
-            if (!busy) {
-              if (!next) {
-                setDialogError(null);
-                setAuthNeeded(false);
-                setAddrPass('');
-              }
-              setAddAddrOpen(next);
+            if (!busy && !next) {
+              closeAddrDialog();
             }
           }}
         >
-          <DialogContent portal={false} className="max-w-md" data-testid="gateway-add-address-dialog">
+          <DialogContent
+            portal={false}
+            mobileSheet={mobileSheet}
+            className="max-w-md"
+            data-testid="gateway-add-address-dialog"
+          >
             <DialogTitle className="text-section font-semibold text-foreground">
-              {t('settings.gatewayAddressDialogTitle')}
+              {editingEpId ? t('settings.gatewayEditAddressDialogTitle') : t('settings.gatewayAddressDialogTitle')}
             </DialogTitle>
             <DialogDescription className="text-caption text-muted-foreground">
               {t('settings.gatewayAddressesHint')}
@@ -726,9 +1075,13 @@ export function GatewayManageSubpage({
                 onChange={(e) => {
                   setAddrUrl(e.target.value);
                   setDialogError(null);
+                  setAllowOfflineAddr(false);
                 }}
                 className="font-code"
               />
+              {isAddrCleartext ? (
+                <p className="text-micro text-warning">{t('settings.gatewayCleartextWarning')}</p>
+              ) : null}
               <Input
                 value={addrLabel}
                 disabled={busy}
@@ -753,20 +1106,30 @@ export function GatewayManageSubpage({
                     />
                   </SettingField>
                   <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-add-addr-password">
-                    <Input
-                      id="gateway-add-addr-password"
-                      type="password"
-                      value={addrPass}
-                      disabled={busy}
-                      placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                      autoComplete="new-password"
-                      data-testid="gateway-add-addr-password-input"
-                      onChange={(e) => {
-                        setAddrPass(e.target.value);
-                        setDialogError(null);
-                      }}
-                      className="font-code"
-                    />
+                    <div className="hf-onboard-pass-wrap">
+                      <Input
+                        id="gateway-add-addr-password"
+                        type={showAddrPass ? 'text' : 'password'}
+                        value={addrPass}
+                        disabled={busy}
+                        placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                        autoComplete="new-password"
+                        data-testid="gateway-add-addr-password-input"
+                        onChange={(e) => {
+                          setAddrPass(e.target.value);
+                          setDialogError(null);
+                        }}
+                        className="pr-9 font-code"
+                      />
+                      <button
+                        type="button"
+                        className="hf-onboard-pass-eye"
+                        aria-label={showAddrPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
+                        onClick={() => setShowAddrPass((prev) => !prev)}
+                      >
+                        {showAddrPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                      </button>
+                    </div>
                   </SettingField>
                 </SettingTwoColumn>
               ) : null}
@@ -779,22 +1142,34 @@ export function GatewayManageSubpage({
                   {dialogError}
                 </p>
               ) : null}
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   disabled={busy}
-                  onClick={() => {
-                    setDialogError(null);
-                    setAuthNeeded(false);
-                    setAddrPass('');
-                    setAddAddrOpen(false);
-                  }}
+                  onClick={closeAddrDialog}
                 >
                   {t('settings.cancel')}
                 </Button>
-                <Button type="submit" size="sm" disabled={busy || !addrUrl.trim()} data-testid="gateway-add-addr-submit-btn">
+                {allowOfflineAddr ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || !addrUrl.trim()}
+                    data-testid="gateway-add-addr-save-offline-btn"
+                    onClick={() => void submitAddress(true)}
+                  >
+                    {t('settings.gatewaySaveOfflineBtn')}
+                  </Button>
+                ) : null}
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busy || !addrUrl.trim()}
+                  data-testid="gateway-add-addr-submit-btn"
+                >
                   {busy ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveBtn')}
                 </Button>
               </div>

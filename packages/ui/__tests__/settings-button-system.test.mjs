@@ -315,7 +315,9 @@ test('GatewaySettingsPanel: primary add CTA, ghost form cancel, and xs inline re
   cancelBtn.props.onClick();
   mounted.rerender();
 
-  mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1')[0].props.onClick();
+  mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-1')[0].props.onClick();
+  mounted.rerender();
+  mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-manage-remove-btn')[0].props.onClick();
   mounted.rerender();
   const removeDialog = mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-remove-dialog')[0];
   const barBtns = [];

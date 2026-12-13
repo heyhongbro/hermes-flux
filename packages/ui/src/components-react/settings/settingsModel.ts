@@ -341,6 +341,8 @@ export interface GatewayInstanceDraft {
   installId?: string;
   endpoints?: readonly Partial<RelayEndpointView>[];
   routePolicy?: RelayRoutePolicyView;
+  /** 测试失败时仍允许保存配置，由客户端后台重试恢复。 */
+  allowOffline?: boolean;
 }
 
 export interface BotManagementView {
@@ -875,6 +877,7 @@ export interface SettingsActions {
   onRelayUnbindInstance?: (instanceId: string) => Promise<SettingsActionResult>;
   onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
   onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;
+  onReprobeGatewayRoutes?: (gatewayId: string) => Promise<void> | void;
 
   /** 切换操作作用的 Agent（删除 / 设为默认 / 登录都作用于它）。 */
   onScopeProfileChange: (profile: string) => void;
@@ -966,31 +969,85 @@ export function endpointKindLabelKey(kind: RelayEndpointView['kind']): I18nKey {
   return ENDPOINT_KIND_LABEL_KEYS[kind] ?? 'settings.gatewayAddressKindCustom';
 }
 
+/** 网关行统一路由图标种类（全界面严格收敛为 4 种，与颜色/状态点正交）。 */
+export type GatewayRouteIconKind = 'relay' | 'lan' | 'tailscale' | 'public';
+
+export interface GatewayStatusVisual {
+  dotClass: string;
+  dotPulse?: boolean;
+  labelKey: I18nKey;
+}
+
+/** 统一映射网关连接状态点样式与文案键，供列表、顶部 ScopeBar 与管理页共用。 */
+export function resolveGatewayStatusVisual(status: SettingsGatewayStatus): GatewayStatusVisual {
+  switch (status) {
+    case 'connected':
+      return { dotClass: 'bg-success', labelKey: 'settings.gatewayConnected' };
+    case 'connecting':
+      return { dotClass: 'bg-warning', dotPulse: true, labelKey: 'settings.gatewayConnecting' };
+    case 'auth_error':
+      return { dotClass: 'bg-destructive', labelKey: 'settings.gatewayStatusAuthError' };
+    case 'disabled':
+      return { dotClass: 'hf-gw-status-dot--disabled', labelKey: 'settings.gatewayStatusDisabled' };
+    case 'offline':
+    default:
+      return { dotClass: 'hf-gw-status-dot--offline', labelKey: 'settings.gatewayDisconnected' };
+  }
+}
+
+function findMatchedGatewayEndpoint(item: SettingsGatewayItem): RelayEndpointView | undefined {
+  const normalize = (u?: string): string => (u || '').trim().replace(/\/+$/, '').toLowerCase();
+  const targetUrl = normalize(item.activeEndpointUrl) || normalize(item.url);
+  const endpoints = item.endpoints ?? [];
+  return (
+    (targetUrl ? endpoints.find((ep) => normalize(ep.url) === targetUrl) : undefined) ??
+    (endpoints.length === 1 ? endpoints[0] : undefined)
+  );
+}
+
+/** 解析网关当前通道的图标类型（Cloud / Wifi / Network / Globe）。 */
+export function resolveGatewayRouteIconKind(item: SettingsGatewayItem): GatewayRouteIconKind {
+  const effectiveRouteKind = item.activeRouteKind ?? item.routeKind;
+  if (effectiveRouteKind === 'relay') {
+    return 'relay';
+  }
+  const matchedEp = findMatchedGatewayEndpoint(item);
+  if (matchedEp?.kind === 'tailscale') {
+    return 'tailscale';
+  }
+  if (matchedEp?.kind === 'lan' || effectiveRouteKind === 'lan') {
+    return 'lan';
+  }
+  return 'public';
+}
+
 /** 解析网关当前正在使用的连接通道展示信息（供列表卡片与管理页共用）。 */
 export function resolveActiveRouteInfo(item: SettingsGatewayItem): {
   isRelay: boolean;
+  iconKind: GatewayRouteIconKind;
   customLabel?: string;
   labelKey: I18nKey;
 } {
   const effectiveRouteKind = item.activeRouteKind ?? item.routeKind;
   if (effectiveRouteKind === 'relay') {
-    return { isRelay: true, labelKey: 'settings.gatewayActiveRelay' };
+    return { isRelay: true, iconKind: 'relay', labelKey: 'settings.gatewayActiveRelay' };
   }
-  const normalize = (u?: string): string => (u || '').trim().replace(/\/+$/, '').toLowerCase();
-  const targetUrl = normalize(item.activeEndpointUrl) || normalize(item.url);
-  const endpoints = item.endpoints ?? [];
-  const matchedEp =
-    (targetUrl ? endpoints.find((ep) => normalize(ep.url) === targetUrl) : undefined) ??
-    (endpoints.length === 1 ? endpoints[0] : undefined);
+  const matchedEp = findMatchedGatewayEndpoint(item);
+  const iconKind: GatewayRouteIconKind =
+    matchedEp?.kind === 'tailscale'
+      ? 'tailscale'
+      : matchedEp?.kind === 'lan' || effectiveRouteKind === 'lan'
+        ? 'lan'
+        : 'public';
   const customLabel = matchedEp?.label?.trim();
   if (customLabel) {
-    return { isRelay: false, customLabel, labelKey: 'settings.gatewayActiveDirect' };
+    return { isRelay: false, iconKind, customLabel, labelKey: 'settings.gatewayActiveDirect' };
   }
   if (matchedEp && matchedEp.kind !== 'custom-direct') {
-    return { isRelay: false, labelKey: endpointKindLabelKey(matchedEp.kind) };
+    return { isRelay: false, iconKind, labelKey: endpointKindLabelKey(matchedEp.kind) };
   }
   if (effectiveRouteKind === 'lan') {
-    return { isRelay: false, labelKey: 'settings.gatewayActiveLan' };
+    return { isRelay: false, iconKind: 'lan', labelKey: 'settings.gatewayActiveLan' };
   }
-  return { isRelay: false, labelKey: 'settings.gatewayActiveDirect' };
+  return { isRelay: false, iconKind, labelKey: 'settings.gatewayActiveDirect' };
 }

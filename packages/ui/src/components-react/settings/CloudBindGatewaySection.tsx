@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Cloud, Copy, Terminal } from 'lucide-react';
+import { ChevronDown, Cloud, Copy, Terminal } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { SegmentedControl } from './SegmentedControl.js';
@@ -61,6 +61,11 @@ export function CloudBindGatewaySection({
   pollingHint,
   onlineHint,
 }: CloudBindGatewaySectionProps): React.ReactElement {
+  const [manualOs, setManualOs] = React.useState<'unix' | 'win'>(() =>
+    typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent || '') ? 'win' : 'unix',
+  );
+  const [promptOpen, setPromptOpen] = React.useState(true);
+
   const manualUnixInstall = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
   const manualWinInstall = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
   const manualUpCommand = activeBindingCode
@@ -73,34 +78,39 @@ export function CloudBindGatewaySection({
   const manualBrowserCommand = 'hermes-flux-relay login';
 
   const manualCommandRows = [
-    {
-      id: 'manual-unix',
-      testId: 'cloud-copy-unix-btn',
-      label: t('settings.cloudBindManualUnixLabel'),
-      command: manualUnixInstall,
-      wrap: false,
-    },
-    {
-      id: 'manual-win',
-      testId: 'cloud-copy-win-btn',
-      label: t('settings.cloudBindManualWinLabel'),
-      command: manualWinInstall,
-      wrap: false,
-    },
-    {
-      id: 'manual-up',
-      testId: 'cloud-copy-up-btn',
-      label: t('settings.cloudBindManualUpLabel'),
-      command: manualUpCommand,
-      wrap: true,
-    },
-    {
-      id: 'manual-win-up',
-      testId: 'cloud-copy-win-up-btn',
-      label: t('settings.cloudBindManualUpWinLabel'),
-      command: manualWinUpCommand,
-      wrap: true,
-    },
+    ...(manualOs === 'unix'
+      ? [
+          {
+            id: 'manual-unix',
+            testId: 'cloud-copy-unix-btn',
+            label: t('settings.cloudBindManualUnixLabel'),
+            command: manualUnixInstall,
+            wrap: false,
+          },
+          {
+            id: 'manual-up',
+            testId: 'cloud-copy-up-btn',
+            label: t('settings.cloudBindManualUpLabel'),
+            command: manualUpCommand,
+            wrap: true,
+          },
+        ]
+      : [
+          {
+            id: 'manual-win',
+            testId: 'cloud-copy-win-btn',
+            label: t('settings.cloudBindManualWinLabel'),
+            command: manualWinInstall,
+            wrap: false,
+          },
+          {
+            id: 'manual-win-up',
+            testId: 'cloud-copy-win-up-btn',
+            label: t('settings.cloudBindManualUpWinLabel'),
+            command: manualWinUpCommand,
+            wrap: true,
+          },
+        ]),
     {
       id: 'manual-serve',
       testId: 'cloud-copy-serve-btn',
@@ -201,12 +211,23 @@ export function CloudBindGatewaySection({
               data-testid="cloud-bind-agent-code-card"
             >
               <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-card/50 px-3 py-2">
-                <span className="min-w-0 flex-1 text-caption text-muted-foreground">{t('settings.cloudBindAgentDesc')}</span>
+                <button
+                  type="button"
+                  className="inline-flex min-w-0 flex-1 items-center gap-2 text-left text-caption text-muted-foreground hover:text-foreground"
+                  onClick={() => setPromptOpen((prev) => !prev)}
+                >
+                  <ChevronDown
+                    size={13}
+                    className={`shrink-0 transition-transform ${promptOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{t('settings.cloudBindAgentDesc')}</span>
+                </button>
                 <Button
                   type="button"
                   variant="outline"
                   size="xs"
-                  className="shrink-0 whitespace-nowrap"
+                  className="hf-press shrink-0 whitespace-nowrap"
                   disabled={!activeBindingCode}
                   data-testid="cloud-copy-agent-prompt-btn"
                   onClick={() => void onCopy('agent-prompt', agentPromptText)}
@@ -217,13 +238,29 @@ export function CloudBindGatewaySection({
                     : t('settings.cloudBindAgentCopyBtn')}
                 </Button>
               </div>
-              <pre className="m-0 max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-code text-caption leading-relaxed text-foreground">
-                {agentPromptDisplayText}
-              </pre>
+              <div className="hf-collapse-grid" data-open={promptOpen ? 'true' : 'false'}>
+                <div className="hf-collapse-grid__inner">
+                  <pre className="m-0 max-h-56 overflow-y-auto whitespace-pre-wrap break-words p-3 font-code text-caption leading-relaxed text-foreground">
+                    {agentPromptDisplayText}
+                  </pre>
+                </div>
+              </div>
             </div>
           </div>
         ) : (
           <div className="flex flex-col gap-3" data-testid="cloud-bind-tab-manual">
+            <div className="self-start">
+              <SegmentedControl
+                variant="compact"
+                ariaLabel={t('settings.cloudBindTabManual')}
+                value={manualOs}
+                onChange={(val) => setManualOs(val as 'unix' | 'win')}
+                options={[
+                  { value: 'unix', label: t('settings.cloudBindOsMacLinux') },
+                  { value: 'win', label: t('settings.cloudBindOsWindows') },
+                ]}
+              />
+            </div>
             {manualCommandRows.map((row, idx) => (
               <div
                 key={row.id}

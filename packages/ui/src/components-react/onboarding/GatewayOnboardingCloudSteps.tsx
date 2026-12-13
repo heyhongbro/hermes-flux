@@ -32,9 +32,15 @@ export interface OnboardingCloudAuthStepProps {
   isMobile: boolean;
   backLabel?: string;
   hideBackButton?: boolean;
+  /** 是否嵌入在设置中心子页中：收起重复品牌徽标并与外层导航协同返回。 */
+  embeddedInSettings?: boolean;
+  /** OTP 验证步骤激活/退出时通知宿主（用于移动端顶部返回胶囊按层回退至邮箱输入）。 */
+  onStepBackChange?: (stepBack: { title: string; onBack: () => void } | null) => void;
   onBack: () => void;
   onAuthenticated: () => void;
 }
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Screen 2: Hermes Flux Cloud Email OTP / Password Authentication. */
 export function OnboardingCloudAuthStep({
@@ -43,13 +49,16 @@ export function OnboardingCloudAuthStep({
   isMobile,
   backLabel,
   hideBackButton = false,
+  embeddedInSettings = false,
+  onStepBackChange,
   onBack,
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
   const relay = snapshot.relayAccount;
   const [authMode, setAuthMode] = React.useState<'otp' | 'password'>('otp');
   const [otpStep, setOtpStep] = React.useState<'email' | 'verify'>('email');
-  const [email, setEmail] = React.useState(relay?.email || '');
+  const [email, setEmail] = React.useState(typeof relay?.email === 'string' ? relay.email : '');
+  const [emailTouched, setEmailTouched] = React.useState(false);
   const [password, setPassword] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
   const controlPlaneUrl = relay?.controlPlaneUrl || 'https://cloud.hermesflux.com';
@@ -71,6 +80,25 @@ export function OnboardingCloudAuthStep({
     }
   }, [relay?.status, onAuthenticated]);
 
+  React.useEffect(() => {
+    if (!onStepBackChange) return;
+    if (authMode === 'otp' && otpStep === 'verify') {
+      onStepBackChange({
+        title: t('settings.onboardOtpTitle'),
+        onBack: () => {
+          setOtpStep('email');
+          setAuthError(null);
+        },
+      });
+    } else {
+      onStepBackChange(null);
+    }
+    return () => onStepBackChange(null);
+  }, [authMode, otpStep, onStepBackChange]);
+
+  const trimmedEmail = typeof email === 'string' ? email.trim() : '';
+  const showEmailFormatHint =
+    emailTouched && trimmedEmail.length > 0 && !SIMPLE_EMAIL_REGEX.test(trimmedEmail);
   const busy = Boolean(relay?.busy) || authBusy;
   const displayError = authError || relay?.error || null;
 
@@ -102,6 +130,8 @@ export function OnboardingCloudAuthStep({
       const res = await actions.onRelayVerifyOtp({ controlPlaneUrl, email, code });
       if (!res.ok) {
         setAuthError(res.message || t('settings.cloudOtpVerifyFailed'));
+        setOtpDigits(Array.from({ length: OTP_LENGTH }, () => ''));
+        setTimeout(() => otpRefs.current[0]?.focus(), 20);
       }
     } finally {
       setAuthBusy(false);
@@ -148,22 +178,24 @@ export function OnboardingCloudAuthStep({
   if (authMode === 'otp' && otpStep === 'verify') {
     const joined = otpDigits.join('');
     return (
-      <div className="flex flex-col gap-4" data-testid="onboard-cloud-otp-verify">
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size={isMobile ? 'default' : 'sm'}
-            className="-ml-2"
-            data-testid="onboard-otp-back-email"
-            onClick={() => {
-              setOtpStep('email');
-              setAuthError(null);
-            }}
-          >
-            <ChevronLeft size={14} aria-hidden="true" />
-            <span>{t('settings.cloudChangeEmailBtn')}</span>
-          </Button>
+      <div className="hf-nav-push flex flex-col gap-4" data-testid="onboard-cloud-otp-verify">
+        <div className={hideBackButton ? 'flex items-center justify-center' : 'flex items-center justify-between gap-2'}>
+          {hideBackButton ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size={isMobile ? 'default' : 'sm'}
+              className="-ml-2"
+              data-testid="onboard-otp-back-email"
+              onClick={() => {
+                setOtpStep('email');
+                setAuthError(null);
+              }}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              <span>{t('settings.cloudChangeEmailBtn')}</span>
+            </Button>
+          )}
           <Badge variant="outline">
             <ShieldCheck size={12} aria-hidden="true" />
             <span>{t('settings.onboardE2eeBadge')}</span>
@@ -242,6 +274,7 @@ export function OnboardingCloudAuthStep({
             type="button"
             variant="ghost"
             size={isMobile ? 'sm' : 'xs'}
+            className="tabular-nums"
             disabled={busy || resendLeftSec > 0}
             data-testid="onboard-resend-otp-btn"
             onClick={() => void handleRequestOtp()}
@@ -290,7 +323,7 @@ export function OnboardingCloudAuthStep({
       </div>
 
       <div className="flex flex-col items-center gap-2 text-center">
-        {isMobile ? null : <BrandSwiftMark variant="badge" motion="static" size={48} />}
+        {isMobile || embeddedInSettings ? null : <BrandSwiftMark variant="badge" motion="static" size={48} />}
         <h3 className="text-title font-semibold text-foreground">
           {authMode === 'password' ? t('settings.onboardAuthPassTitle') : t('settings.onboardAuthTitle')}
         </h3>
@@ -312,8 +345,15 @@ export function OnboardingCloudAuthStep({
               value={email}
               placeholder={t('settings.cloudEmailPlaceholder')}
               data-testid="onboard-cloud-email-input"
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (authError) setAuthError(null);
+              }}
+              onBlur={() => setEmailTouched(true)}
             />
+            {showEmailFormatHint ? (
+              <p className="text-micro text-warning">{t('settings.cloudInvalidEmailHint')}</p>
+            ) : null}
           </div>
           {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
           <div className="flex flex-col gap-3 pt-2">
@@ -417,6 +457,7 @@ export function OnboardingCloudAuthStep({
 export interface OnboardingPluginWizardStepProps {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
+  hideSkipButton?: boolean;
   onSkip: () => void;
   onSelectGatewayForLogin: (gatewayId: string) => void;
 }
@@ -425,6 +466,7 @@ export interface OnboardingPluginWizardStepProps {
 export function OnboardingPluginWizardStep({
   snapshot,
   actions,
+  hideSkipButton = false,
   onSkip,
   onSelectGatewayForLogin,
 }: OnboardingPluginWizardStepProps): React.ReactElement {
@@ -518,16 +560,18 @@ export function OnboardingPluginWizardStep({
             {t('settings.onboardWizardSubtitle', { email: relay?.email || '' })}
           </p>
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="shrink-0 whitespace-nowrap"
-          data-testid="onboard-wizard-skip-btn"
-          onClick={onSkip}
-        >
-          {t('settings.onboardSkipWizard')}
-        </Button>
+        {hideSkipButton ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0 whitespace-nowrap"
+            data-testid="onboard-wizard-skip-btn"
+            onClick={onSkip}
+          >
+            {t('settings.onboardSkipWizard')}
+          </Button>
+        )}
       </div>
 
       <CloudBindGatewaySection

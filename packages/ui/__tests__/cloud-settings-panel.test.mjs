@@ -589,18 +589,26 @@ test('CloudSettingsPanel signed-in: binding code, Agent/Manual tabs, polling cle
     const manualTabBtn = findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'manual')[0];
     manualTabBtn.props.onClick();
     mounted.rerender();
+    const unixTabHtml = renderToStaticMarkup(
+      findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-bind-tab-manual')[0],
+    );
+    assert.ok(unixTabHtml.includes('https://www.hermesflux.com/install-relay.sh'));
+    assert.ok(unixTabHtml.includes('hermes-flux-relay up --auth-key-stdin'));
+    assert.ok(unixTabHtml.includes('hermes-flux-relay serve'));
+    assert.ok(unixTabHtml.includes('hermes-flux-relay login'));
+
+    // Toggle Manual OS segment to Windows (PowerShell)
+    const winOsBtn = findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'win')[0];
+    winOsBtn.props.onClick();
+    mounted.rerender();
     const manualTabHtml = renderToStaticMarkup(
       findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-bind-tab-manual')[0],
     );
-    assert.ok(manualTabHtml.includes('https://www.hermesflux.com/install-relay.sh'));
     assert.ok(manualTabHtml.includes('https://www.hermesflux.com/install-relay.ps1'));
-    assert.ok(manualTabHtml.includes('hermes-flux-relay up --auth-key-stdin'));
     assert.ok(
       manualTabHtml.includes('&#x27;hfr_preauth_secret_123456&#x27; | hermes-flux-relay up --auth-key-stdin') ||
         manualTabHtml.includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin"),
     );
-    assert.ok(manualTabHtml.includes('hermes-flux-relay serve'));
-    assert.ok(manualTabHtml.includes('hermes-flux-relay login'));
 
     // Polling tick fires every 4s
     t.mock.timers.tick(4100);
@@ -890,10 +898,9 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   );
   assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-cloud-pitch-card').length, 1);
   assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'cloud-email-input').length, 0);
-  // Connected row hides Enter Credentials button; single gateway row keeps remove enabled
+  // Connected row hides Enter Credentials button and row trash button (delete moved to Manage)
   assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-reauth-btn-gw-1').length, 0);
-  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1').length, 1);
-  assert.equal(Boolean(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1')[0].props.disabled), false);
+  assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-remove-btn-gw-1').length, 0);
   const signedOutHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
       snapshot: makeSnapshot({
@@ -911,6 +918,32 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   signedOutView.rerender();
   assert.equal(findAll(signedOutView.tree, (n) => n.props?.['data-testid'] === 'gateway-cloud-auth-subpage').length, 1);
   signedOutView.unmount();
+
+  const signedOutManageDriver = createReactHookDriver();
+  const signedOutManageView = signedOutManageDriver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({
+        gateways: [
+          {
+            id: 'gw-1',
+            name: 'Home',
+            url: 'http://192.168.1.10:9119',
+            username: 'admin',
+            enabled: true,
+            status: 'connected',
+            installId: 'inst_same',
+          },
+        ],
+        relayAccount: { status: 'signed_out', controlPlaneUrl: 'https://cloud.hermesflux.com', instances: [], busy: false },
+      }),
+      actions: makeActions({ onAddGateway: async () => ({ ok: true }), onRemoveGateway: async () => ({ ok: true }) }),
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  findAll(signedOutManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-1')[0].props.onClick();
+  signedOutManageView.rerender();
+  assert.equal(Boolean(findAll(signedOutManageView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-remove-btn')[0].props.disabled), false);
+  signedOutManageView.unmount();
 
   // 2. Signed-in + same installId merges Direct + Relay into 1 row; hides plan/quota/url; + 添加网关 opens 2-option dialog
   const signedInSnap = makeSnapshot({

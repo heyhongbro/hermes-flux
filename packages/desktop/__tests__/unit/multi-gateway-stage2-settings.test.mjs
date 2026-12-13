@@ -1332,5 +1332,71 @@ test('multi-route gateway reuses stored credentials across added direct endpoint
   assert.equal(itemsAfterDefault[0].isDefault, true);
   assert.equal(itemsAfterDefault[1].isDefault, undefined);
 
+  // 5. allowOffline saves unreachable gateway without aborting, and rename-only update skips reconnect
+  const syncCalls = [];
+  const offlineBypassController = createSettingsGatewayController({
+    getState: () => state,
+    t: (k) => k,
+    bootLog: { warn: () => {}, info: () => {} },
+    render: () => {},
+    getGatewayConfigs: () => [...storedConfigs],
+    saveGatewayConfigs: (next) => {
+      storedConfigs = next;
+      return { ok: true };
+    },
+    applyLegacyGatewayDraft: () => {},
+    testConnection: async () => ({ ok: false, message: 'ECONNREFUSED' }),
+    syncConfiguredGateways: (opts) => {
+      syncCalls.push(opts);
+    },
+    connect: () => {},
+    disconnect: () => {},
+    disconnectGatewayInstance: () => {},
+  });
+  const blockedRes = await offlineBypassController.actions.onAddGateway({
+    name: 'Unreachable Node',
+    url: 'http://192.168.1.99:9119',
+    username: 'u',
+    password: 'p',
+    profileName: 'default',
+  });
+  assert.equal(blockedRes.ok, false);
+  const allowOfflineRes = await offlineBypassController.actions.onAddGateway({
+    name: 'Offline Node',
+    url: 'http://192.168.1.250:9119',
+    username: '',
+    password: '',
+    profileName: 'default',
+    allowOffline: true,
+  });
+  assert.equal(allowOfflineRes.ok, true);
+  assert.ok(storedConfigs.some((c) => c.id === allowOfflineRes.gatewayId));
+
+  syncCalls.length = 0;
+  const renameRes = await offlineBypassController.actions.onUpdateGateway(allowOfflineRes.gatewayId, {
+    id: allowOfflineRes.gatewayId,
+    name: 'Renamed Offline Node',
+    url: 'http://192.168.1.250:9119',
+    username: '',
+    password: '',
+    profileName: 'default',
+    enabled: true,
+  });
+  assert.equal(renameRes.ok, true);
+  assert.equal(syncCalls.length, 1);
+  assert.deepEqual(syncCalls[0].connectIds, []);
+
+  // Cover non-empty username + empty profileName normalization branches on onUpdateGateway
+  const userNormRes = await offlineBypassController.actions.onUpdateGateway(allowOfflineRes.gatewayId, {
+    id: allowOfflineRes.gatewayId,
+    name: 'Renamed Offline Node',
+    url: 'http://192.168.1.250:9119',
+    username: 'alice',
+    password: '',
+    profileName: '',
+    enabled: true,
+  });
+  assert.equal(userNormRes.ok, true);
+
   clearRuntimeGatewaySecrets();
 });

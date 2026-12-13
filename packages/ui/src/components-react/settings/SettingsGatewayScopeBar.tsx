@@ -1,10 +1,10 @@
 import * as React from 'react';
 import { Power, RefreshCw, Server, Settings2 } from 'lucide-react';
-import { t, type I18nKey } from '../../i18n/index.js';
+import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Select, type SelectOption } from '../primitives/Select.js';
 import { Surface } from '../primitives/Surface.js';
-import type { SettingsGatewayItem, SettingsGatewayStatus } from './settingsModel.js';
+import { resolveGatewayStatusVisual, type SettingsGatewayItem } from './settingsModel.js';
 
 export interface SettingsGatewayScopeBarProps {
   gateways?: readonly SettingsGatewayItem[];
@@ -12,26 +12,18 @@ export interface SettingsGatewayScopeBarProps {
   onSelectGateway?: (gatewayId: string) => void;
   onConnectGateway?: (gatewayId: string) => Promise<void> | void;
   onToggleGatewayEnabled?: (gatewayId: string, enabled: boolean) => Promise<void> | void;
-  onOpenGatewaySettings: () => void;
+  onOpenGatewaySettings: (gatewayId?: string) => void;
   /** BOT 管理主视图需要充满剩余高度以维持双栏独立滚动。 */
   fillHeight?: boolean;
   children: React.ReactNode;
 }
 
-const STATUS_META: Readonly<Record<SettingsGatewayStatus, { dotClass: string; labelKey: I18nKey }>> = {
-  connected: { dotClass: 'bg-success', labelKey: 'settings.gatewayConnected' },
-  connecting: { dotClass: 'bg-warning', labelKey: 'settings.gatewayConnecting' },
-  offline: { dotClass: 'bg-destructive', labelKey: 'settings.gatewayDisconnected' },
-  auth_error: { dotClass: 'bg-destructive', labelKey: 'settings.gatewayStatusAuthError' },
-  disabled: { dotClass: 'bg-muted-foreground', labelKey: 'settings.gatewayStatusDisabled' },
-};
-
 function GatewayTriggerContent({ gateway }: { gateway: SettingsGatewayItem }): React.ReactElement {
-  const meta = STATUS_META[gateway.status];
+  const meta = resolveGatewayStatusVisual(gateway.status);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span
-        className={`shrink-0 rounded-full ${meta.dotClass}`}
+        className={`shrink-0 rounded-full ${meta.dotClass}${meta.dotPulse ? ' hf-gw-status-dot--pulse' : ''}`}
         style={{ width: '6px', height: '6px' }}
         aria-hidden="true"
       />
@@ -41,7 +33,7 @@ function GatewayTriggerContent({ gateway }: { gateway: SettingsGatewayItem }): R
 }
 
 function GatewayOptionContent({ gateway }: { gateway: SettingsGatewayItem }): React.ReactElement {
-  const meta = STATUS_META[gateway.status];
+  const meta = resolveGatewayStatusVisual(gateway.status);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span className={`size-2 shrink-0 rounded-full ${meta.dotClass}`} aria-hidden="true" />
@@ -104,7 +96,7 @@ export function SettingsGatewayScopeBar({
                 {t('settings.gatewayEnableBtn')}
               </Button>
             ) : null}
-            <Button type="button" variant="outline" size="sm" onClick={onOpenGatewaySettings}>
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenGatewaySettings(selected.id)}>
               <Settings2 size={13} aria-hidden="true" />
               {t('settings.gatewayOpenSettingsBtn')}
             </Button>
@@ -115,7 +107,11 @@ export function SettingsGatewayScopeBar({
       <div className={fillHeight ? 'p-6' : ''} data-testid="settings-gateway-offline-guard">
         <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3">
           <div className="flex items-start gap-3">
-            <Server size={18} className="mt-1 shrink-0 text-destructive" aria-hidden="true" />
+            <Server
+              size={18}
+              className={`mt-1 shrink-0 ${selected.status === 'auth_error' ? 'text-destructive' : 'text-warning'}`}
+              aria-hidden="true"
+            />
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-body font-medium text-foreground">
                 {t('settings.gatewayOfflineGuardTitle', { name: selected.name })}
@@ -141,7 +137,7 @@ export function SettingsGatewayScopeBar({
                 {selected.status === 'connecting' ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
               </Button>
             ) : null}
-            <Button type="button" variant="outline" size="sm" onClick={onOpenGatewaySettings}>
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenGatewaySettings(selected.id)}>
               <Settings2 size={13} aria-hidden="true" />
               {t('settings.gatewayOpenSettingsBtn')}
             </Button>
