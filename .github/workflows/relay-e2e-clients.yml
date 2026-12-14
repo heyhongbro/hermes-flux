@@ -174,6 +174,7 @@ jobs:
 
   relay-ios-simulator:
     name: Relay E2E · iOS Simulator
+    needs: [relay-electron-matrix]
     runs-on: macos-latest
     timeout-minutes: 35
     steps:

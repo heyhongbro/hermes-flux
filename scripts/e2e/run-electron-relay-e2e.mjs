@@ -50,6 +50,7 @@ async function main() {
       ...process.env,
       FLUX_USER_DATA_DIR: tmpUserData,
       FLUX_RELAY_CONTROL_PLANE_URL: stack.controlPlaneUrl,
+      FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT: '1',
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
       APPDATA: tmpUserData,
       XDG_CONFIG_HOME: tmpUserData,
@@ -184,14 +185,22 @@ async function main() {
     }
   } finally {
     if (app) {
-      await app.close().catch(() => {});
+      await Promise.race([
+        app.close().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 5_000)),
+      ]);
+      try { app.process()?.kill('SIGKILL'); } catch {}
     }
     await stack.close();
     fs.rmSync(tmpUserData, { recursive: true, force: true });
   }
 }
 
-main().catch((err) => {
-  console.error('✖ Electron relay-only E2E failed:', err);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((err) => {
+    console.error('✖ Electron relay-only E2E failed:', err);
+    process.exit(1);
+  });
