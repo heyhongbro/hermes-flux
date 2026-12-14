@@ -407,21 +407,56 @@ test('OTP step-up challenge helpers: requestOtp metadata, error parsers, URL bui
     buildOtpChallengeUrl('http://127.0.0.1:18787', '', 'mobile'),
     'http://127.0.0.1:18787/auth/challenge?mode=mobile',
   );
+  assert.equal(
+    buildOtpChallengeUrl('http://localhost:18787', '/auth/challenge?foo=bar', 'desktop'),
+    'http://localhost:18787/auth/challenge?foo=bar&mode=desktop',
+  );
+  assert.equal(
+    buildOtpChallengeUrl('http://[::1]:18787', '/auth/challenge', 'mobile'),
+    'http://[::1]:18787/auth/challenge?mode=mobile',
+  );
   assert.throws(
     () => buildOtpChallengeUrl('https://cloud.hermesflux.com', 'https://evil.example/auth/challenge', 'desktop'),
     /cross-origin/,
+  );
+  assert.throws(
+    () => buildOtpChallengeUrl('https://cloud.hermesflux.com', 'javascript:alert(1)', 'desktop'),
+    /cross-origin|Unsafe OTP challenge URL scheme/,
   );
   assert.throws(
     () => buildOtpChallengeUrl('http://192.168.1.10:18787', '/auth/challenge', 'desktop'),
     /Unsafe OTP challenge URL scheme/,
   );
 
-  // parseOtpChallengeCallbackUrl
+  // parseOtpRateLimitRetryAfter edge values & rounding
+  assert.equal(
+    parseOtpRateLimitRetryAfter(new RelayAccountError('rl', 429, 'OTP_RATE_LIMITED', { retryAfterSec: 0 })),
+    null,
+  );
+  assert.equal(
+    parseOtpRateLimitRetryAfter(new RelayAccountError('rl', 429, 'OTP_RATE_LIMITED', { retryAfterSec: -5 })),
+    null,
+  );
+  assert.equal(
+    parseOtpRateLimitRetryAfter(new RelayAccountError('rl', 429, 'OTP_RATE_LIMITED', { retryAfterSec: Number.NaN })),
+    null,
+  );
+  assert.equal(
+    parseOtpRateLimitRetryAfter(new RelayAccountError('rl', 429, 'OTP_RATE_LIMITED', { retryAfterSec: 41.2 })),
+    42,
+  );
+
+  // parseOtpChallengeCallbackUrl & whitespace-only requestOtp optional fields
   assert.equal(parseOtpChallengeCallbackUrl('hermesflux-challenge://ok?token=ts_123', 'desktop'), 'ts_123');
+  assert.equal(parseOtpChallengeCallbackUrl('hermesflux-challenge://ok?token=a%2Bb%3Dc', 'desktop'), 'a+b=c');
   assert.equal(parseOtpChallengeCallbackUrl('hermesflux-challenge://ok?token=', 'desktop'), null);
   assert.equal(parseOtpChallengeCallbackUrl('https://cloud.hermesflux.com/ok?token=x', 'desktop'), null);
   assert.equal(parseOtpChallengeCallbackUrl('hermesflux://auth/callback?challenge_token=mob_456', 'mobile'), 'mob_456');
+  assert.equal(parseOtpChallengeCallbackUrl('hermesflux://auth/callback?challenge_token=m%2F1%2B2', 'mobile'), 'm/1+2');
   assert.equal(parseOtpChallengeCallbackUrl('hermesflux://auth/callback?code=c_1', 'mobile'), null);
   assert.equal(parseOtpChallengeCallbackUrl('not-a-url', 'mobile'), null);
   assert.equal(parseOtpChallengeCallbackUrl('', 'desktop'), null);
+
+  await client.requestOtp({ email: 'ws@example.com', turnstileToken: '   ', platform: '   ', appVersion: '   ' });
+  assert.deepEqual(seen[seen.length - 1].body, { email: 'ws@example.com' });
 });

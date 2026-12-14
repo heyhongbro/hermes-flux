@@ -376,6 +376,8 @@ test('CloudSettingsPanel signed-out: OTP 6-box grid layout, multi-digit paste, b
   try {
     const otpRequests = [];
     const otpVerifies = [];
+    // 429 retryAfterSec & CHALLENGE_CANCELLED error states
+    let nextOtpResult = { ok: true, expiresInSec: 60 };
     const driver = createReactHookDriver();
     const mounted = driver.mount(() =>
       React.createElement(CloudSettingsPanel, {
@@ -390,7 +392,7 @@ test('CloudSettingsPanel signed-out: OTP 6-box grid layout, multi-digit paste, b
         actions: makeActions({
           onRelayRequestOtp: async (input) => {
             otpRequests.push(input);
-            return { ok: true, expiresInSec: 60 };
+            return nextOtpResult;
           },
           onRelayVerifyOtp: async (input) => {
             otpVerifies.push(input);
@@ -405,14 +407,28 @@ test('CloudSettingsPanel signed-out: OTP 6-box grid layout, multi-digit paste, b
     emailInput.props.onChange({ target: { value: 'alice@hermesflux.com' } });
     mounted.rerender();
 
+    // Verify failure path (e.g. CHALLENGE_CANCELLED / 429 retryAfterSec) surfaces error banner
+    nextOtpResult = { ok: false, retryAfterSec: 45, message: '请先完成安全验证后再试' };
+    const otpFormFail = findAll(mounted.tree, (n) => typeof n.props?.onSubmit === 'function')[0];
+    await otpFormFail.props.onSubmit({ preventDefault: () => {} });
+    mounted.rerender();
+    const errNode = findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-auth-error')[0];
+    assert.ok(errNode);
+    assert.match(JSON.stringify(errNode.props.children), /请先完成安全验证后再试/);
+
+    nextOtpResult = { ok: true, expiresInSec: 300, retryAfterSec: 42 };
     const sendBtn = findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-send-otp-btn')[0];
     assert.ok(sendBtn);
     const otpForm = findAll(mounted.tree, (n) => typeof n.props?.onSubmit === 'function')[0];
     await otpForm.props.onSubmit({ preventDefault: () => {} });
     mounted.rerender();
 
-    assert.equal(otpRequests.length, 1);
-    assert.equal(otpRequests[0].email, 'alice@hermesflux.com');
+    assert.equal(otpRequests.length, 2);
+    assert.equal(otpRequests[1].email, 'alice@hermesflux.com');
+    const resendBtn = findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-resend-otp-btn')[0];
+    assert.ok(resendBtn);
+    assert.equal(resendBtn.props.disabled, true);
+    assert.match(JSON.stringify(resendBtn.props.children), /42/);
 
     const grid = findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-otp-grid')[0];
     assert.ok(grid);

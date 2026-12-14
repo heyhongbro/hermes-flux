@@ -126,6 +126,27 @@ test('createElectronOtpChallengeSolver handles will-redirect token, unsafe schem
   assert.equal(activeFake.closedCalls, 1);
   assert.equal(clearedTimeout, true);
 
+  // 1b. Also captures token via will-navigate (used by window.location.href in challengeUi)
+  const navSolver = createElectronOtpChallengeSolver({
+    getParentWindow: () => null,
+    createWindow: () => {
+      activeFake = createFakeChallengeWindow((url) => {
+        loadedUrl = url;
+      });
+      return activeFake.win;
+    },
+    timeoutMs: 0,
+  });
+  const pNav = navSolver({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    challengeUrl: '/auth/challenge',
+    siteKey: '0x4AAA',
+    reason: 'EMAIL_RESEND',
+  });
+  assert.equal(activeFake.emitNav('will-navigate', 'hermesflux-challenge://ok?token=desk_nav_tok'), true);
+  assert.equal(await pNav, 'desk_nav_tok');
+  assert.equal(activeFake.closedCalls, 1);
+
   // 2. User closes window manually -> resolves null
   const p2 = solver({
     controlPlaneUrl: 'https://cloud.hermesflux.com',
@@ -324,4 +345,49 @@ test('DesktopRelayAccountService.requestOtp solves step-up challenge, enforces r
   const rlRes = await svc.requestOtp({ email: 'desk@example.com' });
   assert.equal(rlRes.ok, false);
   assert.equal(rlRes.retryAfterSec, 51);
+
+  // Missing solveOtpChallenge or throwing solver surfaces non-ok error cleanly
+  const noSolverSvc = createDesktopRelayAccountService({
+    relayBridge: {
+      manager: {
+        registerSession: () => ({ connect: async () => {}, disconnect: () => {}, isConnected: () => false }),
+        disposeSession: () => true,
+        disposeAll: () => {},
+      },
+      fetchImpl: fetch,
+      openRpcSocket: () => ({}),
+    },
+    getSecretStore: createMemorySecretStore,
+    accountClient: createRelayAccountClient({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: 'CHALLENGE_REQUIRED', siteKey: '0x4AAA' }), { status: 403 }),
+    }),
+  });
+  assert.deepEqual(await noSolverSvc.requestOtp({ email: 'desk@example.com' }), {
+    ok: false,
+    error: 'Relay control plane error (403): CHALLENGE_REQUIRED',
+  });
+
+  const throwSolverSvc = createDesktopRelayAccountService({
+    relayBridge: {
+      manager: {
+        registerSession: () => ({ connect: async () => {}, disconnect: () => {}, isConnected: () => false }),
+        disposeSession: () => true,
+        disposeAll: () => {},
+      },
+      fetchImpl: fetch,
+      openRpcSocket: () => ({}),
+    },
+    getSecretStore: createMemorySecretStore,
+    accountClient: createRelayAccountClient({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: 'CHALLENGE_REQUIRED', siteKey: '0x4AAA' }), { status: 403 }),
+    }),
+    solveOtpChallenge: async () => {
+      throw new Error('window crashed');
+    },
+  });
+  const crashedRes = await throwSolverSvc.requestOtp({ email: 'desk@example.com' });
+  assert.equal(crashedRes.ok, false);
+  assert.match(String(crashedRes.error || ''), /window crashed/);
 });
