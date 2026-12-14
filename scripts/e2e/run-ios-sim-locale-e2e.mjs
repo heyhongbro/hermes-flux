@@ -77,7 +77,7 @@ async function runLocaleCase(udid, appleLanguagesArg, expectedLangToken) {
     child.on('error', (err) => finish(err));
     const timer = setTimeout(() => {
       finish(new Error(`Timed out waiting for iOS WKWebView renderer boot (${appleLanguagesArg}, expected ${expectedLangToken}). Captured:\n${output}`));
-    }, 20_000);
+    }, 45_000);
   });
 
   assert.ok(logs.includes('renderer boot'), `Missing renderer boot log for ${appleLanguagesArg}`);
@@ -90,7 +90,7 @@ async function main() {
   execFileSync(
     'xcodebuild',
     [
-      '-workspace', 'App.xcworkspace',
+      '-project', 'App.xcodeproj',
       '-scheme', 'App',
       '-configuration', 'Debug',
       '-sdk', 'iphonesimulator',

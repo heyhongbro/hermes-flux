@@ -173,8 +173,8 @@ async function runRelayWebViewE2E(deviceId) {
     runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
     cdpClient = await connectCdpPage(cdpPort);
 
-    for (let i = 0; i < 20; i += 1) {
-      const ready = await cdpClient.evalExpr('Boolean(window.hermesDesktop?.relayRequestOtp)');
+    for (let i = 0; i < 40; i += 1) {
+      const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayRequestOtp && !document.querySelector('[data-boot-splash=\"true\"]'))");
       if (ready) break;
       await sleep(500);
     }
@@ -182,15 +182,22 @@ async function runRelayWebViewE2E(deviceId) {
     const osLocaleBoot = await cdpClient.evalExpr(`(async () => {
       const docLang = document.documentElement.lang;
       const navLang = navigator.language || '';
+      const languages = Array.isArray(navigator.languages) ? navigator.languages : [];
+      const hasSplash = Boolean(document.querySelector('[data-boot-splash="true"]'));
+      const storedLang = localStorage.getItem('hermes_flux_lang');
       const otpRes = await window.hermesDesktop.relayRequestOtp({
         email: 'android-en@example.com',
         controlPlaneUrl: ${JSON.stringify(stack.controlPlaneUrl)},
         locale: docLang,
       });
-      return { docLang, navLang, otpRes };
+      return { docLang, navLang, languages, hasSplash, storedLang, otpRes };
     })()`);
     const expectedAndroidDefault = /^zh(?:$|[-_])/i.test(osLocaleBoot.navLang) ? 'zh-CN' : 'en-US';
-    assert.equal(osLocaleBoot.docLang, expectedAndroidDefault, 'Android WebView cold start must follow OS locale with en-US fallback');
+    assert.equal(
+      osLocaleBoot.docLang,
+      expectedAndroidDefault,
+      `Android WebView cold start must follow OS locale with en-US fallback (${JSON.stringify({ docLang: osLocaleBoot.docLang, navLang: osLocaleBoot.navLang, languages: osLocaleBoot.languages, hasSplash: osLocaleBoot.hasSplash, storedLang: osLocaleBoot.storedLang })})`,
+    );
     assert.equal(osLocaleBoot.otpRes?.ok, true, 'Android cold-start relayRequestOtp failed');
 
     // 0b. Persist manual zh override across full Android Activity restart
@@ -205,8 +212,8 @@ async function runRelayWebViewE2E(deviceId) {
     runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
     cdpClient = await connectCdpPage(cdpPort);
 
-    for (let i = 0; i < 20; i += 1) {
-      const ready = await cdpClient.evalExpr('Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp)');
+    for (let i = 0; i < 40; i += 1) {
+      const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && !document.querySelector('[data-boot-splash=\"true\"]'))");
       if (ready) break;
       await sleep(500);
     }

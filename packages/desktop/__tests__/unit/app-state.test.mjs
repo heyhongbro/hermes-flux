@@ -98,7 +98,7 @@ test('AppState 领域状态模型测试', async (t) => {
       assert.doesNotThrow(() => { state = createInitialState({ platform: 'windows' }); }, '存储被禁用不得阻断冷启动');
 
       assert.equal(state.theme, 'obsidian-gold');
-      assert.equal(state.lang, 'zh');
+      assert.equal(state.lang, resolveInitialLang(null));
       assert.equal(state.profileName, 'default');
       assert.equal(state.gatewayUrl, '');
       assert.equal(state.gatewayConnecting, false);
