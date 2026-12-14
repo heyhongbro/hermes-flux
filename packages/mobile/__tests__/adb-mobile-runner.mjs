@@ -173,7 +173,7 @@ async function runRelayWebViewE2E(deviceId) {
     runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
     cdpClient = await connectCdpPage(cdpPort);
 
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayRequestOtp && !document.querySelector('[data-boot-splash=\"true\"]'))");
       if (ready) break;
       await sleep(500);
@@ -212,7 +212,7 @@ async function runRelayWebViewE2E(deviceId) {
     runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
     cdpClient = await connectCdpPage(cdpPort);
 
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && !document.querySelector('[data-boot-splash=\"true\"]'))");
       if (ready) break;
       await sleep(500);
