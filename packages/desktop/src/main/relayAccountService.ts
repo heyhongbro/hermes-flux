@@ -9,6 +9,8 @@ import {
   generateX25519KeyPairRaw,
   hexToBytes,
   normalizeControlPlaneUrl,
+  parseOtpChallengeError,
+  parseOtpRateLimitRetryAfter,
   parseRelaySyntheticOrigin,
   RelayAccountError,
   type BinaryWsTransportFactory,
@@ -23,6 +25,7 @@ import {
   type RelayUsageSummary,
 } from '@hermes-flux/core';
 import { createNodeBinaryWsTransport } from './nodeBinaryWsTransport.js';
+import type { OtpChallengeSolver } from './otpChallengeWindow.js';
 import type { DesktopRelayHostBridge } from './relayHostBridge.js';
 import type { SecretStore } from './secretStore.js';
 
@@ -91,7 +94,13 @@ export interface DesktopRelayAccountService {
   requestOtp(input: {
     controlPlaneUrl?: string;
     email: string;
-  }): Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+  }): Promise<{
+    ok: boolean;
+    expiresInSec?: number;
+    retryAfterSec?: number;
+    requestTag?: string;
+    error?: string;
+  }>;
   verifyOtp(input: {
     controlPlaneUrl?: string;
     email: string;
@@ -172,6 +181,8 @@ export function createDesktopRelayAccountService(deps: {
   accountClient?: RelayAccountClient;
   transportFactory?: BinaryWsTransportFactory;
   hostname?: string;
+  appVersion?: string;
+  solveOtpChallenge?: OtpChallengeSolver;
 }): DesktopRelayAccountService {
   const accountClient = deps.accountClient ?? createRelayAccountClient();
   const transportFactory = deps.transportFactory ?? createNodeBinaryWsTransport;
@@ -472,14 +483,48 @@ export function createDesktopRelayAccountService(deps: {
     async requestOtp(input) {
       try {
         const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl ?? resolveDefaultControlPlaneUrl());
-        const res = await accountClient.requestOtp({
-          controlPlaneUrl,
-          email: input.email,
-        });
-        return {
-          ok: res.ok ?? true,
-          expiresInSec: res.expiresInSec,
-        };
+        let turnstileToken: string | undefined;
+        let challengeAttempts = 0;
+
+        while (true) {
+          try {
+            const res = await accountClient.requestOtp({
+              controlPlaneUrl,
+              email: input.email,
+              ...(turnstileToken ? { turnstileToken } : {}),
+              platform: 'desktop',
+              ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+            });
+            return {
+              ok: res.ok ?? true,
+              expiresInSec: res.expiresInSec,
+              ...(typeof res.retryAfterSec === 'number' ? { retryAfterSec: res.retryAfterSec } : {}),
+              ...(res.requestTag ? { requestTag: res.requestTag } : {}),
+            };
+          } catch (err) {
+            const challenge = parseOtpChallengeError(err);
+            if (challenge && deps.solveOtpChallenge && challengeAttempts < 2) {
+              challengeAttempts += 1;
+              const solvedToken = await deps.solveOtpChallenge({
+                controlPlaneUrl,
+                challengeUrl: challenge.challengeUrl,
+                siteKey: challenge.siteKey,
+                reason: challenge.reason,
+              });
+              if (!solvedToken) {
+                return { ok: false, error: 'CHALLENGE_CANCELLED' };
+              }
+              turnstileToken = solvedToken;
+              continue;
+            }
+            const retryAfterSec = parseOtpRateLimitRetryAfter(err);
+            return {
+              ok: false,
+              ...(retryAfterSec !== null ? { retryAfterSec } : {}),
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
       } catch (err) {
         return {
           ok: false,

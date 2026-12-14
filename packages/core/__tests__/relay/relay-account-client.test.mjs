@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   base64ToBytes,
+  buildOtpChallengeUrl,
   bytesToHex,
   convertWsToHttpUrl,
   createRelayAccountClient,
@@ -10,6 +11,9 @@ import {
   detectWebsocketScheme,
   hexToBytes,
   normalizeControlPlaneUrl,
+  parseOtpChallengeCallbackUrl,
+  parseOtpChallengeError,
+  parseOtpRateLimitRetryAfter,
   RelayAccountError,
 } from '../../dist/index.js';
 
@@ -265,4 +269,159 @@ test('RelayAccountClient executes login, getMe, authorizeDevice, assignClientTic
     (err) => err instanceof RelayAccountError && err.status === 500 && err.code === 'HTTP_500',
   );
   assert.equal(calls.length, 18);
+});
+
+test('OTP step-up challenge helpers: requestOtp metadata, error parsers, URL builder, and callback parsers', async () => {
+  const seen = [];
+  let mode = 'challenge';
+  const client = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      seen.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+      if (mode === 'challenge') {
+        return new Response(
+          JSON.stringify({
+            error: 'CHALLENGE_REQUIRED',
+            reason: 'EMAIL_RESEND',
+            challengeUrl: '/auth/challenge',
+            siteKey: '0x4AAA_SITE',
+          }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (mode === 'captcha_failed') {
+        return new Response(
+          JSON.stringify({ error: 'CAPTCHA_FAILED', siteKey: '0x4AAA_SITE' }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (mode === 'rate_limit') {
+        return new Response(
+          JSON.stringify({ error: 'OTP_RATE_LIMITED', reason: 'COOLDOWN', retryAfterSec: 42 }),
+          { status: 429, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: '7K2P' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+
+  await assert.rejects(
+    () => client.requestOtp({ email: 'u@example.com', platform: 'desktop', appVersion: '0.1.4' }),
+    (err) => {
+      const info = parseOtpChallengeError(err);
+      assert.deepEqual(info, {
+        reason: 'EMAIL_RESEND',
+        challengeUrl: '/auth/challenge',
+        siteKey: '0x4AAA_SITE',
+        isRetryAfterFailure: false,
+      });
+      assert.equal(parseOtpRateLimitRetryAfter(err), null);
+      return true;
+    },
+  );
+  assert.deepEqual(seen[0].body, {
+    email: 'u@example.com',
+    platform: 'desktop',
+    appVersion: '0.1.4',
+  });
+
+  mode = 'captcha_failed';
+  await assert.rejects(
+    () => client.requestOtp({ email: 'u@example.com', turnstileToken: 'bad-tok' }),
+    (err) => {
+      const info = parseOtpChallengeError(err);
+      assert.deepEqual(info, {
+        reason: 'CAPTCHA_FAILED',
+        challengeUrl: '/auth/challenge',
+        siteKey: '0x4AAA_SITE',
+        isRetryAfterFailure: true,
+      });
+      return true;
+    },
+  );
+  assert.equal(seen[1].body.turnstileToken, 'bad-tok');
+
+  mode = 'rate_limit';
+  await assert.rejects(
+    () => client.requestOtp({ email: 'u@example.com' }),
+    (err) => {
+      assert.equal(parseOtpChallengeError(err), null);
+      assert.equal(parseOtpRateLimitRetryAfter(err), 42);
+      return true;
+    },
+  );
+
+  mode = 'ok';
+  const okRes = await client.requestOtp({ email: 'u@example.com', turnstileToken: 'good-tok' });
+  assert.deepEqual(okRes, { ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: '7K2P' });
+
+  // Non-challenge errors & cross-bundle structural RelayAccountError variants
+  assert.equal(parseOtpChallengeError(new Error('plain')), null);
+  assert.equal(parseOtpChallengeError(new RelayAccountError('forbidden', 403, 'FORBIDDEN')), null);
+  assert.equal(parseOtpRateLimitRetryAfter(new RelayAccountError('locked', 429, 'OTP_LOCKED')), null);
+
+  const crossBundleChal = Object.assign(new Error('cb'), {
+    name: 'RelayAccountError',
+    status: 403,
+    code: 'CHALLENGE_REQUIRED',
+    details: { reason: 'IP_HIGH_FREQ', challengeUrl: 'https://cloud.hermesflux.com/auth/challenge', siteKey: 123 },
+  });
+  assert.deepEqual(parseOtpChallengeError(crossBundleChal), {
+    reason: 'IP_HIGH_FREQ',
+    challengeUrl: 'https://cloud.hermesflux.com/auth/challenge',
+    siteKey: '',
+    isRetryAfterFailure: false,
+  });
+
+  const crossBundleMissingFields = Object.assign(new Error('cb2'), { name: 'RelayAccountError' });
+  assert.equal(parseOtpChallengeError(crossBundleMissingFields), null);
+  const crossBundleBadTypes = Object.assign(new Error('cb3'), {
+    name: 'RelayAccountError',
+    status: '403',
+    code: 403,
+  });
+  assert.equal(parseOtpChallengeError(crossBundleBadTypes), null);
+  const crossBundleArrayDetails = Object.assign(new Error('cb4'), {
+    name: 'RelayAccountError',
+    status: 429,
+    code: 'OTP_RATE_LIMITED',
+    details: [],
+  });
+  assert.equal(parseOtpRateLimitRetryAfter(crossBundleArrayDetails), null);
+  const crossBundleRl = Object.assign(new Error('cb5'), {
+    name: 'RelayAccountError',
+    status: 429,
+    code: 'OTP_RATE_LIMITED',
+    details: { retryAfterSec: 18 },
+  });
+  assert.equal(parseOtpRateLimitRetryAfter(crossBundleRl), 18);
+
+  // buildOtpChallengeUrl enforces same-origin & safe scheme
+  assert.equal(
+    buildOtpChallengeUrl('https://cloud.hermesflux.com', '/auth/challenge', 'desktop'),
+    'https://cloud.hermesflux.com/auth/challenge?mode=desktop',
+  );
+  assert.equal(
+    buildOtpChallengeUrl('http://127.0.0.1:18787', '', 'mobile'),
+    'http://127.0.0.1:18787/auth/challenge?mode=mobile',
+  );
+  assert.throws(
+    () => buildOtpChallengeUrl('https://cloud.hermesflux.com', 'https://evil.example/auth/challenge', 'desktop'),
+    /cross-origin/,
+  );
+  assert.throws(
+    () => buildOtpChallengeUrl('http://192.168.1.10:18787', '/auth/challenge', 'desktop'),
+    /Unsafe OTP challenge URL scheme/,
+  );
+
+  // parseOtpChallengeCallbackUrl
+  assert.equal(parseOtpChallengeCallbackUrl('hermesflux-challenge://ok?token=ts_123', 'desktop'), 'ts_123');
+  assert.equal(parseOtpChallengeCallbackUrl('hermesflux-challenge://ok?token=', 'desktop'), null);
+  assert.equal(parseOtpChallengeCallbackUrl('https://cloud.hermesflux.com/ok?token=x', 'desktop'), null);
+  assert.equal(parseOtpChallengeCallbackUrl('hermesflux://auth/callback?challenge_token=mob_456', 'mobile'), 'mob_456');
+  assert.equal(parseOtpChallengeCallbackUrl('hermesflux://auth/callback?code=c_1', 'mobile'), null);
+  assert.equal(parseOtpChallengeCallbackUrl('not-a-url', 'mobile'), null);
+  assert.equal(parseOtpChallengeCallbackUrl('', 'desktop'), null);
 });

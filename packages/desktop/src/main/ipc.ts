@@ -47,6 +47,7 @@ import {
   type PreviewProtocolController,
 } from './previewProtocol';
 import { createDesktopRelayHostBridge } from './relayHostBridge';
+import { createElectronOtpChallengeSolver } from './otpChallengeWindow';
 import {
   createDesktopTelemetryStore,
   sendDesktopTelemetryPayload,
@@ -221,6 +222,29 @@ export function registerIpcHandlers(
   const relayAccountService = createDesktopRelayAccountService({
     relayBridge,
     getSecretStore,
+    appVersion: typeof app?.getVersion === 'function' ? app.getVersion() : undefined,
+    solveOtpChallenge: createElectronOtpChallengeSolver({
+      getParentWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
+      createWindow: (parent) =>
+        new BrowserWindow({
+          width: 420,
+          height: 360,
+          parent: parent ?? undefined,
+          modal: Boolean(parent),
+          show: true,
+          resizable: false,
+          minimizable: false,
+          maximizable: false,
+          autoHideMenuBar: true,
+          title: '安全验证 · Hermes Flux',
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+          },
+        }),
+    }),
   });
   ipcMain.removeHandler('relay:account-status');
   ipcMain.handle('relay:account-status', () => relayAccountService.getStatus());

@@ -11,6 +11,8 @@ import {
   getRelayRawSetCookieHeaders,
   hexToBytes,
   normalizeControlPlaneUrl,
+  parseOtpChallengeError,
+  parseOtpRateLimitRetryAfter,
   parseRelaySyntheticOrigin,
   RelayAccountError,
   type BinaryWsTransportFactory,
@@ -24,7 +26,11 @@ import {
   type RelayLoginResult,
   type RelayUsageSummary,
 } from '@hermes-flux/core';
-import { createMobileRelayBridge, type MobileRelayBridge } from './mobileRelayBridge';
+import {
+  createMobileRelayBridge,
+  type MobileOtpChallengeSolver,
+  type MobileRelayBridge,
+} from './mobileRelayBridge';
 
 const RELAY_IDENTITY_SECRET_KEY = 'relay:client-identity:v1';
 const RELAY_SESSION_SECRET_KEY = 'relay:account-session:v1';
@@ -99,7 +105,13 @@ export interface MobileRelayAccountService {
   requestOtp(input: {
     controlPlaneUrl?: string;
     email: string;
-  }): Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+  }): Promise<{
+    ok: boolean;
+    expiresInSec?: number;
+    retryAfterSec?: number;
+    requestTag?: string;
+    error?: string;
+  }>;
   verifyOtp(input: {
     controlPlaneUrl?: string;
     email: string;
@@ -171,7 +183,13 @@ export interface MobileRelayRuntime {
     relayRequestOtp(input: {
       controlPlaneUrl?: string;
       email: string;
-    }): Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+    }): Promise<{
+      ok: boolean;
+      expiresInSec?: number;
+      retryAfterSec?: number;
+      requestTag?: string;
+      error?: string;
+    }>;
     relayVerifyOtp(input: {
       controlPlaneUrl?: string;
       email: string;
@@ -462,6 +480,9 @@ export function createMobileRelayAccountService(deps: {
   accountClient?: RelayAccountClient;
   transportFactory?: BinaryWsTransportFactory;
   deviceLabel?: string;
+  platform?: string;
+  appVersion?: string;
+  solveOtpChallenge?: MobileOtpChallengeSolver;
   onDisconnectInstance?: (normInstanceId: string) => void;
   onLogout?: () => void;
 }): MobileRelayAccountService {
@@ -754,14 +775,48 @@ export function createMobileRelayAccountService(deps: {
     async requestOtp(input) {
       try {
         const controlPlaneUrl = normalizeControlPlaneUrl(input.controlPlaneUrl);
-        const res = await accountClient.requestOtp({
-          controlPlaneUrl,
-          email: input.email,
-        });
-        return {
-          ok: res.ok ?? true,
-          expiresInSec: res.expiresInSec,
-        };
+        let turnstileToken: string | undefined;
+        let challengeAttempts = 0;
+
+        while (true) {
+          try {
+            const res = await accountClient.requestOtp({
+              controlPlaneUrl,
+              email: input.email,
+              ...(turnstileToken ? { turnstileToken } : {}),
+              platform: deps.platform || 'mobile',
+              ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+            });
+            return {
+              ok: res.ok ?? true,
+              expiresInSec: res.expiresInSec,
+              ...(typeof res.retryAfterSec === 'number' ? { retryAfterSec: res.retryAfterSec } : {}),
+              ...(res.requestTag ? { requestTag: res.requestTag } : {}),
+            };
+          } catch (err) {
+            const challenge = parseOtpChallengeError(err);
+            if (challenge && deps.solveOtpChallenge && challengeAttempts < 2) {
+              challengeAttempts += 1;
+              const solvedToken = await deps.solveOtpChallenge({
+                controlPlaneUrl,
+                challengeUrl: challenge.challengeUrl,
+                siteKey: challenge.siteKey,
+                reason: challenge.reason,
+              });
+              if (!solvedToken) {
+                return { ok: false, error: 'CHALLENGE_CANCELLED' };
+              }
+              turnstileToken = solvedToken;
+              continue;
+            }
+            const retryAfterSec = parseOtpRateLimitRetryAfter(err);
+            return {
+              ok: false,
+              ...(retryAfterSec !== null ? { retryAfterSec } : {}),
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
       } catch (err) {
         return {
           ok: false,
@@ -1144,6 +1199,9 @@ export function createMobileRelayAccountService(deps: {
 export function createMobileRelayRuntime(deps: {
   filesystemApi: Pick<typeof Filesystem, 'readFile' | 'writeFile'>;
   deviceLabel: string;
+  platform?: string;
+  appVersion?: string;
+  solveOtpChallenge?: MobileOtpChallengeSolver;
   accountClient?: RelayAccountClient;
   transportFactory?: BinaryWsTransportFactory;
   nativeSecureStorage?: NativeSecureStoragePlugin;
@@ -1211,6 +1269,9 @@ export function createMobileRelayRuntime(deps: {
     accountClient: deps.accountClient,
     transportFactory: deps.transportFactory,
     deviceLabel: deps.deviceLabel,
+    platform: deps.platform,
+    appVersion: deps.appVersion,
+    solveOtpChallenge: deps.solveOtpChallenge,
     onDisconnectInstance: (normId) => {
       cookieJar.delete(normId);
     },

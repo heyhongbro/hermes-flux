@@ -283,6 +283,7 @@ async function buildAll() {
     nodeModuleTask('src/main/relayHostBridge.ts', 'dist/main/relayHostBridge.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/nodeBinaryWsTransport.ts', 'dist/main/nodeBinaryWsTransport.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/relayAccountService.ts', 'dist/main/relayAccountService.mjs', ['@hermes-flux/core']),
+    nodeModuleTask('src/main/otpChallengeWindow.ts', 'dist/main/otpChallengeWindow.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/workspaceFs.ts', 'dist/main/workspaceFs.mjs', null),
     nodeModuleTask('src/main/mediaStreamProtocol.ts', 'dist/main/mediaStreamProtocol.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/previewProtocol.ts', 'dist/main/previewProtocol.mjs', ['@hermes-flux/core']),

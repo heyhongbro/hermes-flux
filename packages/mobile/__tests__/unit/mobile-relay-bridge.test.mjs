@@ -24,7 +24,10 @@ import {
 } from '@hermes-flux/core';
 import {
   createCapacitorPlatformBridge,
+  createMobileOtpChallengeSolver,
+  createMobileRelayAccountService,
   createMobileRelayBridge,
+  parseChallengeDeepLink,
   parseDeepLinkCallback,
 } from '../../dist/capacitor-bridge.mjs';
 
@@ -945,4 +948,289 @@ test('CapacitorPlatformBridge supports probeOnly default 1200ms timeout, custom 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Mobile OTP step-up challenge: parseChallengeDeepLink, solver (appUrlOpen / cancel / error), and service retry', async () => {
+  assert.equal(
+    parseChallengeDeepLink('hermesflux://auth/callback?challenge_token=tok_mob_1'),
+    'tok_mob_1',
+  );
+  assert.equal(parseChallengeDeepLink('hermesflux://auth/callback?code=c_1'), null);
+
+  // 1. Solver resolves token on appUrlOpen (ignores non-challenge URL) and closes browser even if close throws
+  const openedUrls = [];
+  let browserClosed = 0;
+  let removedListeners = 0;
+  let urlListener = null;
+  let finishedListener = null;
+  const scheduled = [];
+
+  const solver = createMobileOtpChallengeSolver({
+    browser: {
+      async open({ url }) {
+        openedUrls.push(url);
+        urlListener?.({ url: 'hermesflux://auth/callback?code=not_a_challenge' });
+        urlListener?.({ url: 'hermesflux://auth/callback?challenge_token=mob_solved_1' });
+      },
+      async close() {
+        browserClosed += 1;
+        throw new Error('already closed');
+      },
+      async addListener(ev, fn) {
+        if (ev === 'browserFinished') finishedListener = fn;
+        return {
+          remove() {
+            removedListeners += 1;
+          },
+        };
+      },
+    },
+    app: {
+      async addListener(ev, fn) {
+        if (ev === 'appUrlOpen') urlListener = fn;
+        return {
+          remove() {
+            removedListeners += 1;
+          },
+        };
+      },
+    },
+    cancelGraceMs: 300,
+    timeoutMs: 120_000,
+    scheduleTimeout: (cb, ms) => {
+      const entry = { cb, ms, cleared: false };
+      scheduled.push(entry);
+      return entry;
+    },
+    clearScheduledTimeout: (h) => {
+      h.cleared = true;
+    },
+  });
+
+  const tok = await solver({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    challengeUrl: '/auth/challenge',
+    siteKey: '0x4AAA',
+    reason: 'EMAIL_RESEND',
+  });
+  assert.equal(tok, 'mob_solved_1');
+  assert.equal(openedUrls[0], 'https://cloud.hermesflux.com/auth/challenge?mode=mobile');
+  assert.equal(browserClosed, 1);
+  assert.equal(removedListeners, 2);
+  assert.equal(scheduled[0]?.cleared, true);
+
+  // 2. Grace timer on browserFinished and overall timeout
+  const graceScheduled = [];
+  const graceSolver = createMobileOtpChallengeSolver({
+    browser: {
+      async open() {
+        finishedListener?.();
+        finishedListener?.();
+        graceScheduled[1]?.cb();
+      },
+      async addListener(ev, fn) {
+        if (ev === 'browserFinished') finishedListener = fn;
+        return { remove() {} };
+      },
+    },
+    app: {
+      async addListener(ev, fn) {
+        if (ev === 'appUrlOpen') urlListener = fn;
+        return { remove() {} };
+      },
+    },
+    cancelGraceMs: 300,
+    timeoutMs: 60_000,
+    scheduleTimeout: (cb, ms) => {
+      const entry = { cb, ms, cleared: false };
+      graceScheduled.push(entry);
+      return entry;
+    },
+    clearScheduledTimeout: (h) => {
+      h.cleared = true;
+    },
+  });
+  assert.equal(
+    await graceSolver({
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      challengeUrl: '/auth/challenge',
+      siteKey: '0x4AAA',
+      reason: 'IP_HIGH_FREQ',
+    }),
+    null,
+  );
+  assert.equal(graceScheduled[0]?.cleared, true);
+
+  // 3. Overall timeout fires when user abandons
+  const timeoutScheduled = [];
+  const timeoutSolver = createMobileOtpChallengeSolver({
+    browser: {
+      async open() {
+        timeoutScheduled[0]?.cb();
+      },
+      async addListener(ev, fn) {
+        if (ev === 'browserFinished') finishedListener = fn;
+        return { remove() {} };
+      },
+    },
+    app: {
+      async addListener() {
+        return { remove() {} };
+      },
+    },
+    cancelGraceMs: 0,
+    timeoutMs: 60_000,
+    scheduleTimeout: (cb, ms) => {
+      const entry = { cb, ms, cleared: false };
+      timeoutScheduled.push(entry);
+      return entry;
+    },
+    clearScheduledTimeout: (h) => {
+      h.cleared = true;
+    },
+  });
+  assert.equal(
+    await timeoutSolver({
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      challengeUrl: '/auth/challenge',
+      siteKey: '0x4AAA',
+      reason: 'GLOBAL_SHIELD',
+    }),
+    null,
+  );
+
+  // 4. Solver resolves null when browserFinished fires immediately (cancelGraceMs = 0)
+  const cancelSolver = createMobileOtpChallengeSolver({
+    browser: {
+      async open() {
+        finishedListener?.();
+      },
+      async addListener(ev, fn) {
+        if (ev === 'browserFinished') finishedListener = fn;
+        return { remove() {} };
+      },
+    },
+    app: {
+      async addListener() {
+        return { remove() {} };
+      },
+    },
+    cancelGraceMs: 0,
+    timeoutMs: 0,
+  });
+  assert.equal(
+    await cancelSolver({
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      challengeUrl: '/auth/challenge',
+      siteKey: '0x4AAA',
+      reason: 'IP_HIGH_FREQ',
+    }),
+    null,
+  );
+
+  // 3. Solver resolves null if browser.open throws
+  const errorSolver = createMobileOtpChallengeSolver({
+    browser: {
+      async open() {
+        throw new Error('browser unavailable');
+      },
+      async addListener() {
+        return { remove() {} };
+      },
+    },
+    app: {
+      async addListener() {
+        return { remove() {} };
+      },
+    },
+    cancelGraceMs: 0,
+    timeoutMs: 0,
+  });
+  assert.equal(
+    await errorSolver({
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      challengeUrl: '/auth/challenge',
+      siteKey: '0x4AAA',
+      reason: 'GLOBAL_SHIELD',
+    }),
+    null,
+  );
+
+  // 4. MobileRelayAccountService retries requestOtp after challenge solved and propagates retryAfterSec/requestTag
+  const reqCalls = [];
+  let phase = 'challenge';
+  const accountClient = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      reqCalls.push({ url: String(url), body });
+      if (phase === 'challenge') {
+        phase = 'ok';
+        return new Response(
+          JSON.stringify({
+            error: 'CHALLENGE_REQUIRED',
+            reason: 'EMAIL_RESEND',
+            challengeUrl: '/auth/challenge',
+            siteKey: '0x4AAA',
+          }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (phase === 'rate_limit') {
+        return new Response(
+          JSON.stringify({ error: 'OTP_RATE_LIMITED', reason: 'COOLDOWN', retryAfterSec: 37 }),
+          { status: 429, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: 'M9K2' }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+
+  const secrets = new Map();
+  const svc = createMobileRelayAccountService({
+    relayBridge: createMobileRelayBridge(),
+    secretStore: {
+      async getSecret(k) { return secrets.get(k) ?? null; },
+      async setSecret(k, v) { secrets.set(k, v); return true; },
+      async deleteSecret(k) { return secrets.delete(k); },
+    },
+    accountClient,
+    platform: 'android',
+    appVersion: '0.1.4',
+    solveOtpChallenge: async () => 'mob_tok_xyz',
+  });
+
+  const okRes = await svc.requestOtp({ email: 'mob@example.com' });
+  assert.deepEqual(okRes, { ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: 'M9K2' });
+  assert.equal(reqCalls.length, 2);
+  assert.equal(reqCalls[0].body.platform, 'android');
+  assert.equal(reqCalls[0].body.appVersion, '0.1.4');
+  assert.equal(reqCalls[1].body.turnstileToken, 'mob_tok_xyz');
+
+  phase = 'rate_limit';
+  const rlRes = await svc.requestOtp({ email: 'mob@example.com' });
+  assert.equal(rlRes.ok, false);
+  assert.equal(rlRes.retryAfterSec, 37);
+
+  // User cancels challenge
+  const cancelSvc = createMobileRelayAccountService({
+    relayBridge: createMobileRelayBridge(),
+    secretStore: {
+      async getSecret() { return null; },
+      async setSecret() { return true; },
+      async deleteSecret() { return true; },
+    },
+    accountClient: createRelayAccountClient({
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ error: 'CHALLENGE_REQUIRED', siteKey: '0x4AAA' }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        ),
+    }),
+    solveOtpChallenge: async () => null,
+  });
+  const cancelled = await cancelSvc.requestOtp({ email: 'mob@example.com' });
+  assert.deepEqual(cancelled, { ok: false, error: 'CHALLENGE_CANCELLED' });
 });

@@ -31,8 +31,16 @@ import { Browser } from '@capacitor/browser';
 import { Share } from '@capacitor/share';
 import { App } from '@capacitor/app';
 import { Keyboard } from '@capacitor/keyboard';
-import { createMobileRelayBridge } from './mobileRelayBridge';
-export { createMobileRelayBridge, parseDeepLinkCallback } from './mobileRelayBridge';
+import {
+  createMobileOtpChallengeSolver,
+  createMobileRelayBridge,
+} from './mobileRelayBridge';
+export {
+  createMobileOtpChallengeSolver,
+  createMobileRelayBridge,
+  parseChallengeDeepLink,
+  parseDeepLinkCallback,
+} from './mobileRelayBridge';
 import { createMobileTelemetryStorage } from './telemetryStorage';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics } from '@capacitor/haptics';
@@ -265,7 +273,7 @@ export interface CapacitorBridgePluginOverrides {
   userAgent?: string;
   isPluginAvailable?: (name: string) => boolean;
   app?: Pick<typeof App, 'getInfo' | 'minimizeApp' | 'addListener'>;
-  browser?: Pick<typeof Browser, 'open' | 'addListener'>;
+  browser?: Pick<typeof Browser, 'open' | 'addListener'> & { close?: () => Promise<void> };
   keyboard?: Pick<typeof Keyboard, 'addListener'>;
   statusBar?: Pick<typeof StatusBar, 'setStyle'>;
   haptics?: Pick<typeof Haptics, 'selectionChanged'>;
@@ -302,6 +310,12 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const relayRuntime = createMobileRelayRuntime({
     filesystemApi,
     deviceLabel: isAndroid ? 'hermes-android' : isIos ? 'hermes-ios' : 'hermes-mobile',
+    platform: isAndroid ? 'android' : isIos ? 'ios' : 'web',
+    appVersion: BUILD_FALLBACK_APP_VERSION,
+    solveOtpChallenge: createMobileOtpChallengeSolver({
+      browser: capBrowser,
+      app: capApp,
+    }),
     accountClient: overrides?.relayAccountClient,
     transportFactory: overrides?.relayTransportFactory,
     nativeSecureStorage: overrides?.relayNativeSecureStorage,
