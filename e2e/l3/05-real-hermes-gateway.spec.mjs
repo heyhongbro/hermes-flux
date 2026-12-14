@@ -120,13 +120,13 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
 
       const disabledPill = page.locator('.conn-pill[data-phase="disabled"]');
       await expect(disabledPill).toBeVisible({ timeout: 10_000 });
-      await expect(disabledPill).toContainText('所有网关已停用');
-      await expect(disabledPill).not.toContainText('连接已断开');
+      await expect(disabledPill).toContainText(/所有网关已停用|All gateways disabled/i);
+      await expect(disabledPill).not.toContainText(/连接已断开|disconnected/i);
 
       await openDesktopGatewaySettings(page);
       await switchBtn.click();
       await expect(switchBtn).toHaveAttribute('aria-checked', 'true');
-      await expect(page.locator('[data-testid^="gateway-item-"]').first()).toContainText('已连接', {
+      await expect(page.locator('[data-testid^="gateway-item-"]').first()).toContainText(/已连接|Connected/i, {
         timeout: 25_000,
       });
       await closeSettingsDialog(page);

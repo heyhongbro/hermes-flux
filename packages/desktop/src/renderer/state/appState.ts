@@ -312,6 +312,44 @@ export interface InitialStateParams {
   leftRailCollapsedDefault?: boolean;
 }
 
+export function readSystemLocaleTag(): string {
+  if (typeof navigator === 'undefined') return '';
+  const candidates =
+    Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages
+      : navigator.language
+        ? [navigator.language]
+        : [];
+  return candidates.find((item) => typeof item === 'string' && item.trim().length > 0)?.trim() || '';
+}
+
+/**
+ * Resolve initial UI language:
+ *   1. Saved user preference (`hermes_flux_lang`)
+ *   2. OS / browser preferred locales (`systemLocales` or `readSystemLocaleTag()`)
+ *   3. Chinese (`/^zh(?:$|[-_])/i`) -> 'zh'; all other languages or unknown -> 'en' fallback
+ */
+export function resolveInitialLang(
+  savedLang: string | null | undefined,
+  systemLocales?: readonly string[] | string | null,
+): 'zh' | 'en' {
+  if (savedLang === 'zh' || savedLang === 'en') {
+    return savedLang;
+  }
+  let primary = '';
+  if (systemLocales !== undefined) {
+    const candidates = Array.isArray(systemLocales)
+      ? systemLocales
+      : typeof systemLocales === 'string'
+        ? [systemLocales]
+        : [];
+    primary = candidates.find((item) => typeof item === 'string' && item.trim().length > 0)?.trim() || '';
+  } else {
+    primary = readSystemLocaleTag();
+  }
+  return /^zh(?:$|[-_])/i.test(primary) ? 'zh' : 'en';
+}
+
 export function createInitialState(params: InitialStateParams): AppState {
   // 【设计意图】冷启动读取外观/网关偏好，任何单键失败都必须降级为默认值而非中断初始化。
   // 【防范历史坑】Chromium/Electron 在站点数据被禁用或 opaque origin 下访问 localStorage 会抛
@@ -338,7 +376,7 @@ export function createInitialState(params: InitialStateParams): AppState {
   return {
     platform: params.platform,
     theme: resolveSkinId(savedTheme),
-    lang: savedLang === 'en' ? 'en' : 'zh',
+    lang: resolveInitialLang(savedLang),
     isMaximized: false,
     isFullScreen: false,
     leftRailCollapsed: params.leftRailCollapsedDefault ?? false,

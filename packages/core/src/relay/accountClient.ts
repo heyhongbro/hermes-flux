@@ -246,6 +246,7 @@ export interface RelayAccountClient {
     turnstileToken?: string;
     platform?: string;
     appVersion?: string;
+    locale?: string;
   }): Promise<RelayOtpRequestResult>;
   verifyOtp(input: {
     controlPlaneUrl?: string;
@@ -413,11 +414,12 @@ async function callControlPlane<T>(
     path: string;
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     sessionToken?: string;
+    extraHeaders?: Record<string, string>;
     body?: Record<string, unknown>;
   },
 ): Promise<T> {
   const base = normalizeControlPlaneUrl(opts.controlPlaneUrl);
-  const headers: Record<string, string> = { accept: 'application/json' };
+  const headers: Record<string, string> = { accept: 'application/json', ...opts.extraHeaders };
   if (opts.sessionToken !== undefined) {
     headers.authorization = `Bearer ${opts.sessionToken}`;
   }
@@ -459,10 +461,15 @@ export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): R
       if (input.appVersion && input.appVersion.trim()) {
         body.appVersion = input.appVersion.trim();
       }
+      const trimmedLocale = input.locale?.trim();
+      if (trimmedLocale) {
+        body.locale = trimmedLocale;
+      }
       return callControlPlane<RelayOtpRequestResult>(fetchImpl, {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/otp/request',
         method: 'POST',
+        ...(trimmedLocale ? { extraHeaders: { 'accept-language': trimmedLocale } } : {}),
         body,
       });
     },

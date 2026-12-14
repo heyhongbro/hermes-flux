@@ -496,9 +496,11 @@ export function createSettingsRelayController(
         }
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
+        const locale = deps.getState().lang === 'zh' ? 'zh-CN' : 'en-US';
         const res = await requestOtp({
           controlPlaneUrl: input.controlPlaneUrl,
           email: input.email,
+          locale,
         });
         if (!res.ok) {
           const msg = res.error || deps.t('settings.cloudOtpSendFailed');

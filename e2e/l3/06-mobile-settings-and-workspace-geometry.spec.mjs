@@ -124,7 +124,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('gateway-choice-local-btn').click();
       await expect(page.getByTestId('gateway-direct-subpage')).toBeVisible();
       await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
-      await expect(page.locator('.m-float-back-bar__title')).toContainText('添加直连网关');
+      await expect(page.locator('.m-float-back-bar__title')).toContainText(/添加直连网关|Add Direct Gateway/i);
       await page.getByTestId('gateway-direct-add-endpoint-btn').click();
       await expect(page.getByTestId('gateway-direct-endpoint-row-1')).toBeVisible();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll');
@@ -136,7 +136,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('gateway-form-password').fill(gwB.password);
       await page.getByTestId('gateway-form-save').click();
       await expect(page.getByTestId('gateway-direct-subpage')).toHaveCount(0, { timeout: 15_000 });
-      await expect(page.locator('.m-float-back-bar__title')).toContainText('网关连接');
+      await expect(page.locator('.m-float-back-bar__title')).toContainText(/网关连接|Gateway Connection/i);
 
       // 5. Open Manage subpage for MobB -> single top-left back bar shows `MobB`, labeled switch row sits cleanly inside card, top back pops to Gateway list
       const mobBRow = page.locator('[data-testid^="gateway-item-"]', { hasText: 'MobB' });
@@ -153,7 +153,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('mobile-settings-back').click();
       await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toHaveCount(0);
       await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
-      await expect(page.locator('.m-float-back-bar__title')).toContainText('网关连接');
+      await expect(page.locator('.m-float-back-bar__title')).toContainText(/网关连接|Gateway Connection/i);
 
       guard.assertClean();
     } finally {

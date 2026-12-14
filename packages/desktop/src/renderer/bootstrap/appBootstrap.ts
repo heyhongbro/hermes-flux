@@ -34,7 +34,7 @@ import {
   setLocale,
   type FontPreferences,
 } from '@hermes-flux/ui';
-import type { AppState } from '../state/appState.js';
+import { readSystemLocaleTag, type AppState } from '../state/appState.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import { hydrateSingleGatewaySecret } from '../gateway/gatewayRegistryStore.js';
 
@@ -651,6 +651,8 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
 
     logBoot({
       theme: state.theme,
+      lang: state.lang,
+      systemLocale: readSystemLocaleTag(),
       platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
       electron: typeof navigator !== 'undefined' ? navigator.userAgent.includes('Electron') : false,
     });

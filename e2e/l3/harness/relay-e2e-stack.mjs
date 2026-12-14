@@ -168,6 +168,7 @@ export async function startRelayE2EStack(opts = {}) {
     httpRequests: 0,
     wsOpens: 0,
     wsMessages: 0,
+    otpRequests: [],
   };
 
   // --- 1. Noise_IK + Yamux POP WebSocket server ---
@@ -535,9 +536,40 @@ export async function startRelayE2EStack(opts = {}) {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept-Language',
       });
       res.end();
+      return;
+    }
+
+    if (req.method === 'POST' && p === '/v1/auth/otp/request') {
+      const body = await readJsonReqBody(req);
+      const rawLocale = typeof body.locale === 'string' && body.locale.trim()
+        ? body.locale.trim()
+        : String(req.headers['accept-language'] || '').split(',')[0]?.split(';')[0]?.trim() || '';
+      const resolvedLocale = /^zh(?:$|[-_])/i.test(rawLocale) ? 'zh-CN' : 'en-US';
+      stats.otpRequests.push({
+        email: String(body.email || '').trim().toLowerCase(),
+        locale: typeof body.locale === 'string' ? body.locale.trim() : '',
+        acceptLanguage: String(req.headers['accept-language'] || ''),
+        platform: typeof body.platform === 'string' ? body.platform.trim() : '',
+        turnstileToken: typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '',
+        resolvedLocale,
+      });
+      return send(200, {
+        ok: true,
+        expiresInSec: 300,
+        retryAfterSec: 60,
+        requestTag: 'E2E1',
+        resolvedLocale,
+      });
+    }
+
+    if (req.method === 'GET' && p === '/auth/challenge') {
+      const langParam = String(u.searchParams.get('lang') || '');
+      const resolvedLocale = /^zh(?:$|[-_])/i.test(langParam) ? 'zh-CN' : 'en-US';
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!DOCTYPE html><html lang="${resolvedLocale}"><body><h1>${resolvedLocale === 'zh-CN' ? '安全人机验证' : 'Security Verification'}</h1></body></html>`);
       return;
     }
 

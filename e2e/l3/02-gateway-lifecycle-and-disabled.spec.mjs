@@ -41,10 +41,10 @@ test.describe('L3 02 · Gateway Lifecycle, All-Disabled Guard & Last Gateway Del
       // 2. Stage ConnectionStatusPill must show `所有网关已停用` + `前往开启` and NEVER `连接已断开` or `重试`
       const disabledPill = page.locator('.conn-pill[data-phase="disabled"]');
       await expect(disabledPill).toBeVisible();
-      await expect(disabledPill).toContainText('所有网关已停用');
-      await expect(disabledPill.locator('.conn-pill__action')).toContainText('前往开启');
-      await expect(disabledPill).not.toContainText('连接已断开');
-      await expect(disabledPill).not.toContainText('重试');
+      await expect(disabledPill).toContainText(/所有网关已停用|All gateways disabled/i);
+      await expect(disabledPill.locator('.conn-pill__action')).toContainText(/前往开启|Enable/i);
+      await expect(disabledPill).not.toContainText(/连接已断开|disconnected/i);
+      await expect(disabledPill).not.toContainText(/重试|Retry/i);
 
       // 3. Reset request counters & wait past reconnect backoff window to prove zero unsolicited reconnects
       gw.resetRequestCounts();
@@ -63,7 +63,7 @@ test.describe('L3 02 · Gateway Lifecycle, All-Disabled Guard & Last Gateway Del
       // 5. Re-enable gateway -> disabled pill disappears and gateway connects
       await switchBtn.click();
       await expect(switchBtn).toHaveAttribute('aria-checked', 'true');
-      await expect(page.locator('[data-testid^="gateway-item-"]').first()).toContainText('已连接', {
+      await expect(page.locator('[data-testid^="gateway-item-"]').first()).toContainText(/已连接|Connected/i, {
         timeout: 15_000,
       });
       await closeSettingsDialog(page);

@@ -94,6 +94,7 @@ export interface DesktopRelayAccountService {
   requestOtp(input: {
     controlPlaneUrl?: string;
     email: string;
+    locale?: string;
   }): Promise<{
     ok: boolean;
     expiresInSec?: number;
@@ -494,6 +495,7 @@ export function createDesktopRelayAccountService(deps: {
               ...(turnstileToken ? { turnstileToken } : {}),
               platform: 'desktop',
               ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+              ...(input.locale?.trim() ? { locale: input.locale.trim() } : {}),
             });
             return {
               ok: res.ok ?? true,

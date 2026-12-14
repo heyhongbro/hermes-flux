@@ -1256,11 +1256,12 @@ test('TC-SW-P0-06: Mobile OTP step-up challenge: parseChallengeDeepLink, solver 
     solveOtpChallenge: async () => 'mob_tok_xyz',
   });
 
-  const okRes = await svc.requestOtp({ email: 'mob@example.com' });
+  const okRes = await svc.requestOtp({ email: 'mob@example.com', locale: 'zh-CN' });
   assert.deepEqual(okRes, { ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: 'M9K2' });
   assert.equal(reqCalls.length, 2);
   assert.equal(reqCalls[0].body.platform, 'android');
   assert.equal(reqCalls[0].body.appVersion, '0.1.4');
+  assert.equal(reqCalls[0].body.locale, 'zh-CN');
   assert.equal(reqCalls[1].body.turnstileToken, 'mob_tok_xyz');
 
   phase = 'rate_limit';
@@ -1330,4 +1331,34 @@ test('TC-SW-P0-06: Mobile OTP step-up challenge: parseChallengeDeepLink, solver 
     ok: false,
     error: 'Relay control plane error (403): CHALLENGE_REQUIRED',
   });
+
+  // Document lang fallback when input.locale is omitted on mobile
+  const docCalls = [];
+  const docSvc = createMobileRelayAccountService({
+    relayBridge: createMobileRelayBridge(),
+    secretStore: {
+      async getSecret() { return null; },
+      async setSecret() { return true; },
+      async deleteSecret() { return true; },
+    },
+    accountClient: createRelayAccountClient({
+      fetchImpl: async (_url, init) => {
+        docCalls.push(JSON.parse(String(init?.body || '{}')));
+        return new Response(JSON.stringify({ ok: true, expiresInSec: 300 }), { status: 200 });
+      },
+    }),
+  });
+  const hadDoc = 'document' in globalThis;
+  const savedDoc = globalThis.document;
+  try {
+    globalThis.document = { documentElement: { lang: 'en-US' } };
+    await docSvc.requestOtp({ email: 'doc-en@example.com' });
+    globalThis.document = { documentElement: { lang: '' } };
+    await docSvc.requestOtp({ email: 'doc-empty@example.com' });
+  } finally {
+    if (hadDoc) globalThis.document = savedDoc;
+    else delete globalThis.document;
+  }
+  assert.equal(docCalls[0].locale, 'en-US');
+  assert.equal(docCalls[1].locale, undefined);
 });

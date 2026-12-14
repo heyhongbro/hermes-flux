@@ -375,7 +375,7 @@ test('createDesktopRelaySocketFactory and createSettingsRelayController handle r
   assert.equal(earlyOpened, true);
 
   let savedConfigs = [];
-  const state = { settingsGatewayId: '', profileName: 'default' };
+  const state = { settingsGatewayId: '', profileName: 'default', lang: 'zh' };
   let loginOk = true;
   let connectOk = true;
   let singleConnectCalls = 0;
@@ -1378,7 +1378,7 @@ test('createSettingsRelayController handles OTP, bindingCode, rename, unbind, re
   let savedConfigs = [];
   const disconnectedInstances = [];
   const syncedPayloads = [];
-  const state = { settingsGatewayId: '', profileName: 'default' };
+  const state = { settingsGatewayId: '', profileName: 'default', lang: 'zh' };
   const baseUser = { userId: 'u_otp', email: 'otp@test.com', displayName: 'OTP User', policyId: 'pro', disabled: false, hasPassword: false, createdAtMs: 1 };
   const devicesInit = [{ deviceId: 'dev_1', userId: 'u_otp', instanceId: 'inst_c1', clientPubKeyHex: 'aa'.repeat(32), label: 'Laptop', revokedAtMs: null, revocationEpoch: 0 }];
   let currentDevices = devicesInit;
@@ -1392,10 +1392,14 @@ test('createSettingsRelayController handles OTP, bindingCode, rename, unbind, re
     deviceId: 'dev_1', clientPubKeyHex: 'aa'.repeat(32),
     usage: { monthlyBytes: 2048, limitBytes: 102400 }, instances, devices: currentDevices,
   });
+  const otpReqInputs = [];
   const ctrl = createSettingsRelayController({
     getState: () => state,
     getDesktopApi: () => ({
-      relayRequestOtp: async () => ({ ok: true, expiresInSec: 300 }),
+      relayRequestOtp: async (inp) => {
+        otpReqInputs.push(inp);
+        return { ok: true, expiresInSec: 300 };
+      },
       relayVerifyOtp: async () => ({ ok: true, status: makeStatus([makeInst('Home Mac')]) }),
       relayCreatePreAuthKey: async ({ ttlSec }) => ({ ok: true, preAuthKey: 'pak_test_999', expiresAtMs: Date.now() + 60_000, ttlSec }),
       relayRenameInstance: async ({ displayName }) => ({ ok: true, status: makeStatus([makeInst(displayName)]) }),
@@ -1412,6 +1416,11 @@ test('createSettingsRelayController handles OTP, bindingCode, rename, unbind, re
   });
 
   assert.deepEqual(await ctrl.actions.onRelayRequestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'otp@test.com' }), { ok: true, expiresInSec: 300 });
+  state.lang = 'en';
+  assert.deepEqual(await ctrl.actions.onRelayRequestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'otp-en@test.com' }), { ok: true, expiresInSec: 300 });
+  assert.equal(otpReqInputs[0]?.locale, 'zh-CN');
+  assert.equal(otpReqInputs[1]?.locale, 'en-US');
+  state.lang = 'zh';
   const otpVer = await ctrl.actions.onRelayVerifyOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'otp@test.com', code: '123456' });
   assert.equal(otpVer.ok, true);
   let snap = ctrl.getSnapshot();

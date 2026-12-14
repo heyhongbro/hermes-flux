@@ -276,7 +276,11 @@ test('TC-SW-P0-05: OTP step-up challenge helpers: requestOtp metadata, error par
   let mode = 'challenge';
   const client = createRelayAccountClient({
     fetchImpl: async (url, init) => {
-      seen.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+      seen.push({
+        url: String(url),
+        headers: init?.headers || {},
+        body: JSON.parse(String(init?.body || '{}')),
+      });
       if (mode === 'challenge') {
         return new Response(
           JSON.stringify({
@@ -457,6 +461,11 @@ test('TC-SW-P0-05: OTP step-up challenge helpers: requestOtp metadata, error par
   assert.equal(parseOtpChallengeCallbackUrl('not-a-url', 'mobile'), null);
   assert.equal(parseOtpChallengeCallbackUrl('', 'desktop'), null);
 
-  await client.requestOtp({ email: 'ws@example.com', turnstileToken: '   ', platform: '   ', appVersion: '   ' });
+  await client.requestOtp({ email: 'ws@example.com', turnstileToken: '   ', platform: '   ', appVersion: '   ', locale: '   ' });
   assert.deepEqual(seen[seen.length - 1].body, { email: 'ws@example.com' });
+  assert.equal(seen[seen.length - 1].headers['accept-language'], undefined);
+
+  await client.requestOtp({ email: 'loc@example.com', locale: '  en-US  ' });
+  assert.deepEqual(seen[seen.length - 1].body, { email: 'loc@example.com', locale: 'en-US' });
+  assert.equal(seen[seen.length - 1].headers['accept-language'], 'en-US');
 });

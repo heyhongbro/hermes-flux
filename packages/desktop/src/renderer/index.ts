@@ -1456,7 +1456,11 @@ const appBootstrap = createAppBootstrap({
   onAppPause: foregroundSyncCoordinator.onAppPause,
   onNetworkOffline: gatewayEventDispatcher.markNetworkOffline,
   syncSystemWindow: () => titlebarController.syncSystemWindow(), fontPreferences,
-  logBoot: (info) => logApp.info('renderer boot', { level: getLogLevel(), ...info }),
+  logBoot: (info) =>
+    logApp.info(
+      `renderer boot lang=${info.lang} systemLocale=${info.systemLocale}`,
+      { level: getLogLevel(), ...info },
+    ),
   logLayoutShift: (info) => logScroll.debug('layout shift', { ...info, streaming: state.isStreaming }),
 });
 

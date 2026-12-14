@@ -166,19 +166,70 @@ async function runRelayWebViewE2E(deviceId) {
     runAdb(['reverse', `tcp:${stack.controlPlanePort}`, `tcp:${stack.controlPlanePort}`], { deviceId });
     runAdb(['reverse', `tcp:${stack.popPort}`, `tcp:${stack.popPort}`], { deviceId });
 
-    // Relaunch fresh Activity to inspect clean WebView state
+    // 0a. Clear app data for clean cold-start Android OS-locale auto-detection check
+    runAdb(['shell', 'pm', 'clear', 'com.hermesflux.app'], { deviceId });
+    runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
+    socketName = await waitForWebViewDevtoolsSocket(deviceId);
+    runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
+    cdpClient = await connectCdpPage(cdpPort);
+
+    for (let i = 0; i < 20; i += 1) {
+      const ready = await cdpClient.evalExpr('Boolean(window.hermesDesktop?.relayRequestOtp)');
+      if (ready) break;
+      await sleep(500);
+    }
+
+    const osLocaleBoot = await cdpClient.evalExpr(`(async () => {
+      const docLang = document.documentElement.lang;
+      const navLang = navigator.language || '';
+      const otpRes = await window.hermesDesktop.relayRequestOtp({
+        email: 'android-en@example.com',
+        controlPlaneUrl: ${JSON.stringify(stack.controlPlaneUrl)},
+        locale: docLang,
+      });
+      return { docLang, navLang, otpRes };
+    })()`);
+    const expectedAndroidDefault = /^zh(?:$|[-_])/i.test(osLocaleBoot.navLang) ? 'zh-CN' : 'en-US';
+    assert.equal(osLocaleBoot.docLang, expectedAndroidDefault, 'Android WebView cold start must follow OS locale with en-US fallback');
+    assert.equal(osLocaleBoot.otpRes?.ok, true, 'Android cold-start relayRequestOtp failed');
+
+    // 0b. Persist manual zh override across full Android Activity restart
+    await cdpClient.evalExpr("localStorage.setItem('hermes_flux_lang', 'zh');");
+    try { cdpClient.ws.close(); } catch {}
+    cdpClient = null;
+    try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
+
     runAdb(['shell', 'am', 'force-stop', 'com.hermesflux.app'], { deviceId });
     runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
     socketName = await waitForWebViewDevtoolsSocket(deviceId);
     runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
     cdpClient = await connectCdpPage(cdpPort);
 
-    // Wait for window.hermesDesktop Capacitor bridge injection
     for (let i = 0; i < 20; i += 1) {
-      const ready = await cdpClient.evalExpr('Boolean(window.hermesDesktop?.relayLogin)');
+      const ready = await cdpClient.evalExpr('Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp)');
       if (ready) break;
       await sleep(500);
     }
+
+    const zhOverrideCheck = await cdpClient.evalExpr(`(async () => {
+      const docLang = document.documentElement.lang;
+      const otpRes = await window.hermesDesktop.relayRequestOtp({
+        email: 'android-zh@example.com',
+        controlPlaneUrl: ${JSON.stringify(stack.controlPlaneUrl)},
+        locale: docLang,
+      });
+      return { docLang, otpRes };
+    })()`);
+    assert.equal(zhOverrideCheck.docLang, 'zh-CN', 'Android WebView manual zh preference must persist over OS locale');
+    assert.equal(zhOverrideCheck.otpRes?.ok, true, 'Android zh relayRequestOtp failed');
+    const otpStats = stack.getStats().otpRequests;
+    assert.equal(otpStats[0]?.resolvedLocale, expectedAndroidDefault);
+    assert.equal(otpStats[1]?.resolvedLocale, 'zh-CN');
+    console.log('  ✔ Android WebView OS-locale & OTP localization E2E PASSED:', {
+      navLang: osLocaleBoot.navLang,
+      coldStart: osLocaleBoot.docLang,
+      override: zhOverrideCheck.docLang,
+    });
 
     // 1. Verify synthetic relay WS URLs bypass GatewayWsProxyServer rewrite
     const proxiedSynthetic = await cdpClient.evalExpr(

@@ -7,7 +7,7 @@ name: Relay E2E (All Clients)
 
 on:
   push:
-    branches: [main, 'dev/**']
+    branches: [main, 'dev/**', 'feat/**']
   pull_request:
     branches: [main, 'dev/**']
   schedule:
@@ -32,7 +32,9 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
 
       - name: Verify workspace links
         run: node scripts/gates/verify-workspace-links.mjs
@@ -81,7 +83,9 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
 
       - name: Verify workspace links
         run: node scripts/gates/verify-workspace-links.mjs
@@ -92,20 +96,22 @@ jobs:
       - name: Build mobile assets for unit tests
         run: npm run build:mobile:assets
 
-      - name: Run Electron Relay-Only E2E (Linux xvfb)
+      - name: Run Electron Relay-Only & OS-Locale E2E (Linux xvfb)
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           set -euo pipefail
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-os-locale-e2e.mjs
 
-      - name: Run Electron Relay-Only E2E (Windows / macOS)
+      - name: Run Electron Relay-Only & OS-Locale E2E (Windows / macOS)
         if: matrix.os != 'ubuntu-latest'
-        run: node scripts/e2e/run-electron-relay-e2e.mjs
+        run: |
+          node scripts/e2e/run-electron-relay-e2e.mjs
+          node scripts/e2e/run-electron-os-locale-e2e.mjs
 
   relay-android-emulator:
     name: Relay E2E · Android Emulator (WebView CDP)
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e-mobile')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -122,7 +128,9 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
 
       - name: Verify workspace links
         run: node scripts/gates/verify-workspace-links.mjs
@@ -170,7 +178,6 @@ jobs:
 
   relay-ios-simulator:
     name: Relay E2E · iOS Simulator
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e-mobile')
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
@@ -182,7 +189,9 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci --ignore-scripts
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
 
       - name: Verify workspace links
         run: node scripts/gates/verify-workspace-links.mjs
@@ -198,16 +207,6 @@ jobs:
           cd packages/mobile
           npx cap sync ios
 
-      - name: Build & boot iOS Simulator app smoke check
+      - name: Build & verify iOS Simulator app (launch + OS locale auto-detection)
         shell: bash
-        run: |
-          set -euo pipefail
-          cd packages/mobile/ios/App
-          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build
-          UDID="$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([A-F0-9-]+)\).*/\1/')"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" build/DerivedData/Build/Products/Debug-iphonesimulator/App.app
-          xcrun simctl launch "$UDID" com.hermesflux.app
-          sleep 3
-          xcrun simctl terminate "$UDID" com.hermesflux.app || true
+        run: node scripts/e2e/run-ios-sim-locale-e2e.mjs

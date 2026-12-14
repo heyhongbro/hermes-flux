@@ -105,6 +105,7 @@ export interface MobileRelayAccountService {
   requestOtp(input: {
     controlPlaneUrl?: string;
     email: string;
+    locale?: string;
   }): Promise<{
     ok: boolean;
     expiresInSec?: number;
@@ -780,12 +781,16 @@ export function createMobileRelayAccountService(deps: {
 
         while (true) {
           try {
+            const effectiveLocale =
+              input.locale?.trim() ||
+              (typeof document !== 'undefined' ? document.documentElement?.lang?.trim() : '');
             const res = await accountClient.requestOtp({
               controlPlaneUrl,
               email: input.email,
               ...(turnstileToken ? { turnstileToken } : {}),
               platform: deps.platform || 'mobile',
               ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+              ...(effectiveLocale ? { locale: effectiveLocale } : {}),
             });
             return {
               ok: res.ok ?? true,

@@ -14,7 +14,9 @@ import assert from 'node:assert/strict';
 import {
   createInitialState,
   readPresenceLayout,
+  readSystemLocaleTag,
   resolveActiveWorkspaceCwd,
+  resolveInitialLang,
   PRESENCE_LAYOUT_STORAGE_KEY,
 } from '../../dist/renderer/state/appState.mjs';
 
@@ -296,5 +298,50 @@ test('AppState 领域状态模型测试', async (t) => {
       }),
       '/ws/gw1-proj',
     );
+  });
+
+  await t.test('7. resolveInitialLang 尊重手动选择并在首次启动按系统语言解析（中文->zh，非中文/缺失->en 兜底）', () => {
+    assert.equal(resolveInitialLang('zh', ['en-US']), 'zh');
+    assert.equal(resolveInitialLang('en', ['zh-CN']), 'en');
+    assert.equal(resolveInitialLang(null, ['zh-CN', 'en-US']), 'zh');
+    assert.equal(resolveInitialLang(undefined, ['zh-Hans-SG']), 'zh');
+    assert.equal(resolveInitialLang(null, 'zh-TW'), 'zh');
+    assert.equal(resolveInitialLang(null, ['en-US']), 'en');
+    assert.equal(resolveInitialLang(null, ['ja-JP', 'zh-CN']), 'en');
+    assert.equal(resolveInitialLang(null, ['fr-FR']), 'en');
+    assert.equal(resolveInitialLang(null, []), 'en');
+    assert.equal(resolveInitialLang(null, '   '), 'en');
+    assert.equal(resolveInitialLang(null, null), 'en');
+
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    try {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { languages: ['ja-JP'], language: 'ja-JP' },
+      });
+      assert.equal(resolveInitialLang(null), 'en');
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { languages: [], language: 'zh-CN' },
+      });
+      assert.equal(resolveInitialLang(null), 'zh');
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {},
+      });
+      assert.equal(resolveInitialLang(null), 'en');
+      assert.equal(readSystemLocaleTag(), '');
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: undefined,
+      });
+      assert.equal(readSystemLocaleTag(), '');
+    } finally {
+      if (prevDesc) {
+        Object.defineProperty(globalThis, 'navigator', prevDesc);
+      } else {
+        delete globalThis.navigator;
+      }
+    }
   });
 });

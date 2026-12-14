@@ -315,11 +315,12 @@ test('TC-SW-P0-06: DesktopRelayAccountService.requestOtp solves step-up challeng
     },
   });
 
-  const okRes = await svc.requestOtp({ email: 'desk@example.com' });
+  const okRes = await svc.requestOtp({ email: 'desk@example.com', locale: 'en-US' });
   assert.deepEqual(okRes, { ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: 'D8P2' });
   assert.equal(solveCount, 1);
   assert.equal(calls[0].body.platform, 'desktop');
   assert.equal(calls[0].body.appVersion, '0.1.4');
+  assert.equal(calls[0].body.locale, 'en-US');
   assert.equal(calls[1].body.turnstileToken, 'desk_tok_abc');
 
   // Cancelled challenge returns CHALLENGE_CANCELLED
