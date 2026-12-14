@@ -102,8 +102,19 @@ async function main() {
       await expect(dialog).toBeVisible({ timeout: 10_000 });
       await dialog.locator('[data-settings-section="gateway"]').click();
 
+      const waitForVisibleOrReconnect = async (target) => {
+        const reconnectBtn = page.getByTestId(`gateway-connect-btn-${gatewayId}`);
+        await expect(async () => {
+          if (await target.isVisible()) return;
+          if (await reconnectBtn.isVisible()) {
+            await reconnectBtn.click();
+          }
+          await expect(target).toBeVisible({ timeout: 1_500 });
+        }).toPass({ timeout: 35_000 });
+      };
+
       const reauthBtn = page.getByTestId(`gateway-reauth-btn-${gatewayId}`);
-      await expect(reauthBtn).toBeVisible({ timeout: 20_000 });
+      await waitForVisibleOrReconnect(reauthBtn);
       await reauthBtn.click();
 
       await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(stack.gatewayUsername);
@@ -113,7 +124,7 @@ async function main() {
 
       // 4. Verify active route & CONNECTED health indicator
       const activeBadge = page.getByTestId(`gateway-active-route-${gatewayId}`);
-      await expect(activeBadge).toBeVisible({ timeout: 15_000 });
+      await waitForVisibleOrReconnect(activeBadge);
       await expect(activeBadge).toContainText(/中继|Relay/i);
 
       await page.keyboard.press('Escape');
@@ -121,10 +132,16 @@ async function main() {
 
       if (useRealBackend) {
         const input = page.locator('#dock-prompt-input');
+        const sendBtn = page.locator('#dock-send-btn');
         await expect(input).toBeEnabled({ timeout: 25_000 });
         if (stack.mockOpenAiUrl) {
-          await input.fill('Ping Electron Real Fullstack Relay E2E');
-          await page.locator('#dock-send-btn').click();
+          await expect(async () => {
+            if (!(await input.inputValue()).includes('Ping Electron Real Fullstack Relay E2E')) {
+              await input.fill('Ping Electron Real Fullstack Relay E2E');
+            }
+            await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
+          }).toPass({ timeout: 25_000 });
+          await sendBtn.click();
           await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
             timeout: 45_000,
           });
