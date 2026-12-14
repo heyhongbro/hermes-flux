@@ -180,7 +180,7 @@ async function runRelayWebViewE2E(deviceId) {
       cdpClient = await connectCdpPage(cdpPort);
 
       for (let i = 0; i < 120; i += 1) {
-        const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && !document.querySelector('[data-boot-splash=\"true\"]'))");
+        const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && document.readyState === 'complete' && document.documentElement?.dataset?.appHidden !== undefined && document.getElementById('flux-app-root') && !document.querySelector('[data-boot-splash=\"true\"]'))");
         if (ready) break;
         await sleep(500);
       }
