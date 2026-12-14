@@ -37,6 +37,8 @@ export interface RelayPreAuthKeyResult {
 export interface RelayOtpRequestResult {
   readonly ok: boolean;
   readonly expiresInSec: number;
+  readonly retryAfterSec?: number;
+  readonly requestTag?: string;
 }
 
 export interface RelayAccountInstance {
@@ -92,12 +94,143 @@ export interface RelayAssignTicketResult {
 export class RelayAccountError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: Readonly<Record<string, unknown>>;
 
-  constructor(message: string, status: number, code: string) {
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    details?: Readonly<Record<string, unknown>>,
+  ) {
     super(message);
     this.name = 'RelayAccountError';
     this.status = status;
     this.code = code;
+    this.details = details;
+  }
+}
+
+export interface OtpChallengeRequiredInfo {
+  readonly reason: string;
+  readonly challengeUrl: string;
+  readonly siteKey: string;
+  readonly isRetryAfterFailure: boolean;
+}
+
+interface RelayAccountErrorLike {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+function asRelayAccountErrorLike(err: unknown): RelayAccountErrorLike | null {
+  if (err instanceof RelayAccountError) {
+    return err;
+  }
+  if (!(err instanceof Error) || err.name !== 'RelayAccountError') {
+    return null;
+  }
+  if (!('status' in err) || !('code' in err)) {
+    return null;
+  }
+  const status = (err as { status?: unknown }).status;
+  const code = (err as { code?: unknown }).code;
+  const rawDetails = 'details' in err ? (err as { details?: unknown }).details : undefined;
+  if (typeof status !== 'number' || typeof code !== 'string') {
+    return null;
+  }
+  const details =
+    rawDetails && typeof rawDetails === 'object' && !Array.isArray(rawDetails)
+      ? (rawDetails as Readonly<Record<string, unknown>>)
+      : undefined;
+  return { status, code, details };
+}
+
+export function parseOtpChallengeError(err: unknown): OtpChallengeRequiredInfo | null {
+  const parsed = asRelayAccountErrorLike(err);
+  if (!parsed || parsed.status !== 403) {
+    return null;
+  }
+  if (parsed.code !== 'CHALLENGE_REQUIRED' && parsed.code !== 'CAPTCHA_FAILED') {
+    return null;
+  }
+  const details = parsed.details ?? {};
+  const challengeUrl =
+    typeof details.challengeUrl === 'string' && details.challengeUrl.trim()
+      ? details.challengeUrl.trim()
+      : '/auth/challenge';
+  const siteKey = typeof details.siteKey === 'string' ? details.siteKey.trim() : '';
+  const reason =
+    typeof details.reason === 'string' && details.reason.trim()
+      ? details.reason.trim()
+      : parsed.code;
+  return {
+    reason,
+    challengeUrl,
+    siteKey,
+    isRetryAfterFailure: parsed.code === 'CAPTCHA_FAILED',
+  };
+}
+
+export function parseOtpRateLimitRetryAfter(err: unknown): number | null {
+  const parsed = asRelayAccountErrorLike(err);
+  if (!parsed || parsed.status !== 429) {
+    return null;
+  }
+  const raw = parsed.details?.retryAfterSec;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.ceil(raw);
+  }
+  return null;
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '[::1]' || lower === '::1';
+}
+
+export function buildOtpChallengeUrl(
+  controlPlaneUrl: string,
+  rawChallengeUrl: string,
+  mode: 'web' | 'desktop' | 'mobile',
+): string {
+  const baseStr = normalizeControlPlaneUrl(controlPlaneUrl);
+  const base = new URL(baseStr);
+  const targetCandidate = String(rawChallengeUrl || '').trim() || '/auth/challenge';
+  const resolved = new URL(targetCandidate, base);
+  if (resolved.origin !== base.origin) {
+    throw new Error(`Refusing cross-origin OTP challenge URL: "${resolved.origin}"`);
+  }
+  if (resolved.protocol !== 'https:' && !(resolved.protocol === 'http:' && isLoopbackHostname(resolved.hostname))) {
+    throw new Error(`Unsafe OTP challenge URL scheme: "${resolved.protocol}"`);
+  }
+  resolved.searchParams.set('mode', mode);
+  return resolved.toString();
+}
+
+export function parseOtpChallengeCallbackUrl(
+  rawUrl: string,
+  mode: 'desktop' | 'mobile',
+): string | null {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (mode === 'desktop') {
+      if (u.protocol === 'hermesflux-challenge:' && u.hostname === 'ok') {
+        const token = u.searchParams.get('token')?.trim() || '';
+        return token || null;
+      }
+      return null;
+    }
+    if (u.protocol === 'hermesflux:' && u.hostname === 'auth' && u.pathname.startsWith('/callback')) {
+      const token = u.searchParams.get('challenge_token')?.trim() || '';
+      return token || null;
+    }
+    return null;
+  // gate-degrade: 非法回调 URL 安全忽略
+  } catch {
+    return null;
   }
 }
 
@@ -110,6 +243,9 @@ export interface RelayAccountClient {
   requestOtp(input: {
     controlPlaneUrl?: string;
     email: string;
+    turnstileToken?: string;
+    platform?: string;
+    appVersion?: string;
   }): Promise<RelayOtpRequestResult>;
   verifyOtp(input: {
     controlPlaneUrl?: string;
@@ -265,7 +401,7 @@ async function requestJson<T>(
   }
   if (!res.ok) {
     const code = typeof parsed.error === 'string' ? parsed.error : `HTTP_${res.status}`;
-    throw new RelayAccountError(`Relay control plane error (${res.status}): ${code}`, res.status, code);
+    throw new RelayAccountError(`Relay control plane error (${res.status}): ${code}`, res.status, code, parsed);
   }
   return parsed as T;
 }
@@ -311,13 +447,23 @@ export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): R
     },
 
     async requestOtp(input) {
+      const body: Record<string, unknown> = {
+        email: input.email.trim(),
+      };
+      if (input.turnstileToken && input.turnstileToken.trim()) {
+        body.turnstileToken = input.turnstileToken.trim();
+      }
+      if (input.platform && input.platform.trim()) {
+        body.platform = input.platform.trim();
+      }
+      if (input.appVersion && input.appVersion.trim()) {
+        body.appVersion = input.appVersion.trim();
+      }
       return callControlPlane<RelayOtpRequestResult>(fetchImpl, {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/otp/request',
         method: 'POST',
-        body: {
-          email: input.email.trim(),
-        },
+        body,
       });
     },
 

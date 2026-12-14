@@ -858,7 +858,12 @@ export interface SettingsActions {
   onRelayLogout?: () => Promise<void>;
   onRelayRefreshInstances?: () => Promise<void>;
   onRelayConnectInstance?: (instanceId: string) => Promise<SettingsActionResult & { gatewayId?: string }>;
-  onRelayRequestOtp?: (input: { controlPlaneUrl?: string; email: string }) => Promise<SettingsActionResult & { expiresInSec?: number }>;
+  onRelayRequestOtp?: (input: {
+    controlPlaneUrl?: string;
+    email: string;
+  }) => Promise<
+    SettingsActionResult & { expiresInSec?: number; retryAfterSec?: number; requestTag?: string }
+  >;
   onRelayVerifyOtp?: (input: { controlPlaneUrl?: string; email: string; code: string }) => Promise<SettingsActionResult>;
   onRelayCreateBindingCode?: (ttlSec?: number) => Promise<SettingsActionResult & { preAuthKey?: string; expiresAtMs?: number; ttlSec?: number }>;
   onRelayRenameInstance?: (instanceId: string, displayName: string | null) => Promise<SettingsActionResult>;

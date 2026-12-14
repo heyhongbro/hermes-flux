@@ -112,9 +112,16 @@ export function OnboardingCloudAuthStep({
       if (res.ok) {
         setOtpStep('verify');
         setOtpDigits(Array.from({ length: OTP_LENGTH }, () => ''));
-        setResendLeftSec(Math.min(60, res.expiresInSec ?? 60));
+        setResendLeftSec(
+          typeof res.retryAfterSec === 'number' && res.retryAfterSec > 0
+            ? res.retryAfterSec
+            : Math.min(60, res.expiresInSec ?? 60),
+        );
         setTimeout(() => otpRefs.current[0]?.focus(), 20);
       } else {
+        if (typeof res.retryAfterSec === 'number' && res.retryAfterSec > 0) {
+          setResendLeftSec(res.retryAfterSec);
+        }
         setAuthError(res.message || t('settings.cloudOtpSendFailed'));
       }
     } finally {

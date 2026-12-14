@@ -215,8 +215,17 @@ export function CloudSettingsPanel({
       if (res.ok) {
         setOtpStep('verify');
         setOtpDigits(Array.from({ length: OTP_LENGTH }, () => ''));
-        setResendCountdown(typeof res.expiresInSec === 'number' && res.expiresInSec > 0 ? Math.min(60, res.expiresInSec) : 60);
+        setResendCountdown(
+          typeof res.retryAfterSec === 'number' && res.retryAfterSec > 0
+            ? res.retryAfterSec
+            : typeof res.expiresInSec === 'number' && res.expiresInSec > 0
+              ? Math.min(60, res.expiresInSec)
+              : 60,
+        );
       } else {
+        if (typeof res.retryAfterSec === 'number' && res.retryAfterSec > 0) {
+          setResendCountdown(res.retryAfterSec);
+        }
         setAuthError(res.message || t('settings.cloudOtpSendFailed'));
       }
     } finally {

@@ -504,13 +504,19 @@ export function createSettingsRelayController(
           const msg = res.error || deps.t('settings.cloudOtpSendFailed');
           snapshot = { ...snapshot, busy: false, error: msg };
           deps.render();
-          return { ok: false, message: msg };
+          return {
+            ok: false,
+            message: msg,
+            ...(typeof res.retryAfterSec === 'number' ? { retryAfterSec: res.retryAfterSec } : {}),
+          };
         }
         snapshot = { ...snapshot, busy: false, error: undefined };
         deps.render();
         return {
           ok: true,
           ...(typeof res.expiresInSec === 'number' ? { expiresInSec: res.expiresInSec } : {}),
+          ...(typeof res.retryAfterSec === 'number' ? { retryAfterSec: res.retryAfterSec } : {}),
+          ...(res.requestTag ? { requestTag: res.requestTag } : {}),
         };
       },
 

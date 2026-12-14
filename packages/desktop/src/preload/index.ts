@@ -144,7 +144,13 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   relayRequestOtp?: (input: {
     controlPlaneUrl?: string;
     email: string;
-  }) => Promise<{ ok: boolean; expiresInSec?: number; error?: string }>;
+  }) => Promise<{
+    ok: boolean;
+    expiresInSec?: number;
+    retryAfterSec?: number;
+    requestTag?: string;
+    error?: string;
+  }>;
   relayVerifyOtp?: (input: {
     controlPlaneUrl?: string;
     email: string;
