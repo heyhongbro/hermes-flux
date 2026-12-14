@@ -236,6 +236,8 @@ async function runRelayWebViewE2E(deviceId) {
 
     // 0b. Persist manual zh override across full Android Activity restart under en-US locale
     await cdpClient.evalExpr("localStorage.setItem('hermes_flux_lang', 'zh');");
+    runAdb(['shell', 'input', 'keyevent', 'KEYCODE_HOME'], { deviceId });
+    await sleep(1500);
     const zhOverrideCheck = await inspectBootLocale({ localeCmd: 'en-US', email: 'android-zh@example.com' });
     assert.equal(zhOverrideCheck.docLang, 'zh-CN', 'Android WebView manual zh preference must persist over OS locale');
     assert.equal(zhOverrideCheck.otpRes?.ok, true, 'Android zh relayRequestOtp failed');
