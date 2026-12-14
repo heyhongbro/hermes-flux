@@ -127,7 +127,21 @@ async function main() {
       await waitForVisibleOrReconnect(activeBadge);
       await expect(activeBadge).toContainText(/中继|Relay/i);
 
+      const closeTelemetryOverlayIfVisible = async () => {
+        const telemetryDecline = page.getByTestId('telemetry-consent-decline');
+        if (await telemetryDecline.isVisible().catch(() => false)) {
+          await telemetryDecline.click();
+          await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0, { timeout: 5_000 });
+        }
+      };
+
+      await closeTelemetryOverlayIfVisible();
       await page.keyboard.press('Escape');
+      if (await page.getByTestId('settings-dialog').isVisible().catch(() => false)) {
+        await closeTelemetryOverlayIfVisible();
+        await page.keyboard.press('Escape');
+      }
+      await expect(page.getByTestId('settings-dialog')).toHaveCount(0, { timeout: 10_000 });
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 15_000 });
 
       if (useRealBackend) {
@@ -136,6 +150,7 @@ async function main() {
         await expect(input).toBeEnabled({ timeout: 25_000 });
         if (stack.mockOpenAiUrl) {
           await expect(async () => {
+            await closeTelemetryOverlayIfVisible();
             if (!(await input.inputValue()).includes('Ping Electron Real Fullstack Relay E2E')) {
               await input.fill('Ping Electron Real Fullstack Relay E2E');
             }
