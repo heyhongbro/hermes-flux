@@ -22,25 +22,24 @@ const REPO_ROOT = path.resolve(HERE, '../..');
 const MAIN_ENTRY = path.join(REPO_ROOT, 'packages/desktop/dist/main/index.js');
 
 async function launchElectronLocaleCase(opts) {
-  const tmpUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-flux-locale-e2e-'));
   let app = null;
   try {
     const posixLang = opts.chromiumLang.replace('-', '_') + '.UTF-8';
     const launchEnv = {
       ...process.env,
-      FLUX_USER_DATA_DIR: tmpUserData,
+      FLUX_USER_DATA_DIR: opts.userDataDir,
       FLUX_RELAY_CONTROL_PLANE_URL: opts.controlPlaneUrl,
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
-      APPDATA: tmpUserData,
-      XDG_CONFIG_HOME: tmpUserData,
-      XDG_DATA_HOME: tmpUserData,
-      ...(process.platform === 'darwin' ? { HOME: tmpUserData } : {}),
+      APPDATA: opts.userDataDir,
+      XDG_CONFIG_HOME: opts.userDataDir,
+      XDG_DATA_HOME: opts.userDataDir,
+      ...(process.platform === 'darwin' ? { HOME: opts.userDataDir } : {}),
       ...(process.platform !== 'win32' ? { LANG: posixLang, LC_ALL: posixLang } : {}),
     };
     const appleLangArg = opts.chromiumLang.startsWith('zh') ? '(zh-Hans)' : `(${opts.chromiumLang.split('-')[0]})`;
     const launchArgs = [
       MAIN_ENTRY,
-      `--user-data-dir=${tmpUserData}`,
+      `--user-data-dir=${opts.userDataDir}`,
       `--lang=${opts.chromiumLang}`,
       ...(process.platform === 'darwin' ? ['-AppleLanguages', appleLangArg] : []),
       ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
@@ -66,7 +65,6 @@ async function launchElectronLocaleCase(opts) {
     if (app) {
       await app.close().catch(() => {});
     }
-    fs.rmSync(tmpUserData, { recursive: true, force: true });
   }
 }
 
@@ -76,32 +74,41 @@ async function main() {
   }
 
   const stack = await startRelayE2EStack();
+  const sharedUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-flux-locale-e2e-'));
   try {
-    // 1. Chinese OS locale -> auto zh-CN + OTP request carries zh-CN
+    // 1. Cold start under zh-CN -> auto zh-CN + OTP request carries zh-CN
     await launchElectronLocaleCase({
+      userDataDir: sharedUserData,
       controlPlaneUrl: stack.controlPlaneUrl,
       chromiumLang: 'zh-CN',
       verify: async (page) => {
-        const docLang = await page.evaluate(() => document.documentElement.lang);
-        assert.equal(docLang, 'zh-CN', `Expected zh-CN under Chinese OS locale, got ${docLang}`);
+        const info = await page.evaluate(() => ({
+          docLang: document.documentElement.lang,
+          storedLang: localStorage.getItem('hermes_flux_lang'),
+        }));
+        assert.equal(info.docLang, 'zh-CN', `Expected zh-CN under Chinese OS locale, got ${info.docLang}`);
+        assert.equal(info.storedLang, null, 'Auto-detected cold start must not persist hermes_flux_lang');
         const res = await page.evaluate(
-          ({ cpUrl, locale }) => window.hermesDesktop.relayRequestOtp({ controlPlaneUrl: cpUrl, email: 'os-zh@example.com', locale }),
-          { cpUrl: stack.controlPlaneUrl, locale: docLang },
+          ({ cpUrl, locale }) => window.hermesDesktop.relayRequestOtp({ controlPlaneUrl: cpUrl, email: 'os-zh-1@example.com', locale }),
+          { cpUrl: stack.controlPlaneUrl, locale: info.docLang },
         );
         assert.equal(res.ok, true);
       },
     });
 
-    // 2. Non-Chinese OS locale (ja-JP) -> English fallback (en-US) + OTP request carries en-US
+    // 2. Reopen SAME userData switched to unsupported ja-JP -> English fallback (en-US) + OTP carries en-US
     await launchElectronLocaleCase({
+      userDataDir: sharedUserData,
       controlPlaneUrl: stack.controlPlaneUrl,
       chromiumLang: 'ja-JP',
       verify: async (page) => {
         const info = await page.evaluate(() => ({
           docLang: document.documentElement.lang,
           navLang: navigator.language,
+          storedLang: localStorage.getItem('hermes_flux_lang'),
         }));
         assert.equal(info.docLang, 'en-US', `Expected en-US fallback under ja-JP (nav=${info.navLang}), got ${info.docLang}`);
+        assert.equal(info.storedLang, null);
         const res = await page.evaluate(
           ({ cpUrl, locale }) => window.hermesDesktop.relayRequestOtp({ controlPlaneUrl: cpUrl, email: 'os-ja@example.com', locale }),
           { cpUrl: stack.controlPlaneUrl, locale: info.docLang },
@@ -110,30 +117,74 @@ async function main() {
       },
     });
 
-    // 3. Saved manual preference ('zh') overrides en-US OS locale after reload
+    // 3. Reopen SAME userData switched to unsupported fr-FR -> English fallback (en-US)
     await launchElectronLocaleCase({
+      userDataDir: sharedUserData,
+      controlPlaneUrl: stack.controlPlaneUrl,
+      chromiumLang: 'fr-FR',
+      verify: async (page) => {
+        const info = await page.evaluate(() => ({
+          docLang: document.documentElement.lang,
+          navLang: navigator.language,
+          storedLang: localStorage.getItem('hermes_flux_lang'),
+        }));
+        assert.equal(info.docLang, 'en-US', `Expected en-US fallback under fr-FR (nav=${info.navLang}), got ${info.docLang}`);
+        assert.equal(info.storedLang, null);
+      },
+    });
+
+    // 4. Reopen SAME userData switched back to zh-CN -> switches back to zh-CN + OTP carries zh-CN
+    await launchElectronLocaleCase({
+      userDataDir: sharedUserData,
+      controlPlaneUrl: stack.controlPlaneUrl,
+      chromiumLang: 'zh-CN',
+      verify: async (page) => {
+        const info = await page.evaluate(() => ({
+          docLang: document.documentElement.lang,
+          storedLang: localStorage.getItem('hermes_flux_lang'),
+        }));
+        assert.equal(info.docLang, 'zh-CN', `Expected zh-CN after switching back to zh-CN, got ${info.docLang}`);
+        assert.equal(info.storedLang, null);
+        const res = await page.evaluate(
+          ({ cpUrl, locale }) => window.hermesDesktop.relayRequestOtp({ controlPlaneUrl: cpUrl, email: 'os-zh-2@example.com', locale }),
+          { cpUrl: stack.controlPlaneUrl, locale: info.docLang },
+        );
+        assert.equal(res.ok, true);
+      },
+    });
+
+    // 5. Explicit manual preference ('zh') persisted in SAME userData overrides subsequent OS en-US reopen
+    await launchElectronLocaleCase({
+      userDataDir: sharedUserData,
       controlPlaneUrl: stack.controlPlaneUrl,
       chromiumLang: 'en-US',
       verify: async (page) => {
         assert.equal(await page.evaluate(() => document.documentElement.lang), 'en-US');
         await page.evaluate(() => localStorage.setItem('hermes_flux_lang', 'zh'));
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 20_000 });
+      },
+    });
+    await launchElectronLocaleCase({
+      userDataDir: sharedUserData,
+      controlPlaneUrl: stack.controlPlaneUrl,
+      chromiumLang: 'en-US',
+      verify: async (page) => {
         assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
       },
     });
 
     const otpReqs = stack.getStats().otpRequests;
-    assert.equal(otpReqs.length, 2, `Expected 2 OTP requests captured, got ${otpReqs.length}`);
+    assert.equal(otpReqs.length, 3, `Expected 3 OTP requests captured, got ${otpReqs.length}`);
     assert.deepEqual(
       otpReqs.map((r) => ({ email: r.email, locale: r.locale, acceptLanguage: r.acceptLanguage, resolvedLocale: r.resolvedLocale })),
       [
-        { email: 'os-zh@example.com', locale: 'zh-CN', acceptLanguage: 'zh-CN', resolvedLocale: 'zh-CN' },
+        { email: 'os-zh-1@example.com', locale: 'zh-CN', acceptLanguage: 'zh-CN', resolvedLocale: 'zh-CN' },
         { email: 'os-ja@example.com', locale: 'en-US', acceptLanguage: 'en-US', resolvedLocale: 'en-US' },
+        { email: 'os-zh-2@example.com', locale: 'zh-CN', acceptLanguage: 'zh-CN', resolvedLocale: 'zh-CN' },
       ],
     );
-    console.log(`✔ Electron (${process.platform}) OS-locale & OTP localization E2E PASSED.`);
+    console.log(`✔ Electron (${process.platform}) OS-locale switch & OTP localization E2E PASSED.`);
   } finally {
+    fs.rmSync(sharedUserData, { recursive: true, force: true });
     await stack.close();
   }
 }

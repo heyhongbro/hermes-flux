@@ -68,6 +68,10 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
       await cards.first().locator('[data-testid^="gateway-manage-btn-"]').click();
       await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toContainText(/(?:直连|Direct)\s*×2/i);
       await page.getByTestId('gateway-subpage-back-btn').click();
+      await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
+      await page.evaluate(async () => {
+        await Promise.allSettled(document.getAnimations().map((anim) => anim.finished));
+      });
 
       await assertNoHorizontalOverflow(page);
       await assertLayoutIntegrity(page, '[data-testid="gateway-settings-panel"]');

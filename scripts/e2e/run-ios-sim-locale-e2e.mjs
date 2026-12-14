@@ -43,12 +43,6 @@ async function runLocaleCase(udid, appleLanguagesArg, expectedLangToken) {
   } catch {
     // ignore if not running
   }
-  try {
-    run('xcrun', ['simctl', 'uninstall', udid, BUNDLE_ID], IOS_APP_DIR);
-  } catch {
-    // clean install
-  }
-  run('xcrun', ['simctl', 'install', udid, APP_BUNDLE], IOS_APP_DIR);
 
   const logs = await new Promise((resolve, reject) => {
     const child = spawn(
@@ -110,7 +104,16 @@ async function main() {
   }
   run('xcrun', ['simctl', 'bootstatus', udid, '-b'], IOS_APP_DIR);
 
+  try {
+    run('xcrun', ['simctl', 'uninstall', udid, BUNDLE_ID], IOS_APP_DIR);
+  } catch {
+    // clean install once before locale switch + reopen checks
+  }
+  run('xcrun', ['simctl', 'install', udid, APP_BUNDLE], IOS_APP_DIR);
+
+  await runLocaleCase(udid, '(zh-Hans)', 'lang=zh');
   await runLocaleCase(udid, '(ja)', 'lang=en');
+  await runLocaleCase(udid, '(fr)', 'lang=en');
   await runLocaleCase(udid, '(zh-Hans)', 'lang=zh');
 
   try {
