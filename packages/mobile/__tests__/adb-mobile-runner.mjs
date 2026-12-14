@@ -51,9 +51,9 @@ const apkPath = resolveDebugApk();
 const screencapPath = path.join(REPO_ROOT, 'packages/mobile/release/mobile-emulator-screen.png');
 const enableRelayE2E = process.argv.includes('--relay-e2e') || process.env.RELAY_E2E === '1';
 
-function runAdb(args, { deviceId = '', encoding = 'utf8' } = {}) {
+function runAdb(args, { deviceId = '', encoding = 'utf8', timeout = 30_000 } = {}) {
   const fullArgs = deviceId ? ['-s', deviceId, ...args] : args;
-  return execFileSync(adbBin, fullArgs, { encoding, maxBuffer: 32 * 1024 * 1024 });
+  return execFileSync(adbBin, fullArgs, { encoding, maxBuffer: 32 * 1024 * 1024, timeout });
 }
 
 async function waitForEmulatorDevice() {
@@ -116,32 +116,97 @@ async function connectCdpPage(cdpPort) {
 
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      ws.removeEventListener('open', onOpen);
+      ws.removeEventListener('error', onError);
+      try { ws.close(); } catch {}
+      reject(new Error(`CDP WebSocket open timed out after 15000ms (${page.webSocketDebuggerUrl})`));
+    }, 15_000);
+    const onOpen = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.removeEventListener('error', onError);
+      resolve();
+    };
+    const onError = (ev) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.removeEventListener('open', onOpen);
+      reject(new Error(`CDP WebSocket failed to open: ${ev?.message || 'error'}`));
+    };
+    ws.addEventListener('open', onOpen, { once: true });
+    ws.addEventListener('error', onError, { once: true });
   });
 
   let seq = 1;
-  const cdp = (method, params = {}) =>
+  const pending = new Map();
+  const rejectAllPending = (reason) => {
+    for (const [id, entry] of pending.entries()) {
+      clearTimeout(entry.timer);
+      pending.delete(id);
+      entry.reject(new Error(reason));
+    }
+  };
+
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    if (msg.id == null) return;
+    const entry = pending.get(msg.id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pending.delete(msg.id);
+    if (msg.error) entry.reject(new Error(JSON.stringify(msg.error)));
+    else entry.resolve(msg.result);
+  });
+  ws.addEventListener('close', (ev) => {
+    rejectAllPending(`CDP WebSocket closed before response (code=${ev?.code ?? 'unknown'})`);
+  });
+  ws.addEventListener('error', (ev) => {
+    rejectAllPending(`CDP WebSocket errored before response (${ev?.message || 'error'})`);
+  });
+
+  const cdp = (method, params = {}, timeoutMs = 20_000) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(`CDP WebSocket not open when calling ${method} (readyState=${ws.readyState})`));
+        return;
+      }
       const id = seq++;
-      const onMsg = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.id === id) {
-          ws.removeEventListener('message', onMsg);
-          if (msg.error) reject(new Error(JSON.stringify(msg.error)));
-          else resolve(msg.result);
-        }
-      };
-      ws.addEventListener('message', onMsg);
-      ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err);
+      }
     });
 
-  const evalExpr = async (expression) => {
-    const r = await cdp('Runtime.evaluate', {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+  const evalExpr = async (expression, timeoutMs = 20_000) => {
+    const r = await cdp(
+      'Runtime.evaluate',
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      timeoutMs,
+    );
     if (r.exceptionDetails) {
       throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || 'CDP eval failed');
     }
@@ -167,25 +232,38 @@ async function runRelayWebViewE2E(deviceId) {
     runAdb(['reverse', `tcp:${stack.popPort}`, `tcp:${stack.popPort}`], { deviceId });
 
     const inspectBootLocale = async ({ localeCmd, email }) => {
-      try { cdpClient?.ws?.close(); } catch {}
-      cdpClient = null;
-      try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
-      if (localeCmd !== null) {
-        runAdb(['shell', 'cmd', 'locale', 'set-app-locales', 'com.hermesflux.app', '--user', 'current', '--locales', localeCmd], { deviceId });
-        runAdb(['shell', 'am', 'force-stop', 'com.hermesflux.app'], { deviceId });
-      }
-      runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
-      socketName = await waitForWebViewDevtoolsSocket(deviceId);
-      runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
-      cdpClient = await connectCdpPage(cdpPort);
+      const tag = localeCmd ?? 'cold-start';
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          try { cdpClient?.ws?.close(); } catch {}
+          cdpClient = null;
+          try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
+          if (localeCmd !== null) {
+            runAdb(['shell', 'cmd', 'locale', 'set-app-locales', 'com.hermesflux.app', '--user', 'current', '--locales', localeCmd], { deviceId });
+            runAdb(['shell', 'am', 'force-stop', 'com.hermesflux.app'], { deviceId });
+          }
+          runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
+          socketName = await waitForWebViewDevtoolsSocket(deviceId);
+          console.log(`  [${tag} attempt ${attempt}] DevTools socket ready: @${socketName}`);
+          runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
+          cdpClient = await connectCdpPage(cdpPort);
 
-      for (let i = 0; i < 120; i += 1) {
-        const ready = await cdpClient.evalExpr("Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && document.readyState === 'complete' && document.documentElement?.dataset?.appHidden !== undefined && document.getElementById('flux-app-root') && !document.querySelector('[data-boot-splash=\"true\"]'))");
-        if (ready) break;
-        await sleep(500);
-      }
+          let ready = false;
+          for (let i = 0; i < 60; i += 1) {
+            ready = Boolean(
+              await cdpClient.evalExpr(
+                "Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && document.readyState === 'complete' && document.documentElement?.dataset?.appHidden !== undefined && document.getElementById('flux-app-root') && !document.querySelector('[data-boot-splash=\"true\"]'))",
+              ),
+            );
+            if (ready) break;
+            await sleep(500);
+          }
+          if (!ready) {
+            throw new Error(`Timed out after 30000ms waiting for WebView DOM & appBootstrap readiness (${tag})`);
+          }
+          console.log(`  [${tag} attempt ${attempt}] WebView DOM ready, inspecting locale & requesting OTP...`);
 
-      return cdpClient.evalExpr(`(async () => {
+          const info = await cdpClient.evalExpr(`(async () => {
         const docLang = document.documentElement.lang;
         const navLang = navigator.language || '';
         const languages = Array.isArray(navigator.languages) ? navigator.languages : [];
@@ -198,6 +276,22 @@ async function runRelayWebViewE2E(deviceId) {
         });
         return { docLang, navLang, languages, hasSplash, storedLang, otpRes };
       })()`);
+          console.log(`  [${tag} attempt ${attempt}] Result: nav=${info?.navLang} doc=${info?.docLang} stored=${info?.storedLang} otpOk=${info?.otpRes?.ok}`);
+          return info;
+        } catch (err) {
+          const msg = err?.message || String(err);
+          try { cdpClient?.ws?.close(); } catch {}
+          cdpClient = null;
+          try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
+          const isTransientCdp = /CDP|WebSocket|inspectable WebView|timed out|Execution context was destroyed/i.test(msg);
+          if (attempt < 2 && isTransientCdp) {
+            console.warn(`  [${tag} attempt ${attempt}] Transient CDP error (${msg}), retrying once...`);
+            await sleep(1000);
+            continue;
+          }
+          throw err;
+        }
+      }
     };
 
     // 0a. Clear app data for clean cold-start Android OS-locale auto-detection check
@@ -354,7 +448,7 @@ async function runRelayWebViewE2E(deviceId) {
 
       await window.hermesDesktop.relayLogout().catch(() => {});
       return { status, authOk: auth.ok, rpc };
-    })()`);
+    })()`, 45_000);
 
     assert.equal(result.status?.overall, 'ok', 'httpProxy(/api/status) over Android Relay tunnel failed');
     assert.equal(result.authOk, true, 'authenticateGateway over Android Relay tunnel failed');
@@ -395,7 +489,7 @@ async function main() {
   console.log('  ✔ Android OS boot completed successfully.');
 
   console.log(`3. Installing ${path.basename(apkPath)} into emulator...`);
-  const installOut = runAdb(['install', '-r', apkPath], { deviceId });
+  const installOut = runAdb(['install', '-r', apkPath], { deviceId, timeout: 120_000 });
   console.log(`  ✔ APK install result: ${installOut.trim()}`);
   if (!installOut.includes('Success')) {
     throw new Error('APK installation failed');

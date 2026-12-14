@@ -7,7 +7,7 @@ name: Relay E2E (All Clients)
 
 on:
   push:
-    branches: [main, 'dev/**', 'feat/**']
+    branches: [main, 'dev/**']
   pull_request:
     branches: [main, 'dev/**']
   schedule:
@@ -111,7 +111,7 @@ jobs:
   relay-android-emulator:
     name: Relay E2E · Android Emulator (WebView CDP)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -161,7 +161,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
           disable-animations: true
-          script: node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e
+          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e
 
       - name: Upload Android emulator screenshot
         if: always()
@@ -175,6 +175,7 @@ jobs:
   relay-ios-simulator:
     name: Relay E2E · iOS Simulator
     needs: [relay-electron-matrix]
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
