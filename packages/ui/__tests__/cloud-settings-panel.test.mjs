@@ -376,7 +376,7 @@ test('CloudSettingsPanel signed-out: OTP 6-box grid layout, multi-digit paste, b
   try {
     const otpRequests = [];
     const otpVerifies = [];
-    // 429 retryAfterSec & CHALLENGE_CANCELLED error states
+    // TC-SW-P1-04: 429 retryAfterSec & CHALLENGE_CANCELLED error states
     let nextOtpResult = { ok: true, expiresInSec: 60 };
     const driver = createReactHookDriver();
     const mounted = driver.mount(() =>

@@ -271,7 +271,7 @@ test('RelayAccountClient executes login, getMe, authorizeDevice, assignClientTic
   assert.equal(calls.length, 18);
 });
 
-test('OTP step-up challenge helpers: requestOtp metadata, error parsers, URL builder, and callback parsers', async () => {
+test('TC-SW-P0-05: OTP step-up challenge helpers: requestOtp metadata, error parsers, URL builder, and callback parsers', async () => {
   const seen = [];
   let mode = 'challenge';
   const client = createRelayAccountClient({

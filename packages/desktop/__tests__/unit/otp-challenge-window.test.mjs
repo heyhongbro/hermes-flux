@@ -87,7 +87,7 @@ function createFakeChallengeWindow(onLoadUrl) {
   };
 }
 
-test('createElectronOtpChallengeSolver handles will-redirect token, unsafe scheme block, closed cancel, timeout, and single-flight', async () => {
+test('TC-SW-P0-06: createElectronOtpChallengeSolver handles will-redirect token, unsafe scheme block, closed cancel, timeout, and single-flight', async () => {
   let activeFake = null;
   let loadedUrl = '';
   let scheduledTimeoutCb = null;
@@ -256,7 +256,7 @@ test('createElectronOtpChallengeSolver handles will-redirect token, unsafe schem
   );
 });
 
-test('DesktopRelayAccountService.requestOtp solves step-up challenge, enforces retry cap, handles cancel & 429 retryAfterSec', async () => {
+test('TC-SW-P0-06: DesktopRelayAccountService.requestOtp solves step-up challenge, enforces retry cap, handles cancel & 429 retryAfterSec', async () => {
   const calls = [];
   let behavior = 'challenge_once';
 

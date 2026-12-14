@@ -950,7 +950,7 @@ test('CapacitorPlatformBridge supports probeOnly default 1200ms timeout, custom 
   }
 });
 
-test('Mobile OTP step-up challenge: parseChallengeDeepLink, solver (appUrlOpen / cancel / error), and service retry', async () => {
+test('TC-SW-P0-06: Mobile OTP step-up challenge: parseChallengeDeepLink, solver (appUrlOpen / cancel / error), and service retry', async () => {
   assert.equal(
     parseChallengeDeepLink('hermesflux://auth/callback?challenge_token=tok_mob_1'),
     'tok_mob_1',
