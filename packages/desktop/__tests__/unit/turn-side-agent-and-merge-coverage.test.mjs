@@ -156,7 +156,7 @@ test('turnSideAgentHelper 与 turnExecutionService offline / sideAgent / routeSe
   }
 });
 
-test('multiGatewayCoordinator 分支: resolveSessionEnterPhase / refreshAllSlotsIfMulti / interactiveResume / modelCatalog', async () => {
+test('multiGatewayCoordinator 分支: resolveSessionEnterPhase / refreshAllSlots / interactiveResume / modelCatalog', async () => {
   assert.equal(resolveSessionEnterPhase(true, true), 'ready');
   assert.equal(resolveSessionEnterPhase(false, true), 'loading');
   assert.equal(resolveSessionEnterPhase(false, false), 'ready');
@@ -182,11 +182,7 @@ test('multiGatewayCoordinator 分支: resolveSessionEnterPhase / refreshAllSlots
     getState: () => st,
     render: () => {},
   });
-  assert.equal(await coord.refreshAllSlotsIfMulti(() => false), false);
-  assert.equal(await coord.refreshAllSlotsIfMulti(), false);
-  assert.equal(await coord.refreshAllSlotsIfMulti(() => true), true);
-  st.gatewayCount = 2;
-  assert.equal(await coord.refreshAllSlotsIfMulti(() => false), true);
+  await coord.refreshAllSlots();
 
   // resolveActiveLiveSessionId with and without interactive callbacks & handles
   const liveState = createInitialState({ platform: 'win32' });

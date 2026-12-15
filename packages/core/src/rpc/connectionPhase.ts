@@ -265,10 +265,12 @@ export function resolveAggregateConnectionMeta(
   }
 
   let phase: GatewayConnectionPhase = 'offline';
-  if (activeSlots.some((s) => s.phase === 'reconnecting' || s.status === 'reconnecting')) {
+  if (activeSlots.some((s) => s.phase === 'reconnecting' || (!s.phase && s.status === 'reconnecting'))) {
     phase = 'reconnecting';
   } else if (activeSlots.some((s) => s.phase === 'connecting')) {
     phase = 'connecting';
+  } else if (activeSlots.every((s) => s.phase === 'unconfigured')) {
+    phase = 'unconfigured';
   }
   const authError = activeSlots.every((s) => Boolean(s.authError));
   const reconnectAttempt = authError ? 0 : activeSlots.reduce((max, s) => Math.max(max, s.reconnectAttempt ?? 0), 0);

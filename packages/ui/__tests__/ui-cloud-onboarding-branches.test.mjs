@@ -1212,6 +1212,7 @@ test('OnboardingPluginWizardStep and OnboardingGatewayLoginStep cover remaining 
     // Fallback from relay.instances when gateways has no relay items + error & fallback branches
     const reauthDef = createDeferred();
     let reauthMode = 'fail';
+    let useReauth = true;
     let relayConnectFail = true;
     const connectedFallback = [];
     let useRelayConnect = true;
@@ -1231,7 +1232,9 @@ test('OnboardingPluginWizardStep and OnboardingGatewayLoginStep cover remaining 
           },
         }),
         actions: makeActions({
-          onReauthGateway: async () => (reauthMode === 'pending' ? reauthDef.promise : reauthMode === 'fail' ? { ok: false } : { ok: true }),
+          onReauthGateway: useReauth
+            ? async () => (reauthMode === 'pending' ? reauthDef.promise : reauthMode === 'fail' ? { ok: false } : { ok: true })
+            : undefined,
           onRelayConnectInstance: useRelayConnect ? async () => (relayConnectFail ? { ok: false } : { ok: true }) : undefined,
           onConnectGatewayInstance: async (id) => { connectedFallback.push(id); },
         }),
@@ -1249,21 +1252,25 @@ test('OnboardingPluginWizardStep and OnboardingGatewayLoginStep cover remaining 
       await flushMicrotasks();
       loginMount.rerender();
 
-      // Reauth ok, relayConnect fail without message (line 711)
+      // Reauth ok -> returns directly without duplicate connect call
       reauthMode = 'ok';
       findByTestId(loginMount.tree, 'onboard-gw-submit-btn').props.onClick();
       await flushMicrotasks();
       loginMount.rerender();
+      assert.deepEqual(connectedFallback, []);
 
-      // Fallback to onConnectGatewayInstance when onRelayConnectInstance undefined (line 715)
+      // Fallback to onConnectGatewayInstance when both onReauthGateway and onRelayConnectInstance undefined
+      useReauth = false;
       useRelayConnect = false;
       loginMount.rerender();
       findByTestId(loginMount.tree, 'onboard-gw-submit-btn').props.onClick();
       await flushMicrotasks();
       assert.deepEqual(connectedFallback, ['relay_r2']);
 
-      // Busy guard (line 697)
+      // Restore onReauthGateway for busy guard
+      useReauth = true;
       reauthMode = 'pending';
+      loginMount.rerender();
       findByTestId(loginMount.tree, 'onboard-gw-submit-btn').props.onClick();
       loginMount.rerender();
       findByTestId(loginMount.tree, 'onboard-gw-submit-btn').props.onClick();
@@ -1330,16 +1337,16 @@ test('GatewayOnboardingDirectForm covers https/plain split, wss conversion, empt
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
     mounted.rerender();
 
-    // onAddGateway ok without gatewayId -> falls back to onConnectGateway (line 116)
+    // onAddGateway ok handles connection itself -> no duplicate onConnectGateway
     addResult = { ok: true };
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
-    assert.equal(connectCalls.length, 1);
+    assert.equal(connectCalls.length, 0);
 
-    // Without onAddGateway -> calls onConnectGateway directly (line 119)
+    // Without onAddGateway -> calls onConnectGateway directly
     withAddAction = false;
     mounted.rerender();
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
-    assert.equal(connectCalls.length, 2);
+    assert.equal(connectCalls.length, 1);
   } finally {
     mounted.unmount();
   }

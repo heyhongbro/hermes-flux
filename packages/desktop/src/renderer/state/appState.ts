@@ -77,6 +77,7 @@ import {
 } from '@hermes-flux/core';
 
 import { isStringArray, safeParseJson } from '../persistence/persistedJson.js';
+import { loadGatewayConfigs } from '../gateway/gatewayRegistryStore.js';
 import type { QueuedPromptEntry } from '../queueControl.js';
 
 export interface AppState {
@@ -372,6 +373,20 @@ export function createInitialState(params: InitialStateParams): AppState {
   const savedUser = getStorage('hermes_flux_username') || getStorage('hermes_aura_username') || '';
   const savedPass = getStorage('hermes_flux_password') || getStorage('hermes_aura_password') || '';
   const groupedSections = loadGroupedRailSections();
+  const configs = loadGatewayConfigs();
+  const enabledConfigs = configs.filter((c) => c.enabled !== false);
+  const primaryCfg = enabledConfigs[0] ?? configs[0];
+  const allDisabled = configs.length > 0 && enabledConfigs.length === 0;
+  const initialUrl = primaryCfg ? primaryCfg.url : (getStorage('hermes_flux_gateways_v1') === null ? savedUrl : '');
+  const initialUser = primaryCfg?.username || savedUser;
+  const initialActiveGatewayId = primaryCfg?.id;
+  const initialGatewayCount = configs.length === 0 ? 0 : enabledConfigs.length;
+  const initialPhase: GatewayConnectionPhase =
+    allDisabled
+      ? 'disabled'
+      : initialUrl.trim()
+        ? 'connecting'
+        : 'unconfigured';
 
   return {
     platform: params.platform,
@@ -439,19 +454,19 @@ export function createInitialState(params: InitialStateParams): AppState {
     approvalMode: 'smart',
     isStreaming: false,
     gatewayConnected: false,
-    gatewayConnecting: Boolean(savedUrl),
-    connectionPhase: savedUrl ? 'connecting' : 'unconfigured',
+    gatewayConnecting: !allDisabled && Boolean(initialUrl.trim()),
+    connectionPhase: initialPhase,
     connectionReconnectAttempt: 0,
     connectionAuthError: false,
     connectionReason: '',
-    manualDisconnected: false,
+    manualDisconnected: allDisabled,
     gatewayLatencyMs: 0,
-    gatewayUrl: savedUrl,
-    activeGatewayId: undefined,
-    gatewayCount: 1,
+    gatewayUrl: initialUrl,
+    activeGatewayId: initialActiveGatewayId,
+    gatewayCount: initialGatewayCount,
     gatewayHealthSummary: undefined,
     activeEntityGatewayOffline: false,
-    username: savedUser,
+    username: initialUser,
     password: savedPass,
     isSettingsOpen: false,
     settingsSection: 'general',

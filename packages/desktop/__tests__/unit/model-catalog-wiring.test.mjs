@@ -26,11 +26,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const renderCoordPath = path.resolve(__dirname, '../../src/renderer/renderCoordinator.ts');
 const dropdownPath = path.resolve(__dirname, '../../src/renderer/dropdownKeybindController.ts');
 const multiGwCoordPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayCoordinator.ts');
+const multiGwHelpersPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayHelpers.ts');
 const rendererSource = [
   readFileSync(path.resolve(__dirname, '../../src/renderer/index.ts'), 'utf8'),
   existsSync(renderCoordPath) ? readFileSync(renderCoordPath, 'utf8') : '',
   existsSync(dropdownPath) ? readFileSync(dropdownPath, 'utf8') : '',
   existsSync(multiGwCoordPath) ? readFileSync(multiGwCoordPath, 'utf8') : '',
+  existsSync(multiGwHelpersPath) ? readFileSync(multiGwHelpersPath, 'utf8') : '',
 ].join('\n');
 
 test('模型目录接线源码守卫', async (t) => {

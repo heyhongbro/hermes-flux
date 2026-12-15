@@ -4,8 +4,8 @@
  * Zero private WS glue code: Dual-channel fallback, TokenCoalescer 120 FPS stream, robust model & session lifecycle.
  */
 
-import { type IRpcCaller, runStorageMigrations } from '@hermes-flux/core';
-import { areAllConfiguredGatewaysDisabled } from './gateway/gatewayRegistryStore.js';
+import { type GroupRoomSummary, type IRpcCaller, runStorageMigrations } from '@hermes-flux/core';
+import { areAllConfiguredGatewaysDisabled, loadGatewayConfigs, saveGatewayConfigs, upsertGatewayConfig } from './gateway/gatewayRegistryStore.js';
 import {
   applyRestoredCacheSnapshotToState,
   hydrateAvatarCacheFromStorage,
@@ -94,6 +94,7 @@ import { createSettingsDataService } from './services/settingsDataService.js';
 import { createTelemetryService } from './services/telemetryService.js';
 import { createConversationOrgCoordinator } from './services/conversationOrgCoordinator.js';
 import {
+  DEFAULT_CACHE_GATEWAY_ID,
   HermesGatewayClient, TokenCoalescer, readSessionHandles,
   defaultSessionHandleRegistry, createLogger, setLogLevel,
   getLogLevel, parseLogLevel, type LogLevel,
@@ -285,17 +286,6 @@ if (typeof window !== 'undefined') window.__fluxState = state;
 
 const logApp = createLogger('app'), logRender = createLogger('render'), logSession = createLogger('session'), logStream = createLogger('stream'), logScroll = createLogger('scroll');
 
-let gatewayClient: HermesGatewayClient | null = null, currentTicket: string | null = null;
-/**
- * 真正由「旧单网关连接路径」创建的客户端。
- *
- * 【防范的历史坑 (Pitfall)】`gatewayClient` 会被 `onPrimaryClientChange` 改指向多网关池里的主分片客户端，
- *   而 `isLegacyClientConnected` 直接拿它判断，导致多网关模式下被误判为「旧客户端在线」：
- *   `onSlotEvent` 因此吞掉该分片的全部下行事件，而旧客户端的事件处理器根本没挂在那条连接上，
- *   表现为 BOT 一直「正在思考」、实际输出在其他客户端可见（实测第一台网关如此，第二台正常）。
- *   这里单独记录旧路径客户端，二者不再共用同一个变量。
- */
-let legacyGatewayClient: HermesGatewayClient | null = null;
 let sessionsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let activeStreamingMessageId: string | null = null, activeStreamingStoredSessionId: string | null = null;
 let activeStreamingLiveId: string | null = null, activeStreamingBotName: string | null = null, activeLoadMessagesGeneration = 0;
@@ -464,19 +454,15 @@ const fetchProjects = (gatewayId?: string) => projectOperationService.fetchProje
 const multiGateway = createDesktopMultiGatewayWiring({
   getState: () => state,
   getDesktopApi: () => desktopApi,
-  getFallbackClient: () => gatewayClient,
   getFallbackHandleRegistry: () => defaultSessionHandleRegistry,
   getFallbackLiveStreamRegistry: () => liveStreamRegistry,
-  isLegacyClientConnected: () => Boolean(legacyGatewayClient && legacyGatewayClient.getFsm().getState() === 'CONNECTED'),
-  onRetireLegacyClient: () => { gatewayEventDispatcher.retireLegacyClient(); },
-  onPrimaryClientChange: (c) => { gatewayClient = c; },
+  onActiveFocusGatewayHealed: (from, to) => fileViewerService.rekeyConversationScope(from, to),
   onMultiGatewayConnected: (_gwId, isFirstOnline, trigger) => {
     void foregroundSyncCoordinator.syncOnConnected(trigger);
-    if (isFirstOnline && !state.activeSessionId) {
-      void applyColdStartFocus();
-    }
+    void statusIntegration.onConnected(); void automationService.loadJobs({ silent: true }); startProfileAutoRefresh();
+    if (isFirstOnline && !state.activeSessionId) { void applyColdStartFocus(); }
   },
-  onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); },
+  onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); if (multiGateway.runtime.getHealthSummary().onlineCount === 0) stopProfileAutoRefresh(); },
   // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
   // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
   onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); },
@@ -486,7 +472,10 @@ const multiGateway = createDesktopMultiGatewayWiring({
   clientCapabilities: { server_requests: true, desktop_local: false },
   render: () => render(),
 });
-const resolveActiveClient = (): HermesGatewayClient | null => multiGateway.coordinator.resolveActiveClient(gatewayClient);
+const mutateSlotSessions = (gw: string, fn: (p: NormalizedSession[]) => NormalizedSession[]): void => { multiGateway.coordinator.mutateSlotSlice(gw, (s) => ({ sessions: fn([...s.sessions]) })); };
+const mutateSlotGroups = (gw: string, fn: (p: GroupRoomSummary[]) => GroupRoomSummary[]): void => { multiGateway.coordinator.mutateSlotSlice(gw, (s) => ({ groups: fn([...s.groups]) })); };
+const resolveActiveClient = (): HermesGatewayClient | null => multiGateway.coordinator.resolveActiveClient();
+const resolveTicket = (gw?: string): string | null => (gw ? multiGateway.runtime.getSlot(gw)?.ticket : multiGateway.runtime.getSlot(resolveFocusedGatewayId(state))?.ticket) ?? null;
 let syncFileViewerScope: (() => void) | null = null;
 const handleActiveFocusChanged = createActiveFocusChangeHandler({
   getState: () => state,
@@ -509,7 +498,7 @@ const beginSessionEnter = (id: string, opts?: Parameters<StreamViewportManager['
   streamViewportManager.beginSessionEnter(id, { ...opts, phase: resolveSessionEnterPhase(opts?.forcePinToBottom, Boolean(resolveActiveClient())) });
 
 const groupOperationService = createGroupOperationService({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient,
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   onActiveFocusChanged: handleActiveFocusChanged,
   onDropConversationScope: (scopeKey) => fileViewerService.dropConversationScope(scopeKey),
   render: () => render(),
@@ -538,7 +527,7 @@ const groupOperationService = createGroupOperationService({
   activeRunningSessionIds, activeRunningBotNames,
   onGroupDisbanded: (roomId) => conversationOrgCoordinator.pruneDeletedEntity('group', roomId),
   selectSession: (id, opts) => selectSession(id, opts),
-  onMultiGatewayRefresh: multiGateway.coordinator.refreshAllSlots,
+  getConnectedGatewayClients: multiGateway.coordinator.getConnectedClients, setSlotGroups: (gw, groups) => multiGateway.runtime.setSlotSlice(gw, { groups }), mutateSlotGroups,
 });
 
 const hostedRoomIds = groupOperationService.hostedRoomIds as Set<string>;
@@ -547,7 +536,7 @@ const syncActiveGroupSpeakerFromMessages = () => groupOperationService.syncActiv
 const openGroupRoom = (r: string, g?: string) => groupOperationService.openGroupRoom(r, g);
 
 const profileManagementService = createProfileManagementService({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient,
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getSessionHandleRegistryForGateway: multiGateway.coordinator.getHandleRegistry,
   onActiveFocusChanged: handleActiveFocusChanged,
   onRekeyConversationScope: (from, to) => fileViewerService.rekeyConversationScope(from, to),
@@ -564,7 +553,7 @@ const profileManagementService = createProfileManagementService({
   logSession, setPendingScrollToBottom: (p) => renderCoordinator.setPendingScrollToBottom(p),
   captureStreamAnchor: () => captureStreamAnchor(),
   onProfilesFetched: (list) => conversationOrgCoordinator.hydrateFromProfiles(list),
-  onMultiGatewayRefresh: multiGateway.coordinator.refreshAllSlots,
+  getConnectedGatewayClients: multiGateway.coordinator.getConnectedClients, setSlotProfiles: (gw, profiles) => multiGateway.runtime.setSlotSlice(gw, { profiles }), mutateSlotProfiles: (gw, fn) => { multiGateway.coordinator.mutateSlotSlice(gw, (s) => ({ profiles: fn([...s.profiles]) })); }, mutateSlotSessions,
 });
 
 const openBotChat = (p: string, g?: string) => profileManagementService.openBotChat(p, g);
@@ -580,7 +569,7 @@ const fetchModelOptions = createModelCatalogFetcher({ getState: () => state, res
 
 const syncSessionBotDisplayNames = (p: AgentProfile[]) => profileManagementService.syncSessionBotDisplayNames(p);
 const fetchProfiles = (opts: { refresh?: boolean } = {}) => profileManagementService.fetchProfiles(opts);
-const warmBotForeverChats = (list: AgentProfile[], client: NonNullable<typeof gatewayClient>) => profileManagementService.warmBotForeverChats(list, client);
+const warmBotForeverChats = (list: AgentProfile[], client: HermesGatewayClient | null) => profileManagementService.warmBotForeverChats(list, client);
 const stopProfileAutoRefresh = () => profileManagementService.stopProfileAutoRefresh();
 const startProfileAutoRefresh = () => profileManagementService.startProfileAutoRefresh();
 
@@ -696,8 +685,8 @@ function showToast(message: string, durationMs = 2200): void {
 }
 
 const interactiveSubsystem = createDesktopInteractiveSubsystem({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient, getDesktopApi: () => desktopApi,
-  getSessionHandleRegistry: () => defaultSessionHandleRegistry, botForeverChatCache,
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, getDesktopApi: () => desktopApi,
+  getSessionHandleRegistry: () => multiGateway.coordinator.getActiveHandleRegistry(), botForeverChatCache,
   toStoredSessionId: (id, gw) => toStoredSessionId(id, gw), resolveBotNameForSession: (sid, gw) => resolveBotNameForSession(sid, gw),
   describeRpcError: (e) => describeRpcError(e), t, setTimedDockNotice: (m, d) => setTimedDockNotice(m, d), clearTimedDockNotice: (o) => clearTimedDockNotice(o),
   selectSession: (id, o) => selectSession(id, o), openBotChat: (b, g) => openBotChat(b, g), openGroupRoom: (r, g) => openGroupRoom(r, g),
@@ -707,7 +696,7 @@ const interactivePromptService = interactiveSubsystem.service;
 const interactiveWiring = interactiveSubsystem.wiring;
 
 const messageLoadingService = createMessageLoadingService({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient, render: () => render(),
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, render: () => render(),
   sessionMessagesCache, cacheService,
   persistMessagesToCache: (ref, msgs, fMax) => persistMessagesToCache(ref, msgs, fMax ?? 0),
   syncPromptNavigatorMeta: () => syncPromptNavigatorMeta(), syncPromptNavigatorFromScroll: () => syncPromptNavigatorFromScroll(),
@@ -729,7 +718,7 @@ const messageLoadingService = createMessageLoadingService({
   onSessionMessagesLoaded: (sid, gw) => statusIntegration.onSessionMessagesLoaded(sid, gw),
   onLiveSessionReady: (sid, lid, info, bot, gw) => statusIntegration.onLiveSessionReady(sid, lid, info, bot, gw),
   onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: (input) => reconcileResumeWithQueue(input),
-  onActiveTurnDiscovered: (p) => gatewayEventDispatcher.attachLiveTurnFromResume(p),
+  onActiveTurnDiscovered: (p) => gatewayEventDispatcher.attachLiveTurnFromResume(p), mutateSlotSessions,
 });
 
 const queueLifecycle = createQueueLifecycleHelper({
@@ -751,12 +740,12 @@ const syncUntrustedCacheOrderFlag = (id: string, r: readonly CachedMessageRow[])
 const hasRemainingParentLineage = (id: string) => messageLoadingService.hasRemainingParentLineage(id);
 
 sessionOperationService = createSessionOperationService({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient,
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewayUrlForGateway: multiGateway.coordinator.getGatewayUrl, getConnectedGatewayClients: multiGateway.coordinator.getConnectedClients,
   onActiveFocusChanged: handleActiveFocusChanged,
   onDropConversationScope: (scopeKey) => fileViewerService.dropConversationScope(scopeKey),
   getDesktopApi: () => desktopApi,
-  getCurrentTicket: () => currentTicket ?? null, getEffectiveUrl: (url) => getEffectiveUrl(url ?? state.gatewayUrl),
+  getCurrentTicket: () => resolveTicket(), getEffectiveUrl: (url) => getEffectiveUrl(url ?? state.gatewayUrl),
   render: () => render(), t, showToast, setTimedDockNotice: (m, d) => setTimedDockNotice(m, d), clearTimedDockNotice: () => clearTimedDockNotice({ skipRender: true }),
   restoreComposerFocus: () => restoreComposerFocus(), sessionDrafts, sessionMessagesCache,
   unreadSessionIds, activeRunningSessionIds, activityTransitionTracker,
@@ -780,7 +769,7 @@ sessionOperationService = createSessionOperationService({
   requestRpcConfirm: (opts) => interactivePromptService.requestRpcConfirm(opts),
   onSessionCreatedInContainer: (p, sid, cid) => conversationOrgCoordinator.assignNewEntityContainer('session', sid, { profile: p, containerId: cid }),
   onSessionDeleted: (sid, p, gw) => { statusIntegration.onSessionDeleted(sid, gw); interactivePromptService.clearSession(sid); conversationOrgCoordinator.pruneDeletedEntity('session', sid, p); },
-  onMultiGatewayRefresh: () => multiGateway.coordinator.refreshAllSlotsIfMulti(multiGateway.isMultiGatewayConfigured),
+  setSlotSessions: (gw, sessions) => multiGateway.runtime.setSlotSlice(gw, { sessions }), mutateSlotSessions, setSlotProfiles: (gw, profiles) => multiGateway.runtime.setSlotSlice(gw, { profiles }), getTicketForGateway: resolveTicket,
 });
 
 async function fetchSessions(): Promise<void> {
@@ -825,7 +814,7 @@ const applyModelToLiveSession = (m: string, p?: string) => sessionOperationServi
 const switchReasoning = (e: AppState['reasoningLevel']) => sessionOperationService.switchReasoning(e); const switchApproval = (m: 'manual' | 'smart' | 'off') => sessionOperationService.switchApproval(m);
 
 const turnExecutionService = createTurnExecutionService({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient, getRpcCaller: () => rpcCaller,
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, getRpcCaller: () => rpcCaller,
   getInteractiveService: () => interactiveService, getCacheService: () => cacheService,
   getGroupRoomStore: () => groupRoomStore, getGroupRoomStoreForGateway: multiGateway.coordinator.getGroupRoomStore, getActivityTransitionTracker: () => activityTransitionTracker,
   getTokenCoalescer: () => tokenCoalescer, getSessionHandleRegistry: () => defaultSessionHandleRegistry,
@@ -861,18 +850,13 @@ const turnExecutionService = createTurnExecutionService({
   onBeforeSendEntity: (k, id, p) => conversationOrgCoordinator.autoReopenIfDone(k, id, p, resolveFocusedGatewayId(state)),
   hasPendingInteractivePrompt: (s, l, gw) => interactivePromptService.hasPendingPromptForSession(s, l, gw), isGroupBlocked: (roomId) => interactivePromptService.hasPendingPromptForGroup(roomId),
   onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: reconcileResumeWithQueue,
-  onSessionInterrupted: queueLifecycle.pauseAutoDrain, onTurnSubmitted: queueLifecycle.clearAutoDrainPause,
+  onSessionInterrupted: queueLifecycle.pauseAutoDrain, onTurnSubmitted: queueLifecycle.clearAutoDrainPause, mutateSlotSessions, mutateSlotGroups,
 });
 
 const groupPollerManager = turnExecutionService.getGroupPollerManager();
 
 const gatewayEventDispatcher = createGatewayEventDispatcher({
-  getState: () => state, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient,
-  setGatewayClient: (client) => { gatewayClient = client; legacyGatewayClient = client; },
-  onLegacyClientRetired: () => { legacyGatewayClient = null; },
-  getCurrentTicket: () => currentTicket ?? undefined, setCurrentTicket: (ticket) => { currentTicket = ticket ?? null; },
-  getDesktopApi: () => desktopApi, getEffectiveUrl: (url) => getEffectiveUrl(url ?? state.gatewayUrl),
-  testConnection: (url, user, pass) => testConnection(url, user, pass), completeEntityTurn,
+  getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, completeEntityTurn,
   getSessionHandleRegistry: () => defaultSessionHandleRegistry, getSessionHandleRegistryForGateway: multiGateway.coordinator.getHandleRegistry,
   getLiveStreamRegistry: () => liveStreamRegistry, getLiveStreamRegistryForGateway: multiGateway.coordinator.getLiveStreamRegistry,
   resolveBotNameForSession, getSessionMessagesCache: () => sessionMessagesCache,
@@ -889,7 +873,7 @@ const gatewayEventDispatcher = createGatewayEventDispatcher({
     if ('activeStreamingBotName' in ctx) activeStreamingBotName = ctx.activeStreamingBotName ?? null;
   },
   getTurnStartedSessionId: () => turnStartedSessionId, setTurnStartedSessionId: (id) => { turnStartedSessionId = id; },
-  stopProfileAutoRefresh: () => stopProfileAutoRefresh(), startProfileAutoRefresh: () => startProfileAutoRefresh(),
+  stopProfileAutoRefresh: () => stopProfileAutoRefresh(),
   stopAllGroupPollers: () => groupPollerManager.stopAll(), clearTransitionRefreshTimer: () => clearTransitionRefreshTimer(),
   clearSessionsRefreshTimer: () => {
     if (sessionsRefreshTimer) {
@@ -901,28 +885,22 @@ const gatewayEventDispatcher = createGatewayEventDispatcher({
   persistSessionsToCache: (sessions) => persistSessionsToCache(sessions), syncProfileLastMessages: () => syncProfileLastMessages(),
   syncAgentPresence: () => syncAgentPresence(), scheduleToolPatch: (mid) => scheduleToolPatch(mid), clearToolPatchQueue: () => toolPatchQueue.clear(),
   stopRunningToolTimers: () => stopRunningToolTimers(), setMessageContent: (mid, content) => setMessageContent(mid, content),
-  toStoredSessionId: (id) => toStoredSessionId(id), applyColdStartFocus: () => applyColdStartFocus(),
-  fetchProfiles: () => fetchProfiles(), fetchSessions: () => fetchSessions(),
-  fetchGroupRooms: () => fetchGroupRooms(), fetchModelOptions: () => fetchModelOptions(),
-  fetchProjects: () => fetchProjects(), prefetchSlashCatalog: () => inputCompletion.prefetchSlashCatalog(),
+  toStoredSessionId: (id) => toStoredSessionId(id), fetchProjects: () => fetchProjects(),
   armTurnWatchdog: () => turnExecutionService.armTurnWatchdog(), feedTurnWatchdog: () => turnExecutionService.feedTurnWatchdog(), disarmTurnWatchdog: () => turnExecutionService.disarmTurnWatchdog(),
   clearPresenceTerminal: () => turnExecutionService.clearPresenceTerminal(), armPresenceTerminal: (terminal) => turnExecutionService.armPresenceTerminal(terminal),
   setTimedDockNotice: (msg, dur, opts) => turnExecutionService.setTimedDockNotice(msg, dur, opts), isStreamNearBottom: () => isStreamNearBottom(document.getElementById('conversation-stream')), setPendingScrollToBottom: (val) => renderCoordinator.setPendingScrollToBottom(val),
   refreshActiveSession: (o) => messageLoadingService.refreshActiveSession(o), onForceSyncMessageList: (f) => syncReactMessageList(f), ensureMessageWindow: (n) => ensureMessageWindow(n), setMessageWindowUserExpanded: (v) => messageWindowManager.setMessageWindowUserExpanded(v),
   render: () => render(), t,
-  onStatusConnected: () => { void statusIntegration.onConnected(); void automationService.loadJobs({ silent: true }); },
   onStatusDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); },
   onActiveFocusChanged: handleActiveFocusChanged,
-  onReadyEnsureDoneSessions: () => { if (state.orgPrefs.showDoneSection && state.orgContainerCollapsed.done === false && !state.doneSessionsLoaded && !state.doneLoading) void conversationOrgCoordinator.ensureDoneSessionsLoaded(); },
   onCronChanged: (gw) => automationService.handleCronChanged(gw),
   onStatusTurnAction: (a, fn, gwId) => statusIntegration.onGatewayTurnAction(a, fn, gwId),
-  onGatewayClientCreated: interactiveSubsystem.attachClient,
   onGatewayDisconnect: () => { interactivePromptService.resetOnDisconnect(); queueLifecycle.pruneRemoteOnDisconnect(resolveFocusedGatewayId(state)); },
   onInteractiveTurnAction: (action, gw) => interactivePromptService.handleTurnAction(action, gw),
   onToolOutputRisk: (action) => applyToolOutputRiskAction(state.messages, sessionMessagesCache, activeStreamingMessageId, action, (mid) => scheduleToolPatch(mid)),
   onGatewayNotification: interactiveSubsystem.handleNotificationAction,
   onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: reconcileResumeWithQueue,
-  onSessionTurnStarted: queueLifecycle.reconcileOnTurnStarted, onSessionTurnCompleted: (sid, gw, turnStatus) => { queueMicrotask(() => { void inputDockController.drainNextLocalQueuedMessage(sid, gw, turnStatus); }); },
+  onSessionTurnStarted: queueLifecycle.reconcileOnTurnStarted, onSessionTurnCompleted: (sid, gw, turnStatus) => { queueMicrotask(() => { void inputDockController.drainNextLocalQueuedMessage(sid, gw, turnStatus); }); }, mutateSlotSessions,
 });
 
 const isStreamingActiveForCurrentSession = () => turnExecutionService.isStreamingActiveForCurrentSession();
@@ -958,8 +936,20 @@ function setMessageContent(messageId: string, text: string): void {
 }
 
 const getConnectionEpoch = () => gatewayEventDispatcher.getConnectionEpoch();
-const connect = (url?: string) => gatewayEventDispatcher.connect(url);
-const disconnect = () => gatewayEventDispatcher.disconnect();
+async function connect(url?: string): Promise<void> {
+  if (url) {
+    const norm = getEffectiveUrl(url) || url.trim();
+    const cfgs = loadGatewayConfigs();
+    const base = cfgs.find((g) => g.id === DEFAULT_CACHE_GATEWAY_ID) ?? cfgs[0];
+    const id = base?.id || DEFAULT_CACHE_GATEWAY_ID;
+    const next = upsertGatewayConfig(cfgs, { id, name: base?.name || norm, url: norm, enabled: true, routeKind: base?.routeKind ?? 'direct', ...(base?.username ? { username: base.username } : {}) });
+    saveGatewayConfigs(next);
+    await multiGateway.syncConfiguredGateways({ configs: next, connectIds: [id] });
+    return;
+  }
+  bootstrapGwHandlers.connect();
+}
+function disconnect(): void { multiGateway.runtime.disconnectAll(true); gatewayEventDispatcher.resetRuntimeOnDisconnect(); multiGateway.coordinator.syncPoolToState(); render(); }
 const captureStreamAnchor = (): StreamAnchor => streamViewportManager.captureStreamAnchor();
 const applyStreamAnchor = (anchor: StreamAnchor, pin: boolean) => streamViewportManager.applyStreamAnchor(anchor, pin);
 const stabilizeStreamAnchor = (anchor: StreamAnchor) => streamViewportManager.stabilizeStreamAnchor(anchor);
@@ -1015,7 +1005,7 @@ const syncComposerPoppers = () => inputDockController.syncComposerPoppers(); con
 
 const leftRailController = createLeftRailController({
   getState: () => state, render: () => render(), t, showToast, describeRpcError,
-  getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient, groupRoomStore, getGroupRoomStoreForGateway: multiGateway.coordinator.getGroupRoomStore, cancelColdStartFocus,
+  getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, groupRoomStore, getGroupRoomStoreForGateway: multiGateway.coordinator.getGroupRoomStore, cancelColdStartFocus,
   selectSession: (id, opts) => selectSession(id, opts), openBotChat: (p, g) => openBotChat(p, g),
   openGroupRoom: (r, g) => openGroupRoom(r, g), fetchProjects: () => fetchProjects(), fetchGroupRooms: () => fetchGroupRooms(),
   beginLeftRailResize: (e) => beginLeftRailResize(e), getActivityVariant: () => activityIndicatorVariant,
@@ -1027,7 +1017,7 @@ const leftRailController = createLeftRailController({
   onRestoreDone: (k, id, p, g) => { void conversationOrgCoordinator.restoreDone(k, id, p, g); },
   onSearchQueryChanged: (q) => conversationOrgCoordinator.onSearchQueryChanged(q),
   getMoveEntityContext: (k, id, p, g) => conversationOrgCoordinator.getMoveEntityContext(k, id, p, g),
-  getWaitingEntityMaps: () => interactivePromptService.getWaitingEntityMaps(), getBotForeverSessionMap: interactiveSubsystem.getBotForeverSessionMap,
+  getWaitingEntityMaps: () => interactivePromptService.getWaitingEntityMaps(), getBotForeverSessionMap: interactiveSubsystem.getBotForeverSessionMap, mutateSlotGroups,
 });
 
 const createLeftRailActions = (): LeftRailActions => leftRailController.createLeftRailActions();
@@ -1043,7 +1033,7 @@ let renderedMessageIds = new Set<string>(), lastSeenStreaming = false;
 const resolveSessionKnownFiles = createSessionKnownFilesResolver(() => state.messages, {
   getVerifiedPaths: () => deliverableCoordinator.getVerifiedPaths(), getSubagentWrittenPaths: () => deliverableCoordinator.getSubagentWrittenPaths(),
 });
-const mediaResolver = createMediaResolver({ getState: () => state, getDesktopApi: () => desktopApi, getGatewayClient: () => gatewayClient, getClientForGateway: multiGateway.coordinator.resolveClient, getGatewayUrlForGateway: multiGateway.coordinator.getGatewayUrl, getKnownFiles: () => resolveSessionKnownFiles() });
+const mediaResolver = createMediaResolver({ getState: () => state, getDesktopApi: () => desktopApi, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, getGatewayUrlForGateway: multiGateway.coordinator.getGatewayUrl, getKnownFiles: () => resolveSessionKnownFiles() });
 
 const statusIntegration = createStatusIntegration({
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
@@ -1066,8 +1056,7 @@ const deliverableCoordinator = createSessionDeliverableCoordinator({
 
 const handleRetryConnect = async (): Promise<void> => {
   if (areAllConfiguredGatewaysDisabled()) { state.connectionPhase = 'disabled'; state.manualDisconnected = true; render(); return; }
-  if (multiGateway.isMultiGatewayConfigured() || multiGateway.isPoolOwningSingleGateway()) { await bootstrapGwHandlers.onWakeOrRetry('manual-retry'); return; }
-  await gatewayEventDispatcher.retryNow();
+  await bootstrapGwHandlers.onWakeOrRetry('manual-retry');
 };
 
 const renderCoordinator = createRenderCoordinator({
@@ -1211,8 +1200,8 @@ const getAgentPresenceSnapshot = (): AgentPresenceSnapshot => presenceController
 
 const learningService = createLearningService({
   getState: () => state, render: () => render(), getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
-  getDesktopApi: () => desktopApi, getCurrentTicket: () => currentTicket ?? null,
-  getTicketForGateway: (gw) => multiGateway.runtime.getSlot(gw)?.ticket ?? currentTicket ?? null,
+  getDesktopApi: () => desktopApi, getCurrentTicket: () => resolveTicket(),
+  getTicketForGateway: resolveTicket,
   getEffectiveUrl: (url) => getEffectiveUrl(url ?? multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)),
   getUrlForGateway: (gw) => multiGateway.coordinator.getGatewayUrl(gw),
   t, describeRpcError,
@@ -1222,9 +1211,9 @@ const settingsDataService = createSettingsDataService({
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewaySlot: (gw) => multiGateway.runtime.getSlot(gw),
   getGatewayUrlForGateway: (gw) => multiGateway.coordinator.getGatewayUrl(gw),
-  getTicketForGateway: (gw) => multiGateway.runtime.getSlot(gw)?.ticket ?? currentTicket ?? null,
+  getTicketForGateway: resolveTicket,
   isGatewayConnected: (gw) => Boolean(gw && multiGateway.runtime.getSlot(gw)?.connected),
-  getDesktopApi: () => desktopApi, getCurrentTicket: () => currentTicket ?? null,
+  getDesktopApi: () => desktopApi, getCurrentTicket: () => resolveTicket(),
   getEffectiveUrl: (url) => getEffectiveUrl(url || multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)),
   syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
   connectGatewayInstance: (gw) => multiGateway.coordinator.reconnectGateway(gw),
@@ -1260,7 +1249,7 @@ const getSettingsSnapshot = () => settingsDataService.getSettingsSnapshot();
 const ensureSettingsSectionData = (section: SettingsSectionId, force = false) => settingsDataService.ensureSettingsSectionData(section, force);
 const createSettingsActions = (): SettingsActions => settingsDataService.createSettingsActions();
 const syncReactSettings = () => settingsDataService.syncReactSettings();
-const automationService = createAutomationService({ getState: () => state, render: () => render(), t, showToast, describeRpcError, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, resolveFocusedGatewayId, onOpenDesktopRightPod: () => { if (renderCoordinator.isMobileShellActive()) return; if (state.inspectorCollapsed || state.activeInspectorTab !== 'automation' || state.rightPodMode?.kind !== 'files') { fileViewerService.toggleInspectorRailTab('automation'); } }, onCloseDesktopRightPod: () => { if (state.activeInspectorTab === 'automation' && !state.inspectorCollapsed) { fileViewerService.closeInspector(); } }, onToggleDesktopFullscreen: () => fileViewerService.toggleInspectorFullscreen(), getHttpProxy: () => (desktopApi?.httpProxy ? (opts) => desktopApi.httpProxy(opts) : null), getRestTarget: (gw) => { const baseUrl = getEffectiveUrl((gw ? multiGateway.coordinator.getGatewayUrl(gw) : undefined) ?? multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)); const ticket = (gw ? multiGateway.runtime.getSlot(gw)?.ticket : undefined) ?? currentTicket ?? undefined; return baseUrl ? { baseUrl, ...(ticket ? { ticket } : {}) } : null; } });
+const automationService = createAutomationService({ getState: () => state, render: () => render(), t, showToast, describeRpcError, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, resolveFocusedGatewayId, onOpenDesktopRightPod: () => { if (renderCoordinator.isMobileShellActive()) return; if (state.inspectorCollapsed || state.activeInspectorTab !== 'automation' || state.rightPodMode?.kind !== 'files') { fileViewerService.toggleInspectorRailTab('automation'); } }, onCloseDesktopRightPod: () => { if (state.activeInspectorTab === 'automation' && !state.inspectorCollapsed) { fileViewerService.closeInspector(); } }, onToggleDesktopFullscreen: () => fileViewerService.toggleInspectorFullscreen(), getHttpProxy: () => (desktopApi?.httpProxy ? (opts) => desktopApi.httpProxy(opts) : null), getRestTarget: (gw) => { const baseUrl = getEffectiveUrl((gw ? multiGateway.coordinator.getGatewayUrl(gw) : undefined) ?? multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)); const ticket = resolveTicket(gw) ?? undefined; return baseUrl ? { baseUrl, ...(ticket ? { ticket } : {}) } : null; } });
 const automationMount = createAutomationMountController({ getState: () => state, service: automationService, t, showToast, render: () => render(), resolveAgentAvatar, getGatewayItems: () => getSettingsSnapshot().gateways ?? [], onConnectGateway: (gid) => createSettingsActions().onConnectGatewayInstance?.(gid), onToggleGatewayEnabled: (gid, en) => createSettingsActions().onToggleGatewayEnabled?.(gid, en), onOpenGatewaySettings: () => { automationService.closeDashboard(); state.settingsSection = 'gateway'; state.isSettingsOpen = true; ensureSettingsSectionData('gateway'); render(); }, isMobileViewport: () => renderCoordinator.isMobileShellActive(), onPrefillDesktopChat: (command, targetProfile) => prefillDesktopAutomationCommand({ command, targetProfile, getState: () => state, closeDashboard: () => automationService.closeDashboard(), openBotChat, showToast, prefillMessage: t('automation.prefillSentNotice') }), onPrefillMobileChat: (command, targetProfile) => { automationService.closeDashboard(); if (targetProfile) { void openBotChat(targetProfile); } mobileShellCoordinator.refillStageComposer(command); showToast(t('automation.prefillSentNotice')); } });
 const syncLocale = () => { setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN'); scrollEndController.syncHost(); };
 const mountReactShellComponents = () => renderCoordinator.mountReactShellComponents();
@@ -1321,11 +1310,10 @@ const foregroundSyncCoordinator = createForegroundSyncCoordinator({
     hostedRoomIds, activeRunningGroupRoomIds,
   }),
 });
-gatewayEventDispatcher.setSyncHooks({ onConnectedSync: foregroundSyncCoordinator.syncOnConnected, onResumeAliveSync: foregroundSyncCoordinator.syncOnResumeAlive });
 messageLoadingService.setReconnectHooks({ onReconnectStillStreaming: gatewayEventDispatcher.resumeReconnectStreaming, onReconnectStreamFinished: gatewayEventDispatcher.finishReconnectStreaming, onActiveTurnDiscovered: gatewayEventDispatcher.attachLiveTurnFromResume, onForceSyncMessageList: syncReactMessageList });
 if (typeof window !== 'undefined') {
   window.__fluxRender = render;
-  window.__fluxConnect = connect;
+  window.__fluxConnect = (url?: string) => (url ? connect(url) : multiGateway.retryAllSlots().then(() => undefined));
   window.__fluxSelectSession = selectSession;
 }
 
@@ -1389,7 +1377,8 @@ const conversationStreamController = createConversationStreamController({
 });
 
 const onboardingController = createOnboardingController({
-  getState: () => state, render: () => render(), connect: () => { void connect(); },
+  getState: () => state, render: () => render(), connect: () => { void connect(state.gatewayUrl.trim() || undefined); },
+  syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
   testConnection: (url, user, pass) => testConnection(url, user, pass), switchApproval: (mode) => switchApproval(mode),
   getDesktopApi: () => desktopApi, t, fetchModelOptions: async () => fetchModelOptions(),
   hideModelCascade: () => hideModelCascade(), resetModelSearchOnOpen: () => resetModelSearchOnOpen(), onOpenCloudSettings: () => { state.isSettingsOpen = true; state.settingsSection = 'gateway'; ensureSettingsSectionData('gateway', true); render(); },
@@ -1440,9 +1429,6 @@ dropdownKeybindController.setupOutsideClickHandlers();
 
 const bootstrapGwHandlers = createAppBootstrapGatewayHandlers({
   multiGateway,
-  connectLegacy: () => connect(),
-  wakeLegacy: (reason) => gatewayEventDispatcher.wakeOrRetry(reason),
-  syncOnConnected: () => foregroundSyncCoordinator.syncOnConnected('connected'),
   syncOnResumeAlive: () => foregroundSyncCoordinator.syncOnResumeAlive(),
   onAllGatewaysDisabled: () => { state.connectionPhase = 'disabled'; state.manualDisconnected = true; state.profilesPhase = 'ready'; state.sessionsPhase = 'ready'; state.messagesPhase = 'ready'; render(); },
 });
@@ -1454,7 +1440,7 @@ const appBootstrap = createAppBootstrap({
   restoreCacheToState: () => restoreCacheToState(), refreshProfilesFromServer: () => refreshProfilesFromServer(),
   onWakeOrRetry: (reason) => bootstrapGwHandlers.onWakeOrRetry(reason),
   onAppPause: foregroundSyncCoordinator.onAppPause,
-  onNetworkOffline: gatewayEventDispatcher.markNetworkOffline,
+  onNetworkOffline: () => multiGateway.markNetworkOffline(),
   syncSystemWindow: () => titlebarController.syncSystemWindow(), fontPreferences,
   logBoot: (info) =>
     logApp.info(
@@ -1480,7 +1466,6 @@ async function init(): Promise<void> {
   document.documentElement.style.setProperty('--rail-w-left', `${restoredLeft}px`);
   localStorage.setItem('hermes_flux_rail_w_left', String(restoredLeft));
   await appBootstrap.init();
-  bootstrapGwHandlers.bootstrapPostInit();
   void telemetryService.init();
   if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') (function emitDomReady(attempt = 0): void {
     requestAnimationFrame(() => {
@@ -1492,7 +1477,7 @@ async function init(): Promise<void> {
     });
   })();
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); automationService.dispose(); automationMount.dispose(); telemetryService.dispose(); }, { once: true });
+    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); telemetryService.dispose(); }, { once: true });
   }
 }
 

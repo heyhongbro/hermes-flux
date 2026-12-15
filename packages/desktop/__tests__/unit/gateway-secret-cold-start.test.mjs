@@ -19,7 +19,6 @@ import {
   saveSingleGatewaySecret,
 } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
-import { writeGatewayDraft } from '../../dist/renderer/services/settingsStorageHelpers.mjs';
 
 async function flushAsync() {
   for (let i = 0; i < 6; i += 1) {
@@ -89,7 +88,7 @@ function withGlobalOverrides(fn) {
     });
 }
 
-test('Android/Mobile 冷启动闭环: writeGatewayDraft 落盘后模拟杀进程重启，appBootstrap.init() 应恢复网关密码并用于 connect()', async () => {
+test('Android/Mobile 冷启动闭环: onConnectGateway 落盘后模拟杀进程重启，appBootstrap.init() 应恢复网关密码并用于 connect()', async () => {
   await withGlobalOverrides(async () => {
     delete globalThis.document;
     clearRuntimeGatewaySecrets();
@@ -100,20 +99,33 @@ test('Android/Mobile 冷启动闭环: writeGatewayDraft 落盘后模拟杀进程
     globalThis.localStorage = createPersistentLocalStorage(lsMap);
 
     const bridge1 = createCapacitorPlatformBridge({ platform: 'android', filesystem });
-    writeGatewayDraft(
-      {
-        bootLog: { warn: () => {} },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => bridge1,
-      },
-      {
-        gatewayUrl: 'http://127.0.0.1:9119',
-        username: 'alice',
-        password: 'secret-pw',
-        profileName: 'default',
-      },
-    );
+    const draftState = {
+      gatewayUrl: '',
+      username: '',
+      password: '',
+      profileName: 'default',
+      settingsGatewayId: '',
+      settingsProfiles: { status: 'idle' },
+    };
+    createSettingsGatewayController({
+      getState: () => draftState,
+      getGatewayConfigs: () => loadGatewayConfigs(),
+      saveGatewayConfigs: (next) => saveGatewayConfigs(next),
+      getDesktopApi: () => bridge1,
+      testConnection: async () => ({ ok: true }),
+      connect: async () => {},
+      disconnect: () => {},
+      render: () => {},
+      t: (k) => k,
+      bootLog: { warn: () => {} },
+      showToast: () => {},
+      runBusy: async (task) => { await task(); },
+    }).actions.onConnectGateway({
+      url: 'http://127.0.0.1:9119',
+      username: 'alice',
+      password: 'secret-pw',
+      profileName: 'default',
+    });
     await flushAsync();
 
     assert.equal(lsMap.has('hermes_flux_password'), false);
@@ -127,10 +139,10 @@ test('Android/Mobile 冷启动闭环: writeGatewayDraft 落盘后模拟杀进程
       platform: 'android',
       gatewayConnected: false,
       gatewayConnecting: false,
-      gatewayUrl: lsMap.get('hermes_flux_gateway_url') ?? '',
-      username: lsMap.get('hermes_flux_username') ?? '',
+      gatewayUrl: loadGatewayConfigs()[0]?.url ?? '',
+      username: loadGatewayConfigs()[0]?.username ?? '',
       password: '',
-      profileName: lsMap.get('hermes_flux_profile') ?? 'default',
+      profileName: 'default',
       messages: [],
       availableModels: [],
       modelCatalog: [],
@@ -185,15 +197,6 @@ test('onAddGateway 添加非 default id 的单网关后冷启动，appBootstrap.
       bootLog: { warn: () => {} },
       showToast: () => {},
       runBusy: async (task) => task(),
-      applyLegacyGatewayDraft: (draft) => {
-        state1.gatewayUrl = draft.url;
-        state1.username = draft.username;
-        state1.password = draft.password;
-        state1.profileName = draft.profileName;
-        storage.setItem('hermes_flux_gateway_url', draft.url);
-        storage.setItem('hermes_flux_username', draft.username);
-        storage.setItem('hermes_flux_profile', draft.profileName);
-      },
     });
 
     const addRes = await controller.actions.onAddGateway({
@@ -208,16 +211,17 @@ test('onAddGateway 添加非 default id 的单网关后冷启动，appBootstrap.
 
     clearRuntimeGatewaySecrets();
     const bridge2 = createCapacitorPlatformBridge({ platform: 'ios', filesystem });
+    const savedCfg = loadGatewayConfigs(storage)[0];
     const bootState = {
       theme: 'obsidian-gold',
       lang: 'zh',
       platform: 'ios',
       gatewayConnected: false,
       gatewayConnecting: false,
-      gatewayUrl: lsMap.get('hermes_flux_gateway_url') ?? '',
-      username: lsMap.get('hermes_flux_username') ?? '',
+      gatewayUrl: savedCfg?.url ?? '',
+      username: savedCfg?.username ?? '',
       password: '',
-      profileName: lsMap.get('hermes_flux_profile') ?? 'default',
+      profileName: 'work',
       messages: [],
       availableModels: [],
       modelCatalog: [],
@@ -262,20 +266,33 @@ test('旧版升级与密码轮换: 兼容读取历史 gw:<origin>，改密后优
     assert.equal(boot1.password, 'old-legacy-pw');
 
     // 用户修改密码：写入 cred1_*，磁盘仍残留旧 gw:<origin>
-    writeGatewayDraft(
-      {
-        bootLog: { warn: () => {} },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => bridge1,
-      },
-      {
-        gatewayUrl: 'http://127.0.0.1:9119',
-        username: 'alice',
-        password: 'new-rotated-pw',
-        profileName: 'default',
-      },
-    );
+    const rotState = {
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: 'alice',
+      password: '',
+      profileName: 'default',
+      settingsGatewayId: '',
+      settingsProfiles: { status: 'idle' },
+    };
+    createSettingsGatewayController({
+      getState: () => rotState,
+      getGatewayConfigs: () => loadGatewayConfigs(),
+      saveGatewayConfigs: (next) => saveGatewayConfigs(next),
+      getDesktopApi: () => bridge1,
+      testConnection: async () => ({ ok: true }),
+      connect: async () => {},
+      disconnect: () => {},
+      render: () => {},
+      t: (k) => k,
+      bootLog: { warn: () => {} },
+      showToast: () => {},
+      runBusy: async (task) => { await task(); },
+    }).actions.onConnectGateway({
+      url: 'http://127.0.0.1:9119',
+      username: 'alice',
+      password: 'new-rotated-pw',
+      profileName: 'default',
+    });
     await flushAsync();
 
     // 第二次冷启动：必须读出新密码，不能被旧键覆盖
@@ -499,7 +516,6 @@ test('settingsGatewayActions 冷启动应根据 credentialRef 回显 hasStoredPa
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: () => {},
   });
 
   const initialItems = controller.getItems();
@@ -632,7 +648,6 @@ test('Stryker 变异杀死: settingsGatewayActions.hasStoredPassword 区分首�
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: () => {},
   });
 
   const noPwItems = controller.getItems();

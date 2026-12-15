@@ -21,7 +21,6 @@ import {
   LiveStreamRegistry,
   SessionHandleRegistry,
   createLogger,
-  modelCatalogFingerprint,
   normalizeGatewayOriginUrl,
   normalizeOrgProfileName,
   projectProfileActivity,
@@ -41,8 +40,6 @@ import {
   type HermesGatewayClient,
   type IRpcCaller,
   type IncomingServerRequest,
-  type ModelCatalogEntry,
-  type ModelDetail,
   type NormalizedSession,
   type ProbeOrWakeResult,
   type RpcSocketFactory,
@@ -51,11 +48,9 @@ import {
 import {
   formatLeftRailTime,
   renderToolCapsuleSlot,
-  type I18nKey,
   type MessageViewModel,
 } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
-import { resolveColdStartFocus } from '../coldStartFocus.js';
 import { type AppState, resolveScopedEntityRuntimeKey } from '../state/appState.js';
 import {
   loadGatewayConfigs,
@@ -68,6 +63,11 @@ export {
   createAppBootstrapGatewayHandlers,
   resolveSessionEnterPhase,
 } from './multiGatewayBootstrapHandlers.js';
+export {
+  createColdStartFocusRunner,
+  createActiveFocusChangeHandler,
+  createModelCatalogFetcher,
+} from './multiGatewayHelpers.js';
 import { gcOrphanGatewayCredentials } from './gatewayPurgeService.js';
 import {
   createMultiGatewayRuntime,
@@ -89,11 +89,14 @@ export type MultiGatewayCoordState = Pick<
   | 'groupRooms'
 > & {
   gatewayUrl?: string;
+  gatewayLatencyMs?: number;
+  testStatus?: AppState['testStatus'];
   activeSessionId?: string;
   activeLiveSessionId?: string;
   sessionCwds?: AppState['sessionCwds'];
   profilesPhase?: AppState['profilesPhase'];
   sessionsPhase?: AppState['sessionsPhase'];
+  messagesPhase?: AppState['messagesPhase'];
   connectionPhase?: GatewayConnectionPhase;
   gatewayConnecting?: boolean;
   connectionReconnectAttempt?: number;
@@ -118,7 +121,7 @@ function projectProfileRows(state: MultiGatewayCoordState, incoming: readonly Ag
     previous: state.profiles,
     formatTime: (timestamp) => formatLeftRailTime(timestamp),
   });
-  if (projected.every((profile) => profile.avatar)) return projected;
+  if (projected.every((profile) => profile.avatar !== undefined)) return projected;
   // `profiles.list` 不携带头像；槽位重新聚合会把已拉到的头像覆盖成空值。
   // 只按 gatewayId + name 继承上一轮头像，网关隔离，绝不跨网关串用同名 Bot 的资产。
   const avatarByIdentity = new Map<string, string>();
@@ -129,21 +132,29 @@ function projectProfileRows(state: MultiGatewayCoordState, incoming: readonly Ag
   }
   if (avatarByIdentity.size === 0) return projected;
   return projected.map((profile) => {
-    if (profile.avatar) return profile;
+    if (profile.avatar !== undefined) return profile;
     const carried = avatarByIdentity.get(`${profile.gatewayId ?? ''}::${profile.name}`);
     return carried ? { ...profile, avatar: carried } : profile;
   });
 }
 
 export interface MultiGatewayCoordinatorDeps {
-  readonly runtime: Omit<MultiGatewayRuntime, 'seedSlotSliceIfEmpty'> &
-    Partial<Pick<MultiGatewayRuntime, 'seedSlotSliceIfEmpty'>>;
+  readonly runtime: Omit<
+    MultiGatewayRuntime,
+    'seedSlotSliceIfEmpty' | 'mutateSlotSlice' | 'markNetworkOffline' | 'hasAuthoritativeSlice' | 'getSliceVersion'
+  > &
+    Partial<
+      Pick<
+        MultiGatewayRuntime,
+        'seedSlotSliceIfEmpty' | 'mutateSlotSlice' | 'markNetworkOffline' | 'hasAuthoritativeSlice' | 'getSliceVersion'
+      >
+    >;
   readonly getState: () => MultiGatewayCoordState;
   readonly render: () => void;
-  readonly getFallbackClient?: () => HermesGatewayClient | null;
   readonly getFallbackHandleRegistry?: () => SessionHandleRegistry;
   readonly getFallbackLiveStreamRegistry?: () => LiveStreamRegistry;
   readonly onManageGateways?: () => void;
+  readonly onActiveFocusGatewayHealed?: (fromScopeKey: string, toScopeKey: string) => void;
   /**
    * 槽位快照落盘后的头像复核入口（由组合根接头像服务）。
    * 【为什么不在协调器里直接拉头像】协调器只搬运 profiles.list，不拥有头像缓存与
@@ -159,9 +170,14 @@ export type CachedSliceSeedSnapshot = {
 };
 
 export interface MultiGatewayCoordinator {
+  syncHealthToState(): void;
+  syncSlicesToState(): AggregatedMultiGatewayView;
   syncPoolToState(): AggregatedMultiGatewayView;
-  setPoolOwnsSingleGateway(owned: boolean): void;
-  isPoolOwningSingleGateway(): boolean;
+  mutateSlotSlice(
+    gatewayId: string,
+    updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null,
+  ): AggregatedMultiGatewayView | null;
+  markNetworkOffline(): void;
   seedCachedSlicesFromState(snapshot?: CachedSliceSeedSnapshot): boolean;
   refreshActiveOfflineState(): boolean;
   getClientForGateway(gatewayId?: string): HermesGatewayClient | null;
@@ -177,7 +193,6 @@ export interface MultiGatewayCoordinator {
   getGatewayUrl(gatewayId?: string): string;
   refreshSlotSlices(gatewayId: string): Promise<void>;
   refreshAllSlots(): Promise<void>;
-  refreshAllSlotsIfMulti(isConfigured?: () => boolean): Promise<boolean>;
   reconnectGateway(gatewayId: string): Promise<boolean>;
   disconnectGateway(gatewayId: string): boolean;
   clearGatewayRegistries(gatewayId: string): void;
@@ -238,13 +253,31 @@ export function resolveGatewayUrlFromRuntime(
   return primary?.activeEndpointUrl || primary?.config.url || getState().gatewayUrl || '';
 }
 
+function computeConversationScopeKeyFromState(
+  focus: MultiGatewayCoordState['activeFocus'] | undefined,
+  sessionId: string | undefined,
+  gw: string | undefined,
+): string {
+  const cleanGw = gw || '';
+  if (focus?.type === 'group') {
+    return `${cleanGw}::group:${focus.roomId || ''}`;
+  }
+  if (focus?.type === 'bot') {
+    const sid = (sessionId || '').trim();
+    return sid ? `${cleanGw}::session:${sid}` : `${cleanGw}::bot:${focus.botName || ''}`;
+  }
+  return `${cleanGw}::session:${(sessionId || '').trim()}`;
+}
+
 /** 构建多网关协调器实例。 */
 export function createMultiGatewayCoordinator(
   deps: MultiGatewayCoordinatorDeps,
 ): MultiGatewayCoordinator {
   const { runtime, getState, render } = deps;
-  let hadMultiGatewayState = false;
-  let poolOwnsSingleGateway = false;
+  let lastSliceVersion = -1;
+  let lastConnectivitySignature = '';
+  let lastEffectiveGatewayCount = 0;
+  let fallbackSliceCallSeq = 0;
   const fallbackHandleRegistry = new SessionHandleRegistry();
   const handleRegistries = new Map<string, SessionHandleRegistry>();
   const streamRegistries = new Map<string, LiveStreamRegistry>();
@@ -252,20 +285,21 @@ export function createMultiGatewayCoordinator(
   function seedCachedSlicesFromState(snapshot?: CachedSliceSeedSnapshot): boolean {
     const state = getState();
     const health = runtime.getHealthSummary();
-    if (health.totalCount < 2) return false;
+    if (health.totalCount === 0) return false;
     const srcProfiles = snapshot?.profiles ?? state.profiles;
     const srcSessions = snapshot?.sessions ?? state.sessions;
     const srcGroups = snapshot?.groups ?? state.groupRooms;
     let seededAny = false;
     for (const slotSummary of health.slots) {
-      if (slotSummary.connected || runtime.getSlot(slotSummary.gatewayId)?.config?.enabled === false) continue;
+      if (runtime.getSlot(slotSummary.gatewayId)?.config?.enabled === false) continue;
       const gwId = slotSummary.gatewayId;
+      if (runtime.hasAuthoritativeSlice?.(gwId)) continue;
       const matchesGw = (itemGw?: string): boolean =>
-        itemGw === gwId || (gwId === DEFAULT_CACHE_GATEWAY_ID && !itemGw);
+        itemGw === gwId || (!itemGw && (gwId === DEFAULT_CACHE_GATEWAY_ID || health.totalCount === 1));
       const profiles = srcProfiles.filter((p) => matchesGw(p.gatewayId));
       const sessions = srcSessions.filter((s) => matchesGw(s.gatewayId));
       const groups: GroupRoomSummary[] = srcGroups
-        .filter((g) => g.gatewayId === gwId)
+        .filter((g) => matchesGw(g.gatewayId))
         .map((g) => ({
           roomId: g.roomId,
           name: g.name,
@@ -301,10 +335,6 @@ export function createMultiGatewayCoordinator(
     state: MultiGatewayCoordState,
     health: GatewayPoolHealthSummary,
   ): void {
-    const hasAuthError = health.slots.some((s) => Boolean(s.authError));
-    if (health.totalCount < 2 && !hadMultiGatewayState && !poolOwnsSingleGateway && !hasAuthError && !(health.totalCount > 0 && health.slots.every((s) => runtime.getSlot(s.gatewayId)?.config?.enabled === false))) {
-      return;
-    }
     const prevPhase = state.connectionPhase;
     const focusedGwId = resolveFocusedGatewayId(state);
     const meta = resolveAggregateConnectionMeta({
@@ -329,13 +359,19 @@ export function createMultiGatewayCoordinator(
           : (health.slots.find((s) => s.authError && s.reason)?.reason ??
             health.slots.find((s) => !s.connected && s.reason)?.reason ??
             '');
+    const enabledSlots = health.slots.filter((s) => runtime.getSlot(s.gatewayId)?.config?.enabled !== false);
+    const allManualDisconnected =
+      health.totalCount > 0 &&
+      (enabledSlots.length === 0 ||
+        enabledSlots.every((s) => Boolean(runtime.getSlot(s.gatewayId)?.manualDisconnected)));
     state.connectionPhase = meta.phase;
     state.gatewayConnecting = meta.gatewayConnecting;
     state.connectionReconnectAttempt = meta.reconnectAttempt;
     state.connectionAuthError = meta.authError;
     state.connectionReason = nextReason;
+    state.manualDisconnected = allManualDisconnected;
     if (prevPhase !== meta.phase) {
-      mgwLog.info('multi-gateway connectionPhase changed', {
+      mgwLog.info('gateway connectionPhase changed', {
         from: prevPhase ?? 'unset',
         to: meta.phase,
         focusedGw: resolveFocusedGatewayId(state) ?? '',
@@ -355,26 +391,126 @@ export function createMultiGatewayCoordinator(
     return offline;
   }
 
-  function syncPoolToState(): AggregatedMultiGatewayView {
+  function computeConnectivitySignature(health: GatewayPoolHealthSummary): string {
+    return health.slots
+      .map((s) => {
+        const enabled = runtime.getSlot(s.gatewayId)?.config?.enabled !== false ? 1 : 0;
+        return `${s.gatewayId}:${s.connected ? 1 : 0}:${enabled}:${s.routeKind}:${s.shortLabel}`;
+      })
+      .join('|');
+  }
+
+  function syncHealthToState(): GatewayPoolHealthSummary {
     const state = getState();
     const health = runtime.getHealthSummary();
-    const view = runtime.buildAggregatedView();
     const disabledIds = new Set(
       health.slots.filter((s) => runtime.getSlot(s.gatewayId)?.config?.enabled === false).map((s) => s.gatewayId),
     );
     const enabledSlotCount = health.totalCount - disabledIds.size;
 
     state.gatewayHealthSummary = health.totalCount > 0 ? health : undefined;
-    state.gatewayCount = view.effectiveGatewayCount > 0
-      ? view.effectiveGatewayCount
-      : Math.max(1, enabledSlotCount);
+    if (health.totalCount === 0) {
+      lastEffectiveGatewayCount = 0;
+      lastSliceVersion = -1;
+      lastConnectivitySignature = '';
+      state.gatewayCount = 0;
+      state.gatewayConnected = false;
+      state.gatewayConnecting = false;
+      state.gatewayLatencyMs = 0;
+      state.connectionPhase = 'unconfigured';
+      state.connectionAuthError = false;
+      state.connectionReason = '';
+      state.connectionReconnectAttempt = 0;
+      state.manualDisconnected = false;
+      state.activeEntityGatewayOffline = false;
+      state.profilesPhase = 'ready';
+      state.sessionsPhase = 'ready';
+      state.messagesPhase = 'ready';
+      state.activeGatewayId = undefined;
+      state.profiles = [];
+      state.sessions = [];
+      state.groupRooms = [];
+      if (state.archivedSessions) state.archivedSessions = [];
+      if (state.projects) state.projects = [];
+      return health;
+    }
 
-    if (view.isMultiGateway || health.totalCount >= 2) {
-      hadMultiGatewayState = true;
+    state.gatewayCount =
+      enabledSlotCount > 0
+        ? (lastEffectiveGatewayCount > 0 ? lastEffectiveGatewayCount : enabledSlotCount)
+        : 0;
+    state.gatewayConnected = health.onlineCount > 0;
+    const focusedGwId = resolveFocusedGatewayId(state);
+    const focusedSlot = focusedGwId ? health.slots.find((s) => s.gatewayId === focusedGwId) : undefined;
+    const latencySource =
+      (focusedSlot?.connected ? focusedSlot : undefined) ??
+      health.slots.find((s) => s.connected && !disabledIds.has(s.gatewayId));
+    state.gatewayLatencyMs = typeof latencySource?.latencyMs === 'number' ? latencySource.latencyMs : 0;
+    syncConnectionPhaseToState(state, health);
+    state.activeEntityGatewayOffline = isActiveEntityGatewayOffline(state, state.gatewayHealthSummary);
+    return health;
+  }
+
+  function syncSlicesToState(): AggregatedMultiGatewayView {
+    const state = getState();
+    const health = syncHealthToState();
+    const view = runtime.buildAggregatedView();
+    const disabledIds = new Set(
+      health.slots.filter((s) => runtime.getSlot(s.gatewayId)?.config?.enabled === false).map((s) => s.gatewayId),
+    );
+    const enabledSlotCount = health.totalCount - disabledIds.size;
+    lastSliceVersion = runtime.getSliceVersion?.() ?? lastSliceVersion;
+    lastConnectivitySignature = computeConnectivitySignature(health);
+    lastEffectiveGatewayCount = view.effectiveGatewayCount;
+
+    if (health.totalCount === 0) {
+      return view;
+    }
+
+    state.gatewayCount =
+      enabledSlotCount > 0
+        ? (view.effectiveGatewayCount > 0 ? view.effectiveGatewayCount : enabledSlotCount)
+        : 0;
+
+    if (enabledSlotCount === 0) {
+      state.profiles = [];
+      state.sessions = [];
+      state.groupRooms = [];
+      state.gatewayConnected = false;
+    } else {
+      const prevGroupMap = new Map<string, MultiGatewayCoordState['groupRooms'][number]>();
+      for (const old of state.groupRooms) {
+        prevGroupMap.set(`${old.gatewayId ?? ''}::${old.roomId}`, old);
+      }
       state.profiles = projectProfileRows(state, view.profiles);
       state.sessions = view.sessions;
-      state.groupRooms = view.groups;
+      state.groupRooms = (view.groups ?? []).map((g) => {
+        const prev = prevGroupMap.get(`${g.gatewayId ?? ''}::${g.roomId}`);
+        const rawLast = (g as { lastMessage?: unknown }).lastMessage;
+        const lastMessage =
+          typeof rawLast === 'string'
+            ? rawLast
+            : (g.lastMessagePreview ?? prev?.lastMessage);
+        return {
+          ...g,
+          ...(lastMessage !== undefined ? { lastMessage } : {}),
+        };
+      });
       state.gatewayConnected = health.onlineCount > 0;
+
+      const enabledSlotIds = new Set(
+        health.slots.filter((s) => !disabledIds.has(s.gatewayId)).map((s) => s.gatewayId),
+      );
+      const prevFocusGw = state.activeFocus?.gatewayId;
+      if (state.activeFocus && prevFocusGw && !enabledSlotIds.has(prevFocusGw)) {
+        state.activeFocus = { ...state.activeFocus, gatewayId: undefined };
+      }
+      if (state.activeGatewayId && !enabledSlotIds.has(state.activeGatewayId)) {
+        state.activeGatewayId =
+          health.slots.find((s) => enabledSlotIds.has(s.gatewayId) && s.connected)?.gatewayId ??
+          health.slots.find((s) => enabledSlotIds.has(s.gatewayId))?.gatewayId;
+      }
+
       if (state.activeFocus && !state.activeFocus.gatewayId) {
         const pickOwnerGw = (candidateIds: readonly (string | undefined)[]): string | undefined => {
           const unique = Array.from(new Set(candidateIds.filter((id): id is string => Boolean(id))));
@@ -405,9 +541,14 @@ export function createMultiGatewayCoordinator(
             view.groups.filter((g) => g.roomId === rid).map((g) => g.gatewayId),
           );
         }
+        if (!healedGw && enabledSlotCount === 1) {
+          const soleGw = health.slots.find((s) => enabledSlotIds.has(s.gatewayId))?.gatewayId;
+          if (soleGw) healedGw = soleGw;
+        }
         if (healedGw) {
+          const prevScopeGw = prevFocusGw || state.activeGatewayId;
           state.activeFocus = { ...state.activeFocus, gatewayId: healedGw };
-          if (!state.activeGatewayId) {
+          if (!state.activeGatewayId || !enabledSlotIds.has(state.activeGatewayId)) {
             state.activeGatewayId = healedGw;
           }
           if (state.activeSessionId && state.sessionCwds) {
@@ -420,28 +561,23 @@ export function createMultiGatewayCoordinator(
               state.sessionCwds[scopedKey] = state.sessionCwds[state.activeSessionId];
             }
           }
+          if (prevScopeGw !== healedGw) {
+            const fromScope = computeConversationScopeKeyFromState(
+              state.activeFocus,
+              state.activeSessionId,
+              prevScopeGw,
+            );
+            const toScope = computeConversationScopeKeyFromState(
+              state.activeFocus,
+              state.activeSessionId,
+              healedGw,
+            );
+            if (fromScope !== toScope) {
+              deps.onActiveFocusGatewayHealed?.(fromScope, toScope);
+            }
+          }
         }
       }
-    } else if (hadMultiGatewayState) {
-      hadMultiGatewayState = false;
-      state.profiles = projectProfileRows(state, view.profiles);
-      state.sessions = view.sessions;
-      state.groupRooms = view.groups;
-      state.gatewayConnected = health.onlineCount > 0;
-    } else if (poolOwnsSingleGateway) {
-      if (health.totalCount === 0) {
-        poolOwnsSingleGateway = false;
-      } else {
-        state.profiles = projectProfileRows(state, view.profiles);
-        state.sessions = view.sessions;
-        state.groupRooms = view.groups;
-        state.gatewayConnected = health.onlineCount > 0;
-      }
-    } else if (health.totalCount > 0 && enabledSlotCount === 0) {
-      state.profiles = [];
-      state.sessions = [];
-      state.groupRooms = [];
-      state.gatewayConnected = false;
     }
 
     if (disabledIds.size > 0) {
@@ -451,18 +587,9 @@ export function createMultiGatewayCoordinator(
       if (state.projects) state.projects = state.projects.filter((p) => keepItem(p.gatewayId));
       if (enabledSlotCount === 0) state.doneSessionsLoaded = false;
       if (state.activeGatewayId && disabledIds.has(state.activeGatewayId)) {
-        state.activeGatewayId = health.slots.find((s) => !disabledIds.has(s.gatewayId) && s.connected)?.gatewayId
-          ?? health.slots.find((s) => !disabledIds.has(s.gatewayId))?.gatewayId;
-      }
-    }
-
-    if (health.totalCount === 1 && state.activeFocus && !state.activeFocus.gatewayId) {
-      const soleGw = health.slots[0]?.gatewayId;
-      if (soleGw && !disabledIds.has(soleGw)) {
-        state.activeFocus = { ...state.activeFocus, gatewayId: soleGw };
-        if (!state.activeGatewayId) {
-          state.activeGatewayId = soleGw;
-        }
+        state.activeGatewayId =
+          health.slots.find((s) => !disabledIds.has(s.gatewayId) && s.connected)?.gatewayId ??
+          health.slots.find((s) => !disabledIds.has(s.gatewayId))?.gatewayId;
       }
     }
 
@@ -471,15 +598,32 @@ export function createMultiGatewayCoordinator(
     return view;
   }
 
+  function syncPoolToState(): AggregatedMultiGatewayView {
+    const health = syncHealthToState();
+    const currentVersion =
+      typeof runtime.getSliceVersion === 'function' ? runtime.getSliceVersion() : ++fallbackSliceCallSeq;
+    const currentSig = computeConnectivitySignature(health);
+    if (currentVersion !== lastSliceVersion || currentSig !== lastConnectivitySignature) {
+      return syncSlicesToState();
+    }
+    const state = getState();
+    return {
+      effectiveGatewayCount: state.gatewayCount ?? 0,
+      isMultiGateway: (state.gatewayCount ?? 0) >= 2,
+      collisions: [],
+      profiles: state.profiles,
+      sessions: state.sessions,
+      groups: state.groupRooms.map((r) => ({ ...r, createdAt: r.createdAt ?? 0, updatedAt: r.updatedAt ?? 0 })),
+    };
+  }
+
   function resolveClient(gatewayId?: string): HermesGatewayClient | null {
     if (gatewayId) {
       const slot = runtime.getSlot(gatewayId);
-      if (slot) return slot.connected && slot.config.enabled !== false ? slot.client : null;
-      return runtime.getHealthSummary().totalCount === 0
-        ? (deps.getFallbackClient?.() ?? null)
-        : null;
+      return slot && slot.connected && slot.config.enabled !== false ? slot.client : null;
     }
-    return runtime.getClient() ?? deps.getFallbackClient?.() ?? null;
+    const primary = runtime.getSlot();
+    return primary && primary.connected && primary.config.enabled !== false ? primary.client : null;
   }
 
   function getHandleRegistry(gatewayId?: string): SessionHandleRegistry {
@@ -644,20 +788,18 @@ export function createMultiGatewayCoordinator(
     return getHandleRegistry(resolveFocusedGatewayId(getState()));
   }
 
-  async function refreshAllSlotsIfMulti(isConfigured?: () => boolean): Promise<boolean> {
-    if ((getState().gatewayCount ?? 1) < 2 && !(isConfigured?.() ?? false)) {
-      return false;
-    }
-    await refreshAllSlots();
-    return true;
-  }
-
   return {
-    syncPoolToState,
-    setPoolOwnsSingleGateway: (owned: boolean): void => {
-      poolOwnsSingleGateway = owned;
+    syncHealthToState: () => {
+      syncHealthToState();
     },
-    isPoolOwningSingleGateway: (): boolean => poolOwnsSingleGateway,
+    syncSlicesToState,
+    syncPoolToState,
+    mutateSlotSlice: (gatewayId, updater) => runtime.mutateSlotSlice?.(gatewayId, updater) ?? null,
+    markNetworkOffline: () => {
+      runtime.markNetworkOffline?.();
+      syncHealthToState();
+      render();
+    },
     seedCachedSlicesFromState,
     refreshActiveOfflineState,
     getClientForGateway: resolveClient,
@@ -673,7 +815,6 @@ export function createMultiGatewayCoordinator(
     getGatewayUrl,
     refreshSlotSlices,
     refreshAllSlots,
-    refreshAllSlotsIfMulti,
     reconnectGateway,
     disconnectGateway,
     clearGatewayRegistries: (gatewayId: string): void => {
@@ -844,11 +985,11 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly getState: () => MultiGatewayCoordState;
   readonly getDesktopApi: () => HermesDesktopBridge | undefined;
   readonly render: () => void;
-  readonly getFallbackClient?: () => HermesGatewayClient | null;
   readonly getFallbackHandleRegistry?: () => SessionHandleRegistry;
   readonly getFallbackLiveStreamRegistry?: () => LiveStreamRegistry;
   readonly getFallbackPassword?: () => string;
   readonly onManageGateways?: () => void;
+  readonly onActiveFocusGatewayHealed?: (fromScopeKey: string, toScopeKey: string) => void;
   readonly onSlotEvent?: (gatewayId: string, params: unknown) => void;
   readonly onForwardActiveSlotEvent?: (params: unknown) => void;
   readonly onForwardSlotEvent?: (params: unknown, gatewayId?: string) => void;
@@ -865,10 +1006,9 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly onSlotSocketClosed?: (gatewayId: string, closedGeneration: number) => void;
   readonly socketFactory?: RpcSocketFactory;
   readonly clientCapabilities?: ClientCapabilitiesParams;
-  readonly isLegacyClientConnected?: () => boolean;
-  readonly onRetireLegacyClient?: () => void;
   readonly onPrimaryClientChange?: (client: HermesGatewayClient | null) => void;
   readonly onMultiGatewayConnected?: (gatewayId: string, isFirstOnline: boolean, trigger: 'connected' | 'reconnected') => void;
+  readonly onSecondarySlotConnected?: (gatewayId: string) => void;
   readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
   readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
 }): {
@@ -880,9 +1020,9 @@ export function createDesktopMultiGatewayWiring(deps: {
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
   }): Promise<void>;
-  isMultiGatewayConfigured(): boolean;
-  isPoolOwningSingleGateway(): boolean;
   wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult>;
+  retryAllSlots(): Promise<ProbeOrWakeResult>;
+  markNetworkOffline(): void;
 } {
   let coordinatorRef: MultiGatewayCoordinator | null = null;
   let started = false;
@@ -924,23 +1064,14 @@ export function createDesktopMultiGatewayWiring(deps: {
     },
     onSlotEvent: (gwId, params) => {
       deps.onSlotEvent?.(gwId, params);
-      const st = deps.getState();
-      const slotOrigin = normalizeGatewayOriginUrl(resolveGatewayUrlFromRuntime(runtime, deps.getState, gwId));
-      const legacyOrigin = normalizeGatewayOriginUrl(st.gatewayUrl || '');
-      const legacySameOriginActive = Boolean(
-        deps.isLegacyClientConnected?.() && slotOrigin && legacyOrigin && slotOrigin === legacyOrigin,
-      );
       if (deps.onForwardSlotEvent) {
-        if (!legacySameOriginActive) {
-          deps.onForwardSlotEvent(params, gwId);
-        }
+        deps.onForwardSlotEvent(params, gwId);
         return;
       }
       if (deps.onForwardActiveSlotEvent) {
+        const st = deps.getState();
         const activeGw = st.activeFocus?.gatewayId || st.activeGatewayId;
-        const slotUrl = resolveGatewayUrlFromRuntime(runtime, deps.getState, gwId).replace(/\/+$/, '').toLowerCase();
-        const legacyUrl = (st.gatewayUrl || '').replace(/\/+$/, '').toLowerCase();
-        if (activeGw && activeGw === gwId && slotUrl !== legacyUrl) {
+        if (!activeGw || activeGw === gwId) {
           deps.onForwardActiveSlotEvent(params);
         }
       }
@@ -949,6 +1080,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     onSlotInteractiveRequest: deps.onSlotInteractiveRequest,
     onSlotSocketClosed: deps.onSlotSocketClosed,
     socketFactory: deps.socketFactory ?? createDesktopRelaySocketFactory(deps.getDesktopApi),
+    enableLifecycleWake: false,
     clientCapabilities: deps.clientCapabilities,
     isStreaming: () => Boolean((deps.getState() as { isStreaming?: boolean }).isStreaming),
     onSlotIdentityDiscovered: (gwId, identity) => {
@@ -992,25 +1124,36 @@ export function createDesktopMultiGatewayWiring(deps: {
         deps.onMultiGatewayDisconnected?.(gwId);
       }
       coordinatorRef?.syncPoolToState();
-      if (isMultiGatewayConfigured() || coordinatorRef?.isPoolOwningSingleGateway()) {
-        if (summary.onlineCount > 0) {
-          deps.onRetireLegacyClient?.();
-        }
-        deps.onPrimaryClientChange?.(runtime.getClient());
-      }
-      for (const gwId of newlyConnectedIds) {
-        void coordinatorRef?.refreshSlotSlices(gwId);
-      }
+      deps.onPrimaryClientChange?.(coordinatorRef?.resolveClient() ?? null);
+      let primaryHandledGw: string | undefined;
       if (newlyConnectedIds.length > 0) {
         const focusedGw = resolveFocusedGatewayId(deps.getState());
         const focusedBecameOnline = Boolean(focusedGw && newlyConnectedIds.includes(focusedGw));
-        if (!wasAnyOnline || focusedBecameOnline) {
+        if (deps.onMultiGatewayConnected && (!wasAnyOnline || focusedBecameOnline)) {
           const targetGw = focusedBecameOnline && focusedGw ? focusedGw : newlyConnectedIds[0];
+          primaryHandledGw = targetGw;
           const isReconnected = focusedBecameOnline && focusedGw
             ? reconnectedIds.has(focusedGw)
             : newlyConnectedIds.some((id) => reconnectedIds.has(id));
-          deps.onMultiGatewayConnected?.(targetGw, !wasAnyOnline, isReconnected ? 'reconnected' : 'connected');
+          deps.onMultiGatewayConnected(targetGw, !wasAnyOnline, isReconnected ? 'reconnected' : 'connected');
         }
+        for (const gwId of newlyConnectedIds) {
+          if (gwId === primaryHandledGw) continue;
+          if (deps.onSecondarySlotConnected) {
+            deps.onSecondarySlotConnected(gwId);
+          } else {
+            void coordinatorRef?.refreshSlotSlices(gwId);
+          }
+        }
+      }
+      const st = deps.getState();
+      const isSettingsOpen = 'isSettingsOpen' in st && Boolean((st as AppState).isSettingsOpen);
+      const isUserEditing =
+        typeof document !== 'undefined' &&
+        document.activeElement &&
+        (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA');
+      if (isSettingsOpen && isUserEditing && summary.onlineCount === 0) {
+        return;
       }
       deps.render();
     },
@@ -1025,26 +1168,13 @@ export function createDesktopMultiGatewayWiring(deps: {
     runtime,
     getState: deps.getState,
     render: deps.render,
-    getFallbackClient: deps.getFallbackClient,
     getFallbackHandleRegistry: deps.getFallbackHandleRegistry,
     getFallbackLiveStreamRegistry: deps.getFallbackLiveStreamRegistry,
     onManageGateways: openConnectionSettings,
+    onActiveFocusGatewayHealed: deps.onActiveFocusGatewayHealed,
     onSlotSlicesRefreshed: deps.onSlotSlicesRefreshed,
   });
   coordinatorRef = coordinator;
-
-  function isMultiRouteConfig(cfg: GatewayInstanceConfig): boolean {
-    return (
-      cfg.routeKind === 'relay' ||
-      Boolean(cfg.relay?.instanceId) ||
-      Boolean(cfg.endpoints && cfg.endpoints.length > 0)
-    );
-  }
-
-  function isMultiGatewayConfigured(): boolean {
-    const cfgs = loadGatewayConfigs();
-    return cfgs.length >= 2 || (cfgs.length === 1 && isMultiRouteConfig(cfgs[0]));
-  }
 
   function ensureLegacyMigration(configured: GatewayInstanceConfig[]): Promise<void> {
     if (legacyMigrationDone) return Promise.resolve();
@@ -1080,33 +1210,29 @@ export function createDesktopMultiGatewayWiring(deps: {
   async function bootstrap(): Promise<void> {
     if (bootstrapPromise) return bootstrapPromise;
     bootstrapPromise = (async () => {
-      started = true;
       const configured = loadGatewayConfigs();
       const migrationPromise = ensureLegacyMigration(configured);
-      if (configured.length >= 2 || (configured.length === 1 && isMultiRouteConfig(configured[0]))) {
-        if (configured.length === 1) {
-          coordinator.setPoolOwnsSingleGateway(true);
-        }
-        runtime.syncGateways(configured);
-        coordinator.seedCachedSlicesFromState();
-        await migrationPromise;
-        runtime.syncGateways(configured);
-        const toConnect = configured.filter((cfg) => {
-          if (cfg.enabled === false) return false;
-          const slot = runtime.getSlot(cfg.id);
-          return !slot || (!slot.connected && slot.client.getState() === 'DISCONNECTED');
-        });
-        await Promise.allSettled(toConnect.map((cfg) => runtime.connectGateway(cfg.id)));
-        const st = deps.getState();
+      runtime.syncGateways(configured);
+      coordinator.seedCachedSlicesFromState();
+      started = true;
+      await migrationPromise;
+      runtime.syncGateways(configured);
+      const toConnect = configured.filter((cfg) => {
+        if (cfg.enabled === false) return false;
+        const slot = runtime.getSlot(cfg.id);
+        return !slot || (!slot.connected && slot.client.getState() === 'DISCONNECTED');
+      });
+      const settled = await Promise.allSettled(toConnect.map((cfg) => runtime.connectGateway(cfg.id)));
+      const anyAttemptedConnectOk = settled.some((r) => r.status === 'fulfilled' && r.value);
+      const st = deps.getState();
+      if (toConnect.length === 0 || !anyAttemptedConnectOk) {
         st.profilesPhase = 'ready';
         st.sessionsPhase = 'ready';
-        coordinator.syncPoolToState();
-        deps.onRetireLegacyClient?.();
-        deps.onPrimaryClientChange?.(runtime.getClient());
-        deps.render();
-      } else {
-        await migrationPromise;
+        st.messagesPhase = 'ready';
       }
+      coordinator.syncPoolToState();
+      deps.onPrimaryClientChange?.(coordinator.resolveClient());
+      deps.render();
     })();
     try {
       await bootstrapPromise;
@@ -1120,13 +1246,12 @@ export function createDesktopMultiGatewayWiring(deps: {
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
   }): Promise<void> {
-    started = true;
     const configured = [...(options?.configs ?? loadGatewayConfigs())];
-    if (configured.length === 1 && runtime.getSlot(configured[0].id)?.connected) {
-      coordinator.setPoolOwnsSingleGateway(true);
-    }
     const migrationPromise = ensureLegacyMigration(configured);
+    started = false;
     runtime.syncGateways(configured);
+    coordinator.seedCachedSlicesFromState();
+    started = true;
     if (options?.disconnectIds) {
       for (const gwId of options.disconnectIds) {
         runtime.disconnectGateway(gwId, true);
@@ -1138,31 +1263,24 @@ export function createDesktopMultiGatewayWiring(deps: {
       ? configured.filter((cfg) => options.connectIds?.includes(cfg.id) && cfg.enabled !== false)
       : configured.filter((cfg) => cfg.enabled !== false && !runtime.getSlot(cfg.id)?.connected);
     if (options?.connectIds?.length && connectTargets.length > 0) deps.getState().doneSessionsLoaded = false;
-    if (configured.length >= 2) {
-      coordinator.seedCachedSlicesFromState();
-      await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
-      const st = deps.getState();
-      st.profilesPhase = 'ready';
-      st.sessionsPhase = 'ready';
-    } else if (
-      connectTargets.length > 0 &&
-      ((options?.connectIds && options.connectIds.length > 0) ||
-        (configured.length === 1 && isMultiRouteConfig(configured[0])))
-    ) {
-      coordinator.setPoolOwnsSingleGateway(true);
-      await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
+    if (connectTargets.length > 0) {
+      const settled = await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
+      const anyAttemptedConnectOk = settled.some((r) => r.status === 'fulfilled' && r.value);
       const st = deps.getState();
       st.manualDisconnected = false;
+      if (!anyAttemptedConnectOk) {
+        st.profilesPhase = 'ready';
+        st.sessionsPhase = 'ready';
+        st.messagesPhase = 'ready';
+      }
+    } else if (configured.length === 0 || configured.every((cfg) => cfg.enabled === false)) {
+      const st = deps.getState();
       st.profilesPhase = 'ready';
       st.sessionsPhase = 'ready';
-      deps.onRetireLegacyClient?.();
-      deps.onPrimaryClientChange?.(runtime.getClient());
+      st.messagesPhase = 'ready';
     }
     coordinator.syncPoolToState();
-    if (configured.length >= 2) {
-      deps.onRetireLegacyClient?.();
-      deps.onPrimaryClientChange?.(runtime.getClient());
-    }
+    deps.onPrimaryClientChange?.(coordinator.resolveClient());
     deps.render();
   }
 
@@ -1171,25 +1289,16 @@ export function createDesktopMultiGatewayWiring(deps: {
   async function wakeAllSlots(reason = 'focus'): Promise<ProbeOrWakeResult> {
     const before = runtime.getHealthSummary();
     const wakeFn = (runtime as { wakeSlot?: (id: string, wakeReason?: string) => Promise<ProbeOrWakeResult> }).wakeSlot;
-    const forceNetworkWake = NETWORK_CHANGE_WAKE_REASONS.has(reason);
     const settled = await Promise.allSettled(
       before.slots.map((s) => {
         const slot = runtime.getSlot?.(s.gatewayId);
         if (slot?.config?.enabled === false) return Promise.resolve('disconnected' as ProbeOrWakeResult);
-        if (forceNetworkWake && typeof wakeFn === 'function') {
+        if (typeof wakeFn === 'function') {
           return wakeFn(s.gatewayId, reason);
         }
-        if (
-          !s.connected &&
-          (!slot || (slot.client.getState() === 'DISCONNECTED' && !slot.manualDisconnected && !slot.authError))
-        ) {
-          return runtime.reconnectGateway(s.gatewayId);
-        }
-        return typeof wakeFn === 'function'
-          ? wakeFn(s.gatewayId, reason)
-          : s.connected
-            ? Promise.resolve('alive' as ProbeOrWakeResult)
-            : runtime.reconnectGateway(s.gatewayId);
+        return s.connected
+          ? Promise.resolve('alive' as ProbeOrWakeResult)
+          : runtime.reconnectGateway(s.gatewayId).then((ok) => (ok ? 'alive' : 'reconnecting') as ProbeOrWakeResult);
       }),
     );
     coordinator.syncPoolToState();
@@ -1197,13 +1306,15 @@ export function createDesktopMultiGatewayWiring(deps: {
     const after = runtime.getHealthSummary();
     const hadOffline = before.slots.some((s) => !s.connected);
     const anyReconnecting = settled.some((r) => r.status === 'fulfilled' && r.value === 'reconnecting');
+    const isNetworkWake = NETWORK_CHANGE_WAKE_REASONS.has(reason);
     mgwLog.debug('wakeAllSlots settled', {
       reason,
+      isNetworkWake,
       beforeOnline: before.onlineCount,
       afterOnline: after.onlineCount,
       totalCount: after.totalCount,
     });
-    if (after.onlineCount === 0) return 'disconnected';
+    if (after.onlineCount === 0) return anyReconnecting ? 'reconnecting' : 'disconnected';
     if ((hadOffline || anyReconnecting) && after.onlineCount < after.totalCount) return 'reconnecting';
     return 'alive';
   }
@@ -1213,9 +1324,9 @@ export function createDesktopMultiGatewayWiring(deps: {
     coordinator,
     bootstrap,
     syncConfiguredGateways,
-    isMultiGatewayConfigured,
-    isPoolOwningSingleGateway: () => coordinator.isPoolOwningSingleGateway(),
     wakeAllSlots,
+    retryAllSlots: () => wakeAllSlots('manual-retry'),
+    markNetworkOffline: () => coordinator.markNetworkOffline(),
   };
 }
 
@@ -1330,159 +1441,4 @@ export function renderToolPatchForMessage(
     state.messages.find((m) => m.id === messageId) ||
     (activeCacheKey ? sessionMessagesCache.get(activeCacheKey)?.find((m) => m.id === messageId) : undefined);
   return msg ? renderSlot(msg) : '';
-}
-
-/** 创建冷启动默认焦点裁剪执行器（支持多网关路由并保证三域就绪前不封存）。 */
-export function createColdStartFocusRunner(deps: {
-  readonly getState: () => Pick<
-    AppState,
-    'activeFocus' | 'profilesPhase' | 'gatewayUrl' | 'gatewayCount' | 'gatewayConnected' | 'profileName' | 'profiles' | 'sessions'
-  > &
-    Partial<Pick<AppState, 'activeGatewayId' | 'gatewayHealthSummary'>>;
-  readonly resolveActiveClient: () => HermesGatewayClient | null;
-  readonly getEffectiveUrl: (url: string) => string;
-  readonly selectSession: (id: string, opts?: { gatewayId?: string }) => Promise<void>;
-  readonly openBotChat: (botName: string, gatewayId?: string) => Promise<void>;
-  readonly getStorageItem?: (key: string) => string | null;
-}): { applyColdStartFocus(): Promise<void>; cancelColdStartFocus(): void } {
-  let coldStartFocusPending = true;
-  let coldStartFocusApplied = false;
-  const { resolveActiveClient, getEffectiveUrl } = deps;
-  const readStorage = deps.getStorageItem ?? ((key: string) => (typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null));
-  function cancelColdStartFocus(): void { coldStartFocusPending = false; }
-
-  async function applyColdStartFocus(): Promise<void> {
-    const state = deps.getState();
-    if (!coldStartFocusPending || coldStartFocusApplied) return;
-    if (state.activeFocus.type === 'group') return;
-    if (state.profilesPhase !== 'ready') return;
-    if (!resolveActiveClient() || (!getEffectiveUrl(state.gatewayUrl) && (state.gatewayCount ?? 1) < 2) || !state.gatewayConnected) return;
-    const storedProfileName = readStorage('hermes_flux_profile') || readStorage('hermes_aura_profile') || (state.profileName !== 'default' ? state.profileName : undefined);
-    const target = resolveColdStartFocus({
-      profiles: state.profiles,
-      sessions: state.sessions,
-      savedProfileName: storedProfileName,
-    });
-    if (target.kind === 'none') return;
-    coldStartFocusApplied = true;
-    const defaultMultiGw =
-      (state.gatewayCount ?? 1) >= 2
-        ? state.activeGatewayId || state.gatewayHealthSummary?.slots?.[0]?.gatewayId
-        : undefined;
-    if (target.kind === 'session') {
-      const matched = state.sessions.find((s) => s.id === target.sessionId);
-      const targetGw = matched?.gatewayId || defaultMultiGw;
-      await deps.selectSession(target.sessionId, targetGw ? { gatewayId: targetGw } : undefined);
-      return;
-    }
-    const matchedBot = state.profiles.find((p) => p.name === target.botName);
-    await deps.openBotChat(target.botName, matchedBot?.gatewayId || defaultMultiGw);
-  }
-
-  return { applyColdStartFocus, cancelColdStartFocus };
-}
-
-/** 创建激活焦点切换处理器：同步离线门禁、文件查看器对话作用域并在跨网关切换到在线节点时刷新模型与斜杠目录。 */
-export function createActiveFocusChangeHandler(deps: {
-  readonly getState: () => Pick<AppState, 'activeFocus' | 'activeGatewayId'>;
-  readonly refreshActiveOfflineState: () => void;
-  readonly onScopeChanged?: () => void;
-  readonly resolveActiveClient: () => HermesGatewayClient | null;
-  readonly fetchModelOptions: (options?: { clearNotice?: boolean }) => Promise<void>;
-  readonly prefetchSlashCatalog: () => Promise<void> | void;
-}): () => void {
-  let lastFocusedGatewayId = resolveFocusedGatewayId(deps.getState()) ?? '';
-  return () => {
-    deps.refreshActiveOfflineState();
-    deps.onScopeChanged?.();
-    const nextGatewayId = resolveFocusedGatewayId(deps.getState()) ?? '';
-    const switchedGateway = Boolean(nextGatewayId && nextGatewayId !== lastFocusedGatewayId);
-    lastFocusedGatewayId = nextGatewayId;
-    if (switchedGateway && deps.resolveActiveClient()) {
-      void deps.fetchModelOptions({ clearNotice: false });
-      void deps.prefetchSlashCatalog();
-    }
-  };
-}
-
-/** 创建模型目录拉取器，失连或失败时必须清空陈旧目录与指纹。 */
-export function createModelCatalogFetcher(deps: {
-  readonly getState: () => Pick<
-    AppState,
-    'profileName' | 'availableModels' | 'modelDetails' | 'modelCatalog' | 'modelCatalogHash' | 'currentProvider' | 'selectedModel' | 'dockNotice'
-  > &
-    Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'profiles' | 'gatewayCount'>>;
-  readonly resolveActiveClient: () => HermesGatewayClient | null;
-  readonly render: () => void;
-  readonly t: (key: I18nKey) => string;
-}): (options?: { clearNotice?: boolean }) => Promise<void> {
-  let fetchGen = 0;
-  return async function fetchModelOptions(options: { clearNotice?: boolean } = {}): Promise<void> {
-    const reqGen = ++fetchGen;
-    const state = deps.getState();
-    const expectedGw = resolveFocusedGatewayId(state);
-    const client = deps.resolveActiveClient();
-    if (!client) {
-      state.availableModels = [];
-      state.modelDetails = [];
-      state.modelCatalog = [];
-      state.modelCatalogHash = '';
-      state.currentProvider = '';
-      state.selectedModel = '';
-      state.dockNotice = deps.t('chat.gatewayNotConnected');
-      deps.render();
-      return;
-    }
-    let effectiveProfile = (state.profileName || '').trim() || 'default';
-    if (effectiveProfile !== 'default') {
-      if (state.activeFocus?.type === 'bot' && state.activeFocus.botName) {
-        effectiveProfile = state.activeFocus.botName;
-      } else if (state.activeFocus?.type === 'group') {
-        effectiveProfile = 'default';
-      } else if (Array.isArray(state.profiles)) {
-        const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId;
-        const scopedProfiles =
-          focusedGw && (state.gatewayCount ?? 1) > 1
-            ? state.profiles.filter((p) => !p.gatewayId || p.gatewayId === focusedGw)
-            : state.profiles;
-        const exists = scopedProfiles.some(
-          (p) => p.name.trim().toLowerCase() === effectiveProfile.toLowerCase(),
-        );
-        if (!exists) {
-          effectiveProfile = 'default';
-        }
-      }
-    }
-    const catalog = await client.getModelCatalog(effectiveProfile);
-    const latestState = deps.getState();
-    const latestGw = resolveFocusedGatewayId(latestState);
-    if (reqGen !== fetchGen || (expectedGw && latestGw && expectedGw !== latestGw)) {
-      return;
-    }
-    if (!catalog.ok) {
-      latestState.availableModels = [];
-      latestState.modelDetails = [];
-      latestState.modelCatalog = [];
-      latestState.modelCatalogHash = '';
-      latestState.currentProvider = '';
-      latestState.selectedModel = '';
-      latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
-      deps.render();
-      return;
-    }
-    latestState.availableModels = catalog.models;
-    latestState.modelDetails = catalog.details;
-    latestState.modelCatalog = catalog.entries;
-    latestState.modelCatalogHash = modelCatalogFingerprint(catalog.entries);
-    latestState.currentProvider = catalog.currentProvider;
-    if (catalog.currentModel) {
-      latestState.selectedModel = catalog.currentModel;
-    } else if (catalog.models.length === 0) {
-      latestState.selectedModel = '';
-    } else if (!latestState.selectedModel || !catalog.models.includes(latestState.selectedModel)) {
-      latestState.selectedModel = catalog.models[0];
-    }
-    if (options.clearNotice !== false) latestState.dockNotice = '';
-    deps.render();
-  };
 }

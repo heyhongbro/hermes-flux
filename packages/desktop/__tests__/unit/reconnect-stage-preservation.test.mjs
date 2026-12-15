@@ -22,7 +22,27 @@ import { planSessionLoadMerge } from '../../dist/renderer/rollbackTransaction.mj
 import { createMessageLoadingService } from '../../dist/renderer/services/messageLoadingService.mjs';
 import { createProfileManagementService } from '../../dist/renderer/services/profileManagementService.mjs';
 import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
+import {
+  createAppBootstrapGatewayHandlers,
+  createDesktopMultiGatewayWiring,
+} from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
+import { GATEWAY_REGISTRY_STORAGE_KEY } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { createTitlebarController } from '../../dist/renderer/titlebarController.mjs';
+
+function createMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)); },
+    removeItem: (k) => { map.delete(k); },
+  };
+}
+
+async function flushMicrotasks(rounds = 24) {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve();
+  }
+}
 
 test('shouldPreserveConversationShell & MiddlePod preserveStage 全分支边界', () => {
   const base = createInitialState({ platform: 'windows' });
@@ -716,9 +736,12 @@ test('MessageLoadingService & ProfileManagementService: refreshActiveSession、�
   assert.equal(pState.messagesPhase, 'ready');
 });
 
-test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终止、醒来探活、syncHooks 与 Titlebar connectionStatus', async () => {
+test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终止、醒来探活、syncHooks 与 Titlebar connectionStatus', async (tCtx) => {
   setLocale('zh-CN');
+  tCtx.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  tCtx.after(() => tCtx.mock.timers.reset());
   const savedWs = globalThis.WebSocket;
+  const savedLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const sockets = [];
   class MockWebSocket {
     constructor(url) {
@@ -741,13 +764,18 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
   MockWebSocket.CLOSED = 3;
   globalThis.WebSocket = MockWebSocket;
 
+  const ls = createMemoryStorage({
+    [GATEWAY_REGISTRY_STORAGE_KEY]: JSON.stringify([
+      { id: '__default__', name: 'Default', url: 'https://gw.example' },
+    ]),
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+
+  let wiring;
   let dispatcher;
   try {
     const state = createInitialState({ platform: 'windows' });
-    state.gatewayUrl = 'https://gw.example';
-    let client = null;
-    let ticket = undefined;
-    let authResult = { ok: false, latency: 5, message: 'network timeout' };
+    let authResult = { ok: false, latency: 5, message: 'network timeout', authError: false };
     const syncTriggers = [];
     let resumeSyncCalls = 0;
     const watchdogCalls = [];
@@ -759,17 +787,26 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
       activeStreamingBotName: 'default',
     };
 
+    wiring = createDesktopMultiGatewayWiring({
+      getState: () => state,
+      getDesktopApi: () => ({
+        authenticateGateway: async () => authResult,
+      }),
+      onMultiGatewayConnected: (_gwId, _isFirstOnline, trigger) => {
+        syncTriggers.push(trigger);
+      },
+      onForwardSlotEvent: (params, gwId) => dispatcher?.handleGatewayEvent(params, gwId),
+      render() {},
+    });
+
     dispatcher = createGatewayEventDispatcher({
       getState: () => state,
-      getGatewayClient: () => client,
-      setGatewayClient: (c) => { client = c; },
-      getCurrentTicket: () => ticket,
-      setCurrentTicket: (tk) => { ticket = tk; },
-      getDesktopApi: () => undefined,
-      getEffectiveUrl: (u) => (u || '').trim(),
-      testConnection: async () => authResult,
+      getGatewayClient: () => wiring.coordinator.resolveActiveClient(),
+      getClientForGateway: wiring.coordinator.resolveClient,
       completeEntityTurn() {},
       getSessionHandleRegistry: () => ({ clear() {}, toStoredId: (x) => x }),
+      getSessionHandleRegistryForGateway: wiring.coordinator.getHandleRegistry,
+      getLiveStreamRegistryForGateway: wiring.coordinator.getLiveStreamRegistry,
       getSessionMessagesCache: () => new Map(),
       getTokenCoalescer: () => ({ push() {}, flush() {}, clear() {} }),
       getActivityTransitionTracker: () => ({ clear() {}, clearAll() {}, recordCompleted() {} }),
@@ -786,7 +823,6 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
       getTurnStartedSessionId: () => null,
       setTurnStartedSessionId() {},
       stopProfileAutoRefresh() {},
-      startProfileAutoRefresh() {},
       stopAllGroupPollers() {},
       clearTransitionRefreshTimer() {},
       clearSessionsRefreshTimer() {},
@@ -800,13 +836,7 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
       stopRunningToolTimers() {},
       setMessageContent() {},
       toStoredSessionId: (x) => x,
-      applyColdStartFocus: async () => {},
-      fetchProfiles: async () => {},
-      fetchSessions: async () => {},
-      fetchGroupRooms: async () => {},
-      fetchModelOptions: async () => {},
       fetchProjects: async () => {},
-      prefetchSlashCatalog: async () => {},
       armTurnWatchdog: () => watchdogCalls.push('arm'),
       disarmTurnWatchdog: () => watchdogCalls.push('disarm'),
       clearPresenceTerminal() {},
@@ -818,35 +848,29 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
       t: (k, p) => t(k, p),
     });
 
-    dispatcher.setSyncHooks({
-      onConnectedSync: (tr) => {
-        syncTriggers.push(tr);
-        state.connectionPhase = 'connected';
-      },
-      onResumeAliveSync: () => { resumeSyncCalls += 1; },
+    const bootstrapHandlers = createAppBootstrapGatewayHandlers({
+      multiGateway: wiring,
+      syncOnResumeAlive: () => { resumeSyncCalls += 1; },
     });
 
     // 1. 认证失败 (401) 停止重试，进入 offline + connectionAuthError=true
-    authResult = { ok: false, latency: 2, message: '401 Unauthorized' };
-    await dispatcher.connect();
+    authResult = { ok: false, latency: 2, message: '401 Unauthorized', authError: true };
+    await wiring.bootstrap();
+    await flushMicrotasks();
     assert.equal(state.connectionPhase, 'offline');
     assert.equal(state.connectionAuthError, true);
-    assert.equal(await dispatcher.wakeOrRetry('focus'), 'disconnected');
+    assert.equal(await wiring.wakeAllSlots('focus'), 'disconnected');
 
-    // 2. markNetworkOffline + retryNow 清理错误并发起真实连接
-    state.connectionAuthError = false;
-    state.manualDisconnected = false;
-    dispatcher.markNetworkOffline();
-    assert.equal(state.connectionPhase, 'reconnecting');
-
-    // 临时断网安排退避重试（再由 retryNow 立即接管）
-    authResult = { ok: false, latency: 5, message: 'ECONNREFUSED' };
-    await dispatcher.connect();
+    // 2. transient 失败安排退避重试（manual-retry 清理 authError 并发起真实连接）
+    authResult = { ok: false, latency: 5, message: 'ECONNREFUSED', authError: false };
+    await wiring.retryAllSlots();
+    await flushMicrotasks();
     assert.equal(state.connectionPhase, 'reconnecting');
     assert.equal(state.connectionReconnectAttempt, 1);
 
     authResult = { ok: true, latency: 5, ticket: 'tk-ok' };
-    await dispatcher.retryNow();
+    const retryConnectP = wiring.retryAllSlots();
+    await flushMicrotasks();
     assert.ok(sockets.length >= 1);
     const ws = sockets[sockets.length - 1];
     ws.readyState = MockWebSocket.OPEN;
@@ -855,11 +879,24 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
     const pingFrame = ws.sent.find((f) => f.method === 'ping');
     assert.ok(pingFrame);
     ws.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: pingFrame.id, result: { ok: true } }) });
-    await new Promise((r) => setTimeout(r, 15));
+    await retryConnectP;
+    await flushMicrotasks();
     assert.equal(state.gatewayConnected, true);
-    assert.deepEqual(syncTriggers, ['connected']);
+    assert.ok(syncTriggers.includes('connected'));
 
-    // 3. TitlebarController connectionStatus 校验
+    // markNetworkOffline 将在线槽位降级为 reconnecting，wakeAllSlots('online') 探活可重新拉起
+    wiring.markNetworkOffline();
+    assert.equal(state.connectionPhase, 'reconnecting');
+    const reupP = wiring.wakeAllSlots('online');
+    await flushMicrotasks();
+    const pingReup = ws.sent.filter((f) => f.method === 'ping').at(-1);
+    assert.ok(pingReup);
+    ws.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: pingReup.id, result: { ok: true } }) });
+    await reupP;
+    await flushMicrotasks();
+    assert.equal(state.gatewayConnected, true);
+
+    // 3. TitlebarController connectionStatus 校验（health summary 路径 + connectionPhase 回退路径）
     const tb = createTitlebarController({
       getState: () => state,
       render() {},
@@ -867,6 +904,8 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
       t: (k) => t(k),
     });
     assert.equal(tb.getTitlebarSnapshot().connectionStatus, 'connected');
+    const savedHealth = state.gatewayHealthSummary;
+    state.gatewayHealthSummary = undefined;
     state.connectionPhase = 'syncing';
     assert.equal(tb.getTitlebarSnapshot().connectionStatus, 'syncing');
     state.connectionPhase = 'reconnecting';
@@ -876,9 +915,11 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
     assert.equal(tb.getTitlebarSnapshot().connectionStatus, 'offline');
     state.gatewayConnected = true;
     state.connectionPhase = 'connected';
+    state.gatewayHealthSummary = savedHealth;
 
-    // 4. wakeOrRetry 在 CONNECTED 下发送 ping 并触发 onResumeAliveSync
-    const wakePromise = dispatcher.wakeOrRetry('mobile-resume');
+    // 4. onWakeOrRetry 在 CONNECTED 下发送 ping 并触发 syncOnResumeAlive
+    const wakePromise = bootstrapHandlers.onWakeOrRetry('mobile-resume');
+    await flushMicrotasks();
     const wakePing = ws.sent.filter((f) => f.method === 'ping').at(-1);
     ws.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: wakePing.id, result: { ok: true } }) });
     assert.equal(await wakePromise, 'alive');
@@ -895,24 +936,29 @@ test('GatewayEventDispatcher & TitlebarController: 冷启动退避、鉴权终�
     assert.equal(streamCtx.activeStreamingStoredSessionId, null);
     assert.equal(activeRunning.has('s-live'), false);
 
-    // 6. disconnect() 强制清空并置 manualDisconnected = true，空 URL 时 disconnect 归位 unconfigured
-    dispatcher.disconnect();
+    // 6. disconnectAll(true) + resetRuntimeOnDisconnect 强制清空并置 manualDisconnected = true，空配置归位 unconfigured
+    wiring.runtime.disconnectAll(true);
+    dispatcher.resetRuntimeOnDisconnect();
+    wiring.coordinator.syncPoolToState();
     assert.equal(state.manualDisconnected, true);
     assert.equal(state.connectionPhase, 'offline');
-    state.gatewayUrl = '';
-    dispatcher.markNetworkOffline();
-    dispatcher.disconnect();
-    assert.equal(state.connectionPhase, 'unconfigured');
-    await dispatcher.connect();
+    ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify([]));
+    await wiring.syncConfiguredGateways({ configs: [], connectIds: [] });
     assert.equal(state.connectionPhase, 'unconfigured');
   } finally {
-    dispatcher?.disconnect();
+    wiring?.runtime.dispose();
+    dispatcher?.resetRuntimeOnDisconnect();
     globalThis.WebSocket = savedWs;
+    if (savedLsDesc) Object.defineProperty(globalThis, 'localStorage', savedLsDesc);
+    else delete globalThis.localStorage;
   }
 });
 
-test('GatewayEventDispatcher: 无 syncHooks 回退、冷启动 1s 自动重试定时器、重连 401 终止与异常兜底', async () => {
+test('GatewayEventDispatcher: 统一连接池冷启动 1s 自动重试定时器、重连 401 终止与异常兜底', async (tCtx) => {
+  tCtx.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  tCtx.after(() => tCtx.mock.timers.reset());
   const savedWs = globalThis.WebSocket;
+  const savedLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const sockets = [];
   class MockWebSocket {
     constructor(url) {
@@ -935,100 +981,62 @@ test('GatewayEventDispatcher: 无 syncHooks 回退、冷启动 1s 自动重试�
   MockWebSocket.CLOSED = 3;
   globalThis.WebSocket = MockWebSocket;
 
-  let dispatcher;
+  const ls = createMemoryStorage({
+    [GATEWAY_REGISTRY_STORAGE_KEY]: JSON.stringify([
+      { id: '__default__', name: 'Default', url: 'https://gw.example' },
+    ]),
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+
+  let wiring;
   try {
     const state = createInitialState({ platform: 'windows' });
-    state.gatewayUrl = 'https://gw.example';
-    let client = null;
-    let ticket = undefined;
     let connectAttempt = 0;
     let statusConnCalls = 0;
     let statusDiscCalls = 0;
     let fallbackResumeSync = 0;
-    let clearedHandles = 0;
 
-    dispatcher = createGatewayEventDispatcher({
+    wiring = createDesktopMultiGatewayWiring({
       getState: () => state,
-      getGatewayClient: () => client,
-      setGatewayClient: (c) => { client = c; },
-      getCurrentTicket: () => ticket,
-      setCurrentTicket: (tk) => { ticket = tk; },
-      getDesktopApi: () => undefined,
-      getEffectiveUrl: (u) => (u || '').trim(),
-      testConnection: async () => {
-        connectAttempt += 1;
-        if (connectAttempt === 1) throw new Error('boom transient');
-        if (connectAttempt === 2) return { ok: true, latency: 4, ticket: 'tk-1' };
-        if (connectAttempt === 3) return { ok: true, latency: 4, ticket: 'tk-2' };
-        return { ok: false, latency: 4, message: '401 invalid credentials' };
-      },
-      completeEntityTurn() {},
-      getSessionHandleRegistry: () => ({ clear() { clearedHandles += 1; }, toStoredId: (x) => x }),
-      getSessionMessagesCache: () => new Map(),
-      getTokenCoalescer: () => ({ push() {}, flush() {}, clear() {} }),
-      getActivityTransitionTracker: () => ({ clear() {}, clearAll() {}, recordCompleted() {} }),
-      getBotActivityStore: () => ({ withActivityMap: (fn) => fn(new Map()), persist() {} }),
-      getCacheService: () => ({}),
-      getActiveRunningSessionIds: () => new Set(),
-      getUnreadSessionIds: () => new Set(),
-      getActiveRunningBotNames: () => new Set(),
-      getUnreadBotNames: () => new Set(),
-      getActiveRunningGroupRoomIds: () => new Set(),
-      getUnreadGroupRoomIds: () => new Set(),
-      getActiveStreamingContext: () => ({ activeStreamingMessageId: null, activeStreamingStoredSessionId: null, activeStreamingLiveId: null, activeStreamingBotName: null }),
-      setActiveStreamingContext() {},
-      getTurnStartedSessionId: () => null,
-      setTurnStartedSessionId() {},
-      stopProfileAutoRefresh() {},
-      startProfileAutoRefresh() {},
-      stopAllGroupPollers() {},
-      clearTransitionRefreshTimer() {},
-      clearSessionsRefreshTimer() {},
-      scheduleSessionsRefresh() {},
-      persistTurnToCache() {},
-      persistSessionsToCache() {},
-      syncProfileLastMessages() {},
-      syncAgentPresence() {},
-      scheduleToolPatch() {},
-      stopRunningToolTimers() {},
-      setMessageContent() {},
-      toStoredSessionId: (x) => x,
-      applyColdStartFocus: async () => {},
-      fetchProfiles: async () => {},
-      fetchSessions: async () => {},
-      fetchGroupRooms: async () => {},
-      fetchModelOptions: async () => {},
-      fetchProjects: async () => {},
-      prefetchSlashCatalog: async () => {},
-      armTurnWatchdog() {},
-      disarmTurnWatchdog() {},
-      clearPresenceTerminal() {},
-      armPresenceTerminal() {},
-      setTimedDockNotice() {},
+      getDesktopApi: () => ({
+        authenticateGateway: async () => {
+          connectAttempt += 1;
+          if (connectAttempt === 1) throw new Error('boom transient');
+          if (connectAttempt === 2) return { ok: true, latency: 4, ticket: 'tk-1' };
+          if (connectAttempt === 3) return { ok: true, latency: 4, ticket: 'tk-2' };
+          return { ok: false, latency: 4, message: '401 invalid credentials', authError: true };
+        },
+      }),
+      onMultiGatewayConnected: () => { statusConnCalls += 1; },
+      onMultiGatewayDisconnected: () => { statusDiscCalls += 1; },
       render() {},
-      t: (k, p) => t(k, p),
-      onResumeAliveSync: () => { fallbackResumeSync += 1; },
-      onStatusConnected: () => { statusConnCalls += 1; },
-      onStatusDisconnected: () => { statusDiscCalls += 1; },
+    });
+
+    const handlers = createAppBootstrapGatewayHandlers({
+      multiGateway: wiring,
+      syncOnResumeAlive: () => { fallbackResumeSync += 1; },
     });
 
     // 1. 第 1 次抛出 Error('boom transient') 进入 catch 兜底并启动 1000ms 重试定时器自动拉起第 2 次成功
-    await dispatcher.connect();
+    await wiring.bootstrap();
+    await flushMicrotasks();
     assert.equal(state.connectionPhase, 'reconnecting');
-    await new Promise((r) => setTimeout(r, 1150));
-    assert.ok(sockets.length >= 1, '冷启动 1s 重试定时器必须自动重跑 connect()');
+    tCtx.mock.timers.tick(1100);
+    await flushMicrotasks();
+    assert.ok(sockets.length >= 1, '冷启动 1s 重试定时器必须自动重跑连接');
 
     const ws1 = sockets[0];
     ws1.readyState = MockWebSocket.OPEN;
     ws1.onopen?.();
     const ping1 = ws1.sent.find((f) => f.method === 'ping');
     ws1.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: ping1.id, result: { ok: true } }) });
-    await new Promise((r) => setTimeout(r, 15));
+    await flushMicrotasks();
     assert.equal(state.connectionPhase, 'connected');
     assert.equal(statusConnCalls, 1);
 
-    // 2. deps.onResumeAliveSync 回退路径
-    const wakeP = dispatcher.wakeOrRetry('focus');
+    // 2. syncOnResumeAlive 回退路径
+    const wakeP = handlers.onWakeOrRetry('focus');
+    await flushMicrotasks();
     const wakePing = ws1.sent.filter((f) => f.method === 'ping').at(-1);
     ws1.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: wakePing.id, result: { ok: true } }) });
     assert.equal(await wakeP, 'alive');
@@ -1039,15 +1047,14 @@ test('GatewayEventDispatcher: 无 syncHooks 回退、冷启动 1s 自动重试�
     state.activeLiveSessionId = 'live-tmp';
     const discBeforeDrop = statusDiscCalls;
     ws1.close(1006, 'drop');
+    await flushMicrotasks();
     assert.equal(state.connectionPhase, 'reconnecting');
     assert.equal(state.activeLiveSessionId, '');
-    assert.ok(clearedHandles >= 1);
     assert.equal(statusDiscCalls - discBeforeDrop, 1);
 
-    // 等待自动重连 resolveUrl 执行第 3 次 authenticate (ok=true, tk-2) 并建立 ws2
-    for (let i = 0; i < 60 && sockets.length < 2; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    // 推进定时器触发自动重连执行第 3 次 authenticate (ok=true, tk-2) 并建立 ws2
+    tCtx.mock.timers.tick(3500);
+    await flushMicrotasks();
     assert.ok(sockets.length >= 2, '自动重连必须发起第 2 条 WebSocket');
     const ws2 = sockets[1];
     ws2.readyState = MockWebSocket.OPEN;
@@ -1055,24 +1062,28 @@ test('GatewayEventDispatcher: 无 syncHooks 回退、冷启动 1s 自动重试�
     const ping2 = ws2.sent.find((f) => f.method === 'ping');
     assert.ok(ping2);
     ws2.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: ping2.id, result: { ok: true } }) });
-    await new Promise((r) => setTimeout(r, 15));
+    await flushMicrotasks();
 
-    // 4. 再次断线，第 4 次 authenticate 返回 401 -> connectionAuthError=true + client.disconnect()
+    // 4. 再次断线，第 4 次 authenticate 返回 401 -> connectionAuthError=true + offline
     ws2.close(1006, 'drop2');
-    for (let i = 0; i < 80 && !state.connectionAuthError; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    tCtx.mock.timers.tick(3500);
+    await flushMicrotasks();
     assert.equal(state.connectionAuthError, true);
     assert.equal(state.connectionPhase, 'offline');
   } finally {
-    dispatcher?.disconnect();
+    wiring?.runtime.dispose();
     globalThis.WebSocket = savedWs;
+    if (savedLsDesc) Object.defineProperty(globalThis, 'localStorage', savedLsDesc);
+    else delete globalThis.localStorage;
   }
 });
 
-test('GatewayEventDispatcher & 边缘分支补充：空错误兜底、冷启动定时器取消提前退出、同相幂等与 DOM 缺失回退', async () => {
+test('GatewayEventDispatcher & 边缘分支补充：空错误兜底、冷启动定时器取消提前退出、同相幂等与 DOM 缺失回退', async (tCtx) => {
   setLocale('zh-CN');
+  tCtx.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  tCtx.after(() => tCtx.mock.timers.reset());
   const savedWs = globalThis.WebSocket;
+  const savedLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const sockets = [];
   class MockWebSocket {
     constructor(url) {
@@ -1095,98 +1106,57 @@ test('GatewayEventDispatcher & 边缘分支补充：空错误兜底、冷启动�
   MockWebSocket.CLOSED = 3;
   globalThis.WebSocket = MockWebSocket;
 
-  let dispatcher;
+  const ls = createMemoryStorage({
+    [GATEWAY_REGISTRY_STORAGE_KEY]: JSON.stringify([
+      { id: '__default__', name: 'Default', url: 'https://gw.example' },
+    ]),
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+
+  let wiring;
   try {
     const state = createInitialState({ platform: 'windows' });
-    state.gatewayUrl = 'https://gw.example';
-    let client = null;
-    let ticket = undefined;
     let mode = 'empty-error';
 
-    dispatcher = createGatewayEventDispatcher({
+    wiring = createDesktopMultiGatewayWiring({
       getState: () => state,
-      getGatewayClient: () => client,
-      setGatewayClient: (c) => { client = c; },
-      getCurrentTicket: () => ticket,
-      setCurrentTicket: (tk) => { ticket = tk; },
-      getDesktopApi: () => undefined,
-      getEffectiveUrl: (u) => (u || '').trim(),
-      testConnection: async () => {
-        if (mode === 'empty-error') throw new Error('');
-        return { ok: true, latency: 2, ticket: 'tk-dup' };
-      },
-      completeEntityTurn() {},
-      getSessionHandleRegistry: () => ({ clear() {}, toStoredId: (x) => x }),
-      getSessionMessagesCache: () => new Map(),
-      getTokenCoalescer: () => ({ push() {}, flush() {}, clear() {} }),
-      getActivityTransitionTracker: () => ({ clear() {}, clearAll() {}, recordCompleted() {} }),
-      getBotActivityStore: () => ({ withActivityMap: (fn) => fn(new Map()), persist() {} }),
-      getCacheService: () => ({}),
-      getActiveRunningSessionIds: () => new Set(),
-      getUnreadSessionIds: () => new Set(),
-      getActiveRunningBotNames: () => new Set(),
-      getUnreadBotNames: () => new Set(),
-      getActiveRunningGroupRoomIds: () => new Set(),
-      getUnreadGroupRoomIds: () => new Set(),
-      getActiveStreamingContext: () => ({ activeStreamingMessageId: null, activeStreamingStoredSessionId: null, activeStreamingLiveId: null, activeStreamingBotName: null }),
-      setActiveStreamingContext() {},
-      getTurnStartedSessionId: () => null,
-      setTurnStartedSessionId() {},
-      stopProfileAutoRefresh() {},
-      startProfileAutoRefresh() {},
-      stopAllGroupPollers() {},
-      clearTransitionRefreshTimer() {},
-      clearSessionsRefreshTimer() {},
-      scheduleSessionsRefresh() {},
-      persistTurnToCache() {},
-      persistSessionsToCache() {},
-      syncProfileLastMessages() {},
-      syncAgentPresence() {},
-      scheduleToolPatch() {},
-      stopRunningToolTimers() {},
-      setMessageContent() {},
-      toStoredSessionId: (x) => x,
-      applyColdStartFocus: async () => {},
-      fetchProfiles: async () => {},
-      fetchSessions: async () => {},
-      fetchGroupRooms: async () => {},
-      fetchModelOptions: async () => {},
-      fetchProjects: async () => {},
-      prefetchSlashCatalog: async () => {},
-      armTurnWatchdog() {},
-      disarmTurnWatchdog() {},
-      clearPresenceTerminal() {},
-      armPresenceTerminal() {},
-      setTimedDockNotice() {},
+      getDesktopApi: () => ({
+        authenticateGateway: async () => {
+          if (mode === 'empty-error') throw new Error('');
+          return { ok: true, latency: 2, ticket: 'tk-dup' };
+        },
+      }),
       render() {},
-      t: (k, p) => t(k, p),
     });
 
-    // 1. 空消息 Error('') 触发 chat.networkError 兜底文案，并随后在冷启动重试定时器触发前标记 manualDisconnected 提前退出
-    await dispatcher.connect();
-    assert.equal(state.connectionReason, t('chat.networkError'));
-    state.manualDisconnected = true;
-    await new Promise((r) => setTimeout(r, 1150));
+    // 1. 空消息 Error('') 进入 reconnecting，随后 disconnectAll 阻止冷启动定时器新建连接
+    await wiring.bootstrap();
+    await flushMicrotasks();
+    assert.equal(state.connectionPhase, 'reconnecting');
+    wiring.runtime.disconnectAll(true);
+    wiring.coordinator.syncPoolToState();
+    tCtx.mock.timers.tick(1200);
+    await flushMicrotasks();
     assert.equal(sockets.length, 0, 'manualDisconnected=true 时定时器触发不得新建连接');
 
-    // 2. wasConnected=true & isConnected=true & !phaseOrAttemptChanged -> 跳过状态覆写分支
-    state.manualDisconnected = false;
+    // 2. retryAllSlots 恢复连接 -> connected
     mode = 'ok';
-    await dispatcher.connect();
+    const retryP = wiring.retryAllSlots();
+    await flushMicrotasks();
     const ws = sockets[0];
     assert.ok(ws);
     ws.readyState = MockWebSocket.OPEN;
     ws.onopen?.();
     const pingFrame = ws.sent.find((f) => f.method === 'ping');
-    state.gatewayConnected = true;
-    state.connectionPhase = 'connected';
-    state.connectionReconnectAttempt = 0;
     ws.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: pingFrame.id, result: { ok: true } }) });
-    await new Promise((r) => setTimeout(r, 15));
+    await retryP;
+    await flushMicrotasks();
     assert.equal(state.connectionPhase, 'connected');
   } finally {
-    dispatcher?.disconnect();
+    wiring?.runtime.dispose();
     globalThis.WebSocket = savedWs;
+    if (savedLsDesc) Object.defineProperty(globalThis, 'localStorage', savedLsDesc);
+    else delete globalThis.localStorage;
   }
 });
 
@@ -1427,7 +1397,7 @@ test('RenderCoordinator & 缓存日志与离线 Bot 查找补充边界', async (
   }
 });
 
-test('双审加固回归：群聊空台保活、末尾未落盘乐观行断层重锚与冷启动认证竞态守卫', async () => {
+test('双审加固回归：群聊空台保活、末尾未落盘乐观行断层重锚与冷启动认证竞态守卫', async (tCtx) => {
   setLocale('zh-CN');
 
   // 1. Group Room 在 activeSessionId='' 且 messages=[] 时断连必须保留舞台
@@ -1569,11 +1539,11 @@ test('双审加固回归：群聊空台保活、末尾未落盘乐观行断层�
   assert.equal(tailGapSvc.sessionServerOffset.get('sess-tail-gap'), 2);
   assert.equal(msgState.hasOlderMessages, true);
 
-  // 3. GatewayEventDispatcher: 冷启动 testConnection 在途时 wakeOrRetry 保护 + 卡死 >8s 重启后迟到 catch 丢弃
+  // 3. GatewayConnectionPool & MultiGatewayWiring: 冷启动 authenticate 在途时 wakeAllSlots 保护 + 卡死 >8s 重启后迟到 catch 丢弃
+  tCtx.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100_000 });
+  tCtx.after(() => tCtx.mock.timers.reset());
   const savedWs = globalThis.WebSocket;
-  const savedNow = Date.now;
-  let nowOffset = 0;
-  Date.now = () => savedNow() + nowOffset;
+  const savedLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const sockets = [];
   class MockWebSocket {
     constructor(url) {
@@ -1591,116 +1561,86 @@ test('双审加固回归：群聊空台保活、末尾未落盘乐观行断层�
   MockWebSocket.CLOSED = 3;
   globalThis.WebSocket = MockWebSocket;
 
-  let dispatcher;
+  const ls = createMemoryStorage({
+    [GATEWAY_REGISTRY_STORAGE_KEY]: JSON.stringify([
+      { id: '__default__', name: 'Default', url: 'https://gw.example' },
+    ]),
+  });
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: ls });
+
+  let wiring;
   try {
     const dState = createInitialState({ platform: 'windows' });
-    dState.gatewayUrl = 'https://gw.example';
-    let client = null;
-    let ticket;
     let authCalls = 0;
     const pendingAuths = [];
 
-    dispatcher = createGatewayEventDispatcher({
+    wiring = createDesktopMultiGatewayWiring({
       getState: () => dState,
-      getGatewayClient: () => client,
-      setGatewayClient: (c) => { client = c; },
-      getCurrentTicket: () => ticket,
-      setCurrentTicket: (tk) => { ticket = tk; },
-      getDesktopApi: () => undefined,
-      getEffectiveUrl: (u) => (u || '').trim(),
-      testConnection: () =>
-        new Promise((resolve, reject) => {
-          authCalls += 1;
-          pendingAuths.push({ resolve, reject });
-        }),
-      completeEntityTurn() {},
-      getSessionHandleRegistry: () => ({ clear() {}, toStoredId: (x) => x }),
-      getSessionMessagesCache: () => new Map(),
-      getTokenCoalescer: () => ({ push() {}, flush() {}, clear() {} }),
-      getActivityTransitionTracker: () => ({ clear() {}, clearAll() {}, recordCompleted() {} }),
-      getBotActivityStore: () => ({ withActivityMap: (fn) => fn(new Map()), persist() {} }),
-      getCacheService: () => ({}),
-      getActiveRunningSessionIds: () => new Set(),
-      getUnreadSessionIds: () => new Set(),
-      getActiveRunningBotNames: () => new Set(),
-      getUnreadBotNames: () => new Set(),
-      getActiveRunningGroupRoomIds: () => new Set(),
-      getUnreadGroupRoomIds: () => new Set(),
-      getActiveStreamingContext: () => ({
-        activeStreamingMessageId: null,
-        activeStreamingStoredSessionId: null,
-        activeStreamingLiveId: null,
-        activeStreamingBotName: null,
+      getDesktopApi: () => ({
+        authenticateGateway: () =>
+          new Promise((resolve, reject) => {
+            authCalls += 1;
+            pendingAuths.push({ resolve, reject });
+          }),
       }),
-      setActiveStreamingContext() {},
-      getTurnStartedSessionId: () => null,
-      setTurnStartedSessionId() {},
-      stopProfileAutoRefresh() {},
-      startProfileAutoRefresh() {},
-      stopAllGroupPollers() {},
-      clearTransitionRefreshTimer() {},
-      clearSessionsRefreshTimer() {},
-      scheduleSessionsRefresh() {},
-      persistTurnToCache() {},
-      persistSessionsToCache() {},
-      syncProfileLastMessages() {},
-      syncAgentPresence() {},
-      scheduleToolPatch() {},
-      stopRunningToolTimers() {},
-      setMessageContent() {},
-      toStoredSessionId: (x) => x,
-      applyColdStartFocus: async () => {},
-      fetchProfiles: async () => {},
-      fetchSessions: async () => {},
-      fetchGroupRooms: async () => {},
-      fetchModelOptions: async () => {},
-      fetchProjects: async () => {},
-      prefetchSlashCatalog: async () => {},
-      armTurnWatchdog() {},
-      disarmTurnWatchdog() {},
-      clearPresenceTerminal() {},
-      armPresenceTerminal() {},
-      setTimedDockNotice() {},
       render() {},
-      t: (k, p) => t(k, p),
     });
 
-    const p1 = dispatcher.connect();
+    const p1 = wiring.bootstrap();
+    await flushMicrotasks();
     assert.equal(dState.connectionPhase, 'connecting');
+    assert.equal(authCalls, 1);
+
     // 8s 内的 focus 唤醒不得打断正在进行的首跳鉴权
-    assert.equal(await dispatcher.wakeOrRetry('focus'), 'reconnecting');
-    assert.equal(authCalls, 1, '在途鉴权未超时前严禁被 wakeOrRetry 截断');
+    tCtx.mock.timers.tick(1000);
+    assert.equal(await wiring.wakeAllSlots('focus'), 'reconnecting');
+    assert.equal(authCalls, 1, '在途鉴权未超时前严禁被 wakeAllSlots 截断');
     assert.equal(dState.connectionPhase, 'connecting');
 
     // 卡死超过 8s 后唤醒必须接管并开启第 2 轮连接；第 1 轮迟到 reject 不得污染新连接
-    nowOffset = 9_000;
-    assert.equal(await dispatcher.wakeOrRetry('online'), 'reconnecting');
+    tCtx.mock.timers.tick(9000);
+    const wakeOnlineP = wiring.wakeAllSlots('online');
+    await flushMicrotasks();
     assert.equal(authCalls, 2);
 
     pendingAuths[0].reject(new Error('stale auth timeout'));
     await p1;
-    assert.equal(dState.testStatus, undefined, '过期 epoch 的 catch 拒絶不得覆写 testStatus');
+    assert.equal(dState.connectionAuthError, false, '过期 epoch 的 catch 拒绝不得置位 authError');
 
-    // disconnect() 后即使距上一轮未满 8s，retryNow() 也必须立刻发起新认证而非卡死在 offline
-    nowOffset = 9_200;
-    dispatcher.disconnect();
+    // disconnectAll 后即使距上一轮未满 8s，retryAllSlots 也必须立刻发起新认证而非卡死在 offline
+    tCtx.mock.timers.tick(200);
+    wiring.runtime.disconnectAll(true);
+    wiring.coordinator.syncPoolToState();
     assert.equal(dState.connectionPhase, 'offline');
-    await dispatcher.retryNow();
-    assert.equal(authCalls, 3, 'disconnect() 后 retryNow() 必须立即重启连接');
+    const retry1P = wiring.retryAllSlots();
+    await flushMicrotasks();
+    assert.equal(authCalls, 3, 'disconnectAll 后 retryAllSlots 必须立即重启连接');
 
-    // 未断连但首跳慢认证在途（<8s），用户手动触发 retryNow() 也必须立刻抢占重启
-    nowOffset = 9_300;
-    await dispatcher.retryNow();
+    // 未断连但首跳慢认证在途（<8s），用户手动触发 retryAllSlots 也必须立刻抢占重启
+    tCtx.mock.timers.tick(100);
+    const retry2P = wiring.retryAllSlots();
+    await flushMicrotasks();
     assert.equal(authCalls, 4, 'manual-retry 即使在 8s 窗口内也必须允许用户主动抢占重连');
 
     pendingAuths[1].reject(new Error('stale after disconnect'));
     pendingAuths[2].reject(new Error('superseded by manual retry'));
     pendingAuths[3].resolve({ ok: true, latency: 3, ticket: 'tk-fresh' });
-    await new Promise((r) => setTimeout(r, 15));
-    assert.equal(dState.testStatus?.ok, true);
+    await flushMicrotasks();
+    const wsFresh = sockets.at(-1);
+    assert.ok(wsFresh);
+    wsFresh.readyState = MockWebSocket.OPEN;
+    wsFresh.onopen?.();
+    const pingFresh = wsFresh.sent.find((f) => f.method === 'ping');
+    assert.ok(pingFresh);
+    wsFresh.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: pingFresh.id, result: { ok: true } }) });
+    await Promise.all([wakeOnlineP, retry1P, retry2P]);
+    await flushMicrotasks();
+    assert.equal(dState.gatewayConnected, true);
+    assert.equal(dState.connectionPhase, 'connected');
   } finally {
-    Date.now = savedNow;
-    dispatcher?.disconnect();
+    wiring?.runtime.dispose();
     globalThis.WebSocket = savedWs;
+    if (savedLsDesc) Object.defineProperty(globalThis, 'localStorage', savedLsDesc);
+    else delete globalThis.localStorage;
   }
 });

@@ -54,7 +54,6 @@ import {
   type SettingsSnapshot,
   type SettingsActions,
   type BotExitTarget,
-  type GatewayDraft,
   type StorageWriteFailure,
   type ToggleProviderAgentResult,
   type I18nKey,
@@ -72,14 +71,13 @@ import {
   messageKeyForVerdict,
 } from '@hermes-flux/ui';
 import {
-  applyGatewayDraftToState,
   reportStorageFailure,
   resolveBotRoster,
   resolveProfileAvatarFromState,
 } from './settingsStorageHelpers.js';
 import { createProviderAdminRest } from '../providerAdminRest.js';
 import { createProviderAdminController, planDeleteTarget } from '../providerAdminController.js';
-import { createSettingsController, resolveGatewayPassword } from '../settingsController.js';
+import { createSettingsController } from '../settingsController.js';
 import { createBotManagementController, createBotWizardController } from '../botManagementController.js';
 import { loadProviderCatalog } from '../providerCatalog.js';
 import { loadGatewayConfigs, saveGatewayConfigs } from '../gateway/gatewayRegistryStore.js';
@@ -221,11 +219,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   const saveGatewayConfigsFn = (configs: readonly GatewayInstanceConfig[]): StorageWriteFailure =>
     deps.saveGatewayConfigs ? deps.saveGatewayConfigs(configs) : saveGatewayConfigs(configs);
 
-  const applyGatewayDraft = (draft: GatewayDraft): void => {
-    const state = deps.getState();
-    applyGatewayDraftToState(deps, state, draft, resolveGatewayPassword(draft.password, state.password));
-  };
-
   const gatewayController = createSettingsGatewayController({
     getState: deps.getState,
     getGatewayConfigs: getGatewayConfigsFn,
@@ -244,7 +237,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     bootLog: deps.bootLog,
     showToast: deps.showToast,
     runBusy: (task) => getSettingsController().runBusy(task),
-    applyLegacyGatewayDraft: applyGatewayDraft,
     getRelayInstances: () => relayController.getSnapshot().instances,
     onSyncDirectToCloud: (input) => relayController.upsertDirectToCloud(input),
     onSyncRoutesToCloud: (id, eps, pol) => relayController.actions.onRelayUpdateInstanceRoutes!(id, eps, pol),
@@ -257,7 +249,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     getGatewayConfigs: getGatewayConfigsFn,
     saveGatewayConfigs: saveGatewayConfigsFn,
     syncConfiguredGateways: deps.syncConfiguredGateways,
-    applyLegacyGatewayDraft: applyGatewayDraft,
     connect: deps.connect,
     render: deps.render,
     bootLog: deps.bootLog,
@@ -268,14 +259,9 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   const resolveSelectedGatewayId = (): string => gatewayController.getSelectedGatewayId();
   const resolveGatewayBucketKey = (gatewayId?: string): string => gatewayId || DEFAULT_CACHE_GATEWAY_ID;
 
-  const isMultiGatewayConfigMode = (): boolean => {
-    const state = deps.getState();
-    return getGatewayConfigsFn().length >= 2 || (state.gatewayCount ?? 1) >= 2;
-  };
-
   function resolveSettingsClient(): HermesGatewayClient | null {
     const gwId = resolveSelectedGatewayId();
-    if (gwId && deps.getClientForGateway && (getGatewayConfigsFn().length >= 2 || Boolean(deps.getGatewaySlot?.(gwId)))) {
+    if (gwId && deps.getClientForGateway) {
       return deps.getClientForGateway(gwId);
     }
     return deps.getGatewayClient();
@@ -293,7 +279,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
 
   function resolveSettingsTicket(): string {
     const gwId = resolveSelectedGatewayId();
-    if (gwId && deps.getTicketForGateway && getGatewayConfigsFn().length >= 2) {
+    if (gwId && deps.getTicketForGateway) {
       return deps.getTicketForGateway(gwId) ?? '';
     }
     return deps.getCurrentTicket() ?? '';
@@ -302,10 +288,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   function isSettingsGatewayConnected(): boolean {
     const state = deps.getState();
     const gwId = resolveSelectedGatewayId();
-    if (gwId && deps.isGatewayConnected && getGatewayConfigsFn().length >= 2) {
+    if (gwId && deps.isGatewayConnected) {
       return deps.isGatewayConnected(gwId);
     }
-    if (gwId && getGatewayConfigsFn().length >= 2 && deps.getGatewaySlot?.(gwId)) {
+    if (gwId && deps.getGatewaySlot?.(gwId)) {
       return Boolean(deps.getGatewaySlot(gwId)?.connected);
     }
     return Boolean(resolveSettingsClient()) && state.gatewayConnected;
@@ -322,26 +308,27 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   const scopedProfileName = (): string => {
     const state = deps.getState();
     const roster = botRoster();
+    const gwId = resolveSelectedGatewayId();
     const scoped = state.settingsScopedProfile;
-    if (scoped && (!isMultiGatewayConfigMode() || roster.some((b) => b.profile === scoped))) {
+    if (scoped && (!gwId || roster.some((b) => b.profile === scoped))) {
       return scoped;
     }
-    if (!isMultiGatewayConfigMode() && state.profileName) {
+    if (!gwId && state.profileName) {
       return state.profileName;
     }
     if (state.profileName && roster.some((b) => b.profile === state.profileName)) {
       return state.profileName;
     }
-    return roster[0]?.profile || gatewayController.getProfileNameForGateway(resolveSelectedGatewayId());
+    return roster[0]?.profile || gatewayController.getProfileNameForGateway(gwId);
   };
 
   const botRoster = () => {
     const state = deps.getState();
-    if (!isMultiGatewayConfigMode()) {
+    const gwId = resolveSelectedGatewayId();
+    if (!gwId) {
       return resolveBotRoster(state);
     }
-    const gwId = resolveSelectedGatewayId();
-    const scopedProfiles = state.profiles.filter((item) => !gwId || item.gatewayId === gwId);
+    const scopedProfiles = state.profiles.filter((item) => !item.gatewayId || item.gatewayId === gwId);
     if (scopedProfiles.length > 0) {
       return scopedProfiles.map((profile) => ({
         profile: profile.name,
@@ -607,17 +594,16 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       },
       onAvatarChanged: (botId, dataUrl) => {
         const selectedGw = resolveSelectedGatewayId() || undefined;
-        const multiGw = isMultiGatewayConfigMode();
         const syncCacheKey = (rawKey?: string): void => {
           if (!rawKey) return;
           const normalized = rawKey.toLowerCase();
           const scopedKey = selectedGw ? `${selectedGw}:${normalized}` : normalized;
           if (dataUrl) {
             deps.profileAvatarCache.set(scopedKey, dataUrl);
-            if (!multiGw && !selectedGw) deps.profileAvatarCache.set(normalized, dataUrl);
+            if (!selectedGw) deps.profileAvatarCache.set(normalized, dataUrl);
           } else {
             deps.profileAvatarCache.delete(scopedKey);
-            if (!multiGw && !selectedGw) deps.profileAvatarCache.delete(normalized);
+            if (!selectedGw) deps.profileAvatarCache.delete(normalized);
           }
         };
 
@@ -665,18 +651,9 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
 
   const botWizardController = createBotWizardController({
     isConnected: () => isSettingsGatewayConnected(),
-    getDefaultCloneFrom: () => {
-      const st = deps.getState();
-      return (
-        st.botManagementActiveBotId ||
-        (isMultiGatewayConfigMode() ? botRoster()[0]?.profile : st.profiles[0]?.name) ||
-        'default'
-      );
-    },
-    getExistingBotIds: () =>
-      isMultiGatewayConfigMode()
-        ? botRoster().map((p) => p.profile)
-        : deps.getState().profiles.map((p) => p.name),
+    getDefaultCloneFrom: () =>
+      deps.getState().botManagementActiveBotId || botRoster()[0]?.profile || 'default',
+    getExistingBotIds: () => botRoster().map((p) => p.profile),
     createProfile: (params) => {
       const client = resolveSettingsClient();
       if (!client) throw new Error(deps.t('settings.notConnected'));
@@ -795,7 +772,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       getBotManagementController().selectBot(botId, { immediate: true });
     }
     if (options?.tab === 'constellation') {
-      const targetGw = isMultiGatewayConfigMode() ? resolveSelectedGatewayId() : '';
+      const targetGw = resolveSelectedGatewayId();
       void deps.learningService?.loadLearningGraph({
         profile: botId || state.profileName || 'default',
         ...(targetGw ? { gatewayId: targetGw } : {}),
@@ -871,34 +848,33 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const gateways = gatewayController.getItems();
     const selectedGatewayId = resolveSelectedGatewayId();
     const selectedGw = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
-    const gatewayView =
-      selectedGw && gateways.length >= 2
-        ? {
-            url: selectedGw.url,
-            username: selectedGw.username || '',
-            hasStoredPassword: Boolean(selectedGw.hasStoredPassword),
-            profileName: selectedGw.profileName || botRoster()[0]?.profile || state.profileName,
-            status: (
-              selectedGw.status === 'connected'
-                ? 'connected'
-                : selectedGw.status === 'connecting'
-                  ? 'connecting'
-                  : 'disconnected'
-            ) as 'connected' | 'connecting' | 'disconnected',
-            latencyMs: selectedGw.latencyMs ?? 0,
-            test: state.testStatus,
-          }
-        : {
-            url: state.gatewayUrl,
-            username: state.username,
-            hasStoredPassword: Boolean(state.password),
-            profileName: state.profileName,
-            status: (
-              state.gatewayConnected ? 'connected' : state.gatewayConnecting ? 'connecting' : 'disconnected'
-            ) as 'connected' | 'connecting' | 'disconnected',
-            latencyMs: state.gatewayLatencyMs,
-            test: state.testStatus,
-          };
+    const gatewayView = selectedGw
+      ? {
+          url: selectedGw.url,
+          username: selectedGw.username || '',
+          hasStoredPassword: Boolean(selectedGw.hasStoredPassword || (gateways.length === 1 && state.password)),
+          profileName: selectedGw.profileName || botRoster()[0]?.profile || state.profileName,
+          status: (
+            selectedGw.status === 'connected'
+              ? 'connected'
+              : selectedGw.status === 'connecting'
+                ? 'connecting'
+                : 'disconnected'
+          ) as 'connected' | 'connecting' | 'disconnected',
+          latencyMs: selectedGw.latencyMs ?? 0,
+          test: state.testStatus,
+        }
+      : {
+          url: state.gatewayUrl,
+          username: state.username,
+          hasStoredPassword: Boolean(state.password),
+          profileName: state.profileName,
+          status: (
+            state.gatewayConnected ? 'connected' : state.gatewayConnecting ? 'connecting' : 'disconnected'
+          ) as 'connected' | 'connecting' | 'disconnected',
+          latencyMs: state.gatewayLatencyMs,
+          test: state.testStatus,
+        };
     return {
       isOpen: state.isSettingsOpen,
       section: state.settingsSection,
@@ -946,9 +922,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const state = deps.getState();
     const gwId = resolveSelectedGatewayId() || undefined;
     const gwKey = gwId ?? '';
-    const gatewayChanged = isMultiGatewayConfigMode() && loadedGatewayBySection.get(section) !== gwKey;
+    const hasGateways = getGatewayConfigsFn().length > 0;
+    const gatewayChanged = hasGateways && loadedGatewayBySection.get(section) !== gwKey;
     const effectiveForce = force || gatewayChanged;
-    if (isMultiGatewayConfigMode() && isSettingsGatewayConnected()) {
+    if (hasGateways && isSettingsGatewayConnected()) {
       loadedGatewayBySection.set(section, gwKey);
     }
     if (section === 'projects') {
@@ -968,7 +945,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     getSettingsController().ensureSection(section, effectiveForce);
     if (section !== 'providers') return;
-    if (effectiveForce || state.profiles.length === 0 || (isMultiGatewayConfigMode() && state.settingsProfiles.status !== 'ready')) {
+    if (effectiveForce || state.profiles.length === 0 || (hasGateways && state.settingsProfiles.status !== 'ready')) {
       void getSettingsController().loadProfiles();
     }
     if (effectiveForce || (!providerCatalogInFlight && state.settingsProviderViews.status !== 'loading')) {
@@ -1362,21 +1339,21 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         bootLog: deps.bootLog,
       }),
       onLoadLearningGraph: (profile, force) => {
-        const gatewayId = isMultiGatewayConfigMode() ? resolveSelectedGatewayId() : '';
+        const gatewayId = resolveSelectedGatewayId();
         void deps.learningService?.loadLearningGraph({ profile, ...(gatewayId ? { gatewayId } : {}), force: Boolean(force) });
       },
       onLoadLearningDetail: (id, profile) => {
-        const gw = isMultiGatewayConfigMode() ? resolveSelectedGatewayId() : '';
+        const gw = resolveSelectedGatewayId();
         void (gw ? deps.learningService?.loadLearningDetail(id, profile, gw) : deps.learningService?.loadLearningDetail(id, profile));
       },
       onEditLearningNode: (id, content, profile) => {
         if (!deps.learningService) return Promise.resolve({ ok: false, message: deps.t('settings.notConnected') });
-        const gw = isMultiGatewayConfigMode() ? resolveSelectedGatewayId() : '';
+        const gw = resolveSelectedGatewayId();
         return gw ? deps.learningService.editLearningNode(id, content, profile, gw) : deps.learningService.editLearningNode(id, content, profile);
       },
       onDeleteLearningNode: (id, profile) => {
         if (!deps.learningService) return Promise.resolve({ ok: false, message: deps.t('settings.notConnected') });
-        const gw = isMultiGatewayConfigMode() ? resolveSelectedGatewayId() : '';
+        const gw = resolveSelectedGatewayId();
         return gw ? deps.learningService.deleteLearningNode(id, profile, gw) : deps.learningService.deleteLearningNode(id, profile);
       },
       ...gatewayController.actions,

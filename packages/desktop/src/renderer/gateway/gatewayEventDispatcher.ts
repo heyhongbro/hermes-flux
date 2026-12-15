@@ -25,10 +25,8 @@ import {
   resolveScopedEntityRuntimeKey,
   type AppState,
 } from '../state/appState.js';
-import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
   type HermesGatewayClient,
-  type ProbeOrWakeResult,
   type TurnAction,
   type NormalizedSession,
   type SessionHandleRegistry,
@@ -37,21 +35,15 @@ import {
   type CacheChannelRef,
   type CacheService,
   type LiveStreamRegistry,
-  HermesGatewayClient as GatewayClientImpl,
-  classifyConnectionError,
-  computeColdStartRetryDelayMs,
-  resolveConnectionPhase,
   reduceGatewayEvent,
   applyTurnFailed,
   applySessionTitle,
-  normalizeGatewayOriginUrl,
 } from '@hermes-flux/core';
-import { safeSetItem, type I18nKey, type MessageViewModel, type StorageWriteFailure } from '@hermes-flux/ui';
+import { type I18nKey, type MessageViewModel } from '@hermes-flux/ui';
 import { bindTurnRowIds } from '../rollbackTransaction.js';
 import type { ActiveStreamingContext } from '../services/turnExecutionService.js';
 import { formatTimestamp } from '../services/turnExecutionService.js';
 import type { BotActivityStore } from '../persistence/botActivityStore.js';
-import { buildGatewayWsUrl, createGatewayReconnectResolver, type GatewayAuthResponse } from '../gatewayConnection.js';
 import {
   collectGatewayScopedSessionIds,
   createLiveStreamCoordinator,
@@ -60,9 +52,6 @@ import {
   isFocusedOnEntity,
   isSameActiveGateway,
 } from './liveStreamCoordinator.js';
-import { areAllConfiguredGatewaysDisabled, saveSingleGatewaySecret, loadGatewayConfigs } from './gatewayRegistryStore.js';
-import { createDesktopRelaySocketFactory } from './relayRpcSocket.js';
-import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
 export {
   collectGatewayScopedSessionIds,
@@ -87,31 +76,11 @@ export type {
 
 export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): GatewayEventDispatcher {
   let connectionEpoch = 0;
-  let coldStartRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  let coldStartRetryAttempt = 0;
-  let inFlightAuthEpoch = 0;
-  let inFlightAuthStartedAt = 0;
-  let ownedLegacyClient: HermesGatewayClient | null = null;
-  let dynamicOnConnectedSync: GatewayEventDispatcherDeps['onConnectedSync'];
-  let dynamicOnResumeAliveSync: GatewayEventDispatcherDeps['onResumeAliveSync'];
 
   const resolveHandleReg = (gw?: string) =>
     deps.getSessionHandleRegistryForGateway?.(gw) ?? deps.getSessionHandleRegistry();
   const resolveStreamReg = (gw?: string) =>
     deps.getLiveStreamRegistryForGateway?.(gw) ?? deps.getLiveStreamRegistry?.();
-
-  /**
-   * 旧单网关客户端的归属网关 id。
-   * 多网关下发送端按焦点网关注册流，而旧客户端事件若不带 id 会查全局注册表，
-   * 键空间不一致会让 live→stored 映射失败、`message.delta/complete` 被丢弃。
-   */
-  function resolveLegacySourceGatewayId(): string | undefined {
-    const state = deps.getState();
-    if ((state.gatewayCount ?? 1) < 2) return undefined;
-    const legacyOrigin = normalizeGatewayOriginUrl((state.gatewayUrl || '').trim());
-    if (!legacyOrigin) return undefined;
-    return loadGatewayConfigs().find((cfg) => normalizeGatewayOriginUrl(cfg.url || '') === legacyOrigin)?.id;
-  }
 
   const TURN_STREAM_EVENT_TYPES = new Set([
     'message.start',
@@ -160,13 +129,6 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     onCaptureInteractiveFence: deps.onCaptureInteractiveFence,
     onInteractiveResumeReconciled: deps.onInteractiveResumeReconciled,
   });
-
-  function clearColdStartRetryTimer(): void {
-    if (coldStartRetryTimer) {
-      clearTimeout(coldStartRetryTimer);
-      coldStartRetryTimer = null;
-    }
-  }
 
   function handleInspectorEvent(params: unknown, sourceGatewayId?: string): void {
     if (!params || typeof params !== 'object') return;
@@ -556,6 +518,22 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
               completedSess.time = formatTimestamp(Date.now());
               state.sessions = [completedSess, ...state.sessions.filter((s) => s !== completedSess)];
               deps.persistSessionsToCache(state.sessions);
+              const slotGw = sourceGatewayId || completedSess.gatewayId;
+              if (slotGw && deps.mutateSlotSessions) {
+                deps.mutateSlotSessions(slotGw, (prev) => {
+                  const hit = prev.find(
+                    (s) => s.id === completedTargetId && (!slotGw || !s.gatewayId || s.gatewayId === slotGw),
+                  );
+                  if (!hit) return prev;
+                  const updated: NormalizedSession = {
+                    ...hit,
+                    preview: completedSess.preview,
+                    timestamp: completedSess.timestamp,
+                    time: completedSess.time,
+                  };
+                  return [updated, ...prev.filter((s) => s !== hit)];
+                });
+              }
             }
             if (isSessionFocused && !finalReplace && !completedStream && action.finalText) {
               liveCoord.scheduleActiveSessionIdleSync(0);
@@ -674,6 +652,11 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
                   !s.gatewayId || s.gatewayId === sourceGatewayId ? applySessionTitle([s], action.sessionId, action.title)[0] : s,
                 )
               : applySessionTitle(state.sessions, action.sessionId, action.title);
+          if (sourceGatewayId && deps.mutateSlotSessions) {
+            deps.mutateSlotSessions(sourceGatewayId, (prev) =>
+              applySessionTitle([...prev], action.sessionId, action.title),
+            );
+          }
           needsRender = true;
           break;
 
@@ -903,351 +886,16 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     handleInspectorEvent(params, sourceGatewayId);
   }
 
-  async function connect(targetUrl?: string): Promise<void> {
-    const epoch = ++connectionEpoch;
-    inFlightAuthEpoch = 0;
-    inFlightAuthStartedAt = 0;
-    clearColdStartRetryTimer();
-    deps.stopProfileAutoRefresh();
-    let hasConnectedOnce = false;
-
-    const oldClient = deps.getGatewayClient();
-    if (oldClient) {
-      oldClient.disconnect();
-      deps.setGatewayClient(null);
-    }
-    if (ownedLegacyClient && ownedLegacyClient !== oldClient) {
-      ownedLegacyClient.disconnect();
-    }
-    ownedLegacyClient = null;
-
-    const state = deps.getState();
-    state.activeLiveSessionId = '';
-    deps.getSessionHandleRegistry().clear?.();
-    deps.onStatusDisconnected?.(state.activeFocus?.gatewayId || state.activeGatewayId);
-    if (targetUrl) {
-      state.gatewayUrl = targetUrl;
-    }
-    state.manualDisconnected = false;
-    state.connectionAuthError = false;
-    state.connectionReason = '';
-
-    const effectiveUrl = deps.getEffectiveUrl(state.gatewayUrl);
-    const hasUrl = Boolean(effectiveUrl);
-
-    const syncConnectionPhaseField = (
-      fsmState: 'DISCONNECTED' | 'CONNECTING' | 'HANDSHAKING' | 'CONNECTED' | 'RECONNECTING' | null,
-    ): void => {
-      state.connectionPhase = resolveConnectionPhase({
-        hasGatewayUrl: hasUrl,
-        manualDisconnected: state.manualDisconnected,
-        authError: state.connectionAuthError,
-        fsmState,
-        isSyncing: state.connectionPhase === 'syncing',
-        isSyncedFlash: state.connectionPhase === 'synced',
-        isColdStartRetrying: coldStartRetryTimer !== null,
-        hasConnectedOnce,
-      });
-    };
-
-    const allDisabled = !targetUrl && areAllConfiguredGatewaysDisabled();
-    if (!effectiveUrl || allDisabled) {
-      coldStartRetryAttempt = 0;
-      state.gatewayConnected = false;
-      state.gatewayConnecting = false;
-      state.connectionReconnectAttempt = 0;
-      state.manualDisconnected = allDisabled; state.connectionPhase = allDisabled ? 'disabled' : 'unconfigured';
-      state.profilesPhase = 'ready';
-      state.sessionsPhase = 'ready';
-      state.messagesPhase = 'ready';
-      state.testStatus = undefined;
-      void deps.applyColdStartFocus();
-      deps.render();
-      return;
-    }
-
-    // 连接成功后回写配置（P-032）：写盘失败只影响下次启动的记忆，不得中断连接流程。
-    // 该路径是连接成功的副作用而非用户主动保存，失败只记日志、不弹窗打扰。
-    purgeLegacyPlaintextPasswords();
-    let persistFailure: StorageWriteFailure = { ok: true };
-    const persistedEntries: ReadonlyArray<readonly [string, string]> = [
-      ['hermes_flux_gateway_url', state.gatewayUrl],
-      ['hermes_flux_username', state.username],
-      ['hermes_flux_profile', state.profileName],
-      ['hermes_aura_gateway_url', state.gatewayUrl],
-      ['hermes_aura_username', state.username],
-      ['hermes_aura_profile', state.profileName],
-    ];
-    for (const [key, value] of persistedEntries) {
-      const result = safeSetItem(key, value);
-      if (!result.ok && persistFailure.ok) persistFailure = result;
-      // 与 settingsDataService.writeGatewayDraft 同策略：SecurityError 不可恢复，首个失败即短路。
-      if (!result.ok && result.reason === 'security') break;
-    }
-    if (!persistFailure.ok && persistFailure.reason !== 'unavailable') {
-      console.warn('[gateway] failed to persist connection config; memory state is still active', {
-        reason: persistFailure.reason,
-        error: String(persistFailure.error),
-      });
-    }
-    const desktopApiForSecret = deps.getDesktopApi();
-    if (state.gatewayUrl.trim() && state.password && desktopApiForSecret) {
-      void saveSingleGatewaySecret({
-        gatewayUrl: state.gatewayUrl,
-        password: state.password,
-        username: state.username,
-        gatewayId: state.activeGatewayId,
-        secretBridge: desktopApiForSecret,
-      })
-        .then((res) => {
-          if (!res.ok) {
-            console.warn('[gateway] failed to sync gateway secret to OS keystore');
-          }
-        })
-        .catch((err: unknown) => {
-          console.warn('[gateway] failed to sync gateway secret to OS keystore', err);
-        });
-    }
-
-    const triggerConnectedSync = (trigger: 'connected' | 'reconnected'): void => {
-      const connectedSync = dynamicOnConnectedSync ?? deps.onConnectedSync;
-      if (connectedSync) {
-        void connectedSync(trigger);
-        return;
-      }
-      Promise.allSettled([
-        deps.fetchProfiles().then(() => Promise.allSettled([
-          deps.fetchSessions().then(() => {
-            deps.onReadyEnsureDoneSessions?.();
-          }),
-          deps.fetchGroupRooms(),
-          deps.prefetchSlashCatalog(),
-        ])),
-        deps.fetchModelOptions(),
-        deps.fetchProjects(),
-      ]);
-    };
-
-    const scheduleColdStartRetry = (reasonMsg: string, explicitAuthError?: boolean): void => {
-      const kind = classifyConnectionError(reasonMsg);
-      state.gatewayConnecting = false;
-      state.gatewayConnected = false;
-      state.connectionReason = reasonMsg;
-      if (explicitAuthError || kind === 'auth' || kind === 'config') {
-        state.connectionAuthError = true;
-        coldStartRetryAttempt = 0;
-        state.connectionReconnectAttempt = 0;
-        state.connectionPhase = 'offline';
-        return;
-      }
-      coldStartRetryAttempt += 1;
-      state.connectionAuthError = false;
-      state.connectionReconnectAttempt = coldStartRetryAttempt;
-      state.connectionPhase = 'reconnecting';
-      const delayMs = computeColdStartRetryDelayMs(coldStartRetryAttempt);
-      coldStartRetryTimer = setTimeout(() => {
-        coldStartRetryTimer = null;
-        if (epoch !== connectionEpoch || state.manualDisconnected || state.connectionAuthError) return;
-        void connect();
-      }, delayMs);
-      coldStartRetryTimer.unref?.();
-    };
-
-    state.gatewayConnecting = true;
-    state.connectionPhase = coldStartRetryAttempt > 0 ? 'reconnecting' : 'connecting';
-    state.testStatus = undefined;
-    deps.render();
-
-    try {
-      inFlightAuthEpoch = epoch;
-      inFlightAuthStartedAt = Date.now();
-      let test: GatewayAuthResponse;
-      try {
-        test = await deps.testConnection(
-          state.gatewayUrl,
-          state.username,
-          state.password
-        );
-      } finally {
-        if (inFlightAuthEpoch === epoch) {
-          inFlightAuthEpoch = 0;
-          inFlightAuthStartedAt = 0;
-        }
-      }
-
-      if (epoch !== connectionEpoch) return;
-
-      state.gatewayLatencyMs = test.latency;
-      state.testStatus = test;
-
-      if (!test.ok) {
-        state.profilesPhase = 'ready';
-        state.sessionsPhase = 'ready';
-        state.messagesPhase = 'ready';
-        scheduleColdStartRetry(test.message, test.authError);
-        void deps.applyColdStartFocus();
-        deps.render();
-        return;
-      }
-
-      coldStartRetryAttempt = 0;
-      state.connectionReconnectAttempt = 0;
-      deps.setCurrentTicket(test.ticket);
-
-      const baseUrl = effectiveUrl;
-      const desktopApi = deps.getDesktopApi();
-      const buildWsUrl = (ticket?: string): string =>
-        buildGatewayWsUrl(baseUrl, ticket, desktopApi?.proxyWebSocketUrl);
-
-      const client = new GatewayClientImpl({
-        url: buildWsUrl(test.ticket),
-        socketFactory: createDesktopRelaySocketFactory(deps.getDesktopApi),
-        resolveUrl: createGatewayReconnectResolver({
-          epoch,
-          getCurrentEpoch: () => connectionEpoch,
-          authenticate: () => deps.testConnection(state.gatewayUrl, state.username, state.password),
-          buildUrl: buildWsUrl,
-          onRefreshed: (refreshed: GatewayAuthResponse) => {
-            state.gatewayLatencyMs = refreshed.latency;
-            state.testStatus = refreshed;
-            if (refreshed.ok) {
-              deps.setCurrentTicket(refreshed.ticket);
-              return;
-            }
-            const refreshedKind = classifyConnectionError(refreshed.message);
-            if (refreshed.authError || refreshedKind === 'auth' || refreshedKind === 'config') {
-              state.connectionAuthError = true;
-              state.connectionReason = refreshed.message;
-              state.gatewayConnected = false;
-              state.gatewayConnecting = false;
-              state.connectionReconnectAttempt = 0;
-              state.connectionPhase = 'offline';
-              client.disconnect();
-              deps.render();
-            }
-          },
-          fallbackErrorMessage: deps.t('chat.gatewayNotConnected'),
-        }),
-        autoConnect: false,
-        enableLifecycleWake: false,
-        clientCapabilities: { server_requests: true, desktop_local: false },
-        timeoutMs: 25000,
-      });
-
-      ownedLegacyClient = client;
-      deps.setGatewayClient(client);
-      deps.onGatewayClientCreated?.(client);
-
-      if (desktopApi?.httpProxy) {
-        client.setRestFallbackHandler(async (path, opts) => {
-          return await desktopApi.httpProxy({
-            baseUrl,
-            path,
-            method: opts?.method,
-            ticket: deps.getCurrentTicket(),
-            params: opts?.params,
-            body: opts?.body,
-          });
-        });
-      }
-
-      client.onNotification('event', (params: unknown) => {
-        handleGatewayEvent(params, resolveLegacySourceGatewayId());
-      });
-
-      client.getFsm().onStateChange((fsmState) => {
-        if (epoch !== connectionEpoch) return;
-
-        const isConnected = fsmState === 'CONNECTED';
-        const isConnecting = fsmState === 'CONNECTING' || fsmState === 'HANDSHAKING' || fsmState === 'RECONNECTING';
-        const nextAttempt = fsmState === 'CONNECTED' ? 0 : client.getReconnectAttempt();
-        const prevPhase = state.connectionPhase;
-        const prevAttempt = state.connectionReconnectAttempt;
-        const wasConnected = state.gatewayConnected;
-
-        state.gatewayConnected = isConnected;
-        state.gatewayConnecting = isConnecting;
-        state.connectionReconnectAttempt = nextAttempt;
-        if (isConnected) {
-          state.connectionAuthError = false;
-          state.connectionReason = '';
-          if (!(dynamicOnConnectedSync ?? deps.onConnectedSync)) {
-            state.connectionPhase = 'connected';
-          }
-        } else {
-          if (state.connectionPhase === 'syncing' || state.connectionPhase === 'synced') {
-            state.connectionPhase = 'reconnecting';
-          }
-          syncConnectionPhaseField(fsmState);
-        }
-
-        if (wasConnected && !isConnected) {
-          // 断连瞬间必须同步清零 live 句柄，绝不能被 settings 编辑早退分支跳过
-          state.activeLiveSessionId = '';
-          deps.getSessionHandleRegistry().clear?.();
-          deps.onStatusDisconnected?.(state.activeFocus?.gatewayId || state.activeGatewayId);
-        }
-
-        const phaseOrAttemptChanged = prevPhase !== state.connectionPhase || prevAttempt !== nextAttempt;
-        if (wasConnected !== isConnected || !isConnected || phaseOrAttemptChanged) {
-          const isUserEditing =
-            typeof document !== 'undefined' &&
-            document.activeElement &&
-            (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA');
-          if (state.isSettingsOpen && isUserEditing && !isConnected) {
-            return;
-          }
-
-          deps.render();
-        }
-
-        if (isConnected && !wasConnected) {
-          const syncTrigger = hasConnectedOnce ? 'reconnected' : 'connected';
-          hasConnectedOnce = true;
-          deps.onStatusConnected?.();
-          deps.startProfileAutoRefresh();
-          triggerConnectedSync(syncTrigger);
-        }
-      });
-
-      client.connect();
-    } catch (err: unknown) {
-      if (epoch !== connectionEpoch) return;
-      console.error('[Flux Connect] Connection failed:', err);
-      const errMsg = err instanceof Error ? err.message : String(err);
-      state.testStatus = {
-        ok: false,
-        message: deps.t('chat.wsHandshakeFailed', { error: errMsg || deps.t('chat.networkError') }),
-        latency: 0,
-      };
-      state.profilesPhase = 'ready';
-      state.sessionsPhase = 'ready';
-      state.messagesPhase = 'ready';
-      scheduleColdStartRetry(errMsg || deps.t('chat.networkError'));
-    }
-
-    deps.render();
+  function bumpConnectionEpoch(): number {
+    return ++connectionEpoch;
   }
 
-  function disconnect(): void {
+  function resetRuntimeOnDisconnect(): void {
     connectionEpoch++;
-    inFlightAuthEpoch = 0;
-    inFlightAuthStartedAt = 0;
-    clearColdStartRetryTimer();
     liveCoord.clearActiveSessionSyncTimer();
     liveCoord.clearHydrationState();
     deps.getLiveStreamRegistry?.().clear();
-    coldStartRetryAttempt = 0;
     deps.stopProfileAutoRefresh();
-    const client = deps.getGatewayClient();
-    if (client) {
-      client.disconnect();
-      deps.setGatewayClient(null);
-    }
-    if (ownedLegacyClient && ownedLegacyClient !== client) {
-      ownedLegacyClient.disconnect();
-    }
-    ownedLegacyClient = null;
     deps.getTokenCoalescer().clear();
     deps.clearToolPatchQueue?.();
     deps.disarmTurnWatchdog();
@@ -1263,7 +911,6 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     const state = deps.getState();
     Object.assign(state, {
       manualDisconnected: true, gatewayConnected: false, gatewayConnecting: false, connectionReconnectAttempt: 0,
-      connectionPhase: areAllConfiguredGatewaysDisabled() ? 'disabled' : (deps.getEffectiveUrl(state.gatewayUrl) ? 'offline' : 'unconfigured'),
       gatewayLatencyMs: 0, sessions: [], archivedSessions: [], doneSessionsLoaded: false,
       doneLoading: false, doneError: '', orgFolders: [], orgAssignments: {}, orgDoneRooms: {},
       settingsProjects: { status: 'idle' }, messages: [], rollbackArmed: null, activeSessionId: '',
@@ -1276,90 +923,15 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
     deps.render();
   }
 
-  /** 多网关接管时安全退役旧单网关 WS，避免与主分片并发双连并误吞分片下行流。 */
-  function retireLegacyClient(): void {
-    const legacy = ownedLegacyClient;
-    if (!legacy && inFlightAuthEpoch === 0 && !coldStartRetryTimer) return;
-    connectionEpoch += 1;
-    inFlightAuthEpoch = 0;
-    inFlightAuthStartedAt = 0;
-    clearColdStartRetryTimer();
-    if (legacy) {
-      ownedLegacyClient = null;
-      legacy.disconnect();
-      if (deps.getGatewayClient() === legacy) {
-        deps.setGatewayClient(null);
-      } else {
-        deps.onLegacyClientRetired?.();
-      }
-    }
-  }
-
-  async function wakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
-    const state = deps.getState();
-    if (!deps.getEffectiveUrl(state.gatewayUrl) || state.manualDisconnected || state.connectionAuthError || areAllConfiguredGatewaysDisabled()) {
-      return 'disconnected';
-    }
-    const client = deps.getGatewayClient();
-    if (!client) {
-      // connect() 与 disconnect() 都会同步清零 inFlightAuthEpoch / inFlightAuthStartedAt，
-      // 因此此处非零即代表当前代际的首跳鉴权确仍在途；手动点击 retryNow ('manual-retry') 允许立即抢占。
-      if (
-        reason !== 'manual-retry' &&
-        inFlightAuthStartedAt > 0 &&
-        Date.now() - inFlightAuthStartedAt < 8_000
-      ) {
-        return 'reconnecting';
-      }
-      clearColdStartRetryTimer();
-      coldStartRetryAttempt = 0;
-      state.connectionReconnectAttempt = 0;
-      state.connectionPhase = 'reconnecting';
-      deps.render();
-      void connect();
-      return 'reconnecting';
-    }
-    const result = await client.probeOrWake(reason);
-    if (result === 'alive') {
-      const resumeAliveSync = dynamicOnResumeAliveSync ?? deps.onResumeAliveSync;
-      void resumeAliveSync?.();
-    }
-    return result;
-  }
-
-  function setSyncHooks(hooks: {
-    onConnectedSync?: GatewayEventDispatcherDeps['onConnectedSync'];
-    onResumeAliveSync?: GatewayEventDispatcherDeps['onResumeAliveSync'];
-  }): void {
-    dynamicOnConnectedSync = hooks.onConnectedSync;
-    dynamicOnResumeAliveSync = hooks.onResumeAliveSync;
+  function disconnect(): void {
+    resetRuntimeOnDisconnect();
   }
 
   const resumeReconnectStreaming = liveCoord.resumeReconnectStreaming;
   const finishReconnectStreaming = liveCoord.finishReconnectStreaming;
 
-  async function retryNow(): Promise<void> {
-    const state = deps.getState();
-    if (areAllConfiguredGatewaysDisabled()) { state.connectionPhase = 'disabled'; state.manualDisconnected = true; deps.render(); return; }
-    state.manualDisconnected = false;
-    state.connectionAuthError = false;
-    state.connectionReason = '';
-    coldStartRetryAttempt = 0;
-    state.connectionReconnectAttempt = 0;
-    await wakeOrRetry('manual-retry');
-  }
-
-  function markNetworkOffline(): void {
-    const state = deps.getState();
-    if (!deps.getEffectiveUrl(state.gatewayUrl) || state.manualDisconnected || state.connectionAuthError || state.connectionPhase === 'disabled') return;
-    if (state.connectionPhase !== 'reconnecting') {
-      state.connectionPhase = 'reconnecting';
-      deps.render();
-    }
-  }
-
   return {
-    connect, disconnect, retireLegacyClient, wakeOrRetry, retryNow, markNetworkOffline, setSyncHooks,
+    resetRuntimeOnDisconnect, disconnect, bumpConnectionEpoch,
     resumeReconnectStreaming, finishReconnectStreaming,
     attachLiveTurnFromResume: liveCoord.attachLiveTurnFromResume,
     reconcileActiveTurnFromResume: liveCoord.reconcileActiveTurnFromResume,

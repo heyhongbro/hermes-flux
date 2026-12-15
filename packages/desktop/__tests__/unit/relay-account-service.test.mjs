@@ -440,7 +440,6 @@ test('createDesktopRelaySocketFactory and createSettingsRelayController handle r
       savedConfigs = [...next];
       return { ok: true };
     },
-    applyLegacyGatewayDraft: () => {},
     connect: async () => { singleConnectCalls += 1; },
     render: () => {},
     bootLog: { warn: () => {} },
@@ -569,7 +568,6 @@ test('createDesktopRelaySocketFactory and createSettingsRelayController handle r
       if (opts?.connectIds?.length) legacySynced += 1;
       if (opts?.disconnectIds?.length) legacyDisconnected += 1;
     },
-    applyLegacyGatewayDraft: () => {},
     render: () => {},
     bootLog: { warn: () => {} },
     showToast: () => {},
@@ -611,7 +609,6 @@ test('createDesktopRelaySocketFactory and createSettingsRelayController handle r
     syncConfiguredGateways: async () => {
       syncedCount += 1;
     },
-    applyLegacyGatewayDraft: () => {},
     render: () => {},
     bootLog: { warn: () => {} },
     showToast: () => {},
@@ -628,7 +625,6 @@ test('createDesktopRelaySocketFactory and createSettingsRelayController handle r
     getDesktopApi: () => undefined,
     getGatewayConfigs: () => [],
     saveGatewayConfigs: () => ({ ok: true }),
-    applyLegacyGatewayDraft: () => {},
     render: () => {},
     bootLog: { warn: () => {} },
     showToast: () => {},
@@ -685,7 +681,6 @@ test('createDesktopRelaySocketFactory and createSettingsRelayController handle r
       offlineConfigs = [...next];
       return { ok: true };
     },
-    applyLegacyGatewayDraft: () => {},
     render: () => {},
     bootLog: { warn: () => {} },
     showToast: () => {},
@@ -997,7 +992,6 @@ test('Multi-instance cloud gateways support client-side enable/disable and stale
     syncConfiguredGateways: async (opts) => {
       syncCalls.push(opts);
     },
-    applyLegacyGatewayDraft: () => {},
     render: () => {},
     bootLog: { warn: () => {} },
     showToast: () => {},
@@ -1031,7 +1025,6 @@ test('Multi-instance cloud gateways support client-side enable/disable and stale
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => await fn(),
-    applyLegacyGatewayDraft: () => {},
   });
 
   await gwCtrl.actions.onToggleGatewayEnabled('relay_inst_a', false);
@@ -1411,7 +1404,7 @@ test('createSettingsRelayController handles OTP, bindingCode, rename, unbind, re
     getGatewayConfigs: () => savedConfigs,
     saveGatewayConfigs: (next) => { savedConfigs = [...next]; return { ok: true }; },
     syncConfiguredGateways: async (opts) => { syncedPayloads.push(opts); },
-    applyLegacyGatewayDraft: () => {}, connect: async () => {}, render: () => {},
+    connect: async () => {}, render: () => {},
     bootLog: { warn: () => {} }, showToast: () => {}, t: (k) => k,
   });
 

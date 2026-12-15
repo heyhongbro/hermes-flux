@@ -192,13 +192,13 @@ test('M1.3 Runtime executeRestProxy + Coordinator edge branches & createActiveLi
       // activeFocus defined without gatewayId -> falls back to activeGatewayId
       mState.activeFocus = { type: 'session', sessionId: 's1' };
       sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { n: 2 } }) });
-      // activeGw empty -> not forwarded; same legacyUrl as slotUrl -> not forwarded
-      mState.activeGatewayId = '';
+      // activeGw mismatches gw-b -> not forwarded; gw-b (even with same legacy gatewayUrl) -> forwarded
+      mState.activeGatewayId = 'gw-a';
       sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { n: 3 } }) });
       mState.activeGatewayId = 'gw-b';
       mState.gatewayUrl = 'http://beta.local:8643/';
       sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { n: 4 } }) });
-      assert.deepEqual(forwarded, [{ n: 1 }, { n: 2 }]);
+      assert.deepEqual(forwarded, [{ n: 1 }, { n: 2 }, { n: 4 }]);
     } finally {
       wiringMulti.runtime.dispose();
     }
@@ -1298,7 +1298,7 @@ test('停用网关实例后立即隐藏其 BOT/会话/群聊/已完成会话与�
       wiring.runtime.dispose();
     }
 
-    // Disabling the sole remaining gateway clears legacy list even when poolOwnsSingleGateway is false
+    // Disabling the sole remaining gateway clears aggregated state in unified pool mode
     const soleDisabled = [{ id: DEFAULT_CACHE_GATEWAY_ID, name: 'Solo', url: 'http://127.0.0.1:18642', enabled: false }];
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(soleDisabled));
     const soleState = {
@@ -1327,20 +1327,19 @@ test('停用网关实例后立即隐藏其 BOT/会话/群聊/已完成会话与�
     assert.equal(soleState.doneSessionsLoaded, false);
     assert.equal(soleState.gatewayConnected, false);
 
-    let legacyConnectCalled = 0;
+    let mgBootstrapCalled = 0;
+    let disabledCalled = 0;
     const bootHandlers = createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => false,
-        bootstrap: async () => {},
+        bootstrap: async () => { mgBootstrapCalled += 1; },
         wakeAllSlots: async () => 'disconnected',
       },
-      connectLegacy: () => { legacyConnectCalled += 1; },
-      wakeLegacy: async () => 'disconnected',
-      syncOnConnected: () => {},
+      onAllGatewaysDisabled: () => { disabledCalled += 1; },
       syncOnResumeAlive: () => {},
     });
     bootHandlers.connect();
-    assert.equal(legacyConnectCalled, 0, '唯一网关被停用时冷启动不得自动调用 connectLegacy');
+    assert.equal(mgBootstrapCalled, 0, '唯一网关被停用时冷启动不得自动调用 bootstrap');
+    assert.equal(disabledCalled, 1, '唯一网关被停用时应触发 onAllGatewaysDisabled');
     soleRuntime.dispose();
   } finally {
     runtime?.dispose();

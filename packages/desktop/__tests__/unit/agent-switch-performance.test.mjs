@@ -51,7 +51,7 @@ test('Agent 切换 - 主工位预取不得被头像提前 return 跳过', () => 
   const fetchProfilesSource = rendererSource.slice(start, end);
   const fetchProfilesCode = fetchProfilesSource.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   assert.doesNotMatch(fetchProfilesCode, /if \(p\.avatar\) \{/, '头像分支不得提前 return 跳过主工位预取');
-  assert.match(rendererSource, /void warmBotForeverChats\(list, client\);/, '必须对所有 profile 启动主工位预取');
+  assert.match(rendererSource, /void warmBotForeverChats\(list, (?:activeClient|client)\);/, '必须对所有 profile 启动主工位预取');
   assert.match(rendererSource, /if \(botForeverChatCache\.has\(cacheKey\)\) continue;/, '已预取的主工位必须跳过重复探测');
 });
 

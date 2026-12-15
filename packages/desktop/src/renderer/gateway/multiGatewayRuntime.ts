@@ -109,12 +109,19 @@ export interface MultiGatewayRuntime {
   connectGateway(gatewayId: GatewayInstanceId, wsUrlOverride?: string): Promise<boolean>;
   reconnectGateway(gatewayId: GatewayInstanceId): Promise<boolean>;
   wakeSlot(gatewayId: GatewayInstanceId, reason?: string): Promise<ProbeOrWakeResult>;
+  markNetworkOffline(): void;
   invalidateRouteCache(gatewayId?: GatewayInstanceId): void;
   reprobeGateway(gatewayId: GatewayInstanceId): Promise<boolean>;
   disconnectGateway(gatewayId: GatewayInstanceId, manual?: boolean): boolean;
   disconnectAll(manual?: boolean): void;
   setSlotSlice(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): AggregatedMultiGatewayView;
+  mutateSlotSlice(
+    gatewayId: GatewayInstanceId,
+    updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null,
+  ): AggregatedMultiGatewayView | null;
   seedSlotSliceIfEmpty(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): boolean;
+  hasAuthoritativeSlice(gatewayId: GatewayInstanceId): boolean;
+  getSliceVersion(): number;
   getClient(gatewayId?: GatewayInstanceId): HermesGatewayClient | null;
   getSlot(gatewayId?: GatewayInstanceId): GatewayRuntimeSlot | undefined;
   getHealthSummary(): GatewayPoolHealthSummary;
@@ -127,6 +134,18 @@ const EMPTY_SLICE: SlotSnapshotData = {
   sessions: [],
   groups: [],
 };
+
+function normalizeEffectiveGatewayUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (isRelaySyntheticUrl(trimmed)) return trimmed;
+  if (/^wss:\/\//i.test(trimmed)) return `https://${trimmed.slice(6)}`;
+  if (/^ws:\/\//i.test(trimmed)) return `http://${trimmed.slice(5)}`;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const hostPort = trimmed.split('/')[0] ?? '';
+  const isLoopback = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(hostPort);
+  return `${isLoopback ? 'http' : 'https'}://${trimmed}`;
+}
 
 function detectAuthFailureFlag(res: { message?: string; authError?: boolean }): boolean {
   if (typeof res.authError === 'boolean') return res.authError;
@@ -264,6 +283,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   const lastGoodRouteByGatewayId = new Map<GatewayInstanceId, CachedRouteEntry>();
   const healthMonitorByGatewayId = new Map<GatewayInstanceId, RouteHealthMonitor>();
   const reprobeInFlight = new Set<GatewayInstanceId>();
+  const authoritativeSliceReceived = new Set<GatewayInstanceId>();
+  let sliceVersion = 0;
   let disposed = false;
 
   const cooldownKey = (gatewayId: GatewayInstanceId, targetUrl: string): string =>
@@ -401,7 +422,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       };
 
       if (!hasMultiOrRelay) {
-        const directUrl = candidates[0]?.target || config.url;
+        const directUrl = normalizeEffectiveGatewayUrl(candidates[0]?.target || config.url);
         const routeKind: GatewayRouteKind = candidates[0]
           ? toGatewayRouteKind(candidates[0].kind)
           : (config.routeKind ?? 'direct');
@@ -509,8 +530,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
               targetUrl = relayConn.url;
             }
             const probeStartedAt = now();
+            const normalizedTargetUrl =
+              cand.kind === 'relay' ? targetUrl : normalizeEffectiveGatewayUrl(targetUrl);
             const res = await desktopApi.authenticateGateway({
-              url: targetUrl,
+              url: normalizedTargetUrl,
               username: config.username || '',
               probeOnly: true,
               timeoutMs: Math.max(1, remainingBudgetMs),
@@ -588,12 +611,15 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             }
             targetUrl = relayConn.url;
           }
+          const normalizedTargetUrl =
+            cand.kind === 'relay' ? targetUrl : normalizeEffectiveGatewayUrl(targetUrl);
           fullRes = await desktopApi.authenticateGateway({
-            url: targetUrl,
+            url: normalizedTargetUrl,
             username: config.username || '',
             password,
             probeOnly: false,
           });
+          targetUrl = normalizedTargetUrl;
         }
 
         if (!fullRes.ok) {
@@ -656,7 +682,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       };
     },
     resolveWsUrl: (config, ticket) => {
-      const baseUrl = activeRouteByGatewayId.get(config.id)?.url ?? config.url;
+      const baseUrl = normalizeEffectiveGatewayUrl(activeRouteByGatewayId.get(config.id)?.url ?? config.url);
       const raw = buildSlotDefaultWsUrl(baseUrl, ticket);
       if (!raw) return '';
       const desktopApi = deps.getDesktopApi();
@@ -673,7 +699,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       if (!desktopApi?.httpProxy) {
         throw new Error('Desktop httpProxy bridge unavailable');
       }
-      const baseUrl = activeRouteByGatewayId.get(gatewayId)?.url ?? config.url;
+      const baseUrl = normalizeEffectiveGatewayUrl(activeRouteByGatewayId.get(gatewayId)?.url ?? config.url);
       return desktopApi.httpProxy({
         baseUrl,
         path: request.path,
@@ -709,7 +735,14 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     },
   });
 
+  let syncingGateways = false;
+  let pendingHealthAfterSync = false;
+
   const unsubHealth = pool.onHealthChange((summary) => {
+    if (syncingGateways) {
+      pendingHealthAfterSync = true;
+      return;
+    }
     deps.onHealthChange?.(summary);
   });
   const unsubEvent = pool.onSlotEvent((gatewayId, params) => {
@@ -737,26 +770,43 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   });
 
   function syncGateways(configs: readonly GatewayInstanceConfig[]): void {
-    const targetIds = new Set(configs.map((c) => c.id));
-    for (const existing of pool.listSlots()) {
-      if (!targetIds.has(existing.gatewayId)) {
-        pool.removeGateway(existing.gatewayId);
-        sliceCache.delete(existing.gatewayId);
-        activeRouteByGatewayId.delete(existing.gatewayId);
-        healthMonitorByGatewayId.delete(existing.gatewayId);
-        invalidateRouteCache(existing.gatewayId);
-        clearGatewayCooldownsAndTracking(existing.gatewayId);
+    syncingGateways = true;
+    pendingHealthAfterSync = false;
+    try {
+      const targetIds = new Set(configs.map((c) => c.id));
+      for (const existing of pool.listSlots()) {
+        if (!targetIds.has(existing.gatewayId)) {
+          sliceCache.delete(existing.gatewayId);
+          authoritativeSliceReceived.delete(existing.gatewayId);
+          sliceVersion += 1;
+          pool.removeGateway(existing.gatewayId);
+          activeRouteByGatewayId.delete(existing.gatewayId);
+          healthMonitorByGatewayId.delete(existing.gatewayId);
+          invalidateRouteCache(existing.gatewayId);
+          clearGatewayCooldownsAndTracking(existing.gatewayId);
+        }
       }
+      for (const cfg of configs) {
+        const prevSlot = pool.getSlot(cfg.id);
+        if (prevSlot) {
+          if ((prevSlot.config.enabled !== false) !== (cfg.enabled !== false)) {
+            sliceVersion += 1;
+          }
+          pool.updateGatewayConfig(cfg.id, cfg);
+        } else {
+          sliceVersion += 1;
+          pool.addGateway(cfg);
+        }
+        if (!sliceCache.has(cfg.id)) {
+          sliceCache.set(cfg.id, { ...EMPTY_SLICE });
+        }
+      }
+    } finally {
+      syncingGateways = false;
     }
-    for (const cfg of configs) {
-      if (pool.getSlot(cfg.id)) {
-        pool.updateGatewayConfig(cfg.id, cfg);
-      } else {
-        pool.addGateway(cfg);
-      }
-      if (!sliceCache.has(cfg.id)) {
-        sliceCache.set(cfg.id, { ...EMPTY_SLICE });
-      }
+    if (pendingHealthAfterSync) {
+      pendingHealthAfterSync = false;
+      deps.onHealthChange?.(pool.getHealthSummary());
     }
   }
 
@@ -789,6 +839,26 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     patch: Partial<SlotSnapshotData>,
   ): AggregatedMultiGatewayView {
     const prev = sliceCache.get(gatewayId) ?? EMPTY_SLICE;
+    authoritativeSliceReceived.add(gatewayId);
+    sliceVersion += 1;
+    sliceCache.set(gatewayId, {
+      profiles: patch.profiles ?? prev.profiles,
+      sessions: patch.sessions ?? prev.sessions,
+      groups: patch.groups ?? prev.groups,
+    });
+    const view = buildAggregatedView();
+    deps.onSlicesUpdated?.(view);
+    return view;
+  }
+
+  function mutateSlotSlice(
+    gatewayId: GatewayInstanceId,
+    updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null,
+  ): AggregatedMultiGatewayView | null {
+    const prev = sliceCache.get(gatewayId) ?? EMPTY_SLICE;
+    const patch = updater(prev);
+    if (!patch) return null;
+    sliceVersion += 1;
     sliceCache.set(gatewayId, {
       profiles: patch.profiles ?? prev.profiles,
       sessions: patch.sessions ?? prev.sessions,
@@ -804,7 +874,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     patch: Partial<SlotSnapshotData>,
   ): boolean {
     const slot = pool.getSlot(gatewayId);
-    const prev = slot && slot.config.enabled !== false ? sliceCache.get(gatewayId) : undefined;
+    const prev =
+      slot && slot.config.enabled !== false && !authoritativeSliceReceived.has(gatewayId)
+        ? sliceCache.get(gatewayId)
+        : undefined;
     if (!prev) return false;
     let nextProfiles = prev.profiles;
     let nextSessions = prev.sessions;
@@ -823,6 +896,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       changed = true;
     }
     if (!changed) return false;
+    sliceVersion += 1;
     sliceCache.set(gatewayId, {
       profiles: nextProfiles,
       sessions: nextSessions,
@@ -915,8 +989,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             targetUrl = relayConn.url;
           }
           const probeStartedAt = now();
+          const normalizedTargetUrl =
+            cand.kind === 'relay' ? targetUrl : normalizeEffectiveGatewayUrl(targetUrl);
           const res = await desktopApi.authenticateGateway!({
-            url: targetUrl,
+            url: normalizedTargetUrl,
             username: slot.config.username || '',
             probeOnly: true,
             timeoutMs: Math.max(1, remainingBudgetMs),
@@ -1025,6 +1101,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     unsubSocketClosed();
     pool.disconnectAll(true);
     sliceCache.clear();
+    authoritativeSliceReceived.clear();
   }
 
   return {
@@ -1053,6 +1130,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       }
       return wakeResult;
     },
+    markNetworkOffline: () => pool.markNetworkOffline(),
     invalidateRouteCache,
     reprobeGateway,
     disconnectGateway: (gatewayId, manual = true) => pool.disconnectGateway(gatewayId, manual),
@@ -1061,7 +1139,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       pool.disconnectAll(manual);
     },
     setSlotSlice,
+    mutateSlotSlice,
     seedSlotSliceIfEmpty,
+    hasAuthoritativeSlice: (gatewayId) => authoritativeSliceReceived.has(gatewayId),
+    getSliceVersion: () => sliceVersion,
     getClient,
     getSlot,
     getHealthSummary: () => pool.getHealthSummary(),

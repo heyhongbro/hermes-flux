@@ -7,6 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HermesGatewayClient } from '../../../core/dist/index.js';
 import {
+  GATEWAY_REGISTRY_STORAGE_KEY,
+  loadGatewayConfigs,
+} from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
+import {
   clampLeftRailWidth,
   clampRail,
   clampStatusRailWidth,
@@ -618,5 +622,59 @@ test('TC-SW-P2-01: visibilitychange, online, and Capacitor Network wake immediat
     globalThis.window = savedWin;
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: savedNav });
     globalThis.WebSocket = savedWs;
+  }
+});
+
+test('AppBootstrap: hermes_flux_gateways_v1 为 [] 时禁止复活默认网关，为 null 时先 await 恢复缓存再建连', async () => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    const emptyLs = {
+      data: new Map([[GATEWAY_REGISTRY_STORAGE_KEY, '[]']]),
+      getItem(k) { return this.data.has(k) ? this.data.get(k) : null; },
+      setItem(k, v) { this.data.set(k, String(v)); },
+      removeItem(k) { this.data.delete(k); },
+    };
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: emptyLs });
+    let defaultCfgCalls = 0;
+    const { deps, state } = createMockDeps({
+      state: { gatewayUrl: '' },
+      desktopApi: {
+        getDefaultGatewayConfig: async () => {
+          defaultCfgCalls += 1;
+          return { url: 'http://127.0.0.1:9999', profile: 'default' };
+        },
+      },
+    });
+    await createAppBootstrap(deps).init();
+    assert.equal(defaultCfgCalls, 0);
+    assert.equal(state.gatewayUrl, '');
+    assert.equal(loadGatewayConfigs(emptyLs).length, 0);
+
+    const freshLs = {
+      data: new Map(),
+      getItem(k) { return this.data.has(k) ? this.data.get(k) : null; },
+      setItem(k, v) { this.data.set(k, String(v)); },
+      removeItem(k) { this.data.delete(k); },
+    };
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: freshLs });
+    const order = [];
+    const { deps: d2, state: s2 } = createMockDeps({
+      state: { gatewayUrl: '' },
+      desktopApi: {
+        getDefaultGatewayConfig: async () => ({ url: 'http://127.0.0.1:9999', profile: 'test-p' }),
+      },
+    });
+    d2.restoreCacheToState = async () => {
+      await Promise.resolve();
+      order.push('restored');
+    };
+    d2.connect = () => { order.push('connected'); };
+    await createAppBootstrap(d2).init();
+    assert.equal(s2.gatewayUrl, 'http://127.0.0.1:9999');
+    assert.equal(loadGatewayConfigs(freshLs).length, 1);
+    assert.deepEqual(order, ['restored', 'connected']);
+  } finally {
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else delete globalThis.localStorage;
   }
 });

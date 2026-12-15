@@ -259,15 +259,11 @@ test('gatewayEventDispatcher & liveStreamCoordinator 交互动作、通知、风
   const capturedActions = [];
   const notifications = [];
   let riskReturn = true;
-  let clientCreatedCount = 0;
   let disconnectedCount = 0;
 
   deps.onInteractiveTurnAction = (a) => capturedActions.push(a);
   deps.onToolOutputRisk = () => riskReturn;
   deps.onGatewayNotification = (a) => notifications.push(a);
-  deps.onGatewayClientCreated = () => {
-    clientCreatedCount += 1;
-  };
   deps.onGatewayDisconnect = () => {
     disconnectedCount += 1;
   };
@@ -289,24 +285,12 @@ test('gatewayEventDispatcher & liveStreamCoordinator 交互动作、通知、风
     assert.equal(capturedActions.length, 5);
     assert.equal(notifications.length, 2);
 
-    // 触发 connect -> onGatewayClientCreated + disconnect -> onGatewayDisconnect
-    const prevWs = globalThis.WebSocket;
-    globalThis.WebSocket = class {
-      constructor() {
-        this.readyState = 1;
-      }
-      send() {}
-      close() {}
-    };
-    deps.testConnection = async () => ({ ok: true, latency: 1, ticket: '' });
-    try {
-      await dispatcher.connect('http://127.0.0.1:18888');
-      assert.equal(clientCreatedCount, 1);
-      dispatcher.disconnect();
-      assert.equal(disconnectedCount, 1);
-    } finally {
-      globalThis.WebSocket = prevWs;
-    }
+    // 触发 bumpConnectionEpoch + resetRuntimeOnDisconnect -> onGatewayDisconnect
+    const prevEpoch = dispatcher.getConnectionEpoch();
+    assert.equal(dispatcher.bumpConnectionEpoch(), prevEpoch + 1);
+    dispatcher.resetRuntimeOnDisconnect();
+    assert.equal(disconnectedCount, 1);
+    assert.equal(dispatcher.getConnectionEpoch(), prevEpoch + 2);
 
     // liveStreamCoordinator onCaptureInteractiveFence / onInteractiveResumeReconciled 存在与缺失两支路
     const reg = new LiveStreamRegistry();

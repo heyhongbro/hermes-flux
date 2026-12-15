@@ -989,6 +989,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           ${renderMiddlePod({
             gatewayConnected: state.gatewayConnected,
             gatewayConnecting: state.gatewayConnecting,
+            connectionPhase: state.connectionPhase,
             preserveStage: preserveShell,
             gatewayUrl: state.gatewayUrl,
             username: state.username,
@@ -1167,6 +1168,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           activeStream.innerHTML = renderConversationCanvas({
             gatewayConnected: state.gatewayConnected,
             gatewayConnecting: state.gatewayConnecting,
+            connectionPhase: state.connectionPhase,
             preserveStage: preserveShell,
             gatewayUrl: state.gatewayUrl,
             username: state.username,

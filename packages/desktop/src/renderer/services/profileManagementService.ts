@@ -38,6 +38,7 @@ import {
   type AgentProfile,
   type FluxLogger,
   type GuardedRunLogger,
+  type NormalizedSession,
   type SessionHandleRegistry,
   ProfileService,
   applyEnteredRead,
@@ -85,6 +86,16 @@ export interface ProfileManagementDeps {
   readonly logSession?: Pick<FluxLogger, 'debug'> | GuardedRunLogger;
   readonly setPendingScrollToBottom?: (pending: boolean) => void;
   readonly onMultiGatewayRefresh?: () => Promise<void>;
+  readonly getConnectedGatewayClients?: () => Array<{ gatewayId: string; client: HermesGatewayClient }>;
+  readonly setSlotProfiles?: (gatewayId: string, profiles: AgentProfile[]) => void;
+  readonly mutateSlotProfiles?: (
+    gatewayId: string,
+    updater: (prev: AgentProfile[]) => AgentProfile[],
+  ) => void;
+  readonly mutateSlotSessions?: (
+    gatewayId: string,
+    updater: (prev: NormalizedSession[]) => NormalizedSession[],
+  ) => void;
   captureStreamAnchor?: ProfileAnchorCapturer;
 }
 
@@ -264,6 +275,16 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       p.avatar = nextAvatar;
       for (const q of currentProfiles) q.avatar = nextAvatar;
       for (const s of currentSessions) s.botAvatar = nextAvatar;
+      if (gatewayId) {
+        deps.mutateSlotProfiles?.(gatewayId, (prev) =>
+          prev.map((item) => (item.name === p.name ? { ...item, avatar: nextAvatar } : item)),
+        );
+        if (sessionsChanged) {
+          deps.mutateSlotSessions?.(gatewayId, (prev) =>
+            prev.map((s) => (s.botName === p.name ? { ...s, botAvatar: nextAvatar } : s)),
+          );
+        }
+      }
 
       if (cacheChanged) deps.persistAvatarCache();
       if (!profilesChanged && !sessionsChanged) return;
@@ -325,26 +346,65 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
 
   async function fetchProfiles(options: { refresh?: boolean } = {}): Promise<void> {
     const state = deps.getState();
-    const multiRefresh = (state.gatewayCount ?? 1) >= 2 ? deps.onMultiGatewayRefresh : undefined;
-    const client = deps.getGatewayClient();
-    if (!multiRefresh && !client) return;
+    const fallbackClient = deps.getGatewayClient();
+    const hasPerSlotHooks = Boolean(deps.getConnectedGatewayClients && deps.setSlotProfiles);
+    const connectedSlots = hasPerSlotHooks ? deps.getConnectedGatewayClients!() : [];
+    const usePerSlotPool = hasPerSlotHooks && (connectedSlots.length > 0 || !fallbackClient);
+    const multiRefresh = !usePerSlotPool && (state.gatewayCount ?? 1) >= 2 ? deps.onMultiGatewayRefresh : undefined;
+    if (usePerSlotPool) {
+      if (connectedSlots.length === 0) return;
+    } else if (!multiRefresh && !fallbackClient) {
+      return;
+    }
     const generation = ++profileFetchGeneration;
     try {
       const prevProfiles = state.profiles;
+      const avatarsFromCache = new Set<AgentProfile>();
       let list: AgentProfile[];
-      if (multiRefresh) {
+      let activeClient: HermesGatewayClient | null = fallbackClient;
+
+      if (usePerSlotPool) {
+        activeClient = connectedSlots[0]?.client ?? fallbackClient;
+        const results = await Promise.allSettled(
+          connectedSlots.map(async ({ gatewayId, client: slotClient }) => ({
+            gatewayId,
+            profiles: await slotClient.listProfiles(),
+          })),
+        );
+        if (generation !== profileFetchGeneration) return;
+        let anyOk = false;
+        for (const res of results) {
+          if (res.status !== 'fulfilled') continue;
+          anyOk = true;
+          const { gatewayId, profiles: slotProfiles } = res.value;
+          for (const p of slotProfiles) {
+            if (!p.avatar) {
+              const cached =
+                readCachedAvatar(p.name, gatewayId) ||
+                (p.displayName ? readCachedAvatar(p.displayName, gatewayId) : undefined);
+              if (cached) {
+                p.avatar = cached;
+                avatarsFromCache.add(p);
+              }
+            }
+          }
+          deps.setSlotProfiles!(gatewayId, slotProfiles);
+        }
+        if (!anyOk) {
+          throw new Error('All connected gateway profile fetches failed');
+        }
+        list = deps.getState().profiles;
+      } else if (multiRefresh) {
         await multiRefresh();
         if (generation !== profileFetchGeneration) return;
         list = deps.getState().profiles;
       } else {
-        // !multiRefresh && !client 已提前 return，此处 client 类型非空
-        list = await client!.listProfiles();
+        list = await fallbackClient!.listProfiles();
         if (generation !== profileFetchGeneration) return;
       }
 
       // 1. 命中持久缓存，0ms 秒开回填头像资产。
       //    回填只负责首帧；权威头像仍必须以 profiles.get_asset 复核，不能拿缓存当最终答案。
-      const avatarsFromCache = new Set<AgentProfile>();
       for (const p of list) {
         if (!p.avatar) {
           const gw = p.gatewayId || state.activeGatewayId;
@@ -360,7 +420,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       deps.onProfilesFetched?.(list);
 
       // 主工位预取必须早于「展示字段无变化就提前返回」：头像拉取/短路都不能跳过它。
-      void warmBotForeverChats(list, client);
+      void warmBotForeverChats(list, activeClient);
 
       // 定时/聚焦刷新：关键展示字段完全一致时直接返回，不产生 render、资产拉取与预取。
       if (options.refresh && !profilesDiffer(prevProfiles, list)) return;
@@ -388,7 +448,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
 
       // 3. 头像补拉与主工位预取一样是后台任务：任意一个头像 RPC 慢或挂起，
       //    都不得阻塞 fetchProfiles 返回，也就不会挡住普通会话列表。
-      const targets = planAvatarRefreshes(list, avatarsFromCache, client);
+      const targets = planAvatarRefreshes(list, avatarsFromCache, activeClient);
       void startAvatarRefresh(targets);
     } catch (e) {
       console.warn('[Flux] fetchProfiles failed:', e);
@@ -503,7 +563,8 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
   async function refreshProfilesFromServer(): Promise<void> {
     const client = deps.getGatewayClient();
     const state = deps.getState();
-    if ((!client && (state.gatewayCount ?? 1) < 2) || !state.gatewayConnected || profileRefreshInFlight) return;
+    const hasConnected = (deps.getConnectedGatewayClients?.().length ?? 0) > 0 || Boolean(client);
+    if (!hasConnected || !state.gatewayConnected || profileRefreshInFlight) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const now = Date.now();
     if (now - lastProfileRefreshAt < PROFILE_REFRESH_MIN_GAP_MS) return;
@@ -544,7 +605,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       gatewayId ||
       matchedProfile?.gatewayId ||
       state.activeGatewayId ||
-      ((state.gatewayCount ?? 1) >= 2 ? state.gatewayHealthSummary?.slots?.[0]?.gatewayId : undefined);
+      state.gatewayHealthSummary?.slots?.[0]?.gatewayId;
     const client = deps.getClientForGateway ? deps.getClientForGateway(targetGw) : deps.getGatewayClient();
     const outgoingFocus = state.activeFocus;
     const outgoingSessionId = state.activeSessionId;

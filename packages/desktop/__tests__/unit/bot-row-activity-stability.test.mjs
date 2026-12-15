@@ -806,13 +806,14 @@ test('多网关降为单网关：切换分支仍保留 BOT 行活动，不被原
   assert.equal(row?.lastTime, formatLeftRailTime(NOW));
 });
 
-test('单网关普通会话：协调器不接管 profiles，不参与多网关活动投影', () => {
+test('单网关统一连接池路径：协调器按 buildAggregatedView 投影 N=1 profiles', () => {
   const state = createCoordinatorState();
   state.gatewayCount = 1;
   const legacyProfiles = [
-    { name: 'default', displayName: '单网关', lastMessage: '普通会话自己的来源', lastTime: '11:11', timestamp: NOW },
+    { name: 'default', displayName: '单网关', lastMessage: '旧快照', lastTime: '11:11', timestamp: NOW },
   ];
   state.profiles = legacyProfiles;
+  const projected = rawProfile('gw-a');
   const runtime = {
     getSlot: () => undefined,
     getClient: () => null,
@@ -826,7 +827,7 @@ test('单网关普通会话：协调器不接管 profiles，不参与多网关�
     buildAggregatedView: () => ({
       isMultiGateway: false,
       effectiveGatewayCount: 1,
-      profiles: [rawProfile('gw-a')],
+      profiles: [projected],
       sessions: [],
       groups: [],
     }),
@@ -834,8 +835,9 @@ test('单网关普通会话：协调器不接管 profiles，不参与多网关�
 
   createMultiGatewayCoordinator({ runtime, getState: () => state, render: () => {} }).syncPoolToState();
 
-  assert.equal(state.profiles, legacyProfiles, '单网关路径必须保持原 profiles 引用，不得被多网关投影改写');
-  assert.equal(state.profiles[0].lastTime, '11:11');
+  assert.notEqual(state.profiles, legacyProfiles, '统一连接池下 N=1 也应由协调器投影 profiles');
+  assert.equal(state.profiles.length, 1);
+  assert.equal(state.profiles[0].gatewayId, 'gw-a');
 });
 
 test('分组列表：两个网关的同名 Bot 各自展示自己的最近对话与时间', () => {

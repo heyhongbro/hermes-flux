@@ -522,20 +522,21 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       let savedUrl = '';
       let savedProfile = '';
       if (typeof window !== 'undefined' && window.localStorage) {
-        savedUrl =
-          window.localStorage.getItem('hermes_flux_gateway_url') ||
-          window.localStorage.getItem('hermes_aura_gateway_url') ||
-          '';
-        savedProfile =
-          window.localStorage.getItem('hermes_flux_profile') ||
-          window.localStorage.getItem('hermes_aura_profile') ||
-          '';
+        const ls = window.localStorage;
+        const rawReg = ls.getItem('hermes_flux_gateways_v1');
+        if (rawReg !== null) {
+          try {
+            const list = JSON.parse(rawReg) as Array<{ url?: string; enabled?: boolean }>;
+            const first = Array.isArray(list) ? list.find((g) => g && g.enabled !== false && g.url?.trim()) : null;
+            savedUrl = first?.url?.trim() || '';
+          // gate-degrade: 注册表 JSON 损坏时按未配置处理，严禁回退复活旧单机存储键
+          } catch { savedUrl = ''; }
+        } else {
+          savedUrl = ls.getItem('hermes_flux_gateway_url') || ls.getItem('hermes_aura_gateway_url') || '';
+        }
+        savedProfile = ls.getItem('hermes_flux_profile') || ls.getItem('hermes_aura_profile') || '';
       }
-      return {
-        url: savedUrl,
-        key: '',
-        profile: savedProfile || 'default',
-      };
+      return { url: savedUrl, key: '', profile: savedProfile || 'default' };
     },
 
     // 4. 网关鉴权探测 (利用 CapacitorHttp 拦截原生 fetch 跨源调用)

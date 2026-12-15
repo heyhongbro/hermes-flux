@@ -1041,11 +1041,32 @@ async function start() {
           getSystemInfo: async () => ({ platform: 'windows', arch: 'x64' }),
           isMaximized: async () => false,
           onWindowStateChange: () => () => {},
-          getDefaultGatewayConfig: async () => ({
-            url: localStorage.getItem('hermes_flux_gateway_url') || ${JSON.stringify(GW_BASE)},
-            key: '',
-            profile: localStorage.getItem('hermes_flux_profile') || 'default'
-          }),
+          getDefaultGatewayConfig: async () => {
+            const regRaw = localStorage.getItem('hermes_flux_gateways_v1');
+            if (regRaw !== null) {
+              try {
+                const list = JSON.parse(regRaw);
+                const first = Array.isArray(list) ? list.find((g) => g && g.enabled !== false && typeof g.url === 'string' && g.url.trim()) : null;
+                return {
+                  url: first ? first.url.trim() : '',
+                  key: '',
+                  profile: localStorage.getItem('hermes_flux_profile') || 'default',
+                };
+              // gate-degrade: 注册表解析失败时按未配置返回空串，避免复活默认网关
+              } catch {
+                return {
+                  url: '',
+                  key: '',
+                  profile: localStorage.getItem('hermes_flux_profile') || 'default',
+                };
+              }
+            }
+            return {
+              url: localStorage.getItem('hermes_flux_gateway_url') || ${JSON.stringify(GW_BASE)},
+              key: '',
+              profile: localStorage.getItem('hermes_flux_profile') || 'default',
+            };
+          },
           authenticateGateway: async (options) => {
             const r = await fetch('/__gw/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options || {}) });
             return await r.json();

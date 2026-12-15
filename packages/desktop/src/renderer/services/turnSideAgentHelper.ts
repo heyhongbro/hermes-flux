@@ -19,6 +19,32 @@ import type { HandoffService, HermesGatewayClient, IRpcCaller } from '@hermes-fl
 import type { I18nKey } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 
+function padZero(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
+}
+
+export function formatClockTime(d: Date, withSeconds = false): string {
+  const hh = padZero(d.getHours());
+  const mm = padZero(d.getMinutes());
+  if (!withSeconds) return `${hh}:${mm}`;
+  const ss = padZero(d.getSeconds());
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function formatTimestamp(ts: number | string, now: Date = new Date()): string {
+  if (!ts) return '';
+  const date = typeof ts === 'number'
+    ? new Date(ts > 1e11 ? ts : ts * 1000)
+    : new Date(ts);
+  if (Number.isNaN(date.getTime())) return '';
+  const isToday =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const timeStr = formatClockTime(date, false);
+  return isToday ? timeStr : `${date.getMonth() + 1}/${date.getDate()} ${timeStr}`;
+}
+
 export function safeUnrefTimer(timer: unknown): void {
   if (timer && typeof (timer as { unref?: () => void }).unref === 'function') {
     (timer as { unref: () => void }).unref();

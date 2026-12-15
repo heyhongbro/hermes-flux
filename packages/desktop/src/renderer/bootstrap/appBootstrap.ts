@@ -20,6 +20,7 @@
  */
 
 import {
+  DEFAULT_CACHE_GATEWAY_ID,
   normalizeModelCatalog,
   modelCatalogFingerprint,
   type HermesGatewayClient,
@@ -36,7 +37,13 @@ import {
 } from '@hermes-flux/ui';
 import { readSystemLocaleTag, type AppState } from '../state/appState.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
-import { hydrateSingleGatewaySecret } from '../gateway/gatewayRegistryStore.js';
+import {
+  GATEWAY_REGISTRY_STORAGE_KEY,
+  hydrateSingleGatewaySecret,
+  loadGatewayConfigs,
+  saveGatewayConfigs,
+  upsertGatewayConfig,
+} from '../gateway/gatewayRegistryStore.js';
 
 export const LEFT_RAIL_WIDTH = { min: 264, max: 480, defaultValue: 264 } as const;
 export const RIGHT_RAIL_WIDTH = { min: 380, defaultValue: 640 } as const;
@@ -679,14 +686,30 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
 
     if (desktopApi) {
       await syncSystemWindow();
-      if (desktopApi?.getDefaultGatewayConfig) {
+      let hasExplicitRegistry = false;
+      try {
+        hasExplicitRegistry = typeof localStorage !== 'undefined' && localStorage.getItem(GATEWAY_REGISTRY_STORAGE_KEY) !== null;
+      } catch {
+        hasExplicitRegistry = false;
+      }
+      if (desktopApi?.getDefaultGatewayConfig && !hasExplicitRegistry) {
         try {
           const def = await desktopApi.getDefaultGatewayConfig();
           if (def) {
             const savedUrl = typeof localStorage !== 'undefined'
               ? (localStorage.getItem('hermes_flux_gateway_url') || localStorage.getItem('hermes_aura_gateway_url'))
               : null;
-            if (def.url && !savedUrl) state.gatewayUrl = def.url;
+            if (def.url && !savedUrl) {
+              state.gatewayUrl = def.url;
+              if (typeof localStorage !== 'undefined' && loadGatewayConfigs().length === 0) {
+                let hostName = 'Gateway';
+                try { hostName = new URL(def.url).hostname || 'Gateway'; } catch { hostName = 'Gateway'; }
+                const seeded = upsertGatewayConfig([], { id: DEFAULT_CACHE_GATEWAY_ID, name: hostName, url: def.url, enabled: true, routeKind: 'direct' });
+                saveGatewayConfigs(seeded);
+                state.activeGatewayId = DEFAULT_CACHE_GATEWAY_ID;
+                state.gatewayCount = 1;
+              }
+            }
             const savedProfile = typeof localStorage !== 'undefined'
               ? (localStorage.getItem('hermes_flux_profile') || localStorage.getItem('hermes_aura_profile'))
               : null;
@@ -707,7 +730,7 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
       secretBridge: desktopApi,
     });
 
-    void restoreCacheToState();
+    await restoreCacheToState();
     connect();
 
     setupGlobalEventListeners();

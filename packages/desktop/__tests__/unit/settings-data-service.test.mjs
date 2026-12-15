@@ -883,7 +883,7 @@ test('botWizard wiring：覆盖 getDefaultCloneFrom 三级回落、client 守卫
     return {};
   });
 
-  // getDefaultCloneFrom 三级回落：activeBotId -> profiles[0].name -> 'default'
+  // getDefaultCloneFrom 三级回落：activeBotId -> botRoster()[0]?.profile (profiles / profileName) -> 'default'
   h.actions.onOpenBotWizard('clone');
   assert.equal(h.service.getBotManagementSnapshot().wizard.draft.cloneFrom, 'arch');
   h.state.botManagementActiveBotId = '';
@@ -891,7 +891,11 @@ test('botWizard wiring：覆盖 getDefaultCloneFrom 三级回落、client 守卫
   assert.equal(h.service.getBotManagementSnapshot().wizard.draft.cloneFrom, 'default');
   h.state.profiles = [];
   h.actions.onOpenBotWizard('clone');
+  assert.equal(h.service.getBotManagementSnapshot().wizard.draft.cloneFrom, 'alt');
+  h.state.profileName = '';
+  h.actions.onOpenBotWizard('clone');
   assert.equal(h.service.getBotManagementSnapshot().wizard.draft.cloneFrom, 'default');
+  h.state.profileName = 'alt';
 
   // open('blank') -> client 缺失守卫 -> 成功创建（含 displayName configureProfile） -> onCloseBotWizard
   h.actions.onOpenBotWizard('blank');

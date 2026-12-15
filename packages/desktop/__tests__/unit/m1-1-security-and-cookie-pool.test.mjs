@@ -35,8 +35,13 @@ import {
   hydrateOrMigrateGatewaySecret,
 } from '../../dist/renderer/persistence/secretMigration.mjs';
 import { isCredentialRef, parseCredentialRecord } from '@hermes-flux/core';
-import { clearRuntimeGatewaySecrets } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
-import { writeGatewayDraft } from '../../dist/renderer/services/settingsStorageHelpers.mjs';
+import {
+  clearRuntimeGatewaySecrets,
+  loadGatewayConfigs,
+  saveGatewayConfigs,
+  saveSingleGatewaySecret,
+} from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
+import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
 import { createOnboardingController } from '../../dist/renderer/events/onboardingController.mjs';
 import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
 import { createAppBootstrap } from '../../dist/renderer/bootstrap/appBootstrap.mjs';
@@ -437,7 +442,7 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
   }
 });
 
-test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与四入口无明文落盘', async () => {
+test('M1.1: 明文密码清洗迁移、saveSingleGatewaySecret 与四入口无明文落盘', async () => {
   assert.equal(buildGatewaySecretKey(''), '');
   assert.equal(buildGatewaySecretKey('http://127.0.0.1:9119/api'), 'gw:http://127.0.0.1:9119');
   assert.equal(buildGatewaySecretKey('ws://127.0.0.1:9119/api'), 'gw:http://127.0.0.1:9119');
@@ -558,134 +563,122 @@ test('M1.1: 明文密码清洗迁移、writeGatewayDraft 禁存 localStorage 与
   });
   assert.equal(failBridge, '');
 
-  // writeGatewayDraft 不写入密码到 localStorage，并同步密钥环
+  // saveSingleGatewaySecret & onConnectGateway 不写入密码到 localStorage，并同步密钥环
   clearRuntimeGatewaySecrets();
   const savedStorage = globalThis.localStorage;
   const hadStorage = 'localStorage' in globalThis;
   const warnings = [];
   const secretCalls = [];
   try {
-    const lsMap = new Map([['hermes_flux_password', 'stale-plain']]);
+    const lsMap = new Map();
     globalThis.localStorage = {
       getItem: (k) => lsMap.get(k) ?? null,
       setItem: (k, v) => lsMap.set(k, v),
       removeItem: (k) => lsMap.delete(k),
     };
-    writeGatewayDraft(
-      {
-        bootLog: { warn: (...a) => warnings.push(a) },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => ({
-          setGatewaySecret: async (k, v) => {
-            secretCalls.push(['set', k, v]);
-            return false;
-          },
-          deleteGatewaySecret: async (k) => {
-            secretCalls.push(['del', k]);
-            return true;
-          },
-        }),
-      },
-      {
-        gatewayUrl: 'http://127.0.0.1:9119',
-        username: 'alice',
-        password: 'pw',
-        profileName: 'default',
-      },
-    );
+    const gwState = {
+      gatewayUrl: '',
+      username: '',
+      password: '',
+      profileName: 'default',
+      settingsGatewayId: '',
+      settingsProfiles: { status: 'idle' },
+    };
+    createSettingsGatewayController({
+      getState: () => gwState,
+      getGatewayConfigs: () => loadGatewayConfigs(),
+      saveGatewayConfigs: (next) => saveGatewayConfigs(next),
+      getDesktopApi: () => ({
+        setGatewaySecret: async (k, v) => {
+          secretCalls.push(['set', k, v]);
+          return false;
+        },
+        deleteGatewaySecret: async (k) => {
+          secretCalls.push(['del', k]);
+          return true;
+        },
+      }),
+      testConnection: async () => ({ ok: true }),
+      connect: async () => {},
+      disconnect: () => {},
+      render: () => {},
+      t: (k) => k,
+      bootLog: { warn: (...a) => warnings.push(a) },
+      showToast: () => {},
+      runBusy: async (task) => { await task(); },
+    }).actions.onConnectGateway({
+      url: 'http://127.0.0.1:9119',
+      username: 'alice',
+      password: 'pw',
+      profileName: 'default',
+    });
     await flushMicrotasks();
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
-    assert.equal(lsMap.get('hermes_flux_gateway_url'), 'http://127.0.0.1:9119');
+    assert.equal(loadGatewayConfigs()[0]?.url, 'http://127.0.0.1:9119');
     assert.equal(secretCalls[0][0], 'set');
     assert.equal(isCredentialRef(secretCalls[0][1]), true);
     assert.equal(parseCredentialRecord(secretCalls[0][2])?.material.password, 'pw');
     const mintedRef = secretCalls[0][1];
 
-    writeGatewayDraft(
-      {
-        bootLog: { warn: (...a) => warnings.push(a) },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => ({
-          setGatewaySecret: async () => true,
-          deleteGatewaySecret: async (k) => {
-            secretCalls.push(['del', k]);
-            return true;
-          },
-        }),
-      },
-      {
-        gatewayUrl: 'http://127.0.0.1:9119',
-        username: 'alice',
-        password: '',
-        profileName: 'default',
-      },
-    );
+    // 留空密码触发 onConnectGateway 时，必须保留已有 credentialRef 且严禁误删密钥
+    createSettingsGatewayController({
+      getState: () => gwState,
+      getGatewayConfigs: () => loadGatewayConfigs(),
+      saveGatewayConfigs: (next) => saveGatewayConfigs(next),
+      getDesktopApi: () => ({
+        setGatewaySecret: async () => true,
+        deleteGatewaySecret: async (k) => {
+          secretCalls.push(['del', k]);
+          return true;
+        },
+      }),
+      testConnection: async () => ({ ok: true }),
+      connect: async () => {},
+      disconnect: () => {},
+      render: () => {},
+      t: (k) => k,
+      bootLog: { warn: (...a) => warnings.push(a) },
+      showToast: () => {},
+      runBusy: async (task) => { await task(); },
+    }).actions.onConnectGateway({
+      url: 'http://127.0.0.1:9119',
+      username: 'alice',
+      password: '',
+      profileName: 'default',
+    });
     await flushMicrotasks();
-    assert.deepEqual(secretCalls[1], ['del', mintedRef]);
+    assert.equal(loadGatewayConfigs()[0]?.credentialRef, mintedRef);
+    assert.equal(secretCalls.some((c) => c[0] === 'del'), false);
 
-    writeGatewayDraft(
-      {
-        bootLog: { warn: (...a) => warnings.push(a) },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => ({
-          setGatewaySecret: async () => true,
-          deleteGatewaySecret: async () => true,
-        }),
-      },
-      {
-        gatewayUrl: '',
-        username: 'alice',
-        password: 'pw2',
-        profileName: 'default',
-      },
-    );
+    // saveSingleGatewaySecret 空 URL 与清空密码分支
+    const emptyRes = await saveSingleGatewaySecret({
+      gatewayUrl: '',
+      username: 'alice',
+      password: 'pw2',
+      secretBridge: { setGatewaySecret: async () => true, deleteGatewaySecret: async () => true },
+    });
+    assert.equal(emptyRes.ok, false);
 
-    // writeGatewayDraft 无 username 分支
-    writeGatewayDraft(
-      {
-        bootLog: { warn: (...a) => warnings.push(a) },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => ({
-          setGatewaySecret: async () => true,
-          deleteGatewaySecret: async () => true,
-        }),
+    await saveSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: '',
+      password: 'pw-no-user',
+      secretBridge: { setGatewaySecret: async () => true, deleteGatewaySecret: async () => true },
+    });
+    await saveSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: 'alice',
+      password: '',
+      secretBridge: {
+        setGatewaySecret: async () => true,
+        deleteGatewaySecret: async (k) => {
+          secretCalls.push(['del', k]);
+          return true;
+        },
       },
-      {
-        gatewayUrl: 'http://127.0.0.1:9119',
-        username: '',
-        password: 'pw-no-user',
-        profileName: 'default',
-      },
-    );
-    await flushMicrotasks();
-
-    // 验证 setGatewaySecret throw 时只记 warn 不外抛
-    writeGatewayDraft(
-      {
-        bootLog: { warn: (...a) => warnings.push(a) },
-        showToast: () => {},
-        t: (k) => k,
-        getDesktopApi: () => ({
-          setGatewaySecret: async () => {
-            throw new Error('ipc down');
-          },
-          deleteGatewaySecret: async () => true,
-        }),
-      },
-      {
-        gatewayUrl: 'http://127.0.0.1:9119',
-        username: 'alice',
-        password: 'pw2',
-        profileName: 'default',
-      },
-    );
-    await flushMicrotasks();
-    assert.ok(warnings.length >= 1);
+    });
+    assert.ok(secretCalls.some((c) => c[0] === 'del' && c[1] === mintedRef));
   } finally {
     if (hadStorage) globalThis.localStorage = savedStorage;
     else delete globalThis.localStorage;
@@ -801,23 +794,22 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     inputs['onboarding-password'].oninput();
     await flushMicrotasks();
 
-    // gatewayEventDispatcher connect 写入 non-empty secret 且不落明文密码到 localStorage
+    // saveSingleGatewaySecret 写入 non-empty secret 且不落明文密码到 localStorage
     const dispSecrets = [];
-    const { deps, state } = createMockDispatcherDeps();
-    state.gatewayUrl = 'http://127.0.0.1:9119';
-    state.username = 'bob';
-    state.password = 'disp-secret';
-    deps.getDesktopApi = () => ({
+    const secretBridge = {
       setGatewaySecret: async (k, v) => {
         dispSecrets.push([k, v]);
         return true;
       },
       deleteGatewaySecret: async () => true,
+    };
+    const saveRes = await saveSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: 'bob',
+      password: 'disp-secret',
+      secretBridge,
     });
-    deps.testConnection = async () => ({ ok: false, latency: 0, message: 'stop' });
-    const dispatcher = createGatewayEventDispatcher(deps);
-    await dispatcher.connect();
-    await flushMicrotasks();
+    assert.equal(saveRes.ok, true);
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
     assert.ok(
@@ -828,17 +820,10 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
           parseCredentialRecord(v)?.material.password === 'disp-secret',
       ),
     );
-    dispatcher.disconnect();
 
-    state.password = '';
-    deps.getDesktopApi = () => ({});
-    await dispatcher.connect();
-    dispatcher.disconnect();
-
-    state.gatewayUrl = 'bad url';
-    state.password = 'x';
-    await dispatcher.connect();
-    dispatcher.disconnect();
+    const { deps } = createMockDispatcherDeps();
+    const dispatcher = createGatewayEventDispatcher(deps);
+    dispatcher.resetRuntimeOnDisconnect();
 
     // appBootstrap 启动时自动从 secretBridge 水合 password (以及无 localStorage 分支)
     lsMap.clear();

@@ -110,11 +110,6 @@ export function GatewayOnboardingDirectForm({
           setFeedbackMsg(added.message || t('settings.cloudActionFailed'));
           return;
         }
-        if (added.gatewayId && actions.onConnectGatewayInstance) {
-          await actions.onConnectGatewayInstance(added.gatewayId);
-        } else {
-          actions.onConnectGateway({ url: fullUrl, username: username.trim(), password, profileName });
-        }
       } else {
         actions.onConnectGateway({ url: fullUrl, username: username.trim(), password, profileName });
       }

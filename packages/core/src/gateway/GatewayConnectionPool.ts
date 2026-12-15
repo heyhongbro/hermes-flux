@@ -24,6 +24,8 @@ import { GroupRoomStore } from '../group/groupService.js';
 import type { GroupLogPollerManager } from '../group/groupLogPollerManager.js';
 import { createLogger } from '../log/logger.js';
 import {
+  classifyConnectionError,
+  computeColdStartRetryDelayMs,
   resolveAggregateTitlebarStatus,
   resolveConnectionPhase,
   resolveTitlebarConnectionStatus,
@@ -112,6 +114,7 @@ export interface GatewayConnectionPoolOptions {
   readonly clientTimeoutMs?: number;
   readonly enableHeartbeat?: boolean;
   readonly enableLifecycleWake?: boolean;
+  readonly enableColdStartRetry?: boolean;
   readonly clientCapabilities?: ClientCapabilitiesParams;
   readonly resolveSlotTimeouts?: (
     config: GatewayInstanceConfig,
@@ -150,14 +153,25 @@ interface SlotInternalRecord {
   slot: GatewayRuntimeSlot;
   epoch: number;
   unbindClient: () => void;
+  coldStartTimer: ReturnType<typeof setTimeout> | null;
+  coldStartAttempt: number;
+  inFlightAuthStartedAt: number;
+}
+
+function normalizeHttpSchemeIfBare(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed || /^(https?|wss?|relay):\/\//i.test(trimmed)) return trimmed;
+  const hostPort = trimmed.split('/')[0] ?? '';
+  const isLoopback = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(hostPort);
+  return `${isLoopback ? 'http' : 'https'}://${trimmed}`;
 }
 
 export function buildSlotDefaultWsUrl(baseUrl: string, ticket?: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-  const wsBase = trimmed.startsWith('ws://') || trimmed.startsWith('wss://')
-    ? trimmed
-    : trimmed.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  const normalized = normalizeHttpSchemeIfBare(baseUrl);
+  if (!normalized) return '';
+  const wsBase = normalized.startsWith('ws://') || normalized.startsWith('wss://')
+    ? normalized
+    : normalized.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
   const full = wsBase.endsWith('/api/ws') ? wsBase : `${wsBase}/api/ws`;
   return ticket ? `${full}?ticket=${encodeURIComponent(ticket)}` : full;
 }
@@ -221,7 +235,8 @@ export class GatewayConnectionPool {
       });
     };
 
-    const placeholderClient = this.instantiateClient(config, buildSlotDefaultWsUrl(config.url));
+    const placeholderClient = this.instantiateClient(config, buildSlotDefaultWsUrl(config.url), false, true);
+    placeholderClient.disconnect();
     const slot: GatewayRuntimeSlot = {
       gatewayId: config.id,
       config: { ...config },
@@ -257,6 +272,9 @@ export class GatewayConnectionPool {
       slot,
       epoch: 0,
       unbindClient: () => {},
+      coldStartTimer: null,
+      coldStartAttempt: 0,
+      inFlightAuthStartedAt: 0,
     };
     this.slots.set(config.id, record);
     this.bindClientToSlot(record, placeholderClient);
@@ -271,19 +289,28 @@ export class GatewayConnectionPool {
     const record = this.slots.get(gatewayId);
     if (!record) return false;
     const prevOrigin = normalizeGatewayOriginUrl(record.slot.config.url);
+    const wasEnabled = record.slot.config.enabled !== false;
     record.slot.config = { ...record.slot.config, ...patch };
     if (patch.installId !== undefined) {
       record.slot.installId = patch.installId;
     }
     const nextOrigin = normalizeGatewayOriginUrl(record.slot.config.url);
-    if (patch.url !== undefined && nextOrigin !== prevOrigin) {
+    const urlChanged = patch.url !== undefined && nextOrigin !== prevOrigin;
+    const disabledNow = patch.enabled === false && (wasEnabled || record.slot.connected || record.coldStartTimer !== null);
+    if (urlChanged || disabledNow) {
+      this.clearColdStartTimer(record);
+      record.coldStartAttempt = 0;
+      record.inFlightAuthStartedAt = 0;
       record.slot.ticket = undefined;
-      record.slot.activeRouteKind = undefined;
-      record.slot.activeEndpointUrl = undefined;
+      if (urlChanged) {
+        record.slot.activeRouteKind = undefined;
+        record.slot.activeEndpointUrl = undefined;
+      }
       record.epoch += 1;
       record.unbindClient();
       record.slot.client.disconnect();
       record.slot.connected = false;
+      record.slot.reconnectAttempt = 0;
       record.slot.phase = record.slot.config.url.trim() ? 'offline' : 'unconfigured';
       this.clearSlotTransientState(record.slot);
     }
@@ -294,6 +321,9 @@ export class GatewayConnectionPool {
   public removeGateway(gatewayId: GatewayInstanceId): boolean {
     const record = this.slots.get(gatewayId);
     if (!record) return false;
+    this.clearColdStartTimer(record);
+    record.coldStartAttempt = 0;
+    record.inFlightAuthStartedAt = 0;
     record.epoch += 1;
     record.unbindClient();
     record.slot.client.disconnect();
@@ -331,6 +361,7 @@ export class GatewayConnectionPool {
     if (!record) return false;
     const { slot } = record;
     if (slot.config.enabled === false) return false;
+    this.clearColdStartTimer(record);
     const epoch = ++record.epoch;
     slot.manualDisconnected = false;
     slot.authError = false;
@@ -340,36 +371,38 @@ export class GatewayConnectionPool {
     if (!wsUrl) {
       if (this.options.authenticateGateway) {
         slot.ticket = undefined;
-        slot.phase = 'connecting';
+        slot.phase = record.coldStartAttempt > 0 ? 'reconnecting' : 'connecting';
         poolLog.info('gateway slot connecting', { gatewayId });
         this.emitHealth();
         let auth: GatewayAuthAttemptResult;
+        record.inFlightAuthStartedAt = Date.now();
         try {
           auth = await this.options.authenticateGateway(slot.config);
         } catch (err) {
+          if (epoch === record.epoch) {
+            record.inFlightAuthStartedAt = 0;
+          }
           if (epoch !== record.epoch) return false;
-          slot.connected = false;
-          slot.phase = 'offline';
-          slot.reason = err instanceof Error ? err.message : String(err);
-          poolLog.warn('gateway slot authenticate threw', { gatewayId, reason: slot.reason });
-          this.emitHealth();
+          const reasonMsg = err instanceof Error ? err.message : String(err);
+          poolLog.warn('gateway slot authenticate threw', { gatewayId, reason: reasonMsg });
+          this.handleColdStartAuthFailure(record, epoch, reasonMsg, undefined);
           return false;
+        }
+        if (epoch === record.epoch) {
+          record.inFlightAuthStartedAt = 0;
         }
         if (epoch !== record.epoch) return false;
         if (!auth.ok) {
-          slot.connected = false;
-          slot.authError = Boolean(auth.authError);
-          slot.phase = 'offline';
-          slot.reconnectAttempt = 0;
-          slot.reason = auth.message || 'Authentication failed';
+          const reasonMsg = auth.message || 'Authentication failed';
+          this.handleColdStartAuthFailure(record, epoch, reasonMsg, auth.authError);
           poolLog.warn('gateway slot auth rejected', {
             gatewayId,
             authError: slot.authError,
             reason: slot.reason,
           });
-          this.emitHealth();
           return false;
         }
+        slot.reconnectAttempt = 0;
         slot.ticket = auth.ticket;
         slot.latencyMs = auth.latency;
         if (auth.version) slot.version = auth.version;
@@ -383,6 +416,7 @@ export class GatewayConnectionPool {
     }
 
     if (!wsUrl) {
+      record.coldStartAttempt = 0;
       slot.phase = 'unconfigured';
       slot.connected = false;
       this.emitHealth();
@@ -405,6 +439,9 @@ export class GatewayConnectionPool {
     const record = this.slots.get(gatewayId);
     if (!record) return false;
     const { slot } = record;
+    this.clearColdStartTimer(record);
+    record.coldStartAttempt = 0;
+    record.inFlightAuthStartedAt = 0;
     record.epoch += 1;
     slot.manualDisconnected = manual;
     slot.connected = false;
@@ -425,6 +462,7 @@ export class GatewayConnectionPool {
 
   /**
    * 唤醒或轻量探活单个网关槽位：
+   * - `manual-retry` 允许清除手动断连与凭据错误标记后直接重连；
    * - 已在线/握手/重连中槽位复用底层 `probeOrWake()`，禁止在途握手被粗暴重建掐断；
    * - 仅当处于 `DISCONNECTED` 且非凭据错误时才重新发起 `connectGateway()`。
    */
@@ -435,6 +473,20 @@ export class GatewayConnectionPool {
     const record = this.slots.get(gatewayId);
     if (!record) return 'disconnected';
     const { slot } = record;
+    if (reason === 'manual-retry') {
+      if (slot.config.enabled === false) {
+        return 'disconnected';
+      }
+      this.clearColdStartTimer(record);
+      record.coldStartAttempt = 0;
+      record.inFlightAuthStartedAt = 0;
+      slot.manualDisconnected = false;
+      slot.authError = false;
+      slot.reason = '';
+      slot.reconnectAttempt = 0;
+      await this.connectGateway(gatewayId);
+      return slot.connected ? 'alive' : 'reconnecting';
+    }
     if (slot.config.enabled === false || slot.manualDisconnected) {
       return 'disconnected';
     }
@@ -452,15 +504,62 @@ export class GatewayConnectionPool {
         fsmState,
         connected: slot.connected,
       });
-      return slot.client.probeOrWake(reason);
+      const res = await slot.client.probeOrWake(reason);
+      if (res === 'alive' && !slot.connected && slot.client.getState() === 'CONNECTED') {
+        slot.connected = true;
+        slot.reconnectAttempt = 0;
+        slot.phase = resolveConnectionPhase({
+          hasGatewayUrl: Boolean(slot.config.url.trim()),
+          manualDisconnected: slot.manualDisconnected,
+          authError: slot.authError,
+          fsmState: 'CONNECTED',
+          isSyncing: slot.phase === 'syncing',
+          isSyncedFlash: slot.phase === 'synced',
+          isColdStartRetrying: false,
+          hasConnectedOnce: slot.hasConnectedOnce,
+        });
+        this.emitHealth();
+      }
+      return res;
     }
     if (slot.authError) {
       poolLog.info('wakeSlot skipped due to authError', { gatewayId, reason });
       return 'disconnected';
     }
+    const isNetworkWake =
+      reason === 'online' || reason === 'mobile-network-change' || reason === 'netinfo-change';
+    if (
+      !isNetworkWake &&
+      record.inFlightAuthStartedAt > 0 &&
+      Date.now() - record.inFlightAuthStartedAt < 8_000
+    ) {
+      return 'reconnecting';
+    }
     poolLog.info('wakeSlot reconnecting disconnected slot', { gatewayId, reason });
     await this.connectGateway(gatewayId);
     return slot.connected ? 'alive' : 'reconnecting';
+  }
+
+  public markNetworkOffline(): void {
+    let changed = false;
+    for (const { slot } of this.slots.values()) {
+      if (
+        slot.config.enabled === false ||
+        slot.manualDisconnected ||
+        slot.authError ||
+        !slot.config.url.trim()
+      ) {
+        continue;
+      }
+      if (slot.connected || slot.phase !== 'reconnecting') {
+        slot.connected = false;
+        slot.phase = 'reconnecting';
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emitHealth();
+    }
   }
 
   public disconnectAll(manual = true): void {
@@ -552,10 +651,60 @@ export class GatewayConnectionPool {
     slot.groupPollerManager?.stopAll();
   }
 
+  private clearColdStartTimer(record: SlotInternalRecord): void {
+    if (record.coldStartTimer !== null) {
+      clearTimeout(record.coldStartTimer);
+      record.coldStartTimer = null;
+    }
+  }
+
+  private handleColdStartAuthFailure(
+    record: SlotInternalRecord,
+    epoch: number,
+    reasonMsg: string,
+    explicitAuthError?: boolean,
+  ): void {
+    const { slot } = record;
+    const kind = classifyConnectionError(reasonMsg);
+    const isNonRetryable =
+      typeof explicitAuthError === 'boolean' ? explicitAuthError : kind === 'auth' || kind === 'config';
+    slot.connected = false;
+    slot.reason = reasonMsg;
+    if (isNonRetryable || this.options.enableColdStartRetry === false || slot.manualDisconnected || slot.config.enabled === false) {
+      this.clearColdStartTimer(record);
+      slot.authError = isNonRetryable;
+      record.coldStartAttempt = 0;
+      slot.reconnectAttempt = 0;
+      slot.phase = 'offline';
+      this.emitHealth();
+      return;
+    }
+    slot.authError = false;
+    record.coldStartAttempt += 1;
+    slot.reconnectAttempt = record.coldStartAttempt;
+    slot.phase = 'reconnecting';
+    this.emitHealth();
+    const delayMs = computeColdStartRetryDelayMs(record.coldStartAttempt);
+    record.coldStartTimer = setTimeout(() => {
+      record.coldStartTimer = null;
+      if (
+        epoch !== record.epoch ||
+        slot.manualDisconnected ||
+        slot.authError ||
+        slot.config.enabled === false
+      ) {
+        return;
+      }
+      void this.connectGateway(slot.gatewayId);
+    }, delayMs);
+    record.coldStartTimer.unref?.();
+  }
+
   private instantiateClient(
     config: GatewayInstanceConfig,
     wsUrl: string,
     isManualOverride = false,
+    disableLifecycleWake = false,
   ): HermesGatewayClient {
     const gatewayId = config.id;
     const shouldRefreshUrl =
@@ -646,7 +795,7 @@ export class GatewayConnectionPool {
         if (!targetSlot || targetSlot.client !== client) return;
         this.options.onSlotPingSample?.(gatewayId, { ok: false, reason });
       },
-      enableLifecycleWake: this.options.enableLifecycleWake ?? true,
+      enableLifecycleWake: disableLifecycleWake ? false : (this.options.enableLifecycleWake ?? true),
       clientCapabilities: this.options.clientCapabilities ?? {
         server_requests: true,
         desktop_local: false,
@@ -709,6 +858,10 @@ export class GatewayConnectionPool {
       const isConnected = fsmState === 'CONNECTED';
       if (isConnected) {
         slot.hasConnectedOnce = true;
+        record.coldStartAttempt = 0;
+        this.clearColdStartTimer(record);
+        slot.authError = false;
+        slot.reason = '';
       }
       slot.connected = isConnected;
       slot.reconnectAttempt = isConnected || slot.authError ? 0 : client.getReconnectAttempt();
@@ -719,7 +872,7 @@ export class GatewayConnectionPool {
         fsmState,
         isSyncing: slot.phase === 'syncing',
         isSyncedFlash: slot.phase === 'synced',
-        isColdStartRetrying: false,
+        isColdStartRetrying: record.coldStartAttempt > 0,
         hasConnectedOnce: slot.hasConnectedOnce,
       });
       if (prevPhase !== slot.phase) {

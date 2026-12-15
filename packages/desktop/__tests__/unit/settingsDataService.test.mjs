@@ -342,7 +342,9 @@ test('settingsDataService: 正常存储时主题切换成功且不产生降级�
     assert.equal(toasts.length, 0);
 
     actions.onConnectGateway({ url: 'http://x:9', username: 'u', password: 'p', profileName: 'd' });
-    assert.equal(writes.filter(([key]) => key === 'hermes_flux_gateway_url').length, 1, '网关草稿必须落盘');
+    const regWrite = writes.find(([key]) => key === 'hermes_flux_gateways_v1');
+    assert.ok(regWrite, '网关配置必须写入注册表');
+    assert.equal(JSON.parse(regWrite[1])[0]?.url, 'http://x:9');
     assert.equal(warns.length, 0, '网关草稿成功时不得产生降级日志');
     assert.equal(toasts.length, 0);
   } finally {

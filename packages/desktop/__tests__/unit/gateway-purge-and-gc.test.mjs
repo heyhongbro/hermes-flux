@@ -270,7 +270,6 @@ test('settingsGatewayActions.onRemoveGateway enforces disconnect -> purge -> sav
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => { await fn(); },
-    applyLegacyGatewayDraft: () => {},
   });
 
   await ctrlFallback.actions.onRemoveGateway('gw_2');
@@ -311,7 +310,6 @@ test('settingsGatewayActions.onRemoveGateway enforces disconnect -> purge -> sav
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => { await fn(); },
-    applyLegacyGatewayDraft: () => {},
   });
   await ctrlPurge.actions.onRemoveGateway('gw_4');
   assert.deepEqual(ops, ['disconnect:gw_4', 'purge:gw_4', 'saveConfigs']);

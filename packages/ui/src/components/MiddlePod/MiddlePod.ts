@@ -14,7 +14,7 @@ import { escapeHtml } from '../../utils/html.js';
 import { renderMarkdownCore, formatInlineCodeOrLink as formatInlineCodeOrLinkLib, highlightCodeSyntax as highlightCodeSyntaxLib, type RenderMarkdownOptions } from '../../lib/markdown.js';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { detectWebsocketScheme, type MessageAttachmentItem, type MessageDisplayKind, type MessageDisplayMetadata } from '@hermes-flux/core';
+import { detectWebsocketScheme, type GatewayConnectionPhase, type MessageAttachmentItem, type MessageDisplayKind, type MessageDisplayMetadata } from '@hermes-flux/core';
 import { ToolBlocks } from '../../components-react/conversation/ToolCapsule.js';
 import type { DataPhase } from '../../components-react/loadPhase.js';
 import { renderBrandSwiftHtml } from '../../icons/BrandMark.js';
@@ -84,6 +84,7 @@ export interface SideAgentCapsuleView {
 export interface MiddlePodProps {
   gatewayConnected: boolean;
   gatewayConnecting?: boolean;
+  connectionPhase?: GatewayConnectionPhase;
   /** 重连/瞬态断连期保留既有对话流画布（不切回 gateway onboarding 白屏卡片） */
   preserveStage?: boolean;
   gatewayUrl?: string;
@@ -196,6 +197,15 @@ export function renderConversationCanvas(props: MiddlePodProps): string {
           ${renderBrandSwiftHtml({ variant: 'mark', motion: 'fly', size: 64, idPrefix: 'flux-conn' })}
           <span>${t('conversation.connecting')}</span>
         </div>
+      </div>
+    `;
+  }
+
+  if (props.connectionPhase === 'disabled' && !props.gatewayConnected) {
+    return `
+      <div class="content-fluid-canvas conv-canvas" data-conv-layer="canvas">
+        ${renderContextGauge(props.contextUsage)}
+        ${renderWelcomeEmptyState()}
       </div>
     `;
   }

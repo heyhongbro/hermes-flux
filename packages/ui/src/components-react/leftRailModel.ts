@@ -286,18 +286,19 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
 
   const doneRoomSet = new Set(input.doneRoomIds || []);
 
+  const isMultiGateway = (input.gatewayCount ?? 1) >= 2;
   const scoped = sessions.filter((s) => belongsToAgent(s, selectedAgent, isDefaultHq));
   const activeSessions = scoped
-    .filter((s) => !s.isArchived && !s.isDone && matchesQuery(query, s.title, s.preview, s.gatewayLabel))
+    .filter((s) => !s.isArchived && !s.isDone && matchesQuery(query, s.title, s.preview, isMultiGateway ? s.gatewayLabel : undefined))
     .sort(byNewest);
   const archivedSessions = scoped
-    .filter((s) => Boolean(s.isArchived || s.isDone) && matchesQuery(query, s.title, s.gatewayLabel))
+    .filter((s) => Boolean(s.isArchived || s.isDone) && matchesQuery(query, s.title, isMultiGateway ? s.gatewayLabel : undefined))
     .sort(byNewest);
 
   const agentScopedGroups = groups.filter((g) => groupBelongsToAgent(g, selectedAgent, isDefaultHq));
   const visibleGroups = agentScopedGroups
     .filter((g) => !g.isDone && !doneRoomSet.has(g.roomId))
-    .filter((g) => matchesQuery(query, g.name, g.lastMessage, g.gatewayLabel))
+    .filter((g) => matchesQuery(query, g.name, g.lastMessage, isMultiGateway ? g.gatewayLabel : undefined))
     .sort(byRoomUpdated);
 
   const partitioned = partitionRailOrgEntities<LeftRailSessionEntry, LeftRailGroupEntry>({
@@ -311,8 +312,8 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
     containerCollapsed: input.containerCollapsed,
     hiddenProjectIds: input.hiddenProjectIds,
     searchQuery: input.searchQuery,
-    matchesSessionSearch: (s, q) => matchesQuery(q, s.title, s.preview, s.gatewayLabel),
-    matchesGroupSearch: (g, q) => matchesQuery(q, g.name, g.lastMessage, g.gatewayLabel),
+    matchesSessionSearch: (s, q) => matchesQuery(q, s.title, s.preview, isMultiGateway ? s.gatewayLabel : undefined),
+    matchesGroupSearch: (g, q) => matchesQuery(q, g.name, g.lastMessage, isMultiGateway ? g.gatewayLabel : undefined),
     mapSession: (s, meta) => ({
       kind: 'session',
       session: s,
@@ -332,7 +333,6 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
     }),
   });
 
-  const isMultiGateway = (input.gatewayCount ?? 1) >= 2;
   /**
    * 微轨 Agent 站位排序必须是「确定性稳定序」，绝不能按活跃时间排。
    *
@@ -360,12 +360,12 @@ export function buildLeftRailModel(input: LeftRailModelInput): LeftRailModel {
   };
 
   const allAgents = profiles
-    .filter((p) => matchesQuery(query, p.displayName, p.name, p.description, p.lastMessage, p.gatewayLabel))
+    .filter((p) => matchesQuery(query, p.displayName, p.name, p.description, p.lastMessage, isMultiGateway ? p.gatewayLabel : undefined))
     .sort(compareAgentStation);
 
   const otherAgents = profiles
     .filter((p) => !p.isDefault && p.name.toLowerCase() !== 'default')
-    .filter((p) => matchesQuery(query, p.displayName, p.name, p.description, p.lastMessage, p.gatewayLabel))
+    .filter((p) => matchesQuery(query, p.displayName, p.name, p.description, p.lastMessage, isMultiGateway ? p.gatewayLabel : undefined))
     .sort(compareAgentStation);
 
   return {

@@ -264,7 +264,6 @@ async function buildAll() {
       'learningRest',
       'automationRest',
       'providerCatalog',
-      'gatewayConnection',
       'queueControl',
       'slashVisibility',
       'botManagementController',

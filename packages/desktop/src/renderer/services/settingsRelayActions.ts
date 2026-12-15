@@ -23,12 +23,13 @@ import type {
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import type { RelayAccountStatusView } from '../../main/relayAccountService.js';
 import {
+  deleteGatewayPassword,
   resolveGatewayInstancePassword,
   saveGatewayPassword,
   upsertGatewayConfig,
 } from '../gateway/gatewayRegistryStore.js';
 import type { AppState } from '../state/appState.js';
-import { reportStorageFailure } from './settingsStorageHelpers.js';
+import { reportStorageFailure, resetStateForZeroGateways } from './settingsStorageHelpers.js';
 
 export interface SettingsRelayControllerDeps {
   readonly getState: () => AppState;
@@ -40,12 +41,6 @@ export interface SettingsRelayControllerDeps {
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
   }) => Promise<void>;
-  readonly applyLegacyGatewayDraft: (draft: {
-    url: string;
-    username: string;
-    password: string;
-    profileName: string;
-  }) => void;
   readonly connect?: () => Promise<void> | void;
   readonly render: () => void;
   readonly bootLog: { warn(message: string, meta?: Record<string, unknown>): void };
@@ -301,42 +296,29 @@ export function createSettingsRelayController(
     const connectTargets = options.autoConnect ? onlineConnectIds : reconnectTarget;
     if (staleIds.length === 0 && connectTargets.length === 0) return;
 
-    if (nextConfigs.length <= 1) {
-      if (options.reconnectInstanceId && deps.syncConfiguredGateways) {
+    if (nextConfigs.length === 0) {
+      await deps.syncConfiguredGateways?.({
+        configs: [],
+        disconnectIds: staleIds,
+      });
+      resetStateForZeroGateways(state);
+    } else {
+      if (
+        (!state.settingsGatewayId || !nextConfigs.some((c) => c.id === state.settingsGatewayId)) &&
+        connectTargets.length > 0
+      ) {
+        state.settingsGatewayId = connectTargets[0];
+        state.settingsProfiles = { status: 'idle' };
+      }
+      if (deps.syncConfiguredGateways) {
         await deps.syncConfiguredGateways({
           configs: nextConfigs,
           connectIds: connectTargets,
           disconnectIds: staleIds,
         });
-      } else if (connectTargets.length > 0 && nextConfigs.length === 1) {
-        const firstEntry = nextConfigs[0];
-        if (state.settingsGatewayId !== firstEntry.id) {
-          state.settingsGatewayId = firstEntry.id;
-          state.settingsProfiles = { status: 'idle' };
-        }
-        deps.applyLegacyGatewayDraft({
-          url: firstEntry.url,
-          username: firstEntry.username || '',
-          password: '',
-          profileName: state.profileName || 'default',
-        });
+      } else if (connectTargets.length > 0) {
         await deps.connect?.();
-      } else if (staleIds.length > 0 && nextConfigs.length > 0) {
-        await deps.syncConfiguredGateways?.({
-          configs: nextConfigs,
-          disconnectIds: staleIds,
-        });
       }
-    } else {
-      if (!state.settingsGatewayId && connectTargets.length > 0) {
-        state.settingsGatewayId = connectTargets[0];
-        state.settingsProfiles = { status: 'idle' };
-      }
-      await deps.syncConfiguredGateways?.({
-        configs: nextConfigs,
-        connectIds: connectTargets,
-        disconnectIds: staleIds,
-      });
     }
 
     if (options.notifyToast && connectTargets.length > 0) {
@@ -654,7 +636,18 @@ export function createSettingsRelayController(
         await desktopApi?.relayDisconnectInstance?.(instanceId);
         const entryId = `relay_${instanceId}`;
         const current = deps.getGatewayConfigs();
+        const target = current.find((c) => c.id === entryId);
         const remaining = current.filter((c) => c.id !== entryId);
+        if (target) {
+          await deleteGatewayPassword(target, desktopApi);
+          const targetOrigin = normalizeGatewayOriginUrl(target.url);
+          const originShared = Boolean(
+            targetOrigin && remaining.some((c) => normalizeGatewayOriginUrl(c.url) === targetOrigin),
+          );
+          if (targetOrigin && !originShared) {
+            await desktopApi?.clearGatewayCookie?.(target.url);
+          }
+        }
         if (remaining.length !== current.length) {
           reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(remaining));
           const state = deps.getState();
@@ -666,6 +659,9 @@ export function createSettingsRelayController(
             configs: remaining,
             disconnectIds: [entryId],
           });
+          if (remaining.length === 0) {
+            resetStateForZeroGateways(state);
+          }
         }
         if (res.status) {
           applyStatusView(res.status);
@@ -709,15 +705,30 @@ export function createSettingsRelayController(
         const current = deps.getGatewayConfigs();
         const isCloudSynced = (c: GatewayInstanceConfig): boolean =>
           c.routeKind === 'relay' || c.id.startsWith('relay_');
-        const removedIds = current.filter(isCloudSynced).map((c) => c.id);
+        const removedConfigs = current.filter(isCloudSynced);
+        const removedIds = removedConfigs.map((c) => c.id);
         if (removedIds.length > 0) {
           const remaining = current.filter((c) => !isCloudSynced(c));
+          for (const cfg of removedConfigs) {
+            if (cfg.relay?.instanceId) {
+              await desktopApi?.relayDisconnectInstance?.(cfg.relay.instanceId);
+            }
+            await deleteGatewayPassword(cfg, desktopApi);
+            const origin = normalizeGatewayOriginUrl(cfg.url);
+            const shared = Boolean(
+              origin && remaining.some((c) => normalizeGatewayOriginUrl(c.url) === origin),
+            );
+            if (origin && !shared) {
+              await desktopApi?.clearGatewayCookie?.(cfg.url);
+            }
+          }
           reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(remaining));
-          if (remaining.length > 0) {
-            await deps.syncConfiguredGateways?.({
-              configs: remaining,
-              disconnectIds: removedIds,
-            });
+          await deps.syncConfiguredGateways?.({
+            configs: remaining,
+            disconnectIds: removedIds,
+          });
+          if (remaining.length === 0) {
+            resetStateForZeroGateways(deps.getState());
           }
         }
         bindingCode = null;
@@ -796,19 +807,13 @@ export function createSettingsRelayController(
           state.settingsGatewayId = entryId;
           state.settingsProfiles = { status: 'idle' };
         }
-        if (nextConfigs.length <= 1) {
-          deps.applyLegacyGatewayDraft({
-            url: res.gatewayUrl,
-            username: nextEntry.username || '',
-            password: '',
-            profileName: state.profileName || 'default',
-          });
-          await deps.connect?.();
-        } else {
-          await deps.syncConfiguredGateways?.({
+        if (deps.syncConfiguredGateways) {
+          await deps.syncConfiguredGateways({
             configs: nextConfigs,
             connectIds: [entryId],
           });
+        } else {
+          await deps.connect?.();
         }
 
         snapshot = { ...snapshot, connectingInstanceId: undefined };

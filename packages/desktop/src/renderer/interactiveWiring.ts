@@ -442,7 +442,6 @@ export interface DesktopInteractiveSubsystem {
     resume: Record<string, unknown>;
     fence: number;
   }) => void;
-  readonly attachClient: (client: HermesGatewayClient, gatewayId?: string) => void;
   readonly handleSlotServerRequest: (
     gatewayId: string,
     frame: ServerRequestFrame,
@@ -601,10 +600,6 @@ export function createDesktopInteractiveSubsystem(
     reconcileResume: (input) => {
       service.reconcileSessionResume(input);
       void service.probeClassicPendingApprovalsIfRunning(input);
-    },
-    attachClient: (client, gatewayId) => {
-      client.onServerRequest((req) => service.handleServerRequest(req, client, gatewayId));
-      client.onSocketClosed((gen) => service.handleSocketClosed(gen, gatewayId));
     },
     handleSlotServerRequest: (gatewayId, frame, client) =>
       service.handleServerRequest(frame, client, gatewayId),

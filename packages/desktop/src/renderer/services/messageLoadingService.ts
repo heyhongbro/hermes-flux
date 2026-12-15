@@ -25,6 +25,7 @@
 import { resolveScopedEntityRuntimeKey, type AppState } from '../state/appState.js';
 import {
   type HermesGatewayClient,
+  type NormalizedSession,
   type SessionMessagesOutcome,
   type SessionMessageRecord,
   type CacheChannelRef,
@@ -178,6 +179,7 @@ export interface MessageLoadingDeps {
     gatewayId?: string;
   }) => void;
   readonly onForceSyncMessageList?: (force?: boolean) => void;
+  readonly mutateSlotSessions?: (gatewayId: string, updater: (prev: NormalizedSession[]) => NormalizedSession[]) => void;
 
   // DOM 容器引用（可选）
   readonly getConversationStreamElement?: () => HTMLElement | null;
@@ -1387,6 +1389,16 @@ export class MessageLoadingService {
           botName: sess.botName,
         });
         this.deps.persistSessionPreviewCache();
+        const slotGw = targetGw || sess.gatewayId;
+        if (slotGw && this.deps.mutateSlotSessions) {
+          this.deps.mutateSlotSessions(slotGw, (prev) =>
+            prev.map((s) =>
+              s.id === sess.id && (!slotGw || !s.gatewayId || s.gatewayId === slotGw)
+                ? { ...s, preview: lastText, timestamp: rawTs, time: sess.time }
+                : s,
+            ),
+          );
+        }
       }
     }
   }

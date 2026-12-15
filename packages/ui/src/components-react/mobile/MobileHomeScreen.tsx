@@ -320,7 +320,7 @@ export function MobileHomeScreen({
             row.gatewayOffline,
             row.crossGateway,
           )}
-          gatewayOffline={row.gatewayOffline}
+          gatewayOffline={Boolean(model.isMultiGateway && row.gatewayOffline)}
           activityState={row.activityState}
           waitingReason={row.waitingReason}
           activityTransition={row.activityTransition}
@@ -358,7 +358,7 @@ export function MobileHomeScreen({
         isActive={false}
         isPinned={row.isPinned}
         gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway && model.showGatewayBadge, row.gatewayLabel, row.gatewayOffline)}
-        gatewayOffline={row.gatewayOffline}
+        gatewayOffline={Boolean(model.isMultiGateway && row.gatewayOffline)}
         activityState={row.activityState}
         waitingReason={row.waitingReason}
         activityTransition={row.activityTransition}
@@ -664,7 +664,7 @@ export function MobileHomeScreen({
                     avatarHtml={renderBotAvatar(row.profile.name, row.profile.displayName, row.avatarUrl, avatarSize, 'circle')}
                     isActive={false}
                     gatewayBadge={buildEntityGatewayBadge(model.isMultiGateway && model.showGatewayBadge, row.gatewayLabel, row.gatewayOffline)}
-                    gatewayOffline={row.gatewayOffline}
+                    gatewayOffline={Boolean(model.isMultiGateway && row.gatewayOffline)}
                     activityState={row.activityState}
                     waitingReason={row.waitingReason}
                     activityTransition={row.activityTransition}

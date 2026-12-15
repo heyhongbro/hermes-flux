@@ -30,6 +30,8 @@ const msgLoadPath = path.resolve(__dirname, '../../src/renderer/services/message
 const msgLoadSource = existsSync(msgLoadPath) ? readFileSync(msgLoadPath, 'utf8') : '';
 const multiGwCoordPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayCoordinator.ts');
 const multiGwCoordSource = existsSync(multiGwCoordPath) ? readFileSync(multiGwCoordPath, 'utf8') : '';
+const multiGwHelpersPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayHelpers.ts');
+const multiGwHelpersSource = existsSync(multiGwHelpersPath) ? readFileSync(multiGwHelpersPath, 'utf8') : '';
 
 /** 取函数体片段：从签名起到同缩进级别闭合花括号之前。 */
 function bodyOf(signatureMarker) {
@@ -57,6 +59,9 @@ function bodyOf(signatureMarker) {
       start = fileSource.indexOf(signatureMarker);
     } else if (multiGwCoordSource.includes(signatureMarker)) {
       fileSource = multiGwCoordSource;
+      start = fileSource.indexOf(signatureMarker);
+    } else if (multiGwHelpersSource.includes(signatureMarker)) {
+      fileSource = multiGwHelpersSource;
       start = fileSource.indexOf(signatureMarker);
     }
   }
@@ -117,7 +122,7 @@ test('进入群聊：进入声明 loading，记录落地即收敛（各自恰好
 
 test('冷启动落点：三域可执行性必须先于封存，且兜底字面量不得当作用户选择', () => {
   const body = bodyOf('async function applyColdStartFocus(');
-  const guardIndex = body.indexOf('if (!resolveActiveClient() || (!getEffectiveUrl(state.gatewayUrl) && (state.gatewayCount ?? 1) < 2) || !state.gatewayConnected) return;');
+  const guardIndex = body.indexOf('if (!resolveActiveClient() || !state.gatewayConnected) return;');
   const sealIndex = body.indexOf('coldStartFocusApplied = true;');
   assert.ok(guardIndex >= 0, '必须同时检查客户端对象、网关地址与传输连接态');
   assert.ok(sealIndex >= 0, '必须有封存标记');
@@ -129,12 +134,18 @@ test('冷启动落点：三域可执行性必须先于封存，且兜底字面�
 });
 
 test('连接失败与未配置：三域相位必须复位为 ready', () => {
-  const body = bodyOf('async function connect(');
-  const resets = body.match(/state\.(profilesPhase|sessionsPhase|messagesPhase) = 'ready';/g) || [];
-  assert.ok(resets.length >= 9, `连接路径的空/失败出口至少要复位 3 域 × 3 条路径，实际 ${resets.length} 处`);
+  const bootBody = bodyOf('async function bootstrap(');
+  const syncStart = multiGwCoordSource.indexOf('async function syncConfiguredGateways(');
+  const syncEndRel = syncStart >= 0 ? multiGwCoordSource.slice(syncStart).search(/\r?\n  \}\r?\n/) : -1;
+  const syncBody = syncStart >= 0 ? (syncEndRel >= 0 ? multiGwCoordSource.slice(syncStart, syncStart + syncEndRel) : multiGwCoordSource.slice(syncStart)) : '';
+  assert.ok(bootBody.includes("st.profilesPhase = 'ready';") && bootBody.includes("st.sessionsPhase = 'ready';"));
+  assert.ok(syncBody.includes("st.profilesPhase = 'ready';") && syncBody.includes("st.sessionsPhase = 'ready';"));
+  const disconnBody = bodyOf('function resetRuntimeOnDisconnect(');
+  assert.ok(disconnBody.includes("state.messagesPhase = 'ready';"));
 });
 
 test('断线：不得把断线表现成仍在加载', () => {
-  const body = bodyOf('function disconnect(');
+  const body = bodyOf('function resetRuntimeOnDisconnect(');
   assert.ok(body.includes("state.messagesPhase = 'ready';"), '断线时立刻离开 loading');
+  assert.ok(indexSource.includes('function disconnect(): void { multiGateway.runtime.disconnectAll(true); gatewayEventDispatcher.resetRuntimeOnDisconnect();'));
 });

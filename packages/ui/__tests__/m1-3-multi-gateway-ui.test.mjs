@@ -24,6 +24,7 @@ import {
   buildMobileHomeModel,
   isAgentScopeActive,
   isGroupFocused,
+  isSelectedSettingsGatewayConnected,
 } from '../dist/index.js';
 
 function createReactHookDriver() {
@@ -1028,5 +1029,64 @@ test('leftRailModel & mobileShellModel: 同时间戳跨网关同名 Bot 保持�
   assert.deepEqual(
     mobile.botsSection.items.map((row) => `${row.gatewayId}:${row.id}`),
     ['gw-1:default', 'gw-1:flux-probe-bot', 'gw-2:alpha-bot', 'gw-2:flux-probe-bot'],
+  );
+
+  // N = 1 一致性守卫：单网关禁用行级 opacity-60 弱化与按 gatewayLabel 匹配搜索
+  const n1LeftFiltered = buildLeftRailModel({
+    activeSessionId: '',
+    profiles: [{ name: 'default', displayName: 'Default', isDefault: true, gatewayId: '__default__', gatewayLabel: 'HomeNode', gatewayOffline: true }],
+    sessions: [{ id: 's-1', title: 'Task Alpha', botName: 'default', preview: '', timestamp: 100, gatewayId: '__default__', gatewayLabel: 'HomeNode', gatewayOffline: true }],
+    groups: [{ roomId: 'r-1', name: 'Room Alpha', members: ['default'], updatedAt: 100, gatewayId: '__default__', gatewayLabel: 'HomeNode', gatewayOffline: true }],
+    profileName: 'default',
+    searchQuery: 'HomeNode',
+    gatewayCount: 1,
+  });
+  assert.equal(n1LeftFiltered.allAgents.length, 0, 'N=1 下搜索词不得命中 gatewayLabel');
+  assert.equal(n1LeftFiltered.activeSessions.length, 0, 'N=1 下会话搜索词不得命中 gatewayLabel');
+  assert.equal(n1LeftFiltered.visibleGroups.length, 0, 'N=1 下群聊搜索词不得命中 gatewayLabel');
+
+  const n1Grouped = buildGroupedLeftRailModel({
+    activeSessionId: '',
+    profiles: [{ name: 'default', displayName: 'Default', isDefault: true, gatewayId: '__default__', gatewayLabel: 'HomeNode', gatewayOffline: true }],
+    sessions: [{ id: 's-1', title: 'Task Alpha', botName: 'default', preview: '', timestamp: 100, gatewayId: '__default__', gatewayLabel: 'HomeNode', gatewayOffline: true }],
+    groups: [{ roomId: 'r-1', name: 'Room Alpha', members: ['default'], updatedAt: 100, gatewayId: '__default__', gatewayLabel: 'HomeNode', gatewayOffline: true }],
+    profileName: 'default',
+    searchQuery: '',
+    gatewayCount: 1,
+    showGatewayBadge: true,
+    showRowSubtitle: true,
+  });
+  const n1GroupedHtml = renderToStaticMarkup(
+    React.createElement(GroupedLeftRail, {
+      groupedModel: n1Grouped,
+      profiles: n1Grouped.allAgents,
+      activityVariant: 'surf-ribbon',
+      onSelectBot: () => {},
+      onBotMenu: () => {},
+      onSelectGroup: () => {},
+      onGroupMenu: () => {},
+      onConfirmGroupRename: () => {},
+      onCancelGroupRename: () => {},
+      onSelectSession: () => {},
+      onSessionMenu: () => {},
+      onToggleContainer: () => {},
+      onRenameFolder: () => {},
+      onCancelFolderRename: () => {},
+      onNewSessionForContainer: () => {},
+      onContainerMenu: () => {},
+      onRetryDone: () => {},
+    }),
+  );
+  assert.equal(n1GroupedHtml.includes('opacity-60'), false, 'N=1 下离线单网关不得对行应用 opacity-60');
+  assert.equal(n1GroupedHtml.includes('data-gateway-offline="true"'), false);
+
+  assert.equal(
+    isSelectedSettingsGatewayConnected({
+      gateway: { url: '', username: '', hasStoredPassword: false, profileName: 'default', status: 'connected', latencyMs: 5 },
+      gateways: [{ id: 'gw-a', name: 'A', url: 'http://127.0.0.1:8642', enabled: true, status: 'offline' }],
+      selectedGatewayId: 'gw-a',
+    }),
+    false,
+    'N=1 下 isSelectedSettingsGatewayConnected 必须遵循单网关实例状态而非遗留 gateway.status',
   );
 });

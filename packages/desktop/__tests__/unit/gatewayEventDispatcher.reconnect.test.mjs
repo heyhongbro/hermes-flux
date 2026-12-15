@@ -7,16 +7,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveStreamRegistry, TokenCoalescer } from '@hermes-flux/core';
 import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
+import { saveGatewayConfigs } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { advanceTimers, createMockDispatcherDeps, flushMicrotasks } from './helpers/gatewayDispatcherHarness.mjs';
 
-test('D6: gatewayEventDispatcher - 隐私模式下连接回写配置失败不得中断连接流程（P-032）', async () => {
+test('D6: saveGatewayConfigs - 隐私模式下 SecurityError 持久化失败可观测且不抛未捕获异常（P-032）', () => {
   const hadStorage = 'localStorage' in globalThis;
   const savedStorage = globalThis.localStorage;
-  const savedWarn = console.warn;
-  const warns = [];
-  let dispatcher;
   try {
-    globalThis.localStorage = {
+    const secStorage = {
       getItem: () => null,
       setItem: () => {
         const error = new Error('denied');
@@ -24,54 +22,20 @@ test('D6: gatewayEventDispatcher - 隐私模式下连接回写配置失败不得
         throw error;
       },
     };
-    console.warn = (...args) => warns.push(args);
+    globalThis.localStorage = secStorage;
+    const res = saveGatewayConfigs([{ id: '__default__', name: 'Local', url: 'http://127.0.0.1:8080', enabled: true }], secStorage);
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'security');
 
-    const { deps, rendered, state } = createMockDispatcherDeps();
-    deps.testConnection = async () => ({ ok: false, latency: 0, message: 'denied' });
-    dispatcher = createGatewayEventDispatcher(deps);
-
-    await assert.doesNotReject(() => dispatcher.connect(), '写盘失败不得让 connect 抛错');
-    assert.equal(state.gatewayUrl, 'http://127.0.0.1:8080', '内存态必须已生效');
-    assert.ok(rendered.length >= 1, '连接流程必须继续并触发 render');
-    assert.ok(
-      warns.some((args) => String(args[0]).includes('failed to persist connection config')),
-      '写盘失败必须可观测（Failure Is Not Empty）',
-    );
+    const { deps } = createMockDispatcherDeps();
+    const dispatcher = createGatewayEventDispatcher(deps);
+    const prevEpoch = dispatcher.getConnectionEpoch();
+    assert.equal(dispatcher.bumpConnectionEpoch(), prevEpoch + 1);
+    dispatcher.resetRuntimeOnDisconnect();
+    assert.equal(dispatcher.getConnectionEpoch(), prevEpoch + 2);
   } finally {
-    dispatcher?.disconnect();
-    console.warn = savedWarn;
     if (hadStorage) globalThis.localStorage = savedStorage;
     else delete globalThis.localStorage;
-  }
-});
-
-test('D6: gatewayEventDispatcher - 正常存储与无 localStorage 时回写不产生降级日志（P-032）', async () => {
-  for (const mode of ['normal', 'absent']) {
-    const hadStorage = 'localStorage' in globalThis;
-    const savedStorage = globalThis.localStorage;
-    const savedWarn = console.warn;
-    const warns = [];
-    let dispatcher;
-    try {
-      if (mode === 'normal') {
-        globalThis.localStorage = { getItem: () => null, setItem: () => {} };
-      } else {
-        delete globalThis.localStorage;
-      }
-      console.warn = (...args) => warns.push(args);
-
-      const { deps } = createMockDispatcherDeps();
-      deps.testConnection = async () => ({ ok: false, latency: 0, message: 'denied' });
-      dispatcher = createGatewayEventDispatcher(deps);
-
-      await assert.doesNotReject(() => dispatcher.connect());
-      assert.equal(warns.length, 0, `${mode} 场景不得产生降级日志`);
-    } finally {
-      dispatcher?.disconnect();
-      console.warn = savedWarn;
-      if (hadStorage) globalThis.localStorage = savedStorage;
-      else delete globalThis.localStorage;
-    }
   }
 });
 
@@ -723,123 +687,29 @@ test('GatewayEventDispatcher 多网关帧路由：handleGatewayEvent / projects.
   }
 });
 
-test('D6: gatewayEventDispatcher - retireLegacyClient 退役旧单网关 WS 且不污染多网关在线状态与焦点句柄', async () => {
-  const origWs = globalThis.WebSocket;
-  const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const createdSockets = [];
-  class FakeSocket {
-    constructor(url) {
-      this.url = url;
-      this.readyState = 0;
-      this.sent = [];
-      createdSockets.push(this);
-      queueMicrotask(() => {
-        this.readyState = 1;
-        this.onopen?.();
-      });
-    }
-    send(raw) {
-      this.sent.push(JSON.parse(raw));
-      const msg = JSON.parse(raw);
-      if (msg.method === 'ping') {
-        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { pong: true } }) }));
-      }
-    }
-    close() {
-      this.readyState = 3;
-      this.onclose?.();
-    }
-  }
-  globalThis.WebSocket = FakeSocket;
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+test('D6: gatewayEventDispatcher - resetRuntimeOnDisconnect 与 bumpConnectionEpoch 隔离开关态而不污染槽位结构', () => {
+  const { deps, state } = createMockDispatcherDeps({
+    state: {
+      activeSessionId: 'sess-1',
+      activeLiveSessionId: 'live-1',
+      sessions: [{ id: 'sess-1', title: 'S1', preview: '', timestamp: 1 }],
+      messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: '10:00' }],
+    },
   });
-  let dispatcher;
-  try {
-    let activeClient = null;
-    let legacyClient = null;
-    let retiredCallbacks = 0;
-    let statusDisconnectedCalls = 0;
-    const { deps, state } = createMockDispatcherDeps({
-      state: {
-        gatewayUrl: 'http://127.0.0.1:8080',
-        activeSessionId: 'sess-1',
-        sessions: [{ id: 'sess-1', title: 'S1', preview: '', timestamp: 1 }],
-        messages: [{ id: 'm1', role: 'user', content: 'hi', timestamp: '10:00' }],
-      },
-    });
-    deps.getGatewayClient = () => activeClient;
-    deps.setGatewayClient = (client) => { activeClient = client; legacyClient = client; };
-    deps.onLegacyClientRetired = () => { retiredCallbacks += 1; legacyClient = null; };
-    deps.onStatusDisconnected = () => { statusDisconnectedCalls += 1; };
-    deps.testConnection = async () => ({ ok: true, latency: 1, ticket: 'tk-1' });
+  let discCallbacks = 0;
+  deps.onGatewayDisconnect = () => { discCallbacks += 1; };
 
-    dispatcher = createGatewayEventDispatcher(deps);
-    await dispatcher.connect();
-    await flushMicrotasks();
-    await flushMicrotasks();
+  const dispatcher = createGatewayEventDispatcher(deps);
+  const e0 = dispatcher.getConnectionEpoch();
+  assert.equal(dispatcher.bumpConnectionEpoch(), e0 + 1);
+  assert.equal(dispatcher.getConnectionEpoch(), e0 + 1);
 
-    assert.ok(legacyClient, 'legacy client should be connected');
-    assert.equal(legacyClient.getFsm().getState(), 'CONNECTED');
-    state.activeLiveSessionId = 'live-1';
-
-    // Simulate multi-gateway primary slot repointing gatewayClient before retireLegacyClient runs
-    const slotClientStub = { disconnect() {} };
-    activeClient = slotClientStub;
-    statusDisconnectedCalls = 0;
-    const prevEpoch = dispatcher.getConnectionEpoch();
-
-    dispatcher.retireLegacyClient();
-
-    assert.equal(dispatcher.getConnectionEpoch(), prevEpoch + 1);
-    assert.equal(legacyClient, null, 'legacyGatewayClient must be cleared');
-    assert.equal(retiredCallbacks, 1);
-    assert.equal(activeClient, slotClientStub, 'repointed primary slot client must stay intact');
-    assert.equal(createdSockets[0].readyState, 3, 'legacy socket must be closed');
-    assert.equal(state.gatewayConnected, true, 'retiring legacy must not mark UI offline');
-    assert.equal(state.activeLiveSessionId, 'live-1', 'retiring legacy must not clear activeLiveSessionId');
-    assert.equal(state.messages.length, 1, 'retiring legacy must not wipe messages');
-    assert.equal(statusDisconnectedCalls, 0, 'retiring legacy must not fire onStatusDisconnected');
-
-    // Second call when no legacy client and not in-flight is a safe no-op
-    dispatcher.retireLegacyClient();
-    assert.equal(dispatcher.getConnectionEpoch(), prevEpoch + 1);
-
-    // Verify connect() & disconnect() also clean up ownedLegacyClient when gatewayClient was repointed externally
-    let stubDisconnects = 0;
-    activeClient = null;
-    await dispatcher.connect();
-    await flushMicrotasks();
-    await flushMicrotasks();
-    const repointedSock = createdSockets.at(-1);
-    activeClient = { disconnect() { stubDisconnects += 1; } };
-    await dispatcher.connect();
-    await flushMicrotasks();
-    await flushMicrotasks();
-    assert.equal(stubDisconnects, 1);
-    assert.equal(repointedSock.readyState, 3, 'connect() must also close superseded ownedLegacyClient');
-
-    const disconnectSock = createdSockets.at(-1);
-    activeClient = { disconnect() { stubDisconnects += 1; } };
-    dispatcher.disconnect();
-    assert.equal(stubDisconnects, 2);
-    assert.equal(disconnectSock.readyState, 3, 'disconnect() must also close repointed ownedLegacyClient');
-
-    // Also verify case where gatewayClient still points to legacy (not yet repointed)
-    activeClient = null;
-    await dispatcher.connect();
-    await flushMicrotasks();
-    await flushMicrotasks();
-    assert.ok(legacyClient);
-    assert.equal(activeClient, legacyClient);
-    dispatcher.retireLegacyClient();
-    assert.equal(legacyClient, null);
-    assert.equal(activeClient, null);
-  } finally {
-    dispatcher?.disconnect();
-    globalThis.WebSocket = origWs;
-    if (origLsDesc) Object.defineProperty(globalThis, 'localStorage', origLsDesc);
-    else delete globalThis.localStorage;
-  }
+  dispatcher.resetRuntimeOnDisconnect();
+  assert.equal(dispatcher.getConnectionEpoch(), e0 + 2);
+  assert.equal(discCallbacks, 1);
+  assert.equal(state.activeSessionId, '');
+  assert.equal(state.activeLiveSessionId, '');
+  assert.equal(state.sessions.length, 0);
+  assert.equal(state.messages.length, 0);
+  assert.equal(state.messagesPhase, 'ready');
 });

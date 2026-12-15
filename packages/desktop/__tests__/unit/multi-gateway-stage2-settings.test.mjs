@@ -153,7 +153,6 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
   const state = makeBaseState({ settingsGatewayId: '' });
   const syncCalls = [];
   const secretOps = [];
-  const legacyDrafts = [];
   const connCalls = [];
   const storedSecretMap = new Map();
   const desktopApi = {
@@ -193,13 +192,6 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => { await fn(); },
-    applyLegacyGatewayDraft: (d) => {
-      legacyDrafts.push(d);
-      state.gatewayUrl = d.url;
-      state.username = d.username;
-      state.password = d.password;
-      state.profileName = d.profileName;
-    },
   });
 
   // Empty URL validation
@@ -227,7 +219,7 @@ test('settingsGatewayActions: selection, status projection, seeding, CRUD, toggl
   assert.equal(legacyTestRes.ok, true);
   assert.ok(legacyTestRes.message.endsWith('|stored-pw'));
   await controller.actions.onToggleGatewayEnabled(seededItems[0].id, false);
-  assert.ok(connCalls.includes('legacy-disconnect'));
+  assert.deepEqual(syncCalls.at(-1)?.disconnectIds, [seededItems[0].id]);
   await controller.actions.onToggleGatewayEnabled(seededItems[0].id, true);
   storedConfigs = [];
   secretOps.length = 0;
@@ -788,7 +780,6 @@ test('Stage 2B coverage top-up: registry upsert invalid, gateway actions fallbac
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => { await fn(); },
-    applyLegacyGatewayDraft: () => {},
   });
   // Empty name + non-alnum url -> deriveGatewayShortLabel -> 'gw', explicit draft.id
   await gwCtrlBare.actions.onAddGateway({ name: '   ', url: '???', username: '', password: '', profileName: '' });
@@ -819,10 +810,13 @@ test('Stage 2B coverage top-up: registry upsert invalid, gateway actions fallbac
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => { await fn(); },
-    applyLegacyGatewayDraft: () => {},
   });
-  // Single gateway (configs.length <= 1): must route via syncConfiguredGateways even when connectGatewayInstance exists & slotPresent=true
+  // Single gateway with present slot: routes via connectGatewayInstance just like multi-gateway
   slotPresent = true;
+  await gwCtrlRoute.actions.onConnectGatewayInstance('gw-1');
+  assert.deepEqual(routeEvents.at(-1), ['connect', 'gw-1']);
+  // Single gateway with missing slot: routes via syncConfiguredGateways
+  slotPresent = false;
   await gwCtrlRoute.actions.onConnectGatewayInstance('gw-1');
   assert.deepEqual(routeEvents.at(-1), ['sync', ['gw-1'], 1]);
   // Two gateways with missing slot: must route via syncConfiguredGateways
@@ -1271,7 +1265,6 @@ test('multi-route gateway reuses stored credentials across added direct endpoint
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: () => {},
   });
 
   // 1. Adding a new direct endpoint to a Relay gateway reuses stored credentials even when draft.username/password are empty
@@ -1344,7 +1337,6 @@ test('multi-route gateway reuses stored credentials across added direct endpoint
       storedConfigs = next;
       return { ok: true };
     },
-    applyLegacyGatewayDraft: () => {},
     testConnection: async () => ({ ok: false, message: 'ECONNREFUSED' }),
     syncConfiguredGateways: (opts) => {
       syncCalls.push(opts);

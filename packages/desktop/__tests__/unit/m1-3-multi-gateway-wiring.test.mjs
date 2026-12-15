@@ -305,7 +305,6 @@ test('M1.3 Coordinator helpers: matchesForeverChatSession / resolveActiveLiveSes
       getDesktopApi: () => ({
         authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 1, ticket: 'tk' }),
       }),
-      getFallbackClient: () => fallbackClient,
       render: () => {
         renderCalls += 1;
       },
@@ -318,11 +317,12 @@ test('M1.3 Coordinator helpers: matchesForeverChatSession / resolveActiveLiveSes
       assert.equal(baseState.settingsSection, 'gateway');
       assert.equal(renderCalls, 1);
 
-      assert.equal(wiringSingle.coordinator.resolveClient('gw-solo'), fallbackClient);
-      assert.equal(wiringSingle.coordinator.resolveClient(), fallbackClient);
+      assert.equal(wiringSingle.coordinator.resolveClient('gw-solo'), null);
+      assert.equal(wiringSingle.coordinator.resolveClient(), null);
       assert.equal(wiringSingle.coordinator.getGatewayUrl('missing'), 'http://fallback.local:8642');
       await wiringSingle.bootstrap();
-      assert.equal(baseState.profiles[0].name, 'solo');
+      assert.ok(wiringSingle.coordinator.resolveClient('gw-solo'));
+      assert.equal(baseState.profiles[0].name, 'ignored');
     } finally {
       wiringSingle.runtime.dispose();
     }
@@ -346,7 +346,6 @@ test('M1.3 Coordinator helpers: matchesForeverChatSession / resolveActiveLiveSes
       getDesktopApi: () => ({
         authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 1, ticket: 'tk' }),
       }),
-      getFallbackClient: () => fallbackClient,
       render: () => {
         renderCalls += 1;
       },
@@ -1156,7 +1155,6 @@ test('M1.3 single-gateway pool ownership: 401->recover, manualDisconnected, disc
     state.connectionPhase = 'connecting';
     state.profiles = [{ name: 'legacy-kept', displayName: 'Legacy' }];
     let authFail = true;
-    let retireCalls = 0;
     const primaryClients = [];
 
     wiring = createDesktopMultiGatewayWiring({
@@ -1167,8 +1165,6 @@ test('M1.3 single-gateway pool ownership: 401->recover, manualDisconnected, disc
             ? { ok: false, authError: true, message: '认证失败: 用户名或密码错误 (HTTP 401)', latency: 5 }
             : { ok: true, message: 'ok', latency: 8, ticket: 'tk-ok' },
       }),
-      isLegacyClientConnected: () => false,
-      onRetireLegacyClient: () => { retireCalls += 1; },
       onPrimaryClientChange: (c) => { primaryClients.push(c); },
       render: () => {},
     });
@@ -1176,25 +1172,22 @@ test('M1.3 single-gateway pool ownership: 401->recover, manualDisconnected, disc
     const singleCfg = [{ id: '__default__', name: '127.0.0.1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' }];
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
 
-    // Pure legacy mode (no connectIds) does NOT overwrite state.profiles or state.connectionPhase
+    // Deferred connect (connectIds: []) seeds state.profiles into slot without connecting
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: [] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), false);
     assert.equal(state.profiles[0].name, 'legacy-kept');
-    assert.equal(state.connectionPhase, 'connecting');
+    assert.equal(state.gatewayConnected, false);
 
-    // Pool takes ownership via connectIds -> 401 clears manualDisconnected & sets connectionAuthError
+    // Pool connects -> 401 clears manualDisconnected & sets connectionAuthError
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
     await flushMicrotasks();
-    assert.equal(wiring.isPoolOwningSingleGateway(), true);
     assert.equal(state.manualDisconnected, false);
     assert.equal(state.connectionAuthError, true);
     assert.match(state.connectionReason, /401/);
 
-    // Retry succeeds -> clears 401, syncs profiles, retires legacy, updates primary client
+    // Retry succeeds -> clears 401, syncs profiles, updates primary client
     authFail = false;
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
     await flushMicrotasks(24);
-    assert.ok(retireCalls >= 1);
     assert.equal(state.gatewayConnected, true);
     assert.equal(state.connectionAuthError, false);
     assert.equal(state.connectionReason, '');
@@ -1210,33 +1203,30 @@ test('M1.3 single-gateway pool ownership: 401->recover, manualDisconnected, disc
     assert.equal(state.gatewayConnected, false);
     assert.ok(primaryClients.length > beforeDisconn);
 
-    // Clearing all configs resets poolOwnsSingleGateway to false
+    // Clearing all configs resets gatewayCount and connectionPhase
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify([]));
     await wiring.syncConfiguredGateways({ configs: [], connectIds: [] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), false);
+    assert.equal(state.gatewayCount, 0);
+    assert.equal(state.connectionPhase, 'unconfigured');
 
-    // onWakeOrRetry routes to wakeAllSlots when pool owns single gateway, else wakeLegacy
+    // onWakeOrRetry routes to wakeAllSlots in unified pool pipeline
     let wakeAll = 0;
-    let wakeLegacy = 0;
-    let poolOwns = true;
+    let resumeSync = 0;
+    let wakeResult = 'alive';
     const handlers = createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => false,
-        isPoolOwningSingleGateway: () => poolOwns,
         bootstrap: async () => {},
-        wakeAllSlots: async () => { wakeAll += 1; return 'alive'; },
+        wakeAllSlots: async () => { wakeAll += 1; return wakeResult; },
       },
-      connectLegacy: () => {},
-      wakeLegacy: async () => { wakeLegacy += 1; return 'disconnected'; },
-      syncOnConnected: () => {},
-      syncOnResumeAlive: () => {},
+      syncOnResumeAlive: () => { resumeSync += 1; },
     });
     assert.equal(await handlers.onWakeOrRetry('resume'), 'alive');
     assert.equal(wakeAll, 1);
-    assert.equal(wakeLegacy, 0);
-    poolOwns = false;
+    assert.equal(resumeSync, 1);
+    wakeResult = 'disconnected';
     assert.equal(await handlers.onWakeOrRetry('resume'), 'disconnected');
-    assert.equal(wakeLegacy, 1);
+    assert.equal(wakeAll, 2);
+    assert.equal(resumeSync, 1);
   } finally {
     wiring?.runtime.dispose();
     globalThis.WebSocket = origWs;
