@@ -139,9 +139,11 @@ async function connectLiveGatewayWs(baseUrl, username, password, t) {
         pendingRequests.delete(msg.id);
         clearTimeout(p.timer);
         if (msg.error) {
-          const err = new Error(msg.error.message || 'RPC Error');
+          const detail = msg.error.data ? ` ${JSON.stringify(msg.error.data)}` : '';
+          const err = new Error(`RPC ${p.method} failed (code=${msg.error.code}): ${msg.error.message || 'RPC Error'}${detail}`);
           Object.assign(err, msg.error);
           err.code = msg.error.code;
+          err.method = p.method;
           p.reject(err);
         } else {
           p.resolve(msg.result);
@@ -165,7 +167,7 @@ async function connectLiveGatewayWs(baseUrl, username, password, t) {
           pendingRequests.delete(id);
           reject(new Error(`WS RPC request timed out after 20000ms (${method})`));
         }, 20_000);
-        pendingRequests.set(id, { resolve, reject, timer });
+        pendingRequests.set(id, { resolve, reject, timer, method });
         ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
       });
     },
@@ -206,7 +208,7 @@ async function connectLocalPythonStdio(t) {
           pendingRequests.delete(id);
           reject(new Error(`RPC request timed out after 15000ms (${method}).\nstderr:\n${stderrBuf}`));
         }, 15_000);
-        pendingRequests.set(id, { resolve, reject, timer });
+        pendingRequests.set(id, { resolve, reject, timer, method });
         const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
         gatewayProc.stdin.write(payload);
       });
@@ -280,9 +282,11 @@ async function connectLocalPythonStdio(t) {
             pendingRequests.delete(msg.id);
             clearTimeout(p.timer);
             if (msg.error) {
-              const err = new Error(msg.error.message || 'RPC Error');
+              const detail = msg.error.data ? ` ${JSON.stringify(msg.error.data)}` : '';
+              const err = new Error(`RPC ${p.method} failed (code=${msg.error.code}): ${msg.error.message || 'RPC Error'}${detail}`);
               Object.assign(err, msg.error);
               err.code = msg.error.code;
+              err.method = p.method;
               p.reject(err);
             } else {
               p.resolve(msg.result);
@@ -330,31 +334,25 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
     assert.ok(detail, 'profiles.describe must return detail object');
     assert.equal(detail.name, 'default');
 
-    // 1.3 profiles.create (dynamic bot profile creation)
+    // 1.3 profiles.create (dynamic bot profile creation — strictly matches ProfilesCreateParams)
     const dynamicBotName = `bot-${Date.now().toString(36)}`;
-    try {
-      const createBotRes = await profileService.createProfile(
-        {
-          name: dynamicBotName,
-          display_name: '动态测试专家',
-          description: '用于真实网关联调验证的专职专家',
-        },
-        bridge
-      );
-      assert.ok(createBotRes.created || createBotRes.name, 'profiles.create must succeed');
-      secondBotProfile = createBotRes.name || dynamicBotName;
+    const createBotRes = await profileService.createProfile(
+      {
+        name: dynamicBotName,
+        description: '用于真实网关联调验证的专职专家',
+      },
+      bridge
+    );
+    assert.ok(createBotRes.created || createBotRes.name, 'profiles.create must succeed');
+    secondBotProfile = createBotRes.name || dynamicBotName;
 
-      // 1.4 profiles.configure (patch bot metadata)
-      const configRes = await profileService.configureProfile(
-        dynamicBotName,
-        { displayName: '首席架构专家' },
-        bridge
-      );
-      assert.ok(configRes !== undefined, 'profiles.configure must succeed');
-    } catch (err) {
-      // If gateway enforces profile directory creation guard, verify explicit error code
-      assert.ok(err.message, 'Gateway error must be explicit');
-    }
+    // 1.4 profiles.configure (patch bot metadata via canonical ui_meta)
+    const configRes = await profileService.configureProfile(
+      secondBotProfile,
+      { displayName: '首席架构专家' },
+      bridge
+    );
+    assert.equal(configRes, true, 'profiles.configure must succeed');
 
     // 1.5 getOrCreateForeverChat (verify canonical forever chat state machine)
     const foreverChat = await profileService.getOrCreateForeverChat('default', bridge);
