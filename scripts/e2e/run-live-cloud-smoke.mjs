@@ -20,6 +20,14 @@ const CLOUD_URL = (process.env.LIVE_CLOUD_URL || 'https://cloud.hermesflux.com')
 const EMAIL = (process.env.LIVE_CLOUD_EMAIL || '').trim();
 const PASSWORD = process.env.LIVE_CLOUD_PASSWORD || '';
 const GATEWAY_URL = (process.env.E2E_REAL_GATEWAY_URL || 'http://127.0.0.1:9119').trim().replace(/\/+$/, '');
+const GATEWAY_ADDR = (() => {
+  try {
+    return /^https?:\/\//i.test(GATEWAY_URL) ? new URL(GATEWAY_URL).host : GATEWAY_URL;
+  // gate-degrade: fallback to scheme stripping if GATEWAY_URL is already bare host:port
+  } catch {
+    return GATEWAY_URL.replace(/^https?:\/\//i, '');
+  }
+})();
 const GATEWAY_USER = process.env.E2E_REAL_GATEWAY_USER || 'admin';
 const GATEWAY_PASSWORD = process.env.E2E_REAL_GATEWAY_PASSWORD || 'l3-real-pass';
 const PYTHON_BIN = process.env.HERMES_PLUGIN_PYTHON || 'python3';
@@ -129,7 +137,7 @@ async function enrollAndStartSidecar(sessionToken, stateDir) {
     '--state-dir', stateDir,
     'up',
     '--auth-key-file', keyFile,
-    '--gateway-addr', GATEWAY_URL,
+    '--gateway-addr', GATEWAY_ADDR,
     '--no-install-plugin',
   ];
   const upRes = spawnSync(PYTHON_BIN, upArgs, { encoding: 'utf8' });
@@ -145,7 +153,7 @@ async function enrollAndStartSidecar(sessionToken, stateDir) {
     '--control-plane', CLOUD_URL,
     '--state-dir', stateDir,
     'serve',
-    '--gateway-addr', GATEWAY_URL,
+    '--gateway-addr', GATEWAY_ADDR,
     ...(SIDECAR_BIN ? ['--sidecar-bin', SIDECAR_BIN] : []),
   ];
   const serveProc = spawnManaged(PYTHON_BIN, serveArgs, {}, 'stable-sidecar-serve');
@@ -271,16 +279,22 @@ async function main() {
   } finally {
     if (serveProc) await serveProc.stop();
     if (sessionToken && instanceId) {
-      await apiJson(`${CLOUD_URL}/v1/me/instances/${encodeURIComponent(instanceId)}`, {
-        method: 'DELETE',
-        headers: { authorization: `Bearer ${sessionToken}` },
-      });
+      try {
+        await apiJson(`${CLOUD_URL}/v1/me/instances/${encodeURIComponent(instanceId)}`, {
+          method: 'DELETE',
+          headers: { authorization: `Bearer ${sessionToken}` },
+        });
+      // gate-degrade: best-effort cleanup on exit
+      } catch {}
     }
     if (sessionToken) {
-      await apiJson(`${CLOUD_URL}/v1/auth/logout`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${sessionToken}` },
-      });
+      try {
+        await apiJson(`${CLOUD_URL}/v1/auth/logout`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${sessionToken}` },
+        });
+      // gate-degrade: best-effort cleanup on exit
+      } catch {}
     }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

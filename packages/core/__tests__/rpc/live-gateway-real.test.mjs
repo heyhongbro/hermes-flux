@@ -51,41 +51,111 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
 
   let reqId = 1;
   const pendingRequests = new Map();
+  let stderrBuf = '';
+  let stdoutTail = '';
+  const appendTail = (prev, chunk) => {
+    const combined = prev + chunk;
+    return combined.length > 4000 ? combined.slice(-4000) : combined;
+  };
+
+  gatewayProc.stderr?.on('data', (d) => {
+    stderrBuf = appendTail(stderrBuf, d.toString());
+  });
 
   const bridge = {
     request(method, params = {}) {
       return new Promise((resolve, reject) => {
         const id = reqId++;
-        pendingRequests.set(id, { resolve, reject });
+        const timer = setTimeout(() => {
+          pendingRequests.delete(id);
+          reject(new Error(`RPC request timed out after 15000ms (${method}).\nstderr:\n${stderrBuf}`));
+        }, 15_000);
+        pendingRequests.set(id, { resolve, reject, timer });
         const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
         gatewayProc.stdin.write(payload);
       });
     },
   };
 
+  let readySettled = false;
   let readyResolve;
-  const readyPromise = new Promise((r) => { readyResolve = r; });
+  let readyReject;
+  const readyPromise = new Promise((resolve, reject) => {
+    readyResolve = resolve;
+    readyReject = reject;
+  });
 
+  const settleReadyOk = () => {
+    if (readySettled) return;
+    readySettled = true;
+    clearTimeout(readyTimer);
+    readyResolve();
+  };
+  const settleReadyErr = (err) => {
+    if (readySettled) return;
+    readySettled = true;
+    clearTimeout(readyTimer);
+    readyReject(err);
+  };
+
+  const readyTimer = setTimeout(() => {
+    settleReadyErr(
+      new Error(
+        `Timed out waiting 30000ms for gateway.ready.\nstdout:\n${stdoutTail}\nstderr:\n${stderrBuf}`
+      )
+    );
+  }, 30_000);
+
+  gatewayProc.once('error', (err) => {
+    settleReadyErr(new Error(`Gateway process error: ${err.message}\nstderr:\n${stderrBuf}`));
+  });
+
+  gatewayProc.once('exit', (code, signal) => {
+    const exitErr = new Error(
+      `Gateway exited unexpectedly (code=${code}, signal=${signal}).\nstdout:\n${stdoutTail}\nstderr:\n${stderrBuf}`
+    );
+    settleReadyErr(exitErr);
+    for (const [id, p] of pendingRequests.entries()) {
+      clearTimeout(p.timer);
+      pendingRequests.delete(id);
+      p.reject(exitErr);
+    }
+  });
+
+  let stdoutBuf = '';
   gatewayProc.stdout.on('data', (d) => {
-    const lines = d.toString().split('\n').filter(Boolean);
-    for (const line of lines) {
-      try {
-        const msg = JSON.parse(line);
-        if (msg.method === 'event' && msg.params?.type === 'gateway.ready') {
-          readyResolve();
-        } else if (msg.id && pendingRequests.has(msg.id)) {
-          const { resolve, reject } = pendingRequests.get(msg.id);
-          pendingRequests.delete(msg.id);
-          if (msg.error) {
-            const err = new Error(msg.error.message || 'RPC Error');
-            Object.assign(err, msg.error);
-            err.code = msg.error.code;
-            reject(err);
-          } else {
-            resolve(msg.result);
+    const text = d.toString();
+    stdoutTail = appendTail(stdoutTail, text);
+    stdoutBuf += text;
+    let nlIdx = stdoutBuf.indexOf('\n');
+    while (nlIdx !== -1) {
+      const line = stdoutBuf.slice(0, nlIdx).trim();
+      stdoutBuf = stdoutBuf.slice(nlIdx + 1);
+      if (line) {
+        try {
+          const msg = JSON.parse(line);
+          if (
+            msg.method === 'gateway.ready' ||
+            (msg.method === 'event' && msg.params?.type === 'gateway.ready')
+          ) {
+            settleReadyOk();
+          } else if (msg.id && pendingRequests.has(msg.id)) {
+            const p = pendingRequests.get(msg.id);
+            pendingRequests.delete(msg.id);
+            clearTimeout(p.timer);
+            if (msg.error) {
+              const err = new Error(msg.error.message || 'RPC Error');
+              Object.assign(err, msg.error);
+              err.code = msg.error.code;
+              p.reject(err);
+            } else {
+              p.resolve(msg.result);
+            }
           }
-        }
-      } catch {}
+        // gate-degrade: ignore non-JSON banner lines emitted on stdout before JSON-RPC frames
+        } catch {}
+      }
+      nlIdx = stdoutBuf.indexOf('\n');
     }
   });
 
@@ -153,8 +223,10 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
     assert.ok(Array.isArray(initialProjects), 'projects.list must return array');
 
     // 2.2 projects.create with dynamic isolated folder to avoid 5063 duplicate path collision
+    const baseWorkspace = process.platform === 'win32' ? 'D:\\workspace' : '/tmp/hermes-live-rpc';
+    const sep = process.platform === 'win32' ? '\\' : '/';
     const dynamicProjName = `Proj-${Date.now().toString(36)}`;
-    const dynamicPath = `D:\\workspace\\dyn-${Date.now()}`;
+    const dynamicPath = `${baseWorkspace}${sep}dyn-${Date.now()}`;
     const createRes = await projectService.createProject(
       {
         name: dynamicProjName,
@@ -184,7 +256,7 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
     assert.equal(projectService.getActiveProjectId(), createdId);
 
     // 2.6 projects.add_folder & 2.7 projects.remove_folder
-    const extraFolder = `D:\\workspace\\dyn-${Date.now()}-extra`;
+    const extraFolder = `${baseWorkspace}${sep}dyn-${Date.now()}-extra`;
     const addFolderOk = await projectService.addFolder(createdId, extraFolder, bridge);
     assert.equal(addFolderOk, true);
 

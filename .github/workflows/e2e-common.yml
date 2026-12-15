@@ -149,7 +149,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.e2e_real_gateway == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -264,14 +264,14 @@ jobs:
           set -euo pipefail
           CONTAINER_PY="$(docker exec hermes-real-gw sh -lc 'for p in /opt/hermes/.venv/bin/python /app/.venv/bin/python /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)" "$(command -v python 2>/dev/null || true)"; do [ -n "$p" ] && [ -x "$p" ] && "$p" -c "import tui_gateway" >/dev/null 2>&1 && { echo "$p"; exit 0; }; done; for p in $(find / -maxdepth 5 -name "python*" -type f 2>/dev/null); do [ -x "$p" ] && "$p" -c "import tui_gateway" >/dev/null 2>&1 && { echo "$p"; exit 0; }; done; exit 1')"
           CONTAINER_REPO="$(docker exec hermes-real-gw "$CONTAINER_PY" -c "import os, tui_gateway; print(os.path.dirname(os.path.dirname(tui_gateway.__file__)))")"
+          echo "Resolved CONTAINER_PY=${CONTAINER_PY} CONTAINER_REPO=${CONTAINER_REPO}"
           CONTAINER_ENTRY="${CONTAINER_REPO}/tui_gateway/entry.py"
           mkdir -p /tmp/hermes-gw-repo/tui_gateway
           : > /tmp/hermes-gw-repo/tui_gateway/entry.py
           printf '%s\n' '#!/usr/bin/env bash' "exec docker exec -i -e HERMES_HOME=/opt/data -e PYTHONPATH=\"$CONTAINER_REPO\" hermes-real-gw \"$CONTAINER_PY\" -u \"$CONTAINER_ENTRY\"" > /tmp/hermes-gw-python.sh
           chmod +x /tmp/hermes-gw-python.sh
-          TAP_OUT="$(HERMES_GATEWAY_PYTHON=/tmp/hermes-gw-python.sh HERMES_GATEWAY_REPO=/tmp/hermes-gw-repo node --test --test-reporter=tap packages/core/__tests__/rpc/live-gateway-real.test.mjs)"
-          printf '%s\n' "$TAP_OUT"
-          if printf '%s\n' "$TAP_OUT" | grep -qE '^ok [0-9]+ .*# SKIP'; then
+          HERMES_GATEWAY_PYTHON=/tmp/hermes-gw-python.sh HERMES_GATEWAY_REPO=/tmp/hermes-gw-repo timeout 180s node --test --test-reporter=tap packages/core/__tests__/rpc/live-gateway-real.test.mjs | tee /tmp/live-gateway-real.tap
+          if grep -qE '^ok [0-9]+ .*# SKIP' /tmp/live-gateway-real.tap; then
             echo "ERROR: live-gateway-real.test.mjs reported SKIP lines!" >&2
             exit 1
           fi

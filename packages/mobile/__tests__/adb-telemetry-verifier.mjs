@@ -246,20 +246,73 @@ async function main() {
   let spawnedEmulator = false;
   let cdp = null;
 
-  const waitForPid = async () => {
-    let pid = '';
-    const pidDeadline = Date.now() + 20_000;
-    while (Date.now() < pidDeadline && !pid) {
-      try {
-        pid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
-      // gate-degrade: app process may still be spawning during initial poll
-      } catch {
-        // retry
-      }
-      if (!pid) await sleep(400);
+  const launchActivityAndWaitPid = async ({ clearFirst = false, clearLogcat = false, context = 'launch' } = {}) => {
+    try {
+      adbExec(`shell am force-stop ${APP_ID}`, serial);
+    // gate-degrade: app may not be running prior to launch
+    } catch {}
+    await sleep(500);
+
+    if (clearFirst) {
+      adbExec(`shell pm clear ${APP_ID}`, serial);
+      await sleep(1200);
     }
-    assert.ok(pid, 'Android MainActivity process must be alive');
-    return pid;
+    if (clearLogcat) {
+      adbExec('logcat -c', serial);
+    }
+
+    let verifiedPid = '';
+    for (let attempt = 1; attempt <= 3 && !verifiedPid; attempt += 1) {
+      try {
+        adbExec(`shell am start -W -S -n ${APP_ID}/.MainActivity`, serial);
+      // gate-degrade: am start -W -S may throw transiently while ActivityManager settles after pm clear
+      } catch (err) {
+        console.warn(`[TTT-EMU-ANDROID] Attempt ${attempt}/3 (${context}) am start warning: ${err?.message || err}`);
+      }
+
+      let candidatePid = '';
+      const pidDeadline = Date.now() + 12_000;
+      while (Date.now() < pidDeadline && !candidatePid) {
+        try {
+          candidatePid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+        // gate-degrade: app process may still be spawning during initial poll
+        } catch {
+          // retry
+        }
+        if (!candidatePid) await sleep(400);
+      }
+
+      if (candidatePid) {
+        await sleep(600);
+        try {
+          const confirmedPid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+          if (confirmedPid) {
+            verifiedPid = confirmedPid;
+            break;
+          }
+        // gate-degrade: process may exit right after launch if pm clear teardown overlapped
+        } catch {}
+      }
+
+      console.warn(`[TTT-EMU-ANDROID] Attempt ${attempt}/3 (${context}): ${APP_ID} process not alive; retrying...`);
+      await sleep(1000);
+    }
+
+    if (!verifiedPid) {
+      let crashOut = '';
+      let actOut = '';
+      try {
+        crashOut = adbExec('logcat -d -b crash', serial).slice(-750);
+      // gate-degrade: best-effort diagnostic capture on launch failure
+      } catch {}
+      try {
+        actOut = adbExec('shell dumpsys activity activities', serial).slice(-750);
+      // gate-degrade: best-effort diagnostic capture on launch failure
+      } catch {}
+      const diag = `--- logcat crash ---\n${crashOut}\n--- activities ---\n${actOut}`;
+      assert.ok(verifiedPid, `Android MainActivity process must be alive (${context})\n${diag}`);
+    }
+    return verifiedPid;
   };
 
   const connectReadyWebView = async (pid) => {
@@ -349,11 +402,7 @@ async function main() {
       assert.equal(installOut.includes('Success'), true, `APK install failed: ${installOut}`);
     }
 
-    adbExec(`shell pm clear ${APP_ID}`, serial);
-    adbExec('logcat -c', serial);
-    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
-
-    const pid = await waitForPid();
+    const pid = await launchActivityAndWaitPid({ clearFirst: true, clearLogcat: true, context: 'initial-cold-launch' });
     await sleep(2000);
 
     const crashLog = adbExec('logcat -d -b crash', serial);
@@ -458,9 +507,7 @@ async function main() {
     cdp.assertCleanExceptions('accept + pause/resume flush');
     cdp.close();
     cdp = null;
-    adbExec(`shell am force-stop ${APP_ID}`, serial);
-    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
-    const pidAfterRestart = await waitForPid();
+    const pidAfterRestart = await launchActivityAndWaitPid({ clearFirst: false, context: 'force-stop-relaunch' });
     await sleep(2500);
 
     const stateAfterRestart = readSandboxJson(serial, 'files/telemetry-state.json');
@@ -504,9 +551,7 @@ async function main() {
     cdp.assertCleanExceptions('opt-out switch');
     cdp.close();
     cdp = null;
-    adbExec(`shell pm clear ${APP_ID}`, serial);
-    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
-    const pidDecline = await waitForPid();
+    const pidDecline = await launchActivityAndWaitPid({ clearFirst: true, context: 'decline-branch-relaunch' });
     await sleep(2000);
     cdp = await connectReadyWebView(pidDecline);
     await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
