@@ -202,7 +202,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
           disable-animations: true
-          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
+          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && FLUX_ANDROID_SKIP_REINSTALL=1 timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
 
       - name: Upload Android emulator screenshot
         if: always()

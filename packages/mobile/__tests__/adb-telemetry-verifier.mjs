@@ -315,20 +315,39 @@ async function main() {
     adbExec(`reverse tcp:${collectorPort} tcp:${collectorPort}`, serial);
     adbExec(`reverse tcp:${gwPort} tcp:${gwPort}`, serial);
 
-    console.log(`[TTT-EMU-ANDROID] Installing debug APK on ${serial}...`);
-    let installOut = '';
     try {
-      installOut = adbExec(`install -r "${APK_PATH}"`, serial);
-    } catch (installErr) {
-      const msg = String(installErr?.message || installErr);
-      if (/INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(msg)) {
-        try { adbExec(`uninstall ${APP_ID}`, serial); } catch {}
-        installOut = adbExec(`install "${APK_PATH}"`, serial);
-      } else {
-        throw installErr;
-      }
+      adbExec(`shell am force-stop ${APP_ID}`, serial);
+    // gate-degrade: app may not be running before telemetry verifier install check
+    } catch {}
+
+    let skipInstall = false;
+    if (process.env.FLUX_ANDROID_SKIP_REINSTALL === '1') {
+      try {
+        const pmOut = adbExec(`shell pm path ${APP_ID}`, serial);
+        if (pmOut.includes('package:')) {
+          skipInstall = true;
+          console.log(`[TTT-EMU-ANDROID] Reusing already-installed ${APP_ID} on ${serial} (FLUX_ANDROID_SKIP_REINSTALL=1).`);
+        }
+      // gate-degrade: fallback to fresh install when pm path check fails
+      } catch {}
     }
-    assert.equal(installOut.includes('Success'), true, `APK install failed: ${installOut}`);
+
+    if (!skipInstall) {
+      console.log(`[TTT-EMU-ANDROID] Installing debug APK on ${serial}...`);
+      let installOut = '';
+      try {
+        installOut = adbExec(`install -r "${APK_PATH}"`, serial);
+      } catch (installErr) {
+        const msg = String(installErr?.message || installErr);
+        if (/INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(msg)) {
+          try { adbExec(`uninstall ${APP_ID}`, serial); } catch {}
+          installOut = adbExec(`install "${APK_PATH}"`, serial);
+        } else {
+          throw installErr;
+        }
+      }
+      assert.equal(installOut.includes('Success'), true, `APK install failed: ${installOut}`);
+    }
 
     adbExec(`shell pm clear ${APP_ID}`, serial);
     adbExec('logcat -c', serial);

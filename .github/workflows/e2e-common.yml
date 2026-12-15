@@ -262,7 +262,7 @@ jobs:
           E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
         run: |
           set -euo pipefail
-          CONTAINER_PY="$(docker exec hermes-real-gw sh -lc 'readlink -f /proc/1/exe 2>/dev/null || command -v python3 || command -v python')"
+          CONTAINER_PY="$(docker exec hermes-real-gw sh -lc 'for p in /opt/hermes/.venv/bin/python /app/.venv/bin/python /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)" "$(command -v python 2>/dev/null || true)"; do [ -n "$p" ] && [ -x "$p" ] && "$p" -c "import tui_gateway" >/dev/null 2>&1 && { echo "$p"; exit 0; }; done; for p in $(find / -maxdepth 5 -name "python*" -type f 2>/dev/null); do [ -x "$p" ] && "$p" -c "import tui_gateway" >/dev/null 2>&1 && { echo "$p"; exit 0; }; done; exit 1')"
           CONTAINER_REPO="$(docker exec hermes-real-gw "$CONTAINER_PY" -c "import os, tui_gateway; print(os.path.dirname(os.path.dirname(tui_gateway.__file__)))")"
           CONTAINER_ENTRY="${CONTAINER_REPO}/tui_gateway/entry.py"
           mkdir -p /tmp/hermes-gw-repo/tui_gateway
