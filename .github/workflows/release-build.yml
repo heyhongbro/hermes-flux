@@ -2,7 +2,7 @@ name: Release Build & Signing
 
 # 设计意图：
 #   为 Android / iOS(侧载) / macOS / Windows / Linux 提供统一的版本校验、正式签名与公证、
-#   以及原子化 GitHub Releases + 官网 Cloudflare Pages 同步流水线。
+#   以及原子化 GitHub Releases 发布流水线。
 
 on:
   push:
@@ -300,7 +300,7 @@ jobs:
             packages/desktop/release/app-linux/latest-linux.yml
 
   publish:
-    name: Publish · GitHub Release & Sync Website
+    name: Publish · GitHub Release
     needs: [verify-version, android, ios, macos, windows, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -319,10 +319,9 @@ jobs:
           path: dist-release/staging
           merge-multiple: true
 
-      - name: Publish atomic GitHub Release and trigger website deploy hook
+      - name: Publish atomic GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FLUX_UPDATE_ORIGIN: ${{ vars.FLUX_UPDATE_ORIGIN || 'https://www.hermesflux.com' }}
           FLUX_MIN_SUPPORTED_VERSION: ${{ vars.FLUX_MIN_SUPPORTED_VERSION || '0.1.0' }}
-          WEBSITE_DEPLOY_HOOK: ${{ secrets.WEBSITE_DEPLOY_HOOK || '' }}
         run: node scripts/release/publish-github-release.mjs

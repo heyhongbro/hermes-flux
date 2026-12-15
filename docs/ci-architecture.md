@@ -15,7 +15,7 @@
 
 ---
 
-## 2. Workflow Inventory (All 8 Workflows)
+## 2. Workflow Inventory (All 7 Workflows)
 
 | Workflow File | Purpose | Primary Triggers | Runners |
 | --- | --- | --- | --- |
@@ -24,8 +24,7 @@
 | `e2e-os-shells.yml` | Electron Desktop (`ubuntu-latest`, `windows-latest`), Electron macOS (`macos-latest`), Android Emulator WebView CDP, iOS Simulator locale E2E | `push` (`main`, `dev/**`), `pull_request` (`main`, `dev/**`, incl. `labeled`: `e2e-macos`/`e2e-ios`), `workflow_dispatch` | `ubuntu-latest`, `windows-latest`, `macos-latest` |
 | `pr-ui-preview.yml` | Scoped PR UI visual preview rendering & sticky comment posting (`ui_preview` or `ui-preview` label) | `pull_request` (`main`, `dev/**`, incl. `labeled`), `workflow_dispatch` | `ubuntu-latest` |
 | `nightly.yml` | Full Stryker mutation across all 45 registered domains (sharded by `buildCommand`), Nightly macOS/iOS E2E, and cross-repo Cloud+POP+Gateway L4 dispatch (`dispatch-real-cloud`) | `push` (`main` for L4), `pull_request` (`main` + `e2e-cloud` label), `schedule` (`0 19 * * *`), `workflow_dispatch` | `ubuntu-latest`, `macos-latest` |
-| `release-build.yml` | Tag version alignment check, signed Android/iOS/macOS/Windows/Linux artifacts, atomic GitHub Release & website sync | `push` (tags `v*.*.*`), `workflow_dispatch` | `ubuntu-latest`, `windows-latest`, `macos-latest` |
-| `release-sync-site.yml` | Re-sync Cloudflare Pages website & manifest when a GitHub Release is edited, deleted, or unpublished | `release` (`edited`, `deleted`, `unpublished`), `workflow_dispatch` | `ubuntu-latest` |
+| `release-build.yml` | Tag version alignment check, signed Android/iOS/macOS/Windows/Linux artifacts, and atomic GitHub Release | `push` (tags `v*.*.*`), `workflow_dispatch` | `ubuntu-latest`, `windows-latest`, `macos-latest` |
 | `external-pr-policy.yml` | Enforce Issues-Only policy on external fork PRs (`pull_request_target` without checkout; allows collaborators & same-repo branches) | `pull_request_target` (`opened`, `reopened`) | `ubuntu-latest` |
 
 ---
@@ -57,7 +56,6 @@
 | `GITHUB_TOKEN` | `release-build.yml`, `external-pr-policy.yml` | Ephemeral Actions token for GitHub Release upload & PR policy comment/close | Auto-rotated per job by GitHub |
 | `FLUX_CLOUD_DISPATCH_TOKEN` | `nightly.yml` | Fine-grained PAT (`actions:write` / `contents:write`) dispatching `e2e-client-pr` to `flux-cloud-platform` (`push: main`, Nightly, `e2e-cloud` label, manual) | 90 days · Repo Owner |
 | `CLOUDFLARE_R2_*` *(optional)* | `pr-ui-preview.yml` | R2 preview-only credentials (`ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PUBLIC_BASE_URL`) isolated from `www.hermesflux.com` with 14d TTL; falls back cleanly to Actions artifacts if unset | 180 days · Repo Owner |
-| `WEBSITE_DEPLOY_HOOK` | `release-build.yml`, `release-sync-site.yml` | Cloudflare Pages deploy webhook URL | 180 days or on leak · Repo Owner |
 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `release-build.yml` | Android APK release keystore & credentials | Annual / on compromise · Release Maintainer |
 | `CSC_LINK`, `CSC_KEY_PASSWORD`, `CSC_NAME`, `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | `release-build.yml` | macOS Developer ID code signing & Apple notarization | Annual cert / 180d API key · Release Maintainer |
 | `AZURE_SIGNING_*`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `WIN_CSC_*` | `release-build.yml` | Windows Azure Trusted Signing / Authenticode PFX signing | 180d client secret / annual cert · Release Maintainer |

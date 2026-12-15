@@ -17,7 +17,6 @@ import {
   verifyRepoVersionAlignment,
   REPO_ROOT,
 } from '../release/release-manifests.mjs';
-import { triggerCloudflareDeployHook } from '../release/trigger-site-deploy.mjs';
 
 test('assertReleaseVersionAlignment verifies tag and workspace versions', () => {
   assert.deepEqual(
@@ -152,27 +151,6 @@ test('buildReleaseManifest, buildAltStoreSource, buildSha256Sums & generateRelea
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
-
-test('triggerCloudflareDeployHook skips when unset, validates https, and retries transient errors', async () => {
-  const skipped = await triggerCloudflareDeployHook({ hookUrl: '' });
-  assert.equal(skipped.skipped, true);
-
-  await assert.rejects(() => triggerCloudflareDeployHook({ hookUrl: 'http://insecure.example/hook' }), /https/);
-  await assert.rejects(() => triggerCloudflareDeployHook({ hookUrl: 'bad-url' }), /valid URL/);
-
-  let calls = 0;
-  const ok = await triggerCloudflareDeployHook({
-    hookUrl: 'https://api.cloudflare.com/client/v4/pages/webhooks/deploy_hooks/test',
-    retryDelayMs: 0,
-    fetchImpl: async () => {
-      calls += 1;
-      if (calls === 1) return { ok: false, status: 502 };
-      return { ok: true, status: 200 };
-    },
-  });
-  assert.equal(ok.triggered, true);
-  assert.equal(ok.attempts, 2);
 });
 
 test('generateReleaseOutputs recursively collects nested Windows artifacts under app-win/ and app-win-portable/', () => {

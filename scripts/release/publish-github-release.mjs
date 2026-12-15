@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * 原子化发布 GitHub Release 并同步触发官网 Cloudflare Pages 构建。
+ * 原子化发布 GitHub Release 与多端更新元数据。
  *
  * 【执行流程】
  *   1. 拉取上一版 `manifest.json` 与 `altstore-source.json`（首次发布允许不存在）；
  *   2. 生成 `manifest.json`、`altstore-source.json`、`SHA256SUMS.txt` 与重写后的 `latest*.yml`；
  *   3. 先建 Draft Release -> 上传全量二进制与元数据 -> 校验远端资产数量 -> 一次性公开；
- *   4. 轮询确认 GitHub `releases/latest` 已指向当前 tag；
- *   5. 触发 `WEBSITE_DEPLOY_HOOK` 重建 `hermes-flux-site`。
+ *   4. 轮询确认 GitHub `releases/latest` 已指向当前 tag。
  */
 
 import { spawnSync } from 'node:child_process';
@@ -20,7 +19,6 @@ import {
   isPrereleaseTag,
   verifyRepoVersionAlignment,
 } from './release-manifests.mjs';
-import { triggerCloudflareDeployHook } from './trigger-site-deploy.mjs';
 
 function runGh(args) {
   const res = spawnSync('gh', args, { encoding: 'utf8' });
@@ -146,7 +144,7 @@ async function main() {
   if (prerelease) {
     runGh(['release', 'edit', aligned.tag, '--repo', repo, '--draft=false', '--prerelease', '--latest=false']);
     console.log(
-      `✔ Published pre-release ${aligned.tag} (${generated.artifactCount} artifacts). Skipped latest/site sync.`,
+      `✔ Published pre-release ${aligned.tag} (${generated.artifactCount} artifacts). Skipped latest promotion.`,
     );
     return;
   }
@@ -157,12 +155,7 @@ async function main() {
     console.warn(`! Warning: GitHub releases/latest did not reflect ${aligned.tag} within timeout`);
   }
 
-  const hookResult = await triggerCloudflareDeployHook();
-  console.log(
-    `✔ Published ${aligned.tag} (${generated.artifactCount} artifacts). Site hook: ${
-      hookResult.skipped ? 'skipped' : `HTTP ${hookResult.status}`
-    }`,
-  );
+  console.log(`✔ Published ${aligned.tag} (${generated.artifactCount} artifacts).`);
 }
 
 main().catch((err) => {
