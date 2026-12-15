@@ -1232,3 +1232,107 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
     slug: '',
   }).title, 'nonexistent.missing.key');
 });
+
+test('AutomationDashboard toggles isOpen true -> false -> true without React hooks mismatch (#300)', () => {
+  setLocale('en');
+  const slots = new Map();
+  function resolve(node, key = 'root') {
+    if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return node;
+    if (Array.isArray(node)) return node.map((item, idx) => resolve(item, `${key}[${idx}]`));
+    if (typeof node !== 'object') return node;
+    const elType = node.type;
+    if (typeof elType === 'symbol') {
+      return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
+    }
+    if (elType && typeof elType === 'object' && (elType.$$typeof === Symbol.for('react.context') || elType.$$typeof === Symbol.for('react.provider'))) {
+      const ctx = elType._context ?? elType;
+      const prevVal = ctx._currentValue;
+      ctx._currentValue = node.props?.value;
+      try {
+        return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.ctx`) } };
+      } finally {
+        ctx._currentValue = prevVal;
+      }
+    }
+    const innerType = elType && typeof elType === 'object' && elType.$$typeof === Symbol.for('react.memo') ? elType.type : elType;
+    const compFn = innerType && typeof innerType === 'object' && innerType.$$typeof === Symbol.for('react.forward_ref')
+      ? (p) => innerType.render(p, p.ref ?? node.ref ?? null)
+      : typeof innerType === 'function' ? innerType : null;
+    if (compFn) {
+      const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
+      let slot = slots.get(scopedKey);
+      if (!slot) { slot = { hooks: null, state: [] }; slots.set(scopedKey, slot); }
+      const order = [];
+      let idx = 0;
+      const pushHook = (kind, initFn) => {
+        const cur = idx++;
+        order.push(kind);
+        if (slot.hooks && slot.hooks[cur] !== kind) {
+          throw new Error(`Rendered different hooks than previous render at ${scopedKey}#${cur}: expected ${slot.hooks[cur]}, got ${kind}`);
+        }
+        return initFn(cur);
+      };
+      const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      const prevH = internals.H;
+      internals.H = {
+        useState(init) {
+          return pushHook('useState', (i) => {
+            if (i >= slot.state.length) slot.state.push(typeof init === 'function' ? init() : init);
+            return [slot.state[i], (n) => { slot.state[i] = typeof n === 'function' ? n(slot.state[i]) : n; }];
+          });
+        },
+        useReducer(red, arg, init) {
+          return pushHook('useReducer', (i) => {
+            if (i >= slot.state.length) slot.state.push(init ? init(arg) : arg);
+            return [slot.state[i], (a) => { slot.state[i] = red(slot.state[i], a); }];
+          });
+        },
+        useImperativeHandle() { pushHook('useImperativeHandle', (i) => { if (i >= slot.state.length) slot.state.push(undefined); }); },
+        useTransition: () => pushHook('useTransition', (i) => { if (i >= slot.state.length) slot.state.push([false, (fn) => fn()]); return slot.state[i]; }),
+        useDeferredValue: (v) => pushHook('useDeferredValue', (i) => { if (i >= slot.state.length) slot.state.push(v); return v; }),
+        use: (u) => u?._currentValue,
+        useRef(init) {
+          return pushHook('useRef', (i) => {
+            if (i >= slot.state.length) slot.state.push({ current: init });
+            return slot.state[i];
+          });
+        },
+        useMemo(f, d) {
+          return pushHook('useMemo', (i) => {
+            if (i >= slot.state.length) slot.state.push({ value: f(), deps: d });
+            else if (!d || d.some((v, j) => !Object.is(v, slot.state[i].deps?.[j]))) slot.state[i] = { value: f(), deps: d };
+            return slot.state[i].value;
+          });
+        },
+        useCallback: (cb) => pushHook('useCallback', (i) => { if (i >= slot.state.length) slot.state.push(cb); return cb; }),
+        useEffect() { pushHook('useEffect', (i) => { if (i >= slot.state.length) slot.state.push(undefined); }); },
+        useLayoutEffect() { pushHook('useLayoutEffect', (i) => { if (i >= slot.state.length) slot.state.push(undefined); }); },
+        useInsertionEffect() { pushHook('useInsertionEffect', (i) => { if (i >= slot.state.length) slot.state.push(undefined); }); },
+        useDebugValue() {},
+        useId: () => pushHook('useId', (i) => { if (i >= slot.state.length) slot.state.push(`id-${scopedKey}`); return slot.state[i]; }),
+        useContext: (c) => c?._currentValue,
+        useSyncExternalStore: (_s, g) => pushHook('useSyncExternalStore', (i) => { if (i >= slot.state.length) slot.state.push(undefined); return g(); }),
+      };
+      try {
+        const rendered = compFn(node.props);
+        if (!slot.hooks) {
+          slot.hooks = order;
+        } else {
+          assert.equal(order.length, slot.hooks.length, `Rendered fewer/more hooks at ${scopedKey}`);
+        }
+        return resolve(rendered, `${scopedKey}>`);
+      } finally {
+        internals.H = prevH;
+      }
+    }
+    return node.props?.children !== undefined ? { ...node, props: { ...node.props, children: resolve(node.props.children, key) } } : node;
+  }
+
+  const actions = makeActions();
+  const openTree = resolve(React.createElement(AutomationDashboard, { snapshot: makeSnapshot({ isOpen: true }), actions }));
+  assert.ok(openTree);
+  const closedTree = resolve(React.createElement(AutomationDashboard, { snapshot: makeSnapshot({ isOpen: false }), actions }));
+  assert.equal(closedTree, null);
+  const reopenedTree = resolve(React.createElement(AutomationDashboard, { snapshot: makeSnapshot({ isOpen: true }), actions }));
+  assert.ok(reopenedTree);
+});

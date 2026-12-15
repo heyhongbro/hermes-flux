@@ -673,3 +673,143 @@ test('desktopCacheBridge branches: time formatting, toolCall statuses, multi-gat
   assert.equal(migratedSnap.avatars['gw_1:plainbot'], 'data:3');
   assert.equal(cacheCalls.clearedLegacy, 1);
 });
+
+test('onAddGateway: single direct gateway merging 2nd endpoint syncs pool without page reload', async () => {
+  clearRuntimeGatewaySecrets();
+  let configs = [];
+  const state = makeBaseAppState({ gatewayUrl: '' });
+  const legacyDrafts = [];
+  const syncCalls = [];
+
+  const ctrl = createSettingsGatewayController({
+    getState: () => state,
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    getDesktopApi: () => ({
+      getGatewaySecret: async () => null,
+      setGatewaySecret: async () => true,
+      deleteGatewaySecret: async () => true,
+    }),
+    testConnection: async () => ({ ok: true, installId: 'inst_single_merge' }),
+    connect: async () => {},
+    disconnect: () => {},
+    syncConfiguredGateways: async (opts) => {
+      syncCalls.push(opts);
+    },
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (task) => task(),
+    applyLegacyGatewayDraft: (d) => legacyDrafts.push(d),
+  });
+
+  const res1 = await ctrl.actions.onAddGateway({
+    name: 'PrimaryLAN',
+    url: 'http://127.0.0.1:19001',
+    username: 'u',
+    password: 'p',
+    profileName: 'default',
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(configs.length, 1);
+  assert.equal(legacyDrafts.length, 1, '1st single direct endpoint still triggers applyLegacyGatewayDraft');
+  assert.equal(syncCalls.length, 0);
+
+  const res2 = await ctrl.actions.onAddGateway({
+    name: 'BackupLAN',
+    url: 'http://127.0.0.1:19002',
+    username: 'u',
+    password: 'p',
+    profileName: 'default',
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(configs.length, 1, 'same installId merges into 1 gateway config');
+  assert.equal(configs[0].endpoints.length, 2, 'merged config holds both direct endpoints');
+  assert.equal(legacyDrafts.length, 1, 'merging 2nd endpoint must NOT fall back to applyLegacyGatewayDraft');
+  assert.equal(syncCalls.length, 1, 'merging 2nd endpoint on single gateway must sync GatewayConnectionPool');
+  assert.deepEqual(syncCalls[0].connectIds, [configs[0].id]);
+  assert.equal(syncCalls[0].configs[0].endpoints.length, 2);
+});
+
+test('settingsRelayActions: refreshStatus does not false-trigger hasStaleCloud on relay_ prefixed configs and coalesces concurrent loads', async () => {
+  let statusCalls = 0;
+  let syncCalls = 0;
+  let resolveStatus;
+  let configs = [
+    {
+      id: 'relay_inst_1',
+      name: 'Relay One',
+      url: 'https://inst_1.relay.hermes.internal',
+      enabled: true,
+      routeKind: 'relay',
+      relay: { instanceId: 'inst_1', gwPubKey: 'a'.repeat(64) },
+    },
+  ];
+  const state = {
+    gatewayUrl: '',
+    username: '',
+    password: '',
+    profileName: 'default',
+    lang: 'en',
+    settingsGatewayId: 'relay_inst_1',
+    settingsProfiles: { status: 'idle' },
+  };
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayGetAccountStatus: () => {
+        statusCalls += 1;
+        return new Promise((r) => {
+          resolveStatus = r;
+        });
+      },
+    }),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: async () => {
+      syncCalls += 1;
+    },
+    applyLegacyGatewayDraft: () => {},
+    connect: async () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  // Concurrent ensureLoaded(true) calls coalesce onto one relayGetAccountStatus call
+  const p1 = ctrl.ensureLoaded(true);
+  const p2 = ctrl.ensureLoaded(true);
+  assert.equal(statusCalls, 1);
+  resolveStatus({
+    loggedIn: true,
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    deviceId: 'dev_1',
+    clientPubKeyHex: 'b'.repeat(64),
+    instances: [
+      {
+        instanceId: 'inst_1',
+        hostname: 'relay-1',
+        gwPubKeyHex: 'a'.repeat(64),
+        online: true,
+        activePopHealthy: true,
+        devices: [],
+      },
+    ],
+    devices: [],
+  });
+  await Promise.all([p1, p2]);
+  assert.equal(syncCalls, 0, 'matching relay_inst_1 must not falsely trigger hasStaleCloud sync');
+
+  // Subsequent non-forced ensureLoaded(false) stays cached
+  await ctrl.ensureLoaded(false);
+  assert.equal(statusCalls, 1);
+  assert.equal(syncCalls, 0);
+});

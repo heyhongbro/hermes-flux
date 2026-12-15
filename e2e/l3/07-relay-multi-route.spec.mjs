@@ -117,9 +117,6 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
       await assertLayoutIntegrity(page, '[data-testid="gateway-settings-panel"]');
       await closeSettingsDialog(page);
 
-      // Reload so GatewayConnectionPool hydrates the persisted 2-endpoint Direct x2 config
-      // (Note: onAddGateway currently skips syncConfiguredGateways when merging a 2nd endpoint onto a single gateway)
-      await page.reload();
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 15_000 });
 
       // 4. Send a prompt on the currently elected active endpoint, then shut that active endpoint down

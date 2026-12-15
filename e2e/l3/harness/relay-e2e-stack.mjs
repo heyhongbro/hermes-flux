@@ -136,24 +136,19 @@ async function aesGcmDec(keyBytes, nonceBytes, ad, ct) {
   return new Uint8Array(out);
 }
 
-/**
- * Starts a deterministic local Relay full-stack test environment:
- *   1. Ephemeral Hermes Gateway (HTTP Auth/REST + JSON-RPC 2.0 WebSocket)
- *   2. Real Noise_IK + Yamux POP WebSocket server bridging decrypted streams to the Gateway
- *   3. Ephemeral Relay Control Plane (login, /v1/me, /devices, /v1/scheduler/assign, route updates)
- */
-export async function startRelayE2EStack(opts = {}) {
-  const email = opts.email ?? 'e2e-relay@hermesflux.test';
-  const password = opts.password ?? 'relay-e2e-pass';
-  const gatewayPassword = opts.gatewayPassword ?? 'relay-e2e-gw-pass';
-  const gatewayUsername = opts.gatewayUsername ?? 'admin';
-  const instanceId = opts.instanceId ?? 'inst_relay_e2e';
-  const displayName = opts.displayName ?? 'RelayE2EGW';
-  const routePolicyStart = opts.routePolicy ?? 'relay-only';
+async function startRelayInstancePop(spec) {
+  const gatewayPassword = spec.gatewayPassword ?? 'relay-e2e-gw-pass';
+  const gatewayUsername = spec.gatewayUsername ?? 'admin';
+  const instanceId = spec.instanceId ?? `inst_${crypto.randomBytes(4).toString('hex')}`;
+  const displayName = spec.displayName ?? 'RelayE2EGW';
+  const hostname = spec.hostname ?? `${instanceId}.local`;
+  const gwTag = spec.gatewayTag ?? spec.gatewayOptions?.tag ?? 'RelayE2E';
+  const installId = spec.installId ?? spec.gatewayOptions?.installId ?? `install_${instanceId}`;
 
   const gw = await createEphemeralGateway({
-    tag: 'RelayE2E',
-    installId: 'install_relay_e2e',
+    ...(spec.gatewayOptions || {}),
+    tag: gwTag,
+    installId,
     username: gatewayUsername,
     password: gatewayPassword,
   });
@@ -162,16 +157,19 @@ export async function startRelayE2EStack(opts = {}) {
   const gwPubKeyHex = bytesToHex(gwKp.publicKeyRaw);
   const authorizedClients = new Map(); // pubKeyHex -> deviceRecord
   const stats = {
-    logins: 0,
     assigns: 0,
     noiseHandshakes: 0,
     httpRequests: 0,
     wsOpens: 0,
     wsMessages: 0,
-    otpRequests: [],
   };
 
-  // --- 1. Noise_IK + Yamux POP WebSocket server ---
+  let currentRoutePolicy = spec.routePolicy ?? 'relay-only';
+  let currentEndpoints = [
+    { id: `ep_direct_${instanceId}`, kind: 'public', url: gw.baseUrl, priority: 1, enabled: true },
+  ];
+  let currentDisplayName = displayName;
+
   const popSockets = new Set();
   const popServer = http.createServer((_req, res) => {
     res.writeHead(404);
@@ -205,9 +203,9 @@ export async function startRelayE2EStack(opts = {}) {
     let respSend = null;
     let respRecv = null;
     const respParser = new YamuxParser();
-    const httpStreams = new Map(); // streamId -> { head, chunks }
-    const wsStreams = new Map(); // streamId -> WebSocket
-    const streamAccumulators = new Map(); // streamId -> SubstreamFrameAccumulator
+    const httpStreams = new Map();
+    const wsStreams = new Map();
+    const streamAccumulators = new Map();
     let queue = Promise.resolve();
 
     const sendTunnelFrame = (body) => {
@@ -336,7 +334,7 @@ export async function startRelayE2EStack(opts = {}) {
             attachmentWarnBytes: 25_000_000,
           },
         });
-        sendTunnelFrame({ kind: 'authAck', value: { ok: true, popId: 'pop-ci-1', errorCode: '' } });
+        sendTunnelFrame({ kind: 'authAck', value: { ok: true, popId: `pop-${instanceId}`, errorCode: '' } });
         return;
       }
       if (tf.body?.kind === 'connectReq') {
@@ -349,7 +347,6 @@ export async function startRelayE2EStack(opts = {}) {
         const encS = msg1.subarray(32, 80);
         const encP1 = msg1.subarray(80, 96);
 
-        // Identify authorized client key from latest device registration or try all authorized keys
         const candidates = [...authorizedClients.keys()];
         let matchedClientPub = null;
         let decryptedSI = null;
@@ -384,6 +381,7 @@ export async function startRelayE2EStack(opts = {}) {
             finalH = h;
             finalCk = ck;
             break;
+          // gate-degrade: try next authorized client key during Noise_IK handshake candidate scan
           } catch {
             // try next authorized client key
           }
@@ -460,6 +458,7 @@ export async function startRelayE2EStack(opts = {}) {
               if (upstreamWs) {
                 try {
                   upstreamWs.close(p.value.code || 1000, p.value.reason || '');
+                // gate-degrade: ignore close errors when upstream WebSocket is already torn down
                 } catch {}
               }
             }
@@ -487,6 +486,7 @@ export async function startRelayE2EStack(opts = {}) {
             const full = fragChunks.length === 1 ? fragChunks[0] : Buffer.concat(fragChunks);
             fragChunks = [];
             queue = queue.then(() => handleTunnelBytes(new Uint8Array(full))).catch(() => {
+              // gate-degrade: tear down POP socket on malformed or failed tunnel frame processing
               try { socket.destroy(); } catch {}
             });
           }
@@ -497,6 +497,7 @@ export async function startRelayE2EStack(opts = {}) {
     socket.on('close', () => {
       popSockets.delete(socket);
       for (const uws of wsStreams.values()) {
+        // gate-degrade: ignore upstream WS close errors during POP disconnect cleanup
         try { uws.close(); } catch {}
       }
       wsStreams.clear();
@@ -507,12 +508,57 @@ export async function startRelayE2EStack(opts = {}) {
   const popPort = popServer.address().port;
   const popWsUrl = `ws://127.0.0.1:${popPort}/v1/tunnel/client`;
 
-  // --- 2. Ephemeral Control Plane HTTP server ---
-  let currentRoutePolicy = routePolicyStart;
-  let currentEndpoints = [
-    { id: 'ep_direct_ci', kind: 'public', url: gw.baseUrl, priority: 1, enabled: true },
-  ];
-  let currentDisplayName = displayName;
+  return {
+    instanceId,
+    hostname,
+    displayName,
+    gateway: gw,
+    gatewayUsername,
+    gatewayPassword,
+    gwPubKeyHex,
+    popPort,
+    popWsUrl,
+    authorizedClients,
+    stats,
+    getRoutePolicy: () => currentRoutePolicy,
+    setRoutePolicy: (pol) => { currentRoutePolicy = pol; },
+    getEndpoints: () => currentEndpoints,
+    setEndpoints: (eps) => { currentEndpoints = eps; },
+    getDisplayName: () => currentDisplayName,
+    setDisplayName: (name) => { currentDisplayName = name; },
+    getStats: () => ({ ...stats }),
+    close: async () => {
+      for (const s of popSockets) {
+        // gate-degrade: ignore socket destroy errors during POP shutdown
+        try { s.destroy(); } catch {}
+      }
+      popServer.closeAllConnections?.();
+      await Promise.all([
+        new Promise((r) => popServer.close(() => r(undefined))),
+        gw.close(),
+      ]);
+    },
+  };
+}
+
+/**
+ * Starts a deterministic local Relay full-stack test environment supporting N simultaneous
+ * Relay instances (each with its own Ephemeral Gateway, X25519 Noise_IK key, and Yamux POP)
+ * registered on one shared Ephemeral Cloud Control Plane.
+ */
+export async function startMultiRelayE2EStack(opts = {}) {
+  const email = opts.email ?? 'e2e-relay@hermesflux.test';
+  const password = opts.password ?? 'relay-e2e-pass';
+  const instanceSpecs = Array.isArray(opts.instances) && opts.instances.length > 0
+    ? opts.instances
+    : [
+        { instanceId: 'inst_relay_a', displayName: 'Relay Alpha', gatewayTag: 'RelayA' },
+        { instanceId: 'inst_relay_b', displayName: 'Relay Beta', gatewayTag: 'RelayB' },
+      ];
+
+  const pops = await Promise.all(instanceSpecs.map((spec) => startRelayInstancePop(spec)));
+  const byInstanceId = new Map(pops.map((p) => [p.instanceId.toLowerCase(), p]));
+  const cpStats = { logins: 0, otpRequests: [] };
   const userId = 'usr_relay_e2e';
   const sessions = new Set();
 
@@ -548,7 +594,7 @@ export async function startRelayE2EStack(opts = {}) {
         ? body.locale.trim()
         : String(req.headers['accept-language'] || '').split(',')[0]?.split(';')[0]?.trim() || '';
       const resolvedLocale = /^zh(?:$|[-_])/i.test(rawLocale) ? 'zh-CN' : 'en-US';
-      stats.otpRequests.push({
+      cpStats.otpRequests.push({
         email: String(body.email || '').trim().toLowerCase(),
         locale: typeof body.locale === 'string' ? body.locale.trim() : '',
         acceptLanguage: String(req.headers['accept-language'] || ''),
@@ -574,7 +620,7 @@ export async function startRelayE2EStack(opts = {}) {
     }
 
     if (req.method === 'POST' && p === '/v1/auth/login') {
-      stats.logins += 1;
+      cpStats.logins += 1;
       const body = await readJsonReqBody(req);
       if (String(body.email || '').trim().toLowerCase() !== email || String(body.password || '') !== password) {
         return send(401, { error: 'INVALID_CREDENTIALS' });
@@ -607,7 +653,7 @@ export async function startRelayE2EStack(opts = {}) {
     }
 
     if (req.method === 'GET' && p === '/v1/me') {
-      const devices = [...authorizedClients.values()];
+      const allDevices = pops.flatMap((inst) => [...inst.authorizedClients.values()]);
       return send(200, {
         ok: true,
         user: {
@@ -620,79 +666,88 @@ export async function startRelayE2EStack(opts = {}) {
           createdAtMs: 1,
         },
         usage: { monthlyBytes: 0, limitBytes: 10 * 1024 * 1024 * 1024 },
-        devices,
-        instances: [
-          {
-            instanceId,
-            installId: gw.installId,
-            hostname: 'relay-e2e.local',
-            displayName: currentDisplayName,
-            gwPubKeyHex,
-            keyEpoch: 1,
-            hasRelay: true,
-            endpoints: currentEndpoints,
-            routePolicy: currentRoutePolicy,
-            activePopId: 'pop-ci-1',
-            standbyPopId: null,
-            activePopRegion: 'ci-local',
-            activePopHealthy: true,
-            online: true,
-            lastSeenMs: Date.now(),
-            devices,
-          },
-        ],
+        devices: allDevices,
+        instances: pops.map((inst) => ({
+          instanceId: inst.instanceId,
+          installId: inst.gateway.installId,
+          hostname: inst.hostname,
+          displayName: inst.getDisplayName(),
+          gwPubKeyHex: inst.gwPubKeyHex,
+          keyEpoch: 1,
+          hasRelay: true,
+          endpoints: inst.getEndpoints(),
+          routePolicy: inst.getRoutePolicy(),
+          activePopId: `pop-${inst.instanceId}`,
+          standbyPopId: null,
+          activePopRegion: 'ci-local',
+          activePopHealthy: true,
+          online: true,
+          lastSeenMs: Date.now(),
+          devices: [...inst.authorizedClients.values()],
+        })),
       });
     }
 
     const authDevMatch = /^\/v1\/instances\/([^/]+)\/devices$/.exec(p);
     if (req.method === 'POST' && authDevMatch) {
+      const targetId = decodeURIComponent(authDevMatch[1]).toLowerCase();
+      const target = byInstanceId.get(targetId) ?? pops[0];
       const body = await readJsonReqBody(req);
       const pubHex = String(body.client_pub_key_hex || '').trim().toLowerCase();
       const dev = {
         deviceId: String(body.device_id || `dev_${crypto.randomBytes(6).toString('hex')}`),
         userId,
-        instanceId,
+        instanceId: target.instanceId,
         clientPubKeyHex: pubHex,
         label: String(body.label || 'e2e-client'),
         revokedAtMs: null,
         revocationEpoch: 0,
       };
-      authorizedClients.set(pubHex, dev);
+      target.authorizedClients.set(pubHex, dev);
       return send(200, { ok: true, device: dev });
     }
 
     if (req.method === 'POST' && p === '/v1/scheduler/assign') {
-      stats.assigns += 1;
+      const body = await readJsonReqBody(req);
+      const targetId = String(body.instance_id || body.instanceId || '').trim().toLowerCase();
+      const target = byInstanceId.get(targetId) ?? pops[0];
+      target.stats.assigns += 1;
       return send(200, {
         primaryPop: {
-          popId: 'pop-ci-1',
-          wsUrl: popWsUrl,
+          popId: `pop-${target.instanceId}`,
+          wsUrl: target.popWsUrl,
           regionId: 'ci-local',
         },
         standbyPop: null,
-        popTicketB64: Buffer.from('ci-pop-ticket').toString('base64'),
+        popTicketB64: Buffer.from(`ci-pop-ticket-${target.instanceId}`).toString('base64'),
         popManifestB64: '',
       });
     }
 
     const endpointsMatch = /^\/v1\/me\/instances\/([^/]+)\/endpoints$/.exec(p);
     if (req.method === 'PUT' && endpointsMatch) {
+      const targetId = decodeURIComponent(endpointsMatch[1]).toLowerCase();
+      const target = byInstanceId.get(targetId);
+      if (!target) return send(404, { error: 'NOT_FOUND' });
       const body = await readJsonReqBody(req);
-      if (Array.isArray(body.endpoints)) currentEndpoints = body.endpoints;
-      if (body.routePolicy) currentRoutePolicy = body.routePolicy;
+      if (Array.isArray(body.endpoints)) target.setEndpoints(body.endpoints);
+      if (body.routePolicy) target.setRoutePolicy(body.routePolicy);
       return send(200, {
         ok: true,
-        instanceId,
-        endpoints: currentEndpoints,
-        routePolicy: currentRoutePolicy,
+        instanceId: target.instanceId,
+        endpoints: target.getEndpoints(),
+        routePolicy: target.getRoutePolicy(),
       });
     }
 
     const renameMatch = /^\/v1\/me\/instances\/([^/]+)$/.exec(p);
     if (req.method === 'PATCH' && renameMatch) {
+      const targetId = decodeURIComponent(renameMatch[1]).toLowerCase();
+      const target = byInstanceId.get(targetId);
+      if (!target) return send(404, { error: 'NOT_FOUND' });
       const body = await readJsonReqBody(req);
-      currentDisplayName = body.displayName ?? null;
-      return send(200, { ok: true, instanceId, displayName: currentDisplayName });
+      target.setDisplayName(body.displayName ?? null);
+      return send(200, { ok: true, instanceId: target.instanceId, displayName: target.getDisplayName() });
     }
 
     return send(404, { error: 'NOT_FOUND' });
@@ -704,28 +759,94 @@ export async function startRelayE2EStack(opts = {}) {
   return {
     controlPlaneUrl: `http://127.0.0.1:${cpPort}`,
     controlPlanePort: cpPort,
-    popPort,
-    popWsUrl,
     email,
     password,
-    instanceId,
-    displayName,
-    gateway: gw,
-    gatewayUsername,
-    gatewayPassword,
-    gwPubKeyHex,
-    getStats: () => ({ ...stats }),
-    close: async () => {
-      for (const s of popSockets) {
-        try { s.destroy(); } catch {}
+    instances: pops.map((inst) => ({
+      instanceId: inst.instanceId,
+      displayName: inst.displayName,
+      popPort: inst.popPort,
+      popWsUrl: inst.popWsUrl,
+      gateway: inst.gateway,
+      gatewayUsername: inst.gatewayUsername,
+      gatewayPassword: inst.gatewayPassword,
+      gwPubKeyHex: inst.gwPubKeyHex,
+      getStats: () => inst.getStats(),
+    })),
+    getStats: () => {
+      const byInstance = {};
+      let assigns = 0;
+      let noiseHandshakes = 0;
+      let httpRequests = 0;
+      let wsOpens = 0;
+      let wsMessages = 0;
+      for (const inst of pops) {
+        const s = inst.getStats();
+        byInstance[inst.instanceId] = s;
+        assigns += s.assigns;
+        noiseHandshakes += s.noiseHandshakes;
+        httpRequests += s.httpRequests;
+        wsOpens += s.wsOpens;
+        wsMessages += s.wsMessages;
       }
-      popServer.closeAllConnections?.();
+      return {
+        logins: cpStats.logins,
+        assigns,
+        noiseHandshakes,
+        httpRequests,
+        wsOpens,
+        wsMessages,
+        otpRequests: [...cpStats.otpRequests],
+        byInstance,
+      };
+    },
+    close: async () => {
       cpServer.closeAllConnections?.();
       await Promise.all([
-        new Promise((r) => popServer.close(() => r(undefined))),
         new Promise((r) => cpServer.close(() => r(undefined))),
-        gw.close(),
+        ...pops.map((inst) => inst.close()),
       ]);
     },
+  };
+}
+
+/**
+ * Backwards-compatible single-instance Relay full-stack test environment.
+ */
+export async function startRelayE2EStack(opts = {}) {
+  const instanceId = opts.instanceId ?? 'inst_relay_e2e';
+  const displayName = opts.displayName ?? 'RelayE2EGW';
+  const multi = await startMultiRelayE2EStack({
+    email: opts.email,
+    password: opts.password,
+    instances: [
+      {
+        instanceId,
+        displayName,
+        hostname: 'relay-e2e.local',
+        gatewayTag: opts.gatewayTag ?? 'RelayE2E',
+        installId: opts.installId ?? 'install_relay_e2e',
+        gatewayUsername: opts.gatewayUsername ?? 'admin',
+        gatewayPassword: opts.gatewayPassword ?? 'relay-e2e-gw-pass',
+        routePolicy: opts.routePolicy ?? 'relay-only',
+        gatewayOptions: opts.gatewayOptions,
+      },
+    ],
+  });
+  const inst = multi.instances[0];
+  return {
+    controlPlaneUrl: multi.controlPlaneUrl,
+    controlPlanePort: multi.controlPlanePort,
+    popPort: inst.popPort,
+    popWsUrl: inst.popWsUrl,
+    email: multi.email,
+    password: multi.password,
+    instanceId: inst.instanceId,
+    displayName: inst.displayName,
+    gateway: inst.gateway,
+    gatewayUsername: inst.gatewayUsername,
+    gatewayPassword: inst.gatewayPassword,
+    gwPubKeyHex: inst.gwPubKeyHex,
+    getStats: () => multi.getStats(),
+    close: () => multi.close(),
   };
 }

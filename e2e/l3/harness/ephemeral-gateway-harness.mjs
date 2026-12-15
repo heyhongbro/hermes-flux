@@ -97,6 +97,57 @@ export function getFreePort() {
   });
 }
 
+function normTreePath(rawPath) {
+  const cleaned = String(rawPath || '').trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  if (!cleaned) return '';
+  return cleaned.length > 1 && cleaned.endsWith('/') ? cleaned.slice(0, -1) : cleaned;
+}
+
+function indexWorkspaceFiles(workspaceFiles, defaultCwd) {
+  const dirs = new Map();
+  const contents = new Map();
+
+  function addEntry(dirPath, item) {
+    const normDir = normTreePath(dirPath);
+    if (!dirs.has(normDir)) dirs.set(normDir, []);
+    const name = String(item.name || '').trim();
+    if (!name) return;
+    const itemPath = item.path ? normTreePath(item.path) : `${normDir === '/' ? '' : normDir}/${name}`;
+    const isDirectory = Boolean(item.isDirectory || item.is_directory || item.type === 'directory');
+    const contentStr = typeof item.content === 'string' ? item.content : `Content of ${itemPath}`;
+    const size = typeof item.size === 'number' ? item.size : Buffer.byteLength(contentStr, 'utf8');
+    dirs.get(normDir).push({ name, path: itemPath, isDirectory, size });
+    if (isDirectory) {
+      if (!dirs.has(itemPath)) dirs.set(itemPath, []);
+      if (Array.isArray(item.children)) {
+        for (const child of item.children) {
+          addEntry(itemPath, child);
+        }
+      }
+    } else {
+      contents.set(itemPath, contentStr);
+    }
+  }
+
+  if (workspaceFiles && typeof workspaceFiles === 'object') {
+    for (const [dirKey, items] of Object.entries(workspaceFiles)) {
+      const normDir = normTreePath(dirKey);
+      if (!dirs.has(normDir)) dirs.set(normDir, []);
+      if (Array.isArray(items)) {
+        for (const item of items) addEntry(normDir, item);
+      }
+    }
+  } else if (defaultCwd) {
+    const normDefault = normTreePath(defaultCwd);
+    addEntry(normDefault, {
+      name: 'workspace-readme.md',
+      isDirectory: false,
+      content: `# Workspace (${normDefault})`,
+    });
+  }
+  return { dirs, contents };
+}
+
 /**
  * Protocol-faithful ephemeral Hermes Gateway (HTTP Auth/REST + RFC6455 JSON-RPC 2.0 WebSocket).
  */
@@ -106,7 +157,18 @@ export async function createEphemeralGateway(opts = {}) {
   const password = opts.password ?? 'l3-pass-123';
   const defaultAvatarB64 = opts.avatarBase64 ?? PNG_RED_B64;
   const gatewayTag = opts.tag ?? 'GW';
+  const defaultWorkspaceCwd = opts.defaultWorkspaceCwd ? normTreePath(opts.defaultWorkspaceCwd) : '';
   const extraProfiles = Array.isArray(opts.extraProfiles) ? opts.extraProfiles : [];
+  const profileDetails = opts.profileDetails && typeof opts.profileDetails === 'object' ? opts.profileDetails : {};
+  const customProjects = Array.isArray(opts.projects) ? opts.projects.map((p) => ({ ...p })) : [];
+  const customEndpoints = Array.isArray(opts.customEndpoints) ? opts.customEndpoints.map((e) => ({ ...e })) : null;
+  const customOauthProviders = Array.isArray(opts.oauthProviders) ? opts.oauthProviders.map((o) => ({ ...o })) : null;
+  const cronJobs = Array.isArray(opts.cronJobs) ? opts.cronJobs.map((j) => ({ ...j })) : [];
+  const blueprints = Array.isArray(opts.blueprints) ? opts.blueprints.map((b) => ({ ...b })) : [];
+  const { dirs: workspaceDirs, contents: workspaceFileContents } = indexWorkspaceFiles(
+    opts.workspaceFiles,
+    defaultWorkspaceCwd,
+  );
   let emptyModels = Boolean(opts.emptyModels);
   let activeModel = opts.initialModel ?? 'gpt-4o-mini';
   let activeProvider = opts.initialProvider ?? 'openai';
@@ -115,14 +177,24 @@ export async function createEphemeralGateway(opts = {}) {
   const validCookies = new Set();
   const activeTickets = new Map(); // ticket -> { used: boolean }
   const wsSockets = new Set();
-  const counts = { status: 0, login: 0, wsTicket: 0, wsConnect: 0, rpcCalls: [], reusedTicketRejects: 0 };
+  const counts = {
+    status: 0,
+    login: 0,
+    wsTicket: 0,
+    wsConnect: 0,
+    rpcCalls: [],
+    rpcDetails: [],
+    httpRequests: [],
+    reusedTicketRejects: 0,
+  };
 
-  const activeSessions = opts.sessions ? [...opts.sessions] : [
+  const activeSessions = opts.sessions ? opts.sessions.map((s) => ({ ...s })) : [
     {
       id: `${gatewayTag}-sess-1`,
       title: `${gatewayTag} Active Session`,
       botName: 'default',
       profile: 'default',
+      ...(defaultWorkspaceCwd ? { cwd: defaultWorkspaceCwd } : {}),
       timestamp: Math.floor(Date.now() / 1000) - 60,
       last_active: new Date(Date.now() - 60_000).toISOString(),
       preview: `Hello from ${gatewayTag}`,
@@ -190,6 +262,7 @@ export async function createEphemeralGateway(opts = {}) {
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     const p = urlObj.pathname;
+    counts.httpRequests.push({ method: req.method || 'GET', path: p });
 
     if (req.method === 'GET' && p === '/api/status') {
       counts.status += 1;
@@ -264,7 +337,7 @@ export async function createEphemeralGateway(opts = {}) {
     if (req.method === 'GET' && p === '/api/providers/custom-endpoints') {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       return sendJson(res, 200, {
-        endpoints: [
+        endpoints: customEndpoints ?? [
           {
             id: 'fn',
             name: 'fn',
@@ -284,7 +357,7 @@ export async function createEphemeralGateway(opts = {}) {
     if (req.method === 'GET' && p === '/api/providers/oauth') {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       return sendJson(res, 200, {
-        providers: [
+        providers: customOauthProviders ?? [
           {
             id: 'xai-oauth',
             name: 'xAI Grok OAuth (SuperGrok / Premium+)',
@@ -307,6 +380,62 @@ export async function createEphemeralGateway(opts = {}) {
           },
         ],
       });
+    }
+
+    if (req.method === 'GET' && p === '/api/fs/default-cwd') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const fallbackDir = defaultWorkspaceCwd || Array.from(workspaceDirs.keys())[0] || `/workspace/${gatewayTag}`;
+      return sendJson(res, 200, { cwd: fallbackDir });
+    }
+
+    if (req.method === 'GET' && (p === '/api/files' || p === '/api/fs/list')) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const rawDir = urlObj.searchParams.get('path') || '';
+      const fallbackDir = defaultWorkspaceCwd || Array.from(workspaceDirs.keys())[0] || '';
+      const resolvedDir = normTreePath(rawDir === '.' || !rawDir ? fallbackDir : rawDir);
+      const entries = workspaceDirs.get(resolvedDir);
+      if (!entries) {
+        return sendJson(res, 404, { error: `Directory not found: ${resolvedDir}` });
+      }
+      return sendJson(res, 200, { path: resolvedDir, entries });
+    }
+
+    if (req.method === 'GET' && p === '/api/fs/read-text') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const filePath = normTreePath(urlObj.searchParams.get('path') || '');
+      if (!workspaceFileContents.has(filePath)) {
+        return sendJson(res, 404, { error: `File not found: ${filePath}` });
+      }
+      const text = workspaceFileContents.get(filePath) || '';
+      return sendJson(res, 200, {
+        text,
+        byteSize: Buffer.byteLength(text, 'utf8'),
+        binary: false,
+        truncated: false,
+      });
+    }
+
+    if (req.method === 'GET' && p === '/api/files/read') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const filePath = normTreePath(urlObj.searchParams.get('path') || '');
+      if (!workspaceFileContents.has(filePath)) {
+        return sendJson(res, 404, { error: `File not found: ${filePath}` });
+      }
+      const text = workspaceFileContents.get(filePath) || '';
+      return sendJson(res, 200, {
+        data_url: `data:text/plain;base64,${Buffer.from(text, 'utf8').toString('base64')}`,
+        size: Buffer.byteLength(text, 'utf8'),
+      });
+    }
+
+    if (req.method === 'GET' && p === '/api/cron/blueprints') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendJson(res, 200, { blueprints });
+    }
+
+    if (req.method === 'GET' && p === '/api/cron/jobs') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendJson(res, 200, { jobs: cronJobs, running: true });
     }
 
     return sendJson(res, 404, { error: 'not found' });
@@ -380,6 +509,7 @@ export async function createEphemeralGateway(opts = {}) {
         }
         const { id, method, params = {} } = rpc;
         counts.rpcCalls.push(method);
+        counts.rpcDetails.push({ method, params });
         const replyOk = (result) => sendRpc({ jsonrpc: '2.0', id, result });
 
         switch (method) {
@@ -396,6 +526,7 @@ export async function createEphemeralGateway(opts = {}) {
                 {
                   name: 'default',
                   display_name: `${gatewayTag} Default`,
+                  description: `${gatewayTag} primary assistant`,
                   is_default: true,
                   model: emptyModels ? '' : activeModel,
                   has_avatar: true,
@@ -403,31 +534,99 @@ export async function createEphemeralGateway(opts = {}) {
                 ...extraProfiles.map((p) => ({
                   name: p.name,
                   display_name: p.display_name || p.name,
+                  description: p.description || `${gatewayTag} ${p.name}`,
                   is_default: false,
-                  model: emptyModels ? '' : activeModel,
-                  has_avatar: false,
+                  model: emptyModels ? '' : (p.model || activeModel),
+                  has_avatar: Boolean(p.avatarBase64),
                 })),
               ],
             });
             break;
-          case 'profiles.get_asset':
+          case 'profiles.get_asset': {
+            const profName = String(params.name || 'default');
+            const customProf = extraProfiles.find((p) => p.name === profName);
+            const b64 = customProf?.avatarBase64 || defaultAvatarB64;
             replyOk({
               found: true,
               mime: 'image/png',
-              size: Buffer.from(defaultAvatarB64, 'base64').length,
-              data: defaultAvatarB64,
+              size: Buffer.from(b64, 'base64').length,
+              data: b64,
             });
             break;
-          case 'session.list':
-            replyOk({ sessions: activeSessions });
+          }
+          case 'profiles.describe': {
+            const profName = String(params.name || params.profile || 'default');
+            const detailOverride = profileDetails[profName] || {};
+            const extraMatch = extraProfiles.find((p) => p.name === profName);
+            replyOk({
+              name: profName,
+              description: detailOverride.description || extraMatch?.description || `${gatewayTag} ${profName} description`,
+              soul: detailOverride.soul || `# ${gatewayTag} SOUL (${profName})\nSpecialized instructions for ${gatewayTag}.`,
+              model: {
+                provider: activeProvider,
+                default: emptyModels ? '' : (extraMatch?.model || activeModel),
+              },
+              skills: detailOverride.skills || [
+                { name: `${gatewayTag.toLowerCase()}-skill`, enabled: true },
+              ],
+              toolsets: detailOverride.toolsets || [
+                { name: 'terminal', label: 'Terminal', enabled: true, tool_count: 2 },
+              ],
+              mcp_servers: detailOverride.mcpServers || [
+                { name: `${gatewayTag.toLowerCase()}-mcp`, enabled: true, transport: 'stdio', tool_count: 1 },
+              ],
+            });
             break;
+          }
+          case 'skills.manage': {
+            const profName = String(params.profile || 'default');
+            const detailOverride = profileDetails[profName] || {};
+            const skillNames = Array.isArray(detailOverride.skills)
+              ? detailOverride.skills.map((s) => s.name)
+              : [`${gatewayTag.toLowerCase()}-skill`];
+            replyOk({ skills: { builtin: skillNames } });
+            break;
+          }
+          case 'mcp.servers.status': {
+            const profName = String(params.profile || 'default');
+            const detailOverride = profileDetails[profName] || {};
+            const servers = Array.isArray(detailOverride.mcpServers)
+              ? detailOverride.mcpServers.map((s) => ({
+                  name: s.name,
+                  connected: true,
+                  transport: s.transport || 'stdio',
+                  tools: s.tool_count ?? 1,
+                }))
+              : [{ name: `${gatewayTag.toLowerCase()}-mcp`, connected: true, transport: 'stdio', tools: 1 }];
+            replyOk({ servers });
+            break;
+          }
+          case 'complete.slash':
+            replyOk({ items: [] });
+            break;
+          case 'complete.path': {
+            const dir = normTreePath(String(params.cwd || defaultWorkspaceCwd || ''));
+            const entries = workspaceDirs.get(dir) || [];
+            replyOk({ items: entries.map((e) => ({ text: e.path })) });
+            break;
+          }
+          case 'session.list': {
+            const reqProfile = typeof params.profile === 'string' ? params.profile.trim() : '';
+            const filtered = reqProfile
+              ? activeSessions.filter((s) => (s.profile || s.botName || 'default') === reqProfile)
+              : activeSessions;
+            replyOk({ sessions: filtered });
+            break;
+          }
           case 'session.create': {
             const newId = `${gatewayTag}-sess-${activeSessions.length + 1}`;
+            const resolvedCwd = params.cwd ? normTreePath(params.cwd) : defaultWorkspaceCwd;
             const created = {
               id: newId,
               title: params.title || 'New Chat',
               botName: params.profile || 'default',
               profile: params.profile || 'default',
+              ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
               timestamp: Math.floor(Date.now() / 1000),
               last_active: new Date().toISOString(),
               preview: '',
@@ -469,7 +668,86 @@ export async function createEphemeralGateway(opts = {}) {
             replyOk({ ok: true });
             break;
           case 'projects.list':
-            replyOk({ projects: [], active_id: null });
+            replyOk({
+              projects: customProjects.map((proj) => ({
+                id: proj.id,
+                projectId: proj.id,
+                name: proj.name,
+                slug: proj.slug || proj.id,
+                path: proj.path,
+                primary_path: proj.primary_path || proj.path,
+                folders: [{ path: proj.primary_path || proj.path }],
+                archived: Boolean(proj.archived),
+                ...(proj.boardSlug ? { board_slug: proj.boardSlug } : {}),
+              })),
+              active_id: customProjects[0]?.id ?? null,
+            });
+            break;
+          case 'cron.manage': {
+            const action = String(params.action || 'list');
+            if (action === 'list') {
+              const reqProfile = typeof params.profile === 'string' ? params.profile.trim() : '';
+              const list = reqProfile
+                ? cronJobs.filter((j) => (j.profile || 'default') === reqProfile)
+                : cronJobs;
+              replyOk({ success: true, gateway_running: true, jobs: list });
+              break;
+            }
+            if (action === 'add') {
+              const jobId = `${gatewayTag}-cron-${cronJobs.length + 1}`;
+              const createdJob = {
+                job_id: jobId,
+                name: String(params.name || jobId),
+                profile: String(params.profile || 'default'),
+                schedule: String(params.schedule || '0 9 * * *'),
+                prompt: String(params.prompt || ''),
+                enabled: true,
+                state: 'active',
+                deliver: params.deliver ? String(params.deliver) : 'origin',
+                ...(params.repeat ? { repeat: params.repeat } : {}),
+                continuity: Boolean(params.continuity),
+                next_run_at: new Date(Date.now() + 3600_000).toISOString(),
+              };
+              cronJobs.push(createdJob);
+              replyOk({ success: true, job: createdJob });
+              break;
+            }
+            if (action === 'pause' || action === 'resume') {
+              const targetKey = String(params.name || params.job_id || '');
+              const job = cronJobs.find((j) => j.job_id === targetKey || j.name === targetKey);
+              if (!job) {
+                replyOk({ success: false, error: `Cron job not found: ${targetKey}` });
+                break;
+              }
+              job.enabled = action === 'resume';
+              job.state = action === 'resume' ? 'active' : 'paused';
+              job.paused_at = action === 'pause' ? new Date().toISOString() : null;
+              replyOk({ success: true, job });
+              break;
+            }
+            if (action === 'remove') {
+              const targetKey = String(params.name || params.job_id || '');
+              const idx = cronJobs.findIndex((j) => j.job_id === targetKey || j.name === targetKey);
+              if (idx >= 0) cronJobs.splice(idx, 1);
+              replyOk({ success: true });
+              break;
+            }
+            replyOk({ success: true });
+            break;
+          }
+          case 'cron.submit':
+            replyOk({
+              ok: true,
+              status: 'completed',
+              session_id: activeSessions[0]?.id || `${gatewayTag}-sess-1`,
+              admission_id: `adm_${Date.now()}`,
+            });
+            break;
+          case 'cron.status':
+            replyOk({ status: 'completed' });
+            break;
+          case 'cron.cancel':
+            replyOk({ ok: true });
             break;
           case 'groups.list':
             replyOk({ rooms: [], next_offset: 0 });
@@ -568,13 +846,20 @@ export async function createEphemeralGateway(opts = {}) {
     installId,
     username,
     password,
-    getRequestCounts: () => ({ ...counts, rpcCalls: [...counts.rpcCalls] }),
+    getRequestCounts: () => ({
+      ...counts,
+      rpcCalls: [...counts.rpcCalls],
+      rpcDetails: [...counts.rpcDetails],
+      httpRequests: [...counts.httpRequests],
+    }),
     resetRequestCounts: () => {
       counts.status = 0;
       counts.login = 0;
       counts.wsTicket = 0;
       counts.wsConnect = 0;
       counts.rpcCalls.length = 0;
+      counts.rpcDetails.length = 0;
+      counts.httpRequests.length = 0;
     },
     setEmptyModels: (flag) => {
       emptyModels = Boolean(flag);
@@ -779,7 +1064,15 @@ export async function startEphemeralBrowserLive({
   });
 
   let stderrBuf = '';
-  child.stderr.on('data', (d) => { stderrBuf += d.toString('utf8'); });
+  child.stderr.on('data', (d) => {
+    const s = d.toString('utf8');
+    stderrBuf += s;
+    if (process.env.DEBUG_L3_LIVE === '1') process.stderr.write(`[browser-live stderr] ${s}`);
+  });
+  if (process.env.DEBUG_L3_LIVE === '1') {
+    child.stdout.on('data', (d) => process.stdout.write(`[browser-live stdout] ${d.toString('utf8')}`));
+    child.on('exit', (code, sig) => console.error(`[browser-live EXIT] code=${code} sig=${sig}`));
+  }
 
   const deadline = Date.now() + 15_000;
   let ready = false;

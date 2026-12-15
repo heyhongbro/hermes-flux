@@ -770,6 +770,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     const state = deps.getState();
     if (state.automationGatewayId === gatewayId) return;
     state.automationGatewayId = gatewayId;
+    state.automationProfileFilter = 'all';
     state.automationJobsState = { status: 'idle' };
     state.automationBlueprintsState = { status: 'idle' };
     state.automationRunStates = {};

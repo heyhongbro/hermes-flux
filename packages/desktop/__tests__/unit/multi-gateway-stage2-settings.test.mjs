@@ -1400,3 +1400,81 @@ test('multi-route gateway reuses stored credentials across added direct endpoint
 
   clearRuntimeGatewaySecrets();
 });
+
+test('ensureSettingsSectionData treats gateway and cloud sections as global even when disconnected in multi-gateway mode', async () => {
+  let relayStatusCalls = 0;
+  const state = makeBaseState({
+    gatewayCount: 2,
+    settingsGatewayId: 'gw-a',
+    settingsSection: 'gateway',
+  });
+  const cfgs = [
+    { id: 'gw-a', name: 'Alpha', url: 'https://a.relay.hermes.internal', enabled: true, routeKind: 'relay' },
+    { id: 'gw-b', name: 'Beta', url: 'https://b.relay.hermes.internal', enabled: true, routeKind: 'relay' },
+  ];
+  const svc = createSettingsDataService({
+    getState: () => state,
+    getGatewayClient: () => null,
+    getClientForGateway: () => null,
+    getGatewayConfigs: () => cfgs,
+    saveGatewayConfigs: () => ({ ok: true }),
+    getDesktopApi: () => ({
+      relayGetAccountStatus: async () => {
+        relayStatusCalls += 1;
+        return {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          deviceId: 'dev_1',
+          clientPubKeyHex: 'a'.repeat(64),
+          instances: [
+            { instanceId: 'a', hostname: 'a', gwPubKeyHex: 'b'.repeat(64), online: true, activePopHealthy: true, devices: [] },
+          ],
+          devices: [],
+        };
+      },
+    }),
+    getHealthSummary: () => ({
+      slots: [
+        { gatewayId: 'gw-a', connected: false, latencyMs: 0 },
+        { gatewayId: 'gw-b', connected: false, latencyMs: 0 },
+      ],
+    }),
+    isGatewayConnected: () => false,
+    render: () => {},
+    t: (k) => k,
+    describeRpcError: (e) => String(e),
+    showToast: () => {},
+    bootLog: { warn: () => {} },
+    fetchModelOptions: async () => {},
+    fetchProfiles: async () => {},
+    testConnection: async () => ({ ok: true }),
+    connect: async () => {},
+    disconnect: () => {},
+    getFontPreferences: () => ({ uiFont: 'default', codeFont: 'default', sizeScale: 'medium' }),
+    setFontPreferences: () => {},
+    applyFontPreferences: () => {},
+    getActivityIndicatorVariant: () => 'cloud',
+    setActivityIndicatorVariant: () => {},
+    saveActivityIndicatorVariant: () => {},
+    resolveActivityIndicatorVariant: () => 'cloud',
+    resolveSkinId: () => 'obsidian-gold',
+    writePresenceLayout: () => {},
+    onPresenceLayoutChanged: () => {},
+    profileAvatarCache: new Map(),
+    persistAvatarCache: () => {},
+    persistAgentsToCache: () => {},
+  });
+
+  // Calling ensureSettingsSectionData('gateway') across multiple renders while disconnected must NOT force-reload every time
+  svc.ensureSettingsSectionData('gateway');
+  await flushMicrotasks();
+  svc.ensureSettingsSectionData('gateway');
+  svc.ensureSettingsSectionData('cloud');
+  await flushMicrotasks();
+  assert.equal(relayStatusCalls, 1);
+
+  // Explicit force=true still reloads when requested
+  svc.ensureSettingsSectionData('gateway', true);
+  await flushMicrotasks();
+  assert.equal(relayStatusCalls, 2);
+});

@@ -116,8 +116,11 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
 
   const buildProfiles = (state: AppState): AutomationProfileOption[] => {
     const selectedGw = state.automationGatewayId || state.settingsGatewayId || state.activeGatewayId;
-    if (state.profiles.length > 0) {
-      return state.profiles.map((p) => ({
+    const scopedProfiles = selectedGw
+      ? state.profiles.filter((p) => !p.gatewayId || p.gatewayId === selectedGw)
+      : state.profiles;
+    if (scopedProfiles.length > 0) {
+      return scopedProfiles.map((p) => ({
         id: p.name,
         displayName: p.displayName || p.name,
         avatar: p.avatar || deps.resolveAgentAvatar(p.name, selectedGw),

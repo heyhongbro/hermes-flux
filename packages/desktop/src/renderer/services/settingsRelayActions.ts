@@ -84,6 +84,7 @@ export function createSettingsRelayController(
     busy: false,
   };
   let loadedOnce = false;
+  let refreshInFlight: Promise<void> | null = null;
   let bindingCode: RelayBindingCodeView | null = null;
 
   function getActiveBindingCode(): RelayBindingCodeView | null {
@@ -344,35 +345,44 @@ export function createSettingsRelayController(
   }
 
   async function refreshStatus(): Promise<void> {
+    if (refreshInFlight) return refreshInFlight;
     const desktopApi = deps.getDesktopApi();
     if (!desktopApi?.relayGetAccountStatus) return;
-    snapshot = { ...snapshot, busy: true, error: undefined };
-    deps.render();
-    try {
-      const view = await desktopApi.relayGetAccountStatus();
-      applyStatusView(view);
-      loadedOnce = true;
-      if (view.loggedIn && !view.error) {
-        const current = deps.getGatewayConfigs();
-        const existingIds = new Set(current.map((c) => c.id));
-        const activeIds = new Set(view.instances.map((i) => `relay_${i.instanceId}`));
-        const hasMissingCloud = view.instances.some((i) => !existingIds.has(`relay_${i.instanceId}`));
-        const hasStaleCloud = current.some(
-          (c) => (c.routeKind === 'relay' || c.id.startsWith('relay_')) && !activeIds.has(c.relay?.instanceId || c.id.replace(/^relay_/, '')),
-        );
-        if (hasMissingCloud || hasStaleCloud) {
-          await syncCloudInstancesToGateways(view.instances, { autoConnect: true });
+    const task = (async (): Promise<void> => {
+      snapshot = { ...snapshot, busy: true, error: undefined };
+      deps.render();
+      try {
+        const view = await desktopApi.relayGetAccountStatus!();
+        applyStatusView(view);
+        loadedOnce = true;
+        if (view.loggedIn && !view.error) {
+          const current = deps.getGatewayConfigs();
+          const existingIds = new Set(current.map((c) => c.id));
+          const activeIds = new Set(view.instances.map((i) => `relay_${i.instanceId}`));
+          const hasMissingCloud = view.instances.some((i) => !existingIds.has(`relay_${i.instanceId}`));
+          const hasStaleCloud = current.some(
+            (c) =>
+              (c.routeKind === 'relay' || c.id.startsWith('relay_')) &&
+              !activeIds.has(`relay_${c.relay?.instanceId || c.id.replace(/^relay_/, '')}`),
+          );
+          if (hasMissingCloud || hasStaleCloud) {
+            await syncCloudInstancesToGateways(view.instances, { autoConnect: true });
+          }
         }
+      } catch (err) {
+        snapshot = {
+          ...snapshot,
+          status: 'signed_out',
+          busy: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        refreshInFlight = null;
       }
-    } catch (err) {
-      snapshot = {
-        ...snapshot,
-        status: 'signed_out',
-        busy: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-    deps.render();
+      deps.render();
+    })();
+    refreshInFlight = task;
+    return task;
   }
 
   async function pushLocalDirectToCloud(instances: readonly RelayAccountInstance[]): Promise<RelayAccountInstance[]> {

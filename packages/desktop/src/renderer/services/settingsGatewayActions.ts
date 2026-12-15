@@ -433,7 +433,7 @@ export function createSettingsGatewayController(
         const nextConfigs = upsertGatewayConfig(seeded, entry);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
         const state = deps.getState();
-        if (nextConfigs.length === 1 && !entry.relay) {
+        if (nextConfigs.length === 1 && !entry.relay && mergedEndpoints.length <= 1) {
           deps.applyLegacyGatewayDraft({
             url: primaryUrl,
             username: draft.username,

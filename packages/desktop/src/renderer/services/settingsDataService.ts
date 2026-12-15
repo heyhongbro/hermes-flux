@@ -939,6 +939,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   }
 
   function ensureSettingsSectionData(section: SettingsSectionId, force = false): void {
+    if (section === 'gateway' || section === 'cloud') {
+      void relayController.ensureLoaded(force);
+      return;
+    }
     const state = deps.getState();
     const gwId = resolveSelectedGatewayId() || undefined;
     const gwKey = gwId ?? '';
@@ -946,10 +950,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const effectiveForce = force || gatewayChanged;
     if (isMultiGatewayConfigMode() && isSettingsGatewayConnected()) {
       loadedGatewayBySection.set(section, gwKey);
-    }
-    if (section === 'gateway' || section === 'cloud') {
-      void relayController.ensureLoaded(effectiveForce);
-      return;
     }
     if (section === 'projects') {
       if (gatewayChanged) state.settingsProjects = { status: 'idle' };

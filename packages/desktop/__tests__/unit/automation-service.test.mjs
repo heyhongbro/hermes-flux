@@ -1427,3 +1427,66 @@ test('automationService & automationMount cover polling phases, cancel edge case
     globalThis.document = prevDoc;
   }
 });
+
+test('automationMount buildProfiles isolates by selectedGw and selectGateway resets profileFilter', async () => {
+  const state = createBaseState({
+    automationGatewayId: 'gw-a',
+    automationProfileFilter: 'alpha-analyst',
+    profiles: [
+      { name: 'beta-coder', displayName: 'Beta Coder', gatewayId: 'gw-b' },
+      { name: 'default', displayName: 'Beta Default', gatewayId: 'gw-b', isDefault: true },
+      { name: 'alpha-analyst', displayName: 'Alpha Analyst', gatewayId: 'gw-a' },
+      { name: 'default', displayName: 'Alpha Default', gatewayId: 'gw-a', isDefault: true },
+      { name: 'shared-legacy', displayName: 'Shared Legacy' },
+    ],
+  });
+  const svc = createAutomationService({
+    getState: () => state,
+    getGatewayClient: () => null,
+    getRestClient: () => null,
+    render: () => {},
+    showToast: () => {},
+    t: (k) => k,
+    describeRpcError: (e) => String(e),
+  });
+  const mount = createAutomationMountController({
+    service: svc,
+    getState: () => state,
+    resolveAgentAvatar: (name, gw) => `${gw}:${name}`,
+    onOpenGatewaySettings: () => {},
+    showToast: () => {},
+    render: () => {},
+  });
+
+  // 1. Scoped to gw-a: includes only gw-a + unscoped profiles (never gw-b's beta-coder)
+  const snapA = mount.buildSnapshot();
+  assert.deepEqual(
+    snapA.profiles.map((p) => p.id),
+    ['alpha-analyst', 'default', 'shared-legacy'],
+  );
+
+  // 2. Scoped to gw-empty (no matching profiles): falls back cleanly to state.profileName without leaking gw-b
+  state.automationGatewayId = 'gw-empty';
+  state.profiles = state.profiles.filter((p) => Boolean(p.gatewayId));
+  const snapEmpty = mount.buildSnapshot();
+  assert.deepEqual(
+    snapEmpty.profiles.map((p) => p.id),
+    ['default'],
+  );
+
+  // 3. selectGateway resets automationProfileFilter to 'all'
+  state.automationGatewayId = 'gw-a';
+  state.automationProfileFilter = 'alpha-analyst';
+  svc.selectGateway('gw-b');
+  assert.equal(state.automationGatewayId, 'gw-b');
+  assert.equal(state.automationProfileFilter, 'all');
+
+  // 4. Without selectedGw, all profiles pass through cleanly
+  state.automationGatewayId = '';
+  state.settingsGatewayId = '';
+  state.activeGatewayId = '';
+  assert.equal(mount.buildSnapshot().profiles.length, 4);
+
+  mount.dispose();
+  svc.dispose();
+});

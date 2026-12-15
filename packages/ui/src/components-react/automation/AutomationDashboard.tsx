@@ -93,9 +93,27 @@ export function AutomationDashboard({
     }
   };
 
+  const jobs = snapshot.jobsState.status === 'ready' ? snapshot.jobsState.data : [];
+
+  const profileById = React.useMemo(() => {
+    const map = new Map<string, AutomationProfileOption>();
+    for (const p of snapshot.profiles) {
+      map.set(p.id.toLowerCase(), p);
+    }
+    return map;
+  }, [snapshot.profiles]);
+
+  const jobCountByProfile = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const job of jobs) {
+      const key = job.profile.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [jobs]);
+
   if (!snapshot.isOpen) return null;
 
-  const jobs = snapshot.jobsState.status === 'ready' ? snapshot.jobsState.data : [];
   const blueprints = snapshot.blueprintsState.status === 'ready' ? snapshot.blueprintsState.data : [];
   const metrics = computeAutomationMetrics(jobs);
   const pendingSet = new Set(snapshot.pendingJobIds);
@@ -128,23 +146,6 @@ export function AutomationDashboard({
       : t('automation.kpiNextNone');
 
   const isFullscreen = Boolean(snapshot.isFullscreen);
-
-  const profileById = React.useMemo(() => {
-    const map = new Map<string, AutomationProfileOption>();
-    for (const p of snapshot.profiles) {
-      map.set(p.id.toLowerCase(), p);
-    }
-    return map;
-  }, [snapshot.profiles]);
-
-  const jobCountByProfile = React.useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const job of jobs) {
-      const key = job.profile.toLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
-  }, [jobs]);
 
   const dockedDetailMode = !isFullscreen && activeTab === 'jobs' && Boolean(selectedJob);
 
