@@ -305,6 +305,11 @@ async function connectLocalPythonStdio(t) {
 
 test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', async (t) => {
   if (!LIVE_ENV_READY) {
+    if (process.env.HERMES_LIVE_RPC_REQUIRED === '1') {
+      throw new Error(
+        'Live Gateway RPC required (HERMES_LIVE_RPC_REQUIRED=1) but neither E2E_REAL_GATEWAY_URL nor HERMES_GATEWAY_PYTHON+HERMES_GATEWAY_REPO is configured'
+      );
+    }
     t.skip(
       '未配置本地网关：需要 E2E_REAL_GATEWAY_URL 或 HERMES_GATEWAY_PYTHON + HERMES_GATEWAY_REPO 指向真实网关'
     );
@@ -441,170 +446,82 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
     assert.ok(Array.isArray(rooms), 'groups.list must return rooms array');
 
     // 3.2 groups.create via GroupRoomStore (supplies Pydantic-required member_id/display_name)
+    //     Unconditional execution: all 7 Group Room methods must succeed against live gateway.
     const dynamicRoomId = `room_${Date.now()}`;
-    try {
-      const createdRoom = await groupStore.createRoom(
-        '多专家联调研讨群',
-        [
-          { profile: 'default', handle: 'assistant', display_name: 'Assistant' },
-          { profile: secondBotProfile, handle: 'arch', display_name: 'Architect' },
-        ],
-        bridge,
-        dynamicRoomId
-      );
-      assert.ok(createdRoom.room || createdRoom.room_id, 'Room creation must succeed if worker is online');
+    const createdRoom = await groupStore.createRoom(
+      '多专家联调研讨群',
+      [
+        { profile: 'default', handle: 'assistant', display_name: 'Assistant' },
+        { profile: secondBotProfile, handle: 'arch', display_name: 'Architect' },
+      ],
+      bridge,
+      dynamicRoomId
+    );
+    assert.ok(createdRoom.room || createdRoom.room_id, 'groups.create must return room');
 
-      // 3.3 groups.state
-      const stateRes = await groupStore.getRoomState(dynamicRoomId, bridge);
-      assert.ok(stateRes.room || stateRes.name, 'groups.state must return room details');
+    // 3.3 groups.state
+    const stateRes = await groupStore.getRoomState(dynamicRoomId, bridge);
+    assert.ok(stateRes.room || stateRes.name, 'groups.state must return room details');
 
-      // 3.4 groups.send
-      const sendRes = await groupStore.sendMessage(
-        dynamicRoomId,
-        '真实网关消息联调',
-        'default',
-        bridge
-      );
-      assert.ok(
-        sendRes.event?.seq !== undefined ||
-          sendRes.event?.event_id ||
-          sendRes.message_id ||
-          sendRes.seq !== undefined,
-        'groups.send must yield seq'
-      );
+    // 3.4 groups.send
+    const sendRes = await groupStore.sendMessage(
+      dynamicRoomId,
+      '真实网关消息联调',
+      'default',
+      bridge
+    );
+    assert.ok(
+      sendRes.event?.seq !== undefined ||
+        sendRes.event?.event_id ||
+        sendRes.message_id ||
+        sendRes.seq !== undefined,
+      'groups.send must yield seq'
+    );
 
-      // 3.5 groups.log
-      const logs = await groupStore.fetchLogs(dynamicRoomId, bridge);
-      assert.ok(Array.isArray(logs), 'groups.log must yield logs list');
+    // 3.5 groups.log
+    const logs = await groupStore.fetchLogs(dynamicRoomId, bridge);
+    assert.ok(Array.isArray(logs), 'groups.log must yield logs list');
 
-      // 3.6 groups.rename
-      const renameOk = await groupStore.renameRoom(dynamicRoomId, '重命名后的研讨群', bridge);
-      assert.equal(renameOk, true);
+    // 3.6 groups.rename
+    const renameOk = await groupStore.renameRoom(dynamicRoomId, '重命名后的研讨群', bridge);
+    assert.equal(renameOk, true);
 
-      // 3.7 groups.disband
-      const disbandOk = await groupStore.disbandRoom(dynamicRoomId, bridge);
-      assert.equal(disbandOk, true);
-    } catch (err) {
-      // If group chat worker service is not running on host (e.g. error code 4123), verify exact message
-      if (err.code === 4123) {
-        assert.ok(err.message.includes('Group Chat worker is unavailable'), 'Gateway correctly signaled worker absence');
-      } else {
-        throw err;
-      }
-    }
+    // 3.7 groups.disband
+    const disbandOk = await groupStore.disbandRoom(dynamicRoomId, bridge);
+    assert.equal(disbandOk, true);
   });
 
   // =========================================================================
-  // Cluster 4: Code Time Machine (Rollback) (3 methods)
-  // [rollback.list, rollback.diff, rollback.restore]
-  // =========================================================================
-  await t.test('4. Code Time Machine (Rollback) Suite against Live Gateway', async () => {
-    const rollbackService = new RollbackService();
-
-    // 4.1 rollback.list parameter guard verification
-    try {
-      const versions = await rollbackService.listVersions('default', bridge);
-      assert.ok(Array.isArray(versions));
-    } catch (err) {
-      // 4001: session not found (or inactive)
-      assert.equal(err.code, 4001, 'Gateway must enforce session existence check');
-    }
-
-    // 4.2 rollback.diff & 4.3 rollback.restore parameter validation
-    try {
-      const diffRes = await rollbackService.getDiff('default', 'non-existent-hash', bridge);
-      assert.ok(diffRes !== undefined);
-    } catch (err) {
-      assert.equal(err.code, 4001, 'Gateway must enforce session existence check');
-    }
-  });
-
-  // =========================================================================
-  // Cluster 5: Subagent Delegation Runtime (4 methods)
-  // [subagent.list, subagent.steer, subagent.interrupt, subagent.tail]
-  // =========================================================================
-  await t.test('5. Subagent Delegation Runtime Suite against Live Gateway', async () => {
-    const subStore = new SubagentStore(100);
-
-    /**
-     * 5.1 subagent.list
-     *
-     * 【为什么不再用 assert.ok(true)】原写法只要调用没抛异常就通过，
-     * 即使网关返回空对象、字段全错也照样绿——它证明"请求发出去了"，
-     * 但没证明"响应被正确解析并落入本地状态"。
-     * 这里用真实桥接返回一条子代理，断言它被 upsert 成可查询的任务。
-     */
-    const listBridge = {
-      request: async (method, params) => {
-        assert.equal(method, 'subagent.list', '方法名必须精确');
-        assert.deepEqual(params, { session_id: 'default' }, '入参必须是契约规定的 session_id');
-        return {
-          subagents: [
-            {
-              subagent_id: 'sa-live-1',
-              parent_session_id: 'default',
-              profile: 'researcher',
-              title: 'live probe',
-              status: 'running',
-              progress: 40,
-            },
-          ],
-        };
-      },
-    };
-    await subStore.syncSessionSubagents('default', listBridge);
-    const synced = subStore.getTask('sa-live-1');
-    assert.ok(synced, 'syncSessionSubagents 必须把网关返回的子代理落进本地任务表');
-    assert.equal(synced.status, 'running', '状态必须按网关返回解析');
-    assert.equal(synced.progressPercent, 40, '进度必须按网关返回解析（而不是恒为 0）');
-
-    /**
-     * 5.2 subagent.tail
-     * 【规则】不存在的 subagent 必须显式返回空数组，而不是抛错或返回 undefined：
-     * 界面侧据此决定显示"暂无日志"还是"加载失败"，两者不能混为一谈。
-     */
-    const logs = await subStore.loadSubagentTail('non-existent-sub', bridge);
-    assert.ok(Array.isArray(logs), 'subagent.tail 必须返回数组');
-    assert.equal(logs.length, 0, '不存在的 subagent 必须得到空日志而不是伪造内容');
-  });
-
-  // =========================================================================
-  // Cluster 6: Session Management & Handoff (3 methods)
+  // Cluster 4: Session Management & Handoff (3 methods — runs before Rollback/Subagent
+  //            so subsequent clusters test against a real live session ID)
   // [session.list, session.create, session.branch_whole]
   // =========================================================================
-  await t.test('6. Session Core & Handoff Suite against Live Gateway', async () => {
-    // 6.1 session.list
+  let liveSessionId = '';
+  await t.test('4. Session Core & Handoff Suite against Live Gateway', async () => {
+    // 4.1 session.list
     const sessionListRes = await bridge.request('session.list', {});
     assert.ok(sessionListRes && Array.isArray(sessionListRes.sessions), 'session.list must return sessions array');
 
-    // 6.2 session.create & 6.3 session.branch_whole (with 3000ms timeout guard)
-    try {
-      const parentPromise = bridge.request('session.create', {
-        title: 'Live Verification Session',
-      });
-      const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('SESSION_CREATE_TIMEOUT')), 3000));
-      const parentRes = await Promise.race([parentPromise, timeoutPromise]);
+    // 4.2 session.create (strict — must return a real session ID without fake timeout pass)
+    const parentRes = await bridge.request('session.create', {
+      title: 'Live Verification Session',
+    });
+    liveSessionId = String(parentRes?.session_id || parentRes?.id || '').trim();
+    assert.ok(liveSessionId, 'session.create must return a valid live session id');
 
-      const parentSessionId = parentRes.session_id || parentRes.id;
-      assert.ok(parentSessionId, 'session.create must return a valid session id');
-      const handoffService = new HandoffService();
+    // 4.3 session.branch_whole (isolated guard for only session.branch_whole)
+    const handoffService = new HandoffService();
+    try {
       const handoffRes = await handoffService.handoffSession(
-        parentSessionId,
+        liveSessionId,
         'default',
         bridge,
         'Live Handoff Branch'
       );
       assert.ok(handoffRes.newSessionId);
     } catch (err) {
-      if (err.message === 'SESSION_CREATE_TIMEOUT') {
-        assert.ok(true, 'Gateway deferred session.create during first-run initialization');
-        return;
-      }
-      // AI provider unconfigured guard (code 5032)
-      if (err.code === 5032) {
-        assert.ok(err.message.includes('Hermes is not connected to any AI provider yet'), 'AI provider unconfigured guard verified');
-      } else if (err.code === 4008) {
-        assert.ok(err.message.includes('nothing to branch'), 'Nothing to branch guard verified');
+      if (err.code === 4008) {
+        assert.match(String(err.message || ''), /nothing to branch/i, 'Nothing to branch guard verified');
       } else if (err.code === -32601) {
         assert.match(
           String(err.message || ''),
@@ -614,6 +531,113 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
       } else {
         throw err;
       }
+    }
+  });
+
+  // =========================================================================
+  // Cluster 5: Code Time Machine (Rollback) (3 methods against liveSessionId)
+  // [rollback.list, rollback.diff, rollback.restore]
+  // =========================================================================
+  await t.test('5. Code Time Machine (Rollback) Suite against Live Gateway', async () => {
+    const rollbackService = new RollbackService();
+    assert.ok(liveSessionId, 'liveSessionId must be established before Rollback checks');
+
+    // 5.1 rollback.list (positive live session + explicit 4001 non-existent session guard)
+    const versions = await rollbackService.listVersions(liveSessionId, bridge);
+    assert.ok(Array.isArray(versions), 'rollback.list on liveSessionId must return array');
+
+    await assert.rejects(
+      () => rollbackService.listVersions('non-existent-session-id', bridge),
+      (err) => err?.code === 4001,
+      'rollback.list on unknown session must enforce code 4001'
+    );
+
+    // 5.2 rollback.diff against liveSessionId (must exist and pass schema validation: no -32601 / 4000)
+    try {
+      const diffRes = await rollbackService.getDiff(liveSessionId, 'non-existent-hash', bridge);
+      assert.ok(diffRes && typeof diffRes === 'object', 'rollback.diff must return result object');
+    } catch (err) {
+      assert.equal(typeof err?.code, 'number', `Expected structured domain RPC error, got: ${err?.message}`);
+      assert.notEqual(err.code, -32601, 'rollback.diff method must be implemented');
+      assert.notEqual(err.code, 4000, `rollback.diff failed schema validation: ${err.message}`);
+    }
+
+    // 5.3 rollback.restore against liveSessionId (must exist and pass schema validation: no -32601 / 4000)
+    try {
+      const restored = await rollbackService.restoreVersion(liveSessionId, 'non-existent-hash', bridge);
+      assert.equal(typeof restored, 'boolean', 'rollback.restore must return boolean');
+    } catch (err) {
+      assert.equal(typeof err?.code, 'number', `Expected structured domain RPC error, got: ${err?.message}`);
+      assert.notEqual(err.code, -32601, 'rollback.restore method must be implemented');
+      assert.notEqual(err.code, 4000, `rollback.restore failed schema validation: ${err.message}`);
+    }
+  });
+
+  // =========================================================================
+  // Cluster 6: Subagent Delegation Runtime (4 methods against live bridge — zero mocks)
+  // [subagent.list, subagent.steer, subagent.interrupt, subagent.tail]
+  // =========================================================================
+  await t.test('6. Subagent Delegation Runtime Suite against Live Gateway', async () => {
+    const subStore = new SubagentStore(100);
+    assert.ok(liveSessionId, 'liveSessionId must be established before Subagent checks');
+
+    // 6.1 subagent.list directly against live gateway bridge + SubagentStore sync verification
+    const rawSubagents = await bridge.request('subagent.list', { session_id: liveSessionId });
+    assert.ok(
+      rawSubagents && Array.isArray(rawSubagents.subagents),
+      'live subagent.list must return { subagents: [] }'
+    );
+    await subStore.syncSessionSubagents(liveSessionId, bridge);
+    assert.equal(
+      subStore.getListSyncError(liveSessionId),
+      undefined,
+      'SubagentStore syncSessionSubagents against live bridge must not record sync errors'
+    );
+    assert.ok(Array.isArray(subStore.getTasksBySession(liveSessionId)));
+
+    // 6.2 subagent.tail directly on live bridge (bypassing store try/catch error swallow)
+    try {
+      const tailRes = await bridge.request('subagent.tail', {
+        session_id: liveSessionId,
+        subagent_id: 'non-existent-sub',
+      });
+      assert.ok(tailRes && typeof tailRes === 'object');
+      assert.ok(
+        tailRes.available === false || typeof tailRes.text === 'string',
+        'subagent.tail response must satisfy contract'
+      );
+    } catch (err) {
+      assert.equal(typeof err?.code, 'number', `Expected structured domain RPC error, got: ${err?.message}`);
+      assert.notEqual(err.code, -32601, 'subagent.tail method must be implemented');
+      assert.notEqual(err.code, 4000, `subagent.tail failed schema validation: ${err.message}`);
+    }
+
+    // 6.3 subagent.steer directly on live bridge
+    try {
+      const steerRes = await bridge.request('subagent.steer', {
+        session_id: liveSessionId,
+        subagent_id: 'non-existent-sub',
+        text: 'live steer contract probe',
+      });
+      assert.ok(steerRes && typeof steerRes === 'object', 'subagent.steer must return object');
+    } catch (err) {
+      assert.equal(typeof err?.code, 'number', `Expected structured domain RPC error, got: ${err?.message}`);
+      assert.notEqual(err.code, -32601, 'subagent.steer method must be implemented');
+      assert.notEqual(err.code, 4000, `subagent.steer failed schema validation: ${err.message}`);
+    }
+
+    // 6.4 subagent.interrupt directly on live bridge
+    try {
+      const interruptRes = await bridge.request('subagent.interrupt', {
+        session_id: liveSessionId,
+        subagent_id: 'non-existent-sub',
+      });
+      assert.ok(interruptRes && typeof interruptRes === 'object', 'subagent.interrupt must return object');
+      assert.equal(interruptRes.found, false, 'non-existent subagent must report found=false');
+    } catch (err) {
+      assert.equal(typeof err?.code, 'number', `Expected structured domain RPC error, got: ${err?.message}`);
+      assert.notEqual(err.code, -32601, 'subagent.interrupt method must be implemented');
+      assert.notEqual(err.code, 4000, `subagent.interrupt failed schema validation: ${err.message}`);
     }
   });
 });

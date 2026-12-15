@@ -260,10 +260,11 @@ jobs:
           E2E_REAL_GATEWAY_USER: admin
           E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
           E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
+          HERMES_LIVE_RPC_REQUIRED: '1'
         run: |
           set -euo pipefail
           timeout 180s node --test --test-reporter=tap packages/core/__tests__/rpc/live-gateway-real.test.mjs | tee /tmp/live-gateway-real.tap
-          if grep -qE '^ok [0-9]+ .*# SKIP' /tmp/live-gateway-real.tap; then
+          if grep -qE '^[[:space:]]*ok [0-9]+ .*# SKIP' /tmp/live-gateway-real.tap; then
             echo "ERROR: live-gateway-real.test.mjs reported SKIP lines!" >&2
             exit 1
           fi

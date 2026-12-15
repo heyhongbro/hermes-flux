@@ -234,6 +234,16 @@ async function runClientBrowserCheck(instanceId) {
 
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const pageErrors = [];
+    const consoleErrors = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(err?.stack || String(err));
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
     const gatewayId = `relay_${instanceId}`;
 
     console.log('[live-cloud] 5. Logging into live-cloud via browser UI...');
@@ -285,6 +295,8 @@ async function runClientBrowserCheck(instanceId) {
       return txt.includes('REAL_GW_E2E_OK');
     }, 45_000, 'REAL_GW_E2E_OK reply through live public cloud');
 
+    assert.deepEqual(pageErrors, [], `Unexpected pageerror during Live Public Cloud E2E:\n${pageErrors.join('\n')}`);
+    assert.deepEqual(consoleErrors, [], `Unexpected console.error during Live Public Cloud E2E:\n${consoleErrors.join('\n')}`);
     console.log(`✔ Live Public Cloud E2E PASSED (${CLOUD_URL} -> POP -> ${instanceId} -> Gateway)`);
   } finally {
     if (browser) {

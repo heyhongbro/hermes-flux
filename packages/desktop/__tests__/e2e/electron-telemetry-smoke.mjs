@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { createEphemeralGateway } from '../../../../e2e/l3/harness/ephemeral-gateway-harness.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../');
 const MAIN_ENTRY = path.join(REPO_ROOT, 'packages/desktop/dist/main/index.js');
@@ -62,6 +63,7 @@ async function connectCdp(cdpPort) {
   let nextId = 1;
   const pending = new Map();
   const consoleErrors = [];
+  const uncaughtExceptions = [];
 
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(String(ev.data));
@@ -73,7 +75,8 @@ async function connectCdp(cdpPort) {
     } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
       consoleErrors.push(JSON.stringify(msg.params.args || []));
     } else if (msg.method === 'Runtime.exceptionThrown') {
-      consoleErrors.push(JSON.stringify(msg.params?.exceptionDetails || {}));
+      const d = msg.params?.exceptionDetails;
+      uncaughtExceptions.push(d?.exception?.description || d?.text || JSON.stringify(d || {}));
     }
   });
 
@@ -113,6 +116,18 @@ async function connectCdp(cdpPort) {
     send,
     evalJs,
     getConsoleErrors: () => [...consoleErrors],
+    assertCleanRuntime: (ctx = 'Electron') => {
+      assert.deepEqual(
+        uncaughtExceptions,
+        [],
+        `Unhandled Runtime.exceptionThrown during ${ctx}:\n${uncaughtExceptions.join('\n')}`,
+      );
+      assert.deepEqual(
+        consoleErrors,
+        [],
+        `Unexpected console.error during ${ctx}:\n${consoleErrors.join('\n')}`,
+      );
+    },
     close: async () => {
       try {
         await Promise.race([
@@ -210,12 +225,46 @@ async function main() {
   const collectorUrl = `http://127.0.0.1:${collectorPort}`;
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-electron-tele-'));
 
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const pollDiskState = async (diskPath, predicate, label, timeoutMs = 10_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(diskPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
+          if (predicate(parsed)) return parsed;
+        // gate-degrade: telemetry.json may briefly be mid-write during atomic rename/write
+        } catch {}
+      }
+      await sleep(150);
+    }
+    const rawNow = fs.existsSync(diskPath) ? fs.readFileSync(diskPath, 'utf8') : '<missing>';
+    throw new Error(`Timed out waiting for ${label} in telemetry.json (${rawNow})`);
+  };
+
+  const waitSelector = async (cdp, selector, label, timeoutMs = 15_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const ok = Boolean(await cdp.evalJs(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+      if (ok) return;
+      await sleep(200);
+    }
+    throw new Error(`Timed out waiting for selector ${selector} (${label})`);
+  };
+
   let instance1 = null;
   let instance2 = null;
+  let instance3 = null;
   let cdp1 = null;
   let cdp2 = null;
+  let cdp3 = null;
+  let gw = null;
   try {
-    // --- Boot 1: verify file:// origin, 0 pre-consent traffic, IPC telemetry:send, anonId rotation ---
+    gw = await createEphemeralGateway({ tag: 'ElectronTele' });
+    const gwPort = Number(new URL(gw.baseUrl).port);
+
+    // --- Boot 1: real UI onboarding -> TelemetryConsentModal Accept -> Settings reset anonId ---
     const cdpPort1 = await getFreePort();
     instance1 = await launchElectronInstance({ electronBin, userDataDir, cdpPort: cdpPort1 });
     cdp1 = await connectCdp(cdpPort1);
@@ -225,7 +274,7 @@ async function main() {
     let bridgeReady = false;
     while (Date.now() < deadline1 && !bridgeReady) {
       bridgeReady = Boolean(await cdp1.evalJs('Boolean(window.hermesDesktop && window.hermesDesktop.telemetrySend)'));
-      if (!bridgeReady) await new Promise((r) => setTimeout(r, 100));
+      if (!bridgeReady) await sleep(100);
     }
     assert.equal(bridgeReady, true, 'window.hermesDesktop.telemetrySend must be exposed');
 
@@ -234,57 +283,75 @@ async function main() {
     assert.equal(received.length, 0, 'Must emit 0 telemetry packets before consent');
 
     const diskPath = path.join(userDataDir, 'telemetry.json');
-    const diskDeadline = Date.now() + 8_000;
-    while (Date.now() < diskDeadline && !fs.existsSync(diskPath)) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    assert.equal(fs.existsSync(diskPath), true, 'userData/telemetry.json must be created on boot');
+    await pollDiskState(diskPath, (s) => Boolean(s && typeof s === 'object'), 'initial telemetry.json', 8_000);
 
-    // Configure loopback endpoint override for next boot & test telemetrySetConsent + telemetrySend IPC
+    // Point telemetry endpoint override at loopback collector and reload so renderer TelemetryClient reads it
     await cdp1.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
     assert.equal(
       await cdp1.evalJs(`localStorage.getItem('hermes_flux_telemetry_endpoint_override')`),
       collectorUrl,
     );
-    const acceptedState = await cdp1.evalJs(`window.hermesDesktop.telemetrySetConsent('accepted')`);
-    assert.equal(acceptedState.consent, 'accepted');
+    await cdp1.evalJs('setTimeout(() => location.reload(), 20); true');
+    await sleep(1500);
+    try {
+      await waitSelector(cdp1, '[data-testid="onboard-direct-host"]', 'onboard direct host', 10_000);
+    // gate-degrade: CDP socket may reset during reload; reconnect cleanly
+    } catch {
+      await cdp1.close();
+      cdp1 = await connectCdp(cdpPort1);
+      await waitSelector(cdp1, '[data-testid="onboard-direct-host"]', 'onboard direct host after reload');
+    }
 
-    const sendRes = await cdp1.evalJs(`
-      window.hermesDesktop.telemetrySend(${JSON.stringify(`${collectorUrl}/v1/telemetry/ingest`)}, {
-        schema_version: 1,
-        anon_id: ${JSON.stringify(acceptedState.anonInstallId)},
-        entity_type: 'client',
-        platform: 'desktop_win',
-        arch: 'x86_64',
-        os_major: 'Windows',
-        app_version: '0.1.4',
-        startup: { cold_start_ms: 123 }
-      })
-    `);
-    assert.equal(sendRes.ok, true, `telemetrySend IPC failed: ${JSON.stringify(sendRes)}`);
-    assert.equal(sendRes.status, 202);
-    assert.equal(received.length, 1);
-    assert.equal(received[0].body.startup.cold_start_ms, 123);
+    // Complete Desktop direct onboarding via real UI inputs & Connect click
+    await cdp1.evalJs(`(() => {
+      const setVal = (sel, val) => {
+        const el = document.querySelector(sel);
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`127.0.0.1:${gwPort}`)});
+      setVal('[data-testid="onboard-direct-user"]', ${JSON.stringify(gw.username)});
+      setVal('[data-testid="onboard-direct-pass"]', ${JSON.stringify(gw.password)});
+    })()`);
+    await sleep(100);
+    await cdp1.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
 
-    // Rotate anonInstallId and verify disk persistence
-    const rotated = await cdp1.evalJs('window.hermesDesktop.telemetryResetAnonId()');
-    assert.notEqual(rotated.anonInstallId, acceptedState.anonInstallId);
-    const diskAfterRotate = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
-    assert.equal(diskAfterRotate.anonInstallId, rotated.anonInstallId);
+    // Wait for real TelemetryConsentModal -> verify 0 pre-consent packets -> click Accept
+    await waitSelector(cdp1, '[data-testid="telemetry-consent-accept"]', 'TelemetryConsentModal Accept button');
+    assert.equal(received.length, 0, 'Must emit 0 telemetry packets before clicking Accept');
+    await cdp1.evalJs(`document.querySelector('[data-testid="telemetry-consent-accept"]').click()`);
 
-    const corsErrors = cdp1.getConsoleErrors().filter((e) => /cors|access-control/i.test(e));
-    assert.deepEqual(corsErrors, []);
+    const acceptedState = await pollDiskState(
+      diskPath,
+      (s) => s.consent === 'accepted' && /^[0-9a-f-]{36}$/i.test(String(s.anonInstallId || '')),
+      'accepted consent & valid anonInstallId',
+    );
 
-    // Gracefully close Electron so Chromium flushes LevelDB localStorage cleanly before Boot 2
-    await cdp1.evalJs('location.reload()');
-    await new Promise((r) => setTimeout(r, 500));
+    // Open real Settings UI -> click telemetry-reset-id-btn -> verify UUID rotation persists to disk
+    await waitSelector(cdp1, '#rail-open-settings-btn', 'Settings button on main shell');
+    await cdp1.evalJs(`document.querySelector('#rail-open-settings-btn').click()`);
+    await waitSelector(cdp1, '[data-testid="telemetry-reset-id-btn"]', 'Telemetry Reset ID button in Settings');
+    await cdp1.evalJs(`document.querySelector('[data-testid="telemetry-reset-id-btn"]').click()`);
+
+    const rotatedState = await pollDiskState(
+      diskPath,
+      (s) => Boolean(s.anonInstallId && s.anonInstallId !== acceptedState.anonInstallId),
+      'rotated anonInstallId after UI click',
+    );
+    const rotatedAnonId = rotatedState.anonInstallId;
+    cdp1.assertCleanRuntime('Boot 1: real UI onboarding, accept, and reset anonId');
+
+    // Close Electron gracefully so Chromium flushes LevelDB localStorage cleanly before Boot 2
+    await sleep(300);
     await cdp1.close();
     cdp1 = null;
     await instance1.waitExit(5000);
     await instance1.terminate();
     instance1 = null;
 
-    // --- Boot 2: seed crash marker into userData/telemetry.json, relaunch Electron -> consumes & flushes ---
+    // --- Boot 2: seed crash marker into userData/telemetry.json, relaunch Electron -> real TelemetryClient.init() flushes ---
     const beforeCrashBoot = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
     beforeCrashBoot.pendingCrashMarker = {
       category: 'electron_main_crash',
@@ -306,7 +373,7 @@ async function main() {
       crashHit = received
         .slice(countBeforeBoot2)
         .find((r) => Array.isArray(r.body?.errors) && r.body.errors.some((e) => e.code === 'SMOKE_CRASH_TEST'));
-      if (!crashHit) await new Promise((r) => setTimeout(r, 150));
+      if (!crashHit) await sleep(150);
     }
     if (!crashHit) {
       const overrideOnBoot2 = await cdp2.evalJs(`localStorage.getItem('hermes_flux_telemetry_endpoint_override')`).catch(() => null);
@@ -315,16 +382,30 @@ async function main() {
         `Boot 2 did not deliver crash marker. overrideOnBoot2=${String(overrideOnBoot2)}, receivedCount=${received.length}, diskNow=${diskNow}`,
       );
     }
-    assert.equal(crashHit.body.anon_id, rotated.anonInstallId);
+    assert.equal(crashHit.body.anon_id, rotatedAnonId);
+    assert.equal(JSON.stringify(crashHit.body).includes('"message"'), false);
 
-    const diskAfterCrashBoot = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
-    assert.equal(diskAfterCrashBoot.pendingCrashMarker, null, 'pendingCrashMarker must be cleared after flush');
+    await pollDiskState(
+      diskPath,
+      (s) => s.pendingCrashMarker === null,
+      'pendingCrashMarker cleared after flush',
+    );
 
-    // --- Opt-out / Decline verification: must persist declined & emit ZERO packets ---
-    const declinedState = await cdp2.evalJs(`window.hermesDesktop.telemetrySetConsent('declined')`);
-    assert.equal(declinedState.consent, 'declined');
-    const diskAfterDecline = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
-    assert.equal(diskAfterDecline.consent, 'declined');
+    // Toggle Opt-Out in real Settings UI -> must persist consent='declined'
+    await waitSelector(cdp2, '#rail-open-settings-btn', 'Settings button on Boot 2');
+    await cdp2.evalJs(`document.querySelector('#rail-open-settings-btn').click()`);
+    await waitSelector(cdp2, '[data-testid="telemetry-opt-in-switch"]', 'Telemetry opt-in switch in Settings');
+    const checkedBefore = await cdp2.evalJs(
+      `document.querySelector('[data-testid="telemetry-opt-in-switch"]').getAttribute('aria-checked')`,
+    );
+    assert.equal(checkedBefore, 'true', 'Telemetry opt-in switch must initially be checked on Boot 2');
+    await cdp2.evalJs(`document.querySelector('[data-testid="telemetry-opt-in-switch"]').click()`);
+    await pollDiskState(
+      diskPath,
+      (s) => s.consent === 'declined',
+      'consent=declined persisted after UI opt-out toggle',
+    );
+    cdp2.assertCleanRuntime('Boot 2: crash-marker flush + real UI opt-out');
 
     await cdp2.close();
     cdp2 = null;
@@ -344,32 +425,28 @@ async function main() {
 
     const countBeforeOptOut = received.length;
     const cdpPort3 = await getFreePort();
-    const instance3 = await launchElectronInstance({ electronBin, userDataDir, cdpPort: cdpPort3 });
-    let cdp3 = null;
-    try {
-      cdp3 = await connectCdp(cdpPort3);
-      const deadline3 = Date.now() + 15_000;
-      let bridgeReady3 = false;
-      while (Date.now() < deadline3 && !bridgeReady3) {
-        bridgeReady3 = Boolean(await cdp3.evalJs('Boolean(window.hermesDesktop && window.hermesDesktop.telemetryGetState)'));
-        if (!bridgeReady3) await new Promise((r) => setTimeout(r, 100));
-      }
-      assert.equal(bridgeReady3, true);
-      await new Promise((r) => setTimeout(r, 2_500));
-      assert.equal(received.length, countBeforeOptOut, 'Declined/opt-out state must emit ZERO telemetry packets');
-      const corsErrors3 = cdp3.getConsoleErrors().filter((e) => /cors|access-control/i.test(e));
-      assert.deepEqual(corsErrors3, []);
-    } finally {
-      await cdp3?.close();
-      await instance3.terminate();
+    instance3 = await launchElectronInstance({ electronBin, userDataDir, cdpPort: cdpPort3 });
+    cdp3 = await connectCdp(cdpPort3);
+    const deadline3 = Date.now() + 15_000;
+    let bridgeReady3 = false;
+    while (Date.now() < deadline3 && !bridgeReady3) {
+      bridgeReady3 = Boolean(await cdp3.evalJs('Boolean(window.hermesDesktop && window.hermesDesktop.telemetryGetState)'));
+      if (!bridgeReady3) await sleep(100);
     }
+    assert.equal(bridgeReady3, true);
+    await sleep(2_500);
+    assert.equal(received.length, countBeforeOptOut, 'Declined/opt-out state must emit ZERO telemetry packets');
+    cdp3.assertCleanRuntime('Boot 3: opted-out zero-packet restart');
 
-    console.log('[TTT-L3-ELECTRON-01] PASS: Real Electron file:// IPC delivery, disk persistence, UUID rotation, crash-marker flush, and decline opt-out zero-packet verified.');
+    console.log('[TTT-L3-ELECTRON-01] PASS: Real Electron UI onboarding, consent modal, Settings UUID rotation, crash-marker flush, UI opt-out zero-packet, and clean runtime verified.');
   } finally {
     await cdp1?.close();
     await cdp2?.close();
+    await cdp3?.close();
     await instance1?.terminate();
     await instance2?.terminate();
+    await instance3?.terminate();
+    await gw?.close();
     collector.closeAllConnections?.();
     await new Promise((resolve) => collector.close(resolve));
     try {
