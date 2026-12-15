@@ -273,11 +273,56 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     const leftoverTmp = fs.readdirSync(path.dirname(filePath)).filter((f) => f.endsWith('.tmp'));
     assert.equal(leftoverTmp.length, 0, '原子写失败后必须清理临时文件');
 
-    // 写入损坏条目测试恢复与异常捕获
-    fs.writeFileSync(filePath, '{"broken-key": 123, "bad-cipher": "aGVsbG8="}', 'utf8');
+    // 空白 key 归一化、EBUSY 两次重试成功、EPERM 超限失败，以及 encryptString 异常兜底
+    let ebusyAttempts = 0;
+    const retryStore = createSecretStore({
+      filePath,
+      ...fakeCrypto,
+      renameFile: (src, dest) => {
+        ebusyAttempts += 1;
+        if (ebusyAttempts <= 2) {
+          throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        }
+        fs.renameSync(src, dest);
+      },
+    });
+    assert.equal(await retryStore.setSecret('  padded-key  ', 'padded-val'), true);
+    assert.equal(ebusyAttempts, 3, 'EBUSY 前两次失败后第 3 次应成功落盘');
+    assert.equal(await retryStore.getSecret('padded-key'), 'padded-val');
+    assert.equal(await retryStore.getSecret('  padded-key  '), 'padded-val');
+    assert.equal(await retryStore.hasSecret('  padded-key  '), true);
+    assert.equal(await retryStore.deleteSecret('  padded-key  '), true);
+
+    let epermAlways = 0;
+    const exhaustedStore = createSecretStore({
+      filePath,
+      ...fakeCrypto,
+      renameFile: () => {
+        epermAlways += 1;
+        throw Object.assign(new Error('perm'), { code: 'EPERM' });
+      },
+    });
+    assert.equal(await exhaustedStore.setSecret('k-exhausted', 'v'), false);
+    assert.equal(epermAlways, 3, 'EPERM 连续重试 3 次耗尽后应返回 false');
+
+    const encryptThrowStore = createSecretStore({
+      filePath,
+      isEncryptionAvailable: () => true,
+      encryptString: () => {
+        throw new Error('keychain locked');
+      },
+      decryptString: fakeCrypto.decryptString,
+    });
+    assert.equal(await encryptThrowStore.setSecret('k-throw', 'v'), false);
+
+    // 写入损坏条目测试恢复与异常捕获（含 deleteSecret 清除 failedDecryptKeys 与空白输入）
+    fs.writeFileSync(filePath, '{"broken-key": 123, "bad-cipher": "aGVsbG8=", "bad-del": "aGVsbG8="}', 'utf8');
     const storeCorruptEntry = createSecretStore({ filePath, ...fakeCrypto });
     assert.equal(await storeCorruptEntry.getSecret('bad-cipher'), null);
+    assert.equal(await storeCorruptEntry.getSecret('bad-del'), null);
     assert.deepEqual(await storeCorruptEntry.getSecretWithStatus('bad-cipher'), { status: 'decrypt-failed' });
+    assert.deepEqual(storeCorruptEntry.getFailedDecryptKeys().sort(), ['bad-cipher', 'bad-del']);
+    assert.equal(await storeCorruptEntry.deleteSecret('bad-del'), true);
     assert.deepEqual(storeCorruptEntry.getFailedDecryptKeys(), ['bad-cipher']);
     assert.equal(await storeCorruptEntry.setSecret('bad-cipher', 'recovered'), true);
     assert.deepEqual(storeCorruptEntry.getFailedDecryptKeys(), []);
@@ -286,7 +331,11 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
       value: 'recovered',
     });
     assert.deepEqual(await storeCorruptEntry.getSecretWithStatus(''), { status: 'missing' });
+    assert.deepEqual(await storeCorruptEntry.getSecretWithStatus('   '), { status: 'missing' });
     assert.deepEqual(await storeCorruptEntry.getSecretWithStatus('never-set'), { status: 'missing' });
+    assert.equal(await storeCorruptEntry.setSecret('   ', 'x'), false);
+    assert.equal(await storeCorruptEntry.deleteSecret('   '), false);
+    assert.equal(await storeCorruptEntry.hasSecret('   '), false);
 
     fs.writeFileSync(filePath, '{not-json', 'utf8');
     const storeBadJson = createSecretStore({ filePath, ...fakeCrypto });
@@ -318,6 +367,14 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     // macOS 未签名本地 0600 AES-GCM 降级加解密器 & Keychain 启用判定
     assert.equal(shouldUseMacKeychain({ platform: 'win32', isPackaged: false }), true);
     assert.equal(shouldUseMacKeychain({ platform: 'darwin', isPackaged: false }), false);
+    assert.equal(
+      shouldUseMacKeychain({
+        platform: 'darwin',
+        isPackaged: false,
+        codesignOutput: 'Authority=Developer ID Application: Example (TEAMID)',
+      }),
+      false,
+    );
     assert.equal(
       shouldUseMacKeychain({ platform: 'darwin', isPackaged: true, codesignOutput: 'Signature=adhoc' }),
       false,
@@ -359,12 +416,18 @@ test('M1.1: createSecretStore 加密持久化与无加密降级内存隔离（�
     // Invalid payload length (< 28) & corrupted GCM tag (>= 28) must throw
     assert.throws(() => localCipher.decryptString(Buffer.alloc(27)), /Invalid local secret payload/);
     assert.throws(() => localCipher.decryptString(Buffer.alloc(28)));
-    // Invalid hex key on disk triggers regeneration of 32-byte key
+    // Invalid hex key on disk triggers regeneration of 32-byte key (including non-hex 64-char & unreadable path)
     const badKeyPath = path.join(tmpDir, '.bad-secret.key');
     fs.writeFileSync(badKeyPath, 'abcd', 'utf8');
     const regenCipher = createLocalFileCipher({ keyFilePath: badKeyPath });
     assert.equal(regenCipher.decryptString(regenCipher.encryptString('ok')), 'ok');
     assert.equal(Buffer.from(fs.readFileSync(badKeyPath, 'utf8').trim(), 'hex').length, 32);
+
+    const nonHexKeyPath = path.join(tmpDir, '.nonhex-secret.key');
+    fs.writeFileSync(nonHexKeyPath, 'z'.repeat(64), 'utf8');
+    const nonHexCipher = createLocalFileCipher({ keyFilePath: nonHexKeyPath });
+    assert.equal(nonHexCipher.decryptString(nonHexCipher.encryptString('ok2')), 'ok2');
+    assert.equal(Buffer.from(fs.readFileSync(nonHexKeyPath, 'utf8').trim(), 'hex').length, 32);
 
     assert.equal(await localStore.getSecret('gw:local'), 'local-pass-123');
     const persistedRaw = fs.readFileSync(path.join(tmpDir, 'local-secrets.json'), 'utf8');

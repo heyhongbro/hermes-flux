@@ -136,14 +136,15 @@ jobs:
         env:
           PR_HEAD_SHA: ${{ needs.detect.outputs.head_sha }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
-        run: node scripts/preview/record-pr-preview.mjs --out=.preview-out
+        run: node scripts/preview/record-pr-preview.mjs --out=preview-out
 
       - name: Upload PR UI preview artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pr-ui-preview-${{ needs.detect.outputs.pr_number || 'dispatch' }}
-          path: .preview-out
+          path: preview-out
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
 
@@ -171,7 +172,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: pr-ui-preview-${{ needs.detect.outputs.pr_number || 'dispatch' }}
-          path: .preview-out
+          path: preview-out
 
       - name: Publish PR UI preview to R2 and PR comment
         env:
@@ -184,4 +185,4 @@ jobs:
           CLOUDFLARE_R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
           CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_R2_PUBLIC_BASE_URL: ${{ secrets.CLOUDFLARE_R2_PUBLIC_BASE_URL }}
-        run: node scripts/preview/publish-pr-preview.mjs --out=.preview-out
+        run: node scripts/preview/publish-pr-preview.mjs --out=preview-out
