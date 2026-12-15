@@ -262,17 +262,7 @@ jobs:
           E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
         run: |
           set -euo pipefail
-          CONTAINER_PY="$(docker exec hermes-real-gw sh -lc 'for p in /opt/hermes/.venv/bin/python /app/.venv/bin/python /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)" "$(command -v python 2>/dev/null || true)"; do [ -n "$p" ] && [ -x "$p" ] && "$p" -c "import tui_gateway" >/dev/null 2>&1 && { echo "$p"; exit 0; }; done; for p in $(find / -maxdepth 5 -name "python*" -type f 2>/dev/null); do [ -x "$p" ] && "$p" -c "import tui_gateway" >/dev/null 2>&1 && { echo "$p"; exit 0; }; done; exit 1')"
-          CONTAINER_REPO="$(docker exec hermes-real-gw "$CONTAINER_PY" -c "import os, tui_gateway; print(os.path.dirname(os.path.dirname(tui_gateway.__file__)))")"
-          CONTAINER_UID="$(id -u):$(id -g)"
-          echo "Resolved CONTAINER_PY=${CONTAINER_PY} CONTAINER_REPO=${CONTAINER_REPO} CONTAINER_UID=${CONTAINER_UID}"
-          docker exec -u "$CONTAINER_UID" hermes-real-gw sh -lc 'rm -rf /tmp/hermes-rpc-home && mkdir -p /tmp/hermes-rpc-home && cp /opt/data/config.yaml /opt/data/.env /tmp/hermes-rpc-home/'
-          CONTAINER_ENTRY="${CONTAINER_REPO}/tui_gateway/entry.py"
-          mkdir -p /tmp/hermes-gw-repo/tui_gateway
-          : > /tmp/hermes-gw-repo/tui_gateway/entry.py
-          printf '%s\n' '#!/usr/bin/env bash' "exec docker exec -i -u \"$CONTAINER_UID\" -e HERMES_HOME=/tmp/hermes-rpc-home -e PYTHONPATH=\"$CONTAINER_REPO\" hermes-real-gw \"$CONTAINER_PY\" -u \"$CONTAINER_ENTRY\"" > /tmp/hermes-gw-python.sh
-          chmod +x /tmp/hermes-gw-python.sh
-          HERMES_GATEWAY_PYTHON=/tmp/hermes-gw-python.sh HERMES_GATEWAY_REPO=/tmp/hermes-gw-repo timeout 180s node --test --test-reporter=tap packages/core/__tests__/rpc/live-gateway-real.test.mjs | tee /tmp/live-gateway-real.tap
+          timeout 180s node --test --test-reporter=tap packages/core/__tests__/rpc/live-gateway-real.test.mjs | tee /tmp/live-gateway-real.tap
           if grep -qE '^ok [0-9]+ .*# SKIP' /tmp/live-gateway-real.tap; then
             echo "ERROR: live-gateway-real.test.mjs reported SKIP lines!" >&2
             exit 1

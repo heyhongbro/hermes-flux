@@ -25,18 +25,154 @@ import {
 const PYTHON_EXE = process.env.HERMES_GATEWAY_PYTHON || '';
 const AGENT_DIR = process.env.HERMES_GATEWAY_REPO || '';
 const ENTRY_PY = AGENT_DIR ? `${AGENT_DIR}/tui_gateway/entry.py` : '';
+const REAL_GW_URL = (process.env.E2E_REAL_GATEWAY_URL || '').trim().replace(/\/+$/, '');
+const REAL_GW_USER = process.env.E2E_REAL_GATEWAY_USER || 'admin';
+const REAL_GW_PASSWORD = process.env.E2E_REAL_GATEWAY_PASSWORD || '';
 const LIVE_ENV_READY =
-  Boolean(PYTHON_EXE) && Boolean(AGENT_DIR) && fs.existsSync(PYTHON_EXE) && fs.existsSync(ENTRY_PY);
+  Boolean(REAL_GW_URL) ||
+  (Boolean(PYTHON_EXE) && Boolean(AGENT_DIR) && fs.existsSync(PYTHON_EXE) && fs.existsSync(ENTRY_PY));
 
-test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', async (t) => {
-  if (!LIVE_ENV_READY) {
-    t.skip(
-      '未配置本地网关：需要 HERMES_GATEWAY_PYTHON 与 HERMES_GATEWAY_REPO 指向真实的 python 与网关仓库'
-    );
-    return;
-  }
+async function connectLiveGatewayWs(baseUrl, username, password, t) {
+  const loginRes = await fetch(`${baseUrl}/auth/password-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl },
+    body: JSON.stringify({ username, password, provider: 'basic' }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(loginRes.ok, true, `Live gateway password-login failed: HTTP ${loginRes.status}`);
 
-  // Launch live Python Gateway
+  const setCookies =
+    typeof loginRes.headers.getSetCookie === 'function'
+      ? loginRes.headers.getSetCookie()
+      : [loginRes.headers.get('set-cookie') || ''];
+  const cookie = setCookies
+    .map((c) => c.split(';')[0].trim())
+    .filter(Boolean)
+    .join('; ');
+
+  const ticketRes = await fetch(`${baseUrl}/api/auth/ws-ticket`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      Origin: baseUrl,
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(ticketRes.ok, true, `Live gateway ws-ticket failed: HTTP ${ticketRes.status}`);
+  const ticketJson = await ticketRes.json();
+  assert.ok(ticketJson?.ticket, 'Live gateway /api/auth/ws-ticket must return ticket');
+
+  const wsBase = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  const wsUrl = `${wsBase}/api/ws?ticket=${encodeURIComponent(ticketJson.ticket)}`;
+  const ws = new WebSocket(wsUrl, {
+    headers: {
+      Origin: baseUrl,
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+  });
+
+  t.after(() => {
+    try {
+      ws.close();
+    // gate-degrade: WebSocket may already be closed when test finishes
+    } catch {}
+  });
+
+  let reqId = 1;
+  const pendingRequests = new Map();
+  let readySettled = false;
+  let readyResolve;
+  let readyReject;
+  const readyPromise = new Promise((resolve, reject) => {
+    readyResolve = resolve;
+    readyReject = reject;
+  });
+
+  const settleReadyOk = () => {
+    if (readySettled) return;
+    readySettled = true;
+    clearTimeout(readyTimer);
+    readyResolve();
+  };
+  const settleReadyErr = (err) => {
+    if (readySettled) return;
+    readySettled = true;
+    clearTimeout(readyTimer);
+    readyReject(err);
+  };
+
+  const readyTimer = setTimeout(() => {
+    settleReadyErr(new Error(`Timed out waiting 30000ms for gateway.ready over WS (${wsBase}/api/ws)`));
+  }, 30_000);
+
+  const rejectAllPending = (err) => {
+    for (const [id, p] of pendingRequests.entries()) {
+      clearTimeout(p.timer);
+      pendingRequests.delete(id);
+      p.reject(err);
+    }
+  };
+
+  ws.addEventListener('error', (ev) => {
+    const err = new Error(`Live gateway WebSocket error: ${ev?.message || 'socket error'}`);
+    settleReadyErr(err);
+    rejectAllPending(err);
+  });
+
+  ws.addEventListener('close', (ev) => {
+    const err = new Error(`Live gateway WebSocket closed (code=${ev.code}, reason=${ev.reason || ''})`);
+    settleReadyErr(err);
+    rejectAllPending(err);
+  });
+
+  ws.addEventListener('message', (ev) => {
+    try {
+      const msg = JSON.parse(String(ev.data));
+      if (
+        msg.method === 'gateway.ready' ||
+        (msg.method === 'event' && msg.params?.type === 'gateway.ready')
+      ) {
+        settleReadyOk();
+      } else if (msg.id && pendingRequests.has(msg.id)) {
+        const p = pendingRequests.get(msg.id);
+        pendingRequests.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.error) {
+          const err = new Error(msg.error.message || 'RPC Error');
+          Object.assign(err, msg.error);
+          err.code = msg.error.code;
+          p.reject(err);
+        } else {
+          p.resolve(msg.result);
+        }
+      }
+    // gate-degrade: ignore non-JSON WS notification frames if any
+    } catch {}
+  });
+
+  await readyPromise;
+
+  return {
+    request(method, params = {}) {
+      return new Promise((resolve, reject) => {
+        if (ws.readyState !== WebSocket.OPEN) {
+          reject(new Error(`WebSocket not open for RPC (${method})`));
+          return;
+        }
+        const id = reqId++;
+        const timer = setTimeout(() => {
+          pendingRequests.delete(id);
+          reject(new Error(`WS RPC request timed out after 20000ms (${method})`));
+        }, 20_000);
+        pendingRequests.set(id, { resolve, reject, timer });
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+      });
+    },
+  };
+}
+
+async function connectLocalPythonStdio(t) {
   const env = { ...process.env, PYTHONPATH: AGENT_DIR };
   const gatewayProc = spawn(PYTHON_EXE, ['-u', ENTRY_PY], { env });
 
@@ -160,6 +296,22 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
   });
 
   await readyPromise;
+  return bridge;
+}
+
+test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', async (t) => {
+  if (!LIVE_ENV_READY) {
+    t.skip(
+      '未配置本地网关：需要 E2E_REAL_GATEWAY_URL 或 HERMES_GATEWAY_PYTHON + HERMES_GATEWAY_REPO 指向真实网关'
+    );
+    return;
+  }
+
+  const bridge = REAL_GW_URL
+    ? await connectLiveGatewayWs(REAL_GW_URL, REAL_GW_USER, REAL_GW_PASSWORD, t)
+    : await connectLocalPythonStdio(t);
+
+  let secondBotProfile = 'arch-wang';
 
   // =========================================================================
   // Cluster 1: Profiles & Dedicated Bot Management (5 methods)
@@ -190,6 +342,7 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
         bridge
       );
       assert.ok(createBotRes.created || createBotRes.name, 'profiles.create must succeed');
+      secondBotProfile = createBotRes.name || dynamicBotName;
 
       // 1.4 profiles.configure (patch bot metadata)
       const configRes = await profileService.configureProfile(
@@ -297,7 +450,7 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
         name: '多专家联调研讨群',
         members: [
           { profile: 'default', handle: 'assistant' },
-          { profile: 'arch-wang', handle: 'arch' },
+          { profile: secondBotProfile, handle: 'arch' },
         ],
       });
       assert.ok(createdRoom.room || createdRoom.room_id, 'Room creation must succeed if worker is online');
