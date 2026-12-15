@@ -327,6 +327,23 @@ async function main() {
     return client;
   };
 
+  const reloadWithEndpointOverride = async (pid, url) => {
+    await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)})`);
+    await cdp.evalJs('setTimeout(() => location.reload(), 20); true');
+    await sleep(1800);
+    let alive = false;
+    try {
+      alive = Boolean(await cdp.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'));
+    // gate-degrade: WebView CDP socket may reset across location.reload()
+    } catch {
+      alive = false;
+    }
+    if (!alive) {
+      cdp.close();
+      cdp = await connectReadyWebView(pid);
+    }
+  };
+
   try {
     collector = http.createServer((req, res) => {
       if (req.method === 'OPTIONS' && req.url === '/v1/telemetry/ingest') {
@@ -410,10 +427,7 @@ async function main() {
     assert.equal(collected.length, 0, 'Must emit 0 telemetry packets before user consent');
 
     cdp = await connectReadyWebView(pid);
-
-    await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
-    await cdp.evalJs('location.reload()');
-    await sleep(1500);
+    await reloadWithEndpointOverride(pid, collectorUrl);
 
     // Wait for mobile direct connect tab, connect to ephemeral gateway via adb reverse -> reveals Consent Modal
     const uiDeadline = Date.now() + 15_000;
@@ -554,9 +568,7 @@ async function main() {
     const pidDecline = await launchActivityAndWaitPid({ clearFirst: true, context: 'decline-branch-relaunch' });
     await sleep(2000);
     cdp = await connectReadyWebView(pidDecline);
-    await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
-    await cdp.evalJs('location.reload()');
-    await sleep(1500);
+    await reloadWithEndpointOverride(pidDecline, collectorUrl);
 
     const tabDeadline2 = Date.now() + 15_000;
     let tabReady2 = false;

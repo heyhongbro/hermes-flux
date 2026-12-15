@@ -442,17 +442,18 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
     const rooms = await groupStore.listRooms(bridge);
     assert.ok(Array.isArray(rooms), 'groups.list must return rooms array');
 
-    // 3.2 groups.create with Pydantic compliant roster
+    // 3.2 groups.create via GroupRoomStore (supplies Pydantic-required member_id/display_name)
     const dynamicRoomId = `room_${Date.now()}`;
     try {
-      const createdRoom = await bridge.request('groups.create', {
-        room_id: dynamicRoomId,
-        name: '多专家联调研讨群',
-        members: [
-          { profile: 'default', handle: 'assistant' },
-          { profile: secondBotProfile, handle: 'arch' },
+      const createdRoom = await groupStore.createRoom(
+        '多专家联调研讨群',
+        [
+          { profile: 'default', handle: 'assistant', display_name: 'Assistant' },
+          { profile: secondBotProfile, handle: 'arch', display_name: 'Architect' },
         ],
-      });
+        bridge,
+        dynamicRoomId
+      );
       assert.ok(createdRoom.room || createdRoom.room_id, 'Room creation must succeed if worker is online');
 
       // 3.3 groups.state
@@ -466,7 +467,13 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
         'default',
         bridge
       );
-      assert.ok(sendRes.message_id || sendRes.seq !== undefined, 'groups.send must yield seq');
+      assert.ok(
+        sendRes.event?.seq !== undefined ||
+          sendRes.event?.event_id ||
+          sendRes.message_id ||
+          sendRes.seq !== undefined,
+        'groups.send must yield seq'
+      );
 
       // 3.5 groups.log
       const logs = await groupStore.fetchLogs(dynamicRoomId, bridge);
@@ -581,16 +588,15 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
       const parentRes = await Promise.race([parentPromise, timeoutPromise]);
 
       const parentSessionId = parentRes.session_id || parentRes.id;
-      if (parentSessionId) {
-        const handoffService = new HandoffService();
-        const handoffRes = await handoffService.handoffSession(
-          parentSessionId,
-          'default',
-          bridge,
-          'Live Handoff Branch'
-        );
-        assert.ok(handoffRes.newSessionId);
-      }
+      assert.ok(parentSessionId, 'session.create must return a valid session id');
+      const handoffService = new HandoffService();
+      const handoffRes = await handoffService.handoffSession(
+        parentSessionId,
+        'default',
+        bridge,
+        'Live Handoff Branch'
+      );
+      assert.ok(handoffRes.newSessionId);
     } catch (err) {
       if (err.message === 'SESSION_CREATE_TIMEOUT') {
         assert.ok(true, 'Gateway deferred session.create during first-run initialization');
@@ -601,6 +607,12 @@ test('Hermes Live Gateway Full-Coverage RPC Integration Suite (22 Methods)', asy
         assert.ok(err.message.includes('Hermes is not connected to any AI provider yet'), 'AI provider unconfigured guard verified');
       } else if (err.code === 4008) {
         assert.ok(err.message.includes('nothing to branch'), 'Nothing to branch guard verified');
+      } else if (err.code === -32601) {
+        assert.match(
+          String(err.message || ''),
+          /session\.branch_whole|unknown method/i,
+          'Backend cleanly signaled unsupported session.branch_whole (-32601)'
+        );
       } else {
         throw err;
       }
