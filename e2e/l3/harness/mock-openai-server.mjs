@@ -192,7 +192,7 @@ export async function startMockOpenAiServer(options = {}) {
 
       for (const piece of chunks) {
         if (res.destroyed) break;
-        await sleep(isSlow ? 350 : 12);
+        await sleep(isSlow ? 900 : 12);
         writeEvent({
           id: completionId,
           object: 'chat.completion.chunk',

@@ -507,32 +507,116 @@ async function runRelayWebViewE2E(deviceId) {
 
     await waitForCondition(
       cdpClient,
-      `Boolean(document.querySelector('[data-testid="onboard-gateway-login"]'))`,
-      'onboard-gateway-login screen after Cloud login',
-      20_000,
-    );
-    await fillInputSelector(cdpClient, '[data-testid="onboard-gw-user-input"]', stack.gatewayUsername);
-    await fillInputSelector(cdpClient, '[data-testid="onboard-gw-pass-input"]', stack.gatewayPassword);
-    await clickSelector(cdpClient, '[data-testid="onboard-gw-submit-btn"]');
-
-    await waitForCondition(
-      cdpClient,
-      `!document.querySelector('[data-testid="mobile-onboarding-page"]')`,
-      'mobile onboarding dismissal after gateway auth',
+      `Boolean(document.querySelector('[data-testid="onboard-gateway-login"]')) || !document.querySelector('[data-testid="mobile-onboarding-page"]')`,
+      'onboard-gateway-login or mobile onboarding dismissal after Cloud login',
       25_000,
     );
 
-    // Dismiss telemetry modal if shown after onboarding
-    const hasTelemetryDecline = await cdpClient.evalExpr(
-      `Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`,
+    const hasOnboardGatewayLogin = await cdpClient.evalExpr(
+      `Boolean(document.querySelector('[data-testid="onboard-gateway-login"]'))`,
     );
-    if (hasTelemetryDecline) {
-      await clickSelector(cdpClient, '[data-testid="telemetry-consent-decline"]');
+    if (hasOnboardGatewayLogin) {
+      await fillInputSelector(cdpClient, '[data-testid="onboard-gw-user-input"]', stack.gatewayUsername);
+      await fillInputSelector(cdpClient, '[data-testid="onboard-gw-pass-input"]', stack.gatewayPassword);
+      await clickSelector(cdpClient, '[data-testid="onboard-gw-submit-btn"]');
+
       await waitForCondition(
         cdpClient,
-        `!document.querySelector('[data-testid="telemetry-consent-modal"]')`,
-        'telemetry modal dismissal',
-        5_000,
+        `!document.querySelector('[data-testid="mobile-onboarding-page"]')`,
+        'mobile onboarding dismissal after gateway auth',
+        25_000,
+      );
+      const hasTelemetryDecline = await cdpClient.evalExpr(
+        `Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`,
+      );
+      if (hasTelemetryDecline) {
+        await clickSelector(cdpClient, '[data-testid="telemetry-consent-decline"]');
+        await waitForCondition(
+          cdpClient,
+          `!document.querySelector('[data-testid="telemetry-consent-modal"]')`,
+          'telemetry modal dismissal',
+          5_000,
+        );
+      }
+    } else {
+      const hasTelemetryDecline = await cdpClient.evalExpr(
+        `Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`,
+      );
+      if (hasTelemetryDecline) {
+        await clickSelector(cdpClient, '[data-testid="telemetry-consent-decline"]');
+        await waitForCondition(
+          cdpClient,
+          `!document.querySelector('[data-testid="telemetry-consent-modal"]')`,
+          'telemetry modal dismissal',
+          5_000,
+        );
+      }
+
+      const gatewayId = `relay_${stack.instanceId}`;
+      await clickSelector(cdpClient, '[data-testid="mobile-settings-trigger"]');
+      await waitForCondition(
+        cdpClient,
+        `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`,
+        'mobile settings open from home',
+        10_000,
+      );
+      await clickSelector(cdpClient, '[data-testid="mobile-settings-row-gateway"]');
+      await waitForCondition(
+        cdpClient,
+        `Boolean(document.querySelector('[data-testid="mobile-settings-gateway"]'))`,
+        'mobile gateway settings subpage',
+        10_000,
+      );
+
+      await waitForCondition(
+        cdpClient,
+        `(() => {
+          const reauth = document.querySelector('[data-testid="gateway-reauth-btn-${gatewayId}"]');
+          if (reauth) return true;
+          const conn = document.querySelector('[data-testid="gateway-connect-btn-${gatewayId}"]');
+          if (conn) conn.click();
+          return false;
+        })()`,
+        `gateway reauth button (${gatewayId})`,
+        25_000,
+      );
+      await clickSelector(cdpClient, `[data-testid="gateway-reauth-btn-${gatewayId}"]`);
+      await waitForCondition(
+        cdpClient,
+        `Boolean(document.querySelector('[data-testid="gateway-reauth-dialog"]'))`,
+        'gateway reauth dialog',
+        10_000,
+      );
+      await fillInputSelector(cdpClient, `[data-testid="gateway-reauth-username-${gatewayId}"]`, stack.gatewayUsername);
+      await fillInputSelector(cdpClient, `[data-testid="gateway-reauth-password-${gatewayId}"]`, stack.gatewayPassword);
+      await clickSelector(cdpClient, `[data-testid="gateway-reauth-submit-${gatewayId}"]`);
+      await waitForCondition(
+        cdpClient,
+        `!document.querySelector('[data-testid="gateway-reauth-dialog"]')`,
+        'gateway reauth dialog close',
+        20_000,
+      );
+
+      await waitForCondition(
+        cdpClient,
+        `/中继|Relay/i.test(document.querySelector('[data-testid="gateway-active-route-${gatewayId}"]')?.innerText || '')`,
+        `gateway active route badge (${gatewayId})`,
+        20_000,
+      );
+
+      await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
+      await waitForCondition(
+        cdpClient,
+        `document.querySelector('.m-settings-page')?.getAttribute('data-subpage') === 'root'`,
+        'mobile settings back to root',
+        10_000,
+      );
+      await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
+      await waitForCondition(
+        cdpClient,
+        `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'false'`,
+        'mobile settings close back to home',
+        10_000,
       );
     }
 

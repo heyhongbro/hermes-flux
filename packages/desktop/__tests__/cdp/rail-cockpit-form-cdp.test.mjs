@@ -90,7 +90,7 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
   await send('Runtime.enable');
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await send('Page.addScriptToEvaluateOnNewDocument', {
-    source: 'window.__hermesSuppressTelemetryPrompt = true;',
+    source: "localStorage.setItem('hermes_flux_lang', 'zh'); window.__hermesSuppressTelemetryPrompt = true;",
   });
   await send('Page.reload');
 

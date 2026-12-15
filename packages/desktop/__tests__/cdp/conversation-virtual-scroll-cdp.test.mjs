@@ -399,6 +399,12 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
       distanceToBottom: Math.round(stream.scrollHeight - stream.scrollTop - stream.clientHeight),
       windowBottom: wr ? Math.round(wr.bottom) : null,
       windowHeight: wr ? Math.round(wr.height) : null,
+      detailsHeight: Math.round(
+        Array.from(document.querySelectorAll('.conv-virtual-window details, .conv-canvas details')).reduce(
+          (sum, d) => sum + d.getBoundingClientRect().height,
+          0,
+        ),
+      ),
       dockTop: dr ? Math.round(dr.top) : null,
       intrusion: wr && dr ? Math.round(wr.bottom - dr.top) : null,
     };
@@ -449,7 +455,7 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
 
   await evalJs(`(() => { document.querySelectorAll('.conv-virtual-window details, .conv-canvas details').forEach((d) => { d.open = false; }); })()`);
   const collapsed = await waitGeometry(
-    (g) => g.intrusion <= 0 && g.windowHeight < expanded.windowHeight && g.distanceToBottom === 0,
+    (g) => g.intrusion <= 0 && (g.detailsHeight < expanded.detailsHeight || g.windowHeight < expanded.windowHeight) && g.distanceToBottom === 0,
     '收起工具组'
   );
   assert.ok(

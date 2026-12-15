@@ -151,10 +151,13 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
       await input.fill('[SLOW] Interrupt Real Gateway Turn');
       await page.locator('#dock-send-btn').click();
       await expect(page.locator('#dock-stop-btn')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_SLOW_CHUNK_1', {
+        timeout: 15_000,
+      });
       await page.locator('#dock-stop-btn').click();
       await expect(page.locator('#dock-send-btn')).toBeVisible({ timeout: 20_000 });
-      await expect(page.locator('#conversation-stream')).toContainText(/(?:已中断|Interrupted|interrupted)/i, {
-        timeout: 15_000,
+      await expect(page.locator('#dock-notice')).toContainText(/(?:本轮生成已中断|Turn generation interrupted|已中断|Interrupted)/i, {
+        timeout: 10_000,
       });
       await expect(page.locator('#conversation-stream')).not.toContainText('REAL_GW_SLOW_CHUNK_15');
 

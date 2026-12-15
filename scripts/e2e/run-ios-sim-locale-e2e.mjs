@@ -67,8 +67,12 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
       const result = await new Promise((resolve, reject) => {
         const child = spawn(
           'xcrun',
-          ['simctl', 'launch', '--terminate-running-process', '--console', udid, BUNDLE_ID, '-AppleLanguages', appleLanguagesArg],
-          { cwd: IOS_APP_DIR, stdio: ['ignore', 'pipe', 'pipe'] },
+          ['simctl', 'launch', '--terminate-running-process', '--console-pty', udid, BUNDLE_ID, '-AppleLanguages', appleLanguagesArg],
+          {
+            cwd: IOS_APP_DIR,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, SIMCTL_CHILD_NSUnbufferedIO: 'YES' },
+          },
         );
         let output = '';
         let settled = false;
@@ -76,7 +80,10 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          try { child.kill('SIGTERM'); } catch {}
+          try {
+            child.kill('SIGTERM');
+          // gate-degrade: simctl child may have already exited
+          } catch {}
           if (err) reject(err);
           else resolve({ output, payload });
         };
@@ -104,6 +111,16 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
       lastErr = err;
       if (attempt < 2) {
         console.warn(`  [iOS ${appleLanguagesArg}] attach attempt ${attempt} failed (${err.message}), retrying once...`);
+      } else {
+        try {
+          const osLog = run(
+            'xcrun',
+            ['simctl', 'spawn', udid, 'log', 'show', '--last', '2m', '--style', 'compact', '--predicate', 'process == "App" OR subsystem CONTAINS "WebKit"'],
+            IOS_APP_DIR,
+          );
+          console.error(`  [iOS ${appleLanguagesArg}] Diagnostic simctl log show tail:\n${osLog.slice(-3000)}`);
+        // gate-degrade: best-effort simulator diagnostic log capture on failure
+        } catch {}
       }
     }
   }
