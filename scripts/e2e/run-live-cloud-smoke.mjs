@@ -1,0 +1,292 @@
+#!/usr/bin/env node
+/**
+ * 公网线上 Cloud 真实连通性 E2E 探针（不稳定客户端 -> 稳定线上云服务/POP -> 稳定 Sidecar -> 稳定 Docker Gateway）。
+ *
+ * 【设计意图 (Why)】
+ *   验证当前分支编译出的客户端能否真实登录公网 `https://cloud.hermesflux.com`、拉取线上 POP 节点、
+ *   通过公网 Noise_IK 加密隧道打通本机稳定版 Sidecar 与 Docker `nousresearch/hermes-agent:stable`，
+ *   完成真实对话回合并在 `finally` 中自动清理本次临时网关与设备（避免占用测试账号配额）。
+ */
+
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from '@playwright/test';
+
+const CLOUD_URL = (process.env.LIVE_CLOUD_URL || 'https://cloud.hermesflux.com').trim().replace(/\/+$/, '');
+const EMAIL = (process.env.LIVE_CLOUD_EMAIL || '').trim();
+const PASSWORD = process.env.LIVE_CLOUD_PASSWORD || '';
+const GATEWAY_URL = (process.env.E2E_REAL_GATEWAY_URL || 'http://127.0.0.1:9119').trim().replace(/\/+$/, '');
+const GATEWAY_USER = process.env.E2E_REAL_GATEWAY_USER || 'admin';
+const GATEWAY_PASSWORD = process.env.E2E_REAL_GATEWAY_PASSWORD || 'l3-real-pass';
+const PYTHON_BIN = process.env.HERMES_PLUGIN_PYTHON || 'python3';
+const SIDECAR_BIN = process.env.HERMES_SIDECAR_BIN || '';
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function apiJson(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch (err) {
+    throw new Error(`Invalid JSON from ${url} (${res.status}): ${err.message}`);
+  }
+  return { status: res.status, ok: res.ok, json, text };
+}
+
+async function waitFor(fn, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const val = await fn();
+      if (val) return val;
+    } catch (err) {
+      lastErr = err;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`Timed out waiting for ${label} (${timeoutMs}ms)${lastErr ? `: ${lastErr.message}` : ''}`);
+}
+
+function spawnManaged(cmd, args, opts = {}, label = cmd) {
+  const logs = [];
+  const proc = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+  const pushLog = (chunk) => {
+    logs.push(chunk.toString('utf8'));
+    if (logs.length > 200) logs.shift();
+  };
+  proc.stdout?.on('data', pushLog);
+  proc.stderr?.on('data', pushLog);
+  return {
+    proc,
+    getLogs: () => logs.join(''),
+    stop: async () => {
+      if (proc.exitCode !== null) return;
+      proc.kill('SIGTERM');
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          if (proc.exitCode === null) proc.kill('SIGKILL');
+          resolve();
+        }, 4000);
+        proc.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    },
+    label,
+  };
+}
+
+async function cleanupPreviousInstances(sessionToken) {
+  const me = await apiJson(`${CLOUD_URL}/v1/me`, {
+    headers: { authorization: `Bearer ${sessionToken}` },
+  });
+  if (!me.ok || !Array.isArray(me.json?.instances)) return;
+  for (const inst of me.json.instances) {
+    const res = await apiJson(`${CLOUD_URL}/v1/me/instances/${encodeURIComponent(inst.instanceId)}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    if (res.ok) {
+      console.log(`Cleaned up stale test instance: ${inst.instanceId}`);
+    }
+  }
+}
+
+async function enrollAndStartSidecar(sessionToken, stateDir) {
+  const pa = await apiJson(`${CLOUD_URL}/v1/auth/pre-auth-keys`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${sessionToken}`,
+    },
+    body: JSON.stringify({ ttlSec: 600 }),
+  });
+  assert.equal(pa.status, 200, `Mint pre-auth key failed: ${pa.text}`);
+  const keyFile = path.join(stateDir, 'preauth.key');
+  fs.writeFileSync(keyFile, pa.json.preAuthKey, 'utf8');
+
+  const upArgs = [
+    '-m', 'hermes_flux_relay.cli',
+    '--control-plane', CLOUD_URL,
+    '--state-dir', stateDir,
+    'up',
+    '--auth-key-file', keyFile,
+    '--gateway-addr', GATEWAY_URL,
+    '--no-install-plugin',
+  ];
+  const upRes = spawnSync(PYTHON_BIN, upArgs, { encoding: 'utf8' });
+  if (upRes.status !== 0) {
+    throw new Error(`plugin up failed (${upRes.status}): ${upRes.stdout}\n${upRes.stderr}`);
+  }
+  const savedCfg = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'));
+  const instanceId = savedCfg.instance_id;
+  assert.ok(instanceId, 'Expected instance_id in plugin config.json');
+
+  const serveArgs = [
+    '-m', 'hermes_flux_relay.cli',
+    '--control-plane', CLOUD_URL,
+    '--state-dir', stateDir,
+    'serve',
+    '--gateway-addr', GATEWAY_URL,
+    ...(SIDECAR_BIN ? ['--sidecar-bin', SIDECAR_BIN] : []),
+  ];
+  const serveProc = spawnManaged(PYTHON_BIN, serveArgs, {}, 'stable-sidecar-serve');
+
+  await waitFor(async () => {
+    if (serveProc.proc.exitCode !== null) {
+      throw new Error(`Sidecar serve exited early (${serveProc.proc.exitCode}): ${serveProc.getLogs()}`);
+    }
+    const me = await apiJson(`${CLOUD_URL}/v1/me`, {
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    return me.ok && me.json?.instances?.some((g) => g.instanceId === instanceId && g.online === true);
+  }, 30_000, `instance ${instanceId} online on public POP`);
+
+  return { instanceId, serveProc };
+}
+
+async function runClientBrowserCheck(instanceId) {
+  const livePort = await getFreePort();
+  const liveProc = spawnManaged(
+    process.execPath,
+    ['scripts/start-browser-live.mjs'],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        PORT: String(livePort),
+        FLUX_NO_OPEN_BROWSER: '1',
+        FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT: '1',
+        FLUX_RELAY_CONTROL_PLANE_URL: CLOUD_URL,
+      },
+    },
+    'browser-live-9120',
+  );
+
+  let browser = null;
+  try {
+    const baseUrl = `http://127.0.0.1:${livePort}`;
+    await waitFor(async () => {
+      const r = await fetch(`${baseUrl}/`);
+      return r.ok;
+    }, 20_000, 'browser-live server');
+
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const gatewayId = `relay_${instanceId}`;
+
+    await page.goto(`${baseUrl}/?reset=1`);
+    await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.getByTestId('onboard-cloud-entry-btn').click();
+    await page.getByTestId('onboard-toggle-auth-mode').click();
+    await page.getByTestId('onboard-cloud-email-input').fill(EMAIL);
+    await page.getByTestId('onboard-cloud-password-input').fill(PASSWORD);
+    await page.getByTestId('onboard-cloud-login-btn').click();
+    await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'detached', timeout: 25_000 });
+
+    await page.locator('#rail-open-settings-btn').click();
+    const dialog = page.getByTestId('settings-dialog');
+    await dialog.waitFor({ state: 'visible', timeout: 15_000 });
+    await dialog.locator('[data-settings-section="gateway"]').click();
+
+    const reauthBtn = page.getByTestId(`gateway-reauth-btn-${gatewayId}`);
+    await waitFor(async () => {
+      if (await reauthBtn.isVisible()) return true;
+      const connectBtn = page.getByTestId(`gateway-connect-btn-${gatewayId}`);
+      if (await connectBtn.isVisible()) await connectBtn.click();
+      return await reauthBtn.isVisible();
+    }, 35_000, 'gateway reauth button');
+
+    await reauthBtn.click();
+    await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(GATEWAY_USER);
+    await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(GATEWAY_PASSWORD);
+    await page.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
+    await page.getByTestId('gateway-reauth-dialog').waitFor({ state: 'detached', timeout: 20_000 });
+
+    const activeBadge = page.getByTestId(`gateway-active-route-${gatewayId}`);
+    await activeBadge.waitFor({ state: 'visible', timeout: 30_000 });
+    const badgeText = (await activeBadge.textContent()) || '';
+    assert.match(badgeText, /中继|Relay/i, `Expected Relay active route badge, got "${badgeText}"`);
+
+    await page.keyboard.press('Escape');
+    await page.locator('#rail-gateway-health-btn').waitFor({ state: 'visible', timeout: 20_000 });
+
+    const input = page.locator('#dock-prompt-input');
+    await waitFor(() => input.isEnabled(), 25_000, 'prompt input enabled');
+    await input.fill('Ping Live Public Cloud E2E');
+    await page.locator('#dock-send-btn').click();
+
+    await waitFor(async () => {
+      const txt = (await page.locator('#conversation-stream').textContent()) || '';
+      return txt.includes('REAL_GW_E2E_OK');
+    }, 45_000, 'REAL_GW_E2E_OK reply through live public cloud');
+
+    console.log(`✔ Live Public Cloud E2E PASSED (${CLOUD_URL} -> POP -> ${instanceId} -> Gateway)`);
+  } finally {
+    if (browser) await browser.close();
+    await liveProc.stop();
+  }
+}
+
+async function main() {
+  assert.ok(EMAIL && PASSWORD, 'LIVE_CLOUD_EMAIL and LIVE_CLOUD_PASSWORD must be set');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-cloud-smoke-'));
+  let sessionToken = '';
+  let instanceId = '';
+  let serveProc = null;
+
+  try {
+    const loginRes = await apiJson(`${CLOUD_URL}/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
+    });
+    assert.equal(loginRes.status, 200, `Login to ${CLOUD_URL} failed: ${loginRes.text}`);
+    sessionToken = loginRes.json.sessionToken;
+
+    await cleanupPreviousInstances(sessionToken);
+    const enrolled = await enrollAndStartSidecar(sessionToken, tmpDir);
+    instanceId = enrolled.instanceId;
+    serveProc = enrolled.serveProc;
+
+    await runClientBrowserCheck(instanceId);
+  } finally {
+    if (serveProc) await serveProc.stop();
+    if (sessionToken && instanceId) {
+      await apiJson(`${CLOUD_URL}/v1/me/instances/${encodeURIComponent(instanceId)}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+    }
+    if (sessionToken) {
+      await apiJson(`${CLOUD_URL}/v1/auth/logout`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error('✖ Live Public Cloud E2E failed:', err);
+  process.exit(1);
+});

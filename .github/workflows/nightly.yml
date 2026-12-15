@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Job group to run: all | mutation | macos-ios | real-cloud'
+        description: 'Job group to run: all | mutation | macos-ios | real-cloud | live-cloud'
         required: false
         default: 'all'
         type: choice
@@ -20,6 +20,7 @@ on:
           - mutation
           - macos-ios
           - real-cloud
+          - live-cloud
       mutation_domain:
         description: 'Optional single Stryker domain for targeted mutation run'
         required: false
@@ -222,3 +223,109 @@ jobs:
             "$DISPATCH_URL" \
             -d "$payload"
           echo "Dispatched e2e-client-pr for ${TARGET_REPO}@${TARGET_SHA}."
+
+  live-cloud-smoke:
+    name: Live Public Cloud E2E (Client -> cloud.hermesflux.com)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'live-cloud'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build packages & renderer
+        run: npm run build
+
+      - id: pw-ver
+        name: Resolve Playwright version
+        run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package-lock.json','utf8'));const v=pkg.packages?.['node_modules/@playwright/test']?.version||'1';fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
+
+      - id: pw-cache
+        name: Cache Playwright Chromium browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+
+      - name: Download Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        run: npx playwright install-deps chromium
+
+      - name: Download latest stable Sidecar & Python plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-sidecar
+          gh release download --repo heyhongbro/hermes-flux-relay-plugin -D .ci-sidecar -p 'hermes-flux-relay-sidecar-x86_64-unknown-linux-musl' -p '*.whl'
+          mv .ci-sidecar/hermes-flux-relay-sidecar-x86_64-unknown-linux-musl .ci-sidecar/hermes-flux-relay-sidecar
+          chmod +x .ci-sidecar/hermes-flux-relay-sidecar
+          python3 -m venv .ci-plugin-venv
+          .ci-plugin-venv/bin/pip install --upgrade pip
+          .ci-plugin-venv/bin/pip install .ci-sidecar/*.whl
+
+      - name: Start deterministic Mock OpenAI server & pull Hermes Gateway
+        shell: bash
+        run: |
+          set -euo pipefail
+          nohup node e2e/l3/harness/mock-openai-server.mjs > /tmp/mock-openai.log 2>&1 &
+          echo $! > /tmp/mock-openai.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          node e2e/l3/harness/prepare-real-gateway-config.mjs /tmp/hermes-e2e-data http://127.0.0.1:18080/v1
+          docker pull nousresearch/hermes-agent:stable
+          printf '%s\n' 'l3-real-pass' | docker run --rm -i \
+            -v /tmp/hermes-e2e-data:/opt/data \
+            -e HERMES_UID="$(id -u)" \
+            -e HERMES_GID="$(id -g)" \
+            nousresearch/hermes-agent:stable \
+            dashboard password --username admin --password-stdin
+          docker run -d --name hermes-real-gw --network host \
+            -v /tmp/hermes-e2e-data:/opt/data \
+            -e HERMES_UID="$(id -u)" \
+            -e HERMES_GID="$(id -g)" \
+            nousresearch/hermes-agent:stable \
+            serve --host 0.0.0.0 --port 9119
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:9119/api/status >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          docker logs hermes-real-gw || true
+          exit 1
+
+      - name: Run Live Public Cloud E2E smoke
+        env:
+          LIVE_CLOUD_URL: https://cloud.hermesflux.com
+          LIVE_CLOUD_EMAIL: ${{ secrets.LIVE_CLOUD_EMAIL }}
+          LIVE_CLOUD_PASSWORD: ${{ secrets.LIVE_CLOUD_PASSWORD }}
+          HERMES_PLUGIN_PYTHON: ${{ github.workspace }}/.ci-plugin-venv/bin/python
+          HERMES_SIDECAR_BIN: ${{ github.workspace }}/.ci-sidecar/hermes-flux-relay-sidecar
+          E2E_REAL_GATEWAY_URL: http://127.0.0.1:9119
+          E2E_REAL_GATEWAY_USER: admin
+          E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
+        run: node scripts/e2e/run-live-cloud-smoke.mjs
+
+      - name: Cleanup real Gateway & Mock OpenAI
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f hermes-real-gw >/dev/null 2>&1 || true
+          if [ -f /tmp/mock-openai.pid ]; then kill "$(cat /tmp/mock-openai.pid)" >/dev/null 2>&1 || true; fi
