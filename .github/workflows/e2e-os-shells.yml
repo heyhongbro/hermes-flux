@@ -44,8 +44,6 @@ jobs:
     if: github.event.action != 'labeled' && needs.scope.outputs.e2e_desktop == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
-    env:
-      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +66,8 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Install Electron binary
+        env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
         run: node node_modules/electron/install.js
 
       - name: Verify workspace links
@@ -101,8 +101,6 @@ jobs:
     if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'e2e-macos') || (github.event.action != 'labeled' && (needs.scope.outputs.e2e_macos == 'true' || contains(github.event.pull_request.labels.*.name, 'e2e-macos')))
     runs-on: macos-latest
     timeout-minutes: 25
-    env:
-      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -121,6 +119,8 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Install Electron binary
+        env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
         run: node node_modules/electron/install.js
 
       - name: Verify workspace links

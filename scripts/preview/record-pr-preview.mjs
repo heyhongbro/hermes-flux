@@ -486,7 +486,6 @@ async function runCli() {
 
   const { chromium } = await import('@playwright/test');
   let harness = null;
-  let live = null;
   let browser = null;
 
   const capturedLogs = [];
@@ -497,10 +496,12 @@ async function runCli() {
 
   try {
     harness = await startSeededPreviewHarness();
-    live = await startBrowserLiveServer(harness.controlPlaneUrl);
     browser = await chromium.launch({ headless: true });
 
-    for (const scene of scenes) {
+    for (let idx = 0; idx < scenes.length; idx += 1) {
+      const scene = scenes[idx];
+      console.log(`[preview] Recording scene ${idx + 1}/${scenes.length}: ${scene.id} (${scene.viewport.width}x${scene.viewport.height})`);
+      const live = await startBrowserLiveServer(harness.controlPlaneUrl);
       const context = await browser.newContext({
         viewport: scene.viewport,
         isMobile: scene.isMobile,
@@ -513,8 +514,12 @@ async function runCli() {
       await context.addInitScript(CURSOR_OVERLAY_SCRIPT);
 
       const page = await context.newPage();
+      const pageErrors = [];
       page.on('console', (msg) => {
         capturedLogs.push(msg.text());
+      });
+      page.on('pageerror', (err) => {
+        pageErrors.push(err?.message || String(err));
       });
       page.on('framenavigated', (frame) => {
         capturedUrls.push(frame.url());
@@ -522,65 +527,88 @@ async function runCli() {
 
       const screenshots = {};
       const domSnapshots = [];
+      let contextClosed = false;
 
-      await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: true });
-      const zhName = `${scene.id}-zh-CN.png`;
-      await page.screenshot({ path: path.join(outDir, zhName), fullPage: false });
-      screenshots['zh-CN'] = zhName;
-      generatedFiles.push(zhName);
-      domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
-
-      await applyUiLocale(page, 'en-US');
-      await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: false });
-      const enName = `${scene.id}-en-US.png`;
-      await page.screenshot({ path: path.join(outDir, enName), fullPage: false });
-      screenshots['en-US'] = enName;
-      generatedFiles.push(enName);
-      domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
-
-      const scanCorpus = [...domSnapshots, ...capturedLogs, ...capturedUrls].join('\n');
-      const scan = scanTextForSecrets(scanCorpus);
-      if (!scan.ok) {
-        secretLeakDetected = true;
-        console.error(`[preview] SECRET SCAN FAILED in scene "${scene.id}": ${JSON.stringify(scan.findings)}`);
-        await context.close();
-        break;
-      }
-
-      const videoHandle = page.video();
-      await context.close();
-      const rawWebmPath = videoHandle ? await videoHandle.path() : null;
-
-      let mp4Name = null;
-      let gifName = null;
-      if (rawWebmPath && fs.existsSync(rawWebmPath)) {
-        if (ffmpegAvailable) {
-          mp4Name = `${scene.id}.mp4`;
-          gifName = `${scene.id}.gif`;
-          const mp4Path = path.join(outDir, mp4Name);
-          const gifPath = path.join(outDir, gifName);
-          transcodeWithFfmpeg({
-            webmPath: rawWebmPath,
-            mp4Path,
-            gifPath,
-            maxBytes: opts.maxBytes,
-          });
-          if (fs.existsSync(mp4Path)) generatedFiles.push(mp4Name);
-          else mp4Name = null;
-          if (fs.existsSync(gifPath)) generatedFiles.push(gifName);
-          else gifName = null;
+      try {
+        try {
+          await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: true });
+        } catch (err) {
+          const diagUrl = page.url();
+          let diagBody = '';
+          try {
+            diagBody = await page.evaluate(() => (document.body?.innerText || '').slice(0, 300));
+          // gate-degrade: 诊断信息读取失败时忽略，直接抛出原始定位异常
+          } catch (evalErr) {
+            console.warn('[preview] diagnostic body read warning:', evalErr?.message || String(evalErr));
+          }
+          console.error(`[preview] Scene "${scene.id}" navigation failed at url=${diagUrl} pageErrors=${JSON.stringify(pageErrors)} body=${JSON.stringify(diagBody)}`);
+          throw err;
         }
-        fs.rmSync(rawWebmPath, { force: true });
-      }
+        const zhName = `${scene.id}-zh-CN.png`;
+        await page.screenshot({ path: path.join(outDir, zhName), fullPage: false });
+        screenshots['zh-CN'] = zhName;
+        generatedFiles.push(zhName);
+        domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
 
-      manifestScenes.push({
-        id: scene.id,
-        title: scene.title,
-        viewport: scene.viewport,
-        screenshots,
-        video: mp4Name,
-        gif: gifName,
-      });
+        await applyUiLocale(page, 'en-US');
+        await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: false });
+        const enName = `${scene.id}-en-US.png`;
+        await page.screenshot({ path: path.join(outDir, enName), fullPage: false });
+        screenshots['en-US'] = enName;
+        generatedFiles.push(enName);
+        domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
+
+        const scanCorpus = [...domSnapshots, ...capturedLogs, ...capturedUrls].join('\n');
+        const scan = scanTextForSecrets(scanCorpus);
+        if (!scan.ok) {
+          secretLeakDetected = true;
+          console.error(`[preview] SECRET SCAN FAILED in scene "${scene.id}": ${JSON.stringify(scan.findings)}`);
+          await context.close();
+          contextClosed = true;
+          break;
+        }
+
+        const videoHandle = page.video();
+        await context.close();
+        contextClosed = true;
+        const rawWebmPath = videoHandle ? await videoHandle.path() : null;
+
+        let mp4Name = null;
+        let gifName = null;
+        if (rawWebmPath && fs.existsSync(rawWebmPath)) {
+          if (ffmpegAvailable) {
+            mp4Name = `${scene.id}.mp4`;
+            gifName = `${scene.id}.gif`;
+            const mp4Path = path.join(outDir, mp4Name);
+            const gifPath = path.join(outDir, gifName);
+            transcodeWithFfmpeg({
+              webmPath: rawWebmPath,
+              mp4Path,
+              gifPath,
+              maxBytes: opts.maxBytes,
+            });
+            if (fs.existsSync(mp4Path)) generatedFiles.push(mp4Name);
+            else mp4Name = null;
+            if (fs.existsSync(gifPath)) generatedFiles.push(gifName);
+            else gifName = null;
+          }
+          fs.rmSync(rawWebmPath, { force: true });
+        }
+
+        manifestScenes.push({
+          id: scene.id,
+          title: scene.title,
+          viewport: scene.viewport,
+          screenshots,
+          video: mp4Name,
+          gif: gifName,
+        });
+      } finally {
+        if (!contextClosed) {
+          await context.close().catch((closeErr) => console.warn('[preview] context close warning:', closeErr));
+        }
+        await live.close().catch((liveErr) => console.warn('[preview] browser-live close warning:', liveErr));
+      }
     }
 
     if (secretLeakDetected) {
@@ -600,10 +628,14 @@ async function runCli() {
     fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     console.log(`[preview] Recorded ${manifestScenes.length} scene(s) -> ${outDir}`);
   } finally {
-    fs.rmSync(tmpVideoDir, { recursive: true, force: true });
     await browser?.close().catch((err) => console.warn('[preview] browser close warning:', err));
-    await live?.close().catch((err) => console.warn('[preview] browser-live close warning:', err));
     await harness?.close().catch((err) => console.warn('[preview] harness close warning:', err));
+    try {
+      fs.rmSync(tmpVideoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // gate-degrade: Windows 偶发短暂文件锁时降级保留清理告警，不覆盖主异常或阻塞退出
+    } catch (err) {
+      console.warn('[preview] tmpVideoDir cleanup warning:', err?.message || String(err));
+    }
   }
 }
 

@@ -90,8 +90,6 @@ jobs:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'macos-ios'))
     runs-on: macos-latest
     timeout-minutes: 25
-    env:
-      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
     steps:
       - uses: actions/checkout@v4
 
@@ -110,6 +108,8 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Install Electron binary
+        env:
+          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
         run: node node_modules/electron/install.js
 
       - name: Verify workspace links

@@ -429,6 +429,46 @@ export function findDuplicateFeatPush(source) {
 }
 
 /**
+ * 规则 9：禁止在 job 级 `env:` 中引用 `runner.*` 上下文（GitHub Actions 会在分配 runner 前解析 job.env 并直接报错）。
+ */
+export function findRunnerContextInJobEnv(source) {
+  const jobs = parseJobs(source);
+  const hits = [];
+  for (const job of jobs) {
+    let inJobEnv = false;
+    let envIndent = -1;
+    for (let idx = 0; idx < job.lines.length; idx += 1) {
+      const rawLine = job.lines[idx];
+      const clean = stripYamlComment(rawLine);
+      if (!clean.trim()) continue;
+      const ind = indentOf(rawLine);
+      if (/^\s*steps:\s*$/.test(clean) && ind <= job.indent + 4) {
+        break;
+      }
+      if (!inJobEnv) {
+        if (/^\s*env:\s*$/.test(clean) && ind > job.indent) {
+          inJobEnv = true;
+          envIndent = ind;
+        }
+        continue;
+      }
+      if (ind <= envIndent) {
+        inJobEnv = false;
+        if (/^\s*env:\s*$/.test(clean) && ind > job.indent) {
+          inJobEnv = true;
+          envIndent = ind;
+        }
+        continue;
+      }
+      if (/\$\{\{[^}]*\brunner\.[A-Za-z0-9_]+/.test(clean)) {
+        hits.push({ job: job.id, line: job.startLine + idx + 1 });
+      }
+    }
+  }
+  return hits;
+}
+
+/**
  * 规则 3：构建之前不得 require workspace 包的产物（按 job 内部隔离判定，避免 job 1 的构建掩盖 job 2 缺陷）。
  *
  * 判据：run 中出现 `require.resolve('@hermes-flux/...')`，而该 step 位于所在 job 首个构建 step 之前。
@@ -561,6 +601,16 @@ export function auditWorkflow(source, opts = {}) {
     }
   }
 
+  for (const r of findRunnerContextInJobEnv(source)) {
+    failures.push({
+      rule: 'ci/no-runner-context-in-job-env',
+      job: r.job,
+      step: '(job.env)',
+      line: r.line,
+      detail: '禁止在 job 级 env: 中引用 ${{ runner.* }}（GitHub Actions 解析期无 runner 上下文），请下沉到具体 step 的 env:',
+    });
+  }
+
   return { failures, steps: steps.length };
 }
 
@@ -617,6 +667,11 @@ export const SELF_PROOF_SAMPLES = {
     good: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n',
     badOpts: { filename: '.github/workflows/unlisted-workflow.yml', docsContent: '# CI Architecture\n- ci-gates-and-unit.yml\n' },
     goodOpts: { filename: '.github/workflows/ci-gates-and-unit.yml', docsContent: '# CI Architecture\n- ci-gates-and-unit.yml\n' },
+  },
+  noRunnerContextInJobEnv: {
+    expectedRule: 'ci/no-runner-context-in-job-env',
+    bad: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    env:\n      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache\n    steps:\n      - run: node install.js\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - env:\n          ELECTRON_CACHE: ${{ runner.temp }}/electron-cache\n        run: node install.js\n',
   },
 };
 

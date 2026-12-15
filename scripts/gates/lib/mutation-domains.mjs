@@ -441,7 +441,7 @@ export const MUTATION_DOMAINS = {
     mutate: ['packages/desktop/src/main/secretStore.ts'],
     testFiles: ['packages/desktop/__tests__/unit/m1-1-security-and-cookie-pool.test.mjs'],
     buildCommand:
-      'node scripts/gates/build-desktop-unit.mjs src/main/secretStore.ts src/main/gatewayCookiePool.ts src/main/debugPortPolicy.ts src/main/mediaStreamProtocol.ts src/renderer/persistence/secretMigration.ts src/renderer/gateway/gatewayRegistryStore.ts src/renderer/services/settingsStorageHelpers.ts src/renderer/events/onboardingController.ts src/renderer/gateway/gatewayEventDispatcher.ts src/renderer/bootstrap/appBootstrap.ts',
+      'node scripts/gates/build-desktop-unit.mjs src/main/secretStore.ts src/main/gatewayCookiePool.ts src/main/debugPortPolicy.ts src/main/mediaStreamProtocol.ts src/main/ipc.ts=dist/main/ipc.cjs src/main/index.ts=dist/main/index.js src/preload/index.ts=dist/preload/index.js src/renderer/persistence/secretMigration.ts src/renderer/gateway/gatewayRegistryStore.ts src/renderer/services/settingsStorageHelpers.ts src/renderer/events/onboardingController.ts src/renderer/gateway/gatewayEventDispatcher.ts src/renderer/bootstrap/appBootstrap.ts',
     minScore: 80,
   },
   workspaceFs: {
