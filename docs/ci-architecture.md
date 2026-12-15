@@ -42,8 +42,8 @@
 
 ## 4. Documented Overlaps (Intentional)
 
-1. **Per-host Relay E2EE Smoke (`e2e-common.yml` `09-relay-e2e-clients` vs `e2e-os-shells.yml` Electron/Android vs `flux-cloud-platform` Suite B1/B2)**: Each host tests a distinct transport bridge (9120 Browser HTTP proxy vs Electron IPC/preload vs Android Capacitor WebView CDP vs live Cloud+POP stack).
-2. **`e2e-os-shells.yml` Linux Electron vs `flux-cloud-platform` Suite B2**: Both invoke `run-electron-relay-e2e.mjs` under `xvfb`, but PRs run `e2e-os-shells.yml` directly (fast ephemeral feedback, including fork/`dev/**`), while `nightly.yml` (`push: main` / Nightly / `e2e-cloud` label) exercises the live 5-party Cloud+POP+Gateway stack.
+1. **Per-host Relay E2EE Smoke (`e2e-common.yml` `09-relay-e2e-clients` vs `e2e-os-shells.yml` Electron/Android vs downstream full-stack E2E)**: Each host tests a distinct transport bridge (9120 Browser HTTP proxy vs Electron IPC/preload vs Android Capacitor WebView CDP vs full-stack POP+Gateway stack).
+2. **`e2e-os-shells.yml` Linux Electron vs downstream full-stack Electron E2E**: Both invoke `run-electron-relay-e2e.mjs` under `xvfb`, but PRs run `e2e-os-shells.yml` directly (fast ephemeral feedback, including fork/`dev/**`), while `nightly.yml` (`push: main` / Nightly / `e2e-cloud` label) exercises the live full-stack environment.
 3. **`ci-gates-and-unit.yml` (`pr-mutation`) vs `nightly.yml` (`mutation-full-shards`)**: PRs run capped Tier-0/1 incremental diff mutation (`--tiers=tier0,tier1 --max-mutants=60 --max-wall-ms=720000`) for fast feedback, whereas Nightly runs uncapped full-domain Stryker across all 45 registered domains (including Tier 2 and any PR-deferred hunks).
 4. **`e2e-common.yml` (`playwright-l3` mobile viewport) vs `pr-ui-preview.yml`**: `playwright-l3` asserts functional invariants and geometry in headless Chromium, whereas `pr-ui-preview.yml` renders and uploads bilingual visual screenshots/videos for human PR review.
 
@@ -54,7 +54,7 @@
 | Secret / Variable | Used In | Scope & Purpose | Rotation Cadence & Owner |
 | --- | --- | --- | --- |
 | `GITHUB_TOKEN` | `release-build.yml`, `external-pr-policy.yml` | Ephemeral Actions token for GitHub Release upload & PR policy comment/close | Auto-rotated per job by GitHub |
-| `FLUX_CLOUD_DISPATCH_TOKEN` | `nightly.yml` | Fine-grained PAT (`actions:write` / `contents:write`) dispatching `e2e-client-pr` to `flux-cloud-platform` (`push: main`, Nightly, `e2e-cloud` label, manual) | 90 days · Repo Owner |
+| `FLUX_CLOUD_DISPATCH_TOKEN`, `E2E_DISPATCH_URL` | `nightly.yml` | Fine-grained PAT (`actions:write` / `contents:write`) + private dispatch endpoint URL for triggering downstream integration E2E (`push: main`, Nightly, `e2e-cloud` label, manual) | 90 days · Repo Owner |
 | `CLOUDFLARE_R2_*` *(optional)* | `pr-ui-preview.yml` | R2 preview-only credentials (`ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PUBLIC_BASE_URL`) isolated from `www.hermesflux.com` with 14d TTL; falls back cleanly to Actions artifacts if unset | 180 days · Repo Owner |
 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `release-build.yml` | Android APK release keystore & credentials | Annual / on compromise · Release Maintainer |
 | `CSC_LINK`, `CSC_KEY_PASSWORD`, `CSC_NAME`, `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | `release-build.yml` | macOS Developer ID code signing & Apple notarization | Annual cert / 180d API key · Release Maintainer |

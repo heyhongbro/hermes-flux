@@ -85,6 +85,37 @@ jobs:
           SINGLE_DOMAIN: ${{ inputs.mutation_domain || '' }}
         run: node -e "const {spawnSync}=require('child_process');const single=process.env.SINGLE_DOMAIN.trim();const domains=single?[single]:JSON.parse(process.env.SHARD_DOMAINS);for(const d of domains){const r=spawnSync(process.execPath,['scripts/gates/mutation-stryker.mjs','--domain='+d],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1);if(single)break;}"
 
+  mutation-tier2-sweep:
+    name: Nightly Tier-2 Fallback Mutation Sweep
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'mutation'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build workspace bundles
+        run: npm run build
+
+      - name: Run Tier-2 incremental fallback Stryker mutation sweep
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_REF="$(git rev-parse --verify HEAD~15 >/dev/null 2>&1 && echo HEAD~15 || git rev-list --max-parents=0 HEAD | tail -n1)"
+          node scripts/gates/mutation-stryker-changed.mjs --ci --base="$BASE_REF" --tiers=tier2 --max-mutants=120 --max-wall-ms=1200000
+
   nightly-electron-macos:
     name: Nightly Relay E2E · Electron (macos-latest)
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'macos-ios'))
@@ -168,24 +199,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Dispatch repository_dispatch to flux-cloud-platform
+      - name: Dispatch downstream integration E2E
         shell: bash
         env:
           DISPATCH_TOKEN: ${{ secrets.FLUX_CLOUD_DISPATCH_TOKEN || '' }}
+          DISPATCH_URL: ${{ secrets.E2E_DISPATCH_URL || '' }}
           TARGET_REPO: ${{ github.repository }}
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           TARGET_REF: ${{ github.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number || '' }}
         run: |
           set -euo pipefail
-          if [ -z "$DISPATCH_TOKEN" ]; then
-            echo "ERROR: FLUX_CLOUD_DISPATCH_TOKEN secret is not configured. See flux-cloud-platform/docs/REAL_E2E_AND_RELEASE_GUIDE.md." >&2
+          if [ -z "$DISPATCH_TOKEN" ] || [ -z "$DISPATCH_URL" ]; then
+            echo "ERROR: FLUX_CLOUD_DISPATCH_TOKEN or E2E_DISPATCH_URL secret is not configured." >&2
             exit 1
           fi
           payload="$(node -e "console.log(JSON.stringify({event_type:'e2e-client-pr',client_payload:{repo:process.env.TARGET_REPO,sha:process.env.TARGET_SHA,ref:process.env.TARGET_REF,pr_number:process.env.PR_NUMBER}}))")"
           curl -fsSL -X POST \
             -H "Authorization: Bearer $DISPATCH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/heyhongbro/flux-cloud-platform/dispatches" \
+            "$DISPATCH_URL" \
             -d "$payload"
           echo "Dispatched e2e-client-pr for ${TARGET_REPO}@${TARGET_SHA}."
