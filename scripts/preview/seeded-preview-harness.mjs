@@ -578,6 +578,42 @@ async function createSeededGatewayNode(opts = {}) {
       return req.method === 'HEAD' ? res.end() : res.end(buf);
     }
 
+    if (req.method === 'GET' && (p === '/api/files' || p === '/api/fs/list')) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const targetPath = (urlObj.searchParams.get('path') || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const entries =
+        targetPath === '/workspace/reports'
+          ? [{ name: 'architecture-summary.html', path: '/workspace/reports/architecture-summary.html', isDirectory: false, modifiedAt: fixedNowSec * 1000 }]
+          : targetPath === '/workspace/charts'
+            ? [{ name: 'route-latency.png', path: '/workspace/charts/route-latency.png', isDirectory: false, modifiedAt: fixedNowSec * 1000 }]
+            : [];
+      return sendJson(res, 200, { path: targetPath || '/workspace', entries });
+    }
+
+    if (req.method === 'GET' && (p === '/api/fs/read-data-url' || p === '/api/files/read')) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const targetPath = urlObj.searchParams.get('path') || '';
+      if (targetPath.endsWith('.png')) {
+        return sendJson(res, 200, {
+          dataUrl: `data:image/png;base64,${SAMPLE_PNG_GOLD_B64}`,
+          mime: 'image/png',
+          size: Buffer.from(SAMPLE_PNG_GOLD_B64, 'base64').length,
+        });
+      }
+      if (targetPath.endsWith('.html')) {
+        return sendJson(res, 200, {
+          text: SAMPLE_HTML_DELIVERABLE,
+          mime: 'text/html',
+          size: Buffer.byteLength(SAMPLE_HTML_DELIVERABLE, 'utf8'),
+        });
+      }
+      return sendJson(res, 200, {
+        text: SAMPLE_MD_DELIVERABLE,
+        mime: 'text/markdown',
+        size: Buffer.byteLength(SAMPLE_MD_DELIVERABLE, 'utf8'),
+      });
+    }
+
     return sendJson(res, 404, { error: 'not found' });
   });
 

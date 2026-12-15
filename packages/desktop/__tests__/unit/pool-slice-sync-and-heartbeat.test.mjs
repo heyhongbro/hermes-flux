@@ -158,3 +158,89 @@ test('resolveClient(undefined) returns null when primary slot is disconnected', 
     runtime.dispose();
   }
 });
+
+test('cold start with N=0 preserves cached lists while N=1->0 clears them', () => {
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({}),
+    resolvePassword: async () => '',
+  });
+  try {
+    const state = createInitialState({ platform: 'win32' });
+    state.profiles = [{ name: 'default', displayName: 'Cached Bot' }];
+    state.sessions = [{ id: 's-cache', title: 'Cached Session', preview: 'hi', model: 'm', time: '09:00', isArchived: false }];
+    state.groupRooms = [{ roomId: 'r-cache', name: 'Cached Room', members: ['default'], createdAt: 1, updatedAt: 2 }];
+
+    const coord = createMultiGatewayCoordinator({
+      runtime,
+      getState: () => state,
+      render: () => {},
+    });
+
+    // Cold start with zero configured gateways must NOT clobber restored offline cache
+    coord.syncHealthToState();
+    assert.equal(state.connectionPhase, 'unconfigured');
+    assert.equal(state.profiles.length, 1);
+    assert.equal(state.sessions.length, 1);
+    assert.equal(state.groupRooms.length, 1);
+
+    // Once a slot has been configured (N=1 -> N=0), removing it must clear entity lists
+    runtime.syncGateways([
+      { id: 'gw-solo', name: 'Solo', url: 'http://127.0.0.1:8642', enabled: true, routeKind: 'direct' },
+    ]);
+    coord.syncSlicesToState();
+    runtime.syncGateways([]);
+    coord.syncHealthToState();
+    assert.equal(state.connectionPhase, 'unconfigured');
+    assert.deepEqual(state.profiles, []);
+    assert.deepEqual(state.sessions, []);
+    assert.deepEqual(state.groupRooms, []);
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('disabling focused gateway in multi-gateway preserves activeFocus.gatewayId and marks activeEntityGatewayOffline', () => {
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({}),
+    resolvePassword: async () => '',
+  });
+  try {
+    runtime.syncGateways([
+      { id: 'gw-a', name: 'Alpha', url: 'http://127.0.0.1:8642', enabled: true, routeKind: 'direct' },
+      { id: 'gw-b', name: 'Beta', url: 'http://127.0.0.1:8643', enabled: true, routeKind: 'direct' },
+    ]);
+    runtime.setSlotSlice('gw-a', {
+      profiles: [{ name: 'default', displayName: 'Alpha Bot' }],
+      sessions: [{ id: 'sess-a', title: 'Alpha Session', botName: 'default', preview: '', model: 'm', time: '10:00', isArchived: false }],
+    });
+    runtime.setSlotSlice('gw-b', {
+      profiles: [{ name: 'default', displayName: 'Beta Bot' }],
+      sessions: [{ id: 'sess-b', title: 'Beta Session', botName: 'default', preview: '', model: 'm', time: '10:01', isArchived: false }],
+    });
+
+    const state = createInitialState({ platform: 'win32' });
+    state.activeGatewayId = 'gw-b';
+    state.activeSessionId = 'sess-b';
+    state.activeFocus = { type: 'session', sessionId: 'sess-b', gatewayId: 'gw-b' };
+
+    const coord = createMultiGatewayCoordinator({
+      runtime,
+      getState: () => state,
+      render: () => {},
+    });
+    coord.syncSlicesToState();
+
+    // Disable gw-b while activeFocus points to gw-b's session
+    runtime.syncGateways([
+      { id: 'gw-a', name: 'Alpha', url: 'http://127.0.0.1:8642', enabled: true, routeKind: 'direct' },
+      { id: 'gw-b', name: 'Beta', url: 'http://127.0.0.1:8643', enabled: false, routeKind: 'direct' },
+    ]);
+    coord.syncSlicesToState();
+
+    assert.equal(state.activeFocus.gatewayId, 'gw-b');
+    assert.equal(state.activeGatewayId, 'gw-a');
+    assert.equal(state.activeEntityGatewayOffline, true);
+  } finally {
+    runtime.dispose();
+  }
+});

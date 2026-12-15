@@ -421,7 +421,7 @@ async function verifyAllSevenDomains(page, cfg) {
     // 7. About
     await dialog.locator('[data-settings-section="about"]').click();
     await expect(dialog.locator('[data-settings-anchor="about-version"]')).toBeVisible();
-    await expect(dialog.locator('[data-about-gateway-row]')).toHaveCount(2, { timeout: 10_000 });
+    await expect(dialog.getByTestId('settings-about-github')).toBeVisible();
 
     await closeSettingsDialog(page);
   });

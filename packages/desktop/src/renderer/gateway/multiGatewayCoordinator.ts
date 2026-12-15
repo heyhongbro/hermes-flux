@@ -278,6 +278,7 @@ export function createMultiGatewayCoordinator(
   let lastConnectivitySignature = '';
   let lastEffectiveGatewayCount = 0;
   let fallbackSliceCallSeq = 0;
+  let hadConfiguredSlots = false;
   const fallbackHandleRegistry = new SessionHandleRegistry();
   const handleRegistries = new Map<string, SessionHandleRegistry>();
   const streamRegistries = new Map<string, LiveStreamRegistry>();
@@ -426,14 +427,18 @@ export function createMultiGatewayCoordinator(
       state.profilesPhase = 'ready';
       state.sessionsPhase = 'ready';
       state.messagesPhase = 'ready';
-      state.activeGatewayId = undefined;
-      state.profiles = [];
-      state.sessions = [];
-      state.groupRooms = [];
-      if (state.archivedSessions) state.archivedSessions = [];
-      if (state.projects) state.projects = [];
+      if (hadConfiguredSlots) {
+        hadConfiguredSlots = false;
+        state.activeGatewayId = undefined;
+        state.profiles = [];
+        state.sessions = [];
+        state.groupRooms = [];
+        if (state.archivedSessions) state.archivedSessions = [];
+        if (state.projects) state.projects = [];
+      }
       return health;
     }
+    hadConfiguredSlots = true;
 
     state.gatewayCount =
       enabledSlotCount > 0
@@ -501,8 +506,9 @@ export function createMultiGatewayCoordinator(
       const enabledSlotIds = new Set(
         health.slots.filter((s) => !disabledIds.has(s.gatewayId)).map((s) => s.gatewayId),
       );
+      const knownSlotIds = new Set(health.slots.map((s) => s.gatewayId));
       const prevFocusGw = state.activeFocus?.gatewayId;
-      if (state.activeFocus && prevFocusGw && !enabledSlotIds.has(prevFocusGw)) {
+      if (state.activeFocus && prevFocusGw && !knownSlotIds.has(prevFocusGw)) {
         state.activeFocus = { ...state.activeFocus, gatewayId: undefined };
       }
       if (state.activeGatewayId && !enabledSlotIds.has(state.activeGatewayId)) {
@@ -541,7 +547,7 @@ export function createMultiGatewayCoordinator(
             view.groups.filter((g) => g.roomId === rid).map((g) => g.gatewayId),
           );
         }
-        if (!healedGw && enabledSlotCount === 1) {
+        if (!healedGw && health.totalCount === 1 && enabledSlotCount === 1) {
           const soleGw = health.slots.find((s) => enabledSlotIds.has(s.gatewayId))?.gatewayId;
           if (soleGw) healedGw = soleGw;
         }

@@ -942,7 +942,8 @@ async function connect(url?: string): Promise<void> {
     const cfgs = loadGatewayConfigs();
     const base = cfgs.find((g) => g.id === DEFAULT_CACHE_GATEWAY_ID) ?? cfgs[0];
     const id = base?.id || DEFAULT_CACHE_GATEWAY_ID;
-    const next = upsertGatewayConfig(cfgs, { id, name: base?.name || norm, url: norm, enabled: true, routeKind: base?.routeKind ?? 'direct', ...(base?.username ? { username: base.username } : {}) });
+    const effectiveUsername = state.username.trim() || base?.username || '';
+    const next = upsertGatewayConfig(cfgs, { id, name: base?.name || norm, url: norm, enabled: true, routeKind: base?.routeKind ?? 'direct', ...(effectiveUsername ? { username: effectiveUsername } : {}) });
     saveGatewayConfigs(next);
     await multiGateway.syncConfiguredGateways({ configs: next, connectIds: [id] });
     return;
