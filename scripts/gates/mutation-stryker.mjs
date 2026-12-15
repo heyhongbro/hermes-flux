@@ -565,7 +565,7 @@ function loadTargetJsonConfig(targetJsonPath) {
       testFiles: raw.testFiles,
       buildCommand: typeof raw.buildCommand === 'string' && raw.buildCommand.trim() ? raw.buildCommand : 'npm run build:core',
       minScore,
-      tier: raw.tier === 'tier1' || raw.tier === 'tier2' ? raw.tier : undefined,
+      tier: raw.tier === 'tier0' || raw.tier === 'tier1' || raw.tier === 'tier2' ? raw.tier : undefined,
       excludedMutations: Array.isArray(raw.excludedMutations)
         ? raw.excludedMutations.filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim())
         : undefined,
@@ -633,7 +633,8 @@ function main() {
   console.log(`${C.cyan}${C.bold}Stryker 自动化变异测试${C.reset}`);
   console.log(`  目标标识: ${C.bold}${domainConfig.title}${C.reset} [${runId}]`);
   if (domainConfig.tier) {
-    console.log(`  分层级别: ${domainConfig.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} (门禁 ≥${domainConfig.minScore}%)`);
+    const label = domainConfig.tier === 'tier0' ? 'Tier 0' : domainConfig.tier === 'tier2' ? 'Tier 2' : 'Tier 1';
+    console.log(`  分层级别: ${label} (门禁 ≥${domainConfig.minScore}%)`);
   }
   if (Array.isArray(domainConfig.excludedMutations) && domainConfig.excludedMutations.length > 0) {
     console.log(`  屏蔽变异器: ${domainConfig.excludedMutations.join(', ')}`);

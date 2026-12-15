@@ -20,26 +20,176 @@ export function isDocsOnlyPath(rel) {
   const p = String(rel || '').replace(/\\/g, '/').trim();
   if (!p) return false;
   if (/^README(?:\.[A-Za-z0-9-]+)?\.md$/.test(p)) return true;
-  if (p === 'AGENTS.md' || p === 'LICENSE' || p === '.env.example') return true;
+  if (
+    p === 'AGENTS.md' ||
+    p === 'LESSONS.md' ||
+    p === 'CONTRIBUTING.md' ||
+    p === '.github/PULL_REQUEST_TEMPLATE.md' ||
+    p === 'LICENSE' ||
+    p === '.env.example'
+  ) {
+    return true;
+  }
   if (/^packages\/mobile\/.*\.example$/.test(p)) return true;
   if (/^docs\/.*\.md$/.test(p)) return true;
   if (p === 'docs/invariants.json') return true;
   return false;
 }
 
+const normalizeRelPath = (rel) => String(rel || '').replace(/\\/g, '/').trim();
+
+const matchesAnyPattern = (file, patterns) => patterns.some((p) => (p instanceof RegExp ? p.test(file) : file === p));
+
+const SHARED_BUILD_AND_LINK_PATTERNS = [
+  'package.json',
+  'package-lock.json',
+  /^tsconfig[^/]*\.json$/,
+  /^packages\/[^/]+\/package\.json$/,
+  /^packages\/[^/]+\/tsconfig[^/]*\.json$/,
+  'scripts/gates/verify-workspace-links.mjs',
+];
+
+const REAL_GATEWAY_PATTERNS = [
+  /^packages\/core\/src\/(?:gateway|rpc|relay|models|profile|session|turn)\//,
+  'packages/core/src/index.ts',
+  'scripts/start-browser-live.mjs',
+  /^scripts\/lib\//,
+  /^packages\/desktop\/src\/renderer\/stream\//,
+  'packages/desktop/src/renderer/gatewayConnection.ts',
+  'packages/desktop/src/renderer/index.ts',
+  'packages/desktop/src/renderer/services/turnExecutionService.ts',
+  'packages/desktop/src/renderer/services/messageLoadingService.ts',
+  'packages/desktop/src/renderer/events/conversationStreamController.ts',
+  'packages/desktop/src/renderer/events/onboardingController.ts',
+  'packages/desktop/scripts/build.mjs',
+  /^packages\/ui\/src\/components-react\/(?:onboarding|settings)\//,
+  /^packages\/ui\/src\/components-react\/LeftRail/,
+  'packages/ui/src/index.ts',
+  /^e2e\/l3\//,
+  ...SHARED_BUILD_AND_LINK_PATTERNS,
+  '.github/workflows/e2e-common.yml',
+];
+
+const DESKTOP_E2E_PATTERNS = [
+  /^packages\/desktop\//,
+  /^packages\/core\/src\/(?:relay|rpc|fs|update|gateway|pal|telemetry)\//,
+  'packages/core/src/index.ts',
+  /^packages\/ui\/src\//,
+  /^scripts\/e2e\/run-electron-[^/]+\.mjs$/,
+  /^e2e\/l3\/harness\//,
+  ...SHARED_BUILD_AND_LINK_PATTERNS,
+  '.github/workflows/e2e-os-shells.yml',
+];
+
+const MACOS_E2E_PATTERNS = [
+  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater)\.ts$/,
+  /^packages\/desktop\/src\/preload\//,
+  /^packages\/desktop\/build\//,
+  'packages/desktop/electron-builder.json',
+  /^packages\/desktop\/scripts\/(?:package-mac|desktop-signing-config)\.mjs$/,
+  /^packages\/ui\/src\/i18n\//,
+  /^scripts\/e2e\/run-electron-[^/]+\.mjs$/,
+  'package.json',
+];
+
+const ANDROID_E2E_PATTERNS = [
+  /^packages\/mobile\//,
+  /^packages\/ui\/src\/components-react\/(?:mobile|onboarding|settings)\//,
+  /^packages\/ui\/src\/(?:i18n|styles)\//,
+  'packages/ui/src/index.ts',
+  'packages/desktop/src/renderer/index.ts',
+  'packages/desktop/src/renderer/index.html',
+  'packages/desktop/src/renderer/styles.css',
+  'packages/desktop/src/renderer/gatewayConnection.ts',
+  /^packages\/desktop\/src\/renderer\/(?:mobile|gateway|bootstrap)\//,
+  'packages/desktop/src/renderer/state/appState.ts',
+  'packages/desktop/src/renderer/events/onboardingController.ts',
+  /^packages\/desktop\/src\/renderer\/services\/settings[^/]*Actions\.ts$/,
+  'packages/desktop/scripts/build.mjs',
+  /^packages\/core\/src\/(?:relay|rpc|gateway|pal)\//,
+  'packages/core/src/index.ts',
+  'e2e/l3/harness/relay-e2e-stack.mjs',
+  'e2e/l3/harness/ephemeral-gateway-harness.mjs',
+  ...SHARED_BUILD_AND_LINK_PATTERNS,
+  '.github/workflows/e2e-os-shells.yml',
+];
+
+const IOS_E2E_PATTERNS = [
+  /^packages\/mobile\/ios\//,
+  /^packages\/mobile\/capacitor\.config\.[^/]+$/,
+  'packages/mobile/package.json',
+  /^packages\/mobile\/scripts\/(?:prepare-assets|build-ios|ios-signing-config)\.mjs$/,
+  /^packages\/mobile\/src\//,
+  /^packages\/ui\/src\/i18n\//,
+  'scripts/e2e/run-ios-sim-locale-e2e.mjs',
+];
+
+const UI_PREVIEW_PATTERNS = [
+  /^packages\/ui\/src\//,
+  /^packages\/desktop\/src\/renderer\//,
+  /^packages\/mobile\/src\//,
+  /^scripts\/preview\//,
+  '.github/workflows/pr-ui-preview.yml',
+];
+
+/**
+ * 纯函数：根据改动文件列表与事件类型，计算全部分流输出（fail-closed：非 PR 或空列表一律全开）。
+ */
+export function classifyWorkflowScopes(changedFiles = [], { eventName = 'pull_request' } = {}) {
+  const files = Array.isArray(changedFiles) ? changedFiles.map(normalizeRelPath).filter(Boolean) : [];
+  if (eventName !== 'pull_request' || files.length === 0) {
+    return {
+      scope: 'full',
+      docs_only: false,
+      e2e_browser: true,
+      e2e_real_gateway: true,
+      e2e_desktop: true,
+      e2e_macos: true,
+      e2e_android: true,
+      e2e_ios: true,
+      ui_preview: true,
+    };
+  }
+
+  const docsOnly = files.every(isDocsOnlyPath);
+  if (docsOnly) {
+    return {
+      scope: 'docs',
+      docs_only: true,
+      e2e_browser: false,
+      e2e_real_gateway: false,
+      e2e_desktop: false,
+      e2e_macos: false,
+      e2e_android: false,
+      e2e_ios: false,
+      ui_preview: false,
+    };
+  }
+
+  return {
+    scope: 'full',
+    docs_only: false,
+    e2e_browser: true,
+    e2e_real_gateway: files.some((f) => matchesAnyPattern(f, REAL_GATEWAY_PATTERNS)),
+    e2e_desktop: files.some((f) => matchesAnyPattern(f, DESKTOP_E2E_PATTERNS)),
+    e2e_macos: files.some((f) => matchesAnyPattern(f, MACOS_E2E_PATTERNS)),
+    e2e_android: files.some((f) => matchesAnyPattern(f, ANDROID_E2E_PATTERNS)),
+    e2e_ios: files.some((f) => matchesAnyPattern(f, IOS_E2E_PATTERNS)),
+    ui_preview: files.some((f) => matchesAnyPattern(f, UI_PREVIEW_PATTERNS)),
+  };
+}
+
 /**
  * 纯函数：判断 CI 运行范围应当为 `'docs'`（纯文档快速检查）还是 `'full'`（全量矩阵）。
  */
 export function classifyCiScope(changedFiles = [], { eventName = 'pull_request' } = {}) {
-  if (eventName !== 'pull_request') return 'full';
-  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return 'full';
-  return changedFiles.every(isDocsOnlyPath) ? 'docs' : 'full';
+  return classifyWorkflowScopes(changedFiles, { eventName }).scope;
 }
 
 function main() {
   const eventName = process.env.GITHUB_EVENT_NAME || '';
   const baseRefRaw = (process.env.GITHUB_BASE_REF || '').trim();
-  let scope = 'full';
+  let scopes = classifyWorkflowScopes([], { eventName });
   let reason = `event=${eventName || 'local'}`;
 
   if (eventName === 'pull_request' && baseRefRaw) {
@@ -51,20 +201,21 @@ function main() {
         maxBuffer: 16 * 1024 * 1024,
       });
       const files = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      scope = classifyCiScope(files, { eventName });
+      scopes = classifyWorkflowScopes(files, { eventName });
       reason = `${files.length} changed file(s) vs ${baseRef}`;
     // gate-degrade: 若 CI 获取 PR diff 失败，必须安全退回到 full 全量门禁，禁止静默降级跳过检验
     } catch (err) {
-      scope = 'full';
+      scopes = classifyWorkflowScopes([], { eventName: '' });
       reason = `git diff failed (${err.message}); defaulting to full`;
     }
   }
 
   const outputPath = (process.env.GITHUB_OUTPUT || '').trim();
   if (outputPath) {
-    fs.appendFileSync(outputPath, `scope=${scope}\n`, 'utf8');
+    const lines = Object.entries(scopes).map(([k, v]) => `${k}=${v}`).join('\n');
+    fs.appendFileSync(outputPath, `${lines}\n`, 'utf8');
   }
-  console.log(`[ci-scope] scope=${scope} (${reason})`);
+  console.log(`[ci-scope] ${Object.entries(scopes).map(([k, v]) => `${k}=${v}`).join(' ')} (${reason})`);
 }
 
 function isMainEntry() {

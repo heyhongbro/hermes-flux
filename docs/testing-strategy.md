@@ -1,7 +1,7 @@
 # Hermes Flux Testing Strategy & Gate Architecture
 
 > Design and enforcement manual for the verification pipeline.
-> Implementations live in `scripts/gates/`, `scripts/verify/`, and `.github/workflows/quality-gates.yml`;
+> Implementations live in `scripts/gates/`, `scripts/verify/`, and the split CI workflows documented in [`ci-architecture.md`](ci-architecture.md);
 > see [`quality-gates.md`](quality-gates.md) for gate rules and [`invariants.json`](invariants.json) for the single source of formal invariants.
 
 ---
@@ -92,21 +92,19 @@ A broken rule errors visibly; an incomplete scan scope stays silent. Every stati
 ## 3. Layered Gate Architecture
 
 ```
-L0  Static gates       gates / typecheck / contract                          Rule compliance
-L0' CI self-guard      gates:ci (workflow portability) / workspace-links     Judge credibility
-L1  Execution census   census (files / tests / fails / skips)                Proof of execution
-L2  Unit & integration npm test (node:test)                                  Functional behavior
-L3  Formal invariants  verify:formal (fast-check) + invariant-map            Universal properties
-L4  Coverage           node --experimental-test-coverage + incremental diff  Execution completeness
-L5  Effectiveness      Mutation testing (gates:mutation / Stryker domains)   Assertion strength
-L6  Real rendering     CDP / headless browser probes                         Wiring & layout geometry
+Gate 0   Static gates & CI self-guard  gates / typecheck / contract / gates:ci / workspace-links
+Gate 1   Build & execution census      npm run build + census (files / tests / fails / skips)
+Gate 2   Unit, coverage & credibility  npm test + new-code-coverage (single-pass LCOV) + gates:mutation + self-proof
+Gate 3   Formal invariants             verify:formal (fast-check) + invariant-map
+Gate 4   Visual, i18n & performance    Theme / i18n / layout / test:perf budgets
+Gate 5   Mutation effectiveness        PR Tier-0/1 capped Stryker + Nightly full-domain shards
 ```
 
-Checks run cheapest-first: L0/L1 complete in seconds, while L5/L6 run in minutes.
+Checks run cheapest-first: Gate 0/1 complete in seconds, while Gate 5 and L3/L4 E2E (Section 10) run in minutes.
 
 ---
 
-## 4. Mechanism 1: Execution Census (L1)
+## 4. Mechanism 1: Execution Census (Gate 1)
 
 ### 4.1 Verification Formula
 
@@ -130,7 +128,7 @@ Child processes spawned with `NODE_TEST_CONTEXT` inherited suppress TAP summary 
 
 ---
 
-## 5. Mechanism 2: 90% Incremental Coverage (L4)
+## 5. Mechanism 2: 90% Incremental Coverage (Gate 2)
 
 ### 5.1 Verification Flow
 
@@ -149,7 +147,7 @@ C. Enforcement    Unmapped/unimported files -> FAIL; aggregate linePct < 90% or 
 
 ---
 
-## 6. Mechanism 3: Formal Invariants Map (L3)
+## 6. Mechanism 3: Formal Invariants Map (Gate 3)
 
 `docs/invariants.json` is the single source of truth; `docs/invariants.md` is generated via `npm run invariants:render` and verified with `npm run gates:invariants`.
 
@@ -166,7 +164,7 @@ Areas explicitly tracked as not yet covered by formal invariants include `core/s
 
 ---
 
-## 7. Mechanism 4: Maintainability & Test Performance (L0 / `testAware`)
+## 7. Mechanism 4: Maintainability & Test Performance (Gate 0 / `testAware`)
 
 ### 7.1 Source File Line Limits
 
@@ -194,19 +192,13 @@ Because `@stryker-mutator/tap-runner` executes tests at file granularity, oversi
 
 ## 8. CI Orchestration & Cross-Platform Portability
 
-### 8.1 Workflow Triggers
+### 8.1 Workflow Inventory & Triggers
 
-`.github/workflows/quality-gates.yml` runs on `push` to `[main, 'dev/**']`, all `pull_request` events targeting those branches, and `workflow_dispatch`.
+The CI pipeline is split into dedicated workflows documented in the sole authoritative reference: [`docs/ci-architecture.md`](ci-architecture.md) (enforced by `ci/docs-inventory-sync`).
 
 ### 8.2 Cross-Platform Shell Portability (`gates:ci`)
 
-The CI matrix executes on both `ubuntu-latest` (`bash`) and `windows-latest` (`pwsh`). `scripts/gates/verify-ci-workflow.mjs` statically prevents three classes of platform divergence:
-
-| ID | Hazard | Rule |
-|---|---|---|
-| P-01 | Calling `require.resolve('@hermes-flux/*')` before `npm run build` | `ci/no-prebuild-artifact-read` |
-| P-02 | Inline bash syntax (`for ... in ...; do`, `test -f`, `export VAR=`) without `shell: bash` | `ci/no-bash-only-syntax` |
-| P-03 | Multi-line `run: \|` blocks executing multiple fallible commands (where `pwsh` only exits with the last command's status) | `ci/no-masked-command` |
+The CI matrix executes on `ubuntu-latest` (`bash`), `windows-latest` (`pwsh`), and `macos-latest`. `scripts/gates/verify-ci-workflow.mjs` statically enforces portability and security across **all** `.github/workflows/*.{yml,yaml}` files (including `ci/no-prebuild-artifact-read`, `ci/no-bash-only-syntax`, `ci/no-masked-command`, `ci/require-timeout-minutes`, `ci/require-permissions`, `ci/no-pwn-request`, `ci/safe-concurrency`, `ci/no-duplicate-feat-push`, and `ci/docs-inventory-sync`).
 
 Cross-platform logic belongs in Node scripts (`scripts/gates/*.mjs`) or separate single-command steps.
 
@@ -240,7 +232,7 @@ Every new feature test or bug regression must pass through this filter in order:
 Each repository closes its own L2 + L3 verification internally in CI without cross-repo coupling to client GUIs:
 - `hermes-flux-relay-plugin`: Python `unittest` (L2 + loopback mock gateway/control-plane L3 lifecycle) + Rust `cargo test`.
 - `flux-cloud-platform`: Control Plane HTTP API + SQLite WAL L2/L3 integration tests + `relay-pop` Rust `e2e_dataplane_l3`.
-- `hermes-flux`: Monorepo Gates/Unit/Formal (`L0–L5`) + `.github/workflows/e2e-l3.yml` running two headless jobs:
+- `hermes-flux`: Monorepo Gates/Unit/Formal (`Gate 0–5`) + `.github/workflows/e2e-common.yml` running two headless jobs:
   - `playwright-l3` (`npm run test:e2e:l3`): Playwright headless Chromium suite against ephemeral protocol-faithful Gateway & Cloud harnesses for fast UI geometry, fault-injection, and multi-gateway isolation verification.
   - `real-hermes-gateway-l3` (`npm run test:e2e:l3:real`): Playwright headless Chromium driving a live `hermes-flux` client against an ephemeral upstream **`NousResearch/hermes-agent` (`nousresearch/hermes-agent:stable`)** Gateway process (`hermes serve`) backed by the deterministic local Mock OpenAI server (`e2e/l3/harness/mock-openai-server.mjs`).
 

@@ -296,24 +296,43 @@ scenario('allow-budget', '豁免敞口必须在预算内，且统计到含数字
 
 /* ============================ CI 可移植性 ============================ */
 
-scenario('ci', '真实 workflow 必须通过：bash 专有语法 / 命令掩盖 / 构建前读产物', async () => {
-  const { auditWorkflow } = await import('../gates/verify-ci-workflow.mjs');
-  const src = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/quality-gates.yml'), 'utf8');
-  const { failures, steps } = auditWorkflow(src);
-  const rules = [...new Set(failures.map((f) => f.rule))];
+scenario('ci', '真实 workflow 必须通过全部可移植性与安全规则校验', async () => {
+  const { auditWorkflow, listWorkflowFiles } = await import('../gates/verify-ci-workflow.mjs');
+  const workflowFiles = listWorkflowFiles(REPO_ROOT);
+  if (workflowFiles.length === 0) {
+    return { ok: false, detail: '未找到任何 .github/workflows/*.{yml,yaml} 文件' };
+  }
+  const docsArchPath = path.join(REPO_ROOT, 'docs/ci-architecture.md');
+  const docsContent = fs.existsSync(docsArchPath) ? fs.readFileSync(docsArchPath, 'utf8') : undefined;
+  let totalSteps = 0;
+  const allFailures = [];
+  for (const relPath of workflowFiles) {
+    const src = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+    const { failures, steps } = auditWorkflow(src, { filename: relPath, docsContent });
+    totalSteps += steps;
+    for (const f of failures) allFailures.push({ ...f, file: relPath });
+  }
+  const rules = [...new Set(allFailures.map((f) => f.rule))];
   return {
-    ok: failures.length === 0 && steps > 0,
-    detail: `step=${steps}；违规=${failures.length}${rules.length ? `（${rules.join(', ')}）` : ''}`,
+    ok: allFailures.length === 0 && totalSteps > 0,
+    detail: `workflows=${workflowFiles.length} step=${totalSteps}；违规=${allFailures.length}${rules.length ? `（${rules.join(', ')}）` : ''}`,
   };
 });
 
-scenario('ci', '修复前的三类缺陷必须被同一套规则捕获（规则杀伤力）', async () => {
+scenario('ci', 'CI 规则自证样本必须双向判定正确（坏样本命中对应规则、好样本放行）', async () => {
   const { SELF_PROOF_SAMPLES, auditWorkflow } = await import('../gates/verify-ci-workflow.mjs');
-  const results = Object.entries(SELF_PROOF_SAMPLES).map(([key, pair]) => ({
-    key,
-    badHit: auditWorkflow(pair.bad).failures.length > 0,
-    goodHit: auditWorkflow(pair.good).failures.length > 0,
-  }));
+  const results = Object.entries(SELF_PROOF_SAMPLES).map(([key, pair]) => {
+    const badFailures = auditWorkflow(pair.bad, pair.badOpts ?? pair.opts).failures;
+    const goodFailures = auditWorkflow(pair.good, pair.goodOpts ?? pair.opts).failures;
+    const badHit = pair.expectedRule
+      ? badFailures.some((f) => f.rule === pair.expectedRule)
+      : badFailures.length > 0;
+    return {
+      key,
+      badHit,
+      goodHit: goodFailures.length > 0,
+    };
+  });
   const broken = results.filter((r) => !r.badHit || r.goodHit);
   return {
     ok: broken.length === 0,

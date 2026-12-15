@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   FLUX_REQUIRE_SIGNING: ${{ (github.event_name != 'workflow_dispatch' || inputs.require_signing) && vars.FLUX_ALLOW_UNSIGNED_DESKTOP != 'true' }}

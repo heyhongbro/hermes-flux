@@ -28,9 +28,12 @@ import {
  */
 
 const WORKFLOW_OK = `name: CI
+permissions:
+  contents: read
 jobs:
   gates:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install
@@ -65,8 +68,10 @@ test('构建之后 require 产物属于合法写法，不得误报', () => {
 });
 
 test('P-01：构建前 require workspace 产物必须被捕获', () => {
-  const bad = `jobs:
+  const bad = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: links
         run: node -e "require.resolve('@hermes-flux/core')"
@@ -80,8 +85,10 @@ test('P-01：构建前 require workspace 产物必须被捕获', () => {
 });
 
 test('P-02：bash 专有语法在多行 run 中必须被捕获', () => {
-  const bad = `jobs:
+  const bad = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: links
         run: |
@@ -95,8 +102,10 @@ test('P-02：bash 专有语法在多行 run 中必须被捕获', () => {
 });
 
 test('P-02 反向：显式 shell: bash 的 step 不构成缺陷', () => {
-  const ok = `jobs:
+  const ok = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: links
         shell: bash
@@ -109,14 +118,16 @@ test('P-02 反向：显式 shell: bash 的 step 不构成缺陷', () => {
   assert.deepEqual(findBashOnlySyntax(step), [], '显式 bash 时不得报 bash 语法');
 });
 
-test('P-03：多行 run 连写多条命令必须被捕获', () => {
-  const bad = `jobs:
+test('P-03：多行 run 连写多条命令（含 docker/curl/gradlew 等）必须被捕获', () => {
+  const bad = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: contract
         run: |
-          npm run contract:verify
-          npm run contract:coverage
+          docker pull img:latest
+          curl -fsS http://127.0.0.1:8080/health
 `;
   const { failures } = auditWorkflow(bad);
   const hit = failures.find((f) => f.rule === 'ci/no-masked-command');
@@ -125,8 +136,10 @@ test('P-03：多行 run 连写多条命令必须被捕获', () => {
 });
 
 test('P-03 反向：拆成独立 step 后不得报错', () => {
-  const ok = `jobs:
+  const ok = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: a
         run: npm run contract:verify
@@ -138,8 +151,10 @@ test('P-03 反向：拆成独立 step 后不得报错', () => {
 });
 
 test('P-03 反向：bash + set -e 的多行 run 合法', () => {
-  const ok = `jobs:
+  const ok = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: a
         shell: bash
@@ -153,8 +168,10 @@ test('P-03 反向：bash + set -e 的多行 run 合法', () => {
 });
 
 test('注释中的 bash 关键字不得引发误报', () => {
-  const ok = `jobs:
+  const ok = `permissions: {}
+jobs:
   gates:
+    timeout-minutes: 10
     steps:
       - name: a
         run: |
@@ -167,22 +184,28 @@ test('注释中的 bash 关键字不得引发误报', () => {
 
 test('规则自证样本必须齐全且成对（坏样本命中 / 好样本放行）', () => {
   for (const [key, pair] of Object.entries(SELF_PROOF_SAMPLES)) {
-    const badHit = auditWorkflow(pair.bad).failures.length > 0;
-    const goodHit = auditWorkflow(pair.good).failures.length > 0;
-    assert.equal(badHit, true, `${key}.bad 必须被规则命中`);
-    assert.equal(goodHit, false, `${key}.good 必须被规则放行`);
+    const badFailures = auditWorkflow(pair.bad, pair.badOpts ?? pair.opts).failures;
+    const goodFailures = auditWorkflow(pair.good, pair.goodOpts ?? pair.opts).failures;
+    const badHit = pair.expectedRule
+      ? badFailures.some((f) => f.rule === pair.expectedRule)
+      : badFailures.length > 0;
+    assert.equal(badHit, true, `${key}.bad 必须命中 ${pair.expectedRule ?? '规则'}`);
+    assert.equal(goodFailures.length, 0, `${key}.good 必须被规则放行，实际：${JSON.stringify(goodFailures)}`);
   }
 });
 
 test('多 job 解析与隔离：后续 job 的步骤归属与三类缺陷不得因首个 job 而漏检', () => {
-  const multi = `jobs:
+  const multi = `permissions: {}
+jobs:
   gates:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Build
         run: npm run build
   pr-mutation:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Masked
         run: |
@@ -209,4 +232,73 @@ test('多 job 解析与隔离：后续 job 的步骤归属与三类缺陷不得�
   assert.ok(rules.includes('ci/no-masked-command'), '第二个 job 的多行掩盖命令必须命中');
   assert.ok(rules.includes('ci/no-prebuild-artifact-read'), '第二个 job 未构建前的 require.resolve 不得被第一个 job 的 build 掩盖');
   assert.ok(rules.includes('ci/no-bash-only-syntax'), '第二个 job 的 bash 语法必须命中');
+});
+
+test('新增安全与治理规则：timeout-minutes / permissions / pwn-request / safe-concurrency / feat push / docs sync', () => {
+  const missingTimeout = `permissions: {}
+jobs:
+  g:
+    steps:
+      - run: npm run gates
+`;
+  assert.ok(auditWorkflow(missingTimeout).failures.some((f) => f.rule === 'ci/require-timeout-minutes'));
+
+  const missingPerms = `jobs:
+  g:
+    timeout-minutes: 5
+    steps:
+      - run: npm run gates
+`;
+  assert.ok(auditWorkflow(missingPerms).failures.some((f) => f.rule === 'ci/require-permissions'));
+
+  const pwnReq = `on:
+  pull_request_target:
+    types: [opened]
+permissions: {}
+jobs:
+  g:
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ needs.meta.outputs.sha }}
+`;
+  assert.ok(auditWorkflow(pwnReq).failures.some((f) => f.rule === 'ci/no-pwn-request'));
+
+  const unsafeConc = `on:
+  schedule:
+    - cron: '0 19 * * *'
+permissions: {}
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+jobs:
+  g:
+    timeout-minutes: 5
+    steps:
+      - run: npm run gates
+`;
+  assert.ok(auditWorkflow(unsafeConc).failures.some((f) => f.rule === 'ci/safe-concurrency'));
+
+  const dupFeatPush = `on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  g:
+    timeout-minutes: 5
+    steps:
+      - run: npm run gates
+`;
+  assert.ok(auditWorkflow(dupFeatPush).failures.some((f) => f.rule === 'ci/no-duplicate-feat-push'));
+
+  const docsSyncFail = auditWorkflow(WORKFLOW_OK, {
+    filename: '.github/workflows/unlisted.yml',
+    docsContent: '# Inventory\n- ci-gates-and-unit.yml\n',
+  });
+  assert.ok(docsSyncFail.failures.some((f) => f.rule === 'ci/docs-inventory-sync'));
 });

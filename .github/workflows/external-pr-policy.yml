@@ -25,9 +25,10 @@ jobs:
             const pr = context.payload.pull_request;
             const assoc = pr.author_association;
             const allowed = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            const isSameRepo = pr.head?.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`;
 
-            if (allowed.has(assoc)) {
-              core.info(`PR #${pr.number} author_association=${assoc}; allowed.`);
+            if (allowed.has(assoc) || isSameRepo) {
+              core.info(`PR #${pr.number} author_association=${assoc} sameRepo=${isSameRepo}; allowed.`);
               return;
             }
 

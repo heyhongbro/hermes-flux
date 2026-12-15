@@ -106,3 +106,28 @@ test('拦截器纯类型边界：仅含 TypeScript interface/type 声明的文�
 
   assert.equal(r.status, 0, `纯接口声明文件应退出 0，实际输出:\n${r.stdout}\n${r.stderr}`);
 });
+
+test('拦截器 --lcov-file 单趟复用：缺文件或空文件必阻断', () => {
+  const missing = spawnSync(
+    process.execPath,
+    [
+      'scripts/verify/new-code-coverage.mjs',
+      '--probe-files=packages/core/src/agent/agentPresence.ts',
+      '--lcov-file=nonexistent-single-pass.lcov',
+    ],
+    { cwd: REPO_ROOT, encoding: 'utf8' },
+  );
+  assert.equal(missing.status, 1, '缺失 --lcov-file 时必须退出 1');
+  assert.match(missing.stderr, /不存在或为空/);
+
+  const emptyArg = spawnSync(
+    process.execPath,
+    [
+      'scripts/verify/new-code-coverage.mjs',
+      '--probe-files=packages/core/src/agent/agentPresence.ts',
+      '--lcov-file=',
+    ],
+    { cwd: REPO_ROOT, encoding: 'utf8' },
+  );
+  assert.equal(emptyArg.status, 1, '空 --lcov-file= 时必须退出 1');
+});

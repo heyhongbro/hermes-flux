@@ -566,7 +566,7 @@ export async function startRelayE2EStack(opts = {}) {
     }
 
     if (req.method === 'GET' && p === '/auth/challenge') {
-      const langParam = String(u.searchParams.get('lang') || '');
+      const langParam = String(urlObj.searchParams.get('lang') || '');
       const resolvedLocale = /^zh(?:$|[-_])/i.test(langParam) ? 'zh-CN' : 'en-US';
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!DOCTYPE html><html lang="${resolvedLocale}"><body><h1>${resolvedLocale === 'zh-CN' ? '安全人机验证' : 'Security Verification'}</h1></body></html>`);

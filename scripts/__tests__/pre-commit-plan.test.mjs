@@ -5,7 +5,7 @@ import {
   planPreCommitGates,
   resolveHookConcurrency,
 } from '../gates/lib/pre-commit-plan.mjs';
-import { classifyCiScope, isDocsOnlyPath } from '../gates/detect-ci-scope.mjs';
+import { classifyCiScope, classifyWorkflowScopes, isDocsOnlyPath } from '../gates/detect-ci-scope.mjs';
 
 const SAMPLE_UNITS = [
   'packages/core/__tests__/session/deliverables.test.mjs',
@@ -135,7 +135,7 @@ test('pre-commit-plan · scoped 档位按变更包精确缩放构建、类型检
   assert.equal(hasCmd(uiWithDesktop, 'code-copy.test.mjs'), true);
   assert.equal(hasCmd(uiWithDesktop, 'render-coordinator.test.mjs'), true);
 
-  const wfOnly = planPreCommitGates(['.github/workflows/quality-gates.yml'], {
+  const wfOnly = planPreCommitGates(['.github/workflows/ci-gates-and-unit.yml'], {
     unitFiles: SAMPLE_UNITS,
     formalFiles: SAMPLE_FORMAL,
     npmCmd: 'npm',
@@ -170,6 +170,9 @@ test('pre-commit-plan · scoped 档位按变更包精确缩放构建、类型检
 
 test('detect-ci-scope · 仅对纯文档/模板 PR 放行 docs 快速通道，其余全部落回 full', () => {
   assert.equal(isDocsOnlyPath('AGENTS.md'), true);
+  assert.equal(isDocsOnlyPath('LESSONS.md'), true);
+  assert.equal(isDocsOnlyPath('CONTRIBUTING.md'), true);
+  assert.equal(isDocsOnlyPath('.github/PULL_REQUEST_TEMPLATE.md'), true);
   assert.equal(isDocsOnlyPath('README.md'), true);
   assert.equal(isDocsOnlyPath('README.zh-CN.md'), true);
   assert.equal(isDocsOnlyPath('LICENSE'), true);
@@ -180,7 +183,7 @@ test('detect-ci-scope · 仅对纯文档/模板 PR 放行 docs 快速通道，�
   assert.equal(isDocsOnlyPath('packages/core/__tests__/fixtures/gateway/index.json'), false);
 
   assert.equal(
-    classifyCiScope(['README.md', 'README.zh-CN.md', 'LICENSE', 'docs/quality-gates.md'], { eventName: 'pull_request' }),
+    classifyCiScope(['README.md', 'LESSONS.md', 'CONTRIBUTING.md', '.github/PULL_REQUEST_TEMPLATE.md', 'docs/ci-architecture.md'], { eventName: 'pull_request' }),
     'docs',
   );
   assert.equal(
@@ -200,7 +203,101 @@ test('detect-ci-scope · 仅对纯文档/模板 PR 放行 docs 快速通道，�
     'full',
   );
   assert.equal(
-    classifyCiScope(['README.md', '.github/workflows/quality-gates.yml'], { eventName: 'pull_request' }),
+    classifyCiScope(['README.md', '.github/workflows/ci-gates-and-unit.yml'], { eventName: 'pull_request' }),
     'full',
+  );
+});
+
+test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI 预览开关', () => {
+  assert.deepEqual(
+    classifyWorkflowScopes(['LESSONS.md', 'docs/ci-architecture.md'], { eventName: 'pull_request' }),
+    {
+      scope: 'docs',
+      docs_only: true,
+      e2e_browser: false,
+      e2e_real_gateway: false,
+      e2e_desktop: false,
+      e2e_macos: false,
+      e2e_android: false,
+      e2e_ios: false,
+      ui_preview: false,
+    },
+  );
+
+  // 非 PR / 空改动集一律 fail-closed 全开
+  assert.deepEqual(classifyWorkflowScopes(['README.md'], { eventName: 'push' }), {
+    scope: 'full',
+    docs_only: false,
+    e2e_browser: true,
+    e2e_real_gateway: true,
+    e2e_desktop: true,
+    e2e_macos: true,
+    e2e_android: true,
+    e2e_ios: true,
+    ui_preview: true,
+  });
+
+  // Core relay 改动 -> 触发 real_gateway / desktop / android，不触发 macos / ios / ui_preview
+  assert.deepEqual(
+    classifyWorkflowScopes(['packages/core/src/relay/noise.ts'], { eventName: 'pull_request' }),
+    {
+      scope: 'full',
+      docs_only: false,
+      e2e_browser: true,
+      e2e_real_gateway: true,
+      e2e_desktop: true,
+      e2e_macos: false,
+      e2e_android: true,
+      e2e_ios: false,
+      ui_preview: false,
+    },
+  );
+
+  // Desktop main secretStore 改动 -> 触发 desktop + macos
+  assert.deepEqual(
+    classifyWorkflowScopes(['packages/desktop/src/main/secretStore.ts'], { eventName: 'pull_request' }),
+    {
+      scope: 'full',
+      docs_only: false,
+      e2e_browser: true,
+      e2e_real_gateway: false,
+      e2e_desktop: true,
+      e2e_macos: true,
+      e2e_android: false,
+      e2e_ios: false,
+      ui_preview: false,
+    },
+  );
+
+  // UI onboarding 组件改动 -> 触发 real_gateway / desktop / android / ui_preview
+  assert.deepEqual(
+    classifyWorkflowScopes(['packages/ui/src/components-react/onboarding/OnboardingModal.tsx'], { eventName: 'pull_request' }),
+    {
+      scope: 'full',
+      docs_only: false,
+      e2e_browser: true,
+      e2e_real_gateway: true,
+      e2e_desktop: true,
+      e2e_macos: false,
+      e2e_android: true,
+      e2e_ios: false,
+      ui_preview: true,
+    },
+  );
+
+  // iOS 原生工程改动 -> 触发 android + ios
+  assert.deepEqual(
+    classifyWorkflowScopes(['packages/mobile/ios/App/App/Info.plist'], { eventName: 'pull_request' }),
+    {
+      scope: 'full',
+      docs_only: false,
+      e2e_browser: true,
+      e2e_real_gateway: false,
+      e2e_desktop: false,
+      e2e_macos: false,
+      e2e_android: true,
+      e2e_ios: true,
+      ui_preview: false,
+    },
   );
 });

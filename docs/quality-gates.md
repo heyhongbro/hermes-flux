@@ -17,7 +17,7 @@ Executable Gates  scripts/gates/                            <- Machine-enforced 
        └─ reporter.mjs   Human-readable table + machine-readable JSON output
    │
    ▼
-Enforced Triggers  .githooks/pre-commit.mjs   /  .github/workflows/quality-gates.yml
+Enforced Triggers  .githooks/pre-commit.mjs   /  .github/workflows/ci-gates-and-unit.yml (see docs/ci-architecture.md)
 ```
 
 **Core Principle: Single Source of Rules.** Both CI and `pre-commit` invoke `node scripts/gates/run.mjs`; there is no second rule implementation.

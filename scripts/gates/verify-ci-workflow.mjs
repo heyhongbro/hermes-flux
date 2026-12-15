@@ -47,7 +47,47 @@ const BASH_ONLY_PATTERNS = [
   { re: /^\s*export\s+[A-Z_][A-Z0-9_]*=/m, label: 'bash export VAR=', hint: '改用 step 级 env: 或 Node 脚本' },
 ];
 
-const indentOf = (line) => line.length - line.trimStart().length;
+const MASKED_CMD_RE = /^(?:npm|npx|node|tsc|git|gh|xvfb-run|docker|curl|xcodebuild|\.\/gradlew)(?:\s|$)/;
+
+/**
+ * 列出仓库内全部 `.github/workflows/*.{yml,yaml}` 文件（POSIX 相对路径，已排序）。
+ */
+export function listWorkflowFiles(repoRoot = REPO_ROOT) {
+  const dir = path.join(repoRoot, '.github/workflows');
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && /\.(?:yml|yaml)$/i.test(e.name))
+    .map((e) => `.github/workflows/${e.name}`)
+    .sort();
+}
+
+function stripYamlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function unquoteScalar(val) {
+  const t = stripYamlComment(val).trim();
+  if ((t.startsWith("'") && t.endsWith("'")) || (t.startsWith('"') && t.endsWith('"'))) {
+    return t.slice(1, -1).trim();
+  }
+  return t;
+}
 
 /**
  * 解析 workflow 的 steps 结构。
@@ -68,6 +108,8 @@ const indentOf = (line) => line.length - line.trimStart().length;
  * @param {string} source workflow 文本
  * @returns {Array<{ job: string, name: string, run: string, shell: string|null, uses: string, startLine: number }>}
  */
+const indentOf = (line) => line.length - line.trimStart().length;
+
 export function parseSteps(source) {
   const lines = source.split(/\r?\n/);
   const steps = [];
@@ -113,7 +155,7 @@ export function parseSteps(source) {
         if (m) { job = m[1]; break; }
       }
 
-      const step = { job, name: '', run: '', shell: null, uses: '', startLine: from + 1 };
+      const step = { job, name: '', run: '', shell: null, uses: '', rawBlock: block.join('\n'), startLine: from + 1 };
 
       // 第一段（`- key: value`）
       const head = block[0].replace(/^\s*-\s*/, '');
@@ -182,12 +224,208 @@ export function findMaskedCommands(step) {
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('#'));
   const invocations = lines.filter(
-    (l) => /^(npm|npx|node|tsc|git|gh)\s/.test(l) && !l.endsWith('\\') && !l.endsWith('&'),
+    (l) => MASKED_CMD_RE.test(l) && !l.endsWith('\\') && !l.endsWith('&'),
   );
   if (invocations.length < 2) return [];
   const usesBashSetE = Boolean(step.shell && /bash/.test(step.shell)) && /^\s*set\s+-[a-z]*e/m.test(step.run);
   if (usesBashSetE) return [];
   return invocations;
+}
+
+/**
+ * 解析顶层 `jobs:` 块，提取每个 job 的声明行及子属性块。
+ */
+export function parseJobs(source) {
+  const lines = source.split(/\r?\n/);
+  const jobsIdx = lines.findIndex((l) => /^jobs:\s*(?:#.*)?$/.test(l));
+  if (jobsIdx === -1) return [];
+
+  let jobIndent = -1;
+  let jobsEnd = lines.length;
+  const starts = [];
+
+  for (let i = jobsIdx + 1; i < lines.length; i += 1) {
+    const raw = lines[i];
+    const clean = stripYamlComment(raw);
+    if (!clean.trim()) continue;
+    const ind = indentOf(raw);
+    if (ind === 0) {
+      jobsEnd = i;
+      break;
+    }
+    if (jobIndent === -1) jobIndent = ind;
+    if (ind === jobIndent && /^[A-Za-z0-9_-]+:\s*$/.test(clean.trim())) {
+      starts.push({ id: clean.trim().slice(0, -1), idx: i });
+    }
+  }
+
+  return starts.map((s, pos) => {
+    const to = pos + 1 < starts.length ? starts[pos + 1].idx : jobsEnd;
+    return {
+      id: s.id,
+      startLine: s.idx + 1,
+      indent: jobIndent,
+      lines: lines.slice(s.idx + 1, to),
+    };
+  });
+}
+
+function extractOnSection(source) {
+  const lines = source.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const clean = stripYamlComment(lines[i]);
+    const m = /^on:\s*(.*)$/.exec(clean);
+    if (!m) continue;
+    const inline = m[1].trim();
+    const block = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const c = stripYamlComment(lines[j]);
+      if (!c.trim()) continue;
+      if (indentOf(lines[j]) === 0) break;
+      block.push({ lineNum: j + 1, raw: lines[j], clean: c });
+    }
+    return { found: true, startLine: i + 1, inline, block };
+  }
+  return { found: false, startLine: 0, inline: '', block: [] };
+}
+
+function hasOnTrigger(onSec, triggerName) {
+  if (!onSec.found) return false;
+  if (onSec.inline) {
+    const inlineMatch = new RegExp(`\\b${triggerName}\\b`).test(onSec.inline);
+    if (inlineMatch) return true;
+  }
+  const keyRe = new RegExp(`^${triggerName}:`);
+  return onSec.block.some((item) => keyRe.test(item.clean.trim()));
+}
+
+/**
+ * 规则 4：每个 job 必须声明 `timeout-minutes:`。
+ */
+export function findJobsMissingTimeout(source) {
+  const jobs = parseJobs(source);
+  const missing = [];
+  for (const job of jobs) {
+    let hasTimeout = false;
+    for (const rawLine of job.lines) {
+      const clean = stripYamlComment(rawLine);
+      if (!clean.trim()) continue;
+      const ind = indentOf(rawLine);
+      if (ind > job.indent && /^\s*timeout-minutes:\s*\S/.test(clean)) {
+        // 仅认 job 级字段（早于 steps 内部或缩进等于直接子键）
+        hasTimeout = true;
+        break;
+      }
+    }
+    if (!hasTimeout) {
+      missing.push({ job: job.id, line: job.startLine });
+    }
+  }
+  return missing;
+}
+
+/**
+ * 规则 5：每个 workflow 必须声明顶层 `permissions:`。
+ */
+export function hasTopLevelPermissions(source) {
+  for (const rawLine of source.split(/\r?\n/)) {
+    const clean = stripYamlComment(rawLine);
+    if (!clean.trim()) continue;
+    if (indentOf(rawLine) === 0 && /^permissions:\s*/.test(clean)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 规则 6：禁止 `pull_request_target` 搭配 `actions/checkout` 检出 PR head ref（pwn request）。
+ */
+export function findPwnRequestSteps(source, steps) {
+  const onSec = extractOnSection(source);
+  if (!hasOnTrigger(onSec, 'pull_request_target')) return [];
+  const hits = [];
+  const refDangerRe = /^\s*ref:\s*.*(?:github\.event\.pull_request\.head|needs\.[A-Za-z0-9_-]+\.outputs\.sha|github\.head_ref)/;
+  for (const step of steps) {
+    if (!/^actions\/checkout(?:@|$)/.test(step.uses)) continue;
+    const blockLines = (step.rawBlock || '').split(/\r?\n/).map(stripYamlComment);
+    if (blockLines.some((l) => refDangerRe.test(l))) {
+      hits.push(step);
+    }
+  }
+  return hits;
+}
+
+/**
+ * 规则 7：含 `push:` 或 `schedule:` 的 workflow 不得无条件硬编码 `cancel-in-progress: true`。
+ */
+export function findUnsafeConcurrency(source) {
+  const onSec = extractOnSection(source);
+  if (!hasOnTrigger(onSec, 'push') && !hasOnTrigger(onSec, 'schedule')) return [];
+  const lines = source.split(/\r?\n/);
+  const hits = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const clean = stripYamlComment(lines[i]);
+    const m = /^\s*cancel-in-progress:\s*(.+)$/.exec(clean);
+    if (!m) continue;
+    const val = unquoteScalar(m[1]).toLowerCase();
+    if (val === 'true') {
+      let job = '(workflow)';
+      if (indentOf(lines[i]) > 2) {
+        for (let k = i - 1; k >= 0; k -= 1) {
+          const jm = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(stripYamlComment(lines[k]));
+          if (jm) {
+            job = jm[1];
+            break;
+          }
+        }
+      }
+      hits.push({ line: i + 1, job });
+    }
+  }
+  return hits;
+}
+
+/**
+ * 规则 8：同时存在 `pull_request:` 时，禁止 `on.push.branches` 包含 `'feat/**'`。
+ */
+export function findDuplicateFeatPush(source) {
+  const onSec = extractOnSection(source);
+  if (!hasOnTrigger(onSec, 'pull_request') || !hasOnTrigger(onSec, 'push')) return [];
+
+  const hits = [];
+  for (let i = 0; i < onSec.block.length; i += 1) {
+    const item = onSec.block[i];
+    if (!/^push:\s*$/.test(item.clean.trim())) continue;
+    const pushIndent = indentOf(item.raw);
+    for (let j = i + 1; j < onSec.block.length; j += 1) {
+      const sub = onSec.block[j];
+      if (indentOf(sub.raw) <= pushIndent) break;
+      const branchesMatch = /^\s*branches:\s*(.*)$/.exec(sub.clean);
+      if (!branchesMatch) continue;
+      const branchesIndent = indentOf(sub.raw);
+      const inlineVal = branchesMatch[1].trim();
+      if (inlineVal.startsWith('[') && inlineVal.endsWith(']')) {
+        const entries = inlineVal
+          .slice(1, -1)
+          .split(',')
+          .map((s) => unquoteScalar(s));
+        if (entries.includes('feat/**')) {
+          hits.push({ line: sub.lineNum });
+        }
+        continue;
+      }
+      for (let k = j + 1; k < onSec.block.length; k += 1) {
+        const listItem = onSec.block[k];
+        if (indentOf(listItem.raw) <= branchesIndent) break;
+        const lm = /^\s*-\s*(.+)$/.exec(listItem.clean);
+        if (lm && unquoteScalar(lm[1]) === 'feat/**') {
+          hits.push({ line: listItem.lineNum });
+        }
+      }
+    }
+  }
+  return hits;
 }
 
 /**
@@ -222,7 +460,7 @@ export function findPreBuildArtifactRead(steps) {
  * @param {string} source
  * @returns {{ failures: Array<{ rule: string, job: string, step: string, line: number, detail: string }>, steps: number }}
  */
-export function auditWorkflow(source) {
+export function auditWorkflow(source, opts = {}) {
   const steps = parseSteps(source);
   const failures = [];
 
@@ -260,53 +498,151 @@ export function auditWorkflow(source) {
     });
   }
 
+  for (const m of findJobsMissingTimeout(source)) {
+    failures.push({
+      rule: 'ci/require-timeout-minutes',
+      job: m.job,
+      step: '(job)',
+      line: m.line,
+      detail: `job "${m.job}" 未声明 timeout-minutes:，挂死任务可能耗尽 CI 分钟配额`,
+    });
+  }
+
+  if (!hasTopLevelPermissions(source)) {
+    failures.push({
+      rule: 'ci/require-permissions',
+      job: '(workflow)',
+      step: '(top-level)',
+      line: 1,
+      detail: 'workflow 未声明顶层 permissions:（遵循最小权限原则，例如 permissions: { contents: read } 或 permissions: {}）',
+    });
+  }
+
+  for (const s of findPwnRequestSteps(source, steps)) {
+    failures.push({
+      rule: 'ci/no-pwn-request',
+      job: s.job,
+      step: s.name || '(unnamed)',
+      line: s.startLine,
+      detail: '禁止 pull_request_target 与 actions/checkout 检出 PR head ref（github.event.pull_request.head / needs.*.outputs.sha）组合，防止不受信任代码窃取 secrets',
+    });
+  }
+
+  for (const u of findUnsafeConcurrency(source)) {
+    failures.push({
+      rule: 'ci/safe-concurrency',
+      job: u.job,
+      step: '(concurrency)',
+      line: u.line,
+      detail: '含 push/schedule 触发的 workflow 禁止无条件硬编码 cancel-in-progress: true，请改用表达式（如 ${{ github.event_name == \'pull_request\' }}）或 false',
+    });
+  }
+
+  for (const d of findDuplicateFeatPush(source)) {
+    failures.push({
+      rule: 'ci/no-duplicate-feat-push',
+      job: '(workflow)',
+      step: '(on.push.branches)',
+      line: d.line,
+      detail: '同时存在 pull_request 触发器时禁止在 on.push.branches 中包含 feat/**，避免功能分支重复触发双倍 CI',
+    });
+  }
+
+  if (opts.filename && typeof opts.docsContent === 'string') {
+    const basename = path.posix.basename(opts.filename.replace(/\\/g, '/'));
+    if (!opts.docsContent.includes(basename)) {
+      failures.push({
+        rule: 'ci/docs-inventory-sync',
+        job: '(workflow)',
+        step: basename,
+        line: 1,
+        detail: `workflow 文件 "${basename}" 未登记在 docs/ci-architecture.md 清单中，请同步更新 CI 架构单一真值源文档`,
+      });
+    }
+  }
+
   return { failures, steps: steps.length };
 }
 
 /** 规则自证样本：每条规则都必须能命中「坏样本」且放行「好样本」 */
 export const SELF_PROOF_SAMPLES = {
   bashOnly: {
-    bad: 'jobs:\n  g:\n    steps:\n      - name: x\n        run: |\n          for p in a b; do\n            test -d "x/$p" || exit 1\n          done\n',
-    good: 'jobs:\n  g:\n    steps:\n      - name: x\n        run: node scripts/gates/verify-workspace-links.mjs\n',
+    expectedRule: 'ci/no-bash-only-syntax',
+    bad: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - name: x\n        run: |\n          for p in a b; do\n            test -d "x/$p" || exit 1\n          done\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - name: x\n        run: node scripts/gates/verify-workspace-links.mjs\n',
   },
   masked: {
-    bad: 'jobs:\n  g:\n    steps:\n      - name: x\n        run: |\n          npm run a\n          npm run b\n',
-    good: 'jobs:\n  g:\n    steps:\n      - name: x\n        run: npm run a\n      - name: y\n        run: npm run b\n',
+    expectedRule: 'ci/no-masked-command',
+    bad: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - name: x\n        run: |\n          docker pull foo\n          curl -fsS http://127.0.0.1:8080/health\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - name: x\n        run: npm run a\n      - name: y\n        run: npm run b\n',
   },
   prebuild: {
-    bad: 'jobs:\n  g:\n    steps:\n      - name: link\n        run: node -e "require.resolve(\'@hermes-flux/core\')"\n      - name: build\n        run: npm run build\n',
-    good: 'jobs:\n  g:\n    steps:\n      - name: build\n        run: npm run build\n      - name: smoke\n        run: node -e "require.resolve(\'@hermes-flux/core\')"\n',
+    expectedRule: 'ci/no-prebuild-artifact-read',
+    bad: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - name: link\n        run: node -e "require.resolve(\'@hermes-flux/core\')"\n      - name: build\n        run: npm run build\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - name: build\n        run: npm run build\n      - name: smoke\n        run: node -e "require.resolve(\'@hermes-flux/core\')"\n',
   },
   multiJob: {
-    bad: 'jobs:\n  g1:\n    steps:\n      - name: ok\n        run: npm run gates\n  g2:\n    steps:\n      - name: bad-second\n        run: |\n          for p in a b; do\n            echo $p\n          done\n',
-    good: 'jobs:\n  g1:\n    steps:\n      - name: ok1\n        run: npm run gates\n  g2:\n    steps:\n      - name: ok2\n        run: node scripts/gates/mutation-stryker-changed.mjs --ci\n',
+    expectedRule: 'ci/no-bash-only-syntax',
+    bad: 'permissions:\n  contents: read\njobs:\n  g1:\n    timeout-minutes: 10\n    steps:\n      - name: ok\n        run: npm run gates\n  g2:\n    timeout-minutes: 10\n    steps:\n      - name: bad-second\n        run: |\n          for p in a b; do\n            echo $p\n          done\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g1:\n    timeout-minutes: 10\n    steps:\n      - name: ok1\n        run: npm run gates\n  g2:\n    timeout-minutes: 10\n    steps:\n      - name: ok2\n        run: node scripts/gates/mutation-stryker-changed.mjs --ci\n',
+  },
+  timeoutMinutes: {
+    expectedRule: 'ci/require-timeout-minutes',
+    bad: 'permissions:\n  contents: read\njobs:\n  g:\n    runs-on: ubuntu-latest\n    steps:\n      - name: ok\n        run: npm run gates\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - name: ok\n        run: npm run gates\n',
+  },
+  permissions: {
+    expectedRule: 'ci/require-permissions',
+    bad: 'jobs:\n  g:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - name: ok\n        run: npm run gates\n',
+    good: 'permissions: {}\njobs:\n  g:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - name: ok\n        run: npm run gates\n',
+  },
+  noPwnRequest: {
+    expectedRule: 'ci/no-pwn-request',
+    bad: 'on:\n  pull_request_target:\n    types: [opened]\npermissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n',
+    good: 'on:\n  pull_request_target:\n    types: [opened]\npermissions:\n  pull-requests: write\njobs:\n  g:\n    timeout-minutes: 5\n    steps:\n      - uses: actions/github-script@v7\n        with:\n          script: core.info("ok")\n',
+  },
+  safeConcurrency: {
+    expectedRule: 'ci/safe-concurrency',
+    bad: 'on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n',
+    good: 'on:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\nconcurrency:\n  group: g-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == \'pull_request\' }}\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n',
+  },
+  noDuplicateFeatPush: {
+    expectedRule: 'ci/no-duplicate-feat-push',
+    bad: "on:\n  push:\n    branches: [main, 'feat/**']\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n",
+    good: "on:\n  push:\n    branches: [main, 'dev/**']\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n",
+  },
+  docsInventorySync: {
+    expectedRule: 'ci/docs-inventory-sync',
+    bad: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n',
+    good: 'permissions:\n  contents: read\njobs:\n  g:\n    timeout-minutes: 10\n    steps:\n      - run: npm run gates\n',
+    badOpts: { filename: '.github/workflows/unlisted-workflow.yml', docsContent: '# CI Architecture\n- ci-gates-and-unit.yml\n' },
+    goodOpts: { filename: '.github/workflows/ci-gates-and-unit.yml', docsContent: '# CI Architecture\n- ci-gates-and-unit.yml\n' },
   },
 };
 
 function main() {
-  const workflowPath = path.join(REPO_ROOT, '.github/workflows/quality-gates.yml');
-  if (!fs.existsSync(workflowPath)) {
-    console.error(`✖ 未找到 workflow：${workflowPath}`);
+  const workflowFiles = listWorkflowFiles(REPO_ROOT);
+  if (workflowFiles.length === 0) {
+    console.error('✖ 未找到任何 .github/workflows/*.{yml,yaml} 文件');
     process.exit(1);
   }
-  const source = fs.readFileSync(workflowPath, 'utf8');
-  const { failures, steps } = auditWorkflow(source);
 
-  // 规则自证：坏样本必须命中、好样本必须放行，否则规则本身不可信
+  const docsArchPath = path.join(REPO_ROOT, 'docs/ci-architecture.md');
+  const docsContent = fs.existsSync(docsArchPath) ? fs.readFileSync(docsArchPath, 'utf8') : undefined;
+
+  // 规则自证：坏样本必须命中对应规则、好样本必须放行，否则规则本身不可信
   const selfProof = [];
-  const check = (label, sample, expectHit) => {
-    const { failures: f } = auditWorkflow(sample);
-    const hit = f.length > 0;
+  const check = (label, sample, expectHit, opts, expectedRule) => {
+    const { failures: f } = auditWorkflow(sample, opts);
+    const hit = expectHit
+      ? (expectedRule ? f.some((item) => item.rule === expectedRule) : f.length > 0)
+      : f.length > 0;
     selfProof.push({ label, ok: hit === expectHit, detail: `命中=${hit} 期望=${expectHit}` });
   };
-  check('bashOnly.bad', SELF_PROOF_SAMPLES.bashOnly.bad, true);
-  check('bashOnly.good', SELF_PROOF_SAMPLES.bashOnly.good, false);
-  check('masked.bad', SELF_PROOF_SAMPLES.masked.bad, true);
-  check('masked.good', SELF_PROOF_SAMPLES.masked.good, false);
-  check('prebuild.bad', SELF_PROOF_SAMPLES.prebuild.bad, true);
-  check('prebuild.good', SELF_PROOF_SAMPLES.prebuild.good, false);
-  check('multiJob.bad', SELF_PROOF_SAMPLES.multiJob.bad, true);
-  check('multiJob.good', SELF_PROOF_SAMPLES.multiJob.good, false);
+  for (const [key, pair] of Object.entries(SELF_PROOF_SAMPLES)) {
+    check(`${key}.bad`, pair.bad, true, pair.badOpts ?? pair.opts, pair.expectedRule);
+    check(`${key}.good`, pair.good, false, pair.goodOpts ?? pair.opts, null);
+  }
 
   const badProof = selfProof.filter((p) => !p.ok);
   if (badProof.length > 0) {
@@ -315,17 +651,28 @@ function main() {
     process.exit(1);
   }
 
-  if (failures.length > 0) {
-    console.error(`✖ CI workflow 可移植性检查失败：${failures.length} 处（已解析 ${steps} 个 step）\n`);
+  let totalSteps = 0;
+  const allFailures = [];
+  for (const relPath of workflowFiles) {
+    const source = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+    const { failures, steps } = auditWorkflow(source, { filename: relPath, docsContent });
+    totalSteps += steps;
     for (const f of failures) {
-      console.error(`  [${f.rule}] .github/workflows/quality-gates.yml:${f.line}`);
+      allFailures.push({ ...f, file: relPath });
+    }
+  }
+
+  if (allFailures.length > 0) {
+    console.error(`✖ CI workflow 可移植性检查失败：${allFailures.length} 处（已检查 ${workflowFiles.length} 份 workflow，共 ${totalSteps} 个 step）\n`);
+    for (const f of allFailures) {
+      console.error(`  [${f.rule}] ${f.file}:${f.line}`);
       console.error(`    job=${f.job} step="${f.step}"`);
       console.error(`    ${f.detail}\n`);
     }
     process.exit(1);
   }
 
-  console.log(`✓ CI workflow 可移植性检查通过（${steps} 个 step，规则自证 ${selfProof.length}/${selfProof.length}）`);
+  console.log(`✓ CI workflow 可移植性检查通过（${workflowFiles.length} 份 workflow，${totalSteps} 个 step，规则自证 ${selfProof.length}/${selfProof.length}）`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {

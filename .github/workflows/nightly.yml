@@ -1,0 +1,191 @@
+name: Nightly Full Mutation, macOS/iOS & Real Cloud E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [labeled]
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Job group to run: all | mutation | macos-ios | real-cloud'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - mutation
+          - macos-ios
+          - real-cloud
+      mutation_domain:
+        description: 'Optional single Stryker domain for targeted mutation run'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.workflow }}-${{ github.ref }}-${{ github.event.pull_request.number || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  mutation-shard-plan:
+    name: Plan Nightly Mutation Shards
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'mutation'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.shards.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - id: shards
+        name: Compute buildCommand-grouped mutation shards
+        run: node -e "const {execFileSync}=require('child_process');const fs=require('fs');const raw=execFileSync(process.execPath,['scripts/gates/mutation-stryker-changed.mjs','--list-shards=6'],{encoding:'utf8'});const shards=JSON.parse(raw).filter((s)=>s.domains.length>0);fs.appendFileSync(process.env.GITHUB_OUTPUT,'matrix='+JSON.stringify(shards)+'\n');"
+
+  mutation-full-shards:
+    name: Nightly Full Mutation · Shard ${{ matrix.shard.shard }}
+    needs: mutation-shard-plan
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'mutation'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.mutation-shard-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build workspace bundles
+        run: npm run build
+
+      - name: Run assigned Stryker mutation domains
+        env:
+          SHARD_DOMAINS: ${{ toJson(matrix.shard.domains) }}
+          SINGLE_DOMAIN: ${{ inputs.mutation_domain || '' }}
+        run: node -e "const {spawnSync}=require('child_process');const single=process.env.SINGLE_DOMAIN.trim();const domains=single?[single]:JSON.parse(process.env.SHARD_DOMAINS);for(const d of domains){const r=spawnSync(process.execPath,['scripts/gates/mutation-stryker.mjs','--domain='+d],{stdio:'inherit'});if(r.status!==0)process.exit(r.status||1);if(single)break;}"
+
+  nightly-electron-macos:
+    name: Nightly Relay E2E · Electron (macos-latest)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'macos-ios'))
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Cache Electron binary
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build workspace bundles
+        run: npm run build
+
+      - name: Build mobile assets
+        run: npm run build:mobile:assets
+
+      - name: Run Electron Relay-Only & OS-Locale E2E (macOS)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/e2e/run-electron-relay-e2e.mjs
+          node scripts/e2e/run-electron-os-locale-e2e.mjs
+
+  nightly-ios-simulator:
+    name: Nightly Relay E2E · iOS Simulator
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'macos-ios'))
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build core, ui, and renderer bundles
+        run: npm run build
+
+      - name: Prepare mobile assets and sync Capacitor iOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build:mobile:assets
+          cd packages/mobile
+          npx cap sync ios
+
+      - name: Build & verify iOS Simulator app (launch + OS locale auto-detection)
+        shell: bash
+        run: node scripts/e2e/run-ios-sim-locale-e2e.mjs
+
+  dispatch-real-cloud:
+    name: Trigger Real Cloud+POP+Gateway E2E
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'real-cloud')) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'e2e-cloud' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch repository_dispatch to flux-cloud-platform
+        shell: bash
+        env:
+          DISPATCH_TOKEN: ${{ secrets.FLUX_CLOUD_DISPATCH_TOKEN || '' }}
+          TARGET_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          TARGET_REF: ${{ github.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "ERROR: FLUX_CLOUD_DISPATCH_TOKEN secret is not configured. See flux-cloud-platform/docs/REAL_E2E_AND_RELEASE_GUIDE.md." >&2
+            exit 1
+          fi
+          payload="$(node -e "console.log(JSON.stringify({event_type:'e2e-client-pr',client_payload:{repo:process.env.TARGET_REPO,sha:process.env.TARGET_SHA,ref:process.env.TARGET_REF,pr_number:process.env.PR_NUMBER}}))")"
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer $DISPATCH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/heyhongbro/flux-cloud-platform/dispatches" \
+            -d "$payload"
+          echo "Dispatched e2e-client-pr for ${TARGET_REPO}@${TARGET_SHA}."

@@ -48,9 +48,9 @@ export const SUITES = {
     ],
     pattern: /\.test\.mjs$/,
     excludeDirs: ['formal'],
-    // 实测 295 个（core + ui + desktop/unit + mobile/unit + scripts）。
+    // 实测 392 个（core + ui + desktop/unit + mobile/unit + scripts）。
     // 下限只允许调高：删测试或目录改名会让枚举变少，本层随即失败。
-    minFiles: 295,
+    minFiles: 390,
   },
   formal: {
     label: '形式化不变量',
@@ -58,6 +58,56 @@ export const SUITES = {
     pattern: /\.test\.mjs$/,
     excludeDirs: [],
     minFiles: 25,
+  },
+  windowsOs: {
+    label: 'Windows OS 敏感测试集',
+    roots: ['scripts/__tests__', 'packages/core/__tests__/fs'],
+    files: [
+      'packages/core/__tests__/session/deliverables.test.mjs',
+      'packages/core/__tests__/session/message-attachments.test.mjs',
+      'packages/core/__tests__/project/sessionProjectMatcher.test.mjs',
+      'packages/core/__tests__/telemetry/scrubber-and-client.test.mjs',
+      'packages/core/__tests__/formal/file-tree-formal.test.mjs',
+      'packages/core/__tests__/formal/preview-resources-formal.test.mjs',
+      'packages/mobile/__tests__/unit/android-signing-config.test.mjs',
+      'packages/mobile/__tests__/unit/ios-signing-config.test.mjs',
+      'packages/mobile/__tests__/unit/capacitor-bridge.test.mjs',
+      'packages/ui/__tests__/debt-progress-reporter.test.mjs',
+      'packages/ui/__tests__/gates-freeze-dry.test.mjs',
+      'packages/ui/__tests__/skins-sot.test.mjs',
+      'packages/ui/__tests__/activity-ink-polarity.test.mjs',
+      'packages/ui/__tests__/layout.test.mjs',
+      'packages/ui/__tests__/components/vendor-icon.test.mjs',
+      'packages/ui/__tests__/pr3a-review-payoff.test.mjs',
+      'packages/ui/__tests__/primitives-consumption.test.mjs',
+      'packages/ui/__tests__/markdown-deliverables.test.mjs',
+      'packages/desktop/__tests__/unit/mediaStreamProtocol.test.mjs',
+      'packages/desktop/__tests__/unit/state-backup-store.test.mjs',
+      'packages/desktop/__tests__/unit/power-events.test.mjs',
+      'packages/desktop/__tests__/unit/previewProtocol.test.mjs',
+      'packages/desktop/__tests__/unit/workspaceFs.test.mjs',
+      'packages/desktop/__tests__/unit/m1-1-security-and-cookie-pool.test.mjs',
+      'packages/desktop/__tests__/unit/app-updater.test.mjs',
+      'packages/desktop/__tests__/unit/telemetry-store-and-service.test.mjs',
+      'packages/desktop/__tests__/unit/desktop-signing-config.test.mjs',
+      'packages/desktop/__tests__/unit/gateway-proxy-timeout.test.mjs',
+      'packages/desktop/__tests__/unit/otp-challenge-window.test.mjs',
+      'packages/desktop/__tests__/unit/relay-account-resilience.test.mjs',
+      'packages/desktop/__tests__/unit/relay-account-service.test.mjs',
+      'packages/desktop/__tests__/unit/relay-host-bridge.test.mjs',
+      'packages/desktop/__tests__/unit/window-control.test.mjs',
+      'packages/desktop/__tests__/unit/window-state-broadcast.test.mjs',
+      'packages/desktop/__tests__/unit/ws-reconnect-ticket-wiring.test.mjs',
+      'packages/desktop/__tests__/unit/agent-switch-performance.test.mjs',
+      'packages/desktop/__tests__/unit/file-viewer-transfer.test.mjs',
+      'packages/desktop/__tests__/unit/zip-and-batch-download.test.mjs',
+      'packages/desktop/__tests__/unit/mediaResolver.test.mjs',
+      'packages/desktop/__tests__/unit/mediaResolver.multi-gateway.test.mjs',
+      'packages/desktop/__tests__/unit/fileViewerPreviewAssets.test.mjs',
+    ],
+    pattern: /\.test\.mjs$/,
+    excludeDirs: [],
+    minFiles: 68,
   },
 };
 
@@ -90,10 +140,14 @@ export function listSuiteFiles(suiteName) {
   const suite = SUITES[suiteName];
   if (!suite) throw new Error(`未登记的测试套件: ${suiteName}`);
   const set = new Set();
-  for (const root of suite.roots) {
+  for (const root of suite.roots ?? []) {
     for (const file of listTestFiles(root, { pattern: suite.pattern, excludeDirs: suite.excludeDirs })) {
       set.add(file);
     }
+  }
+  for (const file of suite.files ?? []) {
+    const normalized = String(file || '').replace(/\\/g, '/').trim();
+    if (normalized) set.add(normalized);
   }
   return [...set].sort();
 }

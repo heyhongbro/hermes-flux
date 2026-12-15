@@ -1,0 +1,222 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
+import { selectPreviewScenes, scanTextForSecrets } from '../preview/record-pr-preview.mjs';
+import {
+  STICKY_MARKER_BEGIN,
+  STICKY_MARKER_END,
+  buildStickyCommentMarkdown,
+  signR2PutRequest,
+  upsertStickyComment,
+} from '../preview/publish-pr-preview.mjs';
+import { auditWorkflow } from '../gates/verify-ci-workflow.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '../..');
+
+test('selectPreviewScenes maps onboarding/settings/mobile/relay/i18n, deduplicates, and defaults to chat', () => {
+  const defaultScenes = selectPreviewScenes([]);
+  assert.deepEqual(defaultScenes.map((s) => s.id), ['chat']);
+  assert.deepEqual(defaultScenes[0].viewport, { width: 1280, height: 800 });
+  assert.deepEqual(defaultScenes[0].locales, ['zh-CN', 'en-US']);
+
+  const unknownFallback = selectPreviewScenes(['README.md', 'scripts/gates/run.mjs']);
+  assert.deepEqual(unknownFallback.map((s) => s.id), ['chat']);
+
+  const routed = selectPreviewScenes([
+    'packages/ui/src/components-react/onboarding/OnboardingFlow.tsx',
+    'packages/desktop/src/renderer/events/onboardingController.ts',
+    'packages/ui/src/components-react/settings/SettingsModal.tsx',
+    'packages/mobile/src/App.tsx',
+    'packages/core/src/relay/noiseTunnel.ts',
+    'packages/ui/src/i18n/messages/chrome.ts',
+  ]);
+  assert.deepEqual(
+    routed.map((s) => s.id),
+    ['onboarding', 'settings', 'relay', 'i18n', 'mobile'],
+  );
+
+  const mobileScene = routed.find((s) => s.id === 'mobile');
+  assert.deepEqual(mobileScene.viewport, { width: 390, height: 844 });
+  assert.equal(mobileScene.isMobile, true);
+});
+
+test('scanTextForSecrets catches realistic secret patterns and allows normal bilingual UI copy', () => {
+  const cleanUiText = [
+    'Hermes Flux 工作区 · 已连接本地网关',
+    'Bearer short',
+    'sk-short',
+    'Model: gpt-4o-mini | Route: Cloud Relay (38 ms)',
+    '工作区架构分析报告 · Zero blocking violations',
+  ].join('\n');
+  const cleanRes = scanTextForSecrets(cleanUiText);
+  assert.equal(cleanRes.ok, true);
+  assert.deepEqual(cleanRes.findings, []);
+
+  const leakedText = [
+    'OPENAI_API_KEY=sk-proj-1234567890abcdefghij123456',
+    'TOKEN=ghp_abcdefghijklmnopqrstuvwxyz123456',
+    'BREVO=xkeysib-1234567890abcdef1234567890abcdef-xyz',
+    'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig1234',
+    '-----BEGIN RSA PRIVATE KEY-----',
+  ].join('\n');
+  const leakRes = scanTextForSecrets(leakedText);
+  assert.equal(leakRes.ok, false);
+  const foundPatterns = new Set(leakRes.findings.map((f) => f.pattern));
+  assert.ok(foundPatterns.has('openai-or-api-sk-key'));
+  assert.ok(foundPatterns.has('github-pat'));
+  assert.ok(foundPatterns.has('brevo-api-key'));
+  assert.ok(foundPatterns.has('bearer-token'));
+  assert.ok(foundPatterns.has('private-key-pem'));
+});
+
+test('buildStickyCommentMarkdown renders markers, inline PNG/GIF links without <video>, and graceful R2 fallback', () => {
+  const scenes = [
+    {
+      id: 'chat',
+      title: 'Chat Workspace (Desktop)',
+      viewport: { width: 1280, height: 800 },
+      screenshots: { 'zh-CN': 'chat-zh-CN.png', 'en-US': 'chat-en-US.png' },
+      gif: 'chat.gif',
+      video: 'chat.mp4',
+    },
+  ];
+
+  const uploadedMd = buildStickyCommentMarkdown({
+    sha: 'abcdef1234567890',
+    runUrl: 'https://github.com/org/repo/actions/runs/42',
+    scenes,
+    assetsBaseUrl: 'https://preview.example.com/pr-7/abcdef1234567890',
+  });
+  assert.ok(uploadedMd.startsWith(STICKY_MARKER_BEGIN));
+  assert.ok(uploadedMd.endsWith(STICKY_MARKER_END));
+  assert.equal(/<video\b/i.test(uploadedMd), false);
+  assert.ok(uploadedMd.includes('![Chat Workspace (Desktop) (zh-CN)](https://preview.example.com/pr-7/abcdef1234567890/chat-zh-CN.png)'));
+  assert.ok(uploadedMd.includes('![Chat Workspace (Desktop) (en-US)](https://preview.example.com/pr-7/abcdef1234567890/chat-en-US.png)'));
+  assert.ok(uploadedMd.includes('[![Chat Workspace (Desktop) walkthrough](https://preview.example.com/pr-7/abcdef1234567890/chat.gif)](https://preview.example.com/pr-7/abcdef1234567890/chat.mp4)'));
+
+  const fallbackMd = buildStickyCommentMarkdown({
+    sha: 'abcdef1234567890',
+    runUrl: 'https://github.com/org/repo/actions/runs/42',
+    scenes,
+    assetsBaseUrl: '',
+    skippedUploadReason: 'Cloudflare R2 secrets are not configured; skipped remote upload.',
+  });
+  assert.ok(fallbackMd.includes(STICKY_MARKER_BEGIN));
+  assert.ok(fallbackMd.includes(STICKY_MARKER_END));
+  assert.equal(/<video\b/i.test(fallbackMd), false);
+  assert.ok(fallbackMd.includes('Cloudflare R2 secrets are not configured'));
+  assert.ok(fallbackMd.includes('https://github.com/org/repo/actions/runs/42'));
+});
+
+test('upsertStickyComment creates new comment when missing and PATCHes existing sticky comment', async () => {
+  const calls = [];
+  const createFetch = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body });
+    if (init.method === 'GET') {
+      return new Response(JSON.stringify([{ id: 10, body: 'unrelated comment' }]), { status: 200 });
+    }
+    return new Response(JSON.stringify({ id: 99 }), { status: 201 });
+  };
+
+  const createdRes = await upsertStickyComment({
+    apiFetch: createFetch,
+    owner: 'acme',
+    repo: 'hermes-flux',
+    prNumber: 12,
+    body: `${STICKY_MARKER_BEGIN}\nhi\n${STICKY_MARKER_END}`,
+    token: 'test-token',
+  });
+  assert.deepEqual(createdRes, { action: 'created', commentId: 99 });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].method, 'POST');
+  assert.equal(calls[1].url, 'https://api.github.com/repos/acme/hermes-flux/issues/12/comments');
+
+  const patchCalls = [];
+  const updateFetch = async (url, init) => {
+    patchCalls.push({ url, method: init.method, body: init.body });
+    if (init.method === 'GET') {
+      return new Response(
+        JSON.stringify([
+          { id: 10, body: 'unrelated' },
+          { id: 77, body: `old\n${STICKY_MARKER_BEGIN}\nold\n${STICKY_MARKER_END}` },
+        ]),
+        { status: 200 },
+      );
+    }
+    return new Response(JSON.stringify({ id: 77 }), { status: 200 });
+  };
+
+  const updatedRes = await upsertStickyComment({
+    apiFetch: updateFetch,
+    owner: 'acme',
+    repo: 'hermes-flux',
+    prNumber: 12,
+    body: `${STICKY_MARKER_BEGIN}\nupdated\n${STICKY_MARKER_END}`,
+    token: 'test-token',
+  });
+  assert.deepEqual(updatedRes, { action: 'updated', commentId: 77 });
+  assert.equal(patchCalls.length, 2);
+  assert.equal(patchCalls[1].method, 'PATCH');
+  assert.equal(patchCalls[1].url, 'https://api.github.com/repos/acme/hermes-flux/issues/comments/77');
+});
+
+test('signR2PutRequest generates deterministic AWS SigV4 signature and headers', () => {
+  const req1 = signR2PutRequest({
+    endpoint: 'https://1234567890.r2.cloudflarestorage.com',
+    bucket: 'hermes-previews',
+    key: 'pr-5/deadbeef/chat-zh-CN.png',
+    body: Buffer.from('png-bytes', 'utf8'),
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=604800, immutable',
+    robotsTag: 'noindex, nofollow',
+    accessKeyId: 'AKIAEXAMPLEKEYID',
+    secretAccessKey: 'example-secret-access-key',
+    region: 'auto',
+    now: new Date('2026-01-15T12:34:56.000Z'),
+  });
+
+  const req2 = signR2PutRequest({
+    endpoint: 'https://1234567890.r2.cloudflarestorage.com/',
+    bucket: 'hermes-previews',
+    key: '/pr-5/deadbeef/chat-zh-CN.png',
+    body: Buffer.from('png-bytes', 'utf8'),
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=604800, immutable',
+    robotsTag: 'noindex, nofollow',
+    accessKeyId: 'AKIAEXAMPLEKEYID',
+    secretAccessKey: 'example-secret-access-key',
+    region: 'auto',
+    now: new Date('2026-01-15T12:34:56.000Z'),
+  });
+
+  assert.equal(req1.url, 'https://1234567890.r2.cloudflarestorage.com/hermes-previews/pr-5/deadbeef/chat-zh-CN.png');
+  assert.equal(req1.method, 'PUT');
+  assert.equal(req1.amzDate, '20260115T123456Z');
+  assert.equal(req1.dateStamp, '20260115');
+  assert.equal(req1.signedHeaders, 'cache-control;content-type;host;x-amz-content-sha256;x-amz-date;x-robots-tag');
+  assert.match(req1.signature, /^[0-9a-f]{64}$/);
+  assert.equal(req1.signature, req2.signature);
+  assert.equal(req1.authorization, req2.authorization);
+  assert.equal(req1.headers['X-Robots-Tag'], 'noindex, nofollow');
+  assert.equal(req1.headers['Cache-Control'], 'public, max-age=604800, immutable');
+});
+
+test('CURSOR_OVERLAY_SCRIPT is syntactically valid and pr-ui-preview.yml passes CI workflow audit', () => {
+  assert.doesNotThrow(() => new Function(CURSOR_OVERLAY_SCRIPT));
+
+  const workflowPath = path.join(REPO_ROOT, '.github/workflows/pr-ui-preview.yml');
+  const workflowSrc = fs.readFileSync(workflowPath, 'utf8');
+  assert.equal(/\bpull_request_target\b/.test(workflowSrc), false);
+  assert.ok(workflowSrc.includes('npm ci --ignore-scripts'));
+  assert.ok(workflowSrc.includes('fonts-noto-cjk'));
+  assert.ok(workflowSrc.includes('timeout-minutes:'));
+
+  const audit = auditWorkflow(workflowSrc);
+  assert.deepEqual(audit.failures, []);
+  assert.ok(audit.steps >= 10);
+});

@@ -9,16 +9,27 @@
  */
 
 export const MUTATION_TIERS = Object.freeze({
+  TIER0: 'tier0',
   TIER1: 'tier1',
   TIER2: 'tier2',
 });
 
+export const TIER_0_DEFAULT_MIN_SCORE = 80;
 export const TIER_1_DEFAULT_MIN_SCORE = 80;
 export const TIER_2_DEFAULT_MIN_SCORE = 60;
 export const TIER_2_VIEW_MIN_SCORE = 55;
 
+export const TIER_0_EXCLUDED_MUTATIONS = Object.freeze(['StringLiteral', 'Regex']);
 export const TIER_1_EXCLUDED_MUTATIONS = Object.freeze(['StringLiteral', 'Regex']);
 export const TIER_2_EXCLUDED_MUTATIONS = Object.freeze(['StringLiteral', 'Regex', 'OptionalChaining']);
+
+export const TIER_0_PATH_PATTERNS = Object.freeze([
+  /^packages\/core\/src\/relay\/(?:noise|proto|tunnelManager|routeArbitrator|accountClient)\.ts$/,
+  /^packages\/desktop\/src\/main\/(?:secretStore|ipc|workspaceFs|previewProtocol|mediaStreamProtocol|relayHostBridge|relayAccountService)\.ts$/,
+  /^scripts\/signing\//,
+  /^packages\/(?:desktop|mobile)\/scripts\/[^/]+-signing-config\.mjs$/,
+  /^packages\/mobile\/src\/(?:capacitor-bridge|mobileRelayBridge|mobileRelayAccountService)\.ts$/,
+]);
 
 export const TIER_1_PATH_PATTERNS = Object.freeze([
   /^packages\/core\/src\//,
@@ -29,6 +40,12 @@ export const TIER_1_PATH_PATTERNS = Object.freeze([
 ]);
 
 const toPosix = (p) => String(p ?? '').replace(/\\/g, '/');
+
+/** 判断源码路径是否属于 Tier 0 高危安全/协议/签名/桥接核心层 */
+export function isTier0CorePath(rawFile) {
+  const file = toPosix(rawFile);
+  return TIER_0_PATH_PATTERNS.some((re) => re.test(file));
+}
 
 /** 判断源码路径是否属于架构自动归类的 Tier 1 核心层 */
 export function isTier1CorePath(rawFile) {
@@ -56,7 +73,11 @@ export function resolveMutationPolicy(rawFile, matchedDomains = [], opts = {}) {
     .filter((cfg) => cfg && typeof cfg === 'object');
 
   let tier;
-  if (cfgs.some((cfg) => cfg.tier === MUTATION_TIERS.TIER1)) {
+  if (cfgs.some((cfg) => cfg.tier === MUTATION_TIERS.TIER0)) {
+    tier = MUTATION_TIERS.TIER0;
+  } else if (isTier0CorePath(file)) {
+    tier = MUTATION_TIERS.TIER0;
+  } else if (cfgs.some((cfg) => cfg.tier === MUTATION_TIERS.TIER1)) {
     tier = MUTATION_TIERS.TIER1;
   } else if (cfgs.length > 0 && cfgs.every((cfg) => cfg.tier === MUTATION_TIERS.TIER2)) {
     tier = MUTATION_TIERS.TIER2;
@@ -73,15 +94,15 @@ export function resolveMutationPolicy(rawFile, matchedDomains = [], opts = {}) {
     .filter((v) => typeof v === 'number' && Number.isFinite(v));
 
   let minScore;
-  if (tier === MUTATION_TIERS.TIER1) {
+  if (tier === MUTATION_TIERS.TIER0 || tier === MUTATION_TIERS.TIER1) {
+    const defaultMin = tier === MUTATION_TIERS.TIER0 ? TIER_0_DEFAULT_MIN_SCORE : TIER_1_DEFAULT_MIN_SCORE;
     if (mode === 'diff') {
       minScore =
         registeredMinScores.length > 0
-          ? Math.max(TIER_1_DEFAULT_MIN_SCORE, Math.min(...registeredMinScores))
-          : TIER_1_DEFAULT_MIN_SCORE;
+          ? Math.max(defaultMin, Math.min(...registeredMinScores))
+          : defaultMin;
     } else {
-      minScore =
-        registeredMinScores.length > 0 ? Math.min(...registeredMinScores) : TIER_1_DEFAULT_MIN_SCORE;
+      minScore = registeredMinScores.length > 0 ? Math.min(...registeredMinScores) : defaultMin;
     }
   } else {
     const tier2Default = isViewComponentFile(file) ? TIER_2_VIEW_MIN_SCORE : TIER_2_DEFAULT_MIN_SCORE;
@@ -102,13 +123,15 @@ export function resolveMutationPolicy(rawFile, matchedDomains = [], opts = {}) {
   const excludedMutations =
     explicitExcluded.length > 0
       ? [...new Set(explicitExcluded)]
-      : tier === MUTATION_TIERS.TIER1
-        ? [...TIER_1_EXCLUDED_MUTATIONS]
-        : [...TIER_2_EXCLUDED_MUTATIONS];
+      : tier === MUTATION_TIERS.TIER0
+        ? [...TIER_0_EXCLUDED_MUTATIONS]
+        : tier === MUTATION_TIERS.TIER1
+          ? [...TIER_1_EXCLUDED_MUTATIONS]
+          : [...TIER_2_EXCLUDED_MUTATIONS];
 
   return {
     tier,
-    tierLabel: tier === MUTATION_TIERS.TIER1 ? 'Tier 1' : 'Tier 2',
+    tierLabel: tier === MUTATION_TIERS.TIER0 ? 'Tier 0' : tier === MUTATION_TIERS.TIER1 ? 'Tier 1' : 'Tier 2',
     minScore,
     excludedMutations,
   };

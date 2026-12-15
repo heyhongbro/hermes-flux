@@ -1,0 +1,187 @@
+name: PR UI Preview
+
+on:
+  pull_request:
+    branches: [main, 'dev/**']
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Optional PR number to post or update sticky preview comment'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  detect:
+    name: Detect UI Preview Scope
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.decide.outputs.should_run }}
+      pr_number: ${{ steps.decide.outputs.pr_number }}
+      head_sha: ${{ steps.decide.outputs.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - id: scope
+        name: Detect CI scope
+        run: node scripts/gates/detect-ci-scope.mjs
+
+      - id: decide
+        name: Evaluate preview trigger
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          UI_PREVIEW: ${{ steps.scope.outputs.ui_preview }}
+          PR_NUMBER_EVENT: ${{ github.event.pull_request.number }}
+          PR_NUMBER_INPUT: ${{ inputs.pr }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_SHA: ${{ github.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          same_repo="true"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            same_repo="false"
+          fi
+          should_run="false"
+          if [ "$same_repo" = "true" ]; then
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              should_run="true"
+            elif [ "$EVENT_ACTION" = "labeled" ]; then
+              if [ "$LABEL_NAME" = "ui-preview" ]; then
+                should_run="true"
+              fi
+            elif [ "$UI_PREVIEW" = "true" ]; then
+              should_run="true"
+            fi
+          fi
+          pr_number="${PR_NUMBER_EVENT:-$PR_NUMBER_INPUT}"
+          head_sha="${PR_HEAD_SHA:-$DEFAULT_SHA}"
+          {
+            echo "should_run=${should_run}"
+            echo "pr_number=${pr_number}"
+            echo "head_sha=${head_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+  record:
+    name: Record PR UI Preview
+    needs: detect
+    if: needs.detect.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build packages and renderer
+        run: npm run build
+
+      - name: Install CJK fonts and ffmpeg
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk ffmpeg
+
+      - id: pw_version
+        name: Read Playwright package version
+        run: node -e "const fs=require('node:fs');const v=JSON.parse(fs.readFileSync('node_modules/@playwright/test/package.json','utf8')).version;fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
+
+      - id: pw_cache
+        name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw_version.outputs.version }}
+
+      - name: Install Playwright OS dependencies on cache hit
+        if: steps.pw_cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium and OS dependencies on cache miss
+        if: steps.pw_cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Record PR UI preview screenshots and videos
+        env:
+          PR_HEAD_SHA: ${{ needs.detect.outputs.head_sha }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+        run: node scripts/preview/record-pr-preview.mjs --out=.preview-out
+
+      - name: Upload PR UI preview artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-ui-preview-${{ needs.detect.outputs.pr_number || 'dispatch' }}
+          path: .preview-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish PR UI Preview
+    needs: [detect, record]
+    if: always() && needs.detect.outputs.should_run == 'true' && needs.record.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    timeout-minutes: 5
+    steps:
+      - name: Checkout preview publisher script only
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/preview/publish-pr-preview.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Download PR UI preview artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-ui-preview-${{ needs.detect.outputs.pr_number || 'dispatch' }}
+          path: .preview-out
+
+      - name: Publish PR UI preview to R2 and PR comment
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ needs.detect.outputs.pr_number }}
+          PR_HEAD_SHA: ${{ needs.detect.outputs.head_sha }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CLOUDFLARE_R2_ENDPOINT: ${{ secrets.CLOUDFLARE_R2_ENDPOINT }}
+          CLOUDFLARE_R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
+          CLOUDFLARE_R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_R2_PUBLIC_BASE_URL: ${{ secrets.CLOUDFLARE_R2_PUBLIC_BASE_URL }}
+        run: node scripts/preview/publish-pr-preview.mjs --out=.preview-out

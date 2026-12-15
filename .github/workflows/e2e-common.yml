@@ -1,4 +1,4 @@
-name: E2E L3 (Headless UI & Ephemeral Gateway)
+name: E2E Common (Browser & Real Gateway)
 
 on:
   push:
@@ -7,13 +7,40 @@ on:
     branches: [main, 'dev/**']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: e2e-l3-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: e2e-common-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Detect E2E Common Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.detect.outputs.scope }}
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+      e2e_browser: ${{ steps.detect.outputs.e2e_browser }}
+      e2e_real_gateway: ${{ steps.detect.outputs.e2e_real_gateway }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - id: detect
+        name: Classify E2E changed files
+        run: node scripts/gates/detect-ci-scope.mjs
+
   playwright-l3:
-    name: L3 Headless Browser E2E (Desktop + Mobile)
+    name: L3 Headless Browser E2E (Desktop + Mobile + Relay)
+    needs: scope
+    if: needs.scope.outputs.e2e_browser == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -33,10 +60,28 @@ jobs:
       - name: Build packages & renderer
         run: npm run build
 
-      - name: Install Playwright Chromium browser
-        run: npx playwright install --with-deps chromium
+      - name: Build mobile assets
+        run: npm run build:mobile:assets
 
-      - name: Run L3 headless UI & E2E suite
+      - id: pw-ver
+        name: Resolve Playwright version
+        run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package-lock.json','utf8'));const v=pkg.packages?.['node_modules/@playwright/test']?.version||'1';fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
+
+      - id: pw-cache
+        name: Cache Playwright Chromium browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+
+      - name: Download Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        run: npx playwright install-deps chromium
+
+      - name: Run L3 headless UI & Relay browser suite
         run: npm run test:e2e:l3
 
       - name: Upload Playwright L3 report & traces
@@ -52,6 +97,8 @@ jobs:
 
   real-hermes-gateway-l3:
     name: L3 Real Upstream Hermes Gateway E2E
+    needs: scope
+    if: needs.scope.outputs.e2e_real_gateway == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -71,8 +118,23 @@ jobs:
       - name: Build packages & renderer
         run: npm run build
 
-      - name: Install Playwright Chromium browser
-        run: npx playwright install --with-deps chromium
+      - id: pw-ver
+        name: Resolve Playwright version
+        run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package-lock.json','utf8'));const v=pkg.packages?.['node_modules/@playwright/test']?.version||'1';fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
+
+      - id: pw-cache
+        name: Cache Playwright Chromium browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+
+      - name: Download Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        run: npx playwright install-deps chromium
 
       - name: Start deterministic Mock OpenAI server
         shell: bash
@@ -144,18 +206,7 @@ jobs:
 
       - name: Collect real Gateway & Mock OpenAI logs and cleanup
         if: always()
-        shell: bash
-        run: |
-          set +e
-          docker logs hermes-real-gw > e2e/l3/real-gateway.log 2>&1 || true
-          echo "=== Real Gateway log tail ==="
-          tail -n 80 e2e/l3/real-gateway.log || true
-          echo "=== Mock OpenAI log ==="
-          cat e2e/l3/mock-openai.log || true
-          docker rm -f hermes-real-gw >/dev/null 2>&1 || true
-          if [ -f /tmp/mock-openai.pid ]; then
-            kill "$(cat /tmp/mock-openai.pid)" >/dev/null 2>&1 || true
-          fi
+        run: node -e "const fs=require('fs');const {spawnSync}=require('child_process');const logs=spawnSync('docker',['logs','hermes-real-gw'],{encoding:'utf8'});fs.writeFileSync('e2e/l3/real-gateway.log',(logs.stdout||'')+(logs.stderr||''));spawnSync('docker',['rm','-f','hermes-real-gw'],{stdio:'ignore'});try{const pid=Number(fs.readFileSync('/tmp/mock-openai.pid','utf8').trim());if(pid)process.kill(pid);}catch{}"
 
       - name: Upload real Gateway L3 report & logs
         if: always()

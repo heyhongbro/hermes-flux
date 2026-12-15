@@ -1,28 +1,55 @@
-name: Relay E2E (All Clients)
-
-# 设计意图：
-#   避免仅靠 Node 单测产生“算法通过但真实宿主端建链失败”的盲区，
-#   对外部浏览器端 (9120)、Electron 桌面端 (Linux/Windows/macOS)、
-#   Android 模拟器 (WebView CDP) 与 iOS 模拟器端跑真实 Relay-Only 全链路验证。
+name: E2E OS Shells (Desktop, Android, iOS)
 
 on:
   push:
     branches: [main, 'dev/**']
   pull_request:
     branches: [main, 'dev/**']
-  schedule:
-    - cron: '0 19 * * *'
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: relay-e2e-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: e2e-os-shells-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  relay-browser-and-core:
-    name: Relay E2E · Core Fallback + 9120 Browser Live
+  scope:
+    name: Detect OS Shell E2E Scope
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      e2e_desktop: ${{ steps.detect.outputs.e2e_desktop }}
+      e2e_macos: ${{ steps.detect.outputs.e2e_macos }}
+      e2e_android: ${{ steps.detect.outputs.e2e_android }}
+      e2e_ios: ${{ steps.detect.outputs.e2e_ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - id: detect
+        name: Classify OS Shell changed files
+        run: node scripts/gates/detect-ci-scope.mjs
+
+  electron-desktop:
+    name: Relay E2E · Electron (${{ matrix.os }})
+    needs: scope
+    if: github.event.action != 'labeled' && needs.scope.outputs.e2e_desktop == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -30,60 +57,18 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
+
+      - name: Cache Electron binary
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      - name: Verify workspace links
-        run: node scripts/gates/verify-workspace-links.mjs
-
-      - name: Build workspace bundles
-        run: npm run build
-
-      - name: Build mobile assets for unit tests
-        run: npm run build:mobile:assets
-
-      - name: Run forced X25519 fallback & relay core protocol tests
-        run: node --test packages/core/__tests__/relay/relay-core.test.mjs packages/desktop/__tests__/unit/ws-reconnect-ticket-wiring.test.mjs packages/mobile/__tests__/unit/capacitor-bridge.test.mjs scripts/__tests__/start-browser-live.test.mjs
-
-      - name: Install Playwright Chromium browser
-        run: npx playwright install --with-deps chromium
-
-      - name: Run 9120 Browser Live Relay-Only E2E
-        run: node e2e/l3/run-l3.mjs --project=desktop 09-relay-e2e-clients.spec.mjs
-
-      - name: Upload Playwright Relay report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: relay-browser-l3-report
-          include-hidden-files: true
-          path: |
-            e2e/l3/.report
-            e2e/l3/test-results
-          retention-days: 7
-
-  relay-electron-matrix:
-    name: Relay E2E · Electron (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: |
-          npm ci --ignore-scripts
-          node node_modules/electron/install.js
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
 
       - name: Verify workspace links
         run: node scripts/gates/verify-workspace-links.mjs
@@ -91,7 +76,7 @@ jobs:
       - name: Build workspace bundles
         run: npm run build
 
-      - name: Build mobile assets for unit tests
+      - name: Build mobile assets
         run: npm run build:mobile:assets
 
       - name: Run Electron Relay-Only & OS-Locale E2E (Linux xvfb)
@@ -102,14 +87,62 @@ jobs:
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-os-locale-e2e.mjs
 
-      - name: Run Electron Relay-Only & OS-Locale E2E (Windows / macOS)
-        if: matrix.os != 'ubuntu-latest'
+      - name: Run Electron Relay-Only E2E (Windows)
+        if: matrix.os == 'windows-latest'
+        run: node scripts/e2e/run-electron-relay-e2e.mjs
+
+      - name: Run Electron OS-Locale E2E (Windows)
+        if: matrix.os == 'windows-latest'
+        run: node scripts/e2e/run-electron-os-locale-e2e.mjs
+
+  electron-macos:
+    name: Relay E2E · Electron (macos-latest)
+    needs: scope
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'e2e-macos') || (github.event.action != 'labeled' && (needs.scope.outputs.e2e_macos == 'true' || contains(github.event.pull_request.labels.*.name, 'e2e-macos')))
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Cache Electron binary
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/electron-cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build workspace bundles
+        run: npm run build
+
+      - name: Build mobile assets
+        run: npm run build:mobile:assets
+
+      - name: Run Electron Relay-Only & OS-Locale E2E (macOS)
+        shell: bash
         run: |
+          set -euo pipefail
           node scripts/e2e/run-electron-relay-e2e.mjs
           node scripts/e2e/run-electron-os-locale-e2e.mjs
 
-  relay-android-emulator:
+  android-emulator:
     name: Relay E2E · Android Emulator (WebView CDP)
+    needs: scope
+    if: github.event.action != 'labeled' && needs.scope.outputs.e2e_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -124,6 +157,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -172,10 +207,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  relay-ios-simulator:
+  ios-simulator:
     name: Relay E2E · iOS Simulator
-    needs: [relay-electron-matrix]
-    if: ${{ !cancelled() }}
+    needs: scope
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'e2e-ios') || (github.event.action != 'labeled' && (needs.scope.outputs.e2e_ios == 'true' || contains(github.event.pull_request.labels.*.name, 'e2e-ios')))
     runs-on: macos-latest
     timeout-minutes: 35
     steps:

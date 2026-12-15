@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parseCensusArgs, parseTapSummary } from '../gates/census-check.mjs';
+import { checkWindowsOsDrift } from '../gates/census-targets.mjs';
 import { listSuiteFiles, SUITES } from '../gates/lib/test-targets.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -209,8 +210,25 @@ test('census · parseCensusArgs 受控默认并发、环境变量覆盖、标志
     ['--parallel', '--concurrency=2'],
     ['--unknown-flag'],
     ['nonexistent-suite'],
+    ['--lcov-out='],
+    ['--lcov-out=a.lcov', '--lcov-out=b.lcov'],
+    ['--lcov-out=a.lcov', 'all'],
   ]) {
     const res = parseCensusArgs(bad, 8, {});
     assert.equal(res.ok, false, `必须拒绝参数组合: ${JSON.stringify(bad)}`);
   }
+
+  assert.deepEqual(parseCensusArgs(['windowsOs', '--lcov-out=reports/win.lcov'], 8, {}), {
+    ok: true,
+    targets: ['windowsOs'],
+    concurrency: 6,
+    lcovOut: 'reports/win.lcov',
+  });
+});
+
+test('census · windowsOs 套件枚举与漂移守卫闭环', () => {
+  const winFiles = listSuiteFiles('windowsOs');
+  assert.ok(winFiles.length >= SUITES.windowsOs.minFiles, `windowsOs 实测 ${winFiles.length} 个文件`);
+  const realDrift = checkWindowsOsDrift(REPO_ROOT);
+  assert.equal(realDrift.ok, true, `真实仓库不得有未登记 OS 敏感测试：${realDrift.unregistered.join(', ')}`);
 });

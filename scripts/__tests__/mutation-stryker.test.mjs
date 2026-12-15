@@ -16,6 +16,8 @@ import {
   validateDomainFiles,
 } from '../gates/mutation-stryker.mjs';
 import {
+  budgetMutationTargets,
+  buildMutationShards,
   discoverUnitTestsForSource,
   mergeDesktopBuildCommands,
   normalizeHunkRanges,
@@ -23,11 +25,14 @@ import {
   parseMutateSpec,
   parseUnifiedDiffHunks,
   planIncrementalMutationTargets,
+  runChangedMutationGate,
   selectAffectedDomains,
 } from '../gates/mutation-stryker-changed.mjs';
 import {
+  TIER_0_EXCLUDED_MUTATIONS,
   TIER_1_EXCLUDED_MUTATIONS,
   TIER_2_EXCLUDED_MUTATIONS,
+  isTier0CorePath,
   isTier1CorePath,
   resolveMutationPolicy,
 } from '../gates/lib/mutation-tiers.mjs';
@@ -729,17 +734,31 @@ test('planIncrementalMutationTargets: 覆盖已登记增量 diff、未登记自�
   assert.deepEqual(plan.unmappedSourceFiles, ['packages/desktop/src/renderer/services/orphanSvc.ts']);
 });
 
-test('isTier1CorePath & resolveMutationPolicy: 自动分级 Tier 1 (80%) 与 Tier 2 (60% / .tsx 55%)', () => {
-  for (const tier1File of [
-    'packages/core/src/session/newEngine.ts',
+test('isTier1CorePath & resolveMutationPolicy: 自动分级 Tier 0 (80%)、Tier 1 (80%) 与 Tier 2 (60% / .tsx 55%)', () => {
+  for (const tier0File of [
+    'packages/core/src/relay/noise.ts',
+    'packages/desktop/src/main/secretStore.ts',
     'scripts/signing/check-signing.mjs',
     'packages/desktop/scripts/desktop-signing-config.mjs',
     'packages/mobile/scripts/android-signing-config.mjs',
+    'packages/mobile/src/capacitor-bridge.ts',
+    'packages/mobile/src/mobileRelayBridge.ts',
+  ]) {
+    assert.equal(isTier0CorePath(tier0File), true, `应识别为 Tier 0: ${tier0File}`);
+    const policy = resolveMutationPolicy(tier0File, [], { mode: 'diff' });
+    assert.equal(policy.tier, 'tier0');
+    assert.equal(policy.minScore, 80);
+    assert.deepEqual(policy.excludedMutations, [...TIER_0_EXCLUDED_MUTATIONS]);
+  }
+
+  for (const tier1File of [
+    'packages/core/src/session/newEngine.ts',
     'packages/desktop/src/main/ipcHandlers.ts',
     'packages/desktop/src/renderer/gateway/newGateway.ts',
     'packages/desktop/src/renderer/stream/newStream.ts',
     'packages/desktop/src/renderer/viewport/newViewport.ts',
   ]) {
+    assert.equal(isTier0CorePath(tier1File), false, `不应误标为 Tier 0: ${tier1File}`);
     assert.equal(isTier1CorePath(tier1File), true, `应识别为 Tier 1: ${tier1File}`);
     const policy = resolveMutationPolicy(tier1File, [], { mode: 'diff' });
     assert.equal(policy.tier, 'tier1');
@@ -750,7 +769,7 @@ test('isTier1CorePath & resolveMutationPolicy: 自动分级 Tier 1 (80%) 与 Tie
   for (const tier2File of [
     'packages/ui/src/lib/markdown.ts',
     'packages/desktop/src/renderer/mobile/mobileShellCoordinator.ts',
-    'packages/mobile/src/capacitor-bridge.ts',
+    'packages/mobile/src/mobileUpdater.ts',
   ]) {
     assert.equal(isTier1CorePath(tier2File), false, `不应识别为 Tier 1: ${tier2File}`);
     const policy = resolveMutationPolicy(tier2File, [], { mode: 'diff' });
@@ -797,4 +816,98 @@ test('isTier1CorePath & resolveMutationPolicy: 自动分级 Tier 1 (80%) 与 Tie
   assert.equal(viewDomainDiff.tier, 'tier2');
   assert.equal(viewDomainDiff.minScore, 55);
   assert.deepEqual(viewDomainDiff.excludedMutations, [...TIER_2_EXCLUDED_MUTATIONS]);
+});
+
+test('discoverUnitTestsForSource: 自动发现 mobile 源码关联单测并生成 --mobile-bridge 构建指令', () => {
+  const files = new Map([
+    ['packages/mobile/src/mobileRelayBridge.ts', 'export function createMobileRelayBridge() {}\n'],
+    ['packages/mobile/__tests__/unit/mobile-relay-bridge.test.mjs', "import { createMobileRelayBridge } from '../../dist/capacitor-bridge.mjs';\ncreateMobileRelayBridge();\n"],
+  ]);
+  const opts = {
+    readText: (rel) => files.get(rel) ?? '',
+    listTests: (dirRel) => [...files.keys()].filter((k) => k.startsWith(dirRel)),
+  };
+  const mob = discoverUnitTestsForSource('packages/mobile/src/mobileRelayBridge.ts', REPO_ROOT, opts);
+  assert.ok(mob);
+  assert.equal(mob.source, 'auto-mobile');
+  assert.equal(mob.tier, 'tier0');
+  assert.equal(mob.minScore, 80);
+  assert.equal(mob.buildCommand, 'node scripts/gates/build-desktop-unit.mjs --mobile-bridge');
+  assert.deepEqual(mob.testFiles, ['packages/mobile/__tests__/unit/mobile-relay-bridge.test.mjs']);
+});
+
+test('parseChangedCliArgs & budgetMutationTargets & buildMutationShards & wall-clock 截断守卫', () => {
+  const fastArgs = parseChangedCliArgs(
+    ['--ci', '--tiers=tier0,tier1', '--max-mutants=60', '--max-wall-ms=720000'],
+    { PR_BASE_REF: 'main' },
+    { cache: {} },
+  );
+  assert.deepEqual(fastArgs, {
+    ok: true,
+    base: 'origin/main',
+    concurrency: null,
+    dryRun: false,
+    ci: true,
+    manualDomain: null,
+    tiers: ['tier0', 'tier1'],
+    maxMutants: 60,
+    maxWallMs: 720000,
+  });
+
+  assert.deepEqual(parseChangedCliArgs(['--list-shards=4'], {}, { cache: {} }).listShards, 4);
+
+  for (const bad of [
+    ['--tiers='],
+    ['--tiers=tier9'],
+    ['--max-mutants=0'],
+    ['--max-wall-ms=-5'],
+    ['--list-shards=0'],
+    ['--list-shards=4', '--ci'],
+  ]) {
+    assert.equal(parseChangedCliArgs(bad, {}, { cache: {} }).ok, false, `必须拒绝参数: ${JSON.stringify(bad)}`);
+  }
+
+  // 预算分配优先保留 test-only -> tier0 -> tier1，并记录延后目标
+  const readText = () => Array(30).fill('const x = 1;').join('\n');
+  const budgeted = budgetMutationTargets(
+    [
+      { id: 't1', kind: 'diff', tier: 'tier1', title: 'T1', mutate: ['packages/core/src/a.ts:1-25'], testFiles: ['a.test.mjs'], buildCommand: 'npm run build:core', minScore: 80, excludedMutations: [] },
+      { id: 't0', kind: 'diff', tier: 'tier0', title: 'T0', mutate: ['packages/core/src/relay/noise.ts:1-15'], testFiles: ['b.test.mjs'], buildCommand: 'npm run build:core', minScore: 80, excludedMutations: [] },
+      { id: 'guard', kind: 'test-only', tier: 'tier1', title: 'Guard', mutate: ['packages/core/src/c.ts:1-5'], testFiles: ['c.test.mjs'], buildCommand: 'npm run build:core', minScore: 80, excludedMutations: [] },
+    ],
+    { maxMutants: 20, readText },
+  );
+  assert.ok(budgeted.selected.some((t) => t.id === 'guard'), 'test-only 守卫必须优先保留');
+  assert.ok(budgeted.selected.some((t) => t.id === 't0'), 'tier0 必须优先于 tier1');
+  assert.ok(budgeted.deferred.some((d) => d.id === 't1'), '超预算 tier1 必须进 deferred 清单');
+
+  // Nightly 分片按 buildCommand 聚类
+  const shards = buildMutationShards(3, {
+    a: { buildCommand: 'npm run build:core' },
+    b: { buildCommand: 'npm run build:core' },
+    c: { buildCommand: 'npm run build:ui' },
+    d: { buildCommand: 'node scripts/gates/build-desktop-unit.mjs a.ts' },
+  });
+  assert.equal(shards.length, 3);
+  assert.equal(shards.reduce((n, s) => n + s.domains.length, 0), 4);
+
+  // --list-shards CLI 输出
+  const shardLogs = [];
+  const shardRes = runChangedMutationGate({
+    argv: ['--list-shards=2'],
+    domains: {
+      cache: {
+        title: 'Cache',
+        mutate: ['packages/core/src/cache/cacheMerge.ts'],
+        testFiles: ['packages/core/__tests__/cache/cache-merge.test.mjs'],
+        buildCommand: 'npm run build:core',
+        minScore: 70,
+      },
+    },
+    log: (line) => shardLogs.push(line),
+    logError: () => {},
+  });
+  assert.equal(shardRes.exitCode, 0);
+  assert.equal(shardRes.reason, 'list-shards');
+  assert.equal(JSON.parse(shardLogs.join('\n')).length, 2);
 });

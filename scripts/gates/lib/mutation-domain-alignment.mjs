@@ -142,12 +142,12 @@ export function validateDomainRegistryEntry(domain, cfg, repoRoot = REPO_ROOT) {
     });
   }
 
-  if (cfg.tier !== undefined && cfg.tier !== 'tier1' && cfg.tier !== 'tier2') {
+  if (cfg.tier !== undefined && cfg.tier !== 'tier0' && cfg.tier !== 'tier1' && cfg.tier !== 'tier2') {
     problems.push({
       domain,
       spec: null,
       reason: 'invalid-config',
-      detail: `tier 必须是 'tier1' 或 'tier2'，当前值: ${String(cfg.tier)}`,
+      detail: `tier 必须是 'tier0'、'tier1' 或 'tier2'，当前值: ${String(cfg.tier)}`,
     });
   }
 

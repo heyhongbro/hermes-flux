@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import {
   evaluateDebtProgress,
   formatDebtSummaryMarkdown,
+  parseLessonsForPromotion,
 } from '../../../scripts/gates/report-debt-progress.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -177,5 +178,33 @@ test('存量债务进度报告器：纯判定与 Summary 输出校验', async (t
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  await t.test('LESSONS.md Seen >= 3 且未晋升条目会在 Summary 中触发晋升提醒', () => {
+    const sampleLessons = [
+      '## Active Lessons',
+      '',
+      '### 2026-12-01 — Promoted Item',
+      '- **Seen**: 5',
+      '- **Gate status**: `promoted to AGENTS.md`',
+      '',
+      '### 2026-12-10 — Low Seen Item',
+      '- **Seen**: 2',
+      '- **Gate status**: `logged`',
+      '',
+      '### 2026-12-14 — Recurring CI Bug',
+      '- **Seen**: 3',
+      '- **Gate status**: `logged`',
+    ].join('\n');
+
+    const promotable = parseLessonsForPromotion(sampleLessons);
+    assert.deepEqual(promotable, [{ title: '2026-12-14 — Recurring CI Bug', seen: 3, gateStatus: 'logged' }]);
+
+    const md = formatDebtSummaryMarkdown(
+      { summary: { blocking: 0, frozenDebt: 0, paidOff: 0 }, byRule: [] },
+      { promotableLessons: promotable },
+    );
+    assert.match(md, /## Lessons Ready for Promotion \(Seen >= 3\)/);
+    assert.match(md, /2026-12-14 — Recurring CI Bug/);
   });
 });

@@ -344,6 +344,40 @@ export function discoverUnitTestsForSource(rawFile, repoRoot = REPO_ROOT, opts =
     };
   }
 
+  if (file.startsWith('packages/mobile/src/') && file.endsWith('.ts')) {
+    const srcText = tryRead(file);
+    const symbols = extractExportedSymbols(srcText, true);
+    const candidates = listTests('packages/mobile/__tests__/unit');
+    const sourceStem = normalizeStemForMatch(file);
+    const scored = [];
+    for (const testRel of candidates) {
+      const content = tryRead(testRel);
+      if (!content) continue;
+      let score = content.includes('dist/capacitor-bridge.mjs') ? 4 : 0;
+      if (file === 'packages/mobile/src/capacitor-bridge.ts' && content.includes('dist/capacitor-bridge.mjs')) {
+        score += 6;
+      }
+      if (normalizeStemForMatch(testRel) === sourceStem) {
+        score += 6;
+      }
+      for (const sym of symbols) {
+        if (countWordHits(content, sym) > 0) score += 2;
+      }
+      if (score > 0) scored.push({ testRel, score });
+    }
+    if (scored.length === 0) return null;
+    scored.sort((a, b) => b.score - a.score || a.testRel.localeCompare(b.testRel));
+    const policy = resolveMutationPolicy(file, [], { mode: 'diff' });
+    return {
+      testFiles: scored.slice(0, MAX_DISCOVERED_TESTS).map((s) => s.testRel),
+      buildCommand: 'node scripts/gates/build-desktop-unit.mjs --mobile-bridge',
+      tier: policy.tier,
+      minScore: policy.minScore,
+      excludedMutations: policy.excludedMutations,
+      source: 'auto-mobile',
+    };
+  }
+
   return null;
 }
 
@@ -602,6 +636,275 @@ export function planIncrementalMutationTargets(
   };
 }
 
+const VALID_TIERS = new Set(['tier0', 'tier1', 'tier2']);
+
+const formatTierBadge = (tier) => (tier === 'tier0' ? 'Tier 0' : tier === 'tier2' ? 'Tier 2' : 'Tier 1');
+
+const sha1Hex = (text) => crypto.createHash('sha1').update(String(text)).digest('hex');
+
+function estimateSpecMutantCount(spec, repoRoot = REPO_ROOT, readText = null) {
+  const parsed = parseMutateSpec(spec);
+  if (!parsed) return 1;
+  let content = '';
+  if (readText) {
+    content = readText(parsed.file) ?? '';
+  } else {
+    const abs = path.join(repoRoot, parsed.file);
+    if (fs.existsSync(abs)) content = fs.readFileSync(abs, 'utf8');
+  }
+  if (!content) {
+    return parsed.startLine !== null && parsed.endLine !== null ? Math.max(1, parsed.endLine - parsed.startLine + 1) : 10;
+  }
+  const lines = content.split(/\r?\n/);
+  const lo = parsed.startLine !== null ? Math.max(1, parsed.startLine) : 1;
+  const hi = parsed.endLine !== null ? Math.min(lines.length, parsed.endLine) : lines.length;
+  let count = 0;
+  for (let ln = lo; ln <= hi; ln += 1) {
+    const t = (lines[ln - 1] ?? '').trim();
+    if (!t || t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) continue;
+    count += 1;
+  }
+  return Math.max(1, count);
+}
+
+/**
+ * 确定性截断预算器：按 `test-only -> tier0 -> tier1 -> tier2` 优先级与 `sha1(file + ':' + line)` 轮询分配 hunk 预算，
+ * 并合并相同 `buildCommand` / 策略的 diff 目标以减少沙盒重复初始化开销。
+ */
+export function budgetMutationTargets(targets = [], opts = {}) {
+  const maxMutants = opts.maxMutants ?? null;
+  const repoRoot = opts.repoRoot ?? REPO_ROOT;
+  const readText = opts.readText ?? null;
+
+  if (!maxMutants || !Number.isFinite(maxMutants) || maxMutants <= 0) {
+    return {
+      selected: batchSameBuildDiffTargets(targets),
+      deferred: [],
+      estimatedMutants: targets.reduce(
+        (acc, t) => acc + (t.mutate || []).reduce((s, sp) => s + estimateSpecMutantCount(sp, repoRoot, readText), 0),
+        0,
+      ),
+    };
+  }
+
+  const tierRank = (t) => {
+    if (t.kind === 'test-only' || t.kind === 'manual') return 0;
+    if (t.tier === 'tier0') return 1;
+    if (t.tier === 'tier1') return 2;
+    return 3;
+  };
+
+  const selected = [];
+  const deferred = [];
+  let remaining = maxMutants;
+  let estimatedMutants = 0;
+
+  // 1. 优先保留 test-only 与 manual 守卫
+  const guardTargets = targets.filter((t) => tierRank(t) === 0);
+  for (const t of guardTargets) {
+    const est = (t.mutate || []).reduce((s, sp) => s + estimateSpecMutantCount(sp, repoRoot, readText), 0);
+    if (remaining > 0 || selected.length === 0) {
+      selected.push(t);
+      remaining = Math.max(0, remaining - est);
+      estimatedMutants += est;
+    } else {
+      deferred.push({ id: t.id, title: t.title, tier: t.tier, kind: t.kind, reasons: t.mutate, reason: 'max-mutants' });
+    }
+  }
+
+  // 2. 按 tier0 -> tier1 -> tier2 分组，同 tier 内按文件 round-robin 轮询 sha1(file + ':' + line) 排序的 hunk
+  for (const rank of [1, 2, 3]) {
+    const tierTargets = targets.filter((t) => tierRank(t) === rank);
+    if (tierTargets.length === 0) continue;
+
+    const queues = tierTargets
+      .map((t) => {
+        const hunks = (t.mutate || [])
+          .map((spec) => {
+            const parsed = parseMutateSpec(spec);
+            const file = parsed ? parsed.file : spec;
+            const line = parsed?.startLine ?? 1;
+            return {
+              spec,
+              parsed,
+              hash: sha1Hex(`${file}:${line}`),
+              est: estimateSpecMutantCount(spec, repoRoot, readText),
+            };
+          })
+          .sort((a, b) => a.hash.localeCompare(b.hash));
+        return { target: t, hunks, picked: [], skipped: [] };
+      })
+      .sort((a, b) => (a.hunks[0]?.hash ?? '').localeCompare(b.hunks[0]?.hash ?? ''));
+
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      for (const q of queues) {
+        if (q.hunks.length === 0) continue;
+        const hunk = q.hunks.shift();
+        if (remaining <= 0 && selected.length + queues.filter((x) => x.picked.length > 0).length > 0) {
+          q.skipped.push(hunk);
+          continue;
+        }
+        if (hunk.est <= remaining) {
+          q.picked.push(hunk.spec);
+          remaining -= hunk.est;
+          estimatedMutants += hunk.est;
+          progressed = true;
+        } else if (selected.length === 0 && queues.every((x) => x.picked.length === 0) && remaining > 0 && hunk.parsed?.startLine !== null) {
+          const lo = hunk.parsed.startLine;
+          const hi = hunk.parsed.endLine ?? lo + hunk.est - 1;
+          const cappedHi = Math.min(hi, lo + remaining - 1);
+          q.picked.push(`${hunk.parsed.file}:${lo}-${cappedHi}`);
+          if (cappedHi < hi) {
+            q.skipped.push({ ...hunk, spec: `${hunk.parsed.file}:${cappedHi + 1}-${hi}` });
+          }
+          estimatedMutants += Math.max(1, cappedHi - lo + 1);
+          remaining = 0;
+          progressed = true;
+        } else {
+          q.skipped.push(hunk);
+        }
+      }
+    }
+
+    for (const q of queues) {
+      if (q.picked.length > 0) {
+        selected.push({ ...q.target, mutate: q.picked });
+      }
+      if (q.skipped.length > 0) {
+        deferred.push({
+          id: q.target.id,
+          title: q.target.title,
+          tier: q.target.tier,
+          kind: q.target.kind,
+          reasons: q.skipped.map((s) => s.spec),
+          reason: 'max-mutants',
+        });
+      }
+    }
+  }
+
+  return {
+    selected: batchSameBuildDiffTargets(selected),
+    deferred,
+    estimatedMutants,
+  };
+}
+
+function batchSameBuildDiffTargets(targets) {
+  const passthrough = [];
+  const groups = new Map();
+
+  for (const t of targets) {
+    if (t.kind !== 'diff') {
+      passthrough.push(t);
+      continue;
+    }
+    const key = [
+      t.buildCommand || '',
+      t.tier || 'tier2',
+      String(t.minScore ?? ''),
+      t.scoreMode || 'full',
+      (t.excludedMutations || []).join(','),
+      String(t.maxWallClockTimeout ?? ''),
+    ].join('::');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+
+  const batched = [...passthrough];
+  for (const list of groups.values()) {
+    if (list.length === 1) {
+      batched.push(list[0]);
+      continue;
+    }
+    let current = null;
+    for (const t of list) {
+      if (!current) {
+        current = {
+          ...t,
+          mutate: [...t.mutate],
+          testFiles: [...t.testFiles],
+          ignorePatterns: t.ignorePatterns ? [...t.ignorePatterns] : undefined,
+        };
+        continue;
+      }
+      const mergedTests = [...new Set([...current.testFiles, ...t.testFiles])];
+      if (mergedTests.length <= MAX_DISCOVERED_TESTS) {
+        current.mutate.push(...t.mutate);
+        current.testFiles = mergedTests;
+        if (t.ignorePatterns) {
+          current.ignorePatterns = [...new Set([...(current.ignorePatterns ?? []), ...t.ignorePatterns])];
+        }
+        current.id = `batch-${sha1Hex(current.mutate.join(',')).slice(0, 8)}`;
+        current.domain = current.id;
+        current.title = `批量增量 Diff (${current.mutate.length} 处)`;
+      } else {
+        batched.push(current);
+        current = {
+          ...t,
+          mutate: [...t.mutate],
+          testFiles: [...t.testFiles],
+          ignorePatterns: t.ignorePatterns ? [...t.ignorePatterns] : undefined,
+        };
+      }
+    }
+    if (current) batched.push(current);
+  }
+
+  return batched;
+}
+
+/**
+ * 为 nightly.yml 生成按 `buildCommand` 聚类并均衡分片的 JSON 分片定义。
+ */
+export function buildMutationShards(shardCount, domains = MUTATION_DOMAINS) {
+  const count = Math.max(1, Math.floor(Number(shardCount) || 1));
+  const byBuild = new Map();
+  for (const [name, cfg] of Object.entries(domains)) {
+    const cmd = cfg?.buildCommand || 'npm run build:core';
+    if (!byBuild.has(cmd)) byBuild.set(cmd, []);
+    byBuild.get(cmd).push(name);
+  }
+
+  const buckets = [...byBuild.entries()]
+    .map(([buildCommand, list]) => ({ buildCommand, domains: [...list].sort() }))
+    .sort((a, b) => b.domains.length - a.domains.length || a.buildCommand.localeCompare(b.buildCommand));
+
+  // 若不同 buildCommand 组数少于 shardCount，拆分较大组以保证各分片负载均衡
+  while (buckets.length < count) {
+    const largestIdx = buckets.findIndex((b) => b.domains.length > 1);
+    if (largestIdx === -1) break;
+    const largest = buckets[largestIdx];
+    const half = Math.ceil(largest.domains.length / 2);
+    const secondHalf = largest.domains.splice(half);
+    buckets.push({ buildCommand: largest.buildCommand, domains: secondHalf });
+    buckets.sort((a, b) => b.domains.length - a.domains.length || a.buildCommand.localeCompare(b.buildCommand));
+  }
+
+  const shards = Array.from({ length: count }, (_, idx) => ({
+    shard: idx,
+    domains: [],
+    buildCommands: new Set(),
+  }));
+
+  for (const bucket of buckets) {
+    shards.sort((a, b) => a.domains.length - b.domains.length || a.shard - b.shard);
+    const targetShard = shards[0];
+    targetShard.domains.push(...bucket.domains);
+    targetShard.buildCommands.add(bucket.buildCommand);
+  }
+
+  return shards
+    .sort((a, b) => a.shard - b.shard)
+    .map((s) => ({
+      shard: s.shard,
+      domains: s.domains,
+      buildCommands: [...s.buildCommands].sort(),
+    }));
+}
+
 /** 解析 CLI 参数与 CI 环境变量，严格拒绝重复参数、未知标志及非法域/并发 */
 export function parseChangedCliArgs(
   argv = process.argv.slice(2),
@@ -612,6 +915,10 @@ export function parseChangedCliArgs(
   let concurrency = null;
   let dryRun = false;
   let ci = false;
+  let tiers = null;
+  let maxMutants = null;
+  let maxWallMs = null;
+  let listShards = null;
 
   for (const arg of argv) {
     if (arg === '--dry-run') {
@@ -644,7 +951,56 @@ export function parseChangedCliArgs(
       concurrency = Number(raw);
       continue;
     }
+    if (arg.startsWith('--tiers=')) {
+      if (tiers !== null) {
+        return { ok: false, error: `参数 --tiers 重复出现: ${arg}` };
+      }
+      const raw = arg.slice('--tiers='.length).trim();
+      const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length === 0 || parts.some((t) => !VALID_TIERS.has(t))) {
+        return { ok: false, error: `非法 --tiers 值 "${raw}"，允许值为 tier0,tier1,tier2` };
+      }
+      tiers = [...new Set(parts)];
+      continue;
+    }
+    if (arg.startsWith('--max-mutants=')) {
+      if (maxMutants !== null) {
+        return { ok: false, error: `参数 --max-mutants 重复出现: ${arg}` };
+      }
+      const raw = arg.slice('--max-mutants='.length).trim();
+      if (!POSITIVE_INT_RE.test(raw)) {
+        return { ok: false, error: `非法 --max-mutants 值 "${raw}"，必须为正整数` };
+      }
+      maxMutants = Number(raw);
+      continue;
+    }
+    if (arg.startsWith('--max-wall-ms=')) {
+      if (maxWallMs !== null) {
+        return { ok: false, error: `参数 --max-wall-ms 重复出现: ${arg}` };
+      }
+      const raw = arg.slice('--max-wall-ms='.length).trim();
+      if (!POSITIVE_INT_RE.test(raw)) {
+        return { ok: false, error: `非法 --max-wall-ms 值 "${raw}"，必须为正整数毫秒数` };
+      }
+      maxWallMs = Number(raw);
+      continue;
+    }
+    if (arg.startsWith('--list-shards=')) {
+      if (listShards !== null) {
+        return { ok: false, error: `参数 --list-shards 重复出现: ${arg}` };
+      }
+      const raw = arg.slice('--list-shards='.length).trim();
+      if (!POSITIVE_INT_RE.test(raw)) {
+        return { ok: false, error: `非法 --list-shards 值 "${raw}"，必须为正整数` };
+      }
+      listShards = Number(raw);
+      continue;
+    }
     return { ok: false, error: `未知参数: ${arg}` };
+  }
+
+  if (listShards !== null && (ci || dryRun || base !== null || concurrency !== null || tiers !== null || maxMutants !== null || maxWallMs !== null)) {
+    return { ok: false, error: '--list-shards 不能与其他执行参数混用' };
   }
 
   let manualDomain = null;
@@ -670,6 +1026,10 @@ export function parseChangedCliArgs(
     dryRun,
     ci,
     manualDomain,
+    ...(tiers !== null ? { tiers } : {}),
+    ...(maxMutants !== null ? { maxMutants } : {}),
+    ...(maxWallMs !== null ? { maxWallMs } : {}),
+    ...(listShards !== null ? { listShards } : {}),
   };
 }
 
@@ -747,10 +1107,19 @@ export function runChangedMutationGate(options = {}) {
     return { ok: false, exitCode: 1, reason: 'registry-invalid' };
   }
 
+  if (req.listShards) {
+    const shards = buildMutationShards(req.listShards, domains);
+    log(JSON.stringify(shards, null, 2));
+    return { ok: true, exitCode: 0, reason: 'list-shards', shards };
+  }
+
+  const gateStartedAt = Date.now();
   let baseLabel = req.manualDomain ? 'manual:workflow_dispatch' : '';
   let targets = [];
   let details = [];
   let unmappedSourceFiles = [];
+  let tierSkippedTargets = [];
+  let deferredTargets = [];
 
   if (req.manualDomain) {
     const cfg = domains[req.manualDomain];
@@ -835,6 +1204,31 @@ export function runChangedMutationGate(options = {}) {
     targets = plan.targets;
     details = plan.details;
     unmappedSourceFiles = plan.unmappedSourceFiles;
+
+    if (req.tiers && req.tiers.length > 0) {
+      const allowedTiers = new Set(req.tiers);
+      tierSkippedTargets = targets.filter((t) => !allowedTiers.has(t.tier));
+      targets = targets.filter((t) => allowedTiers.has(t.tier));
+      details = details.filter((d) => allowedTiers.has(d.tier));
+    }
+
+    if (req.maxMutants) {
+      const budgeted = budgetMutationTargets(targets, {
+        maxMutants: req.maxMutants,
+        repoRoot: registryOpts.repoRoot ?? REPO_ROOT,
+        readText: options.planOpts?.readText ?? null,
+      });
+      targets = budgeted.selected;
+      deferredTargets.push(...budgeted.deferred);
+      details = targets.map((t) => ({
+        domain: t.id,
+        title: t.title,
+        kind: t.kind,
+        tier: t.tier,
+        minScore: t.minScore,
+        reasons: t.mutate,
+      }));
+    }
   }
 
   log(`PR / 变更集增量 Stryker 变异调度 (基线: ${baseLabel}${req.dryRun ? ', dry-run' : ''})`);
@@ -843,9 +1237,15 @@ export function runChangedMutationGate(options = {}) {
   } else {
     log(`  · 规划 ${details.length} 个增量变异目标:`);
     for (const item of details) {
-      const tierBadge = item.tier ? ` [${item.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} ≥${item.minScore}%]` : '';
+      const tierBadge = item.tier ? ` [${formatTierBadge(item.tier)} ≥${item.minScore}%]` : '';
       log(`    - [${item.domain}] (${item.kind})${tierBadge} ${item.title} -> ${item.reasons.join(', ')}`);
     }
+  }
+  if (tierSkippedTargets.length > 0) {
+    log(`  · 已按 --tiers=${req.tiers.join(',')} 延后至 Nightly 的目标 (${tierSkippedTargets.length} 个): ${tierSkippedTargets.map((t) => t.id).join(', ')}`);
+  }
+  if (deferredTargets.length > 0) {
+    log(`  ! 已按 --max-mutants=${req.maxMutants} 预算截断延后的目标 (${deferredTargets.length} 个): ${deferredTargets.map((d) => d.id).join(', ')}`);
   }
   if (unmappedSourceFiles.length > 0) {
     log(`  ! 未发现关联单测的生产源码变更 (${unmappedSourceFiles.length} 个，显式可见):`);
@@ -859,13 +1259,32 @@ export function runChangedMutationGate(options = {}) {
         '',
         `- 基线：\`${baseLabel}\``,
         `- 增量目标：${details.length === 0 ? '0（无受影响可变异目标，已跳过）' : details.map((d) => `\`${d.domain}\``).join(', ')}`,
+        ...(tierSkippedTargets.length > 0
+          ? [`- 分层延后至 Nightly（--tiers=${req.tiers.join(',')}）：${tierSkippedTargets.map((t) => `\`${t.id}\` (${t.tier})`).join(', ')}`]
+          : []),
+        ...(deferredTargets.length > 0
+          ? [
+              '',
+              `> [!WARNING]`,
+              `> **PR Fast Mode 预算截断**：共延后 ${deferredTargets.length} 个目标至 Nightly 全量变异测试：${deferredTargets.map((d) => `\`${d.id}\` (${d.reasons.join(', ')})`).join('; ')}`,
+            ]
+          : []),
         ...(unmappedSourceFiles.length > 0
           ? [`- 未定位单测的源码变更（${unmappedSourceFiles.length} 个）：${unmappedSourceFiles.map((f) => `\`${f}\``).join(', ')}`]
           : []),
         '',
       ].join('\n'),
     );
-    return { ok: true, exitCode: 0, reason: 'no-op', targets, details, unmappedSourceFiles };
+    return {
+      ok: true,
+      exitCode: 0,
+      reason: 'no-op',
+      targets,
+      details,
+      unmappedSourceFiles,
+      tierSkippedTargets,
+      deferredTargets,
+    };
   }
 
   const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -883,8 +1302,7 @@ export function runChangedMutationGate(options = {}) {
   }
 
   const strykerRunner = path.join(HERE, 'mutation-stryker.mjs');
-  const outcomes = [];
-  for (const target of targets) {
+  const execTarget = options.execTarget ?? ((target) => {
     const startedAt = Date.now();
     let res;
     if (target.kind === 'manual') {
@@ -909,8 +1327,33 @@ export function runChangedMutationGate(options = {}) {
         }
       }
     }
-    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
-    const ok = !res.error && !res.signal && res.status === 0;
+    return {
+      ok: !res.error && !res.signal && res.status === 0,
+      elapsedSec: ((Date.now() - startedAt) / 1000).toFixed(1),
+    };
+  });
+
+  const outcomes = [];
+  let wallTruncated = false;
+  for (let idx = 0; idx < targets.length; idx += 1) {
+    const target = targets[idx];
+    if (req.maxWallMs && idx > 0 && Date.now() - gateStartedAt >= req.maxWallMs) {
+      wallTruncated = true;
+      for (let rem = idx; rem < targets.length; rem += 1) {
+        const remTarget = targets[rem];
+        deferredTargets.push({
+          id: remTarget.id,
+          title: remTarget.title,
+          tier: remTarget.tier,
+          kind: remTarget.kind,
+          reasons: remTarget.mutate,
+          reason: 'max-wall-ms',
+        });
+      }
+      log(`\n! 达到墙钟时间预算 (${req.maxWallMs}ms)，优雅停止并记录 ${targets.length - idx} 个延后目标至 Step Summary`);
+      break;
+    }
+    const execRes = execTarget(target);
     const detail = details.find((d) => d.domain === target.id);
     outcomes.push({
       domain: target.id,
@@ -918,12 +1361,26 @@ export function runChangedMutationGate(options = {}) {
       tier: target.tier,
       minScore: target.minScore,
       reasons: detail ? detail.reasons : target.mutate,
-      ok,
-      elapsedSec,
+      ok: Boolean(execRes.ok),
+      elapsedSec: execRes.elapsedSec ?? '0.0',
     });
   }
 
   const failedCount = outcomes.filter((o) => !o.ok).length;
+  const truncationBanner =
+    deferredTargets.length > 0 || tierSkippedTargets.length > 0
+      ? [
+          '',
+          '> [!WARNING]',
+          `> **PR Fast Mode 截断/分层说明**${wallTruncated ? `（触发 --max-wall-ms=${req.maxWallMs}ms 墙钟保护）` : ''}: ` +
+            `已执行 ${outcomes.length} 个目标；延后 ${deferredTargets.length} 个预算/超时目标、` +
+            `${tierSkippedTargets.length} 个低风险分层目标至 Nightly 全量变异流水线。` +
+            (deferredTargets.length > 0
+              ? `延后清单：${deferredTargets.map((d) => `\`${d.id}\` [${d.reason}: ${d.reasons.join(', ')}]`).join('; ')}`
+              : ''),
+        ]
+      : [];
+
   summary(
     [
       '## PR 增量 Diff Stryker 变异测试',
@@ -934,8 +1391,9 @@ export function runChangedMutationGate(options = {}) {
       '| --- | --- | ---: | --- | --- | --- | ---: |',
       ...outcomes.map(
         (o) =>
-          `| \`${o.domain}\` | ${o.tier === 'tier2' ? 'Tier 2' : 'Tier 1'} | ≥${o.minScore}% | ${o.kind} | ${o.reasons.join(', ')} | ${o.ok ? 'PASS' : 'FAIL'} | ${o.elapsedSec}s |`,
+          `| \`${o.domain}\` | ${formatTierBadge(o.tier)} | ≥${o.minScore}% | ${o.kind} | ${o.reasons.join(', ')} | ${o.ok ? 'PASS' : 'FAIL'} | ${o.elapsedSec}s |`,
       ),
+      ...truncationBanner,
       ...(unmappedSourceFiles.length > 0
         ? ['', `- 未定位单测的源码变更（${unmappedSourceFiles.length} 个）：${unmappedSourceFiles.map((f) => `\`${f}\``).join(', ')}`]
         : []),
@@ -945,10 +1403,28 @@ export function runChangedMutationGate(options = {}) {
 
   if (failedCount > 0) {
     logError(`\n✗ PR 增量 Diff 变异测试失败：${failedCount} / ${outcomes.length} 个目标未通过`);
-    return { ok: false, exitCode: 1, reason: 'domain-failed', targets, details, unmappedSourceFiles };
+    return {
+      ok: false,
+      exitCode: 1,
+      reason: 'domain-failed',
+      targets,
+      details,
+      unmappedSourceFiles,
+      deferredTargets,
+      tierSkippedTargets,
+    };
   }
   log(`\n✓ PR 增量 Diff 变异测试全部通过（${outcomes.length} / ${outcomes.length} 个目标）`);
-  return { ok: true, exitCode: 0, reason: 'passed', targets, details, unmappedSourceFiles };
+  return {
+    ok: true,
+    exitCode: 0,
+    reason: wallTruncated ? 'wall-truncated-passed' : 'passed',
+    targets,
+    details,
+    unmappedSourceFiles,
+    deferredTargets,
+    tierSkippedTargets,
+  };
 }
 
 function main() {

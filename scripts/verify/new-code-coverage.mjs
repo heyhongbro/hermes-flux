@@ -380,10 +380,28 @@ function getSourceLines(relPath) {
   return cached;
 }
 
+function resolveLcovFileArg() {
+  const arg = process.argv.find((a) => a.startsWith('--lcov-file='));
+  if (!arg) return null;
+  const raw = arg.slice('--lcov-file='.length).trim();
+  if (!raw) {
+    throw new Error('--lcov-file 路径不能为空');
+  }
+  return path.isAbsolute(raw) ? raw : path.resolve(REPO_ROOT, raw);
+}
+
 /**
  * 用 esbuild/tsc 产物的 .map 把「dist 行覆盖」与「dist 分支覆盖」映射回「src 行覆盖与分支」。
  */
-function buildSrcLineCoverage(records) {
+function buildSrcLineCoverage(records, opts = {}) {
+  const targetFiles = opts.targetFiles instanceof Set && opts.targetFiles.size > 0 ? opts.targetFiles : null;
+  const touchedPackages = new Set();
+  if (targetFiles) {
+    for (const f of targetFiles) {
+      const m = /^packages\/([^/]+)\//.exec(f);
+      if (m) touchedPackages.add(m[1]);
+    }
+  }
   /** src 相对路径 -> Set<已覆盖行> */
   const srcCovered = new Map();
   /** src 相对路径 -> Set<可映射行>（用于区分"没跑到"与"没有可执行代码"） */
@@ -403,6 +421,11 @@ function buildSrcLineCoverage(records) {
   let mappedRecords = 0;
 
   for (const [sf, rec] of records) {
+    if (targetFiles && touchedPackages.size > 0) {
+      const sfPkg = /^packages\/([^/]+)\//.exec(sf)?.[1];
+      if (sfPkg && !touchedPackages.has(sfPkg)) continue;
+    }
+
     const mapPath = path.join(REPO_ROOT, sf);
     const mapFile = `${mapPath}.map`;
     if (!fs.existsSync(mapFile)) continue;
@@ -413,15 +436,21 @@ function buildSrcLineCoverage(records) {
     } catch {
       continue;
     }
-    const distToSrc = parseSourceMapMappings(map);
-    if (distToSrc.size === 0) continue;
-    mappedRecords += 1;
 
     const mapDir = path.dirname(sf);
     const resolveRel = (source) => {
       const abs = path.resolve(REPO_ROOT, mapDir, source);
       return path.relative(REPO_ROOT, abs).split(path.sep).join('/');
     };
+
+    if (targetFiles && Array.isArray(map.sources)) {
+      const touchesTarget = map.sources.some((s) => targetFiles.has(resolveRel(s)));
+      if (!touchesTarget) continue;
+    }
+
+    const distToSrc = parseSourceMapMappings(map);
+    if (distToSrc.size === 0) continue;
+    mappedRecords += 1;
 
     // 反解代码行 (DA)：同一 JS 行可能对应多个源码行（如多行 TS 函数头/表达式），保留全部映射以免丢失覆盖记录
     for (const [distLine, hits] of rec.da) {
@@ -695,15 +724,34 @@ async function main() {
     return;
   }
 
-  let lcovPath = null;
+  let externalLcovPath = null;
   try {
-    const lcov = await collectLcov('unit', countableFiles);
-    lcovPath = lcov.path;
-    if (!lcovPath) {
-      const detail = lcov.error || (lcov.signal ? `signal=${lcov.signal}` : `exitCode=${lcov.status}`);
-      console.error(`${C.red}✘ 未产出覆盖率数据（${detail}），无法判定新增行${C.reset}`);
-      process.exitCode = 1;
-      return;
+    externalLcovPath = resolveLcovFileArg();
+  } catch (err) {
+    console.error(`${C.red}✘ ${err instanceof Error ? err.message : String(err)}${C.reset}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  let lcovPath = null;
+  const isExternalLcov = externalLcovPath !== null;
+  try {
+    if (isExternalLcov) {
+      if (!fs.existsSync(externalLcovPath) || fs.statSync(externalLcovPath).size === 0) {
+        console.error(`${C.red}✘ 指定的 LCOV 文件不存在或为空：${externalLcovPath}${C.reset}`);
+        process.exitCode = 1;
+        return;
+      }
+      lcovPath = externalLcovPath;
+    } else {
+      const lcov = await collectLcov('unit', countableFiles);
+      lcovPath = lcov.path;
+      if (!lcovPath) {
+        const detail = lcov.error || (lcov.signal ? `signal=${lcov.signal}` : `exitCode=${lcov.status}`);
+        console.error(`${C.red}✘ 未产出覆盖率数据（${detail}），无法判定新增行${C.reset}`);
+        process.exitCode = 1;
+        return;
+      }
     }
 
     const records = parseLcov(lcovPath);
@@ -717,7 +765,10 @@ async function main() {
       return;
     }
 
-    const { srcCovered, srcMapped, srcBranchTotal, srcBranchHit, srcBranchUncovered, mappedRecords } = buildSrcLineCoverage(records);
+    const { srcCovered, srcMapped, srcBranchTotal, srcBranchHit, srcBranchUncovered, mappedRecords } = buildSrcLineCoverage(
+      records,
+      isExternalLcov ? { targetFiles: new Set(countableFiles) } : {},
+    );
     console.log(
       `${C.dim}  覆盖率采样：${records.size} 个产物记录，其中 ${mappedRecords} 个可反解 sourcemap；` +
         `${srcMapped.size} 个源文件有可映射行${C.reset}\n`,
@@ -837,7 +888,7 @@ async function main() {
     console.log(`${C.dim}  补齐单测覆盖未执行行及未覆盖条件分支。${C.reset}`);
     process.exitCode = 1;
   } finally {
-    if (lcovPath && fs.existsSync(lcovPath)) {
+    if (!isExternalLcov && lcovPath && fs.existsSync(lcovPath)) {
       try {
         fs.rmSync(lcovPath, { force: true });
       } catch (err) {

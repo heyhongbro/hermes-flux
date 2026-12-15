@@ -25,10 +25,45 @@
 import esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '../..');
 const DESKTOP_ROOT = path.resolve(HERE, '../../packages/desktop');
+
+function resolveMobileBuildDefines() {
+  const pkgPath = path.join(REPO_ROOT, 'package.json');
+  const rawPkg = fs.existsSync(pkgPath) ? JSON.parse(fs.readFileSync(pkgPath, 'utf8')) : {};
+  const version = String(rawPkg.version || '0.1.0').trim().replace(/^v/, '');
+  const gitRes = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  const sha = (gitRes.stdout || '').trim();
+  const buildId = gitRes.status === 0 && /^[0-9a-f]{4,16}$/i.test(sha) ? sha : 'dev';
+  return {
+    __HERMES_APP_VERSION__: JSON.stringify(version),
+    __HERMES_BUILD_ID__: JSON.stringify(buildId),
+  };
+}
+
+async function buildMobileBridge() {
+  const entryPoint = path.join(REPO_ROOT, 'packages/mobile/src/capacitor-bridge.ts');
+  const outFile = path.join(REPO_ROOT, 'packages/mobile/dist/capacitor-bridge.mjs');
+  if (!fs.existsSync(entryPoint)) {
+    throw new Error(`[build-desktop-unit] 源文件不存在: ${entryPoint}`);
+  }
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  await esbuild.build({
+    entryPoints: [entryPoint],
+    outfile: outFile,
+    bundle: true,
+    platform: 'node',
+    target: 'node20',
+    format: 'esm',
+    external: ['@capacitor/*'],
+    sourcemap: true,
+    define: resolveMobileBuildDefines(),
+  });
+}
 
 async function main() {
   const targets = process.argv.slice(2).filter(Boolean);
@@ -38,6 +73,10 @@ async function main() {
   }
 
   for (const rawArg of targets) {
+    if (rawArg === '--mobile-bridge') {
+      await buildMobileBridge();
+      continue;
+    }
     const eqIndex = rawArg.indexOf('=');
     const relSrc = eqIndex >= 0 ? rawArg.slice(0, eqIndex) : rawArg;
     const explicitOut = eqIndex >= 0 ? rawArg.slice(eqIndex + 1) : null;

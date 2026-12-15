@@ -82,9 +82,33 @@ export function evaluateDebtProgress(report) {
 }
 
 /**
+ * 解析 `LESSONS.md`，提取达到晋升阈值（`Gate status: logged` 且 `Seen >= 3`）的条目（纯只读）。
+ */
+export function parseLessonsForPromotion(lessonsMarkdown, minSeen = 3) {
+  if (typeof lessonsMarkdown !== 'string' || !lessonsMarkdown.trim()) return [];
+  const activeIdx = lessonsMarkdown.indexOf('## Active Lessons');
+  const section = activeIdx >= 0 ? lessonsMarkdown.slice(activeIdx) : lessonsMarkdown;
+  const blocks = section.split(/^###\s+/m).slice(1);
+  const ready = [];
+
+  for (const block of blocks) {
+    const firstLine = (block.split(/\r?\n/, 1)[0] ?? '').trim();
+    if (!firstLine) continue;
+    const seenMatch = /^-\s*\*\*Seen\*\*:\s*(\d+)/m.exec(block);
+    const statusMatch = /^-\s*\*\*Gate status\*\*:\s*`?([^`\r\n]+)`?/m.exec(block);
+    const seen = seenMatch ? Number(seenMatch[1]) : 1;
+    const gateStatus = statusMatch ? statusMatch[1].trim() : '';
+    if (gateStatus === 'logged' && Number.isInteger(seen) && seen >= minSeen) {
+      ready.push({ title: firstLine, seen, gateStatus });
+    }
+  }
+  return ready;
+}
+
+/**
  * 将 JSON 报告格式化为 GitHub Step Summary Markdown。
  */
-export function formatDebtSummaryMarkdown(report) {
+export function formatDebtSummaryMarkdown(report, opts = {}) {
   const evaluation = evaluateDebtProgress(report);
   if (evaluation.status === 'invalid') {
     return [
@@ -121,6 +145,16 @@ export function formatDebtSummaryMarkdown(report) {
     lines.push('');
   } else if (evaluation.blocking === 0) {
     lines.push('0 条存量债务，已全部清偿。');
+    lines.push('');
+  }
+
+  const promotable = Array.isArray(opts.promotableLessons) ? opts.promotableLessons : [];
+  if (promotable.length > 0) {
+    lines.push('## Lessons Ready for Promotion (Seen >= 3)');
+    lines.push('');
+    for (const item of promotable) {
+      lines.push(`- **${escapeCell(item.title)}** (Seen: ${item.seen}) — 请升级至 \`AGENTS.md\` 或 \`scripts/gates/\` 自动化门禁`);
+    }
     lines.push('');
   }
 
@@ -174,8 +208,13 @@ function main() {
     return;
   }
 
+  const lessonsPath = path.join(REPO_ROOT, 'LESSONS.md');
+  const promotableLessons = fs.existsSync(lessonsPath)
+    ? parseLessonsForPromotion(fs.readFileSync(lessonsPath, 'utf8'))
+    : [];
+
   const evaluation = evaluateDebtProgress(report);
-  const markdown = formatDebtSummaryMarkdown(report);
+  const markdown = formatDebtSummaryMarkdown(report, { promotableLessons });
   console.log(markdown);
 
   const summaryFile = process.env.GITHUB_STEP_SUMMARY;

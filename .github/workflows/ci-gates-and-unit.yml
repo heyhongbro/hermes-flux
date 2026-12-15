@@ -1,0 +1,245 @@
+name: CI Gates & Unit Tests
+
+on:
+  push:
+    branches: [main, 'dev/**']
+  pull_request:
+    branches: [main, 'dev/**']
+  workflow_dispatch:
+    inputs:
+      mutation_domain:
+        description: 'Optional: single Stryker mutation domain to run manually'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gates-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    name: Detect CI Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.detect.outputs.scope }}
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - id: detect
+        name: Classify changed files
+        run: node scripts/gates/detect-ci-scope.mjs
+
+  docs-gates:
+    name: Docs Fast Gates
+    needs: scope
+    if: needs.scope.outputs.scope == 'docs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Gate 0a · CI workflow portability
+        run: npm run gates:ci
+
+      - name: Gate 0/4 · Static gates
+        run: node scripts/gates/run.mjs
+
+      - name: Gate 3a · Invariants map
+        run: npm run gates:invariants
+
+      - name: Gate 0d · Contract docs sync
+        run: npm run contract:doc:check
+
+  linux-gates-unit:
+    name: Linux Gates, Unit & Single-Pass Coverage
+    needs: scope
+    if: needs.scope.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Gate 0a · CI workflow portability
+        run: npm run gates:ci
+
+      - name: Gate 0e · Mutation domain registry integrity
+        run: npm run mutation:fingerprints
+
+      - name: Verify test census targets
+        run: node scripts/gates/census-targets.mjs
+
+      - name: Gate 0/4 · Static gates
+        run: node scripts/gates/run.mjs
+
+      - name: Report debt progress & promotable lessons
+        run: node scripts/gates/report-debt-progress.mjs
+
+      - name: Gate 1 · Typecheck
+        run: npm run typecheck
+
+      - name: Gate 1b · Build workspace layers
+        run: npm run build
+
+      - name: Gate 2 · Single-pass unit census + LCOV
+        run: node scripts/gates/census-check.mjs unit --lcov-out=${{ runner.temp }}/unit.lcov
+
+      - name: Gate 2h · PR >=90% incremental coverage (reuse LCOV)
+        if: github.event_name == 'pull_request'
+        run: node scripts/verify/new-code-coverage.mjs --lcov-file=${{ runner.temp }}/unit.lcov
+
+      - name: Gate 2b · Gate engine mutation check
+        run: npm run gates:mutation
+
+      - name: Gate 2d · Inline allowance budget
+        run: npm run gates:allow
+
+      - name: Gate 2e · Gate self-proof suite
+        run: npm run gates:self-proof
+
+      - name: Gate 2g · Coverage interceptor self-proof
+        run: npm run gates:coverage-proof
+
+      - name: Gate 2f · Fake test killer
+        run: npm run gates:fake-tests
+
+      - name: Gate 3a · Invariants map
+        run: npm run gates:invariants
+
+      - name: Gate 3 · Formal invariants (fast-check)
+        run: npm run verify:formal
+
+      - name: Gate 0b · Gateway contract verify
+        run: npm run contract:verify
+
+      - name: Gate 0c · Gateway contract coverage
+        run: npm run contract:coverage
+
+      - name: Gate 0d · Gateway contract doc sync
+        run: npm run contract:doc:check
+
+      - name: Gate 4e · Long-session performance budget
+        run: npm run test:perf
+
+  windows-os-unit:
+    name: Windows OS-Sensitive Unit Suite
+    needs: scope
+    if: needs.scope.outputs.scope == 'full'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Gate 0a · CI workflow portability
+        run: npm run gates:ci
+
+      - name: Verify test census targets & Windows drift guard
+        run: node scripts/gates/census-targets.mjs
+
+      - name: Gate 0/4 · Static gates
+        run: node scripts/gates/run.mjs
+
+      - name: Gate 1b · Build workspace layers
+        run: npm run build
+
+      - name: Gate 2 · Windows OS-sensitive test census
+        run: node scripts/gates/census-check.mjs windowsOs
+
+      - name: Gate 2e · Gate self-proof suite
+        run: npm run gates:self-proof
+
+  pr-mutation:
+    name: Gate 5 · PR Tier-0/1 Capped Stryker Mutation
+    needs: scope
+    if: needs.scope.outputs.scope == 'full' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.mutation_domain != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Gate 5 · PR incremental Stryker mutation (Tier-0/1 capped)
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+          MANUAL_MUTATION_DOMAIN: ${{ inputs.mutation_domain }}
+        run: node scripts/gates/mutation-stryker-changed.mjs --ci --tiers=tier0,tier1 --max-mutants=60 --max-wall-ms=720000
+
+  ci-gate-summary:
+    name: CI Gate Summary
+    needs: [scope, docs-gates, linux-gates-unit, windows-os-unit, pr-mutation]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize & enforce CI Gate status
+        env:
+          SCOPE_VAL: ${{ needs.scope.outputs.scope }}
+          RES_SCOPE: ${{ needs.scope.result }}
+          RES_DOCS: ${{ needs.docs-gates.result }}
+          RES_LINUX: ${{ needs.linux-gates-unit.result }}
+          RES_WINDOWS: ${{ needs.windows-os-unit.result }}
+          RES_MUTATION: ${{ needs.pr-mutation.result }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: node -e "const fs=require('fs');const e=process.env;const rows=[['scope',e.RES_SCOPE],['docs-gates',e.RES_DOCS],['linux-gates-unit',e.RES_LINUX],['windows-os-unit',e.RES_WINDOWS],['pr-mutation',e.RES_MUTATION]];const md=['## CI Gate Summary ('+(e.SCOPE_VAL||'unknown')+')','','| Job | Result |','| --- | --- |',...rows.map(([k,v])=>'| '+k+' | '+v+' |'),''].join('\n');console.log(md);if(e.GITHUB_STEP_SUMMARY)fs.appendFileSync(e.GITHUB_STEP_SUMMARY,md+'\n');const fail=e.RES_SCOPE!=='success'||(e.SCOPE_VAL==='docs'?e.RES_DOCS!=='success':(e.RES_LINUX!=='success'||e.RES_WINDOWS!=='success'||(e.EVENT_NAME==='pull_request'&&e.RES_MUTATION!=='success')||(e.RES_MUTATION!=='success'&&e.RES_MUTATION!=='skipped')));if(fail)process.exit(1);"

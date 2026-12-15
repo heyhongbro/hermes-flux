@@ -24,7 +24,9 @@
  *   - 文件数下限来自 lib/test-targets.mjs 的单一真值源，禁止在命令行另写 glob。
  */
 
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, SUITES, listSuiteFiles } from './lib/test-targets.mjs';
 
@@ -38,6 +40,7 @@ import { REPO_ROOT, SUITES, listSuiteFiles } from './lib/test-targets.mjs';
 const SKIP_BUDGET = {
   unit: 3,
   formal: 0,
+  windowsOs: 0,
 };
 
 const SKIP_REASONS = [
@@ -226,7 +229,22 @@ export function runCensus(suiteName, opts = {}) {
     );
   }
 
-  const args = ['--test', '--test-reporter=tap'];
+  const lcovOut = typeof opts.lcovOut === 'string' && opts.lcovOut.trim() ? opts.lcovOut.trim() : null;
+  let args;
+  if (lcovOut) {
+    const resolvedLcov = path.isAbsolute(lcovOut) ? lcovOut : path.resolve(REPO_ROOT, lcovOut);
+    fs.mkdirSync(path.dirname(resolvedLcov), { recursive: true });
+    args = [
+      '--test',
+      '--experimental-test-coverage',
+      '--test-reporter=tap',
+      '--test-reporter-destination=stdout',
+      '--test-reporter=lcov',
+      `--test-reporter-destination=${resolvedLcov}`,
+    ];
+  } else {
+    args = ['--test', '--test-reporter=tap'];
+  }
   if (opts.concurrency) args.push(`--test-concurrency=${opts.concurrency}`);
   args.push(...files);
 
@@ -312,6 +330,7 @@ export function parseCensusArgs(
   let serial = false;
   let parallel = false;
   let explicitConcurrency = null;
+  let lcovOut = null;
   const explicitSuites = [];
 
   for (const arg of argv) {
@@ -321,6 +340,17 @@ export function parseCensusArgs(
     }
     if (arg === '--parallel') {
       parallel = true;
+      continue;
+    }
+    if (arg.startsWith('--lcov-out=')) {
+      if (lcovOut !== null) {
+        return { ok: false, error: `参数 --lcov-out 重复出现: ${arg}` };
+      }
+      const raw = arg.slice('--lcov-out='.length).trim();
+      if (!raw) {
+        return { ok: false, error: '--lcov-out 路径不能为空' };
+      }
+      lcovOut = raw;
       continue;
     }
     if (arg.startsWith('--concurrency=')) {
@@ -360,8 +390,12 @@ export function parseCensusArgs(
   }
 
   const targets = explicitSuites.length > 0
-    ? (explicitSuites.includes('all') ? Object.keys(SUITES) : explicitSuites)
+    ? (explicitSuites.includes('all') ? ['unit', 'formal'] : explicitSuites)
     : ['unit'];
+
+  if (lcovOut !== null && targets.length > 1) {
+    return { ok: false, error: '--lcov-out 仅支持单个测试套件（不可与多套件或 all 混用）' };
+  }
 
   let envConcurrency = null;
   if (!serial && !parallel && explicitConcurrency === null) {
@@ -382,7 +416,12 @@ export function parseCensusArgs(
       ? undefined
       : (explicitConcurrency ?? envConcurrency ?? defaultConcurrency);
 
-  return { ok: true, targets, concurrency };
+  return {
+    ok: true,
+    targets,
+    concurrency,
+    ...(lcovOut !== null ? { lcovOut } : {}),
+  };
 }
 
 function main() {
@@ -399,12 +438,12 @@ function main() {
     return;
   }
 
-  const { targets, concurrency } = parsed;
+  const { targets, concurrency, lcovOut } = parsed;
 
   console.log(`${C.cyan}${C.bold}执行量统计层 (Test Census)${C.reset}`);
-  console.log(`${C.dim}  目的：证明测试真的执行过，而不是证明命令没报错 · 并发度 ${concurrency ?? 'auto'}${C.reset}\n`);
+  console.log(`${C.dim}  目的：证明测试真的执行过，而不是证明命令没报错 · 并发度 ${concurrency ?? 'auto'}${lcovOut ? ` · LCOV=${lcovOut}` : ''}${C.reset}\n`);
 
-  const results = targets.map((name) => runCensus(name, { concurrency }));
+  const results = targets.map((name) => runCensus(name, { concurrency, lcovOut }));
   let failed = 0;
 
   for (const r of results) {
