@@ -510,7 +510,7 @@ test('GatewayOnboardingDirectForm handles ws:// conversion and direct add+connec
     assert.equal(addedDrafts.length, 1);
     assert.equal(addedDrafts[0].name, 'Office');
     assert.equal(addedDrafts[0].url, 'http://192.168.1.99:9119');
-    assert.deepEqual(connectedIds, ['gw_direct_lab']);
+    assert.deepEqual(connectedIds, [], 'onAddGateway 成功后不得再触发二次 onConnectGatewayInstance');
   } finally {
     ctrl.unmount();
   }
@@ -673,7 +673,7 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       ctrl.rerender();
       await findByTestId(ctrl.getTree(), 'onboard-gw-submit-btn').props.onClick();
       assert.deepEqual(calls.reauth, [{ id: 'relay_inst_new_1', creds: { username: 'admin', password: 'secret' } }]);
-      assert.deepEqual(calls.connectInst, ['inst_new_1']);
+      assert.deepEqual(calls.connectInst, [], 'onReauthGateway 成功后不得重复触发 onRelayConnectInstance');
 
       // Passwordless skip
       await findByTestId(ctrl.getTree(), 'onboard-gw-skip-auth-btn').props.onClick();

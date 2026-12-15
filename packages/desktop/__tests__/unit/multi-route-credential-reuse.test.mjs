@@ -79,7 +79,6 @@ test('syncCloudInstancesToGateways rebinds stored credentialRef when direct gate
       return { ok: true };
     },
     syncConfiguredGateways: async () => {},
-    applyLegacyGatewayDraft: () => {},
     connect: async () => {},
     render: () => {},
     bootLog: { warn: () => {} },

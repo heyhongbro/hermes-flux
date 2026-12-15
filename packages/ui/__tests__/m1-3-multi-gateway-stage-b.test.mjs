@@ -467,6 +467,69 @@ test('M1.3 UI Stage B Parity: formatGatewayRouteLabel/本地网关回退/LeftRai
       ['group', 'room-shared', 'gw-a'],
       ['session', 'sess-shared', 'default', 'gw-b'],
     ]);
+
+    // N = 1 一致性守卫：单网关禁用行级 opacity-60 弱化与按 gatewayLabel 匹配搜索
+    const n1MobileSearch = buildMobileHomeModel({
+      activeSessionId: '',
+      activeFocus: { type: 'bot', botName: 'default', gatewayId: '__default__' },
+      profiles: [{ name: 'default', displayName: 'Default', gatewayId: '__default__', gatewayLabel: 'NodeAlpha', gatewayOffline: true }],
+      groups: [{ roomId: 'r-1', name: 'Room', members: ['default'], updatedAt: 100, gatewayId: '__default__', gatewayLabel: 'NodeAlpha', gatewayOffline: true }],
+      sessions: [{ id: 's-1', title: 'Session', botName: 'default', preview: '', timestamp: 100, gatewayId: '__default__', gatewayLabel: 'NodeAlpha', gatewayOffline: true }],
+      profileName: 'default',
+      searchQuery: 'NodeAlpha',
+      collapsed: { bots: false, groups: false, sessions: false },
+      gatewayCount: 1,
+      showGatewayBadge: true,
+    });
+    assert.equal(n1MobileSearch.botsSection.items.length, 0);
+    assert.equal(n1MobileSearch.groupsSection.items.length, 0);
+    assert.equal(n1MobileSearch.sessionsSection.items.length, 0);
+
+    const n1MobileVm = buildMobileHomeModel({
+      activeSessionId: '',
+      activeFocus: { type: 'bot', botName: 'default', gatewayId: '__default__' },
+      profiles: [{ name: 'default', displayName: 'Default', gatewayId: '__default__', gatewayLabel: 'NodeAlpha', gatewayOffline: true }],
+      groups: [{ roomId: 'r-1', name: 'Room', members: ['default'], updatedAt: 100, gatewayId: '__default__', gatewayLabel: 'NodeAlpha', gatewayOffline: true }],
+      sessions: [{ id: 's-1', title: 'Session', botName: 'default', preview: '', timestamp: 100, gatewayId: '__default__', gatewayLabel: 'NodeAlpha', gatewayOffline: true }],
+      profileName: 'default',
+      searchQuery: '',
+      collapsed: { bots: false, groups: false, sessions: false },
+      gatewayCount: 1,
+      showGatewayBadge: true,
+    });
+    const n1HomeTree = homeDriver.render(React.createElement(MobileHomeScreen, {
+      homeTab: 'chats',
+      model: n1MobileVm,
+      allProfiles: [],
+      groupAvatars: [],
+      activeBotName: 'default',
+      gatewayConnected: false,
+      gatewayConnecting: false,
+      connectionPhase: 'offline',
+      searchOpen: false,
+      searchQuery: '',
+      botSubpage: null,
+      settingsSnapshot: validSettingsSnapshot,
+      modelDetails: [],
+      sectionsCollapsed: { bots: false, groups: false, sessions: false },
+      onSelectHomeTab: noop,
+      onSelectBotSubpage: noop,
+      onOpenSettings: noop,
+      onOpenSettingsGateway: noop,
+      onOpenSearch: noop,
+      onCloseSearch: noop,
+      onSearchChange: noop,
+      onOpenNewChat: noop,
+      onToggleSection: noop,
+      onSelectBot: noop,
+      onSelectGroup: noop,
+      onSelectSession: noop,
+      onOpenActionSheet: noop,
+      settingsActions: {},
+    }));
+    const n1RowBtns = findElements(n1HomeTree, (el) => el.type === 'button' && Boolean(el.props?.['data-kind']));
+    assert.ok(n1RowBtns.length >= 3);
+    assert.equal(n1RowBtns.some((el) => el.props['data-gateway-offline'] === 'true'), false);
   } finally {
     homeDriver.cleanupAll();
   }

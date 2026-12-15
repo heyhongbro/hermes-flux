@@ -372,7 +372,7 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
   });
 
   const botRows: MobileBotRowVM[] = sortedProfiles
-    .filter((p) => matchesSearch(query, [p.displayName, p.name, p.description, p.lastMessage, p.gatewayLabel]))
+    .filter((p) => matchesSearch(query, [p.displayName, p.name, p.description, p.lastMessage, isMultiGateway ? p.gatewayLabel : undefined]))
     .map((p) => {
       const activityState: ActivityState = p.activityState ?? 'read';
       const isActive =
@@ -412,10 +412,10 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
     containerCollapsed: input.containerCollapsed,
     hiddenProjectIds: input.hiddenProjectIds,
     searchQuery: input.searchQuery,
-    matchesGroupSearch: (g, q) => matchesSearch(q, [g.name, g.lastMessage, g.gatewayLabel, ...(g.members || [])]),
+    matchesGroupSearch: (g, q) => matchesSearch(q, [g.name, g.lastMessage, isMultiGateway ? g.gatewayLabel : undefined, ...(g.members || [])]),
     matchesSessionSearch: (s, q) => {
       const owner = resolveOwnerProfile(s.botName, s.gatewayId);
-      return matchesSearch(q, [s.title, s.preview, s.botDisplayName, owner?.displayName, s.botName, s.gatewayLabel]);
+      return matchesSearch(q, [s.title, s.preview, s.botDisplayName, owner?.displayName, s.botName, isMultiGateway ? s.gatewayLabel : undefined]);
     },
     mapGroup: (g, meta) => {
       const activityState: ActivityState = g.activityState ?? 'read';

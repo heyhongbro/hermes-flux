@@ -71,7 +71,6 @@ test('settingsGatewayActions branches: status projection, add/update/merge/remov
   });
   const warnings = [];
   const clearedCookies = [];
-  let legacyDrafts = [];
   let syncCalls = [];
   let connectCalls = 0;
 
@@ -175,7 +174,6 @@ test('settingsGatewayActions branches: status projection, add/update/merge/remov
     bootLog: { warn: (m, meta) => warnings.push({ m, meta }) },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: (d) => legacyDrafts.push(d),
   });
 
   // 1. Add gateway where first probe throws, second probe succeeds with installId -> creates gw_direct_1
@@ -273,7 +271,6 @@ test('settingsGatewayActions branches: status projection, add/update/merge/remov
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: (d) => legacyDrafts.push(d),
   });
   configs = [{ id: DEFAULT_CACHE_GATEWAY_ID, name: 'Solo', url: 'http://127.0.0.1:8080', enabled: false, routeKind: 'direct' }];
   await minimalCtrl.actions.onSetDefaultGateway(DEFAULT_CACHE_GATEWAY_ID);
@@ -302,7 +299,6 @@ test('settingsGatewayActions branches: status projection, add/update/merge/remov
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: () => {},
   });
   await instCtrl.actions.onReauthGateway(DEFAULT_CACHE_GATEWAY_ID, { username: 'u', password: 'p' });
   assert.equal(connInstCalls, 1);
@@ -678,7 +674,6 @@ test('onAddGateway: single direct gateway merging 2nd endpoint syncs pool withou
   clearRuntimeGatewaySecrets();
   let configs = [];
   const state = makeBaseAppState({ gatewayUrl: '' });
-  const legacyDrafts = [];
   const syncCalls = [];
 
   const ctrl = createSettingsGatewayController({
@@ -704,7 +699,6 @@ test('onAddGateway: single direct gateway merging 2nd endpoint syncs pool withou
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (task) => task(),
-    applyLegacyGatewayDraft: (d) => legacyDrafts.push(d),
   });
 
   const res1 = await ctrl.actions.onAddGateway({
@@ -716,8 +710,7 @@ test('onAddGateway: single direct gateway merging 2nd endpoint syncs pool withou
   });
   assert.equal(res1.ok, true);
   assert.equal(configs.length, 1);
-  assert.equal(legacyDrafts.length, 1, '1st single direct endpoint still triggers applyLegacyGatewayDraft');
-  assert.equal(syncCalls.length, 0);
+  assert.equal(syncCalls.length, 1, '1st single direct endpoint also syncs GatewayConnectionPool');
 
   const res2 = await ctrl.actions.onAddGateway({
     name: 'BackupLAN',
@@ -729,10 +722,9 @@ test('onAddGateway: single direct gateway merging 2nd endpoint syncs pool withou
   assert.equal(res2.ok, true);
   assert.equal(configs.length, 1, 'same installId merges into 1 gateway config');
   assert.equal(configs[0].endpoints.length, 2, 'merged config holds both direct endpoints');
-  assert.equal(legacyDrafts.length, 1, 'merging 2nd endpoint must NOT fall back to applyLegacyGatewayDraft');
-  assert.equal(syncCalls.length, 1, 'merging 2nd endpoint on single gateway must sync GatewayConnectionPool');
-  assert.deepEqual(syncCalls[0].connectIds, [configs[0].id]);
-  assert.equal(syncCalls[0].configs[0].endpoints.length, 2);
+  assert.equal(syncCalls.length, 2, 'merging 2nd endpoint on single gateway syncs GatewayConnectionPool');
+  assert.deepEqual(syncCalls[1].connectIds, [configs[0].id]);
+  assert.equal(syncCalls[1].configs[0].endpoints.length, 2);
 });
 
 test('settingsRelayActions: refreshStatus does not false-trigger hasStaleCloud on relay_ prefixed configs and coalesces concurrent loads', async () => {
@@ -776,7 +768,6 @@ test('settingsRelayActions: refreshStatus does not false-trigger hasStaleCloud o
     syncConfiguredGateways: async () => {
       syncCalls += 1;
     },
-    applyLegacyGatewayDraft: () => {},
     connect: async () => {},
     render: () => {},
     bootLog: { warn: () => {} },
@@ -812,4 +803,88 @@ test('settingsRelayActions: refreshStatus does not false-trigger hasStaleCloud o
   await ctrl.ensureLoaded(false);
   assert.equal(statusCalls, 1);
   assert.equal(syncCalls, 0);
+});
+
+test('Unit 4 regression: N=1->N=0 cleanup clears legacy keys across onRemoveGateway, onRelayLogout & onRelayUnbindInstance', async () => {
+  const savedLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const lsMap = new Map([
+    ['hermes_flux_gateway_url', 'http://127.0.0.1:19001'],
+    ['hermes_aura_gateway_url', 'http://127.0.0.1:19001'],
+    ['hermes_flux_username', 'u1'],
+    ['hermes_aura_username', 'u1'],
+    ['hermes_flux_profile', 'p1'],
+    ['hermes_aura_profile', 'p1'],
+  ]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+      setItem: (k, v) => { lsMap.set(k, String(v)); },
+      removeItem: (k) => { lsMap.delete(k); },
+    },
+  });
+  try {
+    const { createSettingsRelayController } = await import('../../dist/renderer/services/settingsRelayActions.mjs');
+    const syncCalls = [];
+    let configs = [{
+      id: 'relay_inst_solo',
+      name: 'Solo',
+      url: 'https://inst_solo.relay.hermes.internal',
+      enabled: true,
+      routeKind: 'relay',
+      relay: { instanceId: 'inst_solo', gwPubKey: 'a'.repeat(64) },
+    }];
+    const state = makeBaseAppState({
+      gatewayUrl: 'https://inst_solo.relay.hermes.internal',
+      gatewayCount: 1,
+      connectionPhase: 'connected',
+      gatewayConnected: true,
+    });
+    const relayCtrl = createSettingsRelayController({
+      getState: () => state,
+      getDesktopApi: () => ({
+        relayLogout: async () => {},
+        relayDisconnectInstance: async () => {},
+        relayUnbindInstance: async () => ({ ok: true, status: { loggedIn: false, controlPlaneUrl: '', instances: [], devices: [] } }),
+        deleteGatewaySecret: async () => true,
+        clearGatewayCookie: async () => {},
+      }),
+      getGatewayConfigs: () => configs,
+      saveGatewayConfigs: (next) => { configs = [...next]; return { ok: true }; },
+      syncConfiguredGateways: async (o) => syncCalls.push(o),
+      connect: async () => {},
+      render: () => {},
+      bootLog: { warn: () => {} },
+      showToast: () => {},
+      t: (k) => k,
+    });
+    await relayCtrl.actions.onRelayLogout();
+    assert.equal(configs.length, 0);
+    assert.deepEqual(syncCalls.at(-1), { configs: [], disconnectIds: ['relay_inst_solo'] });
+    assert.equal(state.connectionPhase, 'unconfigured');
+    assert.equal(state.gatewayCount, 0);
+    assert.equal(lsMap.has('hermes_flux_gateway_url'), false);
+    assert.equal(lsMap.has('hermes_aura_gateway_url'), false);
+
+    // onRelayUnbindInstance N=1 -> N=0
+    configs = [{
+      id: 'relay_inst_unbind',
+      name: 'UnbindSolo',
+      url: 'https://inst_unbind.relay.hermes.internal',
+      enabled: true,
+      routeKind: 'relay',
+      relay: { instanceId: 'inst_unbind', gwPubKey: 'b'.repeat(64) },
+    }];
+    state.gatewayCount = 1;
+    state.connectionPhase = 'connected';
+    lsMap.set('hermes_flux_gateway_url', 'https://inst_unbind.relay.hermes.internal');
+    await relayCtrl.actions.onRelayUnbindInstance('inst_unbind');
+    assert.equal(configs.length, 0);
+    assert.deepEqual(syncCalls.at(-1), { configs: [], disconnectIds: ['relay_inst_unbind'] });
+    assert.equal(state.connectionPhase, 'unconfigured');
+    assert.equal(lsMap.has('hermes_flux_gateway_url'), false);
+  } finally {
+    if (savedLsDesc) Object.defineProperty(globalThis, 'localStorage', savedLsDesc);
+    else delete globalThis.localStorage;
+  }
 });

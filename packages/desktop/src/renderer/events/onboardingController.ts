@@ -18,17 +18,33 @@
  * - 遵循三要素中文注释规范。
  */
 
-import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
+import {
+  convertWsToHttpUrl,
+  DEFAULT_CACHE_GATEWAY_ID,
+  deriveGatewayShortLabel,
+  detectWebsocketScheme,
+  type GatewayInstanceConfig,
+} from '@hermes-flux/core';
 import type { AppState } from '../state/appState.js';
 import type { I18nKey } from '@hermes-flux/ui';
 import type { HermesDesktopBridge } from '../../preload/index.js';
-import { saveSingleGatewaySecret } from '../gateway/gatewayRegistryStore.js';
+import {
+  loadGatewayConfigs,
+  saveGatewayConfigs,
+  saveGatewayPassword,
+  saveSingleGatewaySecret,
+  upsertGatewayConfig,
+} from '../gateway/gatewayRegistryStore.js';
 import { purgeLegacyPlaintextPasswords } from '../persistence/secretMigration.js';
 
 export interface OnboardingControllerDeps {
   getState: () => AppState;
   render: () => void;
   connect: () => void;
+  syncConfiguredGateways?: (options?: {
+    configs?: readonly GatewayInstanceConfig[];
+    connectIds?: readonly string[];
+  }) => Promise<void>;
   testConnection: (url: string, user: string, pass: string) => Promise<{ ok?: boolean; message?: string; latency?: number }>;
   switchApproval: (mode: AppState['approvalMode']) => Promise<void>;
   getDesktopApi: () => HermesDesktopBridge | undefined;
@@ -230,8 +246,34 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
           localStorage.setItem('hermes_flux_profile', state.profileName);
           localStorage.setItem('hermes_aura_profile', state.profileName);
         }
+        const existingConfigs = loadGatewayConfigs();
+        const targetId = state.activeGatewayId || existingConfigs[0]?.id || DEFAULT_CACHE_GATEWAY_ID;
+        const existing = existingConfigs.find((c) => c.id === targetId);
+        let entry: GatewayInstanceConfig = {
+          ...(existing ?? {}),
+          id: targetId,
+          name: existing?.name || deriveGatewayShortLabel('', state.gatewayUrl),
+          url: state.gatewayUrl,
+          enabled: true,
+          routeKind: existing?.routeKind ?? 'direct',
+          ...(state.username.trim() ? { username: state.username.trim() } : { username: undefined }),
+        };
+        if (state.password) {
+          const saved = await saveGatewayPassword(entry, state.password, desktopApi);
+          if (saved.credentialRef) {
+            entry = { ...entry, credentialRef: saved.credentialRef };
+          }
+        }
+        const nextConfigs = upsertGatewayConfig(existingConfigs, entry);
+        saveGatewayConfigs(nextConfigs);
+        state.activeGatewayId = entry.id;
+        state.gatewayCount = nextConfigs.length;
         syncGatewaySecret(urlInput, state.password);
-        connect();
+        if (deps.syncConfiguredGateways) {
+          await deps.syncConfiguredGateways({ configs: nextConfigs, connectIds: [entry.id] });
+        } else {
+          connect();
+        }
       };
     }
 

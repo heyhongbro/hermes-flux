@@ -48,6 +48,15 @@ import {
 
 export const GATEWAY_REGISTRY_STORAGE_KEY = 'hermes_flux_gateways_v1';
 
+const LEGACY_GATEWAY_STORAGE_KEYS = [
+  'hermes_flux_gateway_url',
+  'hermes_aura_gateway_url',
+  'hermes_flux_username',
+  'hermes_aura_username',
+  'hermes_flux_profile',
+  'hermes_aura_profile',
+] as const;
+
 export interface RegistryStorageLike extends StorageWriteTarget {
   getItem?(key: string): string | null;
 }
@@ -242,6 +251,25 @@ export function upsertGatewayConfig(
   const exists = configs.some((item) => item.id === clean.id);
   if (!exists) return [...configs, clean];
   return configs.map((item) => (item.id === clean.id ? clean : item));
+}
+
+/** 清理旧版单网关兼容存储键，防止删除最后一台网关后冷启动复活。 */
+export function clearLegacyGatewayStorageKeys(storage?: RegistryStorageLike | null): void {
+  const store = resolveReadableStorage(storage);
+  if (!store) return;
+  const removable = store as RegistryStorageLike & { removeItem?(key: string): void };
+  for (const key of LEGACY_GATEWAY_STORAGE_KEYS) {
+    try {
+      if (typeof removable.removeItem === 'function') {
+        removable.removeItem(key);
+      } else {
+        safeSetItem(key, '', store);
+      }
+    // gate-degrade: 隐私模式/禁用站点数据下清理旧单机存储键可能抛 SecurityError，安全跳过
+    } catch {
+      continue;
+    }
+  }
 }
 
 /** 按 `id` 删除一台网关配置，返回新数组。 */

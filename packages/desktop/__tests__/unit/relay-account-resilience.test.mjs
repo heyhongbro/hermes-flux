@@ -244,7 +244,6 @@ test('TC-SW-P1-02: Control Plane 503 outage preserves cached session & direct ga
       return { ok: true };
     },
     syncConfiguredGateways: async () => {},
-    applyLegacyGatewayDraft: () => {},
     connect: async () => {},
     render: () => {},
     bootLog: { warn: () => {} },

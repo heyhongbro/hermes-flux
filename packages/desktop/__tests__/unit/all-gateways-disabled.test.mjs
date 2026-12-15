@@ -173,7 +173,6 @@ test('onToggleGatewayEnabled: 停用最后一个网关切入 disabled，重新�
     bootLog: { warn: () => {} },
     showToast: () => {},
     runBusy: async (fn) => { await fn(); },
-    applyLegacyGatewayDraft: () => {},
   });
 
   await controller.actions.onToggleGatewayEnabled('gw-1', false);

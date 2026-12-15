@@ -1378,6 +1378,7 @@ const conversationStreamController = createConversationStreamController({
 
 const onboardingController = createOnboardingController({
   getState: () => state, render: () => render(), connect: () => { void connect(state.gatewayUrl.trim() || undefined); },
+  syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
   testConnection: (url, user, pass) => testConnection(url, user, pass), switchApproval: (mode) => switchApproval(mode),
   getDesktopApi: () => desktopApi, t, fetchModelOptions: async () => fetchModelOptions(),
   hideModelCascade: () => hideModelCascade(), resetModelSearchOnOpen: () => resetModelSearchOnOpen(), onOpenCloudSettings: () => { state.isSettingsOpen = true; state.settingsSection = 'gateway'; ensureSettingsSectionData('gateway', true); render(); },

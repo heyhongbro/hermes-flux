@@ -614,7 +614,7 @@ export function isSelectedSettingsGatewayConnected(
   snapshot: Pick<SettingsSnapshot, 'gateway' | 'gateways' | 'selectedGatewayId'>,
 ): boolean {
   const gateways = snapshot.gateways;
-  if (gateways && gateways.length >= 2) {
+  if (gateways && gateways.length >= 1) {
     const selected = gateways.find((gw) => gw.id === snapshot.selectedGatewayId) ?? gateways[0];
     return selected ? selected.status === 'connected' : false;
   }

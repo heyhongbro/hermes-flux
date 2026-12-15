@@ -703,8 +703,8 @@ export function OnboardingGatewayLoginStep({
         const res = await actions.onReauthGateway(target.id, { username: user, password: pass });
         if (!res.ok) {
           setErrorMsg(res.message || t('settings.cloudActionFailed'));
-          return;
         }
+        return;
       }
       if (actions.onRelayConnectInstance) {
         const res = await actions.onRelayConnectInstance(instanceId);
