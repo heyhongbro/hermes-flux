@@ -1,19 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import http from 'node:http';
-
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const CDP_PORT = 9448;
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 test('Hermes Flux Advanced Systems - Live Headless Browser CDP Physical Test', async (t) => {
-  if (!fs.existsSync(EDGE_PATH)) {
-    t.skip('Microsoft Edge not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t);
+  if (!browser) return;
 
   // 1. Static HTTP Server with dynamic port allocation (port 0)
   const rootDir = path.resolve('.');
@@ -43,66 +41,25 @@ test('Hermes Flux Advanced Systems - Live Headless Browser CDP Physical Test', a
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  // 2. Launch Edge in Headless Mode with remote debugging port and clean os.tmpdir()
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `edge-cdp-adv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-
-  const browserProc = spawn(
-    EDGE_PATH,
-    [
-      `--remote-debugging-port=${CDP_PORT}`,
-      '--headless=new',
-      '--disable-gpu',
-      `--user-data-dir=${tmpUserDataDir}`,
-      `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/advanced-systems-harness.html`,
-    ],
-    { stdio: 'ignore' }
-  );
+  // 2. Launch browser in Headless Mode with remote debugging port and clean os.tmpdir()
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/advanced-systems-harness.html`,
+    userDataDirPrefix: 'edge-cdp-adv',
+  });
 
   let ws = null;
 
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        // Send CDP Browser.close to cleanly release file locks on Windows
-        await new Promise((resolve) => {
-          const id = 999999;
-          const onMsg = (evt) => {
-            const data = JSON.parse(evt.data);
-            if (data.id === id) {
-              ws.removeEventListener('message', onMsg);
-              resolve();
-            }
-          };
-          ws.addEventListener('message', onMsg);
-          ws.send(JSON.stringify({ id, method: 'Browser.close' }));
-          setTimeout(resolve, 500);
-        });
-        ws.close();
-      }
-      browserProc.kill();
-      server.close();
-      await new Promise((r) => setTimeout(r, 400));
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    } catch {}
+    try { server.close(); } catch {}
+    await browserInstance.close(ws);
   });
 
   // 3. Wait for CDP Port
-  let targets = [];
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
-      if (res.ok) {
-        targets = await res.json();
-        if (targets.length > 0) break;
-      }
-    } catch {}
-  }
-
-  assert.ok(targets.length > 0, 'Browser must respond on CDP port and provide page target');
-  const pageTarget = targets.find(
-    (t) => t.type === 'page' && t.url.includes('advanced-systems-harness.html')
-  );
+  const pageTarget = await waitForCdpTarget({
+    cdpPort: browserInstance.cdpPort,
+    predicate: (target) => target.url.includes('advanced-systems-harness.html'),
+  });
   assert.ok(pageTarget, 'Must find exact advanced-systems-harness.html page target');
   const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP WebSocket URL must be valid');

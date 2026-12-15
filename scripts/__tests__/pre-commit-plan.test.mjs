@@ -237,7 +237,7 @@ test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI �
     ui_preview: true,
   });
 
-  // Core relay 改动 -> 触发 real_gateway / desktop / android，不触发 macos / ios / ui_preview
+  // Core relay 改动 -> 触发 real_gateway / desktop / macos / android，不触发 ios / ui_preview
   assert.deepEqual(
     classifyWorkflowScopes(['packages/core/src/relay/noise.ts'], { eventName: 'pull_request' }),
     {
@@ -246,7 +246,7 @@ test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI �
       e2e_browser: true,
       e2e_real_gateway: true,
       e2e_desktop: true,
-      e2e_macos: false,
+      e2e_macos: true,
       e2e_android: true,
       e2e_ios: false,
       ui_preview: false,
@@ -269,7 +269,7 @@ test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI �
     },
   );
 
-  // UI onboarding 组件改动 -> 触发 real_gateway / desktop / android / ui_preview
+  // UI onboarding 组件改动 -> 触发 real_gateway / desktop / macos / android / ui_preview
   assert.deepEqual(
     classifyWorkflowScopes(['packages/ui/src/components-react/onboarding/OnboardingModal.tsx'], { eventName: 'pull_request' }),
     {
@@ -278,7 +278,7 @@ test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI �
       e2e_browser: true,
       e2e_real_gateway: true,
       e2e_desktop: true,
-      e2e_macos: false,
+      e2e_macos: true,
       e2e_android: true,
       e2e_ios: false,
       ui_preview: true,

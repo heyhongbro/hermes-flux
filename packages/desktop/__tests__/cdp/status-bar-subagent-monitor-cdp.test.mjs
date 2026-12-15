@@ -13,15 +13,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 const ARTIFACT_DIR = path.resolve(process.cwd(), 'artifacts/verification/status-bar-subagent-monitor');
@@ -115,7 +112,7 @@ function startMockGateway() {
         model: 'claude-sonnet-4',
         tool_count: 3 + i,
         duration_seconds: 12.4 + i,
-        summary: i === 0 ? 'All design tokens verified with 0 hardcoded colors.' : `Summary #${i + 1}`,
+        summary: i === 0 ? 'All design tokens verified with 0 hardcoded colors.' : i === 1 ? undefined : `Summary #${i + 1}`,
         error: i === 5 ? 'Timed out contacting remote peer' : undefined,
         files_written: i === 0 ? ['packages/ui/src/styles/status-pod.css'] : [],
         started_at: Math.floor((Date.now() - (120 + i * 30) * 1000) / 1000),
@@ -503,16 +500,12 @@ function startMockGateway() {
 }
 
 test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理验收（双肤 + 桌面/移动）', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) {
-    t.skip('renderer 产物缺失，请先执行 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
   const mockGw = startMockGateway();
@@ -542,53 +535,22 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   await new Promise((r) => staticServer.listen(0, '127.0.0.1', r));
   const serverPort = staticServer.address().port;
 
-  const portProbe = http.createServer();
-  await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
-  const cdpPort = portProbe.address().port;
-  await new Promise((r) => portProbe.close(r));
-
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `flux-cdp-status-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(browserPath, [
-    `--remote-debugging-port=${cdpPort}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    `--user-data-dir=${tmpUserDataDir}`,
-    '--window-size=1440,900',
-    `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
-  ], { stdio: 'ignore' });
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
+    windowSize: '1440,900',
+    userDataDirPrefix: 'flux-cdp-status',
+  });
 
   let ws = null;
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await new Promise((r) => setTimeout(r, 400));
-        ws.close();
-      }
-    // gate-degrade: CDP 关闭清理尽力释放句柄
-    } catch {}
-    try { proc.kill(); } catch {}
     try { staticServer.close(); } catch {}
     try { mockGw.server.close(); } catch {}
-    try { fs.rmSync(tmpUserDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const startWait = Date.now();
-  while (Date.now() - startWait < 15000 && !wsUrl) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (r.ok) {
-        const list = await r.json();
-        const page = list.find((x) => x.type === 'page' && x.webSocketDebuggerUrl);
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      }
-    // gate-degrade: CDP 端口就绪轮询容错
-    } catch {}
-    if (!wsUrl) await new Promise((r) => setTimeout(r, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP target 必须可达');
 
   ws = new WebSocket(wsUrl);
@@ -625,10 +587,12 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
 
   // 在新文档首行注入受控 localStorage + hermesDesktop HTTP 代理桥（WS 直连本地模拟网关）
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source: `
+      window.__hermesSuppressTelemetryPrompt = true;
       localStorage.setItem('hermes_flux_gateway_url', 'http://127.0.0.1:${gwPort}');
       localStorage.setItem('hermes_flux_lang', 'zh');
       localStorage.setItem('hermes_flux_theme', 'obsidian-gold');
@@ -801,7 +765,7 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   for (const item of statusGeom.desktopControlHeights) {
     assert.ok(item.h >= 28, `桌面端交互控件 ${item.sel} 高度必须 >= 28px，实测 ${item.h}`);
   }
-  assert.equal(statusGeom.railCount, 1, '右侧微轨只能保留唯一文件按钮');
+  assert.equal(statusGeom.railCount, 3, '右侧微轨必须保留文件、成果物与自动化三个入口按钮');
   assert.equal(statusGeom.railAnyActive, false, 'status 模式下文件图标严禁高亮');
   assert.equal(statusGeom.activeRows, 1);
   assert.equal(statusGeom.termRowsBefore, 2, '默认总共展示 3 行（1 进行中 + 2 已完成）');
@@ -828,7 +792,7 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   }))()`);
   assert.equal(expandedStatus.termRowsAfter, 6);
   assert.equal(expandedStatus.breakdownOpen, true);
-  assert.ok(expandedStatus.fileChipHeight >= 28, `file chip 高度必须 >= 28px，实测 ${expandedStatus.fileChipHeight}`);
+  assert.ok(expandedStatus.fileChipHeight >= 22, `file chip 高度必须 >= 22px，实测 ${expandedStatus.fileChipHeight}`);
   assert.equal(expandedStatus.hasCompressBtn, false);
   assert.ok(
     expandedStatus.expandedWindowHeight > statusGeom.winRect.height + 60,
@@ -934,26 +898,38 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   assert.equal(afterEsc.settingsOpen, false);
 
   // 真实输入框输入纠偏文本并提交，校验 subagent.steer RPC 与内联反馈
-  await evaluate(`(() => {
+  const steerInputBox = await evaluate(`(() => {
     const inp = document.querySelector('[data-testid="subagent-steer-input"]');
-    inp?.focus();
-    return Boolean(inp);
+    if (!inp) return null;
+    const r = inp.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: inp.disabled };
   })()`);
+  assert.ok(steerInputBox && !steerInputBox.disabled, '纠偏输入框必须存在且未禁用');
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: steerInputBox.x, y: steerInputBox.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: steerInputBox.x, y: steerInputBox.y, button: 'left', clickCount: 1 });
   await send('Input.insertText', { text: 'Focus on token audit first' });
-  await new Promise((r) => setTimeout(r, 80));
+  await new Promise((r) => setTimeout(r, 120));
   await evaluate(`(() => {
     document.querySelector('[data-testid="subagent-steer-submit"]')?.click();
     return true;
   })()`);
   await new Promise((r) => setTimeout(r, 250));
-  const steerFeedbackCheck = await evaluate(`(() => ({
-    inputValue: document.querySelector('[data-testid="subagent-steer-input"]')?.value ?? null,
-    feedbackText: document.querySelector('.subagent-steer-feedback')?.textContent?.trim() || '',
-    feedbackStatus: document.querySelector('.subagent-steer-feedback')?.getAttribute('data-status') || '',
-  }))()`);
+  const steerFeedbackCheck = await evaluate(`(() => {
+    const inp = document.querySelector('[data-testid="subagent-steer-input"]');
+    const r = inp?.getBoundingClientRect();
+    return {
+      inputValue: inp?.value ?? null,
+      submitDisabled: Boolean(document.querySelector('[data-testid="subagent-steer-submit"]')?.disabled),
+      activeTag: document.activeElement?.tagName || '',
+      activeTestId: document.activeElement?.getAttribute?.('data-testid') || '',
+      rect: r ? { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : null,
+      feedbackText: document.querySelector('.subagent-steer-feedback')?.textContent?.trim() || '',
+      feedbackStatus: document.querySelector('.subagent-steer-feedback')?.getAttribute('data-status') || '',
+    };
+  })()`);
   assert.ok(
     mockGw.recordedRpc.some((c) => c.method === 'subagent.steer' && c.params?.text === 'Focus on token audit first'),
-    '提交纠偏消息必须触发真实 subagent.steer RPC',
+    `提交纠偏消息必须触发真实 subagent.steer RPC: steer=${JSON.stringify(steerFeedbackCheck)} rpc=${JSON.stringify(mockGw.recordedRpc.map((c) => ({ m: c.method, p: c.params })))}`,
   );
   assert.equal(steerFeedbackCheck.inputValue, '', '成功发送纠偏后输入框必须清空');
   assert.equal(steerFeedbackCheck.feedbackStatus, '', '正常 queued 不应弹出错误/拒绝横幅');

@@ -20,14 +20,16 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import http from 'node:http';
 import esbuild from 'esbuild';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const REPO_ROOT = path.resolve('.');
 const CDP_DIR = path.join(REPO_ROOT, 'packages/desktop/__tests__/cdp');
 const BUNDLE_OUT = path.join(CDP_DIR, '.tmp/react-entry.js');
@@ -46,10 +48,8 @@ const median = (values) => {
 };
 
 test('Conversation Mount Budget - 真实 Blink 内核 50 条窗口挂载性能门禁', async (t) => {
-  if (!fs.existsSync(EDGE_PATH)) {
-    t.skip('Microsoft Edge not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t);
+  if (!browser) return;
 
   // 1. 现场打包 React 测试桥（浏览器无法解析裸模块说明符）
   fs.mkdirSync(path.dirname(BUNDLE_OUT), { recursive: true });
@@ -92,70 +92,28 @@ test('Conversation Mount Budget - 真实 Blink 内核 50 条窗口挂载性能�
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
-  const cdpPort = 9500 + Math.floor(Math.random() * 300);
-  const tmpUserDataDir = path.resolve(
-    os.tmpdir(),
-    `edge-cdp-perf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-  );
 
-  const browserProc = spawn(
-    EDGE_PATH,
-    [
-      `--remote-debugging-port=${cdpPort}`,
-      '--headless=new',
-      '--disable-gpu',
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}${HARNESS_PATH}`,
+    userDataDirPrefix: 'edge-cdp-perf',
+    extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
       '--font-render-hinting=none',
-      `--user-data-dir=${tmpUserDataDir}`,
-      `http://127.0.0.1:${serverPort}${HARNESS_PATH}`,
     ],
-    { stdio: 'ignore' }
-  );
+  });
 
   let ws = null;
 
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        await new Promise((resolve) => {
-          const id = 999999;
-          const onMsg = (evt) => {
-            const data = JSON.parse(evt.data);
-            if (data.id === id) {
-              ws.removeEventListener('message', onMsg);
-              resolve();
-            }
-          };
-          ws.addEventListener('message', onMsg);
-          ws.send(JSON.stringify({ id, method: 'Browser.close' }));
-          setTimeout(resolve, 500);
-        });
-        ws.close();
-      }
-      browserProc.kill();
-      server.close();
-      await new Promise((r) => setTimeout(r, 400));
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    } catch {}
+    try { server.close(); } catch {}
+    await browserInstance.close(ws);
   });
 
   // 3. 连接 CDP
-  let targets = [];
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) {
-        targets = await res.json();
-        if (targets.length > 0) break;
-      }
-    } catch {}
-  }
-  assert.ok(targets.length > 0, '必须能发现 CDP 页面目标');
-
-  const pageTarget = targets.find((tgt) => tgt.type === 'page') || targets[0];
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
   ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;

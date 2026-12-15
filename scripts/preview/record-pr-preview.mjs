@@ -171,6 +171,8 @@ function parseCliArgs(argv) {
     outDir: '.preview-out',
     baseRef: '',
     maxBytes: DEFAULT_MAX_BYTES,
+    scenes: [],
+    noVideo: false,
   };
   for (const arg of argv) {
     if (arg.startsWith('--out=')) {
@@ -180,6 +182,18 @@ function parseCliArgs(argv) {
     } else if (arg.startsWith('--max-bytes=')) {
       const n = Number(arg.slice('--max-bytes='.length));
       if (Number.isFinite(n) && n > 0) opts.maxBytes = Math.floor(n);
+    } else if (arg.startsWith('--scenes=')) {
+      const raw = arg.slice('--scenes='.length).trim();
+      if (raw) {
+        for (const id of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+          if (!SCENE_CATALOG[id]) {
+            throw new Error(`Unknown preview scene "${id}". Available: ${Object.keys(SCENE_CATALOG).join(', ')}`);
+          }
+          if (!opts.scenes.includes(id)) opts.scenes.push(id);
+        }
+      }
+    } else if (arg === '--no-video') {
+      opts.noVideo = true;
     }
   }
   return opts;
@@ -402,6 +416,33 @@ async function navigateSceneState(page, scene, liveUrl, harness, { initialConnec
     await dialog.waitFor({ state: 'visible', timeout: 10_000 });
     await smoothClick(page, dialog.locator('[data-settings-section="gateway"]'));
     await page.getByTestId('gateway-settings-panel').waitFor({ state: 'visible', timeout: 10_000 });
+
+    const relayGwId = `relay_${harness.onlineRelayInstanceId || 'inst_preview_online'}`;
+    const activeRouteBadge = page.getByTestId(`gateway-active-route-${relayGwId}`);
+    const reauthBtn = page.getByTestId(`gateway-reauth-btn-${relayGwId}`);
+    if (initialConnect) {
+      await activeRouteBadge.or(reauthBtn).first().waitFor({ state: 'visible', timeout: 15_000 });
+      if (await reauthBtn.isVisible()) {
+        await smoothClick(page, reauthBtn);
+        await smoothFill(page, page.getByTestId(`gateway-reauth-username-${relayGwId}`), harness.username);
+        await smoothFill(page, page.getByTestId(`gateway-reauth-password-${relayGwId}`), harness.password);
+        await smoothClick(page, page.getByTestId(`gateway-reauth-submit-${relayGwId}`));
+        await page.getByTestId('gateway-reauth-dialog').waitFor({ state: 'detached', timeout: 15_000 });
+      }
+    }
+    await page.getByTestId('gateway-cloud-signedin-card').waitFor({ state: 'visible', timeout: 15_000 });
+    await activeRouteBadge.waitFor({ state: 'visible', timeout: 15_000 });
+    await page.waitForFunction(
+      (id) => {
+        const badge = document.querySelector(`[data-testid="gateway-active-route-${id}"]`);
+        const row = document.querySelector(`[data-testid="gateway-item-${id}"]`);
+        const badgeText = badge?.textContent || '';
+        const rowText = row?.textContent || '';
+        return /(?:中继|Relay)/i.test(badgeText) && /(?:已连接|Connected)/i.test(rowText);
+      },
+      relayGwId,
+      { timeout: 15_000 },
+    );
     return;
   }
 
@@ -472,6 +513,76 @@ function transcodeWithFfmpeg({ webmPath, mp4Path, gifPath, maxBytes }) {
   }
 }
 
+async function assertSceneLocalization(page, scene, locale, harness) {
+  const snap = await page.evaluate(() => ({
+    bodyText: document.body?.innerText || '',
+    dockPlaceholder: document.querySelector('#dock-prompt-input')?.getAttribute('placeholder') || '',
+    settingsText: document.querySelector('[data-testid="settings-dialog"]')?.textContent || '',
+    leftRailText: document.querySelector('[data-testid="react-left-rail"]')?.textContent || '',
+  }));
+
+  if (snap.bodyText.trim().length < 20) {
+    throw new Error(`[preview] Blank/empty DOM detected in scene "${scene.id}" (${locale}).`);
+  }
+
+  const isZh = locale.startsWith('zh');
+  if (scene.flow === 'onboarding') {
+    const expectedHeading = isZh ? '登录或注册 Hermes Flux Cloud' : 'Sign in or Register for Hermes Flux Cloud';
+    const expectedBadge = isZh ? '端到端加密' : 'End-to-End Encrypted';
+    if (!snap.bodyText.includes(expectedHeading) || !snap.bodyText.includes(expectedBadge)) {
+      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}): expected "${expectedHeading}" & "${expectedBadge}".`);
+    }
+    return;
+  }
+
+  if (scene.flow === 'chat') {
+    const expectedPlaceholder = isZh ? '规划、构建或提问' : 'Plan, build, or ask';
+    const expectedRail = isZh ? '普通会话' : 'Sessions';
+    if (!snap.dockPlaceholder.includes(expectedPlaceholder) || !snap.leftRailText.includes(expectedRail)) {
+      throw new Error(
+        `[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}): placeholder="${snap.dockPlaceholder}", rail="${snap.leftRailText.slice(0, 120)}".`,
+      );
+    }
+    return;
+  }
+
+  if (scene.flow === 'settings') {
+    const expectedManage = isZh ? '管理' : 'Manage';
+    const expectedSection = isZh ? '网关' : 'Gateway';
+    if (!snap.settingsText.includes(expectedManage) || !snap.settingsText.includes(expectedSection)) {
+      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
+    }
+    return;
+  }
+
+  if (scene.flow === 'relay') {
+    const relayGwId = `relay_${harness.onlineRelayInstanceId || 'inst_preview_online'}`;
+    const expectedConn = isZh ? '已连接' : 'Connected';
+    const expectedSummary = isZh ? '已同步' : 'synced Gateways';
+    const expectedManage = isZh ? '管理' : 'Manage';
+    const badgeText = await page.getByTestId(`gateway-active-route-${relayGwId}`).textContent();
+    if (
+      !snap.settingsText.includes(expectedConn) ||
+      !snap.settingsText.includes(expectedSummary) ||
+      !snap.settingsText.includes(expectedManage) ||
+      !/(?:中继|Relay)/i.test(String(badgeText || ''))
+    ) {
+      throw new Error(
+        `[preview] Relay/localization DOM assertion failed for scene "${scene.id}" (${locale}): badge="${badgeText}", settings="${snap.settingsText.slice(0, 200)}".`,
+      );
+    }
+    return;
+  }
+
+  if (scene.flow === 'mobile') {
+    const expectedTitle = isZh ? '网关连接' : 'Gateway Connection';
+    const expectedCloud = isZh ? '云服务' : 'Hermes Flux Cloud';
+    if (!snap.bodyText.includes(expectedTitle) || !snap.bodyText.includes(expectedCloud)) {
+      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
+    }
+  }
+}
+
 async function runCli() {
   const opts = parseCliArgs(process.argv.slice(2));
   const outDir = path.resolve(REPO_ROOT, opts.outDir);
@@ -479,10 +590,21 @@ async function runCli() {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(tmpVideoDir, { recursive: true });
 
-  const changedFiles = resolveChangedFiles(opts.baseRef);
-  const scenes = selectPreviewScenes(changedFiles);
+  const changedFiles = opts.scenes.length > 0 ? [] : resolveChangedFiles(opts.baseRef);
+  const scenes = opts.scenes.length > 0
+    ? opts.scenes.map((id) => ({
+        ...SCENE_CATALOG[id],
+        viewport: { ...SCENE_CATALOG[id].viewport },
+        locales: [...SCENE_CATALOG[id].locales],
+      }))
+    : selectPreviewScenes(changedFiles);
   const sha = resolveHeadSha();
   const ffmpegAvailable = hasFfmpegOnPath();
+  const requireVideo = !opts.noVideo;
+  const isCi = String(process.env.CI || '').toLowerCase() === 'true' || process.env.CI === '1';
+  if (isCi && requireVideo && !ffmpegAvailable) {
+    throw new Error('[preview] CI=true requires ffmpeg on PATH when video recording is enabled, but ffmpeg was not found.');
+  }
 
   const { chromium } = await import('@playwright/test');
   let harness = null;
@@ -515,8 +637,13 @@ async function runCli() {
 
       const page = await context.newPage();
       const pageErrors = [];
+      const consoleErrors = [];
       page.on('console', (msg) => {
-        capturedLogs.push(msg.text());
+        const text = msg.text();
+        capturedLogs.push(text);
+        if (msg.type() === 'error') {
+          consoleErrors.push(text);
+        }
       });
       page.on('pageerror', (err) => {
         pageErrors.push(err?.message || String(err));
@@ -532,6 +659,7 @@ async function runCli() {
       try {
         try {
           await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: true });
+          await assertSceneLocalization(page, scene, 'zh-CN', harness);
         } catch (err) {
           const diagUrl = page.url();
           let diagBody = '';
@@ -541,7 +669,7 @@ async function runCli() {
           } catch (evalErr) {
             console.warn('[preview] diagnostic body read warning:', evalErr?.message || String(evalErr));
           }
-          console.error(`[preview] Scene "${scene.id}" navigation failed at url=${diagUrl} pageErrors=${JSON.stringify(pageErrors)} body=${JSON.stringify(diagBody)}`);
+          console.error(`[preview] Scene "${scene.id}" navigation failed at url=${diagUrl} pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)} body=${JSON.stringify(diagBody)}`);
           throw err;
         }
         const zhName = `${scene.id}-zh-CN.png`;
@@ -552,11 +680,18 @@ async function runCli() {
 
         await applyUiLocale(page, 'en-US');
         await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: false });
+        await assertSceneLocalization(page, scene, 'en-US', harness);
         const enName = `${scene.id}-en-US.png`;
         await page.screenshot({ path: path.join(outDir, enName), fullPage: false });
         screenshots['en-US'] = enName;
         generatedFiles.push(enName);
         domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
+
+        if (pageErrors.length > 0 || consoleErrors.length > 0) {
+          throw new Error(
+            `[preview] Runtime JS/console errors detected in scene "${scene.id}": pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)}`,
+          );
+        }
 
         const scanCorpus = [...domSnapshots, ...capturedLogs, ...capturedUrls].join('\n');
         const scan = scanTextForSecrets(scanCorpus);
@@ -627,6 +762,9 @@ async function runCli() {
     };
     fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     console.log(`[preview] Recorded ${manifestScenes.length} scene(s) -> ${outDir}`);
+  } catch (err) {
+    fs.rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    throw err;
   } finally {
     await browser?.close().catch((err) => console.warn('[preview] browser close warning:', err));
     await harness?.close().catch((err) => console.warn('[preview] harness close warning:', err));

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createEphemeralGateway } from '../../../e2e/l3/harness/ephemeral-gateway-harness.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
+const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+const appVersion = String(rootPkg.version || '0.1.4').trim();
 const EXE_EXT = process.platform === 'win32' ? '.exe' : '';
 const SDK_ROOT =
   process.env.ANDROID_HOME ||
@@ -13,9 +15,15 @@ const SDK_ROOT =
   (process.platform === 'win32'
     ? path.join(process.env.LOCALAPPDATA || '', 'Android/Sdk')
     : path.join(process.env.HOME || '', 'Android/Sdk'));
-const ADB_PATH = path.join(SDK_ROOT, `platform-tools/adb${EXE_EXT}`);
+const ADB_PATH = fs.existsSync(path.join(SDK_ROOT, `platform-tools/adb${EXE_EXT}`))
+  ? path.join(SDK_ROOT, `platform-tools/adb${EXE_EXT}`)
+  : `adb${EXE_EXT}`;
 const EMULATOR_PATH = path.join(SDK_ROOT, `emulator/emulator${EXE_EXT}`);
-const APK_PATH = path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk');
+const APK_CANDIDATES = [
+  path.join(REPO_ROOT, `packages/mobile/release/Hermes-Flux-${appVersion}-debug.apk`),
+  path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk'),
+];
+const APK_PATH = APK_CANDIDATES.find((p) => fs.existsSync(p)) || APK_CANDIDATES[1];
 const APP_ID = 'com.hermesflux.app';
 const AVD_NAME = process.env.HERMES_ANDROID_AVD || 'HermesTestAVD';
 
@@ -151,6 +159,7 @@ async function connectWebViewCdp(serial, pid) {
 
   let nextId = 1;
   const pending = new Map();
+  const uncaughtExceptions = [];
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(String(ev.data));
     if (msg.id && pending.has(msg.id)) {
@@ -158,6 +167,9 @@ async function connectWebViewCdp(serial, pid) {
       pending.delete(msg.id);
       if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
       else p.resolve(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      const d = msg.params?.exceptionDetails;
+      uncaughtExceptions.push(d?.exception?.description || d?.text || JSON.stringify(d || {}));
     }
   });
   ws.addEventListener('close', () => {
@@ -177,6 +189,7 @@ async function connectWebViewCdp(serial, pid) {
     });
 
   await send('Runtime.enable');
+  await send('Log.enable');
 
   const evalJs = async (expression) => {
     const res = await send('Runtime.evaluate', {
@@ -192,6 +205,13 @@ async function connectWebViewCdp(serial, pid) {
 
   return {
     evalJs,
+    assertCleanExceptions: (ctx = 'WebView') => {
+      assert.deepEqual(
+        uncaughtExceptions,
+        [],
+        `Unhandled Runtime.exceptionThrown during ${ctx}:\n${uncaughtExceptions.join('\n')}`,
+      );
+    },
     close: () => {
       try {
         ws.close();
@@ -214,7 +234,9 @@ function readSandboxJson(serial, relPath) {
 }
 
 async function main() {
-  assert.equal(fs.existsSync(ADB_PATH), true, `Missing adb binary at ${ADB_PATH}`);
+  if (ADB_PATH.includes(path.sep)) {
+    assert.equal(fs.existsSync(ADB_PATH), true, `Missing adb binary at ${ADB_PATH}`);
+  }
   assert.equal(fs.existsSync(APK_PATH), true, `Missing debug APK at ${APK_PATH}`);
 
   const collected = [];
@@ -223,6 +245,34 @@ async function main() {
   let serial = '';
   let spawnedEmulator = false;
   let cdp = null;
+
+  const waitForPid = async () => {
+    let pid = '';
+    const pidDeadline = Date.now() + 20_000;
+    while (Date.now() < pidDeadline && !pid) {
+      try {
+        pid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+      // gate-degrade: app process may still be spawning during initial poll
+      } catch {
+        // retry
+      }
+      if (!pid) await sleep(400);
+    }
+    assert.ok(pid, 'Android MainActivity process must be alive');
+    return pid;
+  };
+
+  const connectReadyWebView = async (pid) => {
+    const client = await connectWebViewCdp(serial, pid);
+    const bridgeDeadline = Date.now() + 15_000;
+    let mobileReady = false;
+    while (Date.now() < bridgeDeadline && !mobileReady) {
+      mobileReady = Boolean(await client.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'));
+      if (!mobileReady) await sleep(200);
+    }
+    assert.equal(mobileReady, true, 'window.hermesMobile telemetry bridge must be present in APK WebView');
+    return client;
+  };
 
   try {
     collector = http.createServer((req, res) => {
@@ -266,41 +316,32 @@ async function main() {
     adbExec(`reverse tcp:${gwPort} tcp:${gwPort}`, serial);
 
     console.log(`[TTT-EMU-ANDROID] Installing debug APK on ${serial}...`);
-    const installOut = adbExec(`install -r "${APK_PATH}"`, serial);
+    let installOut = '';
+    try {
+      installOut = adbExec(`install -r "${APK_PATH}"`, serial);
+    } catch (installErr) {
+      const msg = String(installErr?.message || installErr);
+      if (/INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE/i.test(msg)) {
+        try { adbExec(`uninstall ${APP_ID}`, serial); } catch {}
+        installOut = adbExec(`install "${APK_PATH}"`, serial);
+      } else {
+        throw installErr;
+      }
+    }
     assert.equal(installOut.includes('Success'), true, `APK install failed: ${installOut}`);
 
     adbExec(`shell pm clear ${APP_ID}`, serial);
     adbExec('logcat -c', serial);
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
 
-    let pid = '';
-    const pidDeadline = Date.now() + 20_000;
-    while (Date.now() < pidDeadline && !pid) {
-      try {
-        pid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
-      // gate-degrade: app process may still be spawning during initial poll
-      } catch {
-        // retry
-      }
-      if (!pid) await sleep(400);
-    }
-    assert.ok(pid, 'Android MainActivity process must be alive');
+    const pid = await waitForPid();
     await sleep(2000);
 
     const crashLog = adbExec('logcat -d -b crash', serial);
     assert.equal(crashLog.includes('FATAL EXCEPTION'), false, `Unexpected Android crash: ${crashLog}`);
     assert.equal(collected.length, 0, 'Must emit 0 telemetry packets before user consent');
 
-    cdp = await connectWebViewCdp(serial, pid);
-
-    // Wait for hermesMobile bridge + configure loopback collector endpoint override
-    const bridgeDeadline = Date.now() + 15_000;
-    let mobileReady = false;
-    while (Date.now() < bridgeDeadline && !mobileReady) {
-      mobileReady = Boolean(await cdp.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'));
-      if (!mobileReady) await sleep(200);
-    }
-    assert.equal(mobileReady, true, 'window.hermesMobile telemetry bridge must be present in APK WebView');
+    cdp = await connectReadyWebView(pid);
 
     await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
     await cdp.evalJs('location.reload()');
@@ -395,20 +436,119 @@ async function main() {
     assert.deepEqual(drainedQueue, []);
 
     // Verify persistence across force-stop & cold relaunch
+    cdp.assertCleanExceptions('accept + pause/resume flush');
     cdp.close();
     cdp = null;
     adbExec(`shell am force-stop ${APP_ID}`, serial);
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+    const pidAfterRestart = await waitForPid();
     await sleep(2500);
 
     const stateAfterRestart = readSandboxJson(serial, 'files/telemetry-state.json');
     assert.equal(stateAfterRestart?.consent, 'accepted');
     assert.equal(stateAfterRestart?.anonInstallId, stateJson.anonInstallId);
 
+    // TTT-EMU-ANDROID-03: Opt-out via Mobile Settings switch -> zero packets across pause/resume
+    cdp = await connectReadyWebView(pidAfterRestart);
+    const settingsBtnReadyDeadline = Date.now() + 15_000;
+    let settingsReady = false;
+    while (Date.now() < settingsBtnReadyDeadline && !settingsReady) {
+      settingsReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`));
+      if (!settingsReady) await sleep(250);
+    }
+    assert.equal(settingsReady, true, 'Mobile home settings trigger must be visible after restart');
+    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-trigger"]').click()`);
+    await sleep(300);
+    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-row-general"]').click()`);
+    await sleep(300);
+    await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').click()`);
+
+    let declinedState = null;
+    const declineDeadline = Date.now() + 8_000;
+    while (Date.now() < declineDeadline && !declinedState) {
+      declinedState = readSandboxJson(serial, 'files/telemetry-state.json');
+      if (declinedState?.consent !== 'declined') {
+        declinedState = null;
+        await sleep(250);
+      }
+    }
+    assert.equal(declinedState?.consent, 'declined', 'Toggling opt-out switch must persist consent=declined');
+
+    const countBeforeOptOut = collected.length;
+    adbExec('shell input keyevent KEYCODE_HOME', serial);
+    await sleep(1200);
+    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+    await sleep(2000);
+    assert.equal(collected.length, countBeforeOptOut, 'Opted-out state must emit ZERO packets on pause/resume');
+
+    // TTT-EMU-ANDROID-04: Fresh Decline consent modal branch -> zero packets
+    cdp.assertCleanExceptions('opt-out switch');
+    cdp.close();
+    cdp = null;
+    adbExec(`shell pm clear ${APP_ID}`, serial);
+    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+    const pidDecline = await waitForPid();
+    await sleep(2000);
+    cdp = await connectReadyWebView(pidDecline);
+    await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(collectorUrl)})`);
+    await cdp.evalJs('location.reload()');
+    await sleep(1500);
+
+    const tabDeadline2 = Date.now() + 15_000;
+    let tabReady2 = false;
+    while (Date.now() < tabDeadline2 && !tabReady2) {
+      tabReady2 = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="onboard-mobile-tab-direct"]'))`));
+      if (!tabReady2) await sleep(250);
+    }
+    assert.equal(tabReady2, true, 'Mobile onboarding screen must render for Decline branch');
+    await cdp.evalJs(`document.querySelector('[data-testid="onboard-mobile-tab-direct"]').click()`);
+    await sleep(300);
+    await cdp.evalJs(`(() => {
+      const setVal = (sel, val) => {
+        const el = document.querySelector(sel);
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`127.0.0.1:${gwPort}`)});
+      setVal('[data-testid="onboard-direct-user"]', ${JSON.stringify(gw.username)});
+      setVal('[data-testid="onboard-direct-pass"]', ${JSON.stringify(gw.password)});
+    })()`);
+    await sleep(150);
+    await cdp.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
+
+    const declineModalDeadline = Date.now() + 15_000;
+    let declineReady = false;
+    while (Date.now() < declineModalDeadline && !declineReady) {
+      declineReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`));
+      if (!declineReady) await sleep(250);
+    }
+    assert.equal(declineReady, true, 'TelemetryConsentModal must appear for Decline branch');
+    await cdp.evalJs(`document.querySelector('[data-testid="telemetry-consent-decline"]').click()`);
+
+    let modalDeclined = null;
+    const modalDeclineDeadline = Date.now() + 8_000;
+    while (Date.now() < modalDeclineDeadline && !modalDeclined) {
+      modalDeclined = readSandboxJson(serial, 'files/telemetry-state.json');
+      if (modalDeclined?.consent !== 'declined') {
+        modalDeclined = null;
+        await sleep(250);
+      }
+    }
+    assert.equal(modalDeclined?.consent, 'declined');
+    const countAfterModalDecline = collected.length;
+    adbExec('shell input keyevent KEYCODE_HOME', serial);
+    await sleep(1200);
+    adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
+    await sleep(2000);
+    assert.equal(collected.length, countAfterModalDecline, 'Decline modal choice must emit ZERO telemetry packets');
+    cdp.assertCleanExceptions('decline modal branch');
+
     const finalCrashLog = adbExec('logcat -d -b crash', serial);
     assert.equal(finalCrashLog.includes('FATAL EXCEPTION'), false, `Android crash after restart: ${finalCrashLog}`);
 
-    console.log('[TTT-EMU-ANDROID-01/02] PASS: Real Android APK sandbox state, pre-consent zero-packet, HOME pause queue, foreground resume flush, and force-stop persistence verified.');
+    console.log('[TTT-EMU-ANDROID-01/02/03/04] PASS: Real Android APK sandbox state, pre-consent zero-packet, HOME pause queue, foreground resume flush, force-stop persistence, and opt-out/decline zero-packet branches verified.');
   } finally {
     cdp?.close();
     if (serial) {

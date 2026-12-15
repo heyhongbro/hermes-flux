@@ -1,0 +1,675 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  DEFAULT_CACHE_GATEWAY_ID,
+  ROOM_CACHE_GATEWAY_ID,
+} from '@hermes-flux/core';
+import {
+  clearRuntimeGatewaySecrets,
+} from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
+import {
+  buildSettingsGatewayItems,
+  createSettingsGatewayController,
+  resolveSelectedGatewayIdFromState,
+} from '../../dist/renderer/services/settingsGatewayActions.mjs';
+import { createSettingsRelayController } from '../../dist/renderer/services/settingsRelayActions.mjs';
+import {
+  formatSessionTime,
+  hydrateAvatarCacheFromStorage,
+  mergeAvatarsIntoCache,
+  normalizeAvatarCacheKey,
+  persistMultiGatewayAgentsToCache,
+  persistMultiGatewayAvatarsToCache,
+  persistMultiGatewaySessionsToCache,
+  restoreMultiGatewayCacheSnapshot,
+  toCachedMessage,
+  toMessageViewModel,
+} from '../../dist/renderer/cache/desktopCacheBridge.mjs';
+
+function makeBaseAppState(overrides = {}) {
+  return {
+    lang: 'en',
+    gatewayUrl: '',
+    username: '',
+    password: '',
+    profileName: 'default',
+    gatewayConnected: false,
+    gatewayConnecting: false,
+    connectionAuthError: false,
+    connectionPhase: 'unconfigured',
+    connectionReason: '',
+    connectionReconnectAttempt: 0,
+    manualDisconnected: false,
+    activeEntityGatewayOffline: false,
+    gatewayCount: 0,
+    settingsGatewayId: '',
+    settingsProfiles: { status: 'idle' },
+    activeFocus: undefined,
+    activeGatewayId: undefined,
+    gatewayHealthSummary: undefined,
+    profiles: [],
+    sessions: [],
+    archivedSessions: [],
+    groupRooms: [],
+    projects: [],
+    activeSessionId: '',
+    messages: [],
+    testStatus: null,
+    ...overrides,
+  };
+}
+
+test('settingsGatewayActions branches: status projection, add/update/merge/remove/reauth, cloud sync & error paths', async () => {
+  clearRuntimeGatewaySecrets();
+  let configs = [];
+  const state = makeBaseAppState({
+    gatewayUrl: 'http://127.0.0.1:8080',
+    username: 'legacy-u',
+    password: 'legacy-p',
+    connectionAuthError: true,
+    settingsGatewayId: 'gw_direct_1',
+  });
+  const warnings = [];
+  const clearedCookies = [];
+  let legacyDrafts = [];
+  let syncCalls = [];
+  let connectCalls = 0;
+
+  const desktopApi = {
+    getGatewaySecret: async () => null,
+    setGatewaySecret: async () => true,
+    deleteGatewaySecret: async () => true,
+    clearGatewayCookie: async (u) => {
+      clearedCookies.push(u);
+    },
+    relayDisconnectInstance: async () => {},
+  };
+
+  // Pure projection helpers
+  assert.equal(
+    resolveSelectedGatewayIdFromState({ settingsGatewayId: 'gw_2', activeFocus: undefined, activeGatewayId: undefined }, [
+      { id: 'gw_1', name: 'G1', url: 'http://a', enabled: true, routeKind: 'direct' },
+      { id: 'gw_2', name: 'G2', url: 'http://b', enabled: true, routeKind: 'direct' },
+    ]),
+    'gw_2',
+  );
+
+  const projected = buildSettingsGatewayItems({
+    configs: [
+      { id: 'gw_1', name: 'G1', url: 'http://a', enabled: true, routeKind: 'direct', installId: 'inst_1' },
+      { id: 'relay_r2', name: 'R2', url: 'relay://r2.relay.hermes.local', enabled: true, routeKind: 'relay' },
+    ],
+    state: makeBaseAppState({ connectionAuthError: true, password: 'pw' }),
+    health: {
+      slots: [
+        {
+          gatewayId: 'gw_1',
+          connected: false,
+          authError: true,
+          status: 'error',
+          activeEndpointUrl: 'http://a',
+          protocolMode: 'ws',
+        },
+      ],
+    },
+    relayInstances: [
+      {
+        instanceId: 'r1',
+        installId: 'inst_1',
+        hostname: 'h1',
+        gwPubKeyHex: 'a'.repeat(64),
+        endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.2:8080', enabled: true }],
+        routePolicy: 'auto',
+        activePopRegion: 'iad',
+        activePopHealthy: true,
+      },
+      {
+        instanceId: 'r2',
+        hostname: 'h2',
+        gwPubKeyHex: '',
+        hasRelay: true,
+        online: false,
+      },
+    ],
+  });
+  assert.equal(projected[0].status, 'auth_error');
+  assert.equal(projected[0].hasRelay, true);
+  assert.equal(projected[0].activePopRegion, 'iad');
+  assert.equal(projected[1].relayOnline, false);
+
+  let testConnImpl = async () => ({ ok: true, installId: 'inst_merged' });
+  let syncShouldFail = false;
+  let cloudSyncShouldFail = false;
+
+  const ctrl = createSettingsGatewayController({
+    getState: () => state,
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    getDesktopApi: () => desktopApi,
+    testConnection: (u, user, pass) => testConnImpl(u, user, pass),
+    connect: async () => {
+      connectCalls += 1;
+    },
+    disconnect: () => {},
+    syncConfiguredGateways: async (opts) => {
+      syncCalls.push(opts);
+      if (syncShouldFail) throw new Error('sync boom');
+    },
+    onSyncDirectToCloud: async () => {
+      if (cloudSyncShouldFail) throw new Error('cloud direct boom');
+      return { ok: true };
+    },
+    onSyncRoutesToCloud: async () => {
+      if (cloudSyncShouldFail) throw new Error('cloud route boom');
+      return { ok: true };
+    },
+    onRenameCloudInstance: async () => {
+      if (cloudSyncShouldFail) throw new Error('cloud rename boom');
+      return { ok: true };
+    },
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: (m, meta) => warnings.push({ m, meta }) },
+    showToast: () => {},
+    runBusy: async (task) => task(),
+    applyLegacyGatewayDraft: (d) => legacyDrafts.push(d),
+  });
+
+  // 1. Add gateway where first probe throws, second probe succeeds with installId -> creates gw_direct_1
+  let probeAttempt = 0;
+  testConnImpl = async () => {
+    probeAttempt += 1;
+    if (probeAttempt === 1) throw new Error('timeout');
+    return { ok: true, installId: 'inst_merged' };
+  };
+  const addRes = await ctrl.actions.onAddGateway({
+    id: 'gw_direct_1',
+    name: 'Direct One',
+    url: 'http://[invalid-url',
+    username: 'u1',
+    password: 'p1',
+    endpoints: [
+      { id: '', kind: 'weird', url: 'http://192.168.1.50:8080', label: 'LAN', priority: 'bad', enabled: true },
+      { id: 'ep_dup', kind: 'lan', url: 'http://192.168.1.50:8080/', enabled: true },
+      { id: 'ep_2', kind: 'public', url: 'not a valid url', enabled: true },
+    ],
+  });
+  assert.equal(addRes.ok, true);
+
+  // 2. Add another gateway with same discovered installId -> merges endpoints & exercises sync/cloud rejection catches
+  testConnImpl = async () => ({ ok: true, installId: 'inst_merged' });
+  syncShouldFail = true;
+  cloudSyncShouldFail = true;
+  const mergeRes = await ctrl.actions.onAddGateway({
+    name: '',
+    url: 'https://merged.example.com',
+    username: 'u2',
+    password: '',
+    endpoints: [{ id: 'ep_3', kind: 'public', url: 'https://merged.example.com', enabled: true }],
+  });
+  assert.equal(mergeRes.ok, true);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(warnings.some((w) => w.m === 'settings.addGateway.syncFailed'));
+  assert.ok(warnings.some((w) => w.m === 'settings.addGateway.cloudSyncFailed'));
+
+  // 3. Update gateway (both direct -> cloudDirectSyncFailed & relay_ -> cloudRouteSyncFailed + cloudRenameFailed)
+  await ctrl.actions.onUpdateGateway('gw_direct_1', {
+    name: 'Renamed Direct',
+    url: 'https://updated.example.com',
+    username: '',
+    password: '',
+    endpoints: [{ id: 'ep_disabled', kind: 'lan', url: 'http://10.0.0.1:8080', enabled: false }],
+  });
+  configs.push({
+    id: 'relay_r9',
+    name: 'Old Relay Name',
+    url: 'relay://r9.relay.hermes.local',
+    enabled: true,
+    routeKind: 'relay',
+    relay: { instanceId: 'r9', gwPubKey: 'b'.repeat(64) },
+    endpoints: [{ id: 'ep_r', kind: 'lan', url: 'http://10.0.0.2:8080', enabled: true }],
+  });
+  await ctrl.actions.onUpdateGateway('relay_r9', {
+    name: 'New Relay Name',
+    url: 'https://ignored-for-relay.example.com',
+    username: '',
+    password: '',
+    endpoints: [{ id: 'ep_r', kind: 'lan', url: 'http://10.0.0.2:8080', enabled: true }],
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(warnings.some((w) => w.m === 'settings.updateGateway.syncFailed'));
+  assert.ok(warnings.some((w) => w.m === 'settings.updateGateway.cloudRouteSyncFailed'));
+  assert.ok(warnings.some((w) => w.m === 'settings.updateGateway.cloudRenameFailed'));
+  assert.ok(warnings.some((w) => w.m === 'settings.updateGateway.cloudDirectSyncFailed'));
+
+  // Reset failure flags
+  syncShouldFail = false;
+  cloudSyncShouldFail = false;
+
+  // 4. Reauth with empty password clears credentialRef & clears cookie; remove relay gateway without purgeGateway
+  await ctrl.actions.onReauthGateway('gw_direct_1', { username: '', password: '' });
+  assert.ok(clearedCookies.length >= 1);
+  await ctrl.actions.onRemoveGateway('relay_r9');
+
+  // 5. Fallback paths when syncConfiguredGateways & connectGatewayInstance are absent
+  const minimalCtrl = createSettingsGatewayController({
+    getState: () => state,
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    getDesktopApi: () => desktopApi,
+    testConnection: async () => ({ ok: false }),
+    connect: async () => {
+      connectCalls += 1;
+    },
+    disconnect: () => {},
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (task) => task(),
+    applyLegacyGatewayDraft: (d) => legacyDrafts.push(d),
+  });
+  configs = [{ id: DEFAULT_CACHE_GATEWAY_ID, name: 'Solo', url: 'http://127.0.0.1:8080', enabled: false, routeKind: 'direct' }];
+  await minimalCtrl.actions.onSetDefaultGateway(DEFAULT_CACHE_GATEWAY_ID);
+  await minimalCtrl.actions.onToggleGatewayEnabled(DEFAULT_CACHE_GATEWAY_ID, true);
+  await minimalCtrl.actions.onConnectGatewayInstance(DEFAULT_CACHE_GATEWAY_ID);
+  await minimalCtrl.actions.onReauthGateway(DEFAULT_CACHE_GATEWAY_ID, { username: 'u', password: 'p' });
+  assert.equal(connectCalls >= 3, true);
+
+  // Also test connectGatewayInstance fallback on onReauthGateway
+  let connInstCalls = 0;
+  const instCtrl = createSettingsGatewayController({
+    getState: () => state,
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    connect: async () => {},
+    disconnect: () => {},
+    connectGatewayInstance: async () => {
+      connInstCalls += 1;
+      return true;
+    },
+    render: () => {},
+    t: (k) => k,
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    runBusy: async (task) => task(),
+    applyLegacyGatewayDraft: () => {},
+  });
+  await instCtrl.actions.onReauthGateway(DEFAULT_CACHE_GATEWAY_ID, { username: 'u', password: 'p' });
+  assert.equal(connInstCalls, 1);
+
+  clearRuntimeGatewaySecrets();
+});
+
+test('settingsRelayActions branches: expired bindingCode, legacy match/merge, pushLocalDirectToCloud, and all action branches', async () => {
+  clearRuntimeGatewaySecrets();
+  let configs = [
+    {
+      id: DEFAULT_CACHE_GATEWAY_ID,
+      name: 'LocalDirect',
+      url: 'http://127.0.0.1:8080',
+      enabled: true,
+      routeKind: 'direct',
+      installId: 'inst_match_1',
+    },
+    {
+      id: 'direct_by_url',
+      name: 'ByUrl',
+      url: 'http://192.168.1.99:8080',
+      enabled: true,
+      routeKind: 'direct',
+    },
+    {
+      id: 'direct_to_push',
+      name: 'ToPush',
+      url: 'http://10.20.30.40:8080',
+      enabled: true,
+      routeKind: 'lan',
+    },
+  ];
+  const state = makeBaseAppState({
+    lang: 'zh',
+    gatewayUrl: 'http://127.0.0.1:8080',
+    password: 'legacy-secret-password',
+    settingsGatewayId: 'relay_inst_stale',
+  });
+
+  let relayBridgeMode = 'full';
+  const storedSecrets = new Map();
+  const baseStatus = (instances, extra = {}) => ({
+    loggedIn: true,
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    user: { userId: 'u1', email: 'u@x.com', displayName: 'U', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+    deviceId: 'dev_1',
+    clientPubKeyHex: 'c'.repeat(64),
+    instances,
+    usage: { monthlyBytes: 10, limitBytes: 100 },
+    devices: [{ deviceId: 'dev_1', instanceId: 'inst_1', label: 'Win', revokedAtMs: null, clientPubKeyHex: 'c'.repeat(64) }],
+    ...extra,
+  });
+
+  let mockApi = {
+    setGatewaySecret: async (k, v) => {
+      storedSecrets.set(k, v);
+      return true;
+    },
+    getGatewaySecret: async (k) => storedSecrets.get(k) ?? null,
+    relayGetAccountStatus: async () =>
+      baseStatus([
+        {
+          instanceId: 'inst_1',
+          installId: 'inst_match_1',
+          hostname: 'host-1',
+          displayName: 'Host One',
+          gwPubKeyHex: 'a'.repeat(64),
+          keyEpoch: 2,
+          hasRelay: true,
+          endpoints: [{ id: 'ep1', kind: 'public', url: 'https://gw.example.com', enabled: true }],
+          routePolicy: 'auto',
+          activePopId: 'pop1',
+          activePopRegion: 'iad',
+          activePopHealthy: true,
+          online: true,
+          lastSeenMs: 123,
+          devices: [{ deviceId: 'dev_1', instanceId: 'inst_1', label: 'Win', revokedAtMs: null, clientPubKeyHex: 'c'.repeat(64) }],
+        },
+        {
+          instanceId: 'inst_2',
+          hostname: 'host-2',
+          gwPubKeyHex: '',
+          hasRelay: false,
+          endpoints: [{ id: 'ep2', kind: 'lan', url: 'http://192.168.1.99:8080', enabled: true }],
+          activePopId: '',
+          activePopRegion: '',
+          activePopHealthy: false,
+        },
+      ]),
+    relayLogin: async () => ({
+      ok: true,
+      status: await mockApi.relayGetAccountStatus(),
+    }),
+    relayRequestOtp: async () => ({ ok: true, expiresInSec: 300, retryAfterSec: 60, requestTag: 'tag1' }),
+    relayVerifyOtp: async () => ({ ok: true, status: await mockApi.relayGetAccountStatus() }),
+    relayCreatePreAuthKey: async () => ({ ok: true, preAuthKey: 'pak_1', expiresAtMs: Date.now() - 10 }), // already expired!
+    relayRenameInstance: async () => ({ ok: true, status: await mockApi.relayGetAccountStatus() }),
+    relayUpdateInstanceRoutes: async () => ({ ok: true, status: await mockApi.relayGetAccountStatus() }),
+    relayUpsertDirectInstance: async (input) => ({
+      ok: true,
+      instanceId: 'inst_pushed',
+      status: baseStatus([
+        ...(await mockApi.relayGetAccountStatus()).instances,
+        {
+          instanceId: 'inst_pushed',
+          installId: input.installId,
+          hostname: 'pushed',
+          gwPubKeyHex: '',
+          hasRelay: false,
+          endpoints: input.endpoints,
+          activePopId: '',
+          activePopRegion: '',
+          activePopHealthy: false,
+        },
+      ]),
+    }),
+    relayUnbindInstance: async () => ({ ok: true }),
+    relayRevokeDevice: async () => ({ ok: true }),
+    relayRefreshInstances: async () => {
+      throw new Error('refresh failed');
+    },
+    relayConnectInstance: async () => ({ ok: true, gatewayUrl: 'http://127.0.0.1:42000', popId: 'p1', regionId: 'iad' }),
+    relayDisconnectInstance: async () => {},
+    relayLogout: async () => {},
+  };
+
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => (relayBridgeMode === 'none' ? undefined : mockApi),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: async () => {},
+    applyLegacyGatewayDraft: () => {},
+    connect: async () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  // Upsert before sign-in -> rejected
+  const preSignIn = await ctrl.upsertDirectToCloud({ installId: 'x', endpoints: [] });
+  assert.equal(preSignIn.ok, false);
+
+  // Login -> runs pushLocalDirectToCloud (pushes direct_to_push) + syncCloudInstancesToGateways (merges installId & url + migrates legacy password!)
+  const loginRes = await ctrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'u@x.com', password: 'pw' });
+  assert.equal(loginRes.ok, true);
+  assert.ok(configs.some((c) => c.id === 'relay_inst_1' && c.credentialRef));
+  assert.ok(configs.some((c) => c.id === 'relay_inst_2'));
+
+  // Upsert direct after sign-in -> ok
+  const postSignIn = await ctrl.upsertDirectToCloud({
+    installId: 'inst_pushed',
+    hostname: 'h',
+    displayName: 'D',
+    endpoints: [{ id: 'e', kind: 'lan', url: 'http://10.20.30.40:8080', enabled: true }],
+    routePolicy: 'auto',
+  });
+  assert.equal(postSignIn.ok, true);
+
+  // Binding code already expired -> cleared by getActiveBindingCode & getSnapshot
+  await ctrl.actions.onRelayCreateBindingCode(60);
+  assert.equal(ctrl.getSnapshot().bindingCode, null);
+
+  // OTP request/verify, rename, update routes, unbind (without res.status -> calls refreshStatus), revokeDevice (with & without relayGetAccountStatus)
+  const otpRes = await ctrl.actions.onRelayRequestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'u@x.com' });
+  assert.equal(otpRes.ok, true);
+  assert.equal(otpRes.requestTag, 'tag1');
+  await ctrl.actions.onRelayVerifyOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'u@x.com', code: '123456' });
+  await ctrl.actions.onRelayRenameInstance('inst_1', 'New Host');
+  await ctrl.actions.onRelayUpdateInstanceRoutes('inst_1', [], 'auto');
+
+  state.settingsGatewayId = 'relay_inst_1';
+  await ctrl.actions.onRelayUnbindInstance('inst_1');
+  await ctrl.actions.onRelayRevokeDevice('dev_1');
+  await ctrl.actions.onRelayRefreshInstances(); // triggers catch error
+  assert.equal(ctrl.getSnapshot().error, 'refresh failed');
+
+  // Connect instance when settingsGatewayId !== entryId and >1 configs
+  await ctrl.actions.onRelayConnectInstance('inst_2');
+
+  // Error responses for all actions + missing bridge
+  mockApi = {
+    ...mockApi,
+    relayRequestOtp: async () => ({ ok: false, retryAfterSec: 30 }),
+    relayCreatePreAuthKey: async () => ({ ok: false }),
+    relayRenameInstance: async () => ({ ok: false }),
+    relayUpdateInstanceRoutes: async () => ({ ok: false }),
+    relayUpsertDirectInstance: async () => ({ ok: false }),
+    relayUnbindInstance: async () => ({ ok: false }),
+    relayRevokeDevice: async () => ({ ok: false }),
+    relayConnectInstance: async () => ({ ok: false }),
+  };
+  assert.equal((await ctrl.actions.onRelayRequestOtp({ controlPlaneUrl: 'x', email: 'a' })).retryAfterSec, 30);
+  assert.equal((await ctrl.actions.onRelayCreateBindingCode()).ok, false);
+  assert.equal((await ctrl.actions.onRelayRenameInstance('inst_1', 'x')).ok, false);
+  assert.equal((await ctrl.actions.onRelayUpdateInstanceRoutes('inst_1', [])).ok, false);
+  assert.equal((await ctrl.upsertDirectToCloud({ installId: 'x', endpoints: [] })).ok, false);
+  assert.equal((await ctrl.actions.onRelayUnbindInstance('inst_1')).ok, false);
+  assert.equal((await ctrl.actions.onRelayRevokeDevice('dev_1')).ok, false);
+  assert.equal((await ctrl.actions.onRelayConnectInstance('inst_2')).ok, false);
+
+  relayBridgeMode = 'none';
+  assert.equal((await ctrl.actions.onRelayLogin({ controlPlaneUrl: '', email: '', password: '' })).ok, false);
+  assert.equal((await ctrl.actions.onRelayRequestOtp({ controlPlaneUrl: '', email: '' })).ok, false);
+  assert.equal((await ctrl.actions.onRelayVerifyOtp({ controlPlaneUrl: '', email: '', code: '' })).ok, false);
+  assert.equal((await ctrl.actions.onRelayCreateBindingCode()).ok, false);
+  assert.equal((await ctrl.actions.onRelayRenameInstance('x', null)).ok, false);
+  assert.equal((await ctrl.actions.onRelayUpdateInstanceRoutes('x', [])).ok, false);
+  assert.equal((await ctrl.upsertDirectToCloud({ installId: 'x', endpoints: [] })).ok, false);
+  assert.equal((await ctrl.actions.onRelayUnbindInstance('x')).ok, false);
+  assert.equal((await ctrl.actions.onRelayRevokeDevice('x')).ok, false);
+  assert.equal((await ctrl.actions.onRelayConnectInstance('x')).ok, false);
+
+  clearRuntimeGatewaySecrets();
+});
+
+test('desktopCacheBridge branches: time formatting, toolCall statuses, multi-gateway avatar/session/agent buckets & lazy migration', async () => {
+  assert.equal(formatSessionTime(0), '');
+  assert.equal(normalizeAvatarCacheKey('BotAlpha'), 'botalpha');
+
+  const viewModel = toMessageViewModel({
+    gatewayId: ROOM_CACHE_GATEWAY_ID,
+    profile: '',
+    channel: 'room',
+    channelId: 'r1',
+    orderKey: 1,
+    role: 'assistant',
+    text: 'hello',
+    timestamp: 1_750_000_000_000,
+    status: 'complete',
+    displayKind: 'unknown_kind',
+    toolCalls: [
+      { toolId: 't1', name: 'a', status: 'done', imagePath: '/a.png' },
+      { toolId: 't2', name: 'b', status: 'error', inlineDiff: { before: 'a', after: 'b' } },
+      { toolId: 't3', name: 'c', status: 'running' },
+    ],
+  });
+  assert.equal(viewModel.gatewayId, undefined);
+  assert.equal(viewModel.toolCalls?.[0].status, 'completed');
+  assert.equal(viewModel.toolCalls?.[1].status, 'failed');
+  assert.equal(viewModel.toolCalls?.[2].status, 'running');
+
+  const cachedMsg = toCachedMessage(viewModel, {
+    gatewayId: 'gw_1',
+    profile: 'default',
+    channel: 'session',
+    channelId: 's1',
+  });
+  assert.equal(cachedMsg?.toolCalls?.[0].status, 'done');
+  assert.equal(cachedMsg?.toolCalls?.[1].status, 'error');
+  assert.equal(cachedMsg?.toolCalls?.[2].status, 'running');
+
+  const cacheCalls = { writeSessions: [], writeAgents: [], writeAvatars: [], clearedLegacy: 0 };
+  const fakeCacheService = {
+    readSessions: async (gwId) => {
+      if (!gwId) {
+        return [
+          { id: 'leg_s', gatewayId: '', profile: 'default', kind: 'session', title: 'Legacy S', timestamp: 1, isArchived: false, hidden: false, pinned: false, unread: false },
+          { id: 'leg_g', gatewayId: ROOM_CACHE_GATEWAY_ID, profile: '', kind: 'group', title: 'Legacy G', timestamp: 1, isArchived: false, hidden: false, pinned: false, unread: false },
+        ];
+      }
+      return [];
+    },
+    writeSessions: async (rows, gwId) => {
+      cacheCalls.writeSessions.push({ gwId, rows });
+    },
+    readAgents: async (gwId) => {
+      if (!gwId) {
+        return [{ name: 'leg_a', displayName: 'Leg A', description: '', model: '', hasAvatar: false, lastSessionLastActive: 1 }];
+      }
+      return [];
+    },
+    writeAgents: async (rows, gwId) => {
+      cacheCalls.writeAgents.push({ gwId, rows });
+    },
+    readAvatars: async (gwId) => {
+      if (!gwId) {
+        return { 'gw_1:bot1': 'data:1', 'gw_disallowed:bot2': 'data:2', plainbot: 'data:3', emptyval: '' };
+      }
+      if (gwId === 'gw_1') {
+        return { 'gw_1:b1': 'v1', 'gw_other:b2': 'v2', b3: 'v3', bad: '' };
+      }
+      return {};
+    },
+    writeAvatars: async (obj, gwId) => {
+      cacheCalls.writeAvatars.push({ gwId, obj });
+    },
+    clearLegacyUnscopedIndexes: async () => {
+      cacheCalls.clearedLegacy += 1;
+    },
+  };
+
+  // Empty gatewayIds with hasConfiguredGateways: true vs false
+  persistMultiGatewaySessionsToCache([], fakeCacheService, 'default', undefined, [], 0, { hasConfiguredGateways: true });
+  persistMultiGatewaySessionsToCache([], fakeCacheService, 'default', undefined, [], 0, { hasConfiguredGateways: false });
+  persistMultiGatewayAgentsToCache([], fakeCacheService, [], 0, { hasConfiguredGateways: true });
+  persistMultiGatewayAgentsToCache([], fakeCacheService, [], 0, { hasConfiguredGateways: false });
+
+  // Avatar storage hydration & merge edge cases
+  const avTarget = new Map();
+  hydrateAvatarCacheFromStorage(avTarget, 'k', ['gw_1'], {
+    hasConfiguredGateways: true,
+    storage: {
+      getItem: () => JSON.stringify({ 'gw_1:bot': 'u1', 'gw_bad:bot': 'u2', plain: 'u3', empty: '' }),
+    },
+  });
+  assert.equal(avTarget.size, 1);
+  hydrateAvatarCacheFromStorage(avTarget, 'k', ['gw_1'], {
+    storage: { getItem: () => '["array"]' },
+  });
+  hydrateAvatarCacheFromStorage(avTarget, 'k', ['gw_1'], {
+    storage: {
+      getItem: () => {
+        throw new Error('denied');
+      },
+    },
+  });
+  mergeAvatarsIntoCache(avTarget, undefined);
+  mergeAvatarsIntoCache(avTarget, { plain: 'v', 'gw_1:ok': 'v2', bad: '' }, { hasConfiguredGateways: true });
+  assert.equal(avTarget.get('gw_1:ok'), 'v2');
+
+  // persistMultiGatewayAvatarsToCache (both hasConfiguredGateways: true and false, throwing setItem)
+  const throwingStore = {
+    setItem: () => {
+      throw new Error('quota');
+    },
+  };
+  persistMultiGatewayAvatarsToCache(
+    new Map([
+      ['gw_1:bot', 'd1'],
+      ['gw_unused:bot', 'd2'],
+      ['unscoped', 'd3'],
+      ['empty', ''],
+    ]),
+    fakeCacheService,
+    'k',
+    ['gw_1'],
+    { hasConfiguredGateways: true, storage: throwingStore },
+  );
+  persistMultiGatewayAvatarsToCache(
+    new Map([
+      ['gw_1:bot', 'd1'],
+      ['empty', ''],
+    ]),
+    fakeCacheService,
+    'k',
+    [],
+    { hasConfiguredGateways: false, storage: throwingStore },
+  );
+
+  // restoreMultiGatewayCacheSnapshot branches
+  assert.deepEqual(
+    await restoreMultiGatewayCacheSnapshot(fakeCacheService, [], undefined, { hasConfiguredGateways: true }),
+    { sessions: [], agents: [], avatars: {} },
+  );
+  const singleSnap = await restoreMultiGatewayCacheSnapshot(fakeCacheService, [], undefined, { hasConfiguredGateways: false });
+  assert.equal(singleSnap.sessions.length, 2);
+
+  const migratedSnap = await restoreMultiGatewayCacheSnapshot(fakeCacheService, ['gw_1']);
+  assert.equal(migratedSnap.sessions.length, 2);
+  assert.equal(migratedSnap.agents.length, 1);
+  assert.equal(migratedSnap.avatars['gw_1:b3'], 'v3');
+  assert.equal(migratedSnap.avatars['gw_1:plainbot'], 'data:3');
+  assert.equal(cacheCalls.clearedLegacy, 1);
+});

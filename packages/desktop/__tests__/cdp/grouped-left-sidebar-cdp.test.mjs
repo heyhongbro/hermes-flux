@@ -11,33 +11,27 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 
 const SVG_DEFAULT_AVA = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="14" fill="#3b82f6"/></svg>');
 const SVG_WANG_AVA = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="14" fill="#10b981"/></svg>');
 
 test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染与截图取证', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) {
-    t.skip('renderer 产物缺失，请先 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   const server = http.createServer((req, res) => {
     let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
@@ -64,68 +58,24 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  const portProbe = http.createServer();
-  await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
-  const cdpPort = portProbe.address().port;
-  await new Promise((r) => portProbe.close(r));
-
-  const tmpUserDataDir = path.resolve(
-    os.tmpdir(),
-    `flux-cdp-grouped-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-  );
-  const proc = spawn(
-    browserPath,
-    [
-      `--remote-debugging-port=${cdpPort}`,
-      '--headless=new',
-      '--disable-gpu',
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--user-data-dir=${tmpUserDataDir}`,
-      '--window-size=1280,820',
-      `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
-    ],
-    { stdio: 'ignore' },
-  );
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
+    windowSize: '1280,820',
+    userDataDirPrefix: 'flux-cdp-grouped',
+  });
 
   let ws = null;
   t.after(async () => {
     try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await new Promise((r) => setTimeout(r, 400));
-        ws.close();
-      }
-    // gate-degrade: CDP 测试退出清理失败不应掩盖主测试结果
-    } catch {}
-    try {
-      proc.kill();
-    // gate-degrade: 进程已退出时 kill 忽略
-    } catch {}
-    try {
       server.close();
     // gate-degrade: HTTP 服务关闭兜底
     } catch {}
-    try {
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    // gate-degrade: 临时 Chrome profile 目录释放锁偶发失败平滑跳过
-    } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const start = Date.now();
-  while (Date.now() - start < 15000 && !wsUrl) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) {
-        const targets = await res.json();
-        const page = targets.find((x) => x.type === 'page' && x.webSocketDebuggerUrl);
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      }
-    // gate-degrade: 等待浏览器调试端口就绪轮询
-    } catch {}
-    if (!wsUrl) await new Promise((r) => setTimeout(r, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP page target 必须可达');
 
   ws = new WebSocket(wsUrl);
@@ -162,6 +112,11 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
   await send('Runtime.enable');
   await send('DOM.enable');
   await send('CSS.enable');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.__hermesSuppressTelemetryPrompt = true;',
+  });
+  await send('Page.reload');
 
   const booted = await (async () => {
     for (let i = 0; i < 60; i++) {
@@ -542,10 +497,9 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
   assert.equal(groupStepInitialCheck.initiallyDisabled, true, '初始未勾选满 2 人时确认按钮必须禁用');
 
   // 多选 2 位成员后等待颜色过渡彻底稳定，在纯净 obsidian-gold 态拍摄 new-chat-dialog.png
-  await evaluate(`(() => {
-    document.querySelector('[data-testid="new-chat-dialog"] [data-new-chat-member="default"]')?.click();
-    document.querySelector('[data-testid="new-chat-dialog"] [data-new-chat-member="arch-wang"]')?.click();
-  })()`);
+  await evaluate(`document.querySelector('[data-testid="new-chat-dialog"] [data-new-chat-member="default"]')?.click()`);
+  await new Promise((r) => setTimeout(r, 80));
+  await evaluate(`document.querySelector('[data-testid="new-chat-dialog"] [data-new-chat-member="arch-wang"]')?.click()`);
   await new Promise((r) => setTimeout(r, 260));
 
   const darkGroupShot = await send('Page.captureScreenshot', { format: 'png' });
@@ -648,11 +602,29 @@ test('grouped-left-sidebar-and-new-chat: 真实 Blink CDP 五场景物理渲染�
     lightScreenshot: 'new-chat-dialog-light.png',
   };
 
-  // Esc 关闭弹窗
-  await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  // Esc 关闭弹窗（先聚焦对话框本体并激活页面焦点，避免 disabled 按钮或 Tooltip 干扰）
+  await send('Page.bringToFront');
+  await evaluate(`(() => {
+    const dlg = document.querySelector('[data-testid="new-chat-dialog"]');
+    dlg?.focus();
+    return Boolean(dlg);
+  })()`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await new Promise((r) => setTimeout(r, 250));
-  const afterEscClosed = await evaluate(`!document.querySelector('[data-testid="new-chat-dialog"]')`);
-  assert.equal(afterEscClosed, true, '按 Esc 必须关闭 NewChatDialog');
+  const escDiag = await evaluate(`(() => {
+    const dlg = document.querySelector('[data-testid="new-chat-dialog"]');
+    const botBtn = dlg?.querySelector('[data-new-chat-bot]');
+    return {
+      open: Boolean(dlg),
+      isNewTaskModalOpen: Boolean(window.__fluxState?.isNewTaskModalOpen),
+      activeTag: document.activeElement?.tagName || '',
+      activeTestId: document.activeElement?.getAttribute?.('data-testid') || '',
+      botBtnDisabled: Boolean(botBtn?.disabled),
+      confirmModal: Boolean(window.__fluxState?.confirmModal),
+    };
+  })()`);
+  assert.equal(!escDiag.open, true, `按 Esc 必须关闭 NewChatDialog: ${JSON.stringify(escDiag)}`);
 
   // 4. grouped-collapsed：grouped 折叠态收拢为 0px
   await evaluate(`(() => {

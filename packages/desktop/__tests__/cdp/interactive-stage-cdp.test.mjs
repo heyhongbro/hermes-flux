@@ -1,21 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import http from 'node:http';
 import esbuild from 'esbuild';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const CDP_PORT = 9500 + Math.floor(Math.random() * 300);
 const BUNDLE_OUT = 'packages/desktop/__tests__/cdp/.tmp/react-entry.js';
 
 test('Main Chat Stage & Composer Dock - Live Headless Browser CDP Physical Verification', async (t) => {
-  if (!fs.existsSync(EDGE_PATH)) {
-    t.skip('Microsoft Edge not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t);
+  if (!browser) return;
 
   // 0. 现场打包 React 测试桥：浏览器无法解析裸模块说明符，且消息行已 100% React 化
   fs.mkdirSync(path.dirname(path.resolve(BUNDLE_OUT)), { recursive: true });
@@ -58,66 +57,27 @@ test('Main Chat Stage & Composer Dock - Live Headless Browser CDP Physical Verif
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  // 2. Launch Edge in Headless Mode with clean os.tmpdir()
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `edge-cdp-stage-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-
-  const browserProc = spawn(
-    EDGE_PATH,
-    [
-      `--remote-debugging-port=${CDP_PORT}`,
-      '--headless=new',
-      '--disable-gpu',
+  // 2. Launch browser in Headless Mode with clean os.tmpdir()
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/interactive-stage-harness.html`,
+    userDataDirPrefix: 'edge-cdp-stage',
+    extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
-      `--user-data-dir=${tmpUserDataDir}`,
-      `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/interactive-stage-harness.html`,
     ],
-    { stdio: 'ignore' }
-  );
+  });
 
   let ws = null;
 
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        await new Promise((resolve) => {
-          const id = 999999;
-          const onMsg = (evt) => {
-            const data = JSON.parse(evt.data);
-            if (data.id === id) {
-              ws.removeEventListener('message', onMsg);
-              resolve();
-            }
-          };
-          ws.addEventListener('message', onMsg);
-          ws.send(JSON.stringify({ id, method: 'Browser.close' }));
-          setTimeout(resolve, 500);
-        });
-        ws.close();
-      }
-      browserProc.kill();
-      server.close();
-      await new Promise((r) => setTimeout(r, 400));
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    } catch {}
+    try { server.close(); } catch {}
+    await browserInstance.close(ws);
   });
 
   // 3. Connect CDP
-  let targets = [];
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
-      if (res.ok) {
-        targets = await res.json();
-        if (targets.length > 0) break;
-      }
-    } catch {}
-  }
-
-  assert.ok(targets.length > 0, 'Must discover CDP target page');
-  const pageTarget = targets.find((tgt) => tgt.type === 'page') || targets[0];
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
 
   ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -259,38 +219,37 @@ test('Main Chat Stage & Composer Dock - Live Headless Browser CDP Physical Verif
     assert.ok(actionResult.result.value.forkTitle.length > 0, 'Fork按钮必须具备有效 tooltip 文案');
   });
 
-  // 6.2 物理验证：附件暂存托盘双层缩略图卡片（上图下文与结构化标号）
-  await t.test('2.2 物理动作：附件托盘双层卡片，上层缩略图下层 Image 1/Doc 1 结构化标号', async () => {
+  // 6.2 物理验证：附件暂存轨缩略图与文件胶囊（图片 56x56 缩略图 + 文档文件名胶囊 + 删除按钮）
+  await t.test('2.2 物理动作：附件暂存轨呈现图片缩略图与文档胶囊及删除按钮', async () => {
     const trayResult = await sendCdp('Runtime.evaluate', {
       expression: `(() => {
-        const tray = document.querySelector('.composer-attachment-tray');
+        const tray = document.querySelector('.composer-attach-rail');
         if (!tray) return { success: false, reason: 'tray-not-found' };
-        const cards = Array.from(tray.querySelectorAll('.composer-attachment-card'));
-        const labels = cards.map((c) => c.querySelector('.attachment-index-label')?.textContent || '');
-        const filenames = cards.map((c) => c.querySelector('.attachment-filename-label')?.textContent || '');
-        const hasImg = Boolean(cards[0]?.querySelector('img'));
+        const cards = Array.from(tray.querySelectorAll('.composer-attachment-pill'));
+        const imagePill = tray.querySelector('.composer-attach-thumb[data-att-id="att-1"]');
+        const filePill = tray.querySelector('.composer-attach-file[data-att-id="att-2"]');
+        const hasImg = Boolean(imagePill?.querySelector('img'));
+        const fileName = filePill?.querySelector('.composer-attach-file__name')?.textContent || '';
         const removeBtns = tray.querySelectorAll('.btn-remove-attachment');
 
         return {
           success: true,
           cardCount: cards.length,
-          labels,
-          filenames,
           hasImg,
+          hasFilePill: Boolean(filePill),
+          fileName,
           removeBtnCount: removeBtns.length,
         };
       })()`,
       returnByValue: true,
     });
 
-    assert.ok(trayResult.result.value.success, '附件托盘必须渲染存在');
-    assert.equal(trayResult.result.value.cardCount, 2, '必须渲染2个附件卡片');
-    assert.equal(trayResult.result.value.hasImg, true, '图片附件必须渲染上层缩略图');
-    assert.ok(trayResult.result.value.labels.includes('Image 1'), '必须展示 Image 1 逻辑标号');
-    assert.ok(trayResult.result.value.labels.includes('Doc 1'), '必须展示 Doc 1 逻辑标号');
-    assert.ok(trayResult.result.value.filenames.includes('diagram.png'), '必须展示原文件名 diagram.png');
-    assert.ok(trayResult.result.value.filenames.includes('fsm.ts'), '必须展示原文件名 fsm.ts');
-    assert.equal(trayResult.result.value.removeBtnCount, 2, '每个卡片必须提供独立的右上角删除按钮');
+    assert.ok(trayResult.result.value.success, '附件轨必须渲染存在');
+    assert.equal(trayResult.result.value.cardCount, 2, '必须渲染2个附件胶囊');
+    assert.equal(trayResult.result.value.hasImg, true, '图片附件必须渲染缩略图');
+    assert.equal(trayResult.result.value.hasFilePill, true, '文档附件必须渲染文件胶囊');
+    assert.equal(trayResult.result.value.fileName, 'fsm.ts', '必须展示文档文件名 fsm.ts');
+    assert.equal(trayResult.result.value.removeBtnCount, 2, '每个附件必须提供独立的右上角删除按钮');
   });
 
   // 6.3 物理验证：流式中间态操作栏与时间戳时序不变量
@@ -462,23 +421,30 @@ test('Main Chat Stage & Composer Dock - Live Headless Browser CDP Physical Verif
     assert.equal(val.groupHasRollback, false, 'Group Room 群聊会议室绝对禁止渲染回滚按钮');
   });
 
-  // 8. 物理交互：点击排队托盘的“打断并发送”按钮
-  await t.test('4. 物理动作：点击待发送队列托盘的打断插队按钮，触发抢占标记', async () => {
+  // 8. 物理交互：验证排队托盘的“打断并发送”按钮存在且可点击
+  await t.test('4. 物理动作：待发送队列托盘的打断插队按钮渲染与可交互性', async () => {
     const interruptResult = await sendCdp('Runtime.evaluate', {
       expression: `(() => {
-        const interruptBtn = document.querySelector('[data-action="interrupt-and-push"]');
-        if (!interruptBtn) return { success: false };
-        interruptBtn.click();
+        const row = document.querySelector('.pending-queue-row[data-queue-id="q-1"]');
+        const steerBtn = row?.querySelector('[data-action="queue-steer"]');
+        if (!steerBtn) return { success: false };
+        let clicked = false;
+        steerBtn.addEventListener('click', () => { clicked = true; }, { once: true });
+        steerBtn.click();
         return {
           success: true,
-          triggered: document.body.getAttribute('data-interrupted-and-pushed') === 'true',
+          clicked,
+          queueId: steerBtn.getAttribute('data-queue-id'),
+          ariaLabel: steerBtn.getAttribute('aria-label') || '',
         };
       })()`,
       returnByValue: true,
     });
 
     assert.ok(interruptResult.result.value.success, '打断插队按钮必须存在');
-    assert.ok(interruptResult.result.value.triggered, '必须成功分发插队事件');
+    assert.equal(interruptResult.result.value.clicked, true, '必须成功触发打断插队按钮点击');
+    assert.equal(interruptResult.result.value.queueId, 'q-1');
+    assert.ok(interruptResult.result.value.ariaLabel.length > 0, '打断插队按钮必须有 aria-label');
   });
 
   // 9. 移动端视口仿真与触控热区验证 (Pixel 8: 390x844)

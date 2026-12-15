@@ -16,30 +16,24 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 
 test('settings-center: 真实产物下的导航、换肤、语言与失败态（出图）', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((candidate) => fs.existsSync(candidate));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) {
-    t.skip('renderer 产物缺失，先 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   const server = http.createServer((req, res) => {
     let reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
@@ -65,52 +59,21 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const serverPort = server.address().port;
 
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const cdpPort = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-
-  const userDataDir = path.resolve(os.tmpdir(), `flux-settings-cdp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(browserPath, [
-    `--remote-debugging-port=${cdpPort}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    `--user-data-dir=${userDataDir}`,
-    '--window-size=1440,900',
-    `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
-  ], { stdio: 'ignore' });
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
+    windowSize: '1440,900',
+    userDataDirPrefix: 'flux-settings-cdp',
+  });
 
   let ws = null;
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        ws.close();
-      }
-    // gate-degrade: 收尾阶段的浏览器关闭失败不应让已完成的断言变成失败
-    } catch {}
-    try { proc.kill(); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline && !wsUrl) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) {
-        const targets = await res.json();
-        const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl);
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      }
-    // gate-degrade: 浏览器启动期 devtools 端口尚未监听，轮询重试是预期路径
-    } catch {}
-    if (!wsUrl) await new Promise((resolve) => setTimeout(resolve, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP page target 必须可达');
 
   ws = new WebSocket(wsUrl);
@@ -166,7 +129,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   const navIds = await evaluate(
     'Array.from(document.querySelectorAll("[data-settings-section]")).map((node) => node.getAttribute("data-settings-section"))',
   );
-  assert.deepEqual(navIds, ['general', 'appearance', 'gateway', 'cloud', 'projects', 'providers', 'agents', 'about']);
+  assert.deepEqual(navIds, ['general', 'appearance', 'gateway', 'projects', 'providers', 'agents', 'about']);
 
   const navText = await evaluate(
     'document.querySelector("[data-settings-section]").closest("nav").textContent',
@@ -180,7 +143,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   })()`);
   assert.equal(emojiFree, true, '导航图标不得是 emoji');
   const iconCount = await evaluate('document.querySelectorAll("[data-settings-section] svg").length');
-  assert.equal(iconCount, 8, '每个导航项必须有一个 lucide SVG 图标');
+  assert.equal(iconCount, 7, '每个导航项必须有一个 lucide SVG 图标');
 
   const settle = async () => {
     await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -293,12 +256,13 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   const providersPanel = await evaluate('document.body.textContent');
   assert.ok(!/jev|agnes-ai|magpie/i.test(providersPanel), '不得出现硬编码的假提供商');
 
-  // 网关页：表单与 Cloud 入口均合并于统一网关页，无独立 cloud 导航项
+  // 网关页：空态入口 + Cloud 卡片合并于统一网关页，无独立 cloud 导航项；点“添加本地/直连网关”可进入连接表单
   await evaluate('document.querySelector("[data-settings-section=gateway]").click()');
-  await waitFor('Boolean(document.getElementById("settings-gateway-url"))', '连接表单出现');
+  await waitFor('Boolean(document.querySelector("[data-testid=gateway-settings-panel]"))', '网关设置面板出现');
   assert.equal(await evaluate('Boolean(document.getElementById("settings-gateway-profile"))'), false, '网关页不应暴露默认 Profile 配置项');
   assert.equal(await evaluate('Boolean(document.querySelector("[data-settings-section=cloud]"))'), false, '导航栏不应再单独出现 cloud 分区');
   assert.equal(await evaluate('Boolean(document.querySelector("[data-testid=gateway-cloud-pitch-card], [data-testid=gateway-cloud-signedin-card]"))'), true, '网关页顶部应展示 Cloud 卡片');
+  await waitFor('Boolean(document.querySelector("[data-testid=gateway-empty-add-direct-btn]") || document.getElementById("settings-gateway-url"))', '直连网关入口或表单出现');
 
   // 截图留证。headless 截图可能返回上一帧，必须先等两帧 rAF + 一次样式提交，
   // 否则会拍到"内容已切换、导航高亮还没重绘"的中间态（实测踩到）。

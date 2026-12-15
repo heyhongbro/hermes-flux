@@ -95,6 +95,55 @@ jobs:
             e2e/l3/test-results
           retention-days: 7
 
+  blink-cdp-ui-suite:
+    name: Blink CDP UI Suite (Desktop + Mobile)
+    needs: scope
+    if: needs.scope.outputs.e2e_browser == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Verify workspace links
+        run: node scripts/gates/verify-workspace-links.mjs
+
+      - name: Build packages & renderer
+        run: npm run build
+
+      - name: Build mobile assets
+        run: npm run build:mobile:assets
+
+      - id: pw-ver
+        name: Resolve Playwright version
+        run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package-lock.json','utf8'));const v=pkg.packages?.['node_modules/@playwright/test']?.version||'1';fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
+
+      - id: pw-cache
+        name: Cache Playwright Chromium browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+
+      - name: Download Playwright Chromium browser (cache miss)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        run: npx playwright install-deps chromium
+
+      - name: Run Blink CDP UI Suite
+        env:
+          CI: 'true'
+        run: npm run test:cdp
+
   real-hermes-gateway-l3:
     name: L3 Real Upstream Hermes Gateway E2E
     needs: scope
@@ -203,6 +252,29 @@ jobs:
           E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
           E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
         run: npm run test:e2e:l3:real
+
+      - name: Run 22-Method Live Gateway RPC Suite against Docker Hermes Gateway (Zero Skip)
+        shell: bash
+        env:
+          E2E_REAL_GATEWAY_URL: http://127.0.0.1:9119
+          E2E_REAL_GATEWAY_USER: admin
+          E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
+          E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
+        run: |
+          set -euo pipefail
+          CONTAINER_PY="$(docker exec hermes-real-gw sh -lc 'readlink -f /proc/1/exe 2>/dev/null || command -v python3 || command -v python')"
+          CONTAINER_REPO="$(docker exec hermes-real-gw "$CONTAINER_PY" -c "import os, tui_gateway; print(os.path.dirname(os.path.dirname(tui_gateway.__file__)))")"
+          CONTAINER_ENTRY="${CONTAINER_REPO}/tui_gateway/entry.py"
+          mkdir -p /tmp/hermes-gw-repo/tui_gateway
+          : > /tmp/hermes-gw-repo/tui_gateway/entry.py
+          printf '%s\n' '#!/usr/bin/env bash' "exec docker exec -i -e HERMES_HOME=/opt/data -e PYTHONPATH=\"$CONTAINER_REPO\" hermes-real-gw \"$CONTAINER_PY\" -u \"$CONTAINER_ENTRY\"" > /tmp/hermes-gw-python.sh
+          chmod +x /tmp/hermes-gw-python.sh
+          TAP_OUT="$(HERMES_GATEWAY_PYTHON=/tmp/hermes-gw-python.sh HERMES_GATEWAY_REPO=/tmp/hermes-gw-repo node --test --test-reporter=tap packages/core/__tests__/rpc/live-gateway-real.test.mjs)"
+          printf '%s\n' "$TAP_OUT"
+          if printf '%s\n' "$TAP_OUT" | grep -qE '^ok [0-9]+ .*# SKIP'; then
+            echo "ERROR: live-gateway-real.test.mjs reported SKIP lines!" >&2
+            exit 1
+          fi
 
       - name: Collect real Gateway & Mock OpenAI logs and cleanup
         if: always()

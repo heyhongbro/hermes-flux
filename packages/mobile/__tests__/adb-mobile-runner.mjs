@@ -4,9 +4,9 @@
  *
  * Modes:
  *   Default: wait for booted emulator, install debug APK, launch MainActivity, verify alive + screencap.
- *   --relay-e2e (or RELAY_E2E=1): additionally runs full end-to-end Relay-Only E2EE verification
- *     inside the real Android WebView via ADB reverse + DevTools CDP (X25519 keygen, Noise_IK tunnel,
- *     httpProxy /api/status, authenticateGateway Cookie/ws-ticket, and relayRpcOpen JSON-RPC ping/pong).
+ *   --relay-e2e (or RELAY_E2E=1): additionally runs full end-to-end OS-locale, UI-driven OTP,
+ *     Mobile Settings language persistence, and real Android WebView UI Relay E2EE chat streaming
+ *     verification via ADB reverse + DevTools CDP (with Log.enable & Runtime.exceptionThrown guard).
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -145,6 +145,8 @@ async function connectCdpPage(cdpPort) {
 
   let seq = 1;
   const pending = new Map();
+  const uncaughtExceptions = [];
+  const logErrors = [];
   const rejectAllPending = (reason) => {
     for (const [id, entry] of pending.entries()) {
       clearTimeout(entry.timer);
@@ -160,12 +162,21 @@ async function connectCdpPage(cdpPort) {
     } catch {
       return;
     }
-    if (msg.id == null) return;
+    if (msg.id == null) {
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const details = msg.params?.exceptionDetails;
+        const text = details?.exception?.description || details?.text || JSON.stringify(details || {});
+        uncaughtExceptions.push(text);
+      } else if (msg.method === 'Log.entryAdded' && msg.params?.entry?.level === 'error') {
+        logErrors.push(`${msg.params.entry.source || 'log'}: ${msg.params.entry.text || ''}`);
+      }
+      return;
+    }
     const entry = pending.get(msg.id);
     if (!entry) return;
     clearTimeout(entry.timer);
     pending.delete(msg.id);
-    if (msg.error) entry.reject(new Error(JSON.stringify(msg.error)));
+    if (msg.error) entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
     else entry.resolve(msg.result);
   });
   ws.addEventListener('close', (ev) => {
@@ -214,11 +225,105 @@ async function connectCdpPage(cdpPort) {
   };
 
   await cdp('Runtime.enable');
-  return { ws, evalExpr };
+  await cdp('Log.enable');
+  return {
+    ws,
+    evalExpr,
+    getExceptions: () => [...uncaughtExceptions],
+    getLogErrors: () => [...logErrors],
+    assertCleanExceptions: (context = 'WebView') => {
+      assert.deepEqual(
+        uncaughtExceptions,
+        [],
+        `Unhandled Runtime.exceptionThrown during ${context}:\n${uncaughtExceptions.join('\n')}`,
+      );
+    },
+  };
+}
+
+async function waitForCondition(cdpClient, expr, desc, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await cdpClient.evalExpr(`Boolean(${expr})`);
+    if (ok) return;
+    await sleep(250);
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
+}
+
+async function clickSelector(cdpClient, selector, timeoutMs = 15_000) {
+  await waitForCondition(
+    cdpClient,
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); return el && !el.disabled && el.offsetParent !== null; })()`,
+    `clickable ${selector}`,
+    timeoutMs,
+  );
+  await cdpClient.evalExpr(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    el.click();
+  })()`);
+}
+
+async function fillInputSelector(cdpClient, selector, value, isTextarea = false) {
+  await waitForCondition(
+    cdpClient,
+    `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+    `input ${selector}`,
+    15_000,
+  );
+  await cdpClient.evalExpr(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    el.focus();
+    const proto = ${isTextarea ? 'HTMLTextAreaElement.prototype' : 'HTMLInputElement.prototype'};
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+    setter.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+}
+
+async function installControlPlaneRewriteHook(cdpClient, localControlPlaneUrl) {
+  await cdpClient.evalExpr(`(() => {
+    const bridge = window.hermesDesktop;
+    if (!bridge || bridge.__cpRewriteInstalled) return;
+    const cpUrl = ${JSON.stringify(localControlPlaneUrl)};
+    const rewriteInput = (input) => {
+      if (!input || typeof input !== 'object') return input;
+      if (!input.controlPlaneUrl || input.controlPlaneUrl === 'https://cloud.hermesflux.com') {
+        return { ...input, controlPlaneUrl: cpUrl };
+      }
+      return input;
+    };
+    for (const fnName of ['relayRequestOtp', 'relayLogin', 'relayVerifyOtp', 'relayCreatePreAuthKey']) {
+      if (typeof bridge[fnName] === 'function') {
+        const orig = bridge[fnName].bind(bridge);
+        bridge[fnName] = (input) => orig(rewriteInput(input));
+      }
+    }
+    bridge.__cpRewriteInstalled = true;
+  })()`);
+}
+
+function assertVisibleMobileLocaleCopy(info, expectedDocLang) {
+  assert.equal(info.docLang, expectedDocLang, `Expected docLang=${expectedDocLang}, got ${JSON.stringify(info)}`);
+  if (expectedDocLang === 'zh-CN') {
+    assert.match(
+      info.ctaText,
+      /登录 \/ 注册 Hermes Flux Cloud/,
+      `Expected Chinese CTA text, got: ${JSON.stringify(info)}`,
+    );
+  } else {
+    assert.match(
+      info.ctaText,
+      /Sign in or Register — Flux Cloud/,
+      `Expected English CTA text, got: ${JSON.stringify(info)}`,
+    );
+  }
 }
 
 async function runRelayWebViewE2E(deviceId) {
-  console.log('8. Running Android WebView Relay-Only E2EE CDP E2E...');
+  console.log('8. Running Android WebView OS-Locale & Real-UI Relay E2EE CDP E2E...');
   const { startRelayE2EStack } = await import('../../../e2e/l3/harness/relay-e2e-stack.mjs');
   const stack = await startRelayE2EStack({
     instanceId: `inst_relay_e2e_${Date.now().toString(36)}`,
@@ -230,6 +335,27 @@ async function runRelayWebViewE2E(deviceId) {
   try {
     runAdb(['reverse', `tcp:${stack.controlPlanePort}`, `tcp:${stack.controlPlanePort}`], { deviceId });
     runAdb(['reverse', `tcp:${stack.popPort}`, `tcp:${stack.popPort}`], { deviceId });
+
+    const triggerOtpViaMobileUi = async (email, expectedDocLang) => {
+      await clickSelector(cdpClient, '[data-testid="onboard-cloud-entry-btn"]');
+      await fillInputSelector(cdpClient, '[data-testid="onboard-cloud-email-input"]', email);
+      await clickSelector(cdpClient, '[data-testid="onboard-send-otp-btn"]');
+      await waitForCondition(
+        cdpClient,
+        `Boolean(document.querySelector('[data-testid="onboard-cloud-otp-verify"]'))`,
+        'onboard-cloud-otp-verify',
+        15_000,
+      );
+      const otpText = await cdpClient.evalExpr(
+        `document.querySelector('[data-testid="onboard-cloud-otp-verify"]')?.innerText || ''`,
+      );
+      if (expectedDocLang === 'zh-CN') {
+        assert.match(otpText, /输入 6 位验证码/, `Expected Chinese OTP verification text, got: ${otpText}`);
+      } else {
+        assert.match(otpText, /Enter 6-digit verification code/, `Expected English OTP verification text, got: ${otpText}`);
+      }
+      cdpClient.assertCleanExceptions(`OTP UI (${expectedDocLang})`);
+    };
 
     const inspectBootLocale = async ({ localeCmd, email }) => {
       const tag = localeCmd ?? 'cold-start';
@@ -248,35 +374,34 @@ async function runRelayWebViewE2E(deviceId) {
           runAdb(['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`], { deviceId });
           cdpClient = await connectCdpPage(cdpPort);
 
-          let ready = false;
-          for (let i = 0; i < 60; i += 1) {
-            ready = Boolean(
-              await cdpClient.evalExpr(
-                "Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && document.readyState === 'complete' && document.documentElement?.dataset?.appHidden !== undefined && document.getElementById('flux-app-root') && !document.querySelector('[data-boot-splash=\"true\"]'))",
-              ),
-            );
-            if (ready) break;
-            await sleep(500);
-          }
-          if (!ready) {
-            throw new Error(`Timed out after 30000ms waiting for WebView DOM & appBootstrap readiness (${tag})`);
-          }
-          console.log(`  [${tag} attempt ${attempt}] WebView DOM ready, inspecting locale & requesting OTP...`);
+          await waitForCondition(
+            cdpClient,
+            "Boolean(window.hermesDesktop?.relayLogin && window.hermesDesktop?.relayRequestOtp && document.readyState === 'complete' && document.documentElement?.dataset?.appHidden !== undefined && document.getElementById('flux-app-root') && !document.querySelector('[data-boot-splash=\"true\"]') && document.querySelector('[data-testid=\"onboard-cloud-entry-btn\"]'))",
+            `WebView DOM & onboarding readiness (${tag})`,
+            30_000,
+          );
+          await installControlPlaneRewriteHook(cdpClient, stack.controlPlaneUrl);
+          console.log(`  [${tag} attempt ${attempt}] WebView DOM ready, inspecting locale & sending OTP via UI...`);
 
-          const info = await cdpClient.evalExpr(`(async () => {
-        const docLang = document.documentElement.lang;
-        const navLang = navigator.language || '';
-        const languages = Array.isArray(navigator.languages) ? navigator.languages : [];
-        const hasSplash = Boolean(document.querySelector('[data-boot-splash="true"]'));
-        const storedLang = localStorage.getItem('hermes_flux_lang');
-        const otpRes = await window.hermesDesktop.relayRequestOtp({
-          email: ${JSON.stringify(email)},
-          controlPlaneUrl: ${JSON.stringify(stack.controlPlaneUrl)},
-          locale: docLang,
-        });
-        return { docLang, navLang, languages, hasSplash, storedLang, otpRes };
-      })()`);
-          console.log(`  [${tag} attempt ${attempt}] Result: nav=${info?.navLang} doc=${info?.docLang} stored=${info?.storedLang} otpOk=${info?.otpRes?.ok}`);
+          const info = await cdpClient.evalExpr(`(() => ({
+            docLang: document.documentElement.lang,
+            navLang: navigator.language || '',
+            languages: Array.isArray(navigator.languages) ? navigator.languages : [],
+            hasSplash: Boolean(document.querySelector('[data-boot-splash="true"]')),
+            storedLang: localStorage.getItem('hermes_flux_lang'),
+            ctaText: (document.querySelector('[data-testid="onboard-cloud-entry-btn"]')?.innerText || '').trim(),
+          }))()`);
+
+          const expectedDoc = localeCmd === null
+            ? (/^zh(?:$|[-_])/i.test(info.navLang) ? 'zh-CN' : 'en-US')
+            : (localeCmd === 'zh-CN' || info.storedLang === 'zh' ? 'zh-CN' : 'en-US');
+          assertVisibleMobileLocaleCopy(info, expectedDoc);
+
+          if (email) {
+            await triggerOtpViaMobileUi(email, info.docLang);
+          }
+          cdpClient.assertCleanExceptions(tag);
+          console.log(`  [${tag} attempt ${attempt}] Result: nav=${info.navLang} doc=${info.docLang} stored=${info.storedLang} cta="${info.ctaText}"`);
           return info;
         } catch (err) {
           const msg = err?.message || String(err);
@@ -294,54 +419,70 @@ async function runRelayWebViewE2E(deviceId) {
       }
     };
 
-    // 0a. Clear app data for clean cold-start Android OS-locale auto-detection check
+    // 0a. Clear app data for clean cold-start Android OS-locale auto-detection + UI OTP check
     runAdb(['shell', 'pm', 'clear', 'com.hermesflux.app'], { deviceId });
     const osLocaleBoot = await inspectBootLocale({ localeCmd: null, email: 'android-en@example.com' });
     const expectedAndroidDefault = /^zh(?:$|[-_])/i.test(osLocaleBoot.navLang) ? 'zh-CN' : 'en-US';
-    assert.equal(
-      osLocaleBoot.docLang,
-      expectedAndroidDefault,
-      `Android WebView cold start must follow OS locale with en-US fallback (${JSON.stringify({ docLang: osLocaleBoot.docLang, navLang: osLocaleBoot.navLang, languages: osLocaleBoot.languages, hasSplash: osLocaleBoot.hasSplash, storedLang: osLocaleBoot.storedLang })})`,
-    );
+    assert.equal(osLocaleBoot.docLang, expectedAndroidDefault);
     assert.equal(osLocaleBoot.storedLang, null, 'Android cold start must not persist hermes_flux_lang');
-    assert.equal(osLocaleBoot.otpRes?.ok, true, 'Android cold-start relayRequestOtp failed');
 
     // 0a2. Switch Android OS/app locale to zh-CN & reopen WITHOUT pm clear
     const zhSwitchBoot = await inspectBootLocale({ localeCmd: 'zh-CN', email: 'android-os-zh@example.com' });
     assert.match(zhSwitchBoot.navLang, /^zh(?:$|[-_])/i, `Expected Android WebView navigator.language zh*, got ${zhSwitchBoot.navLang}`);
-    assert.equal(
-      zhSwitchBoot.docLang,
-      'zh-CN',
-      `Android WebView must switch to zh-CN after OS locale change (${JSON.stringify(zhSwitchBoot)})`,
-    );
+    assert.equal(zhSwitchBoot.docLang, 'zh-CN');
     assert.equal(zhSwitchBoot.storedLang, null);
-    assert.equal(zhSwitchBoot.otpRes?.ok, true, 'Android OS-zh relayRequestOtp failed');
 
     // 0a3. Switch Android OS/app locale to unsupported ja-JP & reopen WITHOUT pm clear -> English fallback
     const jaSwitchBoot = await inspectBootLocale({ localeCmd: 'ja-JP', email: 'android-os-ja@example.com' });
     assert.match(jaSwitchBoot.navLang, /^ja(?:$|[-_])/i, `Expected Android WebView navigator.language ja*, got ${jaSwitchBoot.navLang}`);
-    assert.equal(
-      jaSwitchBoot.docLang,
-      'en-US',
-      `Android WebView must fall back to en-US for unsupported ja-JP (${JSON.stringify(jaSwitchBoot)})`,
-    );
+    assert.equal(jaSwitchBoot.docLang, 'en-US');
     assert.equal(jaSwitchBoot.storedLang, null);
-    assert.equal(jaSwitchBoot.otpRes?.ok, true, 'Android OS-ja relayRequestOtp failed');
 
-    // 0b. Persist manual zh override across full Android Activity restart under en-US locale
-    await cdpClient.evalExpr("localStorage.setItem('hermes_flux_lang', 'zh');");
+    // 0b. Switch language manually via Mobile Settings UI -> General -> Language & persist across Activity restart under en-US
+    await clickSelector(cdpClient, '[data-testid="mobile-onboarding-settings-btn"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`,
+      'mobile settings open',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-row-general"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelectorAll('.m-settings-lang-pills button').length >= 2`,
+      'mobile language pills',
+      10_000,
+    );
+    await cdpClient.evalExpr(`(() => {
+      const btns = Array.from(document.querySelectorAll('.m-settings-lang-pills button'));
+      const zhBtn = btns.find((b) => /中文/.test(b.innerText)) || btns[0];
+      zhBtn.click();
+    })()`);
+    await waitForCondition(
+      cdpClient,
+      `document.documentElement.lang === 'zh-CN' && /语言/.test(document.querySelector('.m-settings-page')?.innerText || '')`,
+      'mobile settings Chinese copy after UI switch',
+      10_000,
+    );
+    cdpClient.assertCleanExceptions('mobile settings language switch');
+
     runAdb(['shell', 'input', 'keyevent', 'KEYCODE_HOME'], { deviceId });
     await sleep(1500);
     const zhOverrideCheck = await inspectBootLocale({ localeCmd: 'en-US', email: 'android-zh@example.com' });
-    assert.equal(zhOverrideCheck.docLang, 'zh-CN', 'Android WebView manual zh preference must persist over OS locale');
-    assert.equal(zhOverrideCheck.otpRes?.ok, true, 'Android zh relayRequestOtp failed');
+    assert.equal(zhOverrideCheck.docLang, 'zh-CN', 'Android WebView manual UI zh preference must persist over OS locale');
+    assert.equal(zhOverrideCheck.storedLang, 'zh');
+
     const otpStats = stack.getStats().otpRequests;
-    assert.equal(otpStats.length, 4, `Expected 4 Android OTP requests, got ${otpStats.length}`);
+    assert.equal(otpStats.length, 4, `Expected 4 Android UI OTP requests, got ${otpStats.length}`);
     assert.deepEqual(
-      otpStats.map((r) => r.resolvedLocale),
-      [expectedAndroidDefault, 'zh-CN', 'en-US', 'zh-CN'],
+      otpStats.map((r) => ({ locale: r.locale, acceptLanguage: r.acceptLanguage, resolvedLocale: r.resolvedLocale })),
+      [expectedAndroidDefault, 'zh-CN', 'en-US', 'zh-CN'].map((loc) => ({
+        locale: loc,
+        acceptLanguage: loc,
+        resolvedLocale: loc,
+      })),
     );
-    console.log('  ✔ Android WebView OS-locale switch & OTP localization E2E PASSED:', {
+    console.log('  ✔ Android WebView OS-locale switch & real-UI OTP localization E2E PASSED:', {
       coldStart: `${osLocaleBoot.navLang}->${osLocaleBoot.docLang}`,
       zhSwitch: `${zhSwitchBoot.navLang}->${zhSwitchBoot.docLang}`,
       jaSwitch: `${jaSwitchBoot.navLang}->${jaSwitchBoot.docLang}`,
@@ -358,108 +499,78 @@ async function runRelayWebViewE2E(deviceId) {
       'Android Capacitor bridge must not rewrite synthetic relay WS URLs to local WS proxy',
     );
 
-    // 2. Authenticate + connect E2EE tunnel + verify HTTP status & JSON-RPC ping/pong
-    const result = await cdpClient.evalExpr(`(async () => {
-      await window.hermesDesktop.relayLogout().catch(() => {});
-      const login = await window.hermesDesktop.relayLogin({
-        email: ${JSON.stringify(stack.email)},
-        password: ${JSON.stringify(stack.password)},
-        controlPlaneUrl: ${JSON.stringify(stack.controlPlaneUrl)},
-      });
-      if (!login?.ok) throw new Error('relayLogin failed: ' + JSON.stringify(login));
+    // 2. Full real Android WebView UI Relay-Only E2E: Cloud login -> Gateway credential auth -> Send message -> Stream echo
+    await clickSelector(cdpClient, '[data-testid="onboard-switch-pass-btn"]');
+    await fillInputSelector(cdpClient, '[data-testid="onboard-cloud-email-input"]', stack.email);
+    await fillInputSelector(cdpClient, '[data-testid="onboard-cloud-password-input"]', stack.password);
+    await clickSelector(cdpClient, '[data-testid="onboard-cloud-login-btn"]');
 
-      const conn = await window.hermesDesktop.relayConnectInstance({
-        instanceId: ${JSON.stringify(stack.instanceId)},
-      });
-      if (!conn?.ok) throw new Error('relayConnectInstance failed: ' + JSON.stringify(conn));
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('[data-testid="onboard-gateway-login"]'))`,
+      'onboard-gateway-login screen after Cloud login',
+      20_000,
+    );
+    await fillInputSelector(cdpClient, '[data-testid="onboard-gw-user-input"]', stack.gatewayUsername);
+    await fillInputSelector(cdpClient, '[data-testid="onboard-gw-pass-input"]', stack.gatewayPassword);
+    await clickSelector(cdpClient, '[data-testid="onboard-gw-submit-btn"]');
 
-      const origin = conn.gatewayUrl;
-      const status = await window.hermesDesktop.httpProxy({
-        baseUrl: origin,
-        path: '/api/status',
-        method: 'GET',
-      });
+    await waitForCondition(
+      cdpClient,
+      `!document.querySelector('[data-testid="mobile-onboarding-page"]')`,
+      'mobile onboarding dismissal after gateway auth',
+      25_000,
+    );
 
-      const auth = await window.hermesDesktop.authenticateGateway({
-        url: origin,
-        username: ${JSON.stringify(stack.gatewayUsername)},
-        password: ${JSON.stringify(stack.gatewayPassword)},
-      });
-      if (!auth?.ok || !auth?.ticket) {
-        throw new Error('authenticateGateway failed: ' + JSON.stringify(auth));
-      }
+    // Dismiss telemetry modal if shown after onboarding
+    const hasTelemetryDecline = await cdpClient.evalExpr(
+      `Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`,
+    );
+    if (hasTelemetryDecline) {
+      await clickSelector(cdpClient, '[data-testid="telemetry-consent-decline"]');
+      await waitForCondition(
+        cdpClient,
+        `!document.querySelector('[data-testid="telemetry-consent-modal"]')`,
+        'telemetry modal dismissal',
+        5_000,
+      );
+    }
 
-      const rawWsUrl = origin.replace(/^https:/, 'wss:') + '/api/ws?ticket=' + encodeURIComponent(auth.ticket);
-      const effectiveWsUrl = window.hermesDesktop.proxyWebSocketUrl(rawWsUrl);
-      if (effectiveWsUrl !== rawWsUrl) {
-        throw new Error('Expected synthetic WS URL unchanged, got: ' + effectiveWsUrl);
-      }
+    // Enter a real session row on Mobile Home screen and send a real chat prompt
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]'))`,
+      'mobile home session/bot row',
+      20_000,
+    );
+    await clickSelector(cdpClient, 'button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]');
 
-      const rpc = await new Promise((resolve) => {
-        let done = false;
-        let targetId = null;
-        const earlyBySocket = new Map();
-        const trace = [];
-        const finish = (out) => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          try { off?.(); } catch {}
-          resolve({ ...out, trace });
-        };
-        const timer = setTimeout(() => finish({ ok: false, error: 'RPC timeout' }), 15000);
-        const handleEv = (ev) => {
-          trace.push({ socketId: ev.socketId, kind: ev.kind, message: ev.message, data: ev.data ? String(ev.data).slice(0, 160) : undefined });
-          if (ev.kind === 'open') {
-            window.hermesDesktop.relayRpcSend(
-              ev.socketId,
-              JSON.stringify({ jsonrpc: '2.0', id: 'adb-ping-1', method: 'ping' }),
-            );
-          } else if (ev.kind === 'message') {
-            let parsed = null;
-            try { parsed = JSON.parse(ev.data); } catch {}
-            if (parsed && parsed.id === 'adb-ping-1') {
-              finish({ ok: true, parsed });
-              try { window.hermesDesktop.relayRpcClose(ev.socketId); } catch {}
-            }
-          } else if (ev.kind === 'error' || ev.kind === 'close') {
-            finish({ ok: false, stage: ev.kind, message: ev.message });
-          }
-        };
-        const off = window.hermesDesktop.onRelayRpcEvent((ev) => {
-          if (targetId === null) {
-            const list = earlyBySocket.get(ev.socketId) || [];
-            list.push(ev);
-            earlyBySocket.set(ev.socketId, list);
-            return;
-          }
-          if (ev.socketId !== targetId) return;
-          handleEv(ev);
-        });
-        window.hermesDesktop.relayRpcOpen(effectiveWsUrl).then((sid) => {
-          targetId = sid;
-          const queued = earlyBySocket.get(sid) || [];
-          earlyBySocket.clear();
-          for (const ev of queued) handleEv(ev);
-        }).catch((err) => {
-          finish({ ok: false, stage: 'relayRpcOpen', error: err?.message || String(err) });
-        });
-      });
+    await waitForCondition(
+      cdpClient,
+      `(() => { const el = document.querySelector('#mobile-stage-prompt-input'); return el && !el.disabled; })()`,
+      'enabled #mobile-stage-prompt-input',
+      20_000,
+    );
+    const probePrompt = 'Ping Android WebView Relay UI E2E';
+    await fillInputSelector(cdpClient, '#mobile-stage-prompt-input', probePrompt, true);
+    await clickSelector(cdpClient, '.m-composer__send-btn[data-ready="true"]', 10_000);
 
-      await window.hermesDesktop.relayLogout().catch(() => {});
-      return { status, authOk: auth.ok, rpc };
-    })()`, 45_000);
-
-    assert.equal(result.status?.overall, 'ok', 'httpProxy(/api/status) over Android Relay tunnel failed');
-    assert.equal(result.authOk, true, 'authenticateGateway over Android Relay tunnel failed');
-    assert.equal(result.rpc?.ok, true, `Android relayRpcOpen JSON-RPC failed: ${JSON.stringify(result.rpc)}`);
-    assert.deepEqual(result.rpc?.parsed?.result, { pong: true });
+    await waitForCondition(
+      cdpClient,
+      `String(document.querySelector('#conversation-stream')?.innerText || '').includes('L3 Echo [RelayE2E]: Ping Android WebView Relay UI E2E')`,
+      'streaming echo in Android WebView #conversation-stream',
+      30_000,
+    );
+    cdpClient.assertCleanExceptions('Android WebView Relay UI chat E2E');
 
     const stats = stack.getStats();
+    assert.ok(stats.logins >= 1, `Expected >=1 Cloud login, got ${stats.logins}`);
+    assert.ok(stats.assigns >= 1, `Expected >=1 scheduler assign, got ${stats.assigns}`);
     assert.equal(stats.noiseHandshakes, 1, 'Expected 1 Noise_IK handshake on POP');
-    assert.ok(stats.httpRequests >= 3, `Expected >=3 tunneled HTTP requests, got ${stats.httpRequests}`);
+    assert.ok(stats.httpRequests >= 2, `Expected >=2 tunneled HTTP requests, got ${stats.httpRequests}`);
     assert.ok(stats.wsOpens >= 1, `Expected >=1 tunneled WS open, got ${stats.wsOpens}`);
-    console.log('  ✔ Android WebView Relay-Only E2EE CDP check PASSED:', stats);
+    assert.ok(stats.wsMessages >= 1, `Expected >=1 tunneled WS message, got ${stats.wsMessages}`);
+    console.log('  ✔ Android WebView Real-UI Relay-Only E2EE + Chat Stream check PASSED:', stats);
   } finally {
     try { cdpClient?.ws?.close(); } catch {}
     try { runAdb(['shell', 'cmd', 'locale', 'set-app-locales', 'com.hermesflux.app', '--user', 'current', '--locales', ''], { deviceId }); } catch {}

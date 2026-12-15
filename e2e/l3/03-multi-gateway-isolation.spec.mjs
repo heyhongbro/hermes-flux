@@ -38,7 +38,7 @@ test.describe('L3 03 · Multi-Gateway Avatar Isolation & Disabled Entity Hiding'
     await gwB?.close();
   });
 
-  test('dual gateways with colliding default profiles isolate avatars and immediately hide/restore sessions on disable/enable', async ({ page }) => {
+  test('dual gateways isolate avatars and routing, safely degrade when active gateway is disabled, and persist across reload', async ({ page }) => {
     const guard = attachPageErrorGuard(page);
     try {
       await connectFirstDirectGateway(page, live.baseUrl, gwA);
@@ -67,7 +67,38 @@ test.describe('L3 03 · Multi-Gateway Avatar Isolation & Disabled Entity Hiding'
       expect(avatarMeta[1].complete && avatarMeta[1].naturalWidth > 0).toBe(true);
       expect(avatarMeta[0].src).not.toEqual(avatarMeta[1].src);
 
-      // Disable Beta Node in Settings -> 网关
+      // Cross-gateway routing isolation: send a prompt on gwA, then on gwB, verify strict isolation
+      gwA.resetRequestCounts();
+      gwB.resetRequestCounts();
+
+      const alphaSess = leftRail.locator('.session-item', { hasText: 'AlphaGW Active Session' }).first();
+      await alphaSess.click();
+      await expect(page.locator('#conversation-stream')).toContainText('Initial reply from AlphaGW', {
+        timeout: 15_000,
+      });
+      await page.locator('#dock-prompt-input').fill('Ping Alpha Only');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [AlphaGW]: Ping Alpha Only', {
+        timeout: 15_000,
+      });
+      expect(gwA.getRequestCounts().rpcCalls.filter((m) => m === 'prompt.submit').length).toBe(1);
+      expect(gwB.getRequestCounts().rpcCalls.filter((m) => m === 'prompt.submit').length).toBe(0);
+
+      const betaSess = leftRail.locator('.session-item', { hasText: 'BetaGW Active Session' }).first();
+      await betaSess.click();
+      await expect(page.locator('#conversation-stream')).toContainText('Initial reply from BetaGW', {
+        timeout: 15_000,
+      });
+      await expect(page.locator('#conversation-stream')).not.toContainText('Ping Alpha Only');
+      await page.locator('#dock-prompt-input').fill('Ping Beta Only');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [BetaGW]: Ping Beta Only', {
+        timeout: 15_000,
+      });
+      expect(gwB.getRequestCounts().rpcCalls.filter((m) => m === 'prompt.submit').length).toBe(1);
+      expect(gwA.getRequestCounts().rpcCalls.filter((m) => m === 'prompt.submit').length).toBe(1);
+
+      // While actively viewing BetaGW's session, disable Beta Node -> safe degradation without crash/onboarding/disabled pill
       await openDesktopGatewaySettings(page);
       const items = page.locator('[data-testid^="gateway-item-"]');
       await expect(items).toHaveCount(2);
@@ -77,18 +108,46 @@ test.describe('L3 03 · Multi-Gateway Avatar Isolation & Disabled Entity Hiding'
       await expect(betaSwitch).toHaveAttribute('aria-checked', 'false');
       await closeSettingsDialog(page);
 
-      // BetaGW sessions must disappear immediately while AlphaGW remains visible
       await expect(leftRail).not.toContainText('BetaGW Active Session');
       await expect(leftRail).toContainText('AlphaGW Active Session');
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0);
+      await expect(page.locator('.conn-pill[data-phase="disabled"]')).toHaveCount(0);
+      await expect(page.locator('#dock-prompt-input')).toBeDisabled({ timeout: 10_000 });
 
-      // Re-enable Beta Node -> sessions & BOT restore
+      // Clicking AlphaGW session safely recovers interactive composer while Beta Node stays disabled
+      await leftRail.locator('.session-item', { hasText: 'AlphaGW Active Session' }).first().click();
+      await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [AlphaGW]: Ping Alpha Only', {
+        timeout: 15_000,
+      });
+      await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 15_000 });
+
+      // Reload persists disabled state of Beta Node and active AlphaGW
+      await page.reload();
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+      await expect(leftRail).toContainText('AlphaGW Active Session', { timeout: 15_000 });
+      await expect(leftRail).not.toContainText('BetaGW Active Session');
+
+      // Re-enable Beta Node -> sessions & BOT restore -> reload preserves both gateways and BetaGW chat history
       await openDesktopGatewaySettings(page);
-      await betaSwitch.click();
-      await expect(betaSwitch).toHaveAttribute('aria-checked', 'true');
+      const betaSwitchAfterReload = page
+        .locator('[data-testid^="gateway-item-"]')
+        .filter({ hasText: 'Beta Node' })
+        .locator('[data-testid^="gateway-enable-switch-"]');
+      await expect(betaSwitchAfterReload).toHaveAttribute('aria-checked', 'false');
+      await betaSwitchAfterReload.click();
+      await expect(betaSwitchAfterReload).toHaveAttribute('aria-checked', 'true');
       await closeSettingsDialog(page);
 
       await expect(leftRail).toContainText('BetaGW Active Session', { timeout: 15_000 });
       await expect(leftRail).toContainText('AlphaGW Active Session');
+
+      await page.reload();
+      await expect(leftRail).toContainText('AlphaGW Active Session', { timeout: 15_000 });
+      await expect(leftRail).toContainText('BetaGW Active Session', { timeout: 15_000 });
+      await leftRail.locator('.session-item', { hasText: 'BetaGW Active Session' }).first().click();
+      await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [BetaGW]: Ping Beta Only', {
+        timeout: 15_000,
+      });
 
       guard.assertClean();
     } finally {

@@ -49,16 +49,28 @@ const SHARED_BUILD_AND_LINK_PATTERNS = [
   'scripts/gates/verify-workspace-links.mjs',
 ];
 
+const GATE_SELF_TRIGGER_PATTERNS = [
+  'scripts/gates/detect-ci-scope.mjs',
+  'scripts/gates/lib/test-targets.mjs',
+];
+
 const REAL_GATEWAY_PATTERNS = [
-  /^packages\/core\/src\/(?:gateway|rpc|relay|models|profile|session|turn)\//,
+  /^packages\/core\/src\/(?:gateway|rpc|relay|models|profile|session|turn|cache|coalesce|agent)\//,
   'packages/core/src/index.ts',
   'scripts/start-browser-live.mjs',
   /^scripts\/lib\//,
-  /^packages\/desktop\/src\/renderer\/stream\//,
+  /^packages\/desktop\/src\/renderer\/(?:stream|gateway)\//,
   'packages/desktop/src/renderer/gatewayConnection.ts',
   'packages/desktop/src/renderer/index.ts',
+  'packages/desktop/src/renderer/state/appState.ts',
+  'packages/desktop/src/renderer/bootstrap/appBootstrap.ts',
   'packages/desktop/src/renderer/services/turnExecutionService.ts',
   'packages/desktop/src/renderer/services/messageLoadingService.ts',
+  'packages/desktop/src/renderer/services/profileManagementService.ts',
+  'packages/desktop/src/renderer/services/sessionOperationService.ts',
+  'packages/desktop/src/renderer/services/settingsDataService.ts',
+  'packages/desktop/src/renderer/services/settingsGatewayActions.ts',
+  'packages/desktop/src/renderer/services/messageResolver.ts',
   'packages/desktop/src/renderer/events/conversationStreamController.ts',
   'packages/desktop/src/renderer/events/onboardingController.ts',
   'packages/desktop/scripts/build.mjs',
@@ -67,7 +79,9 @@ const REAL_GATEWAY_PATTERNS = [
   'packages/ui/src/index.ts',
   /^e2e\/l3\//,
   ...SHARED_BUILD_AND_LINK_PATTERNS,
+  ...GATE_SELF_TRIGGER_PATTERNS,
   '.github/workflows/e2e-common.yml',
+  '.github/workflows/nightly.yml',
 ];
 
 const DESKTOP_E2E_PATTERNS = [
@@ -78,18 +92,28 @@ const DESKTOP_E2E_PATTERNS = [
   /^scripts\/e2e\/run-electron-[^/]+\.mjs$/,
   /^e2e\/l3\/harness\//,
   ...SHARED_BUILD_AND_LINK_PATTERNS,
+  ...GATE_SELF_TRIGGER_PATTERNS,
   '.github/workflows/e2e-os-shells.yml',
+  '.github/workflows/nightly.yml',
 ];
 
 const MACOS_E2E_PATTERNS = [
-  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater)\.ts$/,
+  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
   /^packages\/desktop\/src\/preload\//,
   /^packages\/desktop\/build\//,
   'packages/desktop/electron-builder.json',
   /^packages\/desktop\/scripts\/(?:package-mac|desktop-signing-config)\.mjs$/,
+  'packages/desktop/src/renderer/state/appState.ts',
+  'packages/desktop/src/renderer/bootstrap/appBootstrap.ts',
+  /^packages\/core\/src\/(?:relay|rpc)\//,
   /^packages\/ui\/src\/i18n\//,
+  /^packages\/ui\/src\/components-react\/onboarding\//,
   /^scripts\/e2e\/run-electron-[^/]+\.mjs$/,
   'package.json',
+  'package-lock.json',
+  ...GATE_SELF_TRIGGER_PATTERNS,
+  '.github/workflows/e2e-os-shells.yml',
+  '.github/workflows/nightly.yml',
 ];
 
 const ANDROID_E2E_PATTERNS = [
@@ -111,7 +135,9 @@ const ANDROID_E2E_PATTERNS = [
   'e2e/l3/harness/relay-e2e-stack.mjs',
   'e2e/l3/harness/ephemeral-gateway-harness.mjs',
   ...SHARED_BUILD_AND_LINK_PATTERNS,
+  ...GATE_SELF_TRIGGER_PATTERNS,
   '.github/workflows/e2e-os-shells.yml',
+  '.github/workflows/nightly.yml',
 ];
 
 const IOS_E2E_PATTERNS = [
@@ -121,7 +147,18 @@ const IOS_E2E_PATTERNS = [
   /^packages\/mobile\/scripts\/(?:prepare-assets|build-ios|ios-signing-config)\.mjs$/,
   /^packages\/mobile\/src\//,
   /^packages\/ui\/src\/i18n\//,
+  'packages/ui/src/index.ts',
+  'packages/core/src/index.ts',
+  'packages/desktop/src/renderer/state/appState.ts',
+  'packages/desktop/src/renderer/bootstrap/appBootstrap.ts',
+  'packages/desktop/src/renderer/index.ts',
+  'packages/desktop/scripts/build.mjs',
+  'package.json',
+  'package-lock.json',
   'scripts/e2e/run-ios-sim-locale-e2e.mjs',
+  ...GATE_SELF_TRIGGER_PATTERNS,
+  '.github/workflows/e2e-os-shells.yml',
+  '.github/workflows/nightly.yml',
 ];
 
 const UI_PREVIEW_PATTERNS = [
@@ -129,6 +166,7 @@ const UI_PREVIEW_PATTERNS = [
   /^packages\/desktop\/src\/renderer\//,
   /^packages\/mobile\/src\//,
   /^scripts\/preview\//,
+  ...GATE_SELF_TRIGGER_PATTERNS,
   '.github/workflows/pr-ui-preview.yml',
 ];
 

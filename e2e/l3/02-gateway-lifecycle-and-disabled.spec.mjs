@@ -46,11 +46,21 @@ test.describe('L3 02 · Gateway Lifecycle, All-Disabled Guard & Last Gateway Del
       await expect(disabledPill).not.toContainText(/连接已断开|disconnected/i);
       await expect(disabledPill).not.toContainText(/重试|Retry/i);
 
-      // 3. Reset request counters & wait past reconnect backoff window to prove zero unsolicited reconnects
+      // 3. Reset request counters & reload while disabled -> deterministic persistence with zero connection attempts
       gw.resetRequestCounts();
-      await page.waitForTimeout(2500);
-      await expect(disabledPill).toBeVisible();
+      const persistedDisabled = await page.evaluate(() => {
+        const raw = localStorage.getItem('hermes_flux_gateways_v1');
+        return raw ? JSON.parse(raw) : [];
+      });
+      expect(Array.isArray(persistedDisabled) && persistedDisabled[0]?.enabled === false).toBe(true);
+
+      await page.reload();
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0);
+      await expect(disabledPill).toBeVisible({ timeout: 15_000 });
+      await expect(disabledPill).toContainText(/所有网关已停用|All gateways disabled/i);
+      await expect(page.locator('#dock-prompt-input')).toHaveCount(0);
       const countsWhileDisabled = gw.getRequestCounts();
+      expect(countsWhileDisabled.status).toBe(0);
       expect(countsWhileDisabled.login).toBe(0);
       expect(countsWhileDisabled.wsTicket).toBe(0);
       expect(countsWhileDisabled.wsConnect).toBe(0);

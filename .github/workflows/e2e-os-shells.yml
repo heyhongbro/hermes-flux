@@ -79,13 +79,14 @@ jobs:
       - name: Build mobile assets
         run: npm run build:mobile:assets
 
-      - name: Run Electron Relay-Only & OS-Locale E2E (Linux xvfb)
+      - name: Run Electron Relay-Only, OS-Locale & Telemetry Smoke E2E (Linux xvfb)
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           set -euo pipefail
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-os-locale-e2e.mjs
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
 
       - name: Run Electron Relay-Only E2E (Windows)
         if: matrix.os == 'windows-latest'
@@ -94,6 +95,10 @@ jobs:
       - name: Run Electron OS-Locale E2E (Windows)
         if: matrix.os == 'windows-latest'
         run: node scripts/e2e/run-electron-os-locale-e2e.mjs
+
+      - name: Run Electron Telemetry Smoke E2E (Windows)
+        if: matrix.os == 'windows-latest'
+        run: node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
 
   electron-macos:
     name: Relay E2E · Electron (macos-latest)
@@ -132,12 +137,13 @@ jobs:
       - name: Build mobile assets
         run: npm run build:mobile:assets
 
-      - name: Run Electron Relay-Only & OS-Locale E2E (macOS)
+      - name: Run Electron Relay-Only, OS-Locale & Telemetry Smoke E2E (macOS)
         shell: bash
         run: |
           set -euo pipefail
           node scripts/e2e/run-electron-relay-e2e.mjs
           node scripts/e2e/run-electron-os-locale-e2e.mjs
+          node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
 
   android-emulator:
     name: Relay E2E · Android Emulator (WebView CDP)
@@ -187,7 +193,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run Android Emulator Relay-Only CDP E2E
+      - name: Run Android Emulator Relay-Only CDP & Telemetry E2E
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -196,7 +202,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
           disable-animations: true
-          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e
+          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
 
       - name: Upload Android emulator screenshot
         if: always()

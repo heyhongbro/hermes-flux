@@ -1,20 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import esbuild from 'esbuild';
-
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const CDP_PORT = 9338;
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance Test', async (t) => {
-  if (!fs.existsSync(EDGE_PATH)) {
-    t.skip('Microsoft Edge not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t);
+  if (!browser) return;
 
   // 0. 现场打包渲染器：壳层与左轨依赖 react，浏览器无法解析裸模块说明符
   const bundleOut = path.resolve('packages/desktop/__tests__/cdp/.tmp/e2e-entry.js');
@@ -58,68 +56,25 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  // 2. Launch Edge in Headless Mode with remote debugging port
-  const tmpUserDataDir = path.resolve(
-    os.tmpdir(),
-    `edge-cdp-accept-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-  );
-
-  const browserProc = spawn(
-    EDGE_PATH,
-    [
-      `--remote-debugging-port=${CDP_PORT}`,
-      '--headless=new',
-      '--disable-gpu',
-      `--user-data-dir=${tmpUserDataDir}`,
-      `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/e2e-acceptance-harness.html`,
-    ],
-    { stdio: 'ignore' }
-  );
+  // 2. Launch browser in Headless Mode with remote debugging port
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/e2e-acceptance-harness.html`,
+    userDataDirPrefix: 'edge-cdp-accept',
+  });
 
   let ws = null;
 
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        await new Promise((resolve) => {
-          const id = 999999;
-          const onMsg = (evt) => {
-            const data = JSON.parse(evt.data);
-            if (data.id === id) {
-              ws.removeEventListener('message', onMsg);
-              resolve();
-            }
-          };
-          ws.addEventListener('message', onMsg);
-          ws.send(JSON.stringify({ id, method: 'Browser.close' }));
-          setTimeout(resolve, 500);
-        });
-        ws.close();
-      }
-      browserProc.kill();
-      server.close();
-      await new Promise((r) => setTimeout(r, 400));
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    } catch {}
+    try { server.close(); } catch {}
+    await browserInstance.close(ws);
   });
 
   // 3. Connect CDP WebSocket
-  let targets = [];
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
-      if (res.ok) {
-        targets = await res.json();
-        if (targets.length > 0) break;
-      }
-    } catch {}
-  }
-
-  assert.ok(targets.length > 0, 'Browser must respond on CDP port');
-  const pageTarget = targets.find(
-    (t) => t.type === 'page' && t.url.includes('e2e-acceptance-harness.html')
-  );
+  const pageTarget = await waitForCdpTarget({
+    cdpPort: browserInstance.cdpPort,
+    predicate: (target) => target.url.includes('e2e-acceptance-harness.html'),
+  });
   assert.ok(pageTarget, 'Must find exact page target');
   const wsUrl = pageTarget.webSocketDebuggerUrl;
 
@@ -163,20 +118,26 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
     await new Promise((r) => setTimeout(r, 100));
   }
 
-  await t.test('1. CDP 物理验证: 顶栏纯净骨架、微轨头像与抽屉纯净架构渲染', async () => {
+  await t.test('1. CDP 物理验证: 顶栏纯净骨架与分组左轨纯净架构渲染', async () => {
     const res = await cdpCall('Runtime.evaluate', {
       expression: `(() => {
         const titlebar = document.querySelector('.flux-titlebar');
         const badge = document.querySelector('.session-workspace-badge');
-        const stationRail = document.getElementById('flux-station-rail');
-        const primaryCard = document.querySelector('.rail-primary-agent-card');
+        const leftRail = document.getElementById('flux-left-rail');
+        const toggleLeftRailBtn = document.getElementById('toggle-left-rail-btn');
+        const settingsBtn = document.getElementById('btn-open-settings');
+        const searchInput = document.getElementById('session-search-input');
+        const botRow = document.querySelector('.rail-grouped-bot-row');
         const botTrigger = document.getElementById('rail-bots-accordion-trigger');
         return {
           hasTitlebar: Boolean(titlebar),
           hasBadge: Boolean(badge),
-          hasStationRail: Boolean(stationRail),
-          hasPrimaryCard: Boolean(primaryCard),
-          hasOldBotTrigger: Boolean(botTrigger),
+          hasLeftRail: Boolean(leftRail),
+          hasToggleLeftRailBtn: Boolean(toggleLeftRailBtn),
+          hasSettingsBtn: Boolean(settingsBtn),
+          hasSearchInput: Boolean(searchInput),
+          hasBotRow: Boolean(botRow),
+          hasGroupedBotsTrigger: Boolean(botTrigger),
         };
       })()`,
       returnByValue: true,
@@ -186,9 +147,12 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
     assert.equal(info.hasTitlebar, true, '顶栏必须真实渲染（生产 React 版 .flux-titlebar）');
     // 顶栏 Workspace 徽章随字符串模板整体下线：生产 React 顶栏不承载该身份面，回归即双重真值。
     assert.equal(info.hasBadge, false, '顶栏严禁渲染已下线的 Workspace 徽章');
-    assert.equal(info.hasStationRail, true, '界面必须常驻 52px 物理微轨');
-    assert.equal(info.hasPrimaryCard, true, '抽屉第一行必须渲染当前选中的核心 Agent 大卡片');
-    assert.equal(info.hasOldBotTrigger, false, '抽屉内严格禁止存在旧有的智能体(N)折叠行');
+    assert.equal(info.hasLeftRail, true, '左侧栏 #flux-left-rail 必须渲染');
+    assert.equal(info.hasToggleLeftRailBtn, true, '顶栏折叠左轨按钮 #toggle-left-rail-btn 必须渲染');
+    assert.equal(info.hasSettingsBtn, true, '顶栏设置按钮 #btn-open-settings 必须渲染');
+    assert.equal(info.hasSearchInput, true, '分组左轨搜索框 #session-search-input 必须渲染');
+    assert.equal(info.hasBotRow, true, '分组左轨必须渲染智能体条目行');
+    assert.equal(info.hasGroupedBotsTrigger, true, '分组左轨必须渲染智能体分组折叠头');
   });
 
   await t.test('2. CDP 物理验证: 工具执行卡片命令实时高亮与杜绝 [object Object]', async () => {
@@ -358,23 +322,24 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
         });
         window.cdpApp.render();
 
-        // Agent 行与群聊拼图行都必须落成真实 <img>
-        const botImg = document.querySelector('.rail-pinned-bot-row[data-profile="arch-wang"] img');
+        // Agent 行、群聊拼图行以及跨 Bot 会话行（继承所属 Bot 头像）都必须落成真实 <img>
+        const botImg = document.querySelector('.rail-grouped-bot-row[data-profile="arch-wang"] img');
         const groupImg = document.querySelector('.rail-group-item img');
-        // 普通会话行按设计不带头像（RailEntityRow 统一基准），显式断言防止回归成样式漂移
         const sessionImg = document.querySelector('.session-item[data-id="sess-2"] img');
 
-        // 模拟会话对账刷新（不带头像的二次渲染）
+        // 模拟会话对账刷新（二次渲染）
         window.cdpApp.render();
-        const botImgAfter = document.querySelector('.rail-pinned-bot-row[data-profile="arch-wang"] img');
+        const botImgAfter = document.querySelector('.rail-grouped-bot-row[data-profile="arch-wang"] img');
         const groupImgAfter = document.querySelector('.rail-group-item img');
+        const sessionImgAfter = document.querySelector('.session-item[data-id="sess-2"] img');
 
         return {
           hasBotImg: Boolean(botImg),
           hasGroupImg: Boolean(groupImg),
           hasSessionImg: Boolean(sessionImg),
           hasBotImgAfter: Boolean(botImgAfter),
-          hasGroupImgAfter: Boolean(groupImgAfter)
+          hasGroupImgAfter: Boolean(groupImgAfter),
+          hasSessionImgAfter: Boolean(sessionImgAfter),
         };
       })()`,
       returnByValue: true,
@@ -383,8 +348,9 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
     const avInfo = avatarRes.result.value;
     assert.equal(avInfo.hasBotImg, true, '智能体行必须渲染真实图片头像');
     assert.equal(avInfo.hasGroupImg, true, '群聊行必须渲染成员头像拼图');
-    assert.equal(avInfo.hasSessionImg, false, '普通会话行按统一基准不渲染头像');
+    assert.equal(avInfo.hasSessionImg, true, '普通会话行必须继承所属 Bot 图片头像');
     assert.equal(avInfo.hasBotImgAfter, true, '重新渲染后智能体图片头像严禁被冲刷丢失');
     assert.equal(avInfo.hasGroupImgAfter, true, '重新渲染后群聊头像严禁被冲刷丢失');
+    assert.equal(avInfo.hasSessionImgAfter, true, '重新渲染后普通会话继承头像严禁被冲刷丢失');
   });
 });

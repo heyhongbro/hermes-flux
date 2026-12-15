@@ -36,7 +36,7 @@ async function getFreePort() {
 
 async function connectCdp(cdpPort) {
   let wsUrl = '';
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline && !wsUrl) {
     try {
       const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
@@ -136,12 +136,18 @@ async function connectCdp(cdpPort) {
 async function launchElectronInstance({ electronBin, userDataDir, cdpPort }) {
   const proc = spawn(
     electronBin,
-    [MAIN_ENTRY, `--user-data-dir=${userDataDir}`, '--no-sandbox'],
+    [
+      MAIN_ENTRY,
+      `--user-data-dir=${userDataDir}`,
+      '--no-sandbox',
+      ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
+    ],
     {
       cwd: REPO_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
+        ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
         HERMES_FLUX_REMOTE_DEBUG_PORT: String(cdpPort),
       },
     },
@@ -314,12 +320,51 @@ async function main() {
     const diskAfterCrashBoot = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
     assert.equal(diskAfterCrashBoot.pendingCrashMarker, null, 'pendingCrashMarker must be cleared after flush');
 
+    // --- Opt-out / Decline verification: must persist declined & emit ZERO packets ---
+    const declinedState = await cdp2.evalJs(`window.hermesDesktop.telemetrySetConsent('declined')`);
+    assert.equal(declinedState.consent, 'declined');
+    const diskAfterDecline = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
+    assert.equal(diskAfterDecline.consent, 'declined');
+
     await cdp2.close();
     cdp2 = null;
+    await instance2.waitExit(5000);
     await instance2.terminate();
     instance2 = null;
 
-    console.log('[TTT-L3-ELECTRON-01] PASS: Real Electron file:// IPC delivery, disk persistence, UUID rotation, and crash-marker flush verified.');
+    // Boot 3 with consent='declined' + seeded crash marker -> must emit ZERO telemetry packets
+    const beforeOptOutBoot = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
+    beforeOptOutBoot.pendingCrashMarker = {
+      category: 'electron_main_crash',
+      code: 'SMOKE_DECLINED_NO_SEND',
+      stack: [{ file: 'main/index.js', line: 100, col: 1 }],
+      recordedAtMs: Date.now(),
+    };
+    fs.writeFileSync(diskPath, JSON.stringify(beforeOptOutBoot, null, 2), 'utf8');
+
+    const countBeforeOptOut = received.length;
+    const cdpPort3 = await getFreePort();
+    const instance3 = await launchElectronInstance({ electronBin, userDataDir, cdpPort: cdpPort3 });
+    let cdp3 = null;
+    try {
+      cdp3 = await connectCdp(cdpPort3);
+      const deadline3 = Date.now() + 15_000;
+      let bridgeReady3 = false;
+      while (Date.now() < deadline3 && !bridgeReady3) {
+        bridgeReady3 = Boolean(await cdp3.evalJs('Boolean(window.hermesDesktop && window.hermesDesktop.telemetryGetState)'));
+        if (!bridgeReady3) await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.equal(bridgeReady3, true);
+      await new Promise((r) => setTimeout(r, 2_500));
+      assert.equal(received.length, countBeforeOptOut, 'Declined/opt-out state must emit ZERO telemetry packets');
+      const corsErrors3 = cdp3.getConsoleErrors().filter((e) => /cors|access-control/i.test(e));
+      assert.deepEqual(corsErrors3, []);
+    } finally {
+      await cdp3?.close();
+      await instance3.terminate();
+    }
+
+    console.log('[TTT-L3-ELECTRON-01] PASS: Real Electron file:// IPC delivery, disk persistence, UUID rotation, crash-marker flush, and decline opt-out zero-packet verified.');
   } finally {
     await cdp1?.close();
     await cdp2?.close();

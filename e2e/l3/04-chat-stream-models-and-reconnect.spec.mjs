@@ -48,6 +48,7 @@ test.describe('L3 04 · Chat Streaming, Empty Model Clearing & Single-Use Ticket
       });
 
       // 3. Submit a slow streaming turn and interrupt via stop button -> verify session.interrupt RPC hits gateway
+      //    and interrupted text stays in the conversation bubble without being overwritten
       await input.fill('[SLOW] Cancel Me');
       await page.locator('#dock-send-btn').click();
       await expect(page.locator('#dock-stop-btn')).toBeVisible({ timeout: 10_000 });
@@ -56,8 +57,11 @@ test.describe('L3 04 · Chat Streaming, Empty Model Clearing & Single-Use Ticket
       await expect
         .poll(() => gw.getRequestCounts().rpcCalls.includes('session.interrupt'), { timeout: 5_000 })
         .toBe(true);
+      await expect(page.locator('#conversation-stream')).toContainText(/L3 Echo.*(?:已中断|Interrupted|interrupted)/i);
+      await expect(page.locator('#conversation-stream')).not.toContainText('L3 Echo [StreamGW]: [SLOW] Cancel Me');
 
-      // 4. Simulate WS drop -> stage stays preserved (no onboarding flash), mints fresh WS ticket, and auto-recovers
+      // 4. Simulate WS drop -> stage stays preserved (no onboarding flash), mints fresh WS ticket, auto-recovers,
+      //    preserves interrupted bubble, and sends a new message through the new single-use ticket channel
       const before = gw.getRequestCounts();
       gw.dropAllSockets();
       await expect
@@ -67,6 +71,14 @@ test.describe('L3 04 · Chat Streaming, Empty Model Clearing & Single-Use Ticket
       expect(gw.getRequestCounts().reusedTicketRejects).toBe(0);
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0);
       await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 15_000 });
+      await expect(page.locator('#conversation-stream')).toContainText(/L3 Echo.*(?:已中断|Interrupted|interrupted)/i);
+      await expect(page.locator('#conversation-stream')).not.toContainText('L3 Echo [StreamGW]: [SLOW] Cancel Me');
+
+      await input.fill('Post-Reconnect Live Turn');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [StreamGW]: Post-Reconnect Live Turn', {
+        timeout: 15_000,
+      });
 
       // 5. Switch gateway to empty model catalog -> refreshing models via real popover button clears stale model label
       gw.setEmptyModels(true);

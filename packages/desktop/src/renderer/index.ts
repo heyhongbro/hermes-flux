@@ -1482,6 +1482,15 @@ async function init(): Promise<void> {
   await appBootstrap.init();
   bootstrapGwHandlers.bootstrapPostInit();
   void telemetryService.init();
+  if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') (function emitDomReady(attempt = 0): void {
+    requestAnimationFrame(() => {
+      const rootEl = document.getElementById('flux-app-root');
+      const uiSample = ((rootEl?.querySelector('[data-testid="onboard-cloud-entry-btn"], h1, h2, h3, button') as HTMLElement | null)?.textContent || rootEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const mounted = Boolean(rootEl && rootEl.childElementCount > 0 && uiSample && !document.querySelector('[data-boot-splash="true"]'));
+      if (!mounted && attempt < 120) { emitDomReady(attempt + 1); return; }
+      console.log('[flux-dom-ready]', JSON.stringify({ lang: state.lang, docLang: document.documentElement.lang, mounted, uiSample }));
+    });
+  })();
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); automationService.dispose(); automationMount.dispose(); telemetryService.dispose(); }, { once: true });
   }

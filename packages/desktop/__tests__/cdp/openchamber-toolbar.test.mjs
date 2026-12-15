@@ -1,25 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
-
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const CDP_PORT = 9335;
+import esbuild from 'esbuild';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
-  if (!fs.existsSync(EDGE_PATH)) {
-    t.skip('Microsoft Edge not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t);
+  if (!browser) return;
+
+  // Bundle InspectionPod.js for browser ESM so bare workspace imports (@hermes-flux/core) resolve cleanly
+  const rootDir = path.resolve('.');
+  const bundledInspectionPod = await esbuild.build({
+    entryPoints: [path.join(rootDir, 'packages/ui/dist/components/InspectionPod/InspectionPod.js')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    logLevel: 'silent',
+  });
+  const inspectionPodJs = bundledInspectionPod.outputFiles[0].text;
 
   // 1. Create a local static HTTP server so ES modules can load without file:// CORS restrictions
-  const rootDir = path.resolve('.');
   const server = http.createServer((req, res) => {
     let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
     if (reqPath === '/') reqPath = '/packages/desktop/__tests__/cdp/test-harness.html';
+    if (reqPath === '/packages/ui/dist/components/InspectionPod/InspectionPod.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(inspectionPodJs);
+      return;
+    }
+    if (reqPath === '/packages/desktop/dist/renderer/styles.css') {
+      const stylesCss = fs.readFileSync(path.join(rootDir, 'packages/desktop/dist/renderer/styles.css'), 'utf8');
+      const statusPodPath = path.join(rootDir, 'packages/desktop/dist/renderer/status-pod.css');
+      const statusPodCss = fs.existsSync(statusPodPath) ? fs.readFileSync(statusPodPath, 'utf8') : '';
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+      res.end(`${stylesCss}\n${statusPodCss}`);
+      return;
+    }
     const filePath = path.join(rootDir, reqPath);
 
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
@@ -43,46 +68,32 @@ test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  // 2. Launch Edge in headless mode with remote debugging port
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `edge-cdp-tb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const browserProc = spawn(EDGE_PATH, [
-    `--remote-debugging-port=${CDP_PORT}`,
-    '--headless=new',
-    '--disable-gpu',
-    `--user-data-dir=${tmpUserDataDir}`,
-    `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/test-harness.html`
-  ], { stdio: 'ignore' });
-
-  // Cleanup on exit
-  t.after(() => {
-    try {
-      browserProc.kill();
-      server.close();
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    } catch {}
+  // 2. Launch browser in headless mode with remote debugging port
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/test-harness.html`,
+    windowSize: '1280,800',
+    userDataDirPrefix: 'edge-cdp-tb',
   });
 
-  // Wait for CDP port to open
-  let targets = [];
-  for (let i = 0; i < 30; i++) {
-    await new Promise(r => setTimeout(r, 200));
-    try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
-      if (res.ok) {
-        targets = await res.json();
-        if (targets.length > 0) break;
-      }
-    } catch {}
-  }
+  let ws = null;
 
-  assert.ok(targets.length > 0, 'Browser must respond on CDP port and provide page target');
-  const pageTarget = targets.find((t) => t.type === 'page' && t.url.includes('test-harness.html'));
+  // Cleanup on exit
+  t.after(async () => {
+    try { server.close(); } catch {}
+    await browserInstance.close(ws);
+  });
+
+  const pageTarget = await waitForCdpTarget({
+    cdpPort: browserInstance.cdpPort,
+    predicate: (target) => target.url.includes('test-harness.html'),
+  });
   assert.ok(pageTarget, 'Must find exact test-harness.html page target');
   const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP WebSocket URL must be valid');
 
   // Connect CDP WebSocket
-  const ws = new WebSocket(wsUrl);
+  ws = new WebSocket(wsUrl);
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;
     ws.onerror = reject;
@@ -233,7 +244,7 @@ test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
     });
 
     assert.equal(res.result.value.hasRail, true, 'Far-right vertical rail must be mounted');
-    assert.deepEqual(res.result.value.tabs, ['preview'], 'Vertical rail currently focuses on unified Explorer & Preview tool tab');
+    assert.deepEqual(res.result.value.tabs, ['preview', 'artifacts', 'automation'], 'Vertical rail must expose preview, artifacts and automation tabs');
   });
 
   await t.test('CDP verify Silent clipboard copy button without dockNotice pollution', async () => {

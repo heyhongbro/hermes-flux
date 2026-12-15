@@ -2,8 +2,9 @@
 /**
  * Real iOS Simulator Build & OS-Locale Auto-Detection E2E Runner (macos-latest).
  * Builds App.app for iphonesimulator, boots an available iPhone simulator, and launches
- * cleanly under both non-Chinese (`(ja)` -> expected `lang=en`) and Chinese (`(zh-Hans)` ->
- * expected `lang=zh`) iOS OS locales while verifying real WKWebView renderer boot logs.
+ * cleanly under both Chinese (`(zh-Hans)` -> `docLang === 'zh-CN'` + visible Chinese UI)
+ * and non-Chinese (`(ja)`, `(fr)` -> `docLang === 'en-US'` + visible English UI) iOS OS
+ * locales while verifying `[flux-dom-ready]` post-mount WKWebView logs.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -18,6 +19,11 @@ const APP_BUNDLE = path.join(
   'build/DerivedData/Build/Products/Debug-iphonesimulator/App.app',
 );
 const BUNDLE_ID = 'com.hermesflux.app';
+const DOM_READY_RE = /\[flux-dom-ready\]\s*(\{[^\r\n]*\})/;
+const LAUNCH_TIMEOUT_MS = 75_000;
+const TERMINATE_SETTLE_MS = 2_000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function run(cmd, args, cwd = REPO_ROOT) {
   return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -37,46 +43,95 @@ function findAvailableIphoneUdid() {
   throw new Error('No available iPhone simulator device found');
 }
 
-async function runLocaleCase(udid, appleLanguagesArg, expectedLangToken) {
+function parseDomReadyPayload(logs) {
+  const match = DOM_READY_RE.exec(logs);
+  if (!match) return null;
   try {
-    run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);
+    return JSON.parse(match[1]);
   } catch {
-    // ignore if not running
+    return null;
+  }
+}
+
+async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);
+    } catch {
+      // ignore if not running
+    }
+    await sleep(TERMINATE_SETTLE_MS);
+
+    try {
+      const result = await new Promise((resolve, reject) => {
+        const child = spawn(
+          'xcrun',
+          ['simctl', 'launch', '--terminate-running-process', '--console', udid, BUNDLE_ID, '-AppleLanguages', appleLanguagesArg],
+          { cwd: IOS_APP_DIR, stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        let output = '';
+        let settled = false;
+        const finish = (err, payload) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try { child.kill('SIGTERM'); } catch {}
+          if (err) reject(err);
+          else resolve({ output, payload });
+        };
+        const onChunk = (chunk) => {
+          output += chunk.toString('utf8');
+          const payload = parseDomReadyPayload(output);
+          if (payload) {
+            finish(null, payload);
+          }
+        };
+        child.stdout.on('data', onChunk);
+        child.stderr.on('data', onChunk);
+        child.on('error', (err) => finish(err));
+        child.on('exit', (code) => {
+          if (!settled) {
+            finish(new Error(`simctl launch exited early (code=${code}) before [flux-dom-ready] for ${appleLanguagesArg}:\n${output}`));
+          }
+        });
+        const timer = setTimeout(() => {
+          finish(new Error(`Timed out after ${LAUNCH_TIMEOUT_MS}ms waiting for [flux-dom-ready] (${appleLanguagesArg}). Captured:\n${output}`));
+        }, LAUNCH_TIMEOUT_MS);
+      });
+      return result;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) {
+        console.warn(`  [iOS ${appleLanguagesArg}] attach attempt ${attempt} failed (${err.message}), retrying once...`);
+      }
+    }
+  }
+  throw lastErr;
+}
+
+async function runLocaleCase(udid, appleLanguagesArg, expectedDocLang) {
+  const { output, payload } = await launchAndAwaitDomReady(udid, appleLanguagesArg);
+  assert.ok(payload, `Missing [flux-dom-ready] JSON in iOS log for ${appleLanguagesArg}:\n${output}`);
+  assert.equal(payload.mounted, true, `Expected mounted=true in [flux-dom-ready], got ${JSON.stringify(payload)}`);
+  assert.equal(
+    payload.docLang,
+    expectedDocLang,
+    `Expected docLang=${expectedDocLang} for ${appleLanguagesArg}, got ${JSON.stringify(payload)}`,
+  );
+  const expectedShortLang = expectedDocLang === 'zh-CN' ? 'zh' : 'en';
+  assert.equal(payload.lang, expectedShortLang, `Expected lang=${expectedShortLang}, got ${JSON.stringify(payload)}`);
+  const uiSample = String(payload.uiSample || '').trim();
+  assert.ok(uiSample.length > 0, `Expected non-empty visible uiSample for ${appleLanguagesArg}`);
+
+  if (expectedDocLang === 'zh-CN') {
+    assert.match(uiSample, /[\u4e00-\u9fff]/, `Expected visible Chinese UI copy under ${appleLanguagesArg}, got: "${uiSample}"`);
+  } else {
+    assert.match(uiSample, /[A-Za-z]/, `Expected visible English UI copy under ${appleLanguagesArg}, got: "${uiSample}"`);
+    assert.doesNotMatch(uiSample, /[\u4e00-\u9fff]/, `Unexpected Chinese copy under ${appleLanguagesArg}: "${uiSample}"`);
   }
 
-  const logs = await new Promise((resolve, reject) => {
-    const child = spawn(
-      'xcrun',
-      ['simctl', 'launch', '--console', udid, BUNDLE_ID, '-AppleLanguages', appleLanguagesArg],
-      { cwd: IOS_APP_DIR, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    let output = '';
-    let settled = false;
-    const finish = (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try { child.kill('SIGTERM'); } catch {}
-      if (err) reject(err);
-      else resolve(output);
-    };
-    const onChunk = (chunk) => {
-      output += chunk.toString('utf8');
-      if (output.includes('renderer boot') && output.includes(expectedLangToken)) {
-        finish(null);
-      }
-    };
-    child.stdout.on('data', onChunk);
-    child.stderr.on('data', onChunk);
-    child.on('error', (err) => finish(err));
-    const timer = setTimeout(() => {
-      finish(new Error(`Timed out waiting for iOS WKWebView renderer boot (${appleLanguagesArg}, expected ${expectedLangToken}). Captured:\n${output}`));
-    }, 45_000);
-  });
-
-  assert.ok(logs.includes('renderer boot'), `Missing renderer boot log for ${appleLanguagesArg}`);
-  assert.ok(logs.includes(expectedLangToken), `Expected "${expectedLangToken}" in iOS log:\n${logs}`);
-  console.log(`✔ iOS Simulator locale check PASSED for ${appleLanguagesArg} -> ${expectedLangToken}`);
+  console.log(`✔ iOS Simulator locale check PASSED for ${appleLanguagesArg} -> ${expectedDocLang} (sample="${uiSample}")`);
 }
 
 async function main() {
@@ -111,10 +166,10 @@ async function main() {
   }
   run('xcrun', ['simctl', 'install', udid, APP_BUNDLE], IOS_APP_DIR);
 
-  await runLocaleCase(udid, '(zh-Hans)', 'lang=zh');
-  await runLocaleCase(udid, '(ja)', 'lang=en');
-  await runLocaleCase(udid, '(fr)', 'lang=en');
-  await runLocaleCase(udid, '(zh-Hans)', 'lang=zh');
+  await runLocaleCase(udid, '(zh-Hans)', 'zh-CN');
+  await runLocaleCase(udid, '(ja)', 'en-US');
+  await runLocaleCase(udid, '(fr)', 'en-US');
+  await runLocaleCase(udid, '(zh-Hans)', 'zh-CN');
 
   try {
     run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);

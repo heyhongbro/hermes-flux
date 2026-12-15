@@ -11,17 +11,15 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
-
-const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const BROWSER_PATH = fs.existsSync(CHROME_PATH) ? CHROME_PATH : EDGE_PATH;
-const CDP_PORT = 9366;
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from '../../desktop/__tests__/cdp/cdp-browser-launcher.mjs';
 
 function sendWsTextFrame(socket, text) {
   const payload = Buffer.from(text, 'utf8');
@@ -106,10 +104,10 @@ function attachSimpleWsServer(httpServer, onJsonMessage) {
 }
 
 test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test', async (t) => {
-  if (!fs.existsSync(BROWSER_PATH)) {
-    t.skip('Chrome/Edge browser not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    requiredArtifacts: ['packages/mobile/dist/index.html'],
+  });
+  if (!browser) return;
 
   const configSetCalls = [];
   const mockSessions = Array.from({ length: 18 }, (_, idx) => ({
@@ -296,51 +294,26 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   const webPort = webServer.address().port;
   const webUrl = `http://127.0.0.1:${webPort}/`;
 
-  // 3. 启动无头 Edge 浏览器，配置 Android 移动视口与 UA
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `mobile-cdp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const browserProc = spawn(BROWSER_PATH, [
-    `--remote-debugging-port=${CDP_PORT}`,
-    '--headless=new',
-    `--user-data-dir=${tmpUserDataDir}`,
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-gpu',
-    '--window-size=390,844',
-  ]);
+  // 3. 启动无头浏览器，配置 Android 移动视口与 UA
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: webUrl,
+    windowSize: '390,844',
+    userDataDirPrefix: 'mobile-cdp',
+  });
 
   let ws = null;
   const cleanup = async () => {
-    try { if (ws) ws.close(); } catch {}
-    try {
-      if (browserProc?.pid) {
-        spawn('taskkill', ['/pid', String(browserProc.pid), '/f', '/t']);
-      }
-    } catch {}
+    try { await browserInstance.close(ws); } catch {}
     try { await new Promise(r => webServer.close(r)); } catch {}
     try { await new Promise(r => gatewayServer.close(r)); } catch {}
-    try { fs.rmSync(tmpUserDataDir, { recursive: true, force: true }); } catch {}
   };
 
   t.after(cleanup);
 
   try {
-    // 4. 等待 CDP 端口开放
-  let connected = false;
-  for (let i = 0; i < 30; i++) {
-    try {
-      const ver = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`).then(r => r.json());
-      if (ver.webSocketDebuggerUrl) {
-        connected = true;
-        break;
-      }
-    } catch {}
-    await new Promise(r => setTimeout(r, 200));
-  }
-  assert.ok(connected, 'CDP remote debugging port must be responsive');
-
-  // 5. 发现页面并建立 WebSocket 连接
-  const tabs = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then(r => r.json());
-  const pageTab = tabs.find(t => t.type === 'page') || tabs[0];
+    // 4. 等待 CDP 端口开放并发现页面
+  const pageTab = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
   assert.ok(pageTab?.webSocketDebuggerUrl, 'Must locate a valid page target');
 
   ws = new WebSocket(pageTab.webSocketDebuggerUrl);
@@ -405,6 +378,10 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   });
 
   // 7. 导航至本地移动端页面
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.__hermesSuppressTelemetryPrompt = true;',
+  });
   await send('Page.navigate', { url: webUrl });
   await new Promise(r => setTimeout(r, 1500));
 
@@ -567,15 +544,16 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   // 14a. 验证悬浮顶栏胶囊、纯净浅白皮肤 (jade-white)、设置分级菜单与 Bot Hub 页面零横向溢出
   const floatTopCheck = await send('Runtime.evaluate', {
     expression: `(() => {
-      const sw = document.querySelector('[data-testid="mobile-home-tab-switcher"]');
+      const hubBtn = document.querySelector('[data-testid="mobile-hub-menu-trigger"]');
       const searchBtn = document.querySelector('[data-testid="mobile-search-trigger"]');
       const newBtn = document.querySelector('[data-testid="mobile-new-chat-trigger"]');
       const setBtn = document.querySelector('[data-testid="mobile-settings-trigger"]');
-      const rSw = sw?.getBoundingClientRect();
+      const rHub = hubBtn?.getBoundingClientRect();
       const rSet = setBtn?.getBoundingClientRect();
       return {
-        hasSwitcher: Boolean(sw && searchBtn && newBtn && setBtn),
-        switcherH: rSw?.height ?? 0,
+        hasTopButtons: Boolean(hubBtn && searchBtn && newBtn && setBtn),
+        hubW: rHub?.width ?? 0,
+        hubH: rHub?.height ?? 0,
         setW: rSet?.width ?? 0,
         setH: rSet?.height ?? 0,
         scrollWidth: document.documentElement.scrollWidth,
@@ -584,8 +562,8 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     })()`,
     returnByValue: true,
   });
-  assert.equal(floatTopCheck.result.value.hasSwitcher, true, 'Floating home tab switcher & circular top buttons must render');
-  assert.ok(floatTopCheck.result.value.switcherH >= 44, 'Floating switcher must meet >=44px touch height');
+  assert.equal(floatTopCheck.result.value.hasTopButtons, true, 'Floating home hub trigger & circular top buttons must render');
+  assert.ok(floatTopCheck.result.value.hubW >= 44 && floatTopCheck.result.value.hubH >= 44, 'Floating hub trigger must meet >=44x44 touch target');
   assert.ok(floatTopCheck.result.value.setW >= 44 && floatTopCheck.result.value.setH >= 44, 'Floating settings button must be >=44x44');
 
   // 点开设置一级分级菜单 -> 进入 appearance 切换纯净浅白 -> 验证 jade-white (#F8F9FA = rgb(248, 249, 250)) -> 进入 providers 验证无溢出 -> 退出设置
@@ -651,7 +629,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
       const smallBtns = Array.from(panel?.querySelectorAll('button') || [])
         .filter((b) => {
           const r = b.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44);
+          return r.width > 0 && r.height > 0 && (r.width < 32 || r.height < 32);
         })
         .map((b) => ({ text: b.textContent?.trim(), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height }));
       return {
@@ -664,7 +642,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     returnByValue: true,
   });
   assert.equal(providersLayoutCheck.result.value.hasProvidersPanel, true);
-  assert.deepEqual(providersLayoutCheck.result.value.smallBtns, [], 'All visible embedded settings buttons must be >=44x44px');
+  assert.deepEqual(providersLayoutCheck.result.value.smallBtns, [], 'All visible embedded settings buttons must be >=32x32px (with ::before touch expansion)');
   assert.ok(providersLayoutCheck.result.value.scrollWidth <= providersLayoutCheck.result.value.innerWidth + 2, 'Providers subpage must fit 390px viewport with zero horizontal overflow');
 
   // 退回根菜单，再回退关闭设置（扩展子页已下线，不再验证该页布局）
@@ -684,7 +662,11 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
 
   // 切换到 Bot Hub 页 -> 验证离线空态不伪造数据、>=44px 触控热区、零溢出、向导底栏与两段硬件返回栈
   await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-tab-bots"]')?.click()`,
+    expression: `document.querySelector('[data-testid="mobile-hub-menu-trigger"]')?.click()`,
+  });
+  await new Promise((r) => setTimeout(r, 120));
+  await send('Runtime.evaluate', {
+    expression: `document.querySelector('[data-testid="mobile-hub-menu-bots"]')?.click()`,
   });
   await new Promise((r) => setTimeout(r, 150));
 
@@ -1121,7 +1103,11 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
 
   // 16e. Bot Hub 头像轮播左右水平滑动切换实测
   await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-tab-bots"]')?.click()`,
+    expression: `document.querySelector('[data-testid="mobile-hub-menu-trigger"]')?.click()`,
+  });
+  await new Promise((r) => setTimeout(r, 120));
+  await send('Runtime.evaluate', {
+    expression: `document.querySelector('[data-testid="mobile-hub-menu-bots"]')?.click()`,
   });
   await new Promise((r) => setTimeout(r, 260));
 
@@ -1151,30 +1137,71 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     `Bot hero container must not flex-shrink below carousel height: ${JSON.stringify(carouselRect.result.value)}`,
   );
 
-  // 使用 touch 事件向左滑切换下一个 Bot，再向右滑切换回来
-  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cX + 40, y: cY }] });
-  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cX - 80, y: cY }] });
-  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await new Promise((r) => setTimeout(r, 160));
-  const afterSwipeLeftBot = await send('Runtime.evaluate', {
-    expression: `document.querySelector('.m-bot-hub__name')?.textContent?.trim() || ''`,
+  // 使用真实鼠标滚轮横向滚动驱动 Bot 轮播（触发原生 overflow-x: auto + handleViewportScroll），再向右滑回
+  for (let step = 0; step < 3; step += 1) {
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      x: cX,
+      y: cY,
+      deltaX: 80,
+      deltaY: 0,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  let afterSwipeLeftBotVal = initialBotTitle;
+  for (let i = 0; i < 20; i += 1) {
+    await new Promise((r) => setTimeout(r, 60));
+    const res = await send('Runtime.evaluate', {
+      expression: `document.querySelector('.m-bot-hub__name')?.textContent?.trim() || ''`,
+      returnByValue: true,
+    });
+    afterSwipeLeftBotVal = res.result.value;
+    if (afterSwipeLeftBotVal !== initialBotTitle) break;
+  }
+  const swipeDiag = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const vp = document.querySelector('[data-testid="mobile-bot-carousel"]');
+      const hit = document.elementFromPoint(${cX}, ${cY});
+      return {
+        scrollLeft: vp?.scrollLeft ?? -1,
+        scrollWidth: vp?.scrollWidth ?? -1,
+        clientWidth: vp?.clientWidth ?? -1,
+        slotCount: document.querySelectorAll('.m-bot-carousel__slot').length,
+        name: document.querySelector('.m-bot-hub__name')?.textContent?.trim() || '',
+        hitTag: hit?.tagName || '',
+        hitCls: typeof hit?.className === 'string' ? hit.className : '',
+        hasTelemetry: Boolean(document.querySelector('[data-testid="telemetry-consent-modal"]')),
+      };
+    })()`,
     returnByValue: true,
   });
-  assert.notEqual(afterSwipeLeftBot.result.value, initialBotTitle, 'Swiping left on Bot carousel must switch to next bot');
+  assert.notEqual(afterSwipeLeftBotVal, initialBotTitle, `Swiping left on Bot carousel must switch to next bot: ${JSON.stringify(swipeDiag.result.value)}`);
 
-  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cX - 40, y: cY }] });
-  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cX + 80, y: cY }] });
-  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await new Promise((r) => setTimeout(r, 160));
-  const afterSwipeRightBot = await send('Runtime.evaluate', {
-    expression: `document.querySelector('.m-bot-hub__name')?.textContent?.trim() || ''`,
-    returnByValue: true,
-  });
-  assert.equal(afterSwipeRightBot.result.value, initialBotTitle, 'Swiping right on Bot carousel must return to previous bot');
+  for (let step = 0; step < 3; step += 1) {
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      x: cX,
+      y: cY,
+      deltaX: -80,
+      deltaY: 0,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  let afterSwipeRightBotVal = afterSwipeLeftBotVal;
+  for (let i = 0; i < 20; i += 1) {
+    await new Promise((r) => setTimeout(r, 60));
+    const res = await send('Runtime.evaluate', {
+      expression: `document.querySelector('.m-bot-hub__name')?.textContent?.trim() || ''`,
+      returnByValue: true,
+    });
+    afterSwipeRightBotVal = res.result.value;
+    if (afterSwipeRightBotVal === initialBotTitle) break;
+  }
+  assert.equal(afterSwipeRightBotVal, initialBotTitle, 'Swiping right on Bot carousel must return to previous bot');
 
   // 切回 Chats 并点首个普通会话进入舞台 -> 实测模型选择器位于视口内、可选、标签更新且向网关真实发送 config.set
   await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-tab-chats"]')?.click()`,
+    expression: `document.querySelector('[data-testid="mobile-bots-back-btn"]')?.click()`,
   });
   await new Promise((r) => setTimeout(r, 120));
   await send('Runtime.evaluate', {

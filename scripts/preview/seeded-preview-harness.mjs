@@ -10,6 +10,26 @@
 
 import crypto from 'node:crypto';
 import http from 'node:http';
+import {
+  bytesToHex,
+  decodeTunnelFrame,
+  encodeCanonicalPrologue,
+  encodeLengthPrefixedSubstream,
+  encodeNoiseNonce,
+  encodeTunnelFrame,
+  encodeYamuxFrame,
+  generateX25519KeyPairRaw,
+  NOISE_PROTOCOL_NAME,
+  NoiseCipherState,
+  SubstreamFrameAccumulator,
+  x25519DhRaw,
+  YAMUX_FLAG_ACK,
+  YAMUX_FLAG_FIN,
+  YAMUX_FLAG_SYN,
+  YAMUX_TYPE_DATA,
+  YAMUX_TYPE_PING,
+  YamuxParser,
+} from '@hermes-flux/core';
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -62,12 +82,75 @@ function encodeWsPongFrame(payload) {
   return Buffer.concat([Buffer.from([0x8a, len]), payload.subarray(0, len)]);
 }
 
+function encodeWsBinaryFrame(payload, opcode = 0x2) {
+  const buf = Buffer.from(payload);
+  const len = buf.length;
+  let hdr;
+  if (len < 126) {
+    hdr = Buffer.from([0x80 | opcode, len]);
+  } else if (len < 65536) {
+    hdr = Buffer.from([0x80 | opcode, 126, (len >> 8) & 0xff, len & 0xff]);
+  } else {
+    hdr = Buffer.alloc(10);
+    hdr[0] = 0x80 | opcode;
+    hdr[1] = 127;
+    hdr.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([hdr, buf]);
+}
+
+async function sha256Bytes(data) {
+  const copy = new Uint8Array(data.byteLength);
+  copy.set(data);
+  const out = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
+  return new Uint8Array(out);
+}
+
+async function hkdf2(ck, ikm) {
+  const subtle = globalThis.crypto.subtle;
+  const toAb = (u8) => Uint8Array.from(u8).buffer;
+  const prkKey = await subtle.importKey('raw', toAb(ck), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const prk = new Uint8Array(await subtle.sign('HMAC', prkKey, toAb(ikm)));
+  const okmKey = await subtle.importKey('raw', toAb(prk), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const t1 = new Uint8Array(await subtle.sign('HMAC', okmKey, toAb(Uint8Array.of(1))));
+  const t2In = new Uint8Array(t1.length + 1);
+  t2In.set(t1);
+  t2In[t1.length] = 2;
+  const t2 = new Uint8Array(await subtle.sign('HMAC', okmKey, toAb(t2In)));
+  return [t1, t2];
+}
+
+async function aesGcmEnc(keyBytes, nonceBytes, ad, pt) {
+  const subtle = globalThis.crypto.subtle;
+  const toAb = (u8) => Uint8Array.from(u8).buffer;
+  const key = await subtle.importKey('raw', toAb(keyBytes), { name: 'AES-GCM' }, false, ['encrypt']);
+  const out = await subtle.encrypt(
+    { name: 'AES-GCM', iv: toAb(nonceBytes), additionalData: toAb(ad), tagLength: 128 },
+    key,
+    toAb(pt),
+  );
+  return new Uint8Array(out);
+}
+
+async function aesGcmDec(keyBytes, nonceBytes, ad, ct) {
+  const subtle = globalThis.crypto.subtle;
+  const toAb = (u8) => Uint8Array.from(u8).buffer;
+  const key = await subtle.importKey('raw', toAb(keyBytes), { name: 'AES-GCM' }, false, ['decrypt']);
+  const out = await subtle.decrypt(
+    { name: 'AES-GCM', iv: toAb(nonceBytes), additionalData: toAb(ad), tagLength: 128 },
+    key,
+    toAb(ct),
+  );
+  return new Uint8Array(out);
+}
+
 function parseWsFrames(buffer) {
   const frames = [];
   let offset = 0;
   while (offset + 2 <= buffer.length) {
     const b0 = buffer[offset];
     const b1 = buffer[offset + 1];
+    const fin = (b0 & 0x80) !== 0;
     const opcode = b0 & 0x0f;
     const masked = (b1 & 0x80) !== 0;
     let len = b1 & 0x7f;
@@ -90,7 +173,7 @@ function parseWsFrames(buffer) {
         payload[i] ^= mask[i & 3];
       }
     }
-    frames.push({ opcode, payload });
+    frames.push({ fin, opcode, payload });
     offset = cursor + maskBytes + len;
   }
   return { frames, remaining: buffer.subarray(offset) };
@@ -746,25 +829,384 @@ async function createSeededGatewayNode(opts = {}) {
   };
 }
 
+async function createSeededPopServer({ instanceId, targetGatewayBaseUrl, gwKp, authorizedClients }) {
+  const popSockets = new Set();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(404);
+    res.end('POP WS only');
+  });
+
+  server.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
+    const reqKey = String(req.headers['sec-websocket-key'] || '');
+    if (!reqKey) {
+      socket.destroy();
+      return;
+    }
+    const accept = crypto.createHash('sha1').update(`${reqKey}${WS_MAGIC}`).digest('base64');
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        '',
+        '',
+      ].join('\r\n'),
+    );
+    popSockets.add(socket);
+
+    let wsBuf = Buffer.alloc(0);
+    let fragChunks = [];
+    let clientId = 'cli_preview';
+    let clientPubKey = null;
+    let respSend = null;
+    let respRecv = null;
+    const respParser = new YamuxParser();
+    const httpStreams = new Map();
+    const wsStreams = new Map();
+    const streamAccumulators = new Map();
+    let queue = Promise.resolve();
+
+    const sendTunnelFrame = (body) => {
+      if (socket.destroyed) return;
+      const bytes = encodeTunnelFrame({ version: 1, clientId, transportEpoch: 0, body });
+      socket.write(encodeWsBinaryFrame(bytes, 0x2));
+    };
+
+    const sendEncryptedYamux = async (frameType, flags, streamId, length, data = new Uint8Array(0)) => {
+      if (!respSend || socket.destroyed) return;
+      const yf = encodeYamuxFrame({ frameType, flags, streamId, length, data });
+      const ct = await respSend.encrypt(yf);
+      sendTunnelFrame({ kind: 'noiseData', value: { ciphertext: ct } });
+    };
+
+    const sendSubstream = async (streamId, subFrame, flags = 0) => {
+      const payload = encodeLengthPrefixedSubstream(subFrame);
+      await sendEncryptedYamux(YAMUX_TYPE_DATA, flags, streamId, payload.length, payload);
+    };
+
+    const handleHttpRequest = async (streamId, head, bodyChunks) => {
+      const qs = head.query ? `?${head.query}` : '';
+      const targetUrl = `${targetGatewayBaseUrl}${head.path}${qs}`;
+      const headers = new Headers();
+      for (const h of head.headers || []) {
+        const lower = String(h.name || '').toLowerCase();
+        if (lower === 'host' || lower === 'content-length') continue;
+        headers.append(h.name, h.value);
+      }
+      const method = String(head.method || 'GET').toUpperCase();
+      const bodyBuf = bodyChunks.length > 0 ? Buffer.concat(bodyChunks) : undefined;
+      const upstreamRes = await fetch(targetUrl, {
+        method,
+        headers,
+        body: method === 'GET' || method === 'HEAD' ? undefined : bodyBuf,
+      });
+
+      const resHeaders = [];
+      const setCookies = typeof upstreamRes.headers.getSetCookie === 'function'
+        ? upstreamRes.headers.getSetCookie()
+        : [];
+      for (const sc of setCookies) {
+        resHeaders.push({ name: 'set-cookie', value: sc });
+      }
+      upstreamRes.headers.forEach((value, name) => {
+        if (name.toLowerCase() === 'set-cookie') return;
+        resHeaders.push({ name, value });
+      });
+
+      const resBytes = new Uint8Array(await upstreamRes.arrayBuffer());
+      const hasBody = resBytes.length > 0;
+      await sendSubstream(
+        streamId,
+        { payload: { kind: 'httpResHead', value: { status: upstreamRes.status, headers: resHeaders, hasBody } } },
+        hasBody ? 0 : YAMUX_FLAG_FIN,
+      );
+      if (hasBody) {
+        await sendSubstream(
+          streamId,
+          { payload: { kind: 'httpBodyChunk', value: { data: resBytes, eof: true } } },
+          YAMUX_FLAG_FIN,
+        );
+      }
+    };
+
+    const handleWsOpen = (streamId, openVal) => {
+      const qs = openVal.query ? `?${openVal.query}` : '';
+      const gwWsBase = targetGatewayBaseUrl.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+      const upstreamWs = new WebSocket(`${gwWsBase}${openVal.path}${qs}`);
+      wsStreams.set(streamId, upstreamWs);
+      upstreamWs.addEventListener('open', () => {
+        queue = queue.then(() =>
+          sendSubstream(streamId, { payload: { kind: 'wsOpenAck', value: { ok: true, status: 101, errorMessage: '' } } }),
+        );
+      });
+      upstreamWs.addEventListener('message', (ev) => {
+        const dataBytes =
+          typeof ev.data === 'string'
+            ? new TextEncoder().encode(ev.data)
+            : new Uint8Array(ev.data instanceof ArrayBuffer ? ev.data : []);
+        queue = queue.then(() =>
+          sendSubstream(streamId, {
+            payload: { kind: 'wsFrame', value: { isBinary: typeof ev.data !== 'string', data: dataBytes } },
+          }),
+        );
+      });
+      upstreamWs.addEventListener('close', (ev) => {
+        wsStreams.delete(streamId);
+        queue = queue.then(() =>
+          sendSubstream(
+            streamId,
+            { payload: { kind: 'wsClose', value: { code: ev.code || 1000, reason: ev.reason || '' } } },
+            YAMUX_FLAG_FIN,
+          ),
+        );
+      });
+      upstreamWs.addEventListener('error', () => {
+        wsStreams.delete(streamId);
+        queue = queue.then(() =>
+          sendSubstream(
+            streamId,
+            { payload: { kind: 'wsOpenAck', value: { ok: false, status: 502, errorMessage: 'Upstream WS error' } } },
+            YAMUX_FLAG_FIN,
+          ),
+        );
+      });
+    };
+
+    const handleTunnelBytes = async (raw) => {
+      const tf = decodeTunnelFrame(raw);
+      if (tf.clientId) clientId = tf.clientId;
+      if (tf.body?.kind === 'authHello') {
+        sendTunnelFrame({
+          kind: 'quotaState',
+          value: {
+            throttled: false,
+            sustainedBps: 10_000_000,
+            throttledBps: 1_000_000,
+            recommendedChunkBytes: 16384,
+            recommendedWindowBytes: 65536,
+            monthlyRemainingBytes: 10_000_000_000,
+            attachmentWarnBytes: 25_000_000,
+          },
+        });
+        sendTunnelFrame({ kind: 'authAck', value: { ok: true, popId: 'pop-preview-1', errorCode: '' } });
+        return;
+      }
+      if (tf.body?.kind === 'connectReq') {
+        sendTunnelFrame({ kind: 'connectAck', value: { ok: true, errorCode: '' } });
+        return;
+      }
+      if (tf.body?.kind === 'noiseData' && !respSend) {
+        const msg1 = tf.body.value.ciphertext;
+        const re = msg1.subarray(0, 32);
+        const encS = msg1.subarray(32, 80);
+        const encP1 = msg1.subarray(80, 96);
+
+        let matchedClientPub = null;
+        let decryptedSI = null;
+        let finalH = null;
+        let finalCk = null;
+
+        for (const pubHex of authorizedClients.keys()) {
+          const candPub = new Uint8Array(Buffer.from(pubHex, 'hex'));
+          try {
+            const prologue = encodeCanonicalPrologue({
+              version: '1',
+              instanceId,
+              clientPubKey: candPub,
+              gwPubKey: gwKp.publicKeyRaw,
+              tunnelKind: 'client_admin',
+            });
+            const h0 = new Uint8Array(32);
+            h0.set(NOISE_PROTOCOL_NAME);
+            let ck = Uint8Array.from(h0);
+            let h = await sha256Bytes(Uint8Array.from([...h0, ...prologue]));
+            h = await sha256Bytes(Uint8Array.from([...h, ...gwKp.publicKeyRaw]));
+            h = await sha256Bytes(Uint8Array.from([...h, ...re]));
+            let k;
+            [ck, k] = await hkdf2(ck, await x25519DhRaw(gwKp.privateKeyRaw, re));
+            const sI = await aesGcmDec(k, encodeNoiseNonce(0n), h, encS);
+            h = await sha256Bytes(Uint8Array.from([...h, ...encS]));
+            [ck, k] = await hkdf2(ck, await x25519DhRaw(gwKp.privateKeyRaw, sI));
+            await aesGcmDec(k, encodeNoiseNonce(0n), h, encP1);
+            h = await sha256Bytes(Uint8Array.from([...h, ...encP1]));
+            matchedClientPub = candPub;
+            decryptedSI = sI;
+            finalH = h;
+            finalCk = ck;
+            break;
+          // gate-degrade: 尝试下一个已授权客户端公钥以完成 Noise_IK 匹配
+          } catch {
+            // try next key
+          }
+        }
+        if (!matchedClientPub || !decryptedSI || !finalH || !finalCk) {
+          socket.destroy();
+          return;
+        }
+        clientPubKey = matchedClientPub;
+        const eR = await generateX25519KeyPairRaw();
+        let h = await sha256Bytes(Uint8Array.from([...finalH, ...eR.publicKeyRaw]));
+        let ck = finalCk;
+        let k;
+        [ck, k] = await hkdf2(ck, await x25519DhRaw(eR.privateKeyRaw, re));
+        [ck, k] = await hkdf2(ck, await x25519DhRaw(eR.privateKeyRaw, decryptedSI));
+        const encP2 = await aesGcmEnc(k, encodeNoiseNonce(0n), h, new Uint8Array(0));
+        const [cI2R, cR2I] = await hkdf2(ck, new Uint8Array(0));
+        respRecv = new NoiseCipherState(cI2R);
+        respSend = new NoiseCipherState(cR2I);
+
+        const msg2 = new Uint8Array(48);
+        msg2.set(eR.publicKeyRaw, 0);
+        msg2.set(encP2, 32);
+        sendTunnelFrame({ kind: 'noiseData', value: { ciphertext: msg2 } });
+        return;
+      }
+      if (tf.body?.kind === 'noiseData' && respRecv && clientPubKey) {
+        const pt = await respRecv.decrypt(tf.body.value.ciphertext);
+        for (const yf of respParser.push(pt)) {
+          if (yf.frameType === YAMUX_TYPE_PING && (yf.flags & YAMUX_FLAG_SYN) !== 0) {
+            await sendEncryptedYamux(YAMUX_TYPE_PING, YAMUX_FLAG_ACK, 0, yf.length);
+            continue;
+          }
+          if (yf.frameType !== YAMUX_TYPE_DATA) continue;
+          let acc = streamAccumulators.get(yf.streamId);
+          if (!acc) {
+            acc = new SubstreamFrameAccumulator();
+            streamAccumulators.set(yf.streamId, acc);
+          }
+          for (const sf of acc.push(yf.data)) {
+            const p = sf.payload;
+            if (!p) continue;
+            if (p.kind === 'httpReqHead') {
+              const entry = { head: p.value, chunks: [] };
+              if (!p.value.hasBody) {
+                await handleHttpRequest(yf.streamId, entry.head, entry.chunks);
+              } else {
+                httpStreams.set(yf.streamId, entry);
+              }
+            } else if (p.kind === 'httpBodyChunk') {
+              const entry = httpStreams.get(yf.streamId);
+              if (entry) {
+                entry.chunks.push(Buffer.from(p.value.data));
+                if (p.value.eof) {
+                  httpStreams.delete(yf.streamId);
+                  await handleHttpRequest(yf.streamId, entry.head, entry.chunks);
+                }
+              }
+            } else if (p.kind === 'wsOpen') {
+              handleWsOpen(yf.streamId, p.value);
+            } else if (p.kind === 'wsFrame') {
+              const upstreamWs = wsStreams.get(yf.streamId);
+              if (upstreamWs && upstreamWs.readyState === WebSocket.OPEN) {
+                if (p.value.isBinary) {
+                  upstreamWs.send(p.value.data);
+                } else {
+                  upstreamWs.send(new TextDecoder().decode(p.value.data));
+                }
+              }
+            } else if (p.kind === 'wsClose') {
+              const upstreamWs = wsStreams.get(yf.streamId);
+              wsStreams.delete(yf.streamId);
+              if (upstreamWs) {
+                try {
+                  upstreamWs.close(p.value.code || 1000, p.value.reason || '');
+                // gate-degrade: 上游 WS 关闭时可能已断开
+                } catch {
+                  // already closed
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    socket.on('data', (chunk) => {
+      wsBuf = Buffer.concat([wsBuf, chunk]);
+      const parsed = parseWsFrames(wsBuf);
+      wsBuf = parsed.remaining;
+      for (const f of parsed.frames) {
+        if (f.opcode === 0x8) {
+          socket.end();
+          return;
+        }
+        if (f.opcode === 0x9) {
+          socket.write(encodeWsBinaryFrame(f.payload, 0xa));
+          continue;
+        }
+        if (f.opcode === 0x2 || f.opcode === 0x0) {
+          fragChunks.push(f.payload);
+          if (f.fin) {
+            const full = fragChunks.length === 1 ? fragChunks[0] : Buffer.concat(fragChunks);
+            fragChunks = [];
+            queue = queue.then(() => handleTunnelBytes(new Uint8Array(full))).catch(() => {
+              try { socket.destroy(); } catch {}
+            });
+          }
+        }
+      }
+    });
+
+    socket.on('close', () => {
+      popSockets.delete(socket);
+      for (const uws of wsStreams.values()) {
+        try { uws.close(); } catch {}
+      }
+      wsStreams.clear();
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  return {
+    wsUrl: `ws://127.0.0.1:${port}/v1/tunnel/client`,
+    close: () => closeHttpServerBounded(server, popSockets),
+  };
+}
+
 async function createSeededControlPlane(opts = {}) {
   const password = opts.password ?? 'cloud-preview-pass';
+  const primaryGateway = opts.primaryGateway;
   const users = new Map();
   const sessions = new Map();
   const sockets = new Set();
+  const authorizedClients = new Map();
+  const gwKp = await generateX25519KeyPairRaw();
+  const gwPubKeyHex = bytesToHex(gwKp.publicKeyRaw);
+  const onlineInstanceId = 'inst_preview_online';
+  const pop = await createSeededPopServer({
+    instanceId: onlineInstanceId,
+    targetGatewayBaseUrl: primaryGateway.baseUrl,
+    gwKp,
+    authorizedClients,
+  });
 
   const seededInstances = [
     {
-      instanceId: 'inst_preview_online',
-      installId: 'install_preview_online',
+      instanceId: onlineInstanceId,
+      installId: primaryGateway.installId,
       hostname: 'studio-mac.local',
       displayName: 'Studio Gateway (Online)',
+      gwPubKeyHex,
+      keyEpoch: 1,
       online: true,
       hasRelay: true,
+      activePopId: 'pop-preview-1',
+      activePopRegion: 'us-west-1',
+      activePopHealthy: true,
+      lastSeenMs: 1_760_000_000_000,
       endpoints: [
-        { kind: 'lan', url: 'http://192.168.1.24:9119', priority: 1 },
-        { kind: 'relay', url: 'https://inst_preview_online.relay.hermes.internal', priority: 2 },
+        {
+          id: 'ep_relay_preview',
+          kind: 'relay',
+          url: `https://${onlineInstanceId}.relay.hermes.internal`,
+          priority: 1,
+          enabled: true,
+        },
       ],
-      routePolicy: 'auto',
+      routePolicy: 'relay-only',
     },
     {
       instanceId: 'inst_preview_offline',
@@ -772,11 +1214,9 @@ async function createSeededControlPlane(opts = {}) {
       hostname: 'gpu-lab-node',
       displayName: 'Lab GPU Node (Offline)',
       online: false,
-      hasRelay: true,
-      endpoints: [
-        { kind: 'relay', url: 'https://inst_preview_offline.relay.hermes.internal', priority: 1 },
-      ],
-      routePolicy: 'relay-only',
+      hasRelay: false,
+      endpoints: [],
+      routePolicy: 'auto',
     },
   ];
 
@@ -841,13 +1281,15 @@ async function createSeededControlPlane(opts = {}) {
     if (req.method === 'GET' && p === '/v1/me') {
       if (!userId) return sendJson(res, 401, { error: 'UNAUTHORIZED' });
       const user = users.get(userId);
+      const devices = [...authorizedClients.values()];
       return sendJson(res, 200, {
         ok: true,
         user,
         quotaPolicy: { policy_id: 'pro', max_monthly_bytes: 10 * 1024 * 1024 * 1024 },
         usage: { bytesTransferred: 1_420_000 },
-        instances: seededInstances,
+        instances: seededInstances.map((inst) => ({ ...inst, devices })),
         devices: [
+          ...devices,
           {
             deviceId: 'dev_preview_web',
             name: 'PR Preview Browser',
@@ -855,6 +1297,38 @@ async function createSeededControlPlane(opts = {}) {
             lastSeenAt: 1_760_000_000_000,
           },
         ],
+      });
+    }
+
+    const authDevMatch = /^\/v1\/instances\/([^/]+)\/devices$/.exec(p);
+    if (req.method === 'POST' && authDevMatch) {
+      if (!userId) return sendJson(res, 401, { error: 'UNAUTHORIZED' });
+      const body = await readJsonReqBody(req);
+      const pubHex = String(body.client_pub_key_hex || '').trim().toLowerCase();
+      const dev = {
+        deviceId: String(body.device_id || `dev_preview_${crypto.randomBytes(4).toString('hex')}`),
+        userId,
+        instanceId: decodeURIComponent(authDevMatch[1]),
+        clientPubKeyHex: pubHex,
+        label: String(body.label || 'preview-browser'),
+        revokedAtMs: null,
+        revocationEpoch: 0,
+      };
+      authorizedClients.set(pubHex, dev);
+      return sendJson(res, 200, { ok: true, device: dev });
+    }
+
+    if (req.method === 'POST' && p === '/v1/scheduler/assign') {
+      if (!userId) return sendJson(res, 401, { error: 'UNAUTHORIZED' });
+      return sendJson(res, 200, {
+        primaryPop: {
+          popId: 'pop-preview-1',
+          wsUrl: pop.wsUrl,
+          regionId: 'us-west-1',
+        },
+        standbyPop: null,
+        popTicketB64: Buffer.from('preview-pop-ticket').toString('base64'),
+        popManifestB64: '',
       });
     }
 
@@ -891,7 +1365,13 @@ async function createSeededControlPlane(opts = {}) {
     baseUrl: `http://127.0.0.1:${port}`,
     port,
     password,
-    close: () => closeHttpServerBounded(server, sockets),
+    onlineInstanceId,
+    close: async () => {
+      await Promise.allSettled([
+        pop.close(),
+        closeHttpServerBounded(server, sockets),
+      ]);
+    },
   };
 }
 
@@ -934,6 +1414,7 @@ export async function startSeededPreviewHarness(opts = {}) {
     });
     controlPlane = await createSeededControlPlane({
       password: opts.cloudPassword ?? 'cloud-preview-pass',
+      primaryGateway: primary,
     });
   } catch (err) {
     await secondary?.close();
@@ -948,6 +1429,7 @@ export async function startSeededPreviewHarness(opts = {}) {
     secondaryGatewayUrl: secondary.baseUrl,
     secondaryPort: secondary.port,
     controlPlaneUrl: controlPlane.baseUrl,
+    onlineRelayInstanceId: controlPlane.onlineInstanceId,
     username: primary.username,
     password: primary.password,
     cloudEmail: 'preview@hermesflux.test',

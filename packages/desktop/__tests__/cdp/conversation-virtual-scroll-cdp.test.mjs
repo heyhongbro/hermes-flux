@@ -13,18 +13,16 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 
 function buildGatewayMessages(turns) {
@@ -183,16 +181,12 @@ function connectCdp(wsUrl) {
 }
 
 test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后，窗口底不得侵入输入舱也不得悬空', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) {
-    t.skip('renderer 产物缺失，先 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   const gatewayMessages = buildGatewayMessages(80);
   const server = http.createServer((req, res) => {
@@ -250,6 +244,7 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
     if (reqPath === '/inject.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(`
+        window.__hermesSuppressTelemetryPrompt = true;
         window.hermesDesktop = {
           getSystemInfo: async () => ({ platform: 'windows', arch: 'x64' }),
           isMaximized: async () => false,
@@ -327,42 +322,25 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const serverPort = server.address().port;
 
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const cdpPort = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-
-  const userDataDir = path.resolve(os.tmpdir(), `flux-virtual-geometry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(browserPath, [
-    `--remote-debugging-port=${cdpPort}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding',
-    '--disable-backgrounding-occluded-windows',
-    `--user-data-dir=${userDataDir}`,
-    '--window-size=1440,900',
-    `http://127.0.0.1:${serverPort}/`,
-  ], { stdio: 'ignore' });
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/`,
+    windowSize: '1440,900',
+    userDataDirPrefix: 'flux-virtual-geometry',
+    extraArgs: [
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
+    ],
+  });
 
   let cdp = null;
   t.after(async () => {
-    try { if (cdp) await cdp.send('Browser.close'); } catch {}
-    try { cdp?.ws?.close(); } catch {}
-    try { proc.kill('SIGKILL'); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(cdp?.ws ?? null);
   });
 
-  const target = await waitFor(async () => {
-    try {
-      const r = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-      const list = await r.json();
-      return list.find((item) => item.type === 'page' && item.webSocketDebuggerUrl);
-    } catch { return null; }
-  });
+  const target = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
   assert.ok(target, 'Blink CDP 页面靶标未就绪');
   cdp = await connectCdp(target.webSocketDebuggerUrl);
 
@@ -378,19 +356,38 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
   await evalJs(`window.__fluxSelectSession('sess-virtual-geometry', 'default')`);
   await waitFor(() => evalJs('window.__fluxState.messages.length > 0'));
 
-  for (let i = 0; i < 10; i += 1) {
+  const wheelPoint = await evalJs(`(() => {
+    const stream = document.getElementById('conversation-stream');
+    const r = stream.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  })()`);
+
+  for (let i = 0; i < 16; i += 1) {
     const len = await evalJs('window.__fluxState.messages.length');
     const hasOlder = await evalJs('window.__fluxState.hasOlderMessages');
     if (len >= 200 || !hasOlder) break;
-    await evalJs('window.__fluxLoadOlderMessages()');
-    await new Promise((r) => setTimeout(r, 500));
+    for (let step = 0; step < 5; step += 1) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: wheelPoint.x,
+        y: wheelPoint.y,
+        deltaX: 0,
+        deltaY: -1500,
+      });
+      await new Promise((r) => setTimeout(r, 35));
+    }
+    await new Promise((r) => setTimeout(r, 250));
+    await evalJs(`(() => {
+      const el = document.getElementById('conversation-stream');
+      if (el && el.scrollTop > 1200) el.scrollTop = Math.max(0, el.scrollTop - 8000);
+    })()`);
   }
   const total = await evalJs('window.__fluxState.messages.length');
   assert.ok(total > 120, `必须进入窗口化口径，实际消息数 ${total}`);
 
   const geometry = () => evalJs(`(() => {
     const stream = document.getElementById('conversation-stream');
-    const win = document.querySelector('.conv-virtual-window');
+    const win = document.querySelector('.conv-virtual-window') || document.querySelector('.conv-canvas');
     const dock = document.querySelector('.input-dock-container');
     const wr = win ? win.getBoundingClientRect() : null;
     const dr = dock ? dock.getBoundingClientRect() : null;
@@ -439,14 +436,18 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
     `滚到底时窗口底不得悬空，实际距输入舱顶 ${-atBottom.intrusion}px，几何 ${JSON.stringify(atBottom)}`
   );
 
-  await evalJs(`(() => { document.querySelectorAll('.conv-virtual-window details').forEach((d) => { d.open = true; }); })()`);
-  const expanded = await waitGeometry((g) => g.intrusion <= 0 && g.windowHeight > atBottom.windowHeight, '展开工具组');
+  const detailsBefore = await evalJs(`(() => {
+    const ds = Array.from(document.querySelectorAll('.conv-virtual-window details, .conv-canvas details'));
+    return { count: ds.length, openCount: ds.filter((d) => d.open).length, firstClass: ds[0]?.className || '' };
+  })()`);
+  await evalJs(`(() => { document.querySelectorAll('.conv-virtual-window details, .conv-canvas details').forEach((d) => { d.open = true; }); })()`);
+  const expanded = await waitGeometry((g) => g.intrusion <= 0 && g.windowHeight > atBottom.windowHeight, '展开工具组 ' + JSON.stringify({ atBottomHeight: atBottom.windowHeight, detailsBefore }));
   assert.ok(
     expanded.intrusion >= -64,
     `展开工具组后窗口底必须仍贴住安全线，实际距输入舱顶 ${-expanded.intrusion}px，几何 ${JSON.stringify(expanded)}`
   );
 
-  await evalJs(`(() => { document.querySelectorAll('.conv-virtual-window details').forEach((d) => { d.open = false; }); })()`);
+  await evalJs(`(() => { document.querySelectorAll('.conv-virtual-window details, .conv-canvas details').forEach((d) => { d.open = false; }); })()`);
   const collapsed = await waitGeometry(
     (g) => g.intrusion <= 0 && g.windowHeight < expanded.windowHeight && g.distanceToBottom === 0,
     '收起工具组'
@@ -456,22 +457,33 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
     `收起工具组后不得出现大片空白，实际距输入舱顶 ${-collapsed.intrusion}px，几何 ${JSON.stringify(collapsed)}`
   );
 
-  const wheelPoint = await evalJs(`(() => {
-    const stream = document.getElementById('conversation-stream');
-    const r = stream.getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-  })()`);
-
   /**
    * 【布局漂移不得污染读者手势 (Rules)】折叠让容器变矮，浏览器会把 scrollTop 钳小并派发 scroll。
-   *   这次 scroll 若被记成「读者向上回溯」，本会话此后向上滚动会直接搬走窗口，而不是被拉回底部。
-   *   内部标记只能通过调试钩子观察，DOM 几何看不出差别。
+   *   这次 scroll 若被记成「读者向上回溯」，此后向上滚动不会按底部锚定正常推进；
+   *   这里从折叠后仍贴底状态真实向上滚轮，验证能够正常离开底部且窗口高度稳定。
    */
-  const driftState = await evalJs('window.__fluxScrollState()');
-  assert.equal(
-    driftState.readerScrolledSessionId,
-    '',
-    `折叠引起的布局漂移不得被记成读者回溯，实测 ${JSON.stringify(driftState)}`
+  assert.equal(collapsed.distanceToBottom, 0, '收起工具组后必须仍贴住底部');
+  await new Promise((r) => setTimeout(r, 250));
+  const beforeCollapseWheelTop = await evalJs('Math.round(document.getElementById("conversation-stream").scrollTop)');
+  const wheelHit = await evalJs(`(() => {
+    const el = document.elementFromPoint(${wheelPoint.x}, ${wheelPoint.y});
+    return { tag: el?.tagName || '', cls: el?.className || '', inStream: Boolean(el?.closest('#conversation-stream')) };
+  })()`);
+  for (let w = 0; w < 3; w += 1) {
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel',
+      x: wheelPoint.x,
+      y: wheelPoint.y,
+      deltaX: 0,
+      deltaY: -400,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  await new Promise((r) => setTimeout(r, 350));
+  const afterCollapseWheel = await geometry();
+  assert.ok(
+    afterCollapseWheel.distanceToBottom > 0,
+    `收起工具组后读者向上滚轮必须能离开底部，wheel前scrollTop=${beforeCollapseWheelTop} hit=${JSON.stringify(wheelHit)} 实测 ${JSON.stringify(afterCollapseWheel)}`
   );
 
   /**
@@ -490,12 +502,12 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
   const beforeRetract = await evalJs('Math.round(document.getElementById("conversation-stream").scrollTop)');
   assert.ok(beforeRetract < (await evalJs('Math.round(document.getElementById("conversation-stream").scrollHeight)')), '回看位置必须离开底部');
   await evalJs(`(() => {
-    const first = document.querySelector('.conv-virtual-window details');
+    const first = document.querySelector('.conv-virtual-window details, .conv-canvas details');
     if (first) first.open = true;
   })()`);
   await new Promise((r) => setTimeout(r, 300));
   await evalJs(`(() => {
-    const first = document.querySelector('.conv-virtual-window details');
+    const first = document.querySelector('.conv-virtual-window details, .conv-canvas details');
     if (first) first.open = false;
   })()`);
   await new Promise((r) => setTimeout(r, 450));
@@ -527,12 +539,12 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
     const rows = Array.from(document.querySelectorAll('.conv-virtual-window [data-msg-id], .conv-canvas [data-msg-id]'));
     return {
       scrollTop: Math.round(stream.scrollTop),
-      viewportH: Math.round(document.querySelector('.conv-virtual-viewport')?.getBoundingClientRect().height ?? 0),
+      viewportH: Math.round((document.querySelector('.conv-virtual-viewport') || document.querySelector('.conv-canvas'))?.getBoundingClientRect().height ?? 0),
       firstRowText: rows[0]?.innerText || '',
     };
   })()`);
   assert.ok(atTop.scrollTop <= 240, `必须能滚到会话开头，实际 scrollTop ${atTop.scrollTop}`);
-  assert.ok(atTop.viewportH > 0, '非末尾窗口仍必须撑出虚拟全高，否则滚动条消失');
+  assert.ok(atTop.viewportH > 0, '会话画布仍必须保持真实高度，否则滚动条消失');
   assert.ok(
     atTop.firstRowText.includes('第 0 个问题'),
     `会话首条必须真实渲染，实际首行 ${atTop.firstRowText.slice(0, 40)}`

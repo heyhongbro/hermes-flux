@@ -89,6 +89,7 @@ export const SUITES = {
       'packages/desktop/__tests__/unit/m1-1-security-and-cookie-pool.test.mjs',
       'packages/desktop/__tests__/unit/app-updater.test.mjs',
       'packages/desktop/__tests__/unit/telemetry-store-and-service.test.mjs',
+      'packages/desktop/__tests__/unit/telemetry-service-store-branches.test.mjs',
       'packages/desktop/__tests__/unit/desktop-signing-config.test.mjs',
       'packages/desktop/__tests__/unit/gateway-proxy-timeout.test.mjs',
       'packages/desktop/__tests__/unit/otp-challenge-window.test.mjs',

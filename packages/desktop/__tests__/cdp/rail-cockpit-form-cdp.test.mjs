@@ -11,17 +11,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 const DAY_MS = 86400000;
 
@@ -42,10 +40,12 @@ test('formatSessionTime 必须是纯委托体（本 PR 根除的"第二份格式
 });
 
 test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真实 renderer + 出图）', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) { t.skip('未找到 Edge/Chrome'); return; }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) { t.skip('renderer 产物缺失，先 npm run build'); return; }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   const server = http.createServer((req, res) => {
     let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
@@ -58,36 +58,22 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
-  const portProbe = http.createServer();
-  await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
-  const cdpPort = portProbe.address().port;
-  await new Promise((r) => portProbe.close(r));
 
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `flux-cdp-form-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(browserPath, [
-    `--remote-debugging-port=${cdpPort}`, '--headless=new', '--disable-gpu',
-    '--no-first-run', '--no-default-browser-check', `--user-data-dir=${tmpUserDataDir}`,
-    '--window-size=1280,800',
-    `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
-  ], { stdio: 'ignore' });
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
+    windowSize: '1280,800',
+    userDataDirPrefix: 'flux-cdp-form',
+  });
 
   let ws = null;
   t.after(async () => {
-    try { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' })); await new Promise((r) => setTimeout(r, 500)); ws.close(); } } catch {}
-    try { proc.kill(); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(tmpUserDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const start = Date.now();
-  while (Date.now() - start < 15000 && !wsUrl) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) { const targets = await res.json(); const page = targets.find((x) => x.type === 'page' && x.webSocketDebuggerUrl); if (page) wsUrl = page.webSocketDebuggerUrl; }
-    } catch {}
-    if (!wsUrl) await new Promise((r) => setTimeout(r, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP page target 必须可达');
   ws = new WebSocket(wsUrl);
   await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
@@ -100,7 +86,13 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
     if (res.exceptionDetails) throw new Error('页面表达式异常: ' + (res.exceptionDetails.exception?.description || res.exceptionDetails.text));
     return res.result?.value;
   };
-  await send('Page.enable'); await send('Runtime.enable');
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.__hermesSuppressTelemetryPrompt = true;',
+  });
+  await send('Page.reload');
 
   const booted = await (async () => { for (let i = 0; i < 60; i++) { if (await evaluate('Boolean(window.__fluxState && window.__fluxRender)')) return true; await new Promise((r) => setTimeout(r, 250)); } return false; })();
   assert.ok(booted, '真实 renderer 调试面必须挂载（__fluxState/__fluxRender）');
@@ -119,6 +111,16 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
   const seeded = await evaluate(`(() => {
     const DAY = 86400000;
     const dayStart = new Date().setHours(0, 0, 0, 0);
+    window.__fluxState.leftRailCollapsed = false;
+    window.__fluxState.isBotsGroupExpanded = true;
+    window.__fluxState.isGroupsGroupExpanded = true;
+    window.__fluxState.isSessionsGroupExpanded = true;
+    window.__fluxState.profilesPhase = 'ready';
+    window.__fluxState.sessionsPhase = 'ready';
+    window.__fluxState.profiles = [
+      { name: 'default', displayName: 'Default 助理', isDefault: true, timestamp: dayStart },
+      { name: 'arch-wang', displayName: '架构老王', timestamp: dayStart },
+    ];
     window.__fluxState.sessions = [
       { id: 's-today', title: '今天的会话', botName: 'default', timestamp: dayStart + 9 * 3600000 },
       { id: 's-yesterday', title: '昨天的会话', botName: 'default', timestamp: dayStart - DAY + 23 * 3600000 },
@@ -143,23 +145,32 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
     assert.equal(gone.handle, true, '拖拽把手必须保留（正向对照，证明左轨整体在渲染）');
   });
 
-  await t.test('会话/群聊 header：13px 字号、无文本箭头、右侧 + 按钮在位', async () => {
+  await t.test('分组 header：12px text-aux 字号、无文本箭头、统一新建入口在顶栏', async () => {
     const headers = await evaluate(`(() => {
-      const read = (sel, btnSel) => {
+      const read = (sel) => {
         const el = document.querySelector(sel);
         if (!el) return null;
         const cs = getComputedStyle(el);
-        const btn = document.querySelector(btnSel);
-        return { fontSize: cs.fontSize, height: Math.round(el.getBoundingClientRect().height), hasArrow: /[⌄›]/.test(el.textContent), plusExists: Boolean(btn) };
+        return { fontSize: cs.fontSize, height: Math.round(el.getBoundingClientRect().height), hasArrow: /[⌄›]/.test(el.textContent) };
       };
-      return { sessions: read('#rail-sessions-accordion-trigger', '.rail-new-session-btn'), groups: read('#rail-groups-accordion-trigger', '.rail-new-group-btn') };
+      return {
+        bots: read('#rail-bots-accordion-trigger'),
+        groups: read('#rail-groups-accordion-trigger'),
+        sessions: read('#rail-sessions-accordion-trigger'),
+        titlebarNewBtn: Boolean(document.getElementById('titlebar-new-chat-btn')),
+        legacyNewSessionBtn: Boolean(document.querySelector('.rail-new-session-btn')),
+        legacyNewGroupBtn: Boolean(document.querySelector('.rail-new-group-btn')),
+      };
     })()`);
-    for (const [name, h] of Object.entries(headers)) {
+    assert.equal(headers.titlebarNewBtn, true, '统一分组左栏展开态必须在顶栏渲染 #titlebar-new-chat-btn');
+    assert.equal(headers.legacyNewSessionBtn, false, '旧版分组内 .rail-new-session-btn 必须已收编移除');
+    assert.equal(headers.legacyNewGroupBtn, false, '旧版分组内 .rail-new-group-btn 必须已收编移除');
+    for (const name of ['bots', 'groups', 'sessions']) {
+      const h = headers[name];
       assert.ok(h, `${name} header 必须存在`);
       assert.equal(h.hasArrow, false, `${name} header 禁止残留 ⌄/› 文本箭头`);
-      assert.ok(parseFloat(h.fontSize) >= 13, `${name} header 字号必须 ≥13px（实测 ${h.fontSize}）`);
-      assert.ok(h.height >= 28, `${name} header 行高必须 ≥28px（实测 ${h.height}px）`);
-      assert.ok(h.plusExists, `${name} header 右侧 + 按钮必须在位`);
+      assert.ok(parseFloat(h.fontSize) >= 12, `${name} header 字号必须 ≥12px（实测 ${h.fontSize}）`);
+      assert.ok(h.height >= 32, `${name} header 行高热区必须 ≥32px（实测 ${h.height}px）`);
     }
   });
 
@@ -169,8 +180,8 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
         const row = document.querySelector('.session-item[data-id="' + id + '"]');
         if (!row) return null;
         const time = row.querySelector('time');
-        const titleSpan = row.querySelector('span > span');
-        const inline = Boolean(time && titleSpan && titleSpan.contains(time));
+        const firstLine = row.querySelector('span.flux-rail-entity-col > span:first-child');
+        const inline = Boolean(time && firstLine && firstLine.contains(time));
         return { text: time?.textContent ?? '', inline, rowRight: row.getBoundingClientRect().right, timeRight: time ? +time.getBoundingClientRect().right.toFixed(0) : null };
       };
       return { today: grab('s-today'), yesterday: grab('s-yesterday'), dbefore: grab('s-dbefore'), old: grab('s-old') };
@@ -180,13 +191,13 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
     assert.equal(rows.dbefore.text, '前天', `前天必须只给日名，实测 "${rows.dbefore.text}"`);
     assert.match(rows.old.text, /^\d{1,2}\/\d{1,2}$/, `更早必须 M/D，实测 "${rows.old.text}"`);
     for (const [id, r] of Object.entries(rows)) {
-      assert.ok(r.inline, `${id} 的时间必须内联在标题行内（与 GroupRow 同构），不得再挤占副标题列`);
+      assert.ok(r.inline, `${id} 的时间必须内联在首行标题右侧（与 GroupRow 同构），不得再挤占副标题列`);
       assert.ok(r.rowRight - r.timeRight <= 16, `${id} 时间必须贴近行右缘（实测差 ${r.rowRight - r.timeRight}px）`);
     }
   });
 
-  await t.test('header + 物理点击：会话入新建弹窗 solo 甲板，群聊入 group 甲板', async () => {
-    await evaluate(`document.querySelector('.rail-new-session-btn').click()`);
+  await t.test('顶栏 + 物理点击：默认入新建弹窗 solo 甲板，切入 group 甲板两步流', async () => {
+    await evaluate(`document.getElementById('titlebar-new-chat-btn').click()`);
     await new Promise((r) => setTimeout(r, 400));
     const soloState = await evaluate(`(() => {
       const dialog = document.querySelector('[data-testid="new-chat-dialog"]');
@@ -198,32 +209,30 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
         hasGroupEntry: Boolean(dialog?.querySelector('[data-testid="new-chat-start-group"]')),
       };
     })()`);
-    assert.ok(soloState.open, '点击会话 header + 必须弹出新建弹窗');
+    assert.ok(soloState.open, '点击顶栏 + 必须弹出新建弹窗');
     assert.equal(soloState.tab, 'solo');
     assert.equal(soloState.mode, 'solo');
     assert.ok(soloState.hasBotOption && soloState.hasGroupEntry, `弹窗必须落在 solo 甲板: ${JSON.stringify(soloState)}`);
-    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-    await new Promise((r) => setTimeout(r, 300));
 
-    await evaluate(`document.querySelector('.rail-new-group-btn').click()`);
-    await new Promise((r) => setTimeout(r, 400));
+    await evaluate(`document.querySelector('[data-testid="new-chat-dialog"] [data-testid="new-chat-start-group"]').click()`);
+    await new Promise((r) => setTimeout(r, 300));
     const groupState = await evaluate(`(() => {
       const dialog = document.querySelector('[data-testid="new-chat-dialog"]');
       return {
-        tab: window.__fluxState.newTaskModalTab,
         mode: dialog?.getAttribute('data-mode') || '',
         hasMemberOption: Boolean(dialog?.querySelector('[data-new-chat-member]')),
         hasSubmitBtn: Boolean(dialog?.querySelector('[data-testid="new-chat-submit-btn"]')),
       };
     })()`);
-    assert.equal(groupState.tab, 'group', '群聊 header + 必须把 newTaskModalTab 定为 group');
-    assert.equal(groupState.mode, 'group');
+    assert.equal(groupState.mode, 'group', '点击发起多智能体群聊后必须切入 group 甲板');
     assert.ok(groupState.hasMemberOption && groupState.hasSubmitBtn, `弹窗必须落在 group 甲板: ${JSON.stringify(groupState)}`);
-    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await new Promise((r) => setTimeout(r, 300));
+    assert.equal(await evaluate(`Boolean(document.querySelector('[data-testid="new-chat-dialog"]'))`), false, '按 Esc 必须关闭 NewChatDialog');
   });
 
-  await t.test('视觉净化细化：会话选中去边框采用纯对比色、群聊移除3点且时间靠右、左轨剥离滚动条与微轨沉底', async () => {
+  await t.test('视觉净化细化：会话选中去边框采用纯对比色、群聊移除3点且时间靠右、统一左栏语义底色', async () => {
     // 激活第一个会话
     await evaluate(`document.querySelector('.session-item[data-id="s-today"]')?.click()`);
     await new Promise((r) => setTimeout(r, 200));
@@ -241,7 +250,6 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
       const railEl = document.getElementById('flux-left-rail');
       const railCs = railEl ? getComputedStyle(railEl) : null;
       const stationEl = document.getElementById('flux-station-rail');
-      const stationCs = stationEl ? getComputedStyle(stationEl) : null;
       const scrollArea = document.getElementById('session-list-container');
       const scrollCs = scrollArea ? getComputedStyle(scrollArea) : null;
 
@@ -254,7 +262,8 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
         groupTimeRightDiff: Math.round(groupRight - groupTimeRight),
         railScrollbarWidth: railCs ? railCs.scrollbarWidth : null,
         scrollAreaScrollbarWidth: scrollCs ? scrollCs.scrollbarWidth : null,
-        stationIsPanel: stationEl ? (stationEl.classList.contains('bg-panel') || stationEl.classList.contains('bg-sidebar')) : false,
+        stationRemoved: !stationEl,
+        railIsSidebar: railEl ? (railEl.classList.contains('bg-sidebar') || railEl.classList.contains('bg-panel')) : false,
       };
     })()`);
 
@@ -266,17 +275,15 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
     assert.ok(check.groupTimeRightDiff <= 16, `群聊时间必须靠右对齐（当前差 ${check.groupTimeRightDiff}px）`);
     assert.equal(check.railScrollbarWidth, 'none', '左轨容器 scrollbarWidth 必须为 none');
     assert.notEqual(check.scrollAreaScrollbarWidth, 'none', '会话列表容器采用全局滑动显影淡出滚动条');
-    assert.equal(check.stationIsPanel, true, '微轨必须使用语义沉底背景（bg-sidebar / bg-panel），修复浅色模式下纯白刺眼');
+    assert.equal(check.stationRemoved, true, '统一分组左栏不得再挂载独立 #flux-station-rail');
+    assert.equal(check.railIsSidebar, true, '左栏必须使用语义沉底背景（bg-sidebar / bg-panel）');
 
-    // 状态指示点与时间同轴对齐、主工位卡去边框、微轨焦点保活
+    // Bot 行去边框、标题字重恒定
     const dotAlignment = await evaluate(`(() => {
-      const primaryCard = document.querySelector('.rail-primary-agent-card');
-      const primaryCs = primaryCard ? getComputedStyle(primaryCard) : null;
+      const botRow = document.querySelector('.rail-grouped-bot-row');
+      const botCs = botRow ? getComputedStyle(botRow) : null;
 
       const sessionRow = document.querySelector('.session-item[data-id="s-today"]');
-      const timeEl = sessionRow ? sessionRow.querySelector('time') : null;
-      const dotEl = sessionRow ? sessionRow.querySelector('.activity-pulse-indicator, .activity-unread-badge') : null;
-
       const titleEl = sessionRow ? sessionRow.querySelector('.truncate.text-body') : null;
       const titleCs = titleEl ? getComputedStyle(titleEl) : null;
       const subtitleEl = sessionRow ? sessionRow.querySelector('.truncate.text-aux') : null;
@@ -286,22 +293,15 @@ test('rail-cockpit-form: 微轨按钮收编、header 形态与时间内联（真
       const unselectedTitleEl = unselectedRow ? unselectedRow.querySelector('.truncate.text-body') : null;
       const unselectedTitleCs = unselectedTitleEl ? getComputedStyle(unselectedTitleEl) : null;
 
-      const defaultStationBtn = document.querySelector('#flux-station-rail [data-profile="default"]');
-      const stationCs = defaultStationBtn ? getComputedStyle(defaultStationBtn) : null;
-
       return {
-        primaryCardBorderWidth: primaryCs ? primaryCs.borderLeftWidth : null,
-        timeRight: timeEl ? Math.round(timeEl.getBoundingClientRect().right) : null,
-        dotRight: dotEl ? Math.round(dotEl.getBoundingClientRect().right) : null,
+        botRowBorderWidth: botCs ? botCs.borderLeftWidth : null,
         titleFontWeight: titleCs ? titleCs.fontWeight : null,
         unselectedTitleFontWeight: unselectedTitleCs ? unselectedTitleCs.fontWeight : null,
         subtitleFontWeight: subtitleCs ? subtitleCs.fontWeight : null,
-        stationHasPrimaryBorder: defaultStationBtn ? defaultStationBtn.classList.contains('border-primary') : false,
       };
     })()`);
 
-    assert.equal(dotAlignment.primaryCardBorderWidth, '0px', '专职 Bot 主工位卡去边框纯对比色（对齐会话行）');
-    assert.equal(dotAlignment.stationHasPrimaryBorder, true, '切到普通会话时微轨对应的 Agent 头像必须持续保持高亮选中态');
+    assert.equal(dotAlignment.botRowBorderWidth, '0px', '分组 Bot 行去边框纯对比色（对齐会话行）');
     assert.equal(dotAlignment.titleFontWeight, '500', '激活会话大标题字重必须恒定为 500 (font-medium)');
     assert.equal(dotAlignment.unselectedTitleFontWeight, '500', '未激活会话大标题字重必须恒定为 500 (font-medium)，杜绝粗细不一与布局抖动');
     assert.equal(dotAlignment.subtitleFontWeight, '400', '副标题必须保持 400 字重，未被外层继承污染');

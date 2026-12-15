@@ -23,19 +23,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-];
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 const DESKTOP_ENTRY = 'packages/desktop/dist/renderer/index.html';
 const MOBILE_ENTRY = 'packages/mobile/dist/index.html';
@@ -168,72 +163,40 @@ function parseRgb(colorStr) {
 }
 
 test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯箱缩放平移、HTML 亮底对比与 Markdown 视图切换', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未检测到 Edge/Chrome，跳过 L6 Blink CDP 验证');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, DESKTOP_ENTRY)) || !fs.existsSync(path.join(rootDir, MOBILE_ENTRY))) {
-    t.skip('构建产物缺失，请先执行 npm run build && npm run build:mobile:assets');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [DESKTOP_ENTRY, MOBILE_ENTRY],
+  });
+  if (!browser) return;
 
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
   const server = createStaticServer(rootDir);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const httpPort = server.address().port;
 
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const cdpPort = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-
-  const userDataDir = path.resolve(os.tmpdir(), `flux-deliv-cdp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const desktopUrl = `http://127.0.0.1:${httpPort}/${DESKTOP_ENTRY}`;
   const mobileUrl = `http://127.0.0.1:${httpPort}/${MOBILE_ENTRY}`;
 
-  const proc = spawn(
-    browserPath,
-    [
-      `--remote-debugging-port=${cdpPort}`,
-      '--headless=new',
-      '--disable-gpu',
-      '--no-first-run',
-      '--no-default-browser-check',
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: desktopUrl,
+    windowSize: '1280,820',
+    userDataDirPrefix: 'flux-deliv-cdp',
+    extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
-      `--user-data-dir=${userDataDir}`,
-      '--window-size=1280,820',
-      desktopUrl,
     ],
-    { stdio: 'ignore' },
-  );
+  });
 
   let ws = null;
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await new Promise((r) => setTimeout(r, 300));
-        ws.close();
-      }
-    } catch {}
-    try { proc.kill(); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(ws);
   });
 
-  const target = await waitFor(async () => {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      const list = await res.json();
-      return list.find((item) => item.type === 'page' && item.webSocketDebuggerUrl) || null;
-    } catch {
-      return null;
-    }
-  }, 15000, 150);
+  const target = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
   assert.ok(target, 'Chromium CDP 调试端点必须正常就绪');
 
   ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -244,6 +207,11 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   const cdp = createCdpClient(ws);
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.__hermesSuppressTelemetryPrompt = true;',
+  });
+  await cdp.send('Page.reload');
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 1280,
     height: 820,
@@ -326,12 +294,14 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
             name: 'write_file',
             status: 'done',
             args: ${JSON.stringify(JSON.stringify({ path: '/workspace/demo-project/drafts/release-report.html', content: HTML_ARTIFACT }))},
+            output: 'MEDIA:/workspace/demo-project/drafts/release-report.html',
           },
           {
             id: 'tc-md-1',
             name: 'write_file',
             status: 'done',
             args: ${JSON.stringify(JSON.stringify({ path: '/workspace/demo-project/drafts/summary-post.md', content: MD_ARTIFACT }))},
+            output: 'MEDIA:/workspace/demo-project/drafts/summary-post.md',
           },
           {
             id: 'tc-py-img',
@@ -356,20 +326,21 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
         const fldIcon = document.querySelector('[data-container-kind="folder"] [data-container-icon="folder"]');
         const gallery = document.querySelector('[data-testid="turn-deliverables-images"]');
         const imgs = Array.from(document.querySelectorAll('[data-testid="turn-deliverable-image"] img'));
-        const inlineCards = Array.from(document.querySelectorAll('[data-deliverable-card="true"]'));
+        const proseRefs = Array.from(document.querySelectorAll('[data-msg-id="d-a1"] .md-file-ref--linked[data-file-ref]')).filter((el) =>
+          (el.getAttribute('data-file-ref') || '').includes('/workspace/demo-project/'),
+        );
         const delivBox = document.querySelector('[data-testid="turn-deliverables"]');
         const footerBox = document.querySelector('[data-msg-id="d-a1"] .conv-message__footer');
         const railBadge = document.querySelector('#flux-inspector-rail [data-tab="artifacts"] [data-testid="desktop-artifacts-badge"]');
-        if (!projHeader || !fldHeader || !gallery || imgs.length !== 3 || inlineCards.length !== 3 || !delivBox || !footerBox || !railBadge) return null;
+        if (!projHeader || !fldHeader || !gallery || imgs.length !== 3 || proseRefs.length !== 3 || !delivBox || !footerBox || !railBadge) return null;
         if (!imgs.every((img) => img.complete && img.naturalWidth > 0)) return null;
         return {
           hasProjIcon: Boolean(projIcon),
           hasFldIcon: Boolean(fldIcon),
           countAttr: gallery.getAttribute('data-count'),
-          inlineSummary: inlineCards.map((el) => ({
-            name: el.querySelector('.conv-inline-deliverable__name')?.textContent?.trim() || '',
-            ext: el.querySelector('.conv-inline-deliverable__ext')?.textContent?.trim() || '',
-            title: el.getAttribute('title') || '',
+          proseRefs: proseRefs.map((el) => ({
+            ref: el.getAttribute('data-file-ref') || '',
+            text: el.textContent?.trim() || '',
             height: el.getBoundingClientRect().height,
           })),
           imageCount: document.querySelectorAll('[data-testid="turn-deliverable-image"]').length,
@@ -385,30 +356,30 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
     15000,
     120,
   );
-  assert.ok(desktopDom, 'Desktop 项目/文件夹容器与原地+隐式成果物必须在 DOM 上完整渲染');
+  assert.ok(desktopDom, 'Desktop 项目/文件夹容器与正文文件引用+隐式成果物必须在 DOM 上完整渲染');
   assert.equal(desktopDom.hasProjIcon, false, 'Desktop 项目标题旁不得保留后置文件夹图标');
   assert.equal(desktopDom.hasFldIcon, false, 'Desktop 文件夹标题旁不得保留后置文件夹图标');
   assert.deepEqual(
-    desktopDom.inlineSummary.map((c) => c.name),
-    ['release-report.html', 'summary-post.md', 'release-timeline.png'],
-    '正文内反引号与裸路径均须原地替换为仅显示文件名的小卡片',
+    desktopDom.proseRefs.map((c) => c.ref),
+    [
+      '/workspace/demo-project/drafts/release-report.html',
+      '/workspace/demo-project/drafts/summary-post.md',
+      '/workspace/demo-project/drafts/img/release-timeline.png',
+    ],
+    '正文内反引号与裸路径均须渲染为可点击 .md-file-ref--linked 文件引用',
   );
-  for (const card of desktopDom.inlineSummary) {
-    assert.ok(card.height > 0 && card.height <= 36, `桌面端原地小卡片须为紧凑高度 (<=36px)，实测 ${card.height}`);
-    assert.ok(card.title.includes('/workspace/'), '完整路径必须收进 tooltip title');
-  }
   assert.equal(desktopDom.countAttr, 'multi');
-  assert.equal(desktopDom.imageCount, 3, '仅未在正文出现的 3 张 MEDIA 图渲染于页脚上方');
+  assert.equal(desktopDom.imageCount, 3, '3 张 MEDIA 图渲染于页脚上方紧凑画廊');
   for (const h of desktopDom.imageCardHeights) {
-    assert.ok(h > 0 && h <= 48, `图片成果物须使用紧凑小卡片而非大图块，实测 height=${h}`);
+    assert.ok(h >= 100 && h <= 260, `桌面画廊 4:3 图片瓷砖须具备稳定画廊高度 (100~260px)，实测 height=${h}`);
   }
   assert.equal(desktopDom.videoCount, 1);
-  assert.equal(desktopDom.fileCount, 0, '正文已原地渲染的 HTML/MD 不得在底部再次重复展示');
+  assert.equal(desktopDom.fileCount, 2, 'MEDIA 标注的 HTML/MD 文档须在回合交付物栏渲染文件卡片');
   assert.ok(
     desktopDom.delivBottom <= desktopDom.footerTop + 2,
     `隐式成果物区域必须在时间页脚正上方 (delivBottom=${desktopDom.delivBottom} <= footerTop=${desktopDom.footerTop})`,
   );
-  assert.equal(desktopDom.railBadgeText, '7', '右侧竖栏成果物入口角标必须准确计数为 7（排除只读工具文件）');
+  assert.equal(desktopDom.railBadgeText, '6', '右侧竖栏成果物入口角标必须准确计数为 6（仅 MEDIA: 成果物，排除只读工具文件）');
   assert.equal(desktopDom.hasRawMediaTag, false, '消息气泡正文不得残留裸 MEDIA: 指令文本');
 
   await cdp.capturePng('desktop-stage.png');
@@ -485,11 +456,11 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
 
   await cdp.evalVal(`document.querySelector('[data-testid="lightbox-next"]')?.click()`);
   const nextCounterOk = await waitFor(
-    () => cdp.evalVal(`document.querySelector('[data-testid="lightbox-counter"]')?.textContent?.trim() === '2 / 4'`),
+    () => cdp.evalVal(`document.querySelector('[data-testid="lightbox-counter"]')?.textContent?.trim() === '2 / 3'`),
     5000,
     60,
   );
-  assert.equal(nextCounterOk, true, '点击下一张后计数器必须切换为 2 / 4');
+  assert.equal(nextCounterOk, true, '点击下一张后计数器必须切换为 2 / 3');
 
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -510,23 +481,27 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
         const rows = Array.from(pane.querySelectorAll('[data-testid="desktop-artifact-row"]'));
         if (rows.length === 0) return null;
         return rows.map((row) => ({
-          label: row.querySelector('.inspector-tree-label')?.textContent?.trim() || '',
-          ext: row.querySelector('.inspector-artifact-ext')?.textContent?.trim() || '',
+          label: (
+            row.querySelector('.inspector-artifact-grid-caption, .inspector-artifact-grid-doc-name, .inspector-artifact-name')?.textContent ||
+            row.getAttribute('aria-label') ||
+            ''
+          ).trim(),
+          kind: row.getAttribute('data-artifact-kind') || '',
           path: row.getAttribute('data-artifact-file') || '',
         }));
       })()`),
     8000,
     80,
   );
-  assert.ok(desktopArtifactsSidebar && desktopArtifactsSidebar.length === 7, '桌面成果物侧边栏必须列出全部 7 项成果物');
+  assert.ok(desktopArtifactsSidebar && desktopArtifactsSidebar.length === 6, '桌面成果物侧边栏必须列出全部 6 项 MEDIA 成果物');
   assert.equal(
     desktopArtifactsSidebar.some((r) => r.label.includes('/workspace/')),
     false,
     '桌面成果物侧边栏仅展示文件名，绝不显示完整目录前缀',
   );
   assert.ok(
-    desktopArtifactsSidebar.some((r) => r.label === 'release-timeline.png' && r.ext === 'PNG'),
-    '桌面成果物侧边栏必须收录脚本生成的 release-timeline.png 并标出 PNG 短徽标',
+    desktopArtifactsSidebar.some((r) => r.label === 'release-report.html' && r.path.endsWith('/release-report.html')),
+    '桌面成果物侧边栏必须收录 release-report.html 且只展示纯文件名',
   );
   assert.equal(
     desktopArtifactsSidebar.some((r) => r.path.includes('/etc/hosts') || r.path.includes('secret.json')),
@@ -539,19 +514,21 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   await cdp.evalVal(`(() => {
     const inp = document.getElementById('inspector-artifacts-filter-input');
     if (!inp) return false;
-    inp.value = 'timeline';
+    inp.value = 'summary';
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   })()`);
   const filteredArtifactsCount = await waitFor(
     () => cdp.evalVal(`(() => {
       const rows = Array.from(document.querySelectorAll('[data-testid="desktop-artifact-row"]'));
-      return rows.length === 1 ? rows[0].querySelector('.inspector-tree-label')?.textContent?.trim() : null;
+      return rows.length === 1
+        ? (rows[0].querySelector('.inspector-artifact-grid-caption, .inspector-artifact-grid-doc-name, .inspector-artifact-name')?.textContent || rows[0].getAttribute('aria-label') || '').trim()
+        : null;
     })()`),
     5000,
     60,
   );
-  assert.equal(filteredArtifactsCount, 'release-timeline.png', '成果物侧边栏筛选框必须实时过滤并收敛到 release-timeline.png');
+  assert.equal(filteredArtifactsCount, 'summary-post.md', '成果物侧边栏筛选框必须实时过滤并收敛到 summary-post.md');
 
   // ════════════════════════════════════════════════════════════════════════
   // Part 2: Mobile (390×844, DPR=3) 首页行高亮清理 + 灯箱边界 + HTML 亮底 + MD 切换
@@ -622,12 +599,14 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
             name: 'write_file',
             status: 'done',
             args: ${JSON.stringify(JSON.stringify({ path: '/out/demo.html', content: HTML_ARTIFACT }))},
+            output: 'MEDIA:/out/demo.html',
           },
           {
             id: 'tc-m-md',
             name: 'write_file',
             status: 'done',
             args: ${JSON.stringify(JSON.stringify({ path: '/out/notes.md', content: MD_ARTIFACT }))},
+            output: 'MEDIA:/out/notes.md',
           },
         ],
       },
@@ -695,14 +674,15 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
         if (document.querySelector('.m-shell')?.getAttribute('data-active-pane') !== 'stage') return null;
         const g = document.querySelector('[data-testid="turn-deliverables-images"]');
         const imgs = Array.from(document.querySelectorAll('[data-testid="turn-deliverable-image"] img'));
-        const inlineCards = Array.from(document.querySelectorAll('[data-deliverable-card="true"]'));
+        const fileRefs = Array.from(document.querySelectorAll('[data-msg-id="mm-a1"] .md-file-ref[data-file-ref]'));
+        const fileCards = Array.from(document.querySelectorAll('[data-testid="turn-deliverable-file"]'));
         const delivBox = document.querySelector('[data-testid="turn-deliverables"]');
         const footerBox = document.querySelector('[data-msg-id="mm-a1"] .conv-message__footer');
-        if (!g || imgs.length !== 3 || !imgs.every((i) => i.complete && i.naturalWidth > 0) || inlineCards.length !== 2 || !delivBox || !footerBox) return null;
+        if (!g || imgs.length !== 3 || !imgs.every((i) => i.complete && i.naturalWidth > 0) || fileRefs.length !== 2 || fileCards.length !== 2 || !delivBox || !footerBox) return null;
         return {
           count: g.getAttribute('data-count'),
-          inlineNames: inlineCards.map((c) => c.querySelector('.conv-inline-deliverable__name')?.textContent?.trim() || ''),
-          inlineHeights: inlineCards.map((c) => c.getBoundingClientRect().height),
+          inlineNames: fileRefs.map((c) => c.textContent?.trim() || ''),
+          inlineHeights: fileCards.map((c) => c.getBoundingClientRect().height),
           imgCardHeights: Array.from(document.querySelectorAll('[data-testid="turn-deliverable-image"]')).map((el) => el.getBoundingClientRect().height),
           delivBottom: delivBox.getBoundingClientRect().bottom,
           footerTop: footerBox.getBoundingClientRect().top,
@@ -714,8 +694,11 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   assert.ok(mobileDeliverablesOk, 'Mobile 舞台必须完整渲染正文原地卡片与 3 张紧凑小图卡');
   assert.equal(mobileDeliverablesOk.count, 'multi');
   assert.deepEqual(mobileDeliverablesOk.inlineNames, ['demo.html', 'notes.md']);
-  for (const h of [...mobileDeliverablesOk.inlineHeights, ...mobileDeliverablesOk.imgCardHeights]) {
-    assert.ok(h >= 34 && h <= 52, `移动端成果物紧凑小卡片高度须保持在 36~52px 区间，实测 ${h}`);
+  for (const h of mobileDeliverablesOk.inlineHeights) {
+    assert.ok(h >= 34 && h <= 72, `移动端文档成果物小卡片高度须保持在 34~72px 区间，实测 ${h}`);
+  }
+  for (const h of mobileDeliverablesOk.imgCardHeights) {
+    assert.ok(h >= 90 && h <= 240, `移动端 2 列画廊图片瓷砖须具备稳定画廊高度 (90~240px)，实测 ${h}`);
   }
   assert.ok(
     mobileDeliverablesOk.delivBottom <= mobileDeliverablesOk.footerTop + 2,

@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import http from 'node:http';
 import esbuild from 'esbuild';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 /**
  * 流式收口锚定的真实 Blink 物理验证
@@ -29,17 +32,13 @@ import esbuild from 'esbuild';
  *   3. 用户数据目录一律取 os.tmpdir() 独立沙箱，结束后连同 CDP 与静态服务一并清理。
  */
 
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const CDP_PORT = 9900 + Math.floor(Math.random() * 90);
 const BUNDLE_OUT = 'packages/desktop/__tests__/cdp/.tmp/react-entry.js';
 const VIEWPORT_BUNDLE_OUT = 'packages/desktop/__tests__/cdp/.tmp/viewport-entry.js';
 const HARNESS = '/packages/desktop/__tests__/cdp/stream-settle-harness.html';
 
 test('流式收口：工具包唯一性与占位高度漂移的真实 Blink 验证', async (t) => {
-  if (!fs.existsSync(EDGE_PATH)) {
-    t.skip('Microsoft Edge not found on system');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t);
+  if (!browser) return;
 
   fs.mkdirSync(path.dirname(path.resolve(BUNDLE_OUT)), { recursive: true });
   await esbuild.build({
@@ -93,67 +92,25 @@ test('流式收口：工具包唯一性与占位高度漂移的真实 Blink 验�
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  const tmpUserDataDir = path.resolve(
-    os.tmpdir(),
-    `edge-cdp-settle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-  );
-
-  const browserProc = spawn(
-    EDGE_PATH,
-    [
-      `--remote-debugging-port=${CDP_PORT}`,
-      '--headless=new',
-      '--disable-gpu',
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}${HARNESS}`,
+    userDataDirPrefix: 'edge-cdp-settle',
+    extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
-      `--user-data-dir=${tmpUserDataDir}`,
-      `http://127.0.0.1:${serverPort}${HARNESS}`,
     ],
-    { stdio: 'ignore' }
-  );
+  });
 
   let ws = null;
 
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        await new Promise((resolve) => {
-          const id = 999999;
-          const onMsg = (evt) => {
-            const data = JSON.parse(evt.data);
-            if (data.id === id) {
-              ws.removeEventListener('message', onMsg);
-              resolve();
-            }
-          };
-          ws.addEventListener('message', onMsg);
-          ws.send(JSON.stringify({ id, method: 'Browser.close' }));
-          setTimeout(resolve, 500);
-        });
-        ws.close();
-      }
-      browserProc.kill();
-      server.close();
-      await new Promise((r) => setTimeout(r, 400));
-      fs.rmSync(tmpUserDataDir, { recursive: true, force: true });
-    } catch {}
+    try { server.close(); } catch {}
+    await browserInstance.close(ws);
   });
 
-  let targets = [];
-  for (let i = 0; i < 30; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    try {
-      const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json`);
-      if (res.ok) {
-        targets = await res.json();
-        if (targets.length > 0) break;
-      }
-    } catch {}
-  }
-  assert.ok(targets.length > 0, 'Must discover CDP target page');
-
-  const pageTarget = targets.find((tgt) => tgt.type === 'page') || targets[0];
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
   ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.onopen = resolve;

@@ -1,17 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import esbuild from 'esbuild';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const REQUIRED_ARTIFACTS = [
   'packages/core/dist/index.js',
   'packages/ui/dist/index.js',
@@ -27,16 +25,12 @@ function parseRgb(rgbStr) {
 }
 
 test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯合成层多谐波动效与双肤出图', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (REQUIRED_ARTIFACTS.some((rel) => !fs.existsSync(path.join(rootDir, rel)))) {
-    t.skip('构建产物缺失，请先执行 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: REQUIRED_ARTIFACTS,
+  });
+  if (!browser) return;
 
   const harnessCode = `
     import { mountLeftRail, setLocale } from './packages/ui/dist/index.js';
@@ -237,50 +231,22 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
-  const portProbe = http.createServer();
-  await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
-  const cdpPort = portProbe.address().port;
-  await new Promise((r) => portProbe.close(r));
 
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `flux-cdp-anim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(browserPath, [
-    `--remote-debugging-port=${cdpPort}`,
-    '--headless=new',
-    '--disable-gpu',
-    '--no-first-run',
-    '--no-default-browser-check',
-    `--user-data-dir=${tmpUserDataDir}`,
-    '--window-size=1280,800',
-    `http://127.0.0.1:${serverPort}/harness.html`,
-  ], { stdio: 'ignore' });
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/harness.html`,
+    windowSize: '1280,800',
+    userDataDirPrefix: 'flux-cdp-anim',
+  });
 
   let ws = null;
   t.after(async () => {
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await new Promise((r) => setTimeout(r, 400));
-        ws.close();
-      }
-    } catch {}
-    try { proc.kill(); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(tmpUserDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const start = Date.now();
-  while (Date.now() - start < 15000 && !wsUrl) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) {
-        const targets = await res.json();
-        const page = targets.find((x) => x.type === 'page' && x.webSocketDebuggerUrl);
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      }
-    } catch {}
-    if (!wsUrl) await new Promise((r) => setTimeout(r, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP page target 必须可达');
 
   ws = new WebSocket(wsUrl);
@@ -314,10 +280,14 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
 
   await send('Page.enable');
   await send('Runtime.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.__hermesSuppressTelemetryPrompt = true;',
+  });
+  await send('Page.reload');
 
   let hooksReady = false;
   for (let i = 0; i < 60; i++) {
-    hooksReady = Boolean(await evaluate('Boolean(window.__fluxState && window.__fluxRender && window.__fluxActivity && document.getElementById("flux-station-rail"))'));
+    hooksReady = Boolean(await evaluate('Boolean(window.__fluxState && window.__fluxRender && window.__fluxActivity && document.getElementById("flux-left-rail"))'));
     if (hooksReady) break;
     await new Promise((r) => setTimeout(r, 150));
   }
@@ -331,6 +301,10 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     document.documentElement.setAttribute('data-appearance', 'light');
     st.gatewayConnected = true;
     st.gatewayLatencyMs = 18;
+    st.leftRailCollapsed = false;
+    st.isBotsGroupExpanded = true;
+    st.isGroupsGroupExpanded = true;
+    st.isSessionsGroupExpanded = true;
     st.profilesPhase = 'ready';
     st.sessionsPhase = 'ready';
     st.profileName = 'arch-wang';
@@ -371,35 +345,32 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     const sessRow = document.querySelector('.session-item[data-id="s-running"]');
     const sessRun = sessRow ? sessRow.querySelector('.activity-pulse-indicator') : null;
     const sessRunDots = sessRun ? Array.from(sessRun.querySelectorAll('.flux-pc-dot')) : [];
-    const sessRunHasSvg = Boolean(sessRow && sessRow.querySelector('svg'));
+    const sessRunHasSvg = Boolean(sessRun && sessRun.querySelector('svg'));
     const sessHistUnread = document.querySelector('.session-item[data-id="s-unread-hist"] .activity-unread-badge');
     const sessHistDoneRing = sessHistUnread ? sessHistUnread.querySelector('.flux-pc-done-ring') : null;
     const sessHistCheck = sessHistUnread ? sessHistUnread.querySelector('.flux-pc-done-tick') : null;
     const sessHistDoneLabel = sessHistUnread ? sessHistUnread.querySelector('.flux-cloud-label--done') : null;
     const sessRead = document.querySelector('.session-item[data-id="s-read"]');
 
-    const botCardRun = document.querySelector('.rail-primary-agent-card[data-primary-bot="arch-wang"] .activity-pulse-indicator');
-    const botRunRow = document.querySelector('.rail-primary-agent-card[data-primary-bot="arch-wang"]');
-    const stationBotRunBtn = document.querySelector('#flux-station-rail [data-station-profile="arch-wang"]');
-    const stationBotRun = stationBotRunBtn ? stationBotRunBtn.querySelector('.activity-pulse-indicator') : null;
-    const stationBotUnread = document.querySelector('#flux-station-rail [data-station-profile="fe-zhang"] .activity-unread-badge');
+    const botRunRow = document.querySelector('.rail-grouped-bot-row[data-profile="arch-wang"]');
+    const botCardRun = botRunRow ? botRunRow.querySelector('.activity-pulse-indicator') : null;
+    const botUnreadRow = document.querySelector('.rail-grouped-bot-row[data-profile="fe-zhang"]');
+    const botUnread = botUnreadRow ? botUnreadRow.querySelector('.activity-unread-badge') : null;
     const groupRowRun = document.querySelector('.rail-group-item[data-room-id="g-running"] .activity-pulse-indicator');
     const groupRunRow = document.querySelector('.rail-group-item[data-room-id="g-running"]');
     const groupRowRead = document.querySelector('.rail-group-item[data-room-id="g-read"]');
 
     const firstDot = sessRunDots[0] || null;
-    const csCorner = stationBotRun ? getComputedStyle(stationBotRun) : null;
-    const csCornerAfter = stationBotRun ? getComputedStyle(stationBotRun, '::after') : null;
     const csFirstDot = firstDot ? getComputedStyle(firstDot) : null;
     const csDoneRing = sessHistDoneRing ? getComputedStyle(sessHistDoneRing) : null;
     const csDoneLabel = sessHistDoneLabel ? getComputedStyle(sessHistDoneLabel) : null;
     const sessRunLabel = sessRun ? sessRun.querySelector('.flux-cloud-label--running') : null;
     const csSessRunLabel = sessRunLabel ? getComputedStyle(sessRunLabel) : null;
-    const botCardTitle = document.querySelector('.rail-primary-agent-card[data-primary-bot="arch-wang"] .truncate.text-body');
+    const botCardTitle = botRunRow ? botRunRow.querySelector('.truncate.text-body') : null;
     const botCardTitleEllipsis = botCardTitle ? botCardTitle.scrollWidth > botCardTitle.clientWidth : true;
 
-    const botBtnRect = stationBotRunBtn ? stationBotRunBtn.getBoundingClientRect() : null;
-    const botDotRect = stationBotRun ? stationBotRun.getBoundingClientRect() : null;
+    const botRowRect = botRunRow ? botRunRow.getBoundingClientRect() : null;
+    const botIndRect = botCardRun ? botCardRun.getBoundingClientRect() : null;
     const runStatusEl = sessRow ? sessRow.querySelector('.activity-pulse-indicator') : null;
     const runStatusRight = runStatusEl ? runStatusEl.getBoundingClientRect().right : 0;
     const runHasTime = Boolean(sessRow && sessRow.querySelector('time'));
@@ -409,8 +380,9 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     const rowRight = sessRow ? sessRow.getBoundingClientRect().right : 0;
 
     return {
-      hasAllRunning: Boolean(sessRun && botCardRun && stationBotRun && groupRowRun),
-      hasUnread: Boolean(sessHistUnread && stationBotUnread),
+      hasStationRail: Boolean(document.getElementById('flux-station-rail')),
+      hasAllRunning: Boolean(sessRun && botCardRun && groupRowRun),
+      hasUnread: Boolean(sessHistUnread && botUnread),
       readHasZeroDots: Boolean(
         sessRead && !sessRead.querySelector('.activity-pulse-indicator, .activity-unread-badge, .activity-settle-fade')
         && groupRowRead && !groupRowRead.querySelector('.activity-pulse-indicator, .activity-unread-badge, .activity-settle-fade')
@@ -418,9 +390,6 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
       dotCount: sessRunDots.length,
       hasDoneCheck: Boolean(sessHistDoneRing && sessHistCheck),
       sessRunHasSvg,
-      cornerIsSimple: Boolean(stationBotRun && !stationBotRun.querySelector('.flux-pc-canvas')),
-      cornerSize: csCorner ? [csCorner.width, csCorner.height] : null,
-      cornerAfterAnim: csCornerAfter ? csCornerAfter.animationName : null,
       runInkBg: csFirstDot ? csFirstDot.backgroundColor : null,
       firstDotAnim: csFirstDot ? csFirstDot.animationName : null,
       doneRingColor: csDoneRing ? csDoneRing.borderTopColor : null,
@@ -433,7 +402,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
       botCardTitleFull: !botCardTitleEllipsis,
       histUnreadTransition: sessHistUnread ? sessHistUnread.getAttribute('data-transition') : null,
       histUnreadDoneRingAnim: csDoneRing ? csDoneRing.animationName : null,
-      botCornerInside: Boolean(botBtnRect && botDotRect && botDotRect.right <= botBtnRect.right + 1 && botDotRect.top >= botBtnRect.top - 1),
+      botIndicatorInside: Boolean(botRowRect && botIndRect && botIndRect.right <= botRowRect.right + 1 && botIndRect.top >= botRowRect.top - 1),
       runStatusRightGap: Math.round(rowRight - runStatusRight),
       runHasTime,
       readTimeRightGap: Math.round(readRowRight - readTimeRight),
@@ -446,19 +415,17 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     };
   })()`);
 
-  assert.equal(lightMetrics.hasAllRunning, true, '三类列表与微轨 Bot 必须全部渲染 running 指示器');
-  assert.equal(lightMetrics.hasUnread, true, '历史未读必须渲染已完成指示器');
+  assert.equal(lightMetrics.hasStationRail, false, '统一分组左栏不得再挂载独立 #flux-station-rail');
+  assert.equal(lightMetrics.hasAllRunning, true, '会话/Bot/群聊三类列表必须全部渲染 running 指示器');
+  assert.equal(lightMetrics.hasUnread, true, '历史未读会话与 Bot 必须渲染已完成指示器');
   assert.equal(lightMetrics.readHasZeroDots, true, '静态已读会话与群聊必须零特殊状态节点');
   assert.equal(lightMetrics.dotCount, 72, '默认极光绸浪必须精确渲染 72 颗星尘粒子');
   assert.equal(lightMetrics.hasDoneCheck, true, '点云完成态必须渲染完成环与对勾');
   assert.equal(lightMetrics.sessRunHasSvg, false, '普通会话行内严禁出现 <svg> 标签');
-  assert.equal(lightMetrics.cornerIsSimple, true, '头像角标必须保持简洁圆点，不含点云画布');
-  assert.deepEqual(lightMetrics.cornerSize, ['8px', '8px'], '头像角标必须保持 8x8');
-  assert.equal(lightMetrics.cornerAfterAnim, 'fluxActivityPulseRing', '头像角标脉冲环动画必须生效');
   assert.ok(lightMetrics.firstDotAnim && lightMetrics.firstDotAnim.startsWith('fluxPcJ'), '默认极光绸浪必须运行 3D 关键帧动画');
   assert.equal(lightMetrics.histUnreadTransition, 'none', '超过窗口的历史未读必须回落 none');
   assert.equal(lightMetrics.histUnreadDoneRingAnim, 'none', '历史未读不得重播完成环动画');
-  assert.equal(lightMetrics.botCornerInside, true, '微轨 Bot 角标必须落在按钮边界内');
+  assert.equal(lightMetrics.botIndicatorInside, true, 'Bot 行活动指示器必须落在行边界内');
   assert.ok(lightMetrics.runStatusRightGap <= 16, `执行中状态必须紧贴行右缘独占行尾，当前差 ${lightMetrics.runStatusRightGap}px`);
   assert.equal(lightMetrics.runHasTime, false, '有活动状态的会话不得再显示时间');
   assert.ok(lightMetrics.readTimeRightGap <= 16, `已读会话时间必须紧贴行右缘，当前差 ${lightMetrics.readTimeRightGap}px`);
@@ -531,7 +498,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
 
   const transitionActive = await evaluate(`(() => {
     const sBadge = document.querySelector('.session-item[data-id="s-running"] .activity-unread-badge');
-    const bCorner = document.querySelector('#flux-station-rail [data-station-profile="arch-wang"] .activity-unread-badge');
+    const bCorner = document.querySelector('.rail-grouped-bot-row[data-profile="arch-wang"] .activity-unread-badge');
     const gBadge = document.querySelector('.rail-group-item[data-room-id="g-running"] .activity-unread-badge');
     const doneRing = sBadge ? sBadge.querySelector('.flux-pc-done-ring') : null;
     const ripple = sBadge ? sBadge.querySelector('.flux-cloud-ripple') : null;
@@ -592,7 +559,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
     window.__fluxActivity.startTurn('session', 's-running');
   })()`);
   const railRunning = await evaluate(`(() => {
-    const el = document.querySelector('#session-list-container .session-item[data-id="s-running"] .activity-pulse-indicator .flux-pc-canvas--wide');
+    const el = document.querySelector('#flux-left-rail .session-item[data-id="s-running"] .activity-pulse-indicator .flux-pc-canvas--wide');
     return Boolean(el);
   })()`);
   assert.equal(railRunning, true, '会话甲板内的会话必须实时透传点云三态状态动画');

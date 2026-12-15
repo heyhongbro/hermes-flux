@@ -8,18 +8,16 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 
 function buildGatewayMessages(turns = 360) {
@@ -193,16 +191,12 @@ function connectCdp(wsUrl) {
 }
 
 test('older-pagination-cdp: 首屏折叠后 <= 120 条时，鼠标向上滚动必须触发翻页并抵达非单调首问 18541', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) {
-    t.skip('renderer 产物缺失，先 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
   const distJs = path.join(rootDir, 'packages/desktop/dist/renderer/index.js');
   const srcTs = path.join(rootDir, 'packages/desktop/src/renderer/index.ts');
   if (fs.existsSync(distJs) && fs.existsSync(srcTs)) {
@@ -344,48 +338,25 @@ test('older-pagination-cdp: 首屏折叠后 <= 120 条时，鼠标向上滚动�
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const serverPort = server.address().port;
 
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const cdpPort = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-
-  const userDataDir = path.resolve(os.tmpdir(), `flux-older-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(
-    browserPath,
-    [
-      `--remote-debugging-port=${cdpPort}`,
-      '--headless=new',
-      '--disable-gpu',
-      '--no-first-run',
-      '--no-default-browser-check',
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/`,
+    windowSize: '1280,800',
+    userDataDirPrefix: 'flux-older-e2e',
+    extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
-      `--user-data-dir=${userDataDir}`,
-      '--window-size=1280,800',
-      `http://127.0.0.1:${serverPort}/`,
     ],
-    { stdio: 'ignore' }
-  );
+  });
 
   let cdp = null;
   t.after(async () => {
-    try { if (cdp) await cdp.send('Browser.close'); } catch {}
-    try { cdp?.ws?.close(); } catch {}
-    try { proc.kill('SIGKILL'); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(cdp?.ws ?? null);
   });
 
-  const targets = await waitFor(async () => {
-    try {
-      const r = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-      const list = await r.json();
-      return list.find((item) => item.type === 'page' && item.webSocketDebuggerUrl);
-    } catch {
-      return null;
-    }
-  });
+  const targets = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
   assert.ok(targets, 'Blink CDP 页面靶标未就绪');
   cdp = await connectCdp(targets.webSocketDebuggerUrl);
 

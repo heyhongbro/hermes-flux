@@ -1,32 +1,82 @@
 import { expect } from './pw.mjs';
 
+function matchesUrlPattern(url, pattern) {
+  if (!pattern || !url) return false;
+  if (pattern instanceof RegExp) return pattern.test(url);
+  if (typeof pattern === 'string') return url.includes(pattern);
+  return false;
+}
+
 export function attachPageErrorGuard(page, options = {}) {
   const errors = [];
-  let allowExpectedHttpErrors = Boolean(options.allowExpectedHttpErrors);
+  const expectedHttpRules = [];
+  const recentHttpFailures = [];
+  if (options.expectedHttpRule) {
+    expectedHttpRules.push(options.expectedHttpRule);
+  }
   const onPageError = (err) => errors.push(`pageerror: ${err?.message || String(err)}`);
+  const onResponse = (res) => {
+    const status = res.status();
+    if (status >= 400) {
+      recentHttpFailures.push({ url: res.url(), status });
+      if (recentHttpFailures.length > 30) recentHttpFailures.shift();
+    }
+  };
   const onConsoleError = (msg) => {
     if (msg.type() !== 'error') return;
     const text = msg.text();
-    if (allowExpectedHttpErrors && (text.includes('401') || text.includes('Failed to load resource'))) {
+    const statusMatch = /Failed to load resource: the server responded with a status of (\d{3})\b/.exec(text);
+    if (statusMatch) {
+      const status = Number(statusMatch[1]);
+      const locUrl = msg.location()?.url || '';
+      let matchedFailureUrl = '';
+      for (let i = recentHttpFailures.length - 1; i >= 0; i -= 1) {
+        if (recentHttpFailures[i].status === status) {
+          matchedFailureUrl = recentHttpFailures[i].url;
+          recentHttpFailures.splice(i, 1);
+          break;
+        }
+      }
+      const candidateUrls = [matchedFailureUrl, locUrl].filter(Boolean);
+      const matched = expectedHttpRules.some(
+        (rule) =>
+          Array.isArray(rule.statuses) &&
+          rule.statuses.includes(status) &&
+          candidateUrls.some((u) => matchesUrlPattern(u, rule.urlPattern)),
+      );
+      if (matched) return;
+      errors.push(`console.error (HTTP ${status} ${candidateUrls[0] || 'unknown-url'}): ${text}`);
       return;
     }
     errors.push(`console.error: ${text}`);
   };
   page.on('pageerror', onPageError);
+  page.on('response', onResponse);
   page.on('console', onConsoleError);
   return {
-    allowExpectedHttpErrors: async (fn) => {
-      const prev = allowExpectedHttpErrors;
-      allowExpectedHttpErrors = true;
+    allowExpectedHttpErrors: async (rule, fn) => {
+      if (
+        !rule ||
+        typeof rule === 'function' ||
+        !rule.urlPattern ||
+        !Array.isArray(rule.statuses) ||
+        rule.statuses.length === 0 ||
+        typeof fn !== 'function'
+      ) {
+        throw new Error('allowExpectedHttpErrors({ urlPattern, statuses }, fn) requires explicit URL pattern and status codes.');
+      }
+      expectedHttpRules.push(rule);
       try {
         return await fn();
       } finally {
-        allowExpectedHttpErrors = prev;
+        const idx = expectedHttpRules.lastIndexOf(rule);
+        if (idx >= 0) expectedHttpRules.splice(idx, 1);
       }
     },
     assertClean: () => expect(errors, `Unexpected runtime errors: ${errors.join(' | ')}`).toEqual([]),
     dispose: () => {
       page.off('pageerror', onPageError);
+      page.off('response', onResponse);
       page.off('console', onConsoleError);
     },
   };

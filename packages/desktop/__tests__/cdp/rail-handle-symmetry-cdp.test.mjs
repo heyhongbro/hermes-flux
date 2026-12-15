@@ -10,26 +10,25 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 const HANDLE = (side) => `.rail-resize-handle[data-rail-handle=${side}]`;
 
 test('rail-handle-symmetry: 左右拖拽把手几何同源且不被裁剪', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) { t.skip('未找到 Edge/Chrome'); return; }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) { t.skip('renderer 产物缺失，先 npm run build'); return; }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   const server = http.createServer((req, res) => {
     let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
@@ -43,36 +42,21 @@ test('rail-handle-symmetry: 左右拖拽把手几何同源且不被裁剪', asyn
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const serverPort = server.address().port;
 
-  const portProbe = http.createServer();
-  await new Promise((r) => portProbe.listen(0, '127.0.0.1', r));
-  const cdpPort = portProbe.address().port;
-  await new Promise((r) => portProbe.close(r));
-
-  const tmpUserDataDir = path.resolve(os.tmpdir(), `flux-cdp-handle-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const proc = spawn(browserPath, [
-    `--remote-debugging-port=${cdpPort}`, '--headless=new', '--disable-gpu',
-    '--no-first-run', '--no-default-browser-check', `--user-data-dir=${tmpUserDataDir}`,
-    '--window-size=1280,800',
-    `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
-  ], { stdio: 'ignore' });
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
+    windowSize: '1280,800',
+    userDataDirPrefix: 'flux-cdp-handle',
+  });
 
   let ws = null;
   t.after(async () => {
-    try { if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' })); await new Promise((r) => setTimeout(r, 500)); ws.close(); } } catch {}
-    try { proc.kill(); } catch {}
     try { server.close(); } catch {}
-    try { fs.rmSync(tmpUserDataDir, { recursive: true, force: true }); } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const start = Date.now();
-  while (Date.now() - start < 15000 && !wsUrl) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) { const targets = await res.json(); const page = targets.find((x) => x.type === 'page' && x.webSocketDebuggerUrl); if (page) wsUrl = page.webSocketDebuggerUrl; }
-    } catch {}
-    if (!wsUrl) await new Promise((r) => setTimeout(r, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP page target 必须可达');
 
   ws = new WebSocket(wsUrl);
@@ -169,16 +153,31 @@ test('rail-handle-symmetry: 左右拖拽把手几何同源且不被裁剪', asyn
       return false;
     })();
     assert.ok(restored, '清除视口仿真后必须恢复桌面布局（把手可见且轨道回到 264px）');
+    const beforeDrag = await evaluate(`(() => {
+      const rail = document.getElementById('flux-left-rail');
+      return {
+        railBorder: rail ? getComputedStyle(rail).borderRightColor : '',
+        resizing: document.documentElement.getAttribute('data-rail-resizing') || '',
+      };
+    })()`);
     const box = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(HANDLE('left'))}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 200 }; })()`);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
     for (let i = 1; i <= 6; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x + 40 * i, y: box.y, button: 'left' });
     const during = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(HANDLE('left'))}); const r = el.getBoundingClientRect();
-      return { width: r.width, railVar: getComputedStyle(document.documentElement).getPropertyValue('--rail-w-left').trim(), bg: getComputedStyle(el).backgroundColor };
+      const rail = document.getElementById('flux-left-rail');
+      return {
+        width: r.width,
+        railVar: getComputedStyle(document.documentElement).getPropertyValue('--rail-w-left').trim(),
+        railBorder: rail ? getComputedStyle(rail).borderRightColor : '',
+        resizing: document.documentElement.getAttribute('data-rail-resizing') || '',
+      };
     })()`);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x + 240, y: box.y, button: 'left' });
     assert.ok(Math.abs(during.width - (await evaluate(`document.querySelector(${JSON.stringify(HANDLE('left'))}).getBoundingClientRect().width`))) < 0.5, '拖拽期间把手宽度不得漂移');
     assert.ok(during.railVar === '480px', `拖满必须夹取到上限 480px（LEFT_RAIL_WIDTH 用户定案），实测 ${during.railVar}`);
-    assert.notEqual(during.bg, 'rgba(0, 0, 0, 0)', '拖拽（hover 锁定）期间必须有高亮反馈');
+    assert.equal(during.resizing, 'left', '拖拽期间 html 必须标记 data-rail-resizing="left"');
+    assert.notEqual(during.railBorder, beforeDrag.railBorder, '拖拽期间左栏分隔线必须切换为高亮主色');
+    assert.notEqual(during.railBorder, 'rgba(0, 0, 0, 0)', '拖拽期间左栏分隔线高亮不得透明');
   });
 });

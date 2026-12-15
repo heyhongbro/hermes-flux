@@ -45,10 +45,13 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill('wrong-password');
-      await guard.allowExpectedHttpErrors(async () => {
-        await page.getByTestId('onboard-connect-btn').click();
-        await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 10_000 });
-      });
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|auth\/password-login)/, statuses: [401] },
+        async () => {
+          await page.getByTestId('onboard-connect-btn').click();
+          await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 10_000 });
+        },
+      );
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
 
       // Cloud password login against local ephemeral Cloud Plane works cleanly
@@ -74,7 +77,7 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
     }
   });
 
-  test('Mobile (390x844 ?shell=mobile): tabbed onboarding geometry switches cleanly without overflow', async ({ page }, testInfo) => {
+  test('Mobile (390x844 ?shell=mobile): tabbed onboarding, invalid credentials rejection, direct connect, and session entry without overflow', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', 'mobile viewport test');
     const guard = attachPageErrorGuard(page);
     try {
@@ -91,6 +94,39 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
 
       await page.getByTestId('onboard-mobile-tab-cloud').click();
       await expect(page.getByTestId('onboard-mobile-cloud-panel')).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+
+      // Invalid direct credentials are rejected cleanly on mobile
+      await page.getByTestId('onboard-mobile-tab-direct').click();
+      await expect(page.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
+      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+      await page.getByTestId('onboard-direct-user').fill(gw.username);
+      await page.getByTestId('onboard-direct-pass').fill('wrong-mobile-pass');
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|auth\/password-login)/, statuses: [401] },
+        async () => {
+          await page.getByTestId('onboard-connect-btn').click();
+          await expect(page.getByTestId('onboard-direct-feedback')).toBeVisible({ timeout: 10_000 });
+        },
+      );
+      await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
+
+      // Valid direct login on mobile enters Home and opens active session chat
+      await page.getByTestId('onboard-direct-pass').fill(gw.password);
+      await page.getByTestId('onboard-connect-btn').click();
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId('mobile-settings-trigger')).toBeVisible({ timeout: 15_000 });
+      await assertNoHorizontalOverflow(page);
+
+      const sessionRow = page.locator('[data-section="sessions"] .m-entity-row', {
+        hasText: 'Onboard Active Session',
+      }).first();
+      await expect(sessionRow).toBeVisible({ timeout: 15_000 });
+      await sessionRow.click();
+      await expect(page.locator('#conversation-stream')).toContainText('Initial reply from Onboard', {
+        timeout: 15_000,
+      });
+      await expect(page.locator('textarea.m-composer__textarea')).toBeEnabled({ timeout: 15_000 });
       await assertNoHorizontalOverflow(page);
 
       guard.assertClean();

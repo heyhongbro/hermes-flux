@@ -19,17 +19,15 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {
+  ensureCdpTestPrerequisites,
+  launchCdpBrowser,
+  waitForCdpTarget,
+} from './cdp-browser-launcher.mjs';
 
-const BROWSER_CANDIDATES = [
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-];
 const RENDERER_ENTRY = 'packages/desktop/dist/renderer/index.html';
 const ORIGIN_KEY = 'hermes_flux_cache_index_sessions';
 const AGENT_KEY = 'hermes_flux_cache_index_agents';
@@ -73,82 +71,42 @@ function buildServer(rootDir) {
 }
 
 test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（真实 IndexedDB/localStorage + 出图）', async (t) => {
-  const browserPath = BROWSER_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!browserPath) {
-    t.skip('未找到 Edge/Chrome');
-    return;
-  }
   const rootDir = process.cwd();
-  if (!fs.existsSync(path.join(rootDir, RENDERER_ENTRY))) {
-    t.skip('renderer 产物缺失，先 npm run build');
-    return;
-  }
+  const browser = await ensureCdpTestPrerequisites(t, {
+    rootDir,
+    requiredArtifacts: [RENDERER_ENTRY],
+  });
+  if (!browser) return;
 
   const server = buildServer(rootDir);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const serverPort = server.address().port;
 
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const cdpPort = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-
-  const userDataDir = path.resolve(os.tmpdir(), `flux-cache-e2e-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
   const artifactsDir = path.resolve(rootDir, 'artifacts/verification');
   fs.mkdirSync(artifactsDir, { recursive: true });
 
-  const proc = spawn(
-    browserPath,
-    [
-      `--remote-debugging-port=${cdpPort}`,
-      '--headless=new',
-      '--disable-gpu',
-      '--no-first-run',
-      '--no-default-browser-check',
+  const browserInstance = await launchCdpBrowser({
+    executablePath: browser.executablePath,
+    url: `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
+    windowSize: '1280,800',
+    userDataDirPrefix: 'flux-cache-e2e',
+    extraArgs: [
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
-      `--user-data-dir=${userDataDir}`,
-      '--window-size=1280,800',
-      `http://127.0.0.1:${serverPort}/${RENDERER_ENTRY}`,
     ],
-    { stdio: 'ignore' }
-  );
+  });
 
   let ws = null;
   t.after(async () => {
     try {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ id: 999999, method: 'Browser.close' }));
-        await new Promise((r) => setTimeout(r, 500));
-        ws.close();
-      }
-    } catch {}
-    try {
-      proc.kill();
-    } catch {}
-    try {
       server.close();
     } catch {}
-    // 退出钩子必须显式清理临时 Profile，Windows 上残留目录会累积
-    try {
-      fs.rmSync(userDataDir, { recursive: true, force: true });
-    } catch {}
+    await browserInstance.close(ws);
   });
 
-  let wsUrl = null;
-  const start = Date.now();
-  while (Date.now() - start < 15000 && !wsUrl) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`);
-      if (res.ok) {
-        const targets = await res.json();
-        const page = targets.find((x) => x.type === 'page' && x.webSocketDebuggerUrl);
-        if (page) wsUrl = page.webSocketDebuggerUrl;
-      }
-    } catch {}
-    if (!wsUrl) await new Promise((r) => setTimeout(r, 200));
-  }
+  const pageTarget = await waitForCdpTarget({ cdpPort: browserInstance.cdpPort });
+  const wsUrl = pageTarget.webSocketDebuggerUrl;
   assert.ok(wsUrl, 'CDP page target 必须可达');
 
   ws = new WebSocket(wsUrl);
@@ -227,7 +185,7 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
     const seeded = await evaluate(`(() => {
       const stamp = 1793792667552;
       localStorage.setItem('${ORIGIN_KEY}', JSON.stringify({
-        v: 1,
+        v: 2,
         savedAt: stamp,
         items: [
           { id: 'e2e-cache-a', profile: 'default', kind: 'session', title: '缓存命中的会话甲', preview: '甲副标题', timestamp: stamp, isArchived: false, hidden: false, pinned: false, unread: false },
@@ -235,7 +193,7 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
         ],
       }));
       localStorage.setItem('${AGENT_KEY}', JSON.stringify({
-        v: 1,
+        v: 2,
         savedAt: stamp,
         items: [{ name: 'cached-agent', displayName: '缓存分身', hasAvatar: false }],
       }));
@@ -333,11 +291,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
   await t.test('IndexedDB 真实开库：消息表可按通道倒序读写（游标不用内存实现代替）', async () => {
     const result = await evaluate(`(() =>
       new Promise((resolve) => {
-        const req = indexedDB.open('hermes_flux_cache', 1);
+        const req = indexedDB.open('hermes_flux_cache', 2);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains('messages')) {
-            db.createObjectStore('messages', { keyPath: ['profile', 'channel', 'channelId', 'orderKey'] });
+            db.createObjectStore('messages', { keyPath: ['gatewayId', 'profile', 'channel', 'channelId', 'orderKey'] });
           }
         };
         req.onerror = () => resolve({ ok: false, reason: 'open failed' });
@@ -346,11 +304,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
           const tx = db.transaction('messages', 'readwrite');
           const store = tx.objectStore('messages');
           for (const orderKey of [1, 2, 3]) {
-            store.put({ profile: 'default', channel: 'session', channelId: 'e2e-idb', orderKey, role: 'assistant', text: 'x' + orderKey, timestamp: orderKey, status: 'complete' });
+            store.put({ gatewayId: '__default__', profile: 'default', channel: 'session', channelId: 'e2e-idb', orderKey, role: 'assistant', text: 'x' + orderKey, timestamp: orderKey, status: 'complete' });
           }
           tx.oncomplete = () => {
-            const lower = ['default', 'session', 'e2e-idb', 0];
-            const upper = ['default', 'session', 'e2e-idb', Number.MAX_SAFE_INTEGER];
+            const lower = ['__default__', 'default', 'session', 'e2e-idb', 0];
+            const upper = ['__default__', 'default', 'session', 'e2e-idb', Number.MAX_SAFE_INTEGER];
             const readTx = db.transaction('messages', 'readonly');
             const cursorReq = readTx.objectStore('messages').openCursor(IDBKeyRange.bound(lower, upper), 'prev');
             const seen = [];
@@ -379,7 +337,7 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
     await evaluate(`(() => {
       const stamp = 1793792667552;
       localStorage.setItem('${ORIGIN_KEY}', JSON.stringify({
-        v: 1,
+        v: 2,
         savedAt: stamp,
         items: [
           { id: 'e2e-room-1', profile: '', kind: 'group', title: '缓存的研讨室', timestamp: stamp, isArchived: false, hidden: false, pinned: false, unread: false, members: ['default'], memberCount: 1 },
@@ -418,7 +376,7 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
     await evaluate(`(() => {
       const stamp = 1793792667552;
       localStorage.setItem('${ORIGIN_KEY}', JSON.stringify({
-        v: 1,
+        v: 2,
         savedAt: stamp,
         items: [{ id: 'e2e-offline', profile: 'default', kind: 'session', title: '离线可读会话', timestamp: stamp, isArchived: false, hidden: false, pinned: false, unread: false }],
       }));
@@ -429,11 +387,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
 
     const written = await evaluate(`(() =>
       new Promise((resolve) => {
-        const req = indexedDB.open('hermes_flux_cache', 1);
+        const req = indexedDB.open('hermes_flux_cache', 2);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains('messages')) {
-            db.createObjectStore('messages', { keyPath: ['profile', 'channel', 'channelId', 'orderKey'] });
+            db.createObjectStore('messages', { keyPath: ['gatewayId', 'profile', 'channel', 'channelId', 'orderKey'] });
           }
         };
         req.onerror = () => resolve(false);
@@ -441,8 +399,8 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
           const db = req.result;
           const tx = db.transaction('messages', 'readwrite');
           const store = tx.objectStore('messages');
-          store.put({ profile: 'default', channel: 'session', channelId: 'e2e-offline', orderKey: 11, role: 'user', text: '离线历史第一句', timestamp: 1793792667000, status: 'complete' });
-          store.put({ profile: 'default', channel: 'session', channelId: 'e2e-offline', orderKey: 12, role: 'assistant', text: '离线历史第二句', timestamp: 1793792668000, status: 'complete' });
+          store.put({ gatewayId: '__default__', profile: 'default', channel: 'session', channelId: 'e2e-offline', orderKey: 11, role: 'user', text: '离线历史第一句', timestamp: 1793792667000, status: 'complete' });
+          store.put({ gatewayId: '__default__', profile: 'default', channel: 'session', channelId: 'e2e-offline', orderKey: 12, role: 'assistant', text: '离线历史第二句', timestamp: 1793792668000, status: 'complete' });
           tx.oncomplete = () => resolve(true);
           tx.onabort = () => resolve(false);
         };
@@ -507,11 +465,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
   await t.test('IndexedDB 上限：写入超过每会话 500 行后，真实引擎里仍只剩 500 行', async () => {
     const total = await evaluate(`(() =>
       new Promise((resolve) => {
-        const req = indexedDB.open('hermes_flux_cache', 1);
+        const req = indexedDB.open('hermes_flux_cache', 2);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains('messages')) {
-            db.createObjectStore('messages', { keyPath: ['profile', 'channel', 'channelId', 'orderKey'] });
+            db.createObjectStore('messages', { keyPath: ['gatewayId', 'profile', 'channel', 'channelId', 'orderKey'] });
           }
         };
         req.onerror = () => resolve(-1);
@@ -520,11 +478,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
           const tx = db.transaction('messages', 'readwrite');
           const store = tx.objectStore('messages');
           for (let i = 1; i <= 600; i++) {
-            store.put({ profile: 'default', channel: 'session', channelId: 'e2e-cap', orderKey: i, role: 'assistant', text: 'x' + i, timestamp: i, status: 'complete' });
+            store.put({ gatewayId: '__default__', profile: 'default', channel: 'session', channelId: 'e2e-cap', orderKey: i, role: 'assistant', text: 'x' + i, timestamp: i, status: 'complete' });
           }
           tx.oncomplete = () => {
-            const lower = ['default', 'session', 'e2e-cap', 0];
-            const upper = ['default', 'session', 'e2e-cap', Number.MAX_SAFE_INTEGER];
+            const lower = ['__default__', 'default', 'session', 'e2e-cap', 0];
+            const upper = ['__default__', 'default', 'session', 'e2e-cap', Number.MAX_SAFE_INTEGER];
             const range = IDBKeyRange.bound(lower, upper);
             const countTx = db.transaction('messages', 'readonly');
             const countReq = countTx.objectStore('messages').count(range);

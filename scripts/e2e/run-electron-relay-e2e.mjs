@@ -92,10 +92,13 @@ async function main() {
       await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
       await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
 
-      await guard.allowExpectedHttpErrors(async () => {
-        await page.getByTestId('onboard-cloud-login-btn').click();
-        await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 20_000 });
-      });
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:auth|api)\//, statuses: [401] },
+        async () => {
+          await page.getByTestId('onboard-cloud-login-btn').click();
+          await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 20_000 });
+        },
+      );
 
       // 3. Open Gateway Settings and supply gateway credentials
       await page.locator('#rail-open-settings-btn').click();
@@ -117,6 +120,23 @@ async function main() {
       const reauthBtn = page.getByTestId(`gateway-reauth-btn-${gatewayId}`);
       await waitForVisibleOrReconnect(reauthBtn);
       await reauthBtn.click();
+
+      if (!useRealBackend) {
+        await guard.allowExpectedHttpErrors(
+          { urlPattern: /\/auth\/password-login/, statuses: [401] },
+          async () => {
+            await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(stack.gatewayUsername);
+            await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill('wrong-gateway-pass');
+            await page.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
+            await expect(page.getByTestId('gateway-reauth-dialog')).toHaveCount(0, { timeout: 15_000 });
+            await expect(page.getByTestId(`gateway-item-${gatewayId}`)).toContainText(/401|认证失败|Authentication failed/i, {
+              timeout: 15_000,
+            });
+          },
+        );
+        await waitForVisibleOrReconnect(reauthBtn);
+        await reauthBtn.click();
+      }
 
       await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(stack.gatewayUsername);
       await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(stack.gatewayPassword);
@@ -164,7 +184,25 @@ async function main() {
         }
         console.log(`✔ Electron (${process.platform}) real-backend relay E2E passed.`);
       } else {
-        // 5. Verify real Electron main-process Noise_IK tunnel + HTTP + WS RPC stats
+        // 5. Send a real prompt through the Electron UI dock & verify streaming echo over Noise_IK tunnel
+        const input = page.locator('#dock-prompt-input');
+        const sendBtn = page.locator('#dock-send-btn');
+        await expect(input).toBeEnabled({ timeout: 25_000 });
+        const promptText = 'Ping Electron Standard Relay E2E';
+        await expect(async () => {
+          await closeTelemetryOverlayIfVisible();
+          if (!(await input.inputValue()).includes(promptText)) {
+            await input.fill(promptText);
+          }
+          await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
+        }).toPass({ timeout: 25_000 });
+        await sendBtn.click();
+        await expect(page.locator('#conversation-stream')).toContainText(
+          `L3 Echo [RelayE2E]: ${promptText}`,
+          { timeout: 30_000 },
+        );
+
+        // 6. Verify real Electron main-process Noise_IK tunnel + HTTP + WS RPC stats
         await expect
           .poll(() => stack.getStats(), { timeout: 15_000 })
           .toMatchObject({

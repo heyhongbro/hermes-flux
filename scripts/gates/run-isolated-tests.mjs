@@ -89,6 +89,9 @@ async function main() {
   const defaultRoots = [
     path.join(REPO_ROOT, 'packages/core/__tests__'),
     path.join(REPO_ROOT, 'packages/ui/__tests__'),
+    path.join(REPO_ROOT, 'packages/desktop/__tests__/unit'),
+    path.join(REPO_ROOT, 'packages/mobile/__tests__/unit'),
+    path.join(REPO_ROOT, 'scripts/__tests__'),
   ];
   const roots = customRoots.length > 0
     ? customRoots.map((r) => path.resolve(REPO_ROOT, r))
