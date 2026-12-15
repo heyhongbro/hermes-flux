@@ -831,11 +831,28 @@ export function createAgentAvatarResolver(deps: {
       const cached = avatarCache.get(key);
       if (cached) return cached;
     }
-    const match = state.profiles.find(
-      (p) =>
-        (!effectiveGw || !p.gatewayId || p.gatewayId === effectiveGw) &&
-        (p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key),
-    );
+    let match = effectiveGw
+      ? state.profiles.find(
+          (p) =>
+            p.gatewayId === effectiveGw &&
+            (p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key),
+        )
+      : undefined;
+    if (!match) {
+      const candidates = state.profiles.filter(
+        (p) =>
+          (!effectiveGw || !p.gatewayId) &&
+          (p.name.toLowerCase() === key || p.displayName?.toLowerCase() === key),
+      );
+      if (candidates.length === 1) {
+        match = candidates[0];
+      } else if (candidates.length > 1) {
+        const uniqueAvatars = new Set(candidates.map((c) => c.avatar || ''));
+        if (uniqueAvatars.size === 1) {
+          match = candidates[0];
+        }
+      }
+    }
     if (match?.avatar) {
       const prefix = effectiveGw || match.gatewayId ? `${effectiveGw || match.gatewayId}:` : '';
       avatarCache.set(`${prefix}${key}`, match.avatar);

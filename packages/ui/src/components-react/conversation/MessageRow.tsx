@@ -27,6 +27,7 @@ import { ConversationMessageFooter } from './MessageFooter.js';
 import type { ConversationMode, ConversationMessageVM, ConversationToolVM } from './types.js';
 import type { MediaLightboxItem } from './MediaLightbox.js';
 import { sanitizeCompactedMessage, isTimelineKind } from '@hermes-flux/core';
+import { renderBotAvatar } from '../../utils/botAvatar.js';
 
 const STEER_ICON_11 = (
   <svg
@@ -272,22 +273,9 @@ export const MessageRow = React.memo(function MessageRow({
     );
   }
 
-  return (
-    <div
-      className="conv-message conv-message--assistant"
-      data-role={message.role}
-      data-msg-id={message.id}
-      data-conv-status={message.status}
-    >
-      {isFirstInTurn && message.sender ? (
-        <div className="conv-message__header message-sender-badge">
-          {message.senderAvatar ? (
-            <img className="conv-message__avatar" src={message.senderAvatar} alt={message.sender} />
-          ) : null}
-          <span className="conv-message__sender">{message.sender}</span>
-        </div>
-      ) : null}
-
+  const hasGroupSender = Boolean(message.sender);
+  const assistantBody = (
+    <>
       {compactTrace ? (
         <CompactTraceCapsule
           messageId={message.id}
@@ -364,6 +352,49 @@ export const MessageRow = React.memo(function MessageRow({
           }
         />
       ) : null}
+    </>
+  );
+
+  if (hasGroupSender) {
+    const senderDisplay = message.sender || 'Agent';
+    const senderProfile = message.senderProfile || senderDisplay;
+    const avatarHtml = renderBotAvatar(senderProfile, senderDisplay, message.senderAvatar, 34, 'rounded');
+    return (
+      <div
+        className="conv-message conv-message--assistant conv-message--group-im"
+        data-role={message.role}
+        data-msg-id={message.id}
+        data-conv-status={message.status}
+      >
+        <div className="conv-message__gutter" aria-hidden="true">
+          {isFirstInTurn ? (
+            <span
+              className="conv-message__avatar"
+              dangerouslySetInnerHTML={{ __html: avatarHtml }}
+            />
+          ) : null}
+        </div>
+        <div className="conv-message__main">
+          {isFirstInTurn ? (
+            <div className="conv-message__header message-sender-badge">
+              <span className="conv-message__sender">{senderDisplay}</span>
+              {message.timestamp ? <span className="conv-message__time">{message.timestamp}</span> : null}
+            </div>
+          ) : null}
+          {assistantBody}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="conv-message conv-message--assistant"
+      data-role={message.role}
+      data-msg-id={message.id}
+      data-conv-status={message.status}
+    >
+      {assistantBody}
     </div>
   );
 });

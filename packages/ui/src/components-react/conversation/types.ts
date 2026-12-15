@@ -48,6 +48,7 @@ export interface ConversationMessageVM {
   role: 'user' | 'assistant' | 'system';
   content: string;
   sender?: string;
+  senderProfile?: string;
   senderAvatar?: string;
   model?: string;
   thought?: string;

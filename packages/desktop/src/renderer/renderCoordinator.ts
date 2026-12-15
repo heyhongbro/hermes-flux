@@ -468,6 +468,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           content: m.content,
           attachments: m.attachments,
           sender: m.sender,
+          senderProfile: m.senderProfile,
           senderAvatar: m.senderAvatar,
           model: m.model,
           thought: m.thought,

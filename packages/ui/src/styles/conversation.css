@@ -221,31 +221,60 @@
   align-items: stretch;
 }
 
-/* 多 Agent 发言人徽章 */
+/* 多 Agent 发言人徽章（方案 B：经典 IM 左栏 34px 头像 + 右侧名字与正文） */
+.conv-message--group-im {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.conv-message__gutter {
+  width: 34px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.conv-message__main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .conv-message__header,
 .message-sender-badge {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 2px;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 0;
 }
 
 .conv-message__sender {
   font-family: var(--conv-font-sans);
   font-size: var(--conv-meta-size);
   font-weight: 600;
-  color: var(--secondary-foreground);
+  color: var(--foreground);
 }
 
-/* 群聊发言人头像：与文字同高、圆角，不参与基线 */
+.conv-message__time {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs, var(--conv-meta-size));
+  color: var(--muted-foreground);
+}
+
+/* 群聊发言人头像容器：34px 圆角方形，承载 img 或渐变首字母 SVG */
 .conv-message__avatar {
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
-  object-fit: cover;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  overflow: hidden;
   flex-shrink: 0;
-  display: block;
-  border: 1px solid var(--border-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* ==========================================================================

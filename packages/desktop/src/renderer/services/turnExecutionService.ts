@@ -25,6 +25,7 @@ import {
   resolveScopedEntityRuntimeKey,
   type AppState,
 } from '../state/appState.js';
+import { resolveGroupSenderPresentation } from './groupSenderHelper.js';
 import {
   type HermesGatewayClient,
   type IRpcCaller,
@@ -647,17 +648,25 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     }
     if (state.activeFocus.type === 'group' && state.activeFocus.roomId === roomId) {
       state.messages = logs.map((entry, idx) => {
-        const senderName = entry.senderProfile || 'Agent';
-        const role = entry.actorKind === 'user' || entry.senderProfile === 'user' ? 'user' : 'assistant';
-        const parsed = role === 'user' ? extractMessageAttachments(entry.text) : null;
+        const targetGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+        const resolved = resolveGroupSenderPresentation({
+          rawSenderProfile: entry.senderProfile,
+          actorKind: entry.actorKind,
+          profiles: state.profiles,
+          gatewayId: targetGw,
+          gatewayCount: state.gatewayCount,
+          resolveAgentAvatar: deps.resolveAgentAvatar,
+        });
+        const parsed = resolved.role === 'user' ? extractMessageAttachments(entry.text) : null;
         return {
           id: entry.messageId || `g_msg_${idx}`,
           ...(activeGw ? { gatewayId: activeGw } : {}),
-          role,
+          role: resolved.role,
           content: parsed ? parsed.cleanText : entry.text,
           ...(parsed && parsed.attachments.length > 0 ? { attachments: parsed.attachments } : {}),
-          sender: senderName,
-          senderAvatar: deps.resolveAgentAvatar(senderName, state.activeFocus?.gatewayId || state.activeGatewayId),
+          sender: resolved.sender,
+          senderProfile: resolved.senderProfile,
+          senderAvatar: resolved.senderAvatar,
           timestamp: formatTimestamp(entry.timestamp || Date.now()),
         };
       });

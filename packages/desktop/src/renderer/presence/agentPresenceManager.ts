@@ -164,11 +164,15 @@ function ensurePresenceTicker(
 }
 
 function findMatchingProfile(profiles: readonly AgentProfile[], lowerName: string, gatewayId?: string): AgentProfile | undefined {
-  return profiles.find(
-    (p) =>
-      (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId) &&
-      (p.name.toLowerCase() === lowerName || Boolean(p.displayName && p.displayName.toLowerCase() === lowerName)),
-  );
+  const matchesName = (p: AgentProfile): boolean =>
+    p.name.toLowerCase() === lowerName || Boolean(p.displayName && p.displayName.toLowerCase() === lowerName);
+  if (gatewayId) {
+    const exact = profiles.find((p) => p.gatewayId === gatewayId && matchesName(p));
+    if (exact) return exact;
+    const distinctGateways = new Set(profiles.map((p) => p.gatewayId).filter(Boolean));
+    if (distinctGateways.size > 1) return undefined;
+  }
+  return profiles.find((p) => (!gatewayId || !p.gatewayId) && matchesName(p));
 }
 
 function resolveSoloAvatar(
@@ -248,9 +252,14 @@ function resolvePresenceGroupIdentity(host: AgentPresenceHost): {
   const roomGw = room.gatewayId || focusGw;
   const members = Array.isArray(room.members) ? room.members.filter((m) => typeof m === 'string' && m.length > 0) : [];
   if (members.length === 0) return null;
+  const hasScopedProfiles = host.profiles.some((p) => Boolean(p.gatewayId));
+  const scopedProfiles =
+    roomGw && hasScopedProfiles
+      ? host.profiles.filter((p) => p.gatewayId === roomGw)
+      : host.profiles;
   return {
     members,
-    profiles: host.profiles.map((p) => ({
+    profiles: scopedProfiles.map((p) => ({
       name: p.name,
       displayName: p.displayName,
       gatewayId: p.gatewayId,

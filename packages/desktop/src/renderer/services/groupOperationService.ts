@@ -39,6 +39,7 @@ import {
   settleTurnTermination,
 } from '@hermes-flux/core';
 import type { I18nKey, MessageViewModel, LeftRailGroupRoom } from '@hermes-flux/ui';
+import { resolveGroupSenderPresentation } from './groupSenderHelper.js';
 
 export type GroupAnchorCapturer = () => unknown;
 
@@ -368,14 +369,22 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
         fetchedLogs = logs ? [...logs] : [];
         if (logs && logs.length > 0) {
           state.messages = logs.map((entry, idx): MessageViewModel => {
-            const senderName = entry.senderProfile || 'Agent';
+            const resolved = resolveGroupSenderPresentation({
+              rawSenderProfile: entry.senderProfile,
+              actorKind: entry.actorKind,
+              profiles: state.profiles,
+              gatewayId: targetGw,
+              gatewayCount: state.gatewayCount,
+              resolveAgentAvatar: deps.resolveAgentAvatar,
+            });
             return {
               id: entry.messageId || `g_msg_${idx}`,
               ...(targetGw ? { gatewayId: targetGw } : {}),
-              role: entry.actorKind === 'user' || entry.senderProfile === 'user' ? 'user' : 'assistant',
+              role: resolved.role,
               content: entry.text,
-              sender: senderName,
-              senderAvatar: deps.resolveAgentAvatar(senderName, targetGw),
+              sender: resolved.sender,
+              senderProfile: resolved.senderProfile,
+              senderAvatar: resolved.senderAvatar,
               timestamp: deps.formatTimestamp(entry.timestamp || Date.now()),
             };
           });
@@ -411,14 +420,22 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
       const cachedLogs = activeStore.getLogs(roomId);
       if (cachedLogs.length > 0) {
         state.messages = cachedLogs.map((entry, idx): MessageViewModel => {
-          const senderName = entry.senderProfile || 'Agent';
+          const resolved = resolveGroupSenderPresentation({
+            rawSenderProfile: entry.senderProfile,
+            actorKind: entry.actorKind,
+            profiles: state.profiles,
+            gatewayId: targetGw,
+            gatewayCount: state.gatewayCount,
+            resolveAgentAvatar: deps.resolveAgentAvatar,
+          });
           return {
             id: entry.messageId || `g_msg_${idx}`,
             ...(targetGw ? { gatewayId: targetGw } : {}),
-            role: entry.actorKind === 'user' || entry.senderProfile === 'user' ? 'user' : 'assistant',
+            role: resolved.role,
             content: entry.text,
-            sender: senderName,
-            senderAvatar: deps.resolveAgentAvatar(senderName, targetGw),
+            sender: resolved.sender,
+            senderProfile: resolved.senderProfile,
+            senderAvatar: resolved.senderAvatar,
             timestamp: deps.formatTimestamp(entry.timestamp || Date.now()),
           };
         });

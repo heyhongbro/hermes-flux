@@ -33,22 +33,15 @@ function resolveAvatarInitial(displayName?: string, name?: string): string {
   return Array.from(first.toUpperCase())[0] || 'A';
 }
 
-/*
- * 以下两色仅群聊拼图的「三角」成员格使用（单个 Bot 头像已不再有瞳孔与三角特例，
- * 见 renderBotAvatar）。刻意留在群聊拼图旁边，避免被误当成默认头像的调色板。
- */
-const XIAOFAWANG_YELLOW = 'var(--foreground)';
-// gate-theme-allow: 群聊拼图沿用官方 Bot 双眼瞳孔自然黑，属品牌资产固定色而非皮肤面
-const BOT_PUPIL_BLACK = '#18181B';
-
 /**
- * 群聊拼图头像：2 人左右分栏、3-4 人 2x2 网格。
+ * 群聊拼图头像：2 人错位双格、3-4 人 2x2 网格。
  *
  * 设计意图 (Why)：群聊没有单一身份，多人头像拼贴是它唯一可辨识的视觉签名；
- *   成员头像优先取真实资产，缺失时回退确定性图腾字母块。
- * 防范的历史坑 (Pitfall)：该函数曾寄生在左轨模板文件里，模板迁 React 时被连带删除，
- *   群聊行静默退化成纯文字（本次双审 P0）。现在它是独立导出，任何渲染路径都可复用。
- * 约束与规则 (Rules)：最多展示 4 个成员；0 成员时给固定占位，不得渲染空容器。
+ *   成员头像优先取真实资产，缺失时复用 renderBotAvatar 的「语义色渐变 + 首字母」兜底，
+ *   与单 Bot 头像 100% 同源，彻底消除旧几何图腾与跨网关同名 Profile 串用。
+ * 约束与规则 (Rules)：
+ *   1. 最多展示 4 个成员；0 成员时给固定占位，不得渲染空容器；
+ *   2. 多网关下按 gatewayId 严格隔离，未传 gatewayId 且多个网关存在同名 Profile 时不得歧义串用。
  */
 export function renderGroupCollageAvatar(
   members: string[],
@@ -56,24 +49,39 @@ export function renderGroupCollageAvatar(
   size = 28,
   gatewayId?: string,
 ): string {
-  const scopedProfMap = new Map<string, string>();
-  const unscopedProfMap = new Map<string, string>();
-  const plainProfMap = new Map<string, string>();
+  type CollageProfileEntry = { name: string; avatar?: string; displayName?: string; gatewayId?: string };
+  const scopedProfMap = new Map<string, CollageProfileEntry>();
+  const unscopedProfMap = new Map<string, CollageProfileEntry>();
+  const candidatesByKey = new Map<string, CollageProfileEntry[]>();
+  const distinctGateways = new Set<string>();
+
   if (profiles) {
     for (const p of profiles) {
-      if (!p.avatar) continue;
+      const entry: CollageProfileEntry = {
+        name: p.name,
+        avatar: p.avatar,
+        displayName: p.displayName,
+        gatewayId: p.gatewayId,
+      };
       const lowerName = p.name.toLowerCase();
       const lowerDisplay = p.displayName?.toLowerCase();
       if (p.gatewayId) {
         const lowerGw = p.gatewayId.toLowerCase();
-        scopedProfMap.set(`${lowerGw}:${lowerName}`, p.avatar);
-        if (lowerDisplay) scopedProfMap.set(`${lowerGw}:${lowerDisplay}`, p.avatar);
+        distinctGateways.add(lowerGw);
+        scopedProfMap.set(`${lowerGw}:${lowerName}`, entry);
+        if (lowerDisplay) scopedProfMap.set(`${lowerGw}:${lowerDisplay}`, entry);
       } else {
-        if (!unscopedProfMap.has(lowerName)) unscopedProfMap.set(lowerName, p.avatar);
-        if (lowerDisplay && !unscopedProfMap.has(lowerDisplay)) unscopedProfMap.set(lowerDisplay, p.avatar);
+        if (!unscopedProfMap.has(lowerName)) unscopedProfMap.set(lowerName, entry);
+        if (lowerDisplay && !unscopedProfMap.has(lowerDisplay)) unscopedProfMap.set(lowerDisplay, entry);
       }
-      if (!plainProfMap.has(lowerName)) plainProfMap.set(lowerName, p.avatar);
-      if (lowerDisplay && !plainProfMap.has(lowerDisplay)) plainProfMap.set(lowerDisplay, p.avatar);
+      const listByName = candidatesByKey.get(lowerName) ?? [];
+      listByName.push(entry);
+      candidatesByKey.set(lowerName, listByName);
+      if (lowerDisplay && lowerDisplay !== lowerName) {
+        const listByDisplay = candidatesByKey.get(lowerDisplay) ?? [];
+        listByDisplay.push(entry);
+        candidatesByKey.set(lowerDisplay, listByDisplay);
+      }
     }
   }
 
@@ -85,33 +93,43 @@ export function renderGroupCollageAvatar(
   }
 
   const normalizedRoomGw = gatewayId ? gatewayId.toLowerCase() : '';
+  const hasMultipleGateways = distinctGateways.size > 1;
   const cellHtmls = cleanMembers.map((member) => {
-    const lower = member.toLowerCase().trim();
-    const avatar =
-      scopedProfMap.get(lower) ||
-      (normalizedRoomGw
-        ? scopedProfMap.get(`${normalizedRoomGw}:${lower}`) || unscopedProfMap.get(lower)
-        : plainProfMap.get(lower));
-    if (avatar) {
-      return `<img src="${escapeHtml(avatar)}" style="width: 100%; height: 100%; object-fit: cover; display: block;" alt="${escapeHtml(member)}" />`;
-    }
-    let hash = 0;
-    for (const ch of lower) {
-      hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-    }
-    const shapes = ['circle', 'squircle', 'pill', 'triangle', 'hexagon', 'cloud', 'drop'];
-    const pickedShape = shapes[hash % shapes.length];
+    const rawMember = member.trim();
+    const lower = rawMember.toLowerCase();
+    let matched: CollageProfileEntry | undefined = scopedProfMap.get(lower);
 
-    if (lower.includes('xiaofawang') || pickedShape === 'triangle') {
-      return `
-        <svg viewBox="0 0 36 36" style="width: 100%; height: 100%; display: block;" fill="none">
-          <path d="M18 4.5 C19.2 2.5 21.8 2.5 23 4.5 L34 26 C35.2 28.2 33.8 31 31.2 31 L6.8 31 C4.2 31 2.8 28.2 4 26 Z" fill="${XIAOFAWANG_YELLOW}" />
-          <circle cx="15" cy="18" r="2.2" fill="${BOT_PUPIL_BLACK}" />
-          <circle cx="23" cy="18" r="2.2" fill="${BOT_PUPIL_BLACK}" />
-        </svg>
-      `;
+    if (!matched) {
+      if (normalizedRoomGw) {
+        matched =
+          scopedProfMap.get(`${normalizedRoomGw}:${lower}`) ||
+          (!hasMultipleGateways ? unscopedProfMap.get(lower) : undefined);
+      } else {
+        const candidates = candidatesByKey.get(lower) ?? [];
+        if (candidates.length === 1) {
+          matched = candidates[0];
+        } else if (candidates.length > 1) {
+          const uniqueAvatars = new Set(candidates.map((c) => c.avatar || ''));
+          if (uniqueAvatars.size === 1) {
+            matched = candidates[0];
+          }
+        }
+      }
     }
-    return `<span style="width: 100%; height: 100%; background: var(--primary-subtle); color: var(--primary); font-size: 8px; font-weight: 700; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono);">${escapeHtml(lower.slice(0, 1).toUpperCase())}</span>`;
+
+    if (matched?.avatar) {
+      return `<img src="${escapeHtml(matched.avatar)}" style="width: 100%; height: 100%; object-fit: cover; display: block;" alt="${escapeHtml(matched.displayName || member)}" />`;
+    }
+
+    const colonIdx = rawMember.indexOf(':');
+    const bareName = colonIdx > 0 ? rawMember.slice(colonIdx + 1) : rawMember;
+    return renderBotAvatar(
+      matched?.name || bareName,
+      matched?.displayName,
+      undefined,
+      '100%',
+      'rounded',
+    );
   });
 
   if (count === 2) {

@@ -182,7 +182,8 @@ test('groupOperationService: openGroupRoom disarms rollback, switches focus, loa
   assert.equal(state.activeSessionId, '', '群聊模式下 activeSessionId 必须置空以杜绝单聊 RPC 逃逸');
   assert.equal(state.activeLiveSessionId, '', '群聊模式下 activeLiveSessionId 必须置空');
   assert.equal(state.messages.length, 1);
-  assert.equal(state.messages[0].sender, 'bot-a');
+  assert.equal(state.messages[0].sender, 'Bot A');
+  assert.equal(state.messages[0].senderProfile, 'bot-a');
   assert.equal(state.messagesPhase, 'ready');
   assert.equal(state.activeGroupSpeaker, 'bot-a');
 });

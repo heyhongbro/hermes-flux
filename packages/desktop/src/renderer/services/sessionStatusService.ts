@@ -1091,6 +1091,7 @@ export function createSessionStatusService(deps: SessionStatusServiceDeps): Sess
         role: m.role,
         content: m.content,
         sender: m.sender,
+        senderProfile: m.senderProfile,
         senderAvatar: m.senderAvatar,
         model: m.model,
         thought: m.thought,
