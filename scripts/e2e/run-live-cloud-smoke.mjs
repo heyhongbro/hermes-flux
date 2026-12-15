@@ -46,7 +46,8 @@ function getFreePort() {
 }
 
 async function apiJson(url, opts = {}) {
-  const res = await fetch(url, opts);
+  const signal = opts.signal ?? AbortSignal.timeout(25_000);
+  const res = await fetch(url, { ...opts, signal });
   const text = await res.text();
   let json = null;
   try {
@@ -74,29 +75,52 @@ async function waitFor(fn, timeoutMs, label) {
 
 function spawnManaged(cmd, args, opts = {}, label = cmd) {
   const logs = [];
-  const proc = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+  const spawnOpts = {
+    ...opts,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...(process.platform !== 'win32' ? { detached: true } : {}),
+  };
+  const proc = spawn(cmd, args, spawnOpts);
   const pushLog = (chunk) => {
     logs.push(chunk.toString('utf8'));
     if (logs.length > 200) logs.shift();
   };
   proc.stdout?.on('data', pushLog);
   proc.stderr?.on('data', pushLog);
+  const killTree = (sig) => {
+    if (!proc.pid) return;
+    if (process.platform !== 'win32') {
+      try {
+        process.kill(-proc.pid, sig);
+      // gate-degrade: process group may already have exited
+      } catch {}
+    }
+    try {
+      proc.kill(sig);
+    // gate-degrade: process may already have exited
+    } catch {}
+  };
   return {
     proc,
     getLogs: () => logs.join(''),
     stop: async () => {
-      if (proc.exitCode !== null) return;
-      proc.kill('SIGTERM');
-      await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          if (proc.exitCode === null) proc.kill('SIGKILL');
-          resolve();
-        }, 4000);
-        proc.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
+      if (proc.exitCode === null) {
+        killTree('SIGTERM');
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            killTree('SIGKILL');
+            resolve();
+          }, 4000);
+          proc.once('exit', () => {
+            clearTimeout(timer);
+            resolve();
+          });
         });
-      });
+      }
+      killTree('SIGKILL');
+      proc.stdout?.destroy();
+      proc.stderr?.destroy();
+      proc.unref();
     },
     label,
   };
@@ -119,6 +143,7 @@ async function cleanupPreviousInstances(sessionToken) {
 }
 
 async function enrollAndStartSidecar(sessionToken, stateDir) {
+  console.log('[live-cloud] 2. Minting pre-auth key & enrolling sidecar via plugin up...');
   const pa = await apiJson(`${CLOUD_URL}/v1/auth/pre-auth-keys`, {
     method: 'POST',
     headers: {
@@ -139,14 +164,23 @@ async function enrollAndStartSidecar(sessionToken, stateDir) {
     '--auth-key-file', keyFile,
     '--gateway-addr', GATEWAY_ADDR,
     '--no-install-plugin',
+    ...(SIDECAR_BIN ? ['--sidecar-bin', SIDECAR_BIN] : []),
   ];
-  const upRes = spawnSync(PYTHON_BIN, upArgs, { encoding: 'utf8' });
+  const upRes = spawnSync(PYTHON_BIN, upArgs, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 30_000,
+  });
+  if (upRes.error) {
+    throw upRes.error;
+  }
   if (upRes.status !== 0) {
     throw new Error(`plugin up failed (${upRes.status}): ${upRes.stdout}\n${upRes.stderr}`);
   }
   const savedCfg = JSON.parse(fs.readFileSync(path.join(stateDir, 'config.json'), 'utf8'));
   const instanceId = savedCfg.instance_id;
   assert.ok(instanceId, 'Expected instance_id in plugin config.json');
+  console.log(`[live-cloud] 3. Enrolled instance ${instanceId}; launching sidecar serve...`);
 
   const serveArgs = [
     '-m', 'hermes_flux_relay.cli',
@@ -167,6 +201,7 @@ async function enrollAndStartSidecar(sessionToken, stateDir) {
     });
     return me.ok && me.json?.instances?.some((g) => g.instanceId === instanceId && g.online === true);
   }, 30_000, `instance ${instanceId} online on public POP`);
+  console.log(`[live-cloud] 4. Instance ${instanceId} online on public POP.`);
 
   return { instanceId, serveProc };
 }
@@ -201,6 +236,7 @@ async function runClientBrowserCheck(instanceId) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const gatewayId = `relay_${instanceId}`;
 
+    console.log('[live-cloud] 5. Logging into live-cloud via browser UI...');
     await page.goto(`${baseUrl}/?reset=1`);
     await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 20_000 });
     await page.getByTestId('onboard-cloud-entry-btn').click();
@@ -210,6 +246,7 @@ async function runClientBrowserCheck(instanceId) {
     await page.getByTestId('onboard-cloud-login-btn').click();
     await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'detached', timeout: 25_000 });
 
+    console.log('[live-cloud] 6. Reauthenticating relay gateway in Settings...');
     await page.locator('#rail-open-settings-btn').click();
     const dialog = page.getByTestId('settings-dialog');
     await dialog.waitFor({ state: 'visible', timeout: 15_000 });
@@ -234,6 +271,7 @@ async function runClientBrowserCheck(instanceId) {
     const badgeText = (await activeBadge.textContent()) || '';
     assert.match(badgeText, /中继|Relay/i, `Expected Relay active route badge, got "${badgeText}"`);
 
+    console.log('[live-cloud] 7. Sending real chat turn through Relay tunnel...');
     await page.keyboard.press('Escape');
     await page.locator('#rail-gateway-health-btn').waitFor({ state: 'visible', timeout: 20_000 });
 
@@ -249,7 +287,12 @@ async function runClientBrowserCheck(instanceId) {
 
     console.log(`✔ Live Public Cloud E2E PASSED (${CLOUD_URL} -> POP -> ${instanceId} -> Gateway)`);
   } finally {
-    if (browser) await browser.close();
+    if (browser) {
+      try {
+        await browser.close();
+      // gate-degrade: best-effort browser close on exit
+      } catch {}
+    }
     await liveProc.stop();
   }
 }
@@ -262,6 +305,7 @@ async function main() {
   let serveProc = null;
 
   try {
+    console.log(`[live-cloud] 1. Logging in to ${CLOUD_URL}...`);
     const loginRes = await apiJson(`${CLOUD_URL}/v1/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -277,6 +321,7 @@ async function main() {
 
     await runClientBrowserCheck(instanceId);
   } finally {
+    console.log('[live-cloud] 8. Cleaning up sidecar, test instance, and session...');
     if (serveProc) await serveProc.stop();
     if (sessionToken && instanceId) {
       try {
@@ -300,7 +345,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('✖ Live Public Cloud E2E failed:', err);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((err) => {
+    console.error('✖ Live Public Cloud E2E failed:', err);
+    process.exit(1);
+  });

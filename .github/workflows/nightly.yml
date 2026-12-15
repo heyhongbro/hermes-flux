@@ -321,7 +321,7 @@ jobs:
           E2E_REAL_GATEWAY_URL: http://127.0.0.1:9119
           E2E_REAL_GATEWAY_USER: admin
           E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
-        run: node scripts/e2e/run-live-cloud-smoke.mjs
+        run: timeout 360s node scripts/e2e/run-live-cloud-smoke.mjs
 
       - name: Cleanup real Gateway & Mock OpenAI
         if: always()
