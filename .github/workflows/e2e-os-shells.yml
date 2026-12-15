@@ -165,6 +165,8 @@ jobs:
           java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -183,7 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           cd packages/mobile/android
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Enable KVM for Android emulator
         shell: bash
@@ -199,10 +201,12 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          profile: pixel_6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim
+          profile: pixel_3a
+          cores: 4
+          avd-name: test
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none
           disable-animations: true
-          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && FLUX_ANDROID_SKIP_REINSTALL=1 timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
+          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && HERMES_ANDROID_AVD=test FLUX_ANDROID_SKIP_REINSTALL=1 timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
 
       - name: Upload Android emulator screenshot
         if: always()
@@ -227,6 +231,9 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      - name: Pre-boot iOS Simulator in background
+        run: node -e "const fs=require('fs'),{execFileSync,spawn}=require('child_process');const data=JSON.parse(execFileSync('xcrun',['simctl','list','devices','available','-j'],{encoding:'utf8'}));let udid='';for(const list of Object.values(data.devices||{})){for(const d of list){if(d.isAvailable&&String(d.name||'').includes('iPhone')){udid=d.udid;break;}}if(udid)break;}if(!udid){console.error('No available iPhone simulator');process.exit(1);}console.log('Pre-booting iPhone simulator:',udid);if(process.env.GITHUB_ENV)fs.appendFileSync(process.env.GITHUB_ENV,'IOS_SIMULATOR_UDID='+udid+'\n');spawn('xcrun',['simctl','boot',udid],{detached:true,stdio:'ignore'}).unref();"
+
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
@@ -243,6 +250,18 @@ jobs:
           npm run build:mobile:assets
           cd packages/mobile
           npx cap sync ios
+
+      - id: xcode-ver
+        name: Resolve Xcode version
+        run: node -e "const fs=require('fs'),{execFileSync}=require('child_process');const v=execFileSync('xcodebuild',['-version'],{encoding:'utf8'}).trim().replace(/[^A-Za-z0-9._-]+/g,'-');console.log('Xcode:',v);if(process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
+
+      - name: Cache Xcode DerivedData & SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: packages/mobile/ios/App/build/DerivedData
+          key: ios-deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-ver.outputs.version }}-${{ hashFiles('packages/mobile/ios/App/CapApp-SPM/Package.swift', 'packages/mobile/ios/App/App.xcodeproj/project.pbxproj', 'packages/mobile/ios/App/App/*.swift', 'package-lock.json') }}
+          restore-keys: |
+            ios-deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode-ver.outputs.version }}-
 
       - name: Build & verify iOS Simulator app (launch + OS locale auto-detection)
         shell: bash

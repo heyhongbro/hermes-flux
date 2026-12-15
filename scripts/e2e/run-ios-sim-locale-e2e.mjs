@@ -21,8 +21,15 @@ const APP_BUNDLE = path.join(
 const BUNDLE_ID = 'com.hermesflux.app';
 const DOM_READY_RE = /\[flux-dom-ready\]\s*(\{[^\r\n]*\})/;
 const LAUNCH_TIMEOUT_MS = 75_000;
-const TERMINATE_SETTLE_MS = 2_000;
+const TERMINATE_SETTLE_MS = 500;
+const SIM_READY_TIMEOUT_MS = 180_000;
+const SPRINGBOARD_RETRY_WINDOW_MS = 120_000;
+const SPRINGBOARD_TRANSIENT_RE =
+  /FBSOpenApplicationServiceErrorDomain|Unable to launch|not ready|Busy|timed out waiting for SpringBoard/i;
 
+const t0 = Date.now();
+const elapsed = () => ((Date.now() - t0) / 1000).toFixed(1);
+const logPhase = (msg) => console.log(`[iOS E2E +${elapsed()}s] ${msg}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function run(cmd, args, cwd = REPO_ROOT) {
@@ -53,16 +60,67 @@ function parseDomReadyPayload(logs) {
   }
 }
 
+async function waitForSimulatorInstallReady(udid) {
+  const bootDeadline = Date.now() + SIM_READY_TIMEOUT_MS;
+  let lastState = 'unknown';
+  while (Date.now() < bootDeadline) {
+    try {
+      const out = run('xcrun', ['simctl', 'list', 'devices', '-j']);
+      const data = JSON.parse(out);
+      for (const list of Object.values(data.devices || {})) {
+        const match = list.find((d) => d.udid === udid);
+        if (match) {
+          lastState = String(match.state || 'unknown');
+          break;
+        }
+      }
+      if (lastState === 'Booted') break;
+      if (lastState === 'Shutdown') {
+        try {
+          run('xcrun', ['simctl', 'boot', udid], IOS_APP_DIR);
+        // gate-degrade: simulator may already be transitioning out of Shutdown
+        } catch {}
+      }
+    // gate-degrade: CoreSimulator device list may settle transiently during boot
+    } catch {}
+    await sleep(2000);
+  }
+  if (lastState !== 'Booted') {
+    throw new Error(`Simulator ${udid} did not reach Booted state within ${SIM_READY_TIMEOUT_MS}ms (last state=${lastState})`);
+  }
+  logPhase(`Simulator ${udid} reached Booted state; waiting for installd...`);
+
+  const installdDeadline = Date.now() + SIM_READY_TIMEOUT_MS;
+  let installdReady = false;
+  while (Date.now() < installdDeadline) {
+    try {
+      run('xcrun', ['simctl', 'listapps', udid], IOS_APP_DIR);
+      installdReady = true;
+      break;
+    // gate-degrade: installd starts asynchronously after simulator reaches Booted
+    } catch {}
+    await sleep(2000);
+  }
+  if (!installdReady) {
+    throw new Error(`Simulator ${udid} installd did not become ready within ${SIM_READY_TIMEOUT_MS}ms`);
+  }
+  logPhase(`Simulator ${udid} installd is ready.`);
+}
+
 async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
   let lastErr = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+  let appAttempt = 0;
+  const springboardDeadline = Date.now() + SPRINGBOARD_RETRY_WINDOW_MS;
+
+  while (appAttempt < 2) {
+    appAttempt += 1;
     try {
       run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);
-    } catch {
-      // ignore if not running
-    }
+    // gate-degrade: app may not be running prior to launch
+    } catch {}
     await sleep(TERMINATE_SETTLE_MS);
 
+    const launchStartedAt = Date.now();
     try {
       const result = await new Promise((resolve, reject) => {
         const child = spawn(
@@ -109,8 +167,19 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
       return result;
     } catch (err) {
       lastErr = err;
-      if (attempt < 2) {
-        console.warn(`  [iOS ${appleLanguagesArg}] attach attempt ${attempt} failed (${err.message}), retrying once...`);
+      const launchElapsedMs = Date.now() - launchStartedAt;
+      const isSpringBoardWarmup =
+        launchElapsedMs < 15_000 &&
+        SPRINGBOARD_TRANSIENT_RE.test(err.message) &&
+        Date.now() < springboardDeadline;
+      if (isSpringBoardWarmup) {
+        appAttempt -= 1;
+        logPhase(`[iOS ${appleLanguagesArg}] SpringBoard still warming up (${err.message.split(/\r?\n/)[0]}), retrying in 3s...`);
+        await sleep(3000);
+        continue;
+      }
+      if (appAttempt < 2) {
+        console.warn(`  [iOS ${appleLanguagesArg}] attach attempt ${appAttempt} failed (${err.message}), retrying once...`);
       } else {
         try {
           const osLog = run(
@@ -152,7 +221,19 @@ async function runLocaleCase(udid, appleLanguagesArg, expectedDocLang) {
 }
 
 async function main() {
-  console.log('Building Debug iOS Simulator App...');
+  const udid = process.env.IOS_SIMULATOR_UDID?.trim() || findAvailableIphoneUdid();
+  logPhase(`Using iPhone simulator UDID: ${udid}`);
+  try {
+    spawn('xcrun', ['simctl', 'boot', udid], {
+      cwd: IOS_APP_DIR,
+      detached: true,
+      stdio: 'ignore',
+    }).unref();
+  // gate-degrade: simulator may already be booting or booted
+  } catch {}
+
+  const hostArch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+  logPhase(`Building Debug iOS Simulator App (arch=${hostArch})...`);
   execFileSync(
     'xcodebuild',
     [
@@ -160,28 +241,39 @@ async function main() {
       '-scheme', 'App',
       '-configuration', 'Debug',
       '-sdk', 'iphonesimulator',
+      '-destination', `platform=iOS Simulator,id=${udid}`,
       '-derivedDataPath', 'build/DerivedData',
       'CODE_SIGNING_ALLOWED=NO',
+      'ONLY_ACTIVE_ARCH=YES',
+      `ARCHS=${hostArch}`,
+      'COMPILER_INDEX_STORE_ENABLE=NO',
+      'ENABLE_PREVIEWS=NO',
       'build',
     ],
     { cwd: IOS_APP_DIR, stdio: 'inherit' },
   );
+  logPhase('xcodebuild succeeded.');
 
-  const udid = findAvailableIphoneUdid();
-  console.log(`Using iPhone simulator UDID: ${udid}`);
-  try {
-    run('xcrun', ['simctl', 'boot', udid], IOS_APP_DIR);
-  } catch {
-    // already booted
-  }
-  run('xcrun', ['simctl', 'bootstatus', udid, '-b'], IOS_APP_DIR);
+  await waitForSimulatorInstallReady(udid);
 
   try {
     run('xcrun', ['simctl', 'uninstall', udid, BUNDLE_ID], IOS_APP_DIR);
-  } catch {
-    // clean install once before locale switch + reopen checks
+  // gate-degrade: clean install once before locale switch + reopen checks
+  } catch {}
+  let installed = false;
+  let lastInstallErr = null;
+  for (let i = 1; i <= 3 && !installed; i += 1) {
+    try {
+      run('xcrun', ['simctl', 'install', udid, APP_BUNDLE], IOS_APP_DIR);
+      installed = true;
+    } catch (err) {
+      lastInstallErr = err;
+      logPhase(`simctl install attempt ${i}/3 failed (${err.message}), retrying in 3s...`);
+      await sleep(3000);
+    }
   }
-  run('xcrun', ['simctl', 'install', udid, APP_BUNDLE], IOS_APP_DIR);
+  if (!installed) throw lastInstallErr;
+  logPhase('App installed; starting multi-locale checks...');
 
   await runLocaleCase(udid, '(zh-Hans)', 'zh-CN');
   await runLocaleCase(udid, '(ja)', 'en-US');
@@ -190,10 +282,9 @@ async function main() {
 
   try {
     run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);
-  } catch {
-    // ignore
-  }
-  console.log('✔ iOS Simulator multi-locale E2E suite PASSED.');
+  // gate-degrade: best-effort terminate at end of suite
+  } catch {}
+  logPhase('✔ iOS Simulator multi-locale E2E suite PASSED.');
 }
 
 main().catch((err) => {

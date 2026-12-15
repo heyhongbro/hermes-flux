@@ -25,7 +25,22 @@ const APK_CANDIDATES = [
 ];
 const APK_PATH = APK_CANDIDATES.find((p) => fs.existsSync(p)) || APK_CANDIDATES[1];
 const APP_ID = 'com.hermesflux.app';
-const AVD_NAME = process.env.HERMES_ANDROID_AVD || 'HermesTestAVD';
+const AVD_NAME = process.env.HERMES_ANDROID_AVD || 'test';
+const EMULATOR_LAUNCH_ARGS = [
+  '-avd',
+  AVD_NAME,
+  '-no-window',
+  '-no-audio',
+  '-no-boot-anim',
+  '-no-snapshot',
+  '-no-metrics',
+  '-gpu',
+  'swiftshader_indirect',
+  '-camera-back',
+  'none',
+  '-camera-front',
+  'none',
+];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -56,48 +71,74 @@ function listOnlineDevices() {
   }
 }
 
-async function ensureEmulatorReady() {
-  let devices = listOnlineDevices();
-  let spawnedEmulator = false;
+async function spawnAvdHeadless() {
+  assert.equal(fs.existsSync(EMULATOR_PATH), true, `Missing Android emulator binary: ${EMULATOR_PATH}`);
+  console.log(`[TTT-EMU-ANDROID] Launching ${AVD_NAME} headless...`);
+  const emuProc = spawn(EMULATOR_PATH, EMULATOR_LAUNCH_ARGS, {
+    detached: true,
+    stdio: 'ignore',
+  });
+  emuProc.unref();
 
-  if (devices.length === 0) {
-    assert.equal(fs.existsSync(EMULATOR_PATH), true, `Missing Android emulator binary: ${EMULATOR_PATH}`);
-    console.log(`[TTT-EMU-ANDROID] Launching ${AVD_NAME} headless...`);
-    const emuProc = spawn(
-      EMULATOR_PATH,
-      ['-avd', AVD_NAME, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save'],
-      { detached: true, stdio: 'ignore' },
-    );
-    emuProc.unref();
-    spawnedEmulator = true;
-
-    const deadline = Date.now() + 120_000;
-    while (Date.now() < deadline) {
-      devices = listOnlineDevices();
-      if (devices.length > 0) break;
-      await sleep(2000);
-    }
+  let devices = [];
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    devices = listOnlineDevices();
+    if (devices.length > 0) break;
+    await sleep(1000);
   }
   assert.ok(devices.length > 0, 'Timed out waiting for Android emulator device');
-  const serial = devices[0];
+  return devices[0];
+}
 
+async function waitForEmulatorBoot(serial) {
   const bootDeadline = Date.now() + 120_000;
-  let booted = false;
+  let lastErr = '';
   while (Date.now() < bootDeadline) {
     try {
       const bootProp = adbExec('shell getprop sys.boot_completed', serial).trim();
       if (bootProp === '1') {
         adbExec('shell pm path android', serial);
-        booted = true;
-        break;
+        return { booted: true, offline: false, lastErr: '' };
       }
-    // gate-degrade: PackageManager and sys.boot_completed settle gradually during AVD boot
-    } catch {
-      // retry
+      lastErr = `sys.boot_completed=${bootProp || '<empty>'}`;
+    } catch (err) {
+      lastErr = String(err?.message || err);
+      const online = listOnlineDevices();
+      if (!online.includes(serial)) {
+        return { booted: false, offline: true, lastErr };
+      }
     }
-    await sleep(2000);
+    await sleep(1000);
   }
-  assert.equal(booted, true, `Android emulator ${serial} failed to complete boot`);
+  return { booted: false, offline: false, lastErr };
+}
+
+async function ensureEmulatorReady() {
+  const devices = listOnlineDevices();
+  let spawnedEmulator = false;
+  let serial = '';
+
+  if (devices.length === 0) {
+    serial = await spawnAvdHeadless();
+    spawnedEmulator = true;
+  } else {
+    serial = devices[0];
+  }
+
+  let status = await waitForEmulatorBoot(serial);
+  if (!status.booted && status.offline && !spawnedEmulator && fs.existsSync(EMULATOR_PATH)) {
+    console.warn(`[TTT-EMU-ANDROID] Emulator ${serial} went offline (${status.lastErr}); attempting single clean AVD restart...`);
+    serial = await spawnAvdHeadless();
+    spawnedEmulator = true;
+    status = await waitForEmulatorBoot(serial);
+  }
+
+  assert.equal(
+    status.booted,
+    true,
+    `Android emulator ${serial} failed to complete boot${status.lastErr ? ` (${status.lastErr})` : ''}`,
+  );
   return { serial, spawnedEmulator };
 }
 
@@ -420,16 +461,15 @@ async function main() {
     }
 
     const pid = await launchActivityAndWaitPid({ clearFirst: true, clearLogcat: true, context: 'initial-cold-launch' });
-    await sleep(2000);
+    cdp = await connectReadyWebView(pid);
 
     const crashLog = adbExec('logcat -d -b crash', serial);
     assert.equal(crashLog.includes('FATAL EXCEPTION'), false, `Unexpected Android crash: ${crashLog}`);
-    assert.equal(collected.length, 0, 'Must emit 0 telemetry packets before user consent');
+    assert.equal(collected.length, 0, 'Must emit 0 telemetry packets during initial cold launch before endpoint override');
 
-    cdp = await connectReadyWebView(pid);
     await reloadWithEndpointOverride(pid, collectorUrl);
 
-    // Wait for mobile direct connect tab, connect to ephemeral gateway via adb reverse -> reveals Consent Modal
+    // Wait for mobile direct connect tab and connect to ephemeral gateway via adb reverse
     const uiDeadline = Date.now() + 15_000;
     let tabReady = false;
     while (Date.now() < uiDeadline && !tabReady) {
@@ -437,10 +477,9 @@ async function main() {
       if (!tabReady) await sleep(250);
     }
     assert.equal(tabReady, true, 'Mobile onboarding screen must render in APK WebView');
-    assert.equal(collected.length, 0, 'Still 0 telemetry packets before consent');
 
     await cdp.evalJs(`document.querySelector('[data-testid="onboard-mobile-tab-direct"]').click()`);
-    await sleep(300);
+    await sleep(200);
 
     // Fill React controlled inputs safely via native value setter and connect
     await cdp.evalJs(`(() => {
@@ -458,18 +497,20 @@ async function main() {
     await sleep(150);
     await cdp.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
 
-    // Wait for TelemetryConsentModal after onboarding closes
-    const modalDeadline = Date.now() + 15_000;
-    let modalReady = false;
-    while (Date.now() < modalDeadline && !modalReady) {
-      modalReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="telemetry-consent-accept"]'))`));
-      if (!modalReady) await sleep(250);
+    // TTT-EMU-ANDROID-01: Onboarding closes directly into home without TelemetryConsentModal; opt-out default accepted state persists
+    const homeDeadline = Date.now() + 15_000;
+    let homeReady = false;
+    while (Date.now() < homeDeadline && !homeReady) {
+      homeReady = Boolean(await cdp.evalJs(`Boolean(!document.querySelector('[data-testid="mobile-onboarding-page"]') && document.querySelector('[data-testid="mobile-settings-trigger"]'))`));
+      if (!homeReady) await sleep(250);
     }
-    assert.equal(modalReady, true, 'Post-onboarding TelemetryConsentModal must appear on Android');
-    assert.equal(collected.length, 0, 'Must still have 0 telemetry packets before clicking Accept');
+    assert.equal(homeReady, true, 'Mobile home settings trigger must become visible after onboarding');
 
-    // Accept consent in real UI -> persists files/telemetry-state.json inside Android app sandbox
-    await cdp.evalJs(`document.querySelector('[data-testid="telemetry-consent-accept"]').click()`);
+    const hasModal = Boolean(
+      await cdp.evalJs(`Boolean(document.querySelector('[data-testid="telemetry-consent-modal"], [data-testid="telemetry-consent-accept"]'))`),
+    );
+    assert.equal(hasModal, false, 'TelemetryConsentModal must NOT appear under default opt-out mode');
+
     let stateJson = null;
     const stateDeadline = Date.now() + 8000;
     while (Date.now() < stateDeadline && !stateJson) {
@@ -479,12 +520,14 @@ async function main() {
         await sleep(250);
       }
     }
-    assert.equal(stateJson?.consent, 'accepted');
+    assert.equal(stateJson?.consent, 'accepted', 'Default opt-out mode must persist consent=accepted in sandbox');
     assert.match(String(stateJson?.anonInstallId || ''), /^[0-9a-f-]{36}$/i);
 
-    // TTT-EMU-ANDROID-02: Press HOME immediately (before 20s timer) -> 0 packets emitted, queue written to sandbox
+    // TTT-EMU-ANDROID-02: Press HOME immediately (before 20s startup delay) -> 0 packets emitted, queue written to sandbox
+    const countBeforeHome = collected.length;
+    assert.equal(countBeforeHome, 0, 'Startup delay must hold initial telemetry before KEYCODE_HOME');
     adbExec('shell input keyevent KEYCODE_HOME', serial);
-    await sleep(1500);
+    await sleep(1200);
     assert.equal(collected.length, 0, 'Background pause (KEYCODE_HOME) must emit ZERO network telemetry');
 
     let queueJson = null;
@@ -499,7 +542,7 @@ async function main() {
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
     const flushDeadline = Date.now() + 15_000;
     while (Date.now() < flushDeadline && collected.length === 0) {
-      await sleep(300);
+      await sleep(250);
     }
     assert.ok(collected.length >= 1, 'Returning to foreground must flush queued telemetry batch');
     const firstPayload = collected[0].body;
@@ -518,18 +561,17 @@ async function main() {
     assert.deepEqual(drainedQueue, []);
 
     // Verify persistence across force-stop & cold relaunch
-    cdp.assertCleanExceptions('accept + pause/resume flush');
+    cdp.assertCleanExceptions('default accepted + pause/resume flush');
     cdp.close();
     cdp = null;
     const pidAfterRestart = await launchActivityAndWaitPid({ clearFirst: false, context: 'force-stop-relaunch' });
-    await sleep(2500);
+    cdp = await connectReadyWebView(pidAfterRestart);
 
     const stateAfterRestart = readSandboxJson(serial, 'files/telemetry-state.json');
     assert.equal(stateAfterRestart?.consent, 'accepted');
     assert.equal(stateAfterRestart?.anonInstallId, stateJson.anonInstallId);
 
     // TTT-EMU-ANDROID-03: Opt-out via Mobile Settings switch -> zero packets across pause/resume
-    cdp = await connectReadyWebView(pidAfterRestart);
     const settingsBtnReadyDeadline = Date.now() + 15_000;
     let settingsReady = false;
     while (Date.now() < settingsBtnReadyDeadline && !settingsReady) {
@@ -538,10 +580,33 @@ async function main() {
     }
     assert.equal(settingsReady, true, 'Mobile home settings trigger must be visible after restart');
     await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-trigger"]').click()`);
-    await sleep(300);
+    const generalRowDeadline = Date.now() + 8_000;
+    let generalRowReady = false;
+    while (Date.now() < generalRowDeadline && !generalRowReady) {
+      generalRowReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-row-general"]'))`));
+      if (!generalRowReady) await sleep(200);
+    }
+    assert.equal(generalRowReady, true, 'Mobile settings General row must render');
     await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-row-general"]').click()`);
-    await sleep(300);
+
+    const switchDeadline = Date.now() + 8_000;
+    let switchReady = false;
+    while (Date.now() < switchDeadline && !switchReady) {
+      switchReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]'))`));
+      if (!switchReady) await sleep(200);
+    }
+    assert.equal(switchReady, true, 'Mobile telemetry opt-in switch must render in General settings');
+    const checkedBefore = await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').getAttribute('aria-checked')`);
+    assert.equal(checkedBefore, 'true', 'Opt-in switch must start checked by default');
     await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').click()`);
+
+    const checkedAfterDeadline = Date.now() + 5_000;
+    let checkedAfter = 'true';
+    while (Date.now() < checkedAfterDeadline && checkedAfter !== 'false') {
+      checkedAfter = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+      if (checkedAfter !== 'false') await sleep(150);
+    }
+    assert.equal(checkedAfter, 'false', 'Clicking opt-in switch must update aria-checked to false');
 
     let declinedState = null;
     const declineDeadline = Date.now() + 8_000;
@@ -553,78 +618,63 @@ async function main() {
       }
     }
     assert.equal(declinedState?.consent, 'declined', 'Toggling opt-out switch must persist consent=declined');
+    const queueAfterDecline = readSandboxJson(serial, 'files/telemetry-queue.json');
+    assert.equal(Array.isArray(queueAfterDecline) ? queueAfterDecline.length : 0, 0, 'Opt-out must clear pending telemetry queue');
 
     const countBeforeOptOut = collected.length;
     adbExec('shell input keyevent KEYCODE_HOME', serial);
-    await sleep(1200);
+    await sleep(1000);
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
-    await sleep(2000);
+    await sleep(1500);
     assert.equal(collected.length, countBeforeOptOut, 'Opted-out state must emit ZERO packets on pause/resume');
-
-    // TTT-EMU-ANDROID-04: Fresh Decline consent modal branch -> zero packets
     cdp.assertCleanExceptions('opt-out switch');
     cdp.close();
     cdp = null;
-    const pidDecline = await launchActivityAndWaitPid({ clearFirst: true, context: 'decline-branch-relaunch' });
-    await sleep(2000);
-    cdp = await connectReadyWebView(pidDecline);
-    await reloadWithEndpointOverride(pidDecline, collectorUrl);
 
-    const tabDeadline2 = Date.now() + 15_000;
-    let tabReady2 = false;
-    while (Date.now() < tabDeadline2 && !tabReady2) {
-      tabReady2 = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="onboard-mobile-tab-direct"]'))`));
-      if (!tabReady2) await sleep(250);
-    }
-    assert.equal(tabReady2, true, 'Mobile onboarding screen must render for Decline branch');
-    await cdp.evalJs(`document.querySelector('[data-testid="onboard-mobile-tab-direct"]').click()`);
-    await sleep(300);
-    await cdp.evalJs(`(() => {
-      const setVal = (sel, val) => {
-        const el = document.querySelector(sel);
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      };
-      setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`127.0.0.1:${gwPort}`)});
-      setVal('[data-testid="onboard-direct-user"]', ${JSON.stringify(gw.username)});
-      setVal('[data-testid="onboard-direct-pass"]', ${JSON.stringify(gw.password)});
-    })()`);
-    await sleep(150);
-    await cdp.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
+    // TTT-EMU-ANDROID-04: Opt-out persistence across force-stop & cold restart -> switch stays off and 0 packets emitted
+    const pidDeclined = await launchActivityAndWaitPid({ clearFirst: false, context: 'declined-cold-relaunch' });
+    cdp = await connectReadyWebView(pidDeclined);
 
-    const declineModalDeadline = Date.now() + 15_000;
-    let declineReady = false;
-    while (Date.now() < declineModalDeadline && !declineReady) {
-      declineReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`));
-      if (!declineReady) await sleep(250);
-    }
-    assert.equal(declineReady, true, 'TelemetryConsentModal must appear for Decline branch');
-    await cdp.evalJs(`document.querySelector('[data-testid="telemetry-consent-decline"]').click()`);
+    const stateAfterDeclinedRestart = readSandboxJson(serial, 'files/telemetry-state.json');
+    assert.equal(stateAfterDeclinedRestart?.consent, 'declined', 'consent=declined must persist across force-stop restart');
+    assert.equal(stateAfterDeclinedRestart?.anonInstallId, stateJson.anonInstallId);
 
-    let modalDeclined = null;
-    const modalDeclineDeadline = Date.now() + 8_000;
-    while (Date.now() < modalDeclineDeadline && !modalDeclined) {
-      modalDeclined = readSandboxJson(serial, 'files/telemetry-state.json');
-      if (modalDeclined?.consent !== 'declined') {
-        modalDeclined = null;
-        await sleep(250);
-      }
+    let restartSettingsReady = false;
+    const restartSettingsDeadline = Date.now() + 15_000;
+    while (Date.now() < restartSettingsDeadline && !restartSettingsReady) {
+      restartSettingsReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`));
+      if (!restartSettingsReady) await sleep(250);
     }
-    assert.equal(modalDeclined?.consent, 'declined');
-    const countAfterModalDecline = collected.length;
+    assert.equal(restartSettingsReady, true, 'Mobile settings trigger must be visible after declined restart');
+    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-trigger"]').click()`);
+    const restartGeneralDeadline = Date.now() + 8_000;
+    while (Date.now() < restartGeneralDeadline) {
+      const ready = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-row-general"]'))`));
+      if (ready) break;
+      await sleep(200);
+    }
+    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-row-general"]').click()`);
+    const restartSwitchDeadline = Date.now() + 8_000;
+    let persistedChecked = '';
+    while (Date.now() < restartSwitchDeadline) {
+      persistedChecked = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+      if (persistedChecked) break;
+      await sleep(200);
+    }
+    assert.equal(persistedChecked, 'false', 'Opt-in switch must remain unchecked after force-stop cold restart');
+
+    const countAfterRestart = collected.length;
     adbExec('shell input keyevent KEYCODE_HOME', serial);
-    await sleep(1200);
+    await sleep(1000);
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
-    await sleep(2000);
-    assert.equal(collected.length, countAfterModalDecline, 'Decline modal choice must emit ZERO telemetry packets');
-    cdp.assertCleanExceptions('decline modal branch');
+    await sleep(1500);
+    assert.equal(collected.length, countAfterRestart, 'Declined state after restart must emit ZERO telemetry packets');
+    cdp.assertCleanExceptions('declined restart persistence');
 
     const finalCrashLog = adbExec('logcat -d -b crash', serial);
     assert.equal(finalCrashLog.includes('FATAL EXCEPTION'), false, `Android crash after restart: ${finalCrashLog}`);
 
-    console.log('[TTT-EMU-ANDROID-01/02/03/04] PASS: Real Android APK sandbox state, pre-consent zero-packet, HOME pause queue, foreground resume flush, force-stop persistence, and opt-out/decline zero-packet branches verified.');
+    console.log('[TTT-EMU-ANDROID-01/02/03/04] PASS: Real Android APK sandbox state, modal-free opt-out default, HOME pause queue, foreground resume flush, force-stop persistence, and opt-out switch + restart zero-packet branches verified.');
   } finally {
     cdp?.close();
     if (serial) {

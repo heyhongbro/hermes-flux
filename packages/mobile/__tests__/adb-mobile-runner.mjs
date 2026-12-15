@@ -526,31 +526,7 @@ async function runRelayWebViewE2E(deviceId) {
         'mobile onboarding dismissal after gateway auth',
         25_000,
       );
-      const hasTelemetryDecline = await cdpClient.evalExpr(
-        `Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`,
-      );
-      if (hasTelemetryDecline) {
-        await clickSelector(cdpClient, '[data-testid="telemetry-consent-decline"]');
-        await waitForCondition(
-          cdpClient,
-          `!document.querySelector('[data-testid="telemetry-consent-modal"]')`,
-          'telemetry modal dismissal',
-          5_000,
-        );
-      }
     } else {
-      const hasTelemetryDecline = await cdpClient.evalExpr(
-        `Boolean(document.querySelector('[data-testid="telemetry-consent-decline"]'))`,
-      );
-      if (hasTelemetryDecline) {
-        await clickSelector(cdpClient, '[data-testid="telemetry-consent-decline"]');
-        await waitForCondition(
-          cdpClient,
-          `!document.querySelector('[data-testid="telemetry-consent-modal"]')`,
-          'telemetry modal dismissal',
-          5_000,
-        );
-      }
 
       const gatewayId = `relay_${stack.instanceId}`;
       await clickSelector(cdpClient, '[data-testid="mobile-settings-trigger"]');
@@ -657,6 +633,11 @@ async function runRelayWebViewE2E(deviceId) {
     console.log('  ✔ Android WebView Real-UI Relay-Only E2EE + Chat Stream check PASSED:', stats);
   } finally {
     try { cdpClient?.ws?.close(); } catch {}
+    // Stop app before resetting app locales so WebView/SwiftShader doesn't restart mid-handover to next test.
+    try {
+      runAdb(['shell', 'am', 'force-stop', 'com.hermesflux.app'], { deviceId });
+    // gate-degrade: best-effort cleanup before handing emulator to next test
+    } catch {}
     try { runAdb(['shell', 'cmd', 'locale', 'set-app-locales', 'com.hermesflux.app', '--user', 'current', '--locales', ''], { deviceId }); } catch {}
     try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
     try { runAdb(['reverse', '--remove', `tcp:${stack.controlPlanePort}`], { deviceId }); } catch {}
@@ -694,13 +675,26 @@ async function main() {
   try { runAdb(['logcat', '-c'], { deviceId }); } catch {}
   const startOut = runAdb(['shell', 'am', 'start', '-n', 'com.hermesflux.app/.MainActivity'], { deviceId });
   console.log(`  ✔ Activity launch result: ${startOut.trim()}`);
-  await sleep(4000);
 
   console.log('5. Verifying App process is alive...');
   let pid = '';
-  try {
-    pid = runAdb(['shell', 'pidof', 'com.hermesflux.app'], { deviceId }).trim();
-  } catch {}
+  const pidDeadline = Date.now() + 8_000;
+  while (Date.now() < pidDeadline && !pid) {
+    try {
+      pid = runAdb(['shell', 'pidof', 'com.hermesflux.app'], { deviceId }).trim();
+    // gate-degrade: process may still be spawning during initial poll
+    } catch {}
+    if (!pid) await sleep(250);
+  }
+  if (pid) {
+    await sleep(500);
+    try {
+      pid = runAdb(['shell', 'pidof', 'com.hermesflux.app'], { deviceId }).trim();
+    // gate-degrade: re-verify process survived initial frame
+    } catch {
+      pid = '';
+    }
+  }
   if (!pid) {
     const crash = runAdb(['logcat', '-d', '-b', 'crash'], { deviceId });
     throw new Error(`App process died immediately after launch:\n${crash}`);
