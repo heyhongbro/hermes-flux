@@ -343,31 +343,22 @@ test('M1.3 multiGatewayCoordinator extracted renderer helpers, fallbacks, and bo
     wiringWithPw.runtime.dispose();
 
     // Test AppBootstrapGatewayHandlers in both modes
-    let multiCfg = true;
+    let disabledTriggered = 0;
     const calls = [];
     const handlers = createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => multiCfg,
         bootstrap: async () => { calls.push('mg-boot'); },
-        wakeAllSlots: async () => { calls.push('mg-wake'); },
+        wakeAllSlots: async () => { calls.push('mg-wake'); return 'alive'; },
       },
-      connectLegacy: () => { calls.push('legacy-conn'); },
-      wakeLegacy: async () => { calls.push('legacy-wake'); return 'reconnected'; },
-      syncOnConnected: () => { calls.push('sync-conn'); },
+      onAllGatewaysDisabled: () => { disabledTriggered += 1; },
       syncOnResumeAlive: () => { calls.push('sync-alive'); },
     });
     handlers.connect();
     await flushMicrotasks();
     assert.equal(await handlers.onWakeOrRetry('focus'), 'alive');
     await handlers.onSettingsConnect();
-    handlers.bootstrapPostInit();
-    multiCfg = false;
-    handlers.connect();
-    assert.equal(await handlers.onWakeOrRetry('focus'), 'reconnected');
-    await handlers.onSettingsConnect();
-    handlers.bootstrapPostInit();
-    await flushMicrotasks();
-    assert.deepEqual(calls, ['mg-boot', 'sync-conn', 'mg-wake', 'sync-alive', 'mg-boot', 'legacy-conn', 'legacy-wake', 'legacy-conn', 'mg-boot']);
+    assert.equal(disabledTriggered, 0);
+    assert.deepEqual(calls, ['mg-boot', 'mg-wake', 'sync-alive', 'mg-boot']);
   } finally {
     if (origLsDesc) Object.defineProperty(globalThis, 'localStorage', origLsDesc);
     else delete globalThis.localStorage;

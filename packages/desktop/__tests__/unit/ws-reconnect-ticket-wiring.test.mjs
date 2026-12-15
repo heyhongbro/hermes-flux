@@ -3,22 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { buildSlotDefaultWsUrl, GatewayConnectionPool } from '@hermes-flux/core';
 import { extractCookieHeader } from '../../dist/main/cookieHeader.mjs';
-import { buildGatewayWsUrl, createGatewayReconnectResolver } from '../../dist/renderer/gatewayConnection.mjs';
 
 /**
  * WebSocket 重连换票与 Cookie 解析行为测试 + 宿主接线守卫
  *
  * 【设计意图 (Why)】
- *   验证两层保证：1) extractCookieHeader 与 gatewayConnection 纯逻辑在真实输入、
+ *   验证两层保证：1) extractCookieHeader 与 GatewayConnectionPool / buildSlotDefaultWsUrl 在真实输入、
  *   代际失效、鉴权失败下的可执行行为；2) renderer / preload / ipc 的接线未被误删。
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const multiGwRuntimePath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayRuntime.ts');
 const gatewayDispatchPath = path.resolve(__dirname, '../../src/renderer/gateway/gatewayEventDispatcher.ts');
 const rendererSource = [
   readFileSync(path.resolve(__dirname, '../../src/renderer/index.ts'), 'utf8'),
   existsSync(gatewayDispatchPath) ? readFileSync(gatewayDispatchPath, 'utf8') : '',
+  existsSync(multiGwRuntimePath) ? readFileSync(multiGwRuntimePath, 'utf8') : '',
 ].join('\n');
 const preloadSource = readFileSync(
   path.resolve(__dirname, '../../src/preload/index.ts'),
@@ -51,73 +53,76 @@ test('WebSocket 握手、重连续期与 Cookie 提取行为测试', async (t) =
     assert.equal(extractCookieHeader(empty), '', '无 Set-Cookie 时返回空串');
   });
 
-  await t.test('buildGatewayWsUrl 正确转换协议、编码 ticket 并按宿主钩子代理改写', () => {
+  await t.test('buildSlotDefaultWsUrl 正确转换协议、编码 ticket 并兼容 https 网关地址', () => {
     assert.equal(
-      buildGatewayWsUrl('https://gw.example.com:9119', 'a+b/c='),
+      buildSlotDefaultWsUrl('https://gw.example.com:9119', 'a+b/c='),
       'wss://gw.example.com:9119/api/ws?ticket=a%2Bb%2Fc%3D'
     );
     assert.equal(
-      buildGatewayWsUrl('http://192.0.2.10:9119', 't1', (u) => `ws://127.0.0.1:9120/__gw/ws?target=${encodeURIComponent(u)}`),
-      'ws://127.0.0.1:9120/__gw/ws?target=ws%3A%2F%2F192.0.2.10%3A9119%2Fapi%2Fws%3Fticket%3Dt1'
+      buildSlotDefaultWsUrl('http://192.0.2.10:9119', 't1'),
+      'ws://192.0.2.10:9119/api/ws?ticket=t1'
     );
   });
 
-  await t.test('createGatewayReconnectResolver 在正常续期、鉴权失败与连接断开代际失效时行为准确', async () => {
-    let activeEpoch = 1;
+  await t.test('GatewayConnectionPool 在正常建连换票与 401 鉴权失败不自动重连时行为准确', async () => {
     let ticketSeq = 0;
-    const refreshedLog = [];
-
-    const resolver = createGatewayReconnectResolver({
-      epoch: 1,
-      getCurrentEpoch: () => activeEpoch,
-      authenticate: async () => ({
-        ok: true,
-        message: 'ok',
-        latency: 42,
-        ticket: `fresh-${++ticketSeq}`,
-      }),
-      buildUrl: (ticket) => buildGatewayWsUrl('http://192.0.2.10:9119', ticket),
-      onRefreshed: (r) => refreshedLog.push(r),
-      fallbackErrorMessage: 'fallback',
+    let shouldFailAuth = false;
+    const pool = new GatewayConnectionPool({
+      enableHeartbeat: false,
+      enableLifecycleWake: false,
+      authenticateGateway: async () =>
+        shouldFailAuth
+          ? { ok: false, authError: true, message: 'HTTP 401', latency: 10 }
+          : { ok: true, message: 'ok', latency: 12, ticket: `fresh-${++ticketSeq}` },
+      socketFactory: (url) => {
+        const sock = {
+          url,
+          readyState: 0,
+          onopen: null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          send(raw) {
+            const f = JSON.parse(raw);
+            if (f.id != null) {
+              queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id: f.id, result: { pong: true } }) }));
+            }
+          },
+          close() {
+            this.readyState = 3;
+            this.onclose?.({ code: 1000, reason: 'closed' });
+          },
+        };
+        queueMicrotask(() => {
+          sock.readyState = 1;
+          sock.onopen?.();
+        });
+        return sock;
+      },
     });
+    try {
+      pool.addGateway({ id: 'gw-1', name: 'G1', url: 'http://192.0.2.10:9119', enabled: true, routeKind: 'direct' });
+      const ok1 = await pool.connectGateway('gw-1');
+      assert.equal(ok1, true);
+      assert.equal(pool.getSlot('gw-1')?.ticket, 'fresh-1');
 
-    const nextUrl = await resolver();
-    assert.equal(nextUrl, 'ws://192.0.2.10:9119/api/ws?ticket=fresh-1');
-    assert.equal(refreshedLog.at(-1).ticket, 'fresh-1');
-
-    const failResolver = createGatewayReconnectResolver({
-      epoch: 1,
-      getCurrentEpoch: () => activeEpoch,
-      authenticate: async () => ({ ok: false, message: 'HTTP 401', latency: 10 }),
-      buildUrl: (ticket) => buildGatewayWsUrl('http://192.0.2.10:9119', ticket),
-      onRefreshed: (r) => refreshedLog.push(r),
-      fallbackErrorMessage: 'fallback',
-    });
-    await assert.rejects(failResolver(), /HTTP 401/);
-
-    let releasePending;
-    let staleNotified = false;
-    const staleResolver = createGatewayReconnectResolver({
-      epoch: 1,
-      getCurrentEpoch: () => activeEpoch,
-      authenticate: () => new Promise((r) => { releasePending = () => r({ ok: true, message: 'ok', latency: 5, ticket: 'stale' }); }),
-      buildUrl: (ticket) => buildGatewayWsUrl('http://192.0.2.10:9119', ticket),
-      onRefreshed: () => { staleNotified = true; },
-      fallbackErrorMessage: 'fallback',
-    });
-
-    const pendingPromise = staleResolver();
-    activeEpoch = 2;
-    releasePending();
-    const staleResult = await pendingPromise;
-    assert.equal(staleResult, null, '连接断开/切网关递增 epoch 后必须返回 null');
-    assert.equal(staleNotified, false, '代际作废的在途认证绝不允许污染状态与 currentTicket');
+      shouldFailAuth = true;
+      pool.disconnectGateway('gw-1', true);
+      const ok2 = await pool.wakeSlot('gw-1', 'manual-retry');
+      assert.equal(ok2, 'reconnecting');
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(pool.getSlot('gw-1')?.authError, true);
+      assert.equal(pool.getSlot('gw-1')?.connected, false);
+    } finally {
+      pool.disconnectAll();
+    }
   });
 
   await t.test('宿主接线守卫：renderer/preload/ipc 关键接点不可遗漏', () => {
-    assert.match(rendererSource, /buildGatewayWsUrl\(baseUrl,\s*ticket,\s*desktopApi\?\.proxyWebSocketUrl\)/);
-    assert.match(rendererSource, /createGatewayReconnectResolver\(\{/);
-    assert.match(rendererSource, /function disconnect\(\): void \{\s*connectionEpoch\+\+;/);
+    assert.match(rendererSource, /buildSlotDefaultWsUrl\(/);
+    assert.match(rendererSource, /desktopApi\?\.proxyWebSocketUrl/);
+    assert.match(rendererSource, /function resetRuntimeOnDisconnect\(\): void \{\s*connectionEpoch\+\+;/);
     assert.match(preloadSource, /proxyWebSocketUrl\?\s*:\s*\(wsUrl:\s*string\)\s*=>\s*string/);
     assert.match(ipcSource, /extractCookieHeader\(loginRes\.headers\)/);
   });

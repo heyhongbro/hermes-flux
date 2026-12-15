@@ -1209,28 +1209,24 @@ test('M1.3 single-gateway pool ownership: 401->recover, manualDisconnected, disc
     assert.equal(state.gatewayCount, 0);
     assert.equal(state.connectionPhase, 'unconfigured');
 
-    // onWakeOrRetry routes to wakeAllSlots when pool owns single gateway, else wakeLegacy
+    // onWakeOrRetry routes to wakeAllSlots in unified pool pipeline
     let wakeAll = 0;
-    let wakeLegacy = 0;
-    let poolOwns = true;
+    let resumeSync = 0;
+    let wakeResult = 'alive';
     const handlers = createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => false,
-        isPoolOwningSingleGateway: () => poolOwns,
         bootstrap: async () => {},
-        wakeAllSlots: async () => { wakeAll += 1; return 'alive'; },
+        wakeAllSlots: async () => { wakeAll += 1; return wakeResult; },
       },
-      connectLegacy: () => {},
-      wakeLegacy: async () => { wakeLegacy += 1; return 'disconnected'; },
-      syncOnConnected: () => {},
-      syncOnResumeAlive: () => {},
+      syncOnResumeAlive: () => { resumeSync += 1; },
     });
     assert.equal(await handlers.onWakeOrRetry('resume'), 'alive');
     assert.equal(wakeAll, 1);
-    assert.equal(wakeLegacy, 0);
-    poolOwns = false;
+    assert.equal(resumeSync, 1);
+    wakeResult = 'disconnected';
     assert.equal(await handlers.onWakeOrRetry('resume'), 'disconnected');
-    assert.equal(wakeLegacy, 1);
+    assert.equal(wakeAll, 2);
+    assert.equal(resumeSync, 1);
   } finally {
     wiring?.runtime.dispose();
     globalThis.WebSocket = origWs;

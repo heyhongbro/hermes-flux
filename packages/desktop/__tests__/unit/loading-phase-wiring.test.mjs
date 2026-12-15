@@ -134,12 +134,18 @@ test('冷启动落点：三域可执行性必须先于封存，且兜底字面�
 });
 
 test('连接失败与未配置：三域相位必须复位为 ready', () => {
-  const body = bodyOf('async function connect(');
-  const resets = body.match(/state\.(profilesPhase|sessionsPhase|messagesPhase) = 'ready';/g) || [];
-  assert.ok(resets.length >= 9, `连接路径的空/失败出口至少要复位 3 域 × 3 条路径，实际 ${resets.length} 处`);
+  const bootBody = bodyOf('async function bootstrap(');
+  const syncStart = multiGwCoordSource.indexOf('async function syncConfiguredGateways(');
+  const syncEndRel = syncStart >= 0 ? multiGwCoordSource.slice(syncStart).search(/\r?\n  \}\r?\n/) : -1;
+  const syncBody = syncStart >= 0 ? (syncEndRel >= 0 ? multiGwCoordSource.slice(syncStart, syncStart + syncEndRel) : multiGwCoordSource.slice(syncStart)) : '';
+  assert.ok(bootBody.includes("st.profilesPhase = 'ready';") && bootBody.includes("st.sessionsPhase = 'ready';"));
+  assert.ok(syncBody.includes("st.profilesPhase = 'ready';") && syncBody.includes("st.sessionsPhase = 'ready';"));
+  const disconnBody = bodyOf('function resetRuntimeOnDisconnect(');
+  assert.ok(disconnBody.includes("state.messagesPhase = 'ready';"));
 });
 
 test('断线：不得把断线表现成仍在加载', () => {
-  const body = bodyOf('function disconnect(');
+  const body = bodyOf('function resetRuntimeOnDisconnect(');
   assert.ok(body.includes("state.messagesPhase = 'ready';"), '断线时立刻离开 loading');
+  assert.ok(indexSource.includes('function disconnect(): void { multiGateway.runtime.disconnectAll(true); gatewayEventDispatcher.resetRuntimeOnDisconnect();'));
 });

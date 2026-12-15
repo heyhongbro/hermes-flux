@@ -1327,20 +1327,19 @@ test('停用网关实例后立即隐藏其 BOT/会话/群聊/已完成会话与�
     assert.equal(soleState.doneSessionsLoaded, false);
     assert.equal(soleState.gatewayConnected, false);
 
-    let legacyConnectCalled = 0;
+    let mgBootstrapCalled = 0;
+    let disabledCalled = 0;
     const bootHandlers = createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => false,
-        bootstrap: async () => {},
+        bootstrap: async () => { mgBootstrapCalled += 1; },
         wakeAllSlots: async () => 'disconnected',
       },
-      connectLegacy: () => { legacyConnectCalled += 1; },
-      wakeLegacy: async () => 'disconnected',
-      syncOnConnected: () => {},
+      onAllGatewaysDisabled: () => { disabledCalled += 1; },
       syncOnResumeAlive: () => {},
     });
     bootHandlers.connect();
-    assert.equal(legacyConnectCalled, 0, '唯一网关被停用时冷启动不得自动调用 connectLegacy');
+    assert.equal(mgBootstrapCalled, 0, '唯一网关被停用时冷启动不得自动调用 bootstrap');
+    assert.equal(disabledCalled, 1, '唯一网关被停用时应触发 onAllGatewaysDisabled');
     soleRuntime.dispose();
   } finally {
     runtime?.dispose();

@@ -8,14 +8,11 @@ import type {
   HermesGatewayClient,
   LiveStreamRegistry,
   NormalizedSession,
-  ProbeOrWakeResult,
   SessionHandleRegistry,
   TokenCoalescer,
   TurnAction,
 } from '@hermes-flux/core';
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
-import type { HermesDesktopBridge } from '../../preload/index.js';
-import type { GatewayAuthResponse } from '../gatewayConnection.js';
 import type { BotActivityStore } from '../persistence/botActivityStore.js';
 import type { ActiveStreamingContext } from '../services/turnExecutionService.js';
 import type { AppState } from '../state/appState.js';
@@ -26,13 +23,6 @@ export interface GatewayEventDispatcherDeps {
   readonly getState: () => AppState;
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
-  readonly setGatewayClient: (client: HermesGatewayClient | null) => void;
-  readonly onLegacyClientRetired?: () => void;
-  readonly getCurrentTicket: () => string | undefined;
-  readonly setCurrentTicket: (ticket: string | undefined) => void;
-  readonly getDesktopApi: () => HermesDesktopBridge | undefined;
-  readonly getEffectiveUrl: (url?: string) => string;
-  readonly testConnection: (url: string, user: string, pass: string) => Promise<GatewayAuthResponse>;
   readonly completeEntityTurn: (
     domain: 'session' | 'bot' | 'group',
     running: Set<string>,
@@ -65,7 +55,6 @@ export interface GatewayEventDispatcherDeps {
   readonly setTurnStartedSessionId: (id: string | null) => void;
 
   readonly stopProfileAutoRefresh: () => void;
-  readonly startProfileAutoRefresh: () => void;
   readonly stopAllGroupPollers: () => void;
   readonly clearTransitionRefreshTimer: () => void;
   readonly clearSessionsRefreshTimer: () => void;
@@ -81,13 +70,7 @@ export interface GatewayEventDispatcherDeps {
   readonly setMessageContent: (messageId: string, content: string) => void;
   readonly toStoredSessionId: (id: string | null | undefined) => string | null;
 
-  readonly applyColdStartFocus: () => Promise<void>;
-  readonly fetchProfiles: () => Promise<void>;
-  readonly fetchSessions: () => Promise<void>;
-  readonly fetchGroupRooms: () => Promise<void>;
-  readonly fetchModelOptions: () => Promise<void>;
   readonly fetchProjects: () => Promise<void>;
-  readonly prefetchSlashCatalog: () => Promise<void>;
   readonly onCronChanged?: (gatewayId?: string) => void;
 
   readonly armTurnWatchdog: () => void;
@@ -106,18 +89,13 @@ export interface GatewayEventDispatcherDeps {
 
   readonly render: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
-  readonly onConnectedSync?: (trigger: 'connected' | 'reconnected') => Promise<void> | void;
-  readonly onResumeAliveSync?: () => Promise<void> | void;
-  readonly onStatusConnected?: () => void;
   readonly onStatusDisconnected?: (gatewayId?: string) => void;
   readonly onActiveFocusChanged?: () => void;
-  readonly onReadyEnsureDoneSessions?: () => void;
   readonly onStatusTurnAction?: (
     action: TurnAction,
     toStoredSessionId: (id?: string | null) => string | null,
     gatewayId?: string,
   ) => void;
-  readonly onGatewayClientCreated?: (client: HermesGatewayClient) => void;
   readonly onGatewayDisconnect?: () => void;
   readonly onInteractiveTurnAction?: (action: TurnAction, gatewayId?: string) => void;
   readonly onToolOutputRisk?: (action: Extract<TurnAction, { type: 'tool-output-risk' }>) => boolean;
@@ -137,16 +115,9 @@ export interface GatewayEventDispatcherDeps {
 }
 
 export interface GatewayEventDispatcher {
-  connect(targetUrl?: string): Promise<void>;
+  resetRuntimeOnDisconnect(): void;
   disconnect(): void;
-  retireLegacyClient(): void;
-  wakeOrRetry(reason: string): Promise<ProbeOrWakeResult>;
-  retryNow(): Promise<void>;
-  markNetworkOffline(): void;
-  setSyncHooks(hooks: {
-    onConnectedSync?: GatewayEventDispatcherDeps['onConnectedSync'];
-    onResumeAliveSync?: GatewayEventDispatcherDeps['onResumeAliveSync'];
-  }): void;
+  bumpConnectionEpoch(): number;
   resumeReconnectStreaming(storedSessionId: string, liveSessionId: string, resumeResult?: Record<string, unknown>, gatewayId?: string): void;
   finishReconnectStreaming(storedSessionId: string, gatewayId?: string): void;
   attachLiveTurnFromResume(input: {

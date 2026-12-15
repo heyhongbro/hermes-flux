@@ -35,7 +35,7 @@ import {
   hydrateOrMigrateGatewaySecret,
 } from '../../dist/renderer/persistence/secretMigration.mjs';
 import { isCredentialRef, parseCredentialRecord } from '@hermes-flux/core';
-import { clearRuntimeGatewaySecrets } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
+import { clearRuntimeGatewaySecrets, saveSingleGatewaySecret } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { writeGatewayDraft } from '../../dist/renderer/services/settingsStorageHelpers.mjs';
 import { createOnboardingController } from '../../dist/renderer/events/onboardingController.mjs';
 import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
@@ -801,23 +801,22 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
     inputs['onboarding-password'].oninput();
     await flushMicrotasks();
 
-    // gatewayEventDispatcher connect 写入 non-empty secret 且不落明文密码到 localStorage
+    // saveSingleGatewaySecret 写入 non-empty secret 且不落明文密码到 localStorage
     const dispSecrets = [];
-    const { deps, state } = createMockDispatcherDeps();
-    state.gatewayUrl = 'http://127.0.0.1:9119';
-    state.username = 'bob';
-    state.password = 'disp-secret';
-    deps.getDesktopApi = () => ({
+    const secretBridge = {
       setGatewaySecret: async (k, v) => {
         dispSecrets.push([k, v]);
         return true;
       },
       deleteGatewaySecret: async () => true,
+    };
+    const saveRes = await saveSingleGatewaySecret({
+      gatewayUrl: 'http://127.0.0.1:9119',
+      username: 'bob',
+      password: 'disp-secret',
+      secretBridge,
     });
-    deps.testConnection = async () => ({ ok: false, latency: 0, message: 'stop' });
-    const dispatcher = createGatewayEventDispatcher(deps);
-    await dispatcher.connect();
-    await flushMicrotasks();
+    assert.equal(saveRes.ok, true);
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
     assert.ok(
@@ -828,17 +827,10 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
           parseCredentialRecord(v)?.material.password === 'disp-secret',
       ),
     );
-    dispatcher.disconnect();
 
-    state.password = '';
-    deps.getDesktopApi = () => ({});
-    await dispatcher.connect();
-    dispatcher.disconnect();
-
-    state.gatewayUrl = 'bad url';
-    state.password = 'x';
-    await dispatcher.connect();
-    dispatcher.disconnect();
+    const { deps } = createMockDispatcherDeps();
+    const dispatcher = createGatewayEventDispatcher(deps);
+    dispatcher.resetRuntimeOnDisconnect();
 
     // appBootstrap 启动时自动从 secretBridge 水合 password (以及无 localStorage 分支)
     lsMap.clear();

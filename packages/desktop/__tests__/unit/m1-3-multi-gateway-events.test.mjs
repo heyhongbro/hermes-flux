@@ -1378,29 +1378,23 @@ test('M1.3 single-gateway pool lifecycle: disconnect clears primary client, 2->1
 
     // 6. createAppBootstrapGatewayHandlers.onWakeOrRetry uses wakeAllSlots when pool owns single gateway
     let wakeAllCount = 0;
-    let wakeLegacyCount = 0;
+    let resumeSyncCount = 0;
     const handlers = createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => false,
-        isPoolOwningSingleGateway: () => true,
         bootstrap: async () => {},
         wakeAllSlots: async () => {
           wakeAllCount += 1;
           return 'alive';
         },
       },
-      connectLegacy: () => {},
-      wakeLegacy: async () => {
-        wakeLegacyCount += 1;
-        return 'alive';
+      syncOnResumeAlive: () => {
+        resumeSyncCount += 1;
       },
-      syncOnConnected: () => {},
-      syncOnResumeAlive: () => {},
     });
     const wakeRes = await handlers.onWakeOrRetry('resume');
     assert.equal(wakeRes, 'alive');
     assert.equal(wakeAllCount, 1);
-    assert.equal(wakeLegacyCount, 0);
+    assert.equal(resumeSyncCount, 1);
   } finally {
     wiring?.runtime.dispose();
     globalThis.WebSocket = origWs;

@@ -949,9 +949,6 @@ test('M1.3 Step 3 isolation: tokenStreamWriter, botActivityStore, services, coor
     const resumeCalls = [];
     const handlers = createAppBootstrapGatewayHandlers({
       multiGateway: wiringWake,
-      connectLegacy: noop,
-      wakeLegacy: async () => 'alive',
-      syncOnConnected: noop,
       syncOnResumeAlive: () => { resumeCalls.push('alive'); },
     });
     assert.equal(await handlers.onWakeOrRetry('focus'), 'alive');
@@ -964,13 +961,9 @@ test('M1.3 Step 3 isolation: tokenStreamWriter, botActivityStore, services, coor
     assert.equal(await wiringWake.wakeAllSlots(), 'disconnected');
     const fakeWakeDisc = await createAppBootstrapGatewayHandlers({
       multiGateway: {
-        isMultiGatewayConfigured: () => true,
         bootstrap: async () => {},
         wakeAllSlots: async () => 'disconnected',
       },
-      connectLegacy: noop,
-      wakeLegacy: async () => 'alive',
-      syncOnConnected: noop,
       syncOnResumeAlive: () => { resumeCalls.push('should-not'); },
     }).onWakeOrRetry('focus');
     assert.equal(fakeWakeDisc, 'disconnected');

@@ -455,14 +455,20 @@ test('createInteractiveWiring、createGatewayNotificationBridge、applyToolOutpu
     assert.equal(activeMsgs[1].toolCalls[0].riskInfo?.risk, 'high');
 
     // createDesktopInteractiveSubsystem full wiring
-    let serverReqCb = null;
-    let sockClosedCb = null;
+    const slotClient = {
+      getNegotiatedCapabilities: () => null,
+      getSocketGeneration: () => 1,
+      sendServerResponse: () => true,
+      sendServerError: () => true,
+      call: async () => ({}),
+    };
     const subNotices = [];
     let presenceSyncs = 0;
     let subRenders = 0;
     const sub = createDesktopInteractiveSubsystem({
       getState: () => ({ ...state, gatewayConnected: true, platform: 'win32' }),
-      getGatewayClient: () => null,
+      getGatewayClient: () => slotClient,
+      getClientForGateway: () => slotClient,
       getDesktopApi: () => undefined,
       getSessionHandleRegistry: () => ({ clear() {}, getStoredId: () => null, getRegisteredLiveId: () => null, register() {} }),
       toStoredSessionId: (id) => id ?? null,
@@ -481,27 +487,16 @@ test('createInteractiveWiring、createGatewayNotificationBridge、applyToolOutpu
       },
       setTimedDockNotice: (msg, ms) => subNotices.push({ msg, ms }),
     });
-    sub.attachClient({
-      getNegotiatedCapabilities: () => null,
-      getSocketGeneration: () => 1,
-      sendServerResponse: () => true,
-      sendServerError: () => true,
-      onServerRequest: (fn) => {
-        serverReqCb = fn;
-        return () => {};
-      },
-      onSocketClosed: (fn) => {
-        sockClosedCb = fn;
-        return () => {};
-      },
-      call: async () => ({}),
-    });
     assert.equal(
-      serverReqCb({ kind: 'server-request', id: 'sreq-1', method: 'secret', params: { session_id: 's-1' }, socketGeneration: 1 }),
+      sub.handleSlotServerRequest(
+        '__default__',
+        { kind: 'server-request', id: 'sreq-1', method: 'secret', params: { session_id: 's-1' }, socketGeneration: 1 },
+        slotClient,
+      ),
       true,
     );
-    sockClosedCb(1);
-    sub.reconcileResume({ storedSessionId: 's-1', liveSessionId: 'lv-1', resume: { running: false }, fence: 0 });
+    sub.handleSlotSocketClosed('__default__', 1);
+    sub.reconcileResume({ client: slotClient, storedSessionId: 's-1', liveSessionId: 'lv-1', resume: { running: false }, fence: 0 });
     const recCalls = [];
     const subSpy = { reconcileResume: (input) => recCalls.push(input) };
     reconcileLiveSessionResume({

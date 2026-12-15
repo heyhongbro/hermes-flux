@@ -206,9 +206,10 @@ test('gatewayEventDispatcher - 状态栏/子Agent 事件增量分流与 delegate
     assert.equal(disconnectedCalls, 1, 'disconnect 必须通知 onStatusDisconnected 清理状态定时轮询');
     assert.equal(getRegistryClearCount(), 1, 'disconnect 必须清空 SessionHandleRegistry 防重连错拿旧 liveId');
 
-    await dispatcher.connect();
-    assert.equal(disconnectedCalls, 2, 'connect 重连建链前必须先复位状态服务');
-    assert.equal(getRegistryClearCount(), 2, 'connect 建链前必须再次清空陈旧句柄注册表');
+    dispatcher.resetRuntimeOnDisconnect();
+    dispatcher.bumpConnectionEpoch();
+    assert.equal(disconnectedCalls, 2, 'resetRuntimeOnDisconnect 重置运行时必须再次通知 onStatusDisconnected 复位状态服务');
+    assert.equal(getRegistryClearCount(), 2, 'resetRuntimeOnDisconnect 必须再次清空陈旧句柄注册表');
   } finally {
     dispatcher.disconnect();
   }

@@ -11,7 +11,10 @@ import {
 } from '@hermes-flux/core';
 import { createInitialState } from '../../dist/renderer/state/appState.mjs';
 import { GATEWAY_REGISTRY_STORAGE_KEY } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
-import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
+import {
+  createAppBootstrapGatewayHandlers,
+  createDesktopMultiGatewayWiring,
+} from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
 import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
 
 function makeLocalStorageStub(initial = {}) {
@@ -69,7 +72,7 @@ test('GatewayConnectionPool: connectGateway 与 reconnectGateway 拒绝连接 en
   pool.disconnectAll();
 });
 
-test('gatewayEventDispatcher: 全部网关停用时 connect 与 retryNow 不发起连接并保持 disabled 相位', async () => {
+test('pool + bootstrapHandlers: 全部网关停用时 connect 与 onWakeOrRetry 不发起连接并保持 disabled 相位', async () => {
   const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const stubStorage = makeLocalStorageStub({
     [GATEWAY_REGISTRY_STORAGE_KEY]: JSON.stringify([
@@ -84,73 +87,46 @@ test('gatewayEventDispatcher: 全部网关停用时 connect 与 retryNow 不发�
     ]),
   });
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: stubStorage });
+  let wiring;
   try {
     const state = createInitialState({ platform: 'windows' });
-    state.gatewayUrl = 'http://127.0.0.1:19119';
-    state.connectionPhase = 'offline';
-
     let renders = 0;
-    let client = null;
-    const noop = () => {};
-    const dispatcher = createGatewayEventDispatcher({
+    let authCalls = 0;
+    wiring = createDesktopMultiGatewayWiring({
       getState: () => state,
-      getGatewayClient: () => client,
-      setGatewayClient: (c) => { client = c; },
-      getCurrentTicket: () => undefined,
-      setCurrentTicket: noop,
-      getDesktopApi: () => undefined,
-      getEffectiveUrl: (u) => (u || '').trim(),
-      testConnection: async () => {
-        throw new Error('should not probe/authenticate when all gateways are disabled');
-      },
-      completeEntityTurn: noop,
-      getSessionHandleRegistry: () => ({ clear: noop, toStoredId: (x) => x }),
-      getSessionMessagesCache: () => new Map(),
-      getActiveRunningSessionIds: () => new Set(),
-      getActiveRunningBotNames: () => new Set(),
-      getActiveRunningGroupRoomIds: () => new Set(),
-      getActiveUnreadSessionIds: () => new Set(),
-      getActiveUnreadBotNames: () => new Set(),
-      getActiveUnreadGroupRoomIds: () => new Set(),
-      clearRunningTimersForGateway: noop,
-      clearActiveStreamingState: noop,
-      setTurnStartedSessionId: noop,
-      toStoredSessionId: (id) => id,
-      setMessageContent: noop,
-      getTokenCoalescer: () => ({ append: noop, clear: noop, flush: noop, dropMessage: noop }),
-      stopRunningToolTimers: noop,
-      armTurnWatchdog: noop,
-      disarmTurnWatchdog: noop,
-      syncActiveGroupRuntime: noop,
-      clearPresenceTerminal: noop,
-      syncAgentPresence: noop,
+      getDesktopApi: () => ({
+        authenticateGateway: async () => {
+          authCalls += 1;
+          return { ok: true, message: 'ok', latency: 1, ticket: 'tk' };
+        },
+      }),
       render: () => { renders += 1; },
-      refreshActiveSession: async () => false,
-      scheduleSessionCacheSave: noop,
-      fetchProjects: async () => {},
-      fetchProfiles: async () => {},
-      fetchSessions: async () => {},
-      fetchGroupRooms: async () => {},
-      prefetchSlashCatalog: noop,
-      fetchModelOptions: async () => {},
-      stopProfileAutoRefresh: noop,
-      applyColdStartFocus: async () => {},
-      t: (k) => k,
+    });
+    const handlers = createAppBootstrapGatewayHandlers({
+      multiGateway: wiring,
+      syncOnResumeAlive: async () => {},
+      onAllGatewaysDisabled: () => {
+        state.connectionPhase = 'disabled';
+        state.manualDisconnected = true;
+        state.gatewayConnected = false;
+        renders += 1;
+      },
     });
 
-    await dispatcher.connect();
+    handlers.connect();
     assert.equal(state.connectionPhase, 'disabled');
     assert.equal(state.gatewayConnected, false);
     assert.equal(state.manualDisconnected, true);
-    assert.equal(client, null);
+    assert.equal(authCalls, 0);
 
-    await dispatcher.retryNow();
+    const wakeRes = await handlers.onWakeOrRetry('manual-retry');
+    assert.equal(wakeRes, 'disconnected');
     assert.equal(state.connectionPhase, 'disabled');
     assert.equal(state.gatewayConnected, false);
-    assert.equal(state.manualDisconnected, true);
-    assert.equal(client, null);
-    assert.ok(renders >= 2);
+    assert.equal(authCalls, 0);
+    assert.ok(renders >= 1);
   } finally {
+    wiring?.runtime.dispose();
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
     else delete globalThis.localStorage;
   }

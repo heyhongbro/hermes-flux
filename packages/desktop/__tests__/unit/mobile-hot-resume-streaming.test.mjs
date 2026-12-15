@@ -393,9 +393,6 @@ function assembleMultiGatewayMobileStack(opts) {
 
   const bootstrapHandlers = createAppBootstrapGatewayHandlers({
     multiGateway,
-    connectLegacy: () => dispatcher.connect(),
-    wakeLegacy: (reason) => dispatcher.wakeOrRetry(reason),
-    syncOnConnected: () => foregroundSync.syncOnConnected('connected'),
     syncOnResumeAlive: () => foregroundSync.syncOnResumeAlive(),
   });
 
@@ -409,7 +406,7 @@ function assembleMultiGatewayMobileStack(opts) {
     refreshProfilesFromServer: async () => {},
     onWakeOrRetry: (reason) => bootstrapHandlers.onWakeOrRetry(reason),
     onAppPause: foregroundSync.onAppPause,
-    onNetworkOffline: dispatcher.markNetworkOffline,
+    onNetworkOffline: () => multiGateway.markNetworkOffline(),
     syncSystemWindow: async () => {},
     fontPreferences: { family: 'sans-serif', size: 14 },
     logBoot: () => {},
@@ -640,6 +637,7 @@ test('Scenario 2: 多网关热启动重连期间服务端回合已在后台结�
 
 test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms 内切回，不被节流并触发 checkLiveTurn 续流', async () => {
   const prevWs = globalThis.WebSocket;
+  const prevLs = globalThis.localStorage;
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;
   const prevNav = globalThis.navigator;
@@ -648,6 +646,14 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
   globalThis.document = doc;
   globalThis.window = win;
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: createMemoryStorage({
+      [GATEWAY_REGISTRY_STORAGE_KEY]: JSON.stringify([
+        { id: '__default__', name: 'Default', url: 'http://127.0.0.1:9119' },
+      ]),
+    }),
+  });
 
   const resumeCalls = [];
   const { sockets, ManualSocket } = setupManualWebSocketHarness({
@@ -670,25 +676,20 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
 
   const state = createInitialState({ platform: 'android' });
   state.gatewayUrl = 'http://127.0.0.1:9119';
+  state.activeGatewayId = '__default__';
+  state.gatewayCount = 1;
   state.activeSessionId = 'sess-1';
   state.activeLiveSessionId = 'live-1';
   state.isStreaming = true;
-  state.activeFocus = { type: 'session', sessionId: 'sess-1' };
-  state.sessions = [{ id: 'sess-1', title: 'Think Task', botName: 'default', preview: '', timestamp: 1000 }];
+  state.activeFocus = { type: 'session', sessionId: 'sess-1', gatewayId: '__default__' };
+  state.sessions = [{ id: 'sess-1', gatewayId: '__default__', title: 'Think Task', botName: 'default', preview: '', timestamp: 1000 }];
   state.messages = [
-    { id: 'u1', role: 'user', content: 'think hard', timestamp: '12:00' },
-    { id: 'ast-1', role: 'assistant', content: '', timestamp: '12:00' },
+    { id: 'u1', gatewayId: '__default__', role: 'user', content: 'think hard', timestamp: '12:00' },
+    { id: 'ast-1', gatewayId: '__default__', role: 'assistant', content: '', timestamp: '12:00' },
   ];
 
   const sessionMessagesCache = new Map([['sess-1', [...state.messages]]]);
   const liveStreamRegistry = new LiveStreamRegistry();
-  liveStreamRegistry.registerStream({
-    storedSessionId: 'sess-1',
-    liveSessionId: 'live-1',
-    messageId: 'ast-1',
-    origin: 'local',
-    initialContent: '',
-  });
   const tokenCoalescer = new TokenCoalescer((map) => {
     for (const [messageId, entry] of map.entries()) {
       const msg = state.messages.find((m) => m.id === messageId);
@@ -700,19 +701,36 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
   }, { cadence: false });
 
   const handleRegistry = new SessionHandleRegistry();
-  handleRegistry.register({ storedId: 'sess-1', liveId: 'live-1' });
   const runningSessions = new Set(['sess-1']);
-  let gatewayClient = null;
   let activeStreamingMessageId = 'ast-1';
   let activeStreamingStoredSessionId = 'sess-1';
   let activeStreamingLiveId = 'live-1';
   let activeStreamingBotName = null;
   let turnStartedSessionId = 'sess-1';
   let nowMs = 10_000;
+  let dispatcher = null;
+  let foregroundSync = null;
+
+  const desktopApi = {
+    authenticateGateway: async () => ({ ok: true, latency: 1, ticket: 'tk-single', message: 'ok' }),
+  };
+
+  const multiGateway = createDesktopMultiGatewayWiring({
+    getState: () => state,
+    getDesktopApi: () => desktopApi,
+    getFallbackHandleRegistry: () => handleRegistry,
+    getFallbackLiveStreamRegistry: () => liveStreamRegistry,
+    onMultiGatewayConnected: (_gwId, _isFirstOnline, trigger) => {
+      void foregroundSync?.syncOnConnected(trigger);
+    },
+    onForwardSlotEvent: (params, gwId) => dispatcher?.handleGatewayEvent(params, gwId),
+    render: () => {},
+  });
 
   const messageLoading = createMessageLoadingService({
     getState: () => state,
-    getGatewayClient: () => gatewayClient,
+    getGatewayClient: () => multiGateway.coordinator.resolveActiveClient(),
+    getClientForGateway: multiGateway.coordinator.resolveClient,
     render: () => {},
     sessionMessagesCache,
     cacheService: {
@@ -746,23 +764,22 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
     persistSessionPreviewCache: () => {},
     getActiveStreamingStoredSessionId: () => activeStreamingStoredSessionId,
     getLiveStreamRegistry: () => liveStreamRegistry,
+    getLiveStreamRegistryForGateway: multiGateway.coordinator.getLiveStreamRegistry,
     defaultSessionHandleRegistry: handleRegistry,
+    getSessionHandleRegistryForGateway: multiGateway.coordinator.getHandleRegistry,
     activeRunningSessionIds: runningSessions,
     activityTransitionTracker: { clear() {}, recordCompleted() {} },
   });
 
-  const dispatcher = createGatewayEventDispatcher({
+  dispatcher = createGatewayEventDispatcher({
     getState: () => state,
-    getGatewayClient: () => gatewayClient,
-    setGatewayClient: (c) => { gatewayClient = c; },
-    getCurrentTicket: () => 'tk-single',
-    setCurrentTicket: () => {},
-    getDesktopApi: () => undefined,
-    getEffectiveUrl: (u) => u || '',
-    testConnection: async () => ({ ok: true, latency: 1, ticket: 'tk-single', message: 'ok' }),
+    getGatewayClient: () => multiGateway.coordinator.resolveActiveClient(),
+    getClientForGateway: multiGateway.coordinator.resolveClient,
     completeEntityTurn: (_domain, running, _unread, id) => running.delete(id),
     getSessionHandleRegistry: () => handleRegistry,
+    getSessionHandleRegistryForGateway: multiGateway.coordinator.getHandleRegistry,
     getLiveStreamRegistry: () => liveStreamRegistry,
+    getLiveStreamRegistryForGateway: multiGateway.coordinator.getLiveStreamRegistry,
     getSessionMessagesCache: () => sessionMessagesCache,
     getTokenCoalescer: () => tokenCoalescer,
     getActivityTransitionTracker: () => ({ clear() {}, clearAll() {} }),
@@ -789,7 +806,6 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
     getTurnStartedSessionId: () => turnStartedSessionId,
     setTurnStartedSessionId: (id) => { turnStartedSessionId = id; },
     stopProfileAutoRefresh: () => {},
-    startProfileAutoRefresh: () => {},
     stopAllGroupPollers: () => {},
     clearTransitionRefreshTimer: () => {},
     clearSessionsRefreshTimer: () => {},
@@ -805,13 +821,7 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
       if (target) target.content = content;
     },
     toStoredSessionId: (id) => id || null,
-    applyColdStartFocus: async () => {},
-    fetchProfiles: async () => {},
-    fetchSessions: async () => {},
-    fetchGroupRooms: async () => {},
-    fetchModelOptions: async () => {},
     fetchProjects: async () => {},
-    prefetchSlashCatalog: async () => {},
     armTurnWatchdog: () => {},
     feedTurnWatchdog: () => {},
     disarmTurnWatchdog: () => {},
@@ -825,7 +835,7 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
     t: (k) => k,
   });
 
-  const foregroundSync = createForegroundSyncCoordinator({
+  foregroundSync = createForegroundSyncCoordinator({
     getState: () => state,
     render: () => {},
     fetchProfiles: async () => {},
@@ -851,27 +861,28 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
     syncedFlashMs: 5000,
   });
 
-  dispatcher.setSyncHooks({
-    onConnectedSync: foregroundSync.syncOnConnected,
-    onResumeAliveSync: foregroundSync.syncOnResumeAlive,
-  });
   messageLoading.setReconnectHooks({
     onReconnectStillStreaming: dispatcher.resumeReconnectStreaming,
     onReconnectStreamFinished: dispatcher.finishReconnectStreaming,
     onActiveTurnDiscovered: dispatcher.attachLiveTurnFromResume,
   });
 
+  const bootstrapHandlers = createAppBootstrapGatewayHandlers({
+    multiGateway,
+    syncOnResumeAlive: () => foregroundSync.syncOnResumeAlive(),
+  });
+
   const bootstrap = createAppBootstrap({
     getState: () => state,
     render: () => {},
     getDesktopApi: () => undefined,
-    getGatewayClient: () => gatewayClient,
-    connect: () => { void dispatcher.connect(); },
+    getGatewayClient: () => multiGateway.coordinator.resolveActiveClient(),
+    connect: () => bootstrapHandlers.connect(),
     restoreCacheToState: async () => {},
     refreshProfilesFromServer: async () => {},
-    onWakeOrRetry: (reason) => dispatcher.wakeOrRetry(reason),
+    onWakeOrRetry: (reason) => bootstrapHandlers.onWakeOrRetry(reason),
     onAppPause: foregroundSync.onAppPause,
-    onNetworkOffline: dispatcher.markNetworkOffline,
+    onNetworkOffline: () => multiGateway.markNetworkOffline(),
     syncSystemWindow: async () => {},
     fontPreferences: { family: 'sans-serif', size: 14 },
     logBoot: () => {},
@@ -879,8 +890,16 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
   const cleanupListeners = bootstrap.setupGlobalEventListeners();
 
   try {
-    await dispatcher.connect();
+    await multiGateway.bootstrap();
     await flushMicrotasks();
+    multiGateway.coordinator.getHandleRegistry('__default__').register({ storedId: 'sess-1', liveId: 'live-1' });
+    multiGateway.coordinator.getLiveStreamRegistry('__default__').registerStream({
+      storedSessionId: 'sess-1',
+      liveSessionId: 'live-1',
+      messageId: 'ast-1',
+      origin: 'local',
+      initialContent: '',
+    });
     assert.equal(resumeCalls.length, 1, '首次建连应探测在途流');
     resumeCalls.length = 0;
 
@@ -904,9 +923,12 @@ test('Scenario 3: 单网关热启动 WS 仍存活 (resume-alive) 且在 3000ms �
     cleanupListeners();
     foregroundSync.dispose();
     tokenCoalescer.clear();
-    dispatcher.disconnect();
+    multiGateway.runtime.dispose();
+    dispatcher.resetRuntimeOnDisconnect();
     if (prevWs === undefined) delete globalThis.WebSocket;
     else globalThis.WebSocket = prevWs;
+    if (prevLs === undefined) delete globalThis.localStorage;
+    else Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevLs });
     if (prevWin === undefined) delete globalThis.window;
     else globalThis.window = prevWin;
     if (prevDoc === undefined) delete globalThis.document;

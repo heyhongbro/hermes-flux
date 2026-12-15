@@ -52,7 +52,12 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
     };
   }
   if (!globalThis.localStorage) {
-    globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+    const lsMap = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+      setItem: (k, v) => { lsMap.set(k, String(v)); },
+      removeItem: (k) => { lsMap.delete(k); },
+    };
   }
 
   const source = fs.readFileSync(new URL('../../src/renderer/index.ts', import.meta.url), 'utf8');
