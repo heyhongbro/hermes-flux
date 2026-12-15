@@ -1298,7 +1298,7 @@ test('停用网关实例后立即隐藏其 BOT/会话/群聊/已完成会话与�
       wiring.runtime.dispose();
     }
 
-    // Disabling the sole remaining gateway clears legacy list even when poolOwnsSingleGateway is false
+    // Disabling the sole remaining gateway clears aggregated state in unified pool mode
     const soleDisabled = [{ id: DEFAULT_CACHE_GATEWAY_ID, name: 'Solo', url: 'http://127.0.0.1:18642', enabled: false }];
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(soleDisabled));
     const soleState = {

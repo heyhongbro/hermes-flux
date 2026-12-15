@@ -194,7 +194,6 @@ function assembleMultiGatewayMobileStack(opts) {
   let activeStreamingLiveId = 'live-1';
   let activeStreamingBotName = null;
   let turnStartedSessionId = 'sess-1';
-  let legacyGatewayClient = null;
   let gatewayClient = null;
 
   const desktopApi = {
@@ -274,13 +273,6 @@ function assembleMultiGatewayMobileStack(opts) {
     getState: () => state,
     getGatewayClient: () => gatewayClient,
     getClientForGateway: multiGateway.coordinator.resolveClient,
-    setGatewayClient: (c) => {
-      gatewayClient = c;
-      legacyGatewayClient = c;
-    },
-    onLegacyClientRetired: () => {
-      legacyGatewayClient = null;
-    },
     getCurrentTicket: () => 'tk-a',
     setCurrentTicket: () => {},
     getDesktopApi: () => desktopApi,

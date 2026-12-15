@@ -435,7 +435,6 @@ test('settingsRelayActions branches: expired bindingCode, legacy match/merge, pu
       return { ok: true };
     },
     syncConfiguredGateways: async () => {},
-    applyLegacyGatewayDraft: () => {},
     connect: async () => {},
     render: () => {},
     bootLog: { warn: () => {} },

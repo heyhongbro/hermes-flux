@@ -125,5 +125,8 @@ export function resetStateForZeroGateways(state: AppState): void {
   state.projects = [];
   state.activeSessionId = '';
   state.messages = [];
+  state.profilesPhase = 'ready';
+  state.sessionsPhase = 'ready';
+  state.messagesPhase = 'ready';
   clearLegacyGatewayStorageKeys();
 }

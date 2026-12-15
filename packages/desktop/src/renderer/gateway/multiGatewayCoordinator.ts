@@ -96,6 +96,7 @@ export type MultiGatewayCoordState = Pick<
   sessionCwds?: AppState['sessionCwds'];
   profilesPhase?: AppState['profilesPhase'];
   sessionsPhase?: AppState['sessionsPhase'];
+  messagesPhase?: AppState['messagesPhase'];
   connectionPhase?: GatewayConnectionPhase;
   gatewayConnecting?: boolean;
   connectionReconnectAttempt?: number;
@@ -422,6 +423,9 @@ export function createMultiGatewayCoordinator(
       state.connectionReconnectAttempt = 0;
       state.manualDisconnected = false;
       state.activeEntityGatewayOffline = false;
+      state.profilesPhase = 'ready';
+      state.sessionsPhase = 'ready';
+      state.messagesPhase = 'ready';
       state.activeGatewayId = undefined;
       state.profiles = [];
       state.sessions = [];
@@ -1224,6 +1228,7 @@ export function createDesktopMultiGatewayWiring(deps: {
       if (toConnect.length === 0 || !anyAttemptedConnectOk) {
         st.profilesPhase = 'ready';
         st.sessionsPhase = 'ready';
+        st.messagesPhase = 'ready';
       }
       coordinator.syncPoolToState();
       deps.onPrimaryClientChange?.(coordinator.resolveClient());
@@ -1266,7 +1271,13 @@ export function createDesktopMultiGatewayWiring(deps: {
       if (!anyAttemptedConnectOk) {
         st.profilesPhase = 'ready';
         st.sessionsPhase = 'ready';
+        st.messagesPhase = 'ready';
       }
+    } else if (configured.length === 0 || configured.every((cfg) => cfg.enabled === false)) {
+      const st = deps.getState();
+      st.profilesPhase = 'ready';
+      st.sessionsPhase = 'ready';
+      st.messagesPhase = 'ready';
     }
     coordinator.syncPoolToState();
     deps.onPrimaryClientChange?.(coordinator.resolveClient());
