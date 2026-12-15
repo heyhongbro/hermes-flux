@@ -2909,28 +2909,135 @@
   gap: 10px;
 }
 
+.m-settings-card--flush {
+  padding: 4px;
+  gap: 0;
+}
+
 .m-settings-seg-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  border: 1px solid var(--border-subtle);
 }
 
 .m-settings-seg-btn {
-  min-height: 44px;
-  height: 44px;
+  position: relative;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 10px;
   border: none;
-  border-radius: var(--radius-panel);
-  background: var(--secondary);
+  border-radius: 7px;
+  background: transparent;
   color: var(--muted-foreground);
-  font-size: var(--fs-aux);
+  font-size: var(--fs-caption);
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.m-settings-seg-btn::after {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
 }
 
 .m-settings-seg-btn[data-active="true"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--card-active);
+  color: var(--foreground);
   font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+
+[data-theme="jade-white"] .m-settings-seg-btn[data-active="true"],
+[data-theme="suet-jade"] .m-settings-seg-btn[data-active="true"],
+[data-theme="warm-paper"] .m-settings-seg-btn[data-active="true"],
+[data-theme="ayu-light"] .m-settings-seg-btn[data-active="true"] {
+  background: var(--popover);
+  box-shadow: var(--shadow-card);
+}
+
+.m-settings-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-settings-activity-list .m-settings-chip-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: calc(var(--radius-window) - 4px);
+  background: transparent;
+  color: var(--foreground);
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+  font-weight: 400;
+  transition: background-color 0.16s ease;
+}
+
+.m-settings-activity-list .m-settings-chip-btn::after {
+  inset: 0;
+}
+
+.m-settings-activity-list .m-settings-chip-btn[data-active="true"] {
+  background: var(--card-active);
+  color: var(--foreground);
+  font-weight: 400;
+}
+
+[data-theme="jade-white"] .m-settings-activity-list .m-settings-chip-btn[data-active="true"],
+[data-theme="suet-jade"] .m-settings-activity-list .m-settings-chip-btn[data-active="true"],
+[data-theme="warm-paper"] .m-settings-activity-list .m-settings-chip-btn[data-active="true"],
+[data-theme="ayu-light"] .m-settings-activity-list .m-settings-chip-btn[data-active="true"] {
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
+.m-settings-activity-preview {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+
+.m-settings-activity-preview .flux-cloud-label {
+  display: none;
+}
+
+.m-settings-activity-text {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-settings-activity-title {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--foreground);
+  line-height: 1.3;
+}
+
+.m-settings-activity-list .m-settings-chip-btn[data-active="true"] .m-settings-activity-title {
+  font-weight: 600;
+}
+
+.m-settings-activity-hint {
+  font-size: var(--fs-caption);
+  color: var(--muted-foreground);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-settings-activity-check {
+  flex-shrink: 0;
+  color: var(--primary);
 }
 
 .m-settings-kv-row {
@@ -2965,13 +3072,36 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration: none;
 }
 
 .m-settings-kv-row__label {
   font-size: var(--fs-body);
   color: var(--foreground);
+}
+
+.m-settings-kv-row__sub {
+  margin-top: 2px;
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.m-settings-about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0 18px;
+  text-align: center;
+}
+
+.m-settings-about-hero__name {
+  margin-top: 4px;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--foreground);
+  line-height: 1.25;
 }
 
 .m-settings-kv-row__val {
@@ -3740,6 +3870,7 @@
 
 .m-toggle-switch {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   width: 36px;
   height: 20px;

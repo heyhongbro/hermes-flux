@@ -42,6 +42,8 @@ import {
 } from '../../tokens/conversationOrgPrefs.js';
 import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
+import { BrandSwiftMark } from '../../icons/BrandMark.js';
+import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
@@ -106,10 +108,11 @@ const FONT_SIZE_OPTIONS: ReadonlyArray<{
 const MOBILE_ACTIVITY_OPTIONS: ReadonlyArray<{
   id: ActivityIndicatorVariant;
   labelKey: I18nKey;
+  hintKey: I18nKey;
 }> = [
-  { id: 'surf-ribbon', labelKey: 'settings.activitySurfRibbon' },
-  { id: 'torus-mesh', labelKey: 'settings.activityTorusMesh' },
-  { id: 'mobius-band', labelKey: 'settings.activityMobiusBand' },
+  { id: 'surf-ribbon', labelKey: 'settings.activitySurfRibbon', hintKey: 'settings.activitySurfRibbonHint' },
+  { id: 'torus-mesh', labelKey: 'settings.activityTorusMesh', hintKey: 'settings.activityTorusMeshHint' },
+  { id: 'mobius-band', labelKey: 'settings.activityMobiusBand', hintKey: 'settings.activityMobiusBandHint' },
 ];
 
 const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> = {
@@ -145,7 +148,6 @@ export function MobileSettingsPage({
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
   const [nestedNav, setNestedNav] = React.useState<{ title: string; onBack: () => void } | null>(null);
-  const [showTelemetryRecent, setShowTelemetryRecent] = React.useState(false);
 
   React.useEffect(() => {
     if (!open || (subpage !== 'gateway' && subpage !== 'cloud')) {
@@ -407,11 +409,10 @@ export function MobileSettingsPage({
           <h2 className="m-settings-group__title">{t('settings.privacyTitle')}</h2>
           <div className="m-settings-card">
             <div className="m-settings-kv-row">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="m-settings-kv-row__label">{t('settings.privacyToggleLabel')}</div>
                 <div className="m-settings-kv-row__sub">
                   {t('settings.privacyToggleHint')}
-                  {snapshot.telemetry?.anonIdShort ? ` (ID: ${snapshot.telemetry.anonIdShort})` : ''}
                 </div>
               </div>
               <button
@@ -427,48 +428,6 @@ export function MobileSettingsPage({
                 <span className="m-toggle-switch__thumb" />
               </button>
             </div>
-            <button
-              type="button"
-              data-testid="mobile-telemetry-recent-btn"
-              className="m-settings-nav-row"
-              onClick={() => setShowTelemetryRecent((v) => !v)}
-            >
-              <span className="m-settings-nav-row__label">{t('settings.privacyRecentBtn')}</span>
-            </button>
-            {showTelemetryRecent ? (
-              <div className="border-t border-border-subtle p-3">
-                {snapshot.telemetry?.recentSummaries && snapshot.telemetry.recentSummaries.length > 0 ? (
-                  <pre
-                    data-testid="mobile-telemetry-recent-pre"
-                    className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-code text-aux text-muted-foreground"
-                  >
-                    {JSON.stringify(snapshot.telemetry.recentSummaries, null, 2)}
-                  </pre>
-                ) : (
-                  <p className="text-caption text-muted-foreground">{t('settings.privacyRecentEmpty')}</p>
-                )}
-              </div>
-            ) : null}
-            {settingsActions.onTelemetryResetAnonId ? (
-              <button
-                type="button"
-                data-testid="mobile-telemetry-reset-id-btn"
-                className="m-settings-nav-row"
-                onClick={() => settingsActions.onTelemetryResetAnonId?.()}
-              >
-                <span className="m-settings-nav-row__label">{t('settings.privacyResetIdBtn')}</span>
-              </button>
-            ) : null}
-            {settingsActions.onExportDiagnostics ? (
-              <button
-                type="button"
-                data-testid="mobile-telemetry-export-btn"
-                className="m-settings-nav-row"
-                onClick={() => settingsActions.onExportDiagnostics?.()}
-              >
-                <span className="m-settings-nav-row__label">{t('settings.privacyExportBtn')}</span>
-              </button>
-            ) : null}
           </div>
         </section>
       ) : null}
@@ -479,70 +438,83 @@ export function MobileSettingsPage({
     <>
       <section className="m-settings-group">
         <h2 className="m-settings-group__title">{t('mobile.settings.skinGroup')}</h2>
-        <div className="m-settings-card">
-          <div className="m-settings-seg-row" role="radiogroup" aria-label={t('mobile.settings.skinGroup')}>
-            {MOBILE_SKIN_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={appearancePref === opt.id}
-                data-appearance-opt={opt.id}
-                className="m-settings-seg-btn"
-                data-active={appearancePref === opt.id ? 'true' : 'false'}
-                onClick={() => onSetAppearancePreference(opt.id)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
-          </div>
+        <div className="m-settings-seg-row" role="radiogroup" aria-label={t('mobile.settings.skinGroup')}>
+          {MOBILE_SKIN_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={appearancePref === opt.id}
+              data-appearance-opt={opt.id}
+              className="m-settings-seg-btn"
+              data-active={appearancePref === opt.id ? 'true' : 'false'}
+              onClick={() => onSetAppearancePreference(opt.id)}
+            >
+              {t(opt.labelKey)}
+            </button>
+          ))}
         </div>
       </section>
 
       <section className="m-settings-group">
         <h2 className="m-settings-group__title">{t('mobile.settings.fontSizeGroup')}</h2>
-        <div className="m-settings-card">
-          <div className="m-settings-seg-row" role="radiogroup" aria-label={t('mobile.settings.fontSizeGroup')}>
-            {FONT_SIZE_OPTIONS.map((opt) => {
-              const active = snapshot.fontPrefs.sizeScale === opt.id;
+        <div className="m-settings-seg-row" role="radiogroup" aria-label={t('mobile.settings.fontSizeGroup')}>
+          {FONT_SIZE_OPTIONS.map((opt) => {
+            const active = snapshot.fontPrefs.sizeScale === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className="m-settings-seg-btn"
+                data-active={active ? 'true' : 'false'}
+                onClick={() =>
+                  settingsActions.onFontPrefsChange({
+                    ...snapshot.fontPrefs,
+                    sizeScale: opt.id,
+                  })
+                }
+              >
+                {t(opt.labelKey)}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="m-settings-group">
+        <h2 className="m-settings-group__title">{t('mobile.settings.activityGroup')}</h2>
+        <div className="m-settings-card m-settings-card--flush">
+          <div className="m-settings-activity-list" role="radiogroup" aria-label={t('mobile.settings.activityGroup')}>
+            {MOBILE_ACTIVITY_OPTIONS.map((opt) => {
+              const active = snapshot.activityVariant === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  className="m-settings-seg-btn"
+                  className="m-settings-chip-btn"
                   data-active={active ? 'true' : 'false'}
-                  onClick={() =>
-                    settingsActions.onFontPrefsChange({
-                      ...snapshot.fontPrefs,
-                      sizeScale: opt.id,
-                    })
-                  }
+                  data-activity-variant={opt.id}
+                  onClick={() => settingsActions.onActivityVariantChange(opt.id)}
                 >
-                  {t(opt.labelKey)}
+                  <span
+                    className="activity-variant-preview m-settings-activity-preview"
+                    aria-hidden="true"
+                    data-activity-preview={opt.id}
+                  >
+                    <ActivityIndicator state="running" placement="inline" entityKind="session" variant={opt.id} />
+                  </span>
+                  <span className="m-settings-activity-text">
+                    <span className="m-settings-activity-title">{t(opt.labelKey)}</span>
+                    <span className="m-settings-activity-hint">{t(opt.hintKey)}</span>
+                  </span>
+                  {active ? <Check size={16} className="m-settings-activity-check" aria-hidden="true" /> : null}
                 </button>
               );
             })}
-          </div>
-        </div>
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.activityGroup')}</h2>
-        <div className="m-settings-card">
-          <div className="m-bot-filter-pills">
-            {MOBILE_ACTIVITY_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className="m-settings-chip-btn"
-                data-active={snapshot.activityVariant === opt.id ? 'true' : 'false'}
-                onClick={() => settingsActions.onActivityVariantChange(opt.id)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
           </div>
         </div>
       </section>
@@ -842,6 +814,10 @@ export function MobileSettingsPage({
 
   const renderAboutSubpage = (): React.ReactElement => (
     <section className="m-settings-group">
+      <div className="m-settings-about-hero">
+        <BrandSwiftMark variant="icon" motion="static" size={52} className="shrink-0" decorative />
+        <div className="m-settings-about-hero__name">Hermes Flux</div>
+      </div>
       <div className="m-settings-card">
         <div className="m-settings-kv-row">
           <span className="m-settings-kv-row__label">{t('mobile.settings.version')}</span>

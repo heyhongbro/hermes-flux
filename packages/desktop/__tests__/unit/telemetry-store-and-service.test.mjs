@@ -21,7 +21,7 @@ test('TTT-L2-DESKTOP-01: createDesktopTelemetryStore persists UUID, repairs corr
   try {
     const store = createDesktopTelemetryStore(dir);
     const s1 = store.getState();
-    assert.equal(s1.consent, 'unset');
+    assert.equal(s1.consent, 'accepted');
     assert.match(s1.anonInstallId, /^[0-9a-f-]{36}$/i);
 
     const diskPath = path.join(dir, 'telemetry.json');
@@ -59,18 +59,7 @@ test('TTT-L2-DESKTOP-02: Crash marker consent gate, >2048B truncation, consume-o
       fn: `connectHandlerFrame_${i}`,
     }));
 
-    // Denied while unset
-    assert.equal(
-      store.writeCrashMarker({
-        category: 'electron_main_crash',
-        code: 'E_UNSET',
-        stack: bigStack,
-        recordedAtMs: 1000,
-      }),
-      false,
-    );
-
-    store.setConsent('accepted');
+    // Allowed by default (opt-out model)
     const ok = store.writeCrashMarker({
       category: 'electron_main_crash',
       code: 'UNCAUGHT_EXCEPTION',
@@ -247,15 +236,16 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
       return { ok: true, status: 202, init };
     };
 
-    // Denied when consent is unset (403)
-    const rUnset = await sendDesktopTelemetryPayload({
+    // Denied when consent is declined (403)
+    store.setConsent('declined');
+    const rDeclined = await sendDesktopTelemetryPayload({
       store,
       endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
       payload: { schema_version: 1 },
       isPackaged: true,
       fetchImpl: mockFetch,
     });
-    assert.equal(rUnset.status, 403);
+    assert.equal(rDeclined.status, 403);
     assert.equal(fetchCalls, 0);
 
     // Schema v0 corrupted disk also blocked on store + send

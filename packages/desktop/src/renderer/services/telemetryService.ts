@@ -12,10 +12,7 @@ import {
   type TelemetryQueuedBatch,
   type TelemetryStateAdapter,
 } from '@hermes-flux/core';
-import {
-  mountTelemetryConsentModal,
-  type SettingsSnapshot,
-} from '@hermes-flux/ui';
+import type { SettingsSnapshot } from '@hermes-flux/ui';
 
 export type TelemetrySettingsSnapshot = NonNullable<SettingsSnapshot['telemetry']>;
 import type { HermesDesktopBridge } from '../../preload/index.js';
@@ -78,18 +75,6 @@ export interface TelemetryService {
 function getMobileBridge(): MobileTelemetryBridgeShape | undefined {
   const raw: unknown = Reflect.get(globalThis, 'hermesMobile');
   return raw && typeof raw === 'object' ? (raw as MobileTelemetryBridgeShape) : undefined;
-}
-
-function isPromptSuppressed(): boolean {
-  const suppressed = Reflect.get(globalThis, '__hermesSuppressTelemetryPrompt') === true;
-  if (!suppressed) return false;
-  try {
-    const params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
-    return !params.has('telemetryPrompt');
-  // gate-degrade: URLSearchParams parsing fallback preserves prompt suppression safely
-  } catch {
-    return true;
-  }
 }
 
 function resolveTelemetryEndpoint(): string {
@@ -248,57 +233,8 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
   let periodicTimer: ReturnType<typeof setInterval> | null = null;
   let longTaskObserver: PerformanceObserver | null = null;
   let unbindMobileLifecycle: (() => void) | null = null;
-  let updateConsentModal: (() => void) | null = null;
-  let modalOpen = false;
-  let onboardingDismissed = false;
   let disposed = false;
   let bootElapsedMs = 0;
-
-  const isOnboardingCurrentlyVisible = (): boolean => {
-    if (typeof document === 'undefined') return false;
-    return Boolean(
-      document.getElementById('react-onboarding-host')?.isConnected ||
-        document.querySelector('[data-testid="mobile-onboarding-page"]'),
-    );
-  };
-
-  const renderModal = (): void => {
-    if (typeof document === 'undefined' || !document.body) return;
-    if (!updateConsentModal && modalOpen) {
-      let host = document.getElementById('react-telemetry-consent-host');
-      if (!host) {
-        host = document.createElement('div');
-        host.id = 'react-telemetry-consent-host';
-        host.style.display = 'contents';
-        document.body.appendChild(host);
-      }
-      updateConsentModal = mountTelemetryConsentModal(host, () => ({
-        open: modalOpen,
-        appVersion,
-        platform,
-        buildId,
-        onAccept: () => {
-          void handleConsentChoice('accepted');
-        },
-        onDecline: () => {
-          void handleConsentChoice('declined');
-        },
-      }));
-      return;
-    }
-    updateConsentModal?.();
-  };
-
-  const handleConsentChoice = async (choice: Exclude<TelemetryConsentChoice, 'unset'>): Promise<void> => {
-    if (!client) return;
-    await client.setConsent(choice);
-    modalOpen = false;
-    renderModal();
-    if (choice === 'accepted') {
-      client.recordStartup({ cold_start_ms: bootElapsedMs, first_render_ms: bootElapsedMs });
-    }
-    deps.render();
-  };
 
   const syncPromptVisibility = (): void => {
     if (!initialized || !client || disposed) return;
@@ -308,18 +244,6 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
       state.gatewayHealthSummary?.slots?.[0];
     if (activeSlot?.version) {
       client.setGatewayVersion(activeSlot.version);
-    }
-    const shouldPrompt =
-      client.needsConsentPrompt() &&
-      !isPromptSuppressed() &&
-      !isOnboardingCurrentlyVisible() &&
-      !state.isSettingsOpen &&
-      (state.gatewayConnected || onboardingDismissed);
-    if (shouldPrompt !== modalOpen) {
-      modalOpen = shouldPrompt;
-      renderModal();
-    } else if (modalOpen) {
-      renderModal();
     }
   };
 
@@ -483,7 +407,6 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
   return {
     init,
     notifyOnboardingComplete: () => {
-      onboardingDismissed = true;
       syncPromptVisibility();
     },
     syncPromptVisibility,
@@ -501,8 +424,6 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     setEnabled: async (enabled: boolean) => {
       if (!client) return;
       await client.setConsent(enabled ? 'accepted' : 'declined');
-      modalOpen = false;
-      renderModal();
       deps.render();
     },
     resetAnonId: async () => {
@@ -558,12 +479,6 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     captureError,
     dispose: () => {
       disposed = true;
-      modalOpen = false;
-      renderModal();
-      updateConsentModal = null;
-      if (typeof document !== 'undefined') {
-        document.getElementById('react-telemetry-consent-host')?.remove();
-      }
       if (periodicTimer) clearInterval(periodicTimer);
       periodicTimer = null;
       longTaskObserver?.disconnect();

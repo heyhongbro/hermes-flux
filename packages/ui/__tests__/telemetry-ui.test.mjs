@@ -100,10 +100,10 @@ test('TTT-L2-UI-02: PrivacyDiagnosticsPanel and MobileSettingsPage maintain full
   );
   assert.equal(desktopHtml.includes('data-testid="telemetry-opt-in-switch"'), true);
   assert.equal(desktopHtml.includes('aria-checked="true"'), true);
-  assert.equal(desktopHtml.includes('data-testid="telemetry-recent-btn"'), true);
-  assert.equal(desktopHtml.includes('data-testid="telemetry-reset-id-btn"'), true);
-  assert.equal(desktopHtml.includes('data-testid="telemetry-export-btn"'), true);
-  assert.equal(desktopHtml.includes('ID: 11111111'), true);
+  assert.equal(desktopHtml.includes('data-testid="telemetry-recent-btn"'), false);
+  assert.equal(desktopHtml.includes('data-testid="telemetry-reset-id-btn"'), false);
+  assert.equal(desktopHtml.includes('data-testid="telemetry-export-btn"'), false);
+  assert.equal(desktopHtml.includes('ID: 11111111'), false);
   assert.equal(desktopHtml.includes('telemetry-opt-in'), true);
 
   // MobileSettingsPage parity (switch, anonIdShort, recent toggle, reset, export)
@@ -145,15 +145,12 @@ test('TTT-L2-UI-02: PrivacyDiagnosticsPanel and MobileSettingsPage maintain full
   );
   try {
     const html = renderToStaticMarkup(mobileMount.tree);
-    assert.equal(html.includes('ID: abcd1234'), true);
+    assert.equal(html.includes('ID: abcd1234'), false);
+    assert.equal(html.includes('mobile-telemetry-recent-btn'), false);
+    assert.equal(html.includes('mobile-telemetry-reset-id-btn'), false);
+    assert.equal(html.includes('mobile-telemetry-export-btn'), false);
     findByTestId(mobileMount.tree, 'mobile-telemetry-opt-in-switch').props.onClick();
-    findByTestId(mobileMount.tree, 'mobile-telemetry-reset-id-btn').props.onClick();
-    findByTestId(mobileMount.tree, 'mobile-telemetry-export-btn').props.onClick();
-    findByTestId(mobileMount.tree, 'mobile-telemetry-recent-btn').props.onClick();
-    mobileMount.rerender();
-    assert.deepEqual(mobileCalls, [['toggle', true], ['reset'], ['export']]);
-    const mobileRecentPre = findByTestId(mobileMount.tree, 'mobile-telemetry-recent-pre');
-    assert.equal(String(mobileRecentPre.props.children).includes('startup'), true);
+    assert.deepEqual(mobileCalls, [['toggle', true]]);
   } finally {
     mobileMount.unmount();
   }
