@@ -44,7 +44,7 @@ export interface DesktopTelemetryStore {
 function defaultDiskFile(): DesktopTelemetryDiskFile {
   return {
     anonInstallId: crypto.randomUUID(),
-    consent: 'unset',
+    consent: 'accepted',
     consentSchemaVersion: TELEMETRY_CONSENT_SCHEMA_VERSION,
     updatedAtMs: Date.now(),
     pendingQueue: [],
@@ -65,7 +65,7 @@ export function createDesktopTelemetryStore(userDataDir: string): DesktopTelemet
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<DesktopTelemetryDiskFile>;
       return {
         anonInstallId: typeof parsed.anonInstallId === 'string' && parsed.anonInstallId ? parsed.anonInstallId : crypto.randomUUID(),
-        consent: parsed.consent === 'accepted' || parsed.consent === 'declined' ? parsed.consent : 'unset',
+        consent: parsed.consent === 'declined' ? 'declined' : 'accepted',
         consentSchemaVersion: Number.isInteger(parsed.consentSchemaVersion)
           ? Number(parsed.consentSchemaVersion)
           : 0,

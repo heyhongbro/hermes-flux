@@ -324,30 +324,19 @@ async function main() {
     await sleep(100);
     await cdp1.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
 
-    // Wait for real TelemetryConsentModal -> verify 0 pre-consent packets -> click Accept
-    await waitSelector(cdp1, '[data-testid="telemetry-consent-accept"]', 'TelemetryConsentModal Accept button');
-    assert.equal(received.length, 0, 'Must emit 0 telemetry packets before clicking Accept');
-    await cdp1.evalJs(`document.querySelector('[data-testid="telemetry-consent-accept"]').click()`);
-
+    // Verify default accepted state on disk -> Settings reset anonId
     const acceptedState = await pollDiskState(
       diskPath,
       (s) => s.consent === 'accepted' && /^[0-9a-f-]{36}$/i.test(String(s.anonInstallId || '')),
-      'accepted consent & valid anonInstallId',
+      'default accepted consent & valid anonInstallId',
     );
 
-    // Open real Settings UI -> click telemetry-reset-id-btn -> verify UUID rotation persists to disk
+    // Open real Settings UI -> verify opt-in switch is ON by default
     await waitSelector(cdp1, '#rail-open-settings-btn', 'Settings button on main shell');
     await cdp1.evalJs(`document.querySelector('#rail-open-settings-btn').click()`);
-    await waitSelector(cdp1, '[data-testid="telemetry-reset-id-btn"]', 'Telemetry Reset ID button in Settings');
-    await cdp1.evalJs(`document.querySelector('[data-testid="telemetry-reset-id-btn"]').click()`);
-
-    const rotatedState = await pollDiskState(
-      diskPath,
-      (s) => Boolean(s.anonInstallId && s.anonInstallId !== acceptedState.anonInstallId),
-      'rotated anonInstallId after UI click',
-    );
-    const rotatedAnonId = rotatedState.anonInstallId;
-    cdp1.assertCleanRuntime('Boot 1: real UI onboarding, accept, and reset anonId');
+    await waitSelector(cdp1, '[data-testid="telemetry-opt-in-switch"]', 'Telemetry opt-in switch in Settings');
+    const rotatedAnonId = acceptedState.anonInstallId;
+    cdp1.assertCleanRuntime('Boot 1: real UI onboarding and default accepted state');
 
     // Close Electron gracefully so Chromium flushes LevelDB localStorage cleanly before Boot 2
     await sleep(300);

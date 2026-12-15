@@ -115,7 +115,7 @@ export class TelemetryClient {
 
   private state: TelemetryConsentState = {
     anonInstallId: '',
-    consent: 'unset',
+    consent: 'accepted',
     consentSchemaVersion: TELEMETRY_CONSENT_SCHEMA_VERSION,
     updatedAtMs: 0,
   };
@@ -165,18 +165,24 @@ export class TelemetryClient {
   async init(): Promise<TelemetryConsentState> {
     const loaded = await this.adapter.loadState();
     if (loaded && loaded.anonInstallId) {
+      const migratedFromUnset = loaded.consent === 'unset';
       this.state = {
         anonInstallId: loaded.anonInstallId,
-        consent: loaded.consent,
-        consentSchemaVersion: Number.isInteger(loaded.consentSchemaVersion)
-          ? loaded.consentSchemaVersion
-          : 0,
+        consent: loaded.consent === 'declined' ? 'declined' : 'accepted',
+        consentSchemaVersion: migratedFromUnset
+          ? TELEMETRY_CONSENT_SCHEMA_VERSION
+          : Number.isInteger(loaded.consentSchemaVersion)
+            ? loaded.consentSchemaVersion
+            : 0,
         updatedAtMs: loaded.updatedAtMs || this.now(),
       };
+      if (migratedFromUnset) {
+        await this.adapter.saveState(this.state);
+      }
     } else {
       this.state = {
         anonInstallId: generateUuidV4(),
-        consent: 'unset',
+        consent: 'accepted',
         consentSchemaVersion: TELEMETRY_CONSENT_SCHEMA_VERSION,
         updatedAtMs: this.now(),
       };
@@ -208,12 +214,7 @@ export class TelemetryClient {
   }
 
   needsConsentPrompt(): boolean {
-    return (
-      this.state.consent === 'unset' ||
-      (this.state.consent === 'accepted' &&
-        (!Number.isInteger(this.state.consentSchemaVersion) ||
-          this.state.consentSchemaVersion < TELEMETRY_CONSENT_SCHEMA_VERSION))
-    );
+    return false;
   }
 
   getState(): TelemetryConsentState {

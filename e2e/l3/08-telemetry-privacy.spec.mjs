@@ -29,7 +29,7 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
     await cloud?.close();
   });
 
-  test('TTT-L3-DESKTOP-01/02: Post-onboarding consent modal, decline zero-packet guarantee, Settings opt-in delivery, reset persistence & opt-out timer cancellation', async ({ page }, testInfo) => {
+  test('TTT-L3-DESKTOP-01/02: Default opt-out telemetry delivery (no modal), Settings toggle, reset persistence & opt-out timer cancellation', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === 'mobile', 'desktop viewport test');
     test.setTimeout(60_000);
     cloud.clearTelemetryRequests();
@@ -39,55 +39,20 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       // Install Playwright clock (unpaused) so we can deterministically fast-forward past the 20s startup delay window
       await page.clock.install();
 
-      // 1. Onboarding visible -> telemetry consent modal MUST NOT appear yet; 0 telemetry requests
+      // 1. Onboarding visible -> telemetry consent modal MUST NOT appear
       await page.goto(`${live.baseUrl}/?reset=1`);
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
       await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
-      expect(cloud.getTelemetryRequests().length).toBe(0);
 
-      // Connect direct gateway -> onboarding closes -> post-onboarding consent modal appears
+      // Connect direct gateway -> onboarding closes -> still NO consent modal; default-on startup ping delivers after 20s
       await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill(gw.password);
       await page.getByTestId('onboard-connect-btn').click();
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
-
-      await expect(page.getByTestId('telemetry-consent-modal')).toBeVisible({ timeout: 10_000 });
-      expect(cloud.getTelemetryRequests().length).toBe(0);
-
-      // Expand sample JSON details and decline -> zero packets & persists across reload
-      await page.getByTestId('telemetry-consent-modal').locator('summary').click();
-      const sampleText = await page.getByTestId('telemetry-sample-json').textContent();
-      const parsedSample = JSON.parse(String(sampleText || '{}'));
-      expect(parsedSample.schema_version).toBe(1);
-      expect('message' in parsedSample).toBe(false);
-
-      await page.getByTestId('telemetry-consent-decline').click();
       await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
-      await page.clock.fastForward(25_000);
-      expect(cloud.getTelemetryRequests().length).toBe(0);
 
-      await page.reload();
-      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
-      await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
-      await page.clock.fastForward(25_000);
-      expect(cloud.getTelemetryRequests().length).toBe(0);
-
-      // 2. Opt-in via Settings -> General -> Privacy & Diagnostics -> startup payload reaches collector after 20s window
-      await page.locator('#rail-open-settings-btn').click();
-      await expect(page.getByTestId('settings-dialog')).toBeVisible();
-      const optSwitch = page.getByTestId('telemetry-opt-in-switch');
-      await expect(optSwitch).toHaveAttribute('aria-checked', 'false');
-      await optSwitch.click();
-      await expect(optSwitch).toHaveAttribute('aria-checked', 'true');
-      await page.keyboard.press('Escape');
-
-      // Reload so consented boot arms the 20s startup ping cleanly against mock cloud plane
-      await page.reload();
-      await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
-      await expect(page.locator('#rail-open-settings-btn')).toBeVisible({ timeout: 15_000 });
       await page.clock.fastForward(22_000);
-
       await expect
         .poll(() => cloud.getTelemetryRequests().length, { timeout: 10_000 })
         .toBeGreaterThanOrEqual(1);
@@ -99,29 +64,14 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       expect(firstReq.body.anon_id).toMatch(/^[0-9a-f-]{36}$/i);
       expect(JSON.stringify(firstReq.body).includes('"message"')).toBe(false);
 
-      // Verify Settings shows recent sent summary & anon_id rotation persists across page.reload()
+      // 2. Verify Settings shows switch ON by default and diagnostic buttons are hidden
       await page.locator('#rail-open-settings-btn').click();
       await expect(page.getByTestId('settings-dialog')).toBeVisible();
-      const oldAnonShort = firstReq.body.anon_id.slice(0, 8);
-      await expect(page.getByTestId('settings-dialog')).toContainText(`ID: ${oldAnonShort}`);
-      await page.getByTestId('telemetry-recent-btn').click();
-      await expect(page.getByTestId('telemetry-recent-pre')).toBeVisible();
-
-      await page.getByTestId('telemetry-reset-id-btn').click();
-      await expect(page.getByTestId('settings-dialog')).not.toContainText(`ID: ${oldAnonShort}`);
-      const rotatedIdLine = await page.getByTestId('settings-dialog').textContent();
-      const rotatedMatch = /ID:\s*([0-9a-f]{8})/i.exec(String(rotatedIdLine || ''));
-      expect(rotatedMatch).toBeTruthy();
-      const rotatedAnonShort = rotatedMatch[1];
-      expect(rotatedAnonShort).not.toBe(oldAnonShort);
-      await page.keyboard.press('Escape');
-
-      // Reload and assert rotated anon_id persisted
-      await page.reload();
-      await expect(page.locator('#rail-open-settings-btn')).toBeVisible({ timeout: 15_000 });
-      await page.locator('#rail-open-settings-btn').click();
-      await expect(page.getByTestId('settings-dialog')).toContainText(`ID: ${rotatedAnonShort}`);
-      await expect(page.getByTestId('settings-dialog')).not.toContainText(`ID: ${oldAnonShort}`);
+      const optSwitch = page.getByTestId('telemetry-opt-in-switch');
+      await expect(optSwitch).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByTestId('telemetry-recent-btn')).toHaveCount(0);
+      await expect(page.getByTestId('telemetry-reset-id-btn')).toHaveCount(0);
+      await expect(page.getByTestId('telemetry-export-btn')).toHaveCount(0);
       await page.keyboard.press('Escape');
 
       // 3. Reload while opted-in (arms pending 20s startupTimer), immediately toggle OFF before 20s elapses,
@@ -202,13 +152,13 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await page.getByTestId('onboard-connect-btn').click();
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
 
-      await expect(page.getByTestId('telemetry-consent-modal')).toBeVisible({ timeout: 10_000 });
-      await assertNoHorizontalOverflow(page);
-      expect(cloud.getTelemetryRequests().length).toBe(0);
-
-      await page.getByTestId('telemetry-consent-decline').click();
       await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
-      expect(cloud.getTelemetryRequests().length).toBe(0);
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-general').click();
+      await expect(page.getByTestId('mobile-telemetry-opt-in-switch')).toHaveAttribute('aria-checked', 'true');
+      await page.getByTestId('mobile-telemetry-opt-in-switch').click();
+      await expect(page.getByTestId('mobile-telemetry-opt-in-switch')).toHaveAttribute('aria-checked', 'false');
+      cloud.clearTelemetryRequests();
 
       await page.evaluate(() => window.__triggerMobileTelemetryPause());
       await page.evaluate(() => window.__triggerMobileTelemetryResume());
@@ -274,12 +224,7 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await page.getByTestId('onboard-connect-btn').click();
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
 
-      // Post-onboarding consent modal fits 390x844 cleanly with 0 pre-consent packets
-      await expect(page.getByTestId('telemetry-consent-modal')).toBeVisible({ timeout: 10_000 });
-      await assertNoHorizontalOverflow(page);
-      expect(cloud.getTelemetryRequests().length).toBe(0);
-
-      await page.getByTestId('telemetry-consent-accept').click();
+      // No consent modal shown; telemetry is enabled by default
       await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
 
       // Pause persists armed startup payload into Capacitor queue with 0 network packets; Resume flushes immediately
@@ -304,14 +249,9 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await expect(page.getByTestId('mobile-telemetry-opt-in-switch')).toHaveAttribute('aria-checked', 'true');
       await assertNoHorizontalOverflow(page);
 
-      await page.getByTestId('mobile-telemetry-recent-btn').click();
-      await expect(page.getByTestId('mobile-telemetry-recent-pre')).toBeVisible();
-
-      const preResetAnon = await page.evaluate(() => JSON.parse(localStorage.getItem('__cap_telemetry_state') || '{}').anonInstallId);
-      await page.getByTestId('mobile-telemetry-reset-id-btn').click();
-      await expect
-        .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('__cap_telemetry_state') || '{}').anonInstallId))
-        .not.toBe(preResetAnon);
+      await expect(page.getByTestId('mobile-telemetry-recent-btn')).toHaveCount(0);
+      await expect(page.getByTestId('mobile-telemetry-reset-id-btn')).toHaveCount(0);
+      await expect(page.getByTestId('mobile-telemetry-export-btn')).toHaveCount(0);
 
       await page.getByTestId('mobile-telemetry-opt-in-switch').click();
       await expect(page.getByTestId('mobile-telemetry-opt-in-switch')).toHaveAttribute('aria-checked', 'false');

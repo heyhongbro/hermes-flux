@@ -1146,7 +1146,7 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
   assert.match(aboutHtml, /macOS/);
-  assert.match(aboutHtml, /rounded-full/);
+  assert.doesNotMatch(aboutHtml, /about-gateways/);
 
   // MobileNewChatSheet 大小写忽略精确命中与 isDefault 兜底（区分 Option 1A 索引 0 与末位/异网关默认 Bot）
   const caseProfiles = [

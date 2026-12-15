@@ -130,8 +130,8 @@ test('TTT-L1-02: Consent gate, zero-packet guarantee, schema re-prompt, decline 
   });
 
   await client.init();
-  // Schema v0 forces re-prompt and treats user as not consented until re-accepted
-  assert.equal(client.needsConsentPrompt(), true);
+  // Schema v0 treats user as not consented without popping a modal prompt
+  assert.equal(client.needsConsentPrompt(), false);
   assert.equal(client.isConsented(), false);
   assert.equal(sentRequests.length, 0);
 
@@ -495,7 +495,7 @@ test('TTT-L1-09: Post-decline queue resurrection race, concurrent pause/resume s
   });
   await nanClient.init();
   assert.equal(nanClient.isConsented(), false);
-  assert.equal(nanClient.needsConsentPrompt(), true);
+  assert.equal(nanClient.needsConsentPrompt(), false);
   nanClient.dispose();
 
   // In-flight postPayload fails AFTER user clicks Decline -> queue MUST remain empty

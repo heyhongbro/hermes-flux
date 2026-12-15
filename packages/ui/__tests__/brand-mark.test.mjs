@@ -454,9 +454,7 @@ test('业务场景集成与变异杀伤：全分支覆盖 Conversation / MiddleP
     }),
   );
   assert.ok(aboutHtml.includes('data-settings-anchor="about-version"'));
-  assert.ok(aboutHtml.includes('data-settings-anchor="about-gateways"'));
-  assert.ok(aboutHtml.includes('0.9.4') && aboutHtml.includes('Canonical (v1)'));
-  assert.ok(aboutHtml.includes('0.7.1') && aboutHtml.includes('Classic'));
+  assert.equal(aboutHtml.includes('data-settings-anchor="about-gateways"'), false);
   assert.ok(aboutHtml.includes('data-brand-variant="icon"'), '关于页必须渲染 Variant A 图标');
   assert.ok(!aboutHtml.includes('>FLUX</text>'), '关于页旁已有 Hermes Flux 文字，Icon 不得带 FLUX');
 });
@@ -585,25 +583,6 @@ test('SettingsModal AboutPanel 多平台标签、空网关兜底、网关连接�
       }),
     );
     assert.ok(html.includes(expectedLabel), `platform=${platform} 应显示 ${expectedLabel}`);
-    assert.ok(html.includes('about-gateways'));
+    assert.equal(html.includes('about-gateways'), false);
   }
-
-  const gwsHtml = renderToStaticMarkup(
-    React.createElement(SettingsModal, {
-      snapshot: baseSettingsSnapshot({
-        platform: 'win32',
-        gateways: [
-          { id: 'gw-1', name: 'Prod', url: 'https://gw1.example', status: 'connected', version: '1.0.0', protocolMode: 'canonical' },
-          { id: 'gw-2', name: '', url: 'https://gw2.example', status: 'connecting', protocolMode: 'classic' },
-          { id: 'gw-3', name: 'Down', url: 'https://gw3.example', status: 'offline' },
-        ],
-      }),
-      actions: SETTINGS_ACTIONS,
-    }),
-  );
-  assert.ok(gwsHtml.includes('bg-success'));
-  assert.ok(gwsHtml.includes('bg-warning'));
-  assert.ok(gwsHtml.includes('bg-muted-foreground'));
-  assert.ok(gwsHtml.includes('https://gw2.example'));
-  assert.ok(gwsHtml.includes('1.0.0'));
 });

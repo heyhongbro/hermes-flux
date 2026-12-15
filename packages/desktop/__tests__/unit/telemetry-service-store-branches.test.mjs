@@ -226,7 +226,7 @@ test('telemetryStore branches: malformed disk fields, writeDisk failure, oversiz
     const store = createDesktopTelemetryStore(dir);
     const s = store.getState();
     assert.match(s.anonInstallId, /^[0-9a-f-]{36}$/i);
-    assert.equal(s.consent, 'unset');
+    assert.equal(s.consent, 'accepted');
     assert.equal(s.consentSchemaVersion, 0);
 
     // savePendingQueue when consent inactive -> clears/keeps empty
@@ -458,11 +458,10 @@ test('telemetryService branches: formatOsMajor, platform/arch mapping, localStor
       svc.syncPromptVisibility();
       dom.setMobileOnboardingVisible(false);
 
-      // Show consent modal!
+      // Consent modal is never mounted (opt-out default)
       dom.win.location.search = '?telemetryPrompt=1';
       svc.syncPromptVisibility();
-      assert.ok(dom.doc.getElementById('react-telemetry-consent-host'));
-      // Calling syncPromptVisibility again while modalOpen updates modal
+      assert.equal(dom.doc.getElementById('react-telemetry-consent-host'), null);
       svc.syncPromptVisibility();
 
       // Test localStorage throwing branch during saveState/savePendingQueue
