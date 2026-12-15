@@ -220,6 +220,12 @@ async function main() {
       res.end('not found');
     });
   });
+  collector.on('connection', (sock) => {
+    sock.on('error', () => {});
+  });
+  collector.on('clientError', (_err, sock) => {
+    sock.destroy();
+  });
   await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve));
   const collectorPort = collector.address().port;
   const collectorUrl = `http://127.0.0.1:${collectorPort}`;

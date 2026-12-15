@@ -246,58 +246,71 @@ async function runClientBrowserCheck(instanceId) {
     });
     const gatewayId = `relay_${instanceId}`;
 
-    console.log('[live-cloud] 5. Logging into live-cloud via browser UI...');
-    await page.goto(`${baseUrl}/?reset=1`);
-    await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 20_000 });
-    await page.getByTestId('onboard-cloud-entry-btn').click();
-    await page.getByTestId('onboard-toggle-auth-mode').click();
-    await page.getByTestId('onboard-cloud-email-input').fill(EMAIL);
-    await page.getByTestId('onboard-cloud-password-input').fill(PASSWORD);
-    await page.getByTestId('onboard-cloud-login-btn').click();
-    await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'detached', timeout: 25_000 });
+    try {
+      console.log('[live-cloud] 5. Logging into live-cloud via browser UI...');
+      await page.goto(`${baseUrl}/?reset=1`);
+      await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 20_000 });
+      await page.getByTestId('onboard-cloud-entry-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(EMAIL);
+      await page.getByTestId('onboard-cloud-password-input').fill(PASSWORD);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'detached', timeout: 25_000 });
 
-    console.log('[live-cloud] 6. Reauthenticating relay gateway in Settings...');
-    await page.locator('#rail-open-settings-btn').click();
-    const dialog = page.getByTestId('settings-dialog');
-    await dialog.waitFor({ state: 'visible', timeout: 15_000 });
-    await dialog.locator('[data-settings-section="gateway"]').click();
+      console.log('[live-cloud] 6. Reauthenticating relay gateway in Settings...');
+      await page.locator('#rail-open-settings-btn').click();
+      const dialog = page.getByTestId('settings-dialog');
+      await dialog.waitFor({ state: 'visible', timeout: 15_000 });
+      await dialog.locator('[data-settings-section="gateway"]').click();
 
-    const reauthBtn = page.getByTestId(`gateway-reauth-btn-${gatewayId}`);
-    await waitFor(async () => {
-      if (await reauthBtn.isVisible()) return true;
-      const connectBtn = page.getByTestId(`gateway-connect-btn-${gatewayId}`);
-      if (await connectBtn.isVisible()) await connectBtn.click();
-      return await reauthBtn.isVisible();
-    }, 35_000, 'gateway reauth button');
+      const reauthBtn = page.getByTestId(`gateway-reauth-btn-${gatewayId}`);
+      await waitFor(async () => {
+        if (await reauthBtn.isVisible()) return true;
+        const connectBtn = page.getByTestId(`gateway-connect-btn-${gatewayId}`);
+        if (await connectBtn.isVisible()) await connectBtn.click();
+        return await reauthBtn.isVisible();
+      }, 35_000, 'gateway reauth button');
 
-    await reauthBtn.click();
-    await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(GATEWAY_USER);
-    await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(GATEWAY_PASSWORD);
-    await page.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
-    await page.getByTestId('gateway-reauth-dialog').waitFor({ state: 'detached', timeout: 20_000 });
+      await reauthBtn.click();
+      await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(GATEWAY_USER);
+      await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(GATEWAY_PASSWORD);
+      await page.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
+      await page.getByTestId('gateway-reauth-dialog').waitFor({ state: 'detached', timeout: 20_000 });
 
-    const activeBadge = page.getByTestId(`gateway-active-route-${gatewayId}`);
-    await activeBadge.waitFor({ state: 'visible', timeout: 30_000 });
-    const badgeText = (await activeBadge.textContent()) || '';
-    assert.match(badgeText, /中继|Relay/i, `Expected Relay active route badge, got "${badgeText}"`);
+      const activeBadge = page.getByTestId(`gateway-active-route-${gatewayId}`);
+      await activeBadge.waitFor({ state: 'visible', timeout: 45_000 });
+      const badgeText = (await activeBadge.textContent()) || '';
+      assert.match(badgeText, /中继|Relay/i, `Expected Relay active route badge, got "${badgeText}"`);
 
-    console.log('[live-cloud] 7. Sending real chat turn through Relay tunnel...');
-    await page.keyboard.press('Escape');
-    await page.locator('#rail-gateway-health-btn').waitFor({ state: 'visible', timeout: 20_000 });
+      console.log('[live-cloud] 7. Sending real chat turn through Relay tunnel...');
+      await page.keyboard.press('Escape');
+      await page.locator('#rail-gateway-health-btn').waitFor({ state: 'visible', timeout: 20_000 });
 
-    const input = page.locator('#dock-prompt-input');
-    await waitFor(() => input.isEnabled(), 25_000, 'prompt input enabled');
-    await input.fill('Ping Live Public Cloud E2E');
-    await page.locator('#dock-send-btn').click();
+      const input = page.locator('#dock-prompt-input');
+      await waitFor(() => input.isEnabled(), 25_000, 'prompt input enabled');
+      await input.fill('Ping Live Public Cloud E2E');
+      await page.locator('#dock-send-btn').click();
 
-    await waitFor(async () => {
-      const txt = (await page.locator('#conversation-stream').textContent()) || '';
-      return txt.includes('REAL_GW_E2E_OK');
-    }, 45_000, 'REAL_GW_E2E_OK reply through live public cloud');
+      await waitFor(async () => {
+        const txt = (await page.locator('#conversation-stream').textContent()) || '';
+        return txt.includes('REAL_GW_E2E_OK');
+      }, 45_000, 'REAL_GW_E2E_OK reply through live public cloud');
 
-    assert.deepEqual(pageErrors, [], `Unexpected pageerror during Live Public Cloud E2E:\n${pageErrors.join('\n')}`);
-    assert.deepEqual(consoleErrors, [], `Unexpected console.error during Live Public Cloud E2E:\n${consoleErrors.join('\n')}`);
-    console.log(`✔ Live Public Cloud E2E PASSED (${CLOUD_URL} -> POP -> ${instanceId} -> Gateway)`);
+      assert.deepEqual(pageErrors, [], `Unexpected pageerror during Live Public Cloud E2E:\n${pageErrors.join('\n')}`);
+      assert.deepEqual(consoleErrors, [], `Unexpected console.error during Live Public Cloud E2E:\n${consoleErrors.join('\n')}`);
+      console.log(`✔ Live Public Cloud E2E PASSED (${CLOUD_URL} -> POP -> ${instanceId} -> Gateway)`);
+    } catch (err) {
+      let gwItemText = '';
+      try {
+        gwItemText = (await page.getByTestId(`gateway-item-${gatewayId}`).textContent()) || '';
+      // gate-degrade: best-effort UI diagnostic capture on failure
+      } catch {}
+      console.error(`[live-cloud] diagnostics gateway-item=${JSON.stringify(gwItemText)}`);
+      if (pageErrors.length > 0) console.error('[live-cloud] pageErrors:\n' + pageErrors.join('\n'));
+      if (consoleErrors.length > 0) console.error('[live-cloud] consoleErrors:\n' + consoleErrors.join('\n'));
+      console.error('[live-cloud] browser-live logs:\n' + liveProc.getLogs());
+      throw err;
+    }
   } finally {
     if (browser) {
       try {
@@ -332,6 +345,11 @@ async function main() {
     serveProc = enrolled.serveProc;
 
     await runClientBrowserCheck(instanceId);
+  } catch (err) {
+    if (serveProc) {
+      console.error('[live-cloud] sidecar serve logs:\n' + serveProc.getLogs());
+    }
+    throw err;
   } finally {
     console.log('[live-cloud] 8. Cleaning up sidecar, test instance, and session...');
     if (serveProc) await serveProc.stop();

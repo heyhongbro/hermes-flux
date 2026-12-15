@@ -313,6 +313,9 @@ export async function createEphemeralGateway(opts = {}) {
   });
 
   server.on('upgrade', (req, socket) => {
+    socket.on('error', () => {
+      wsSockets.delete(socket);
+    });
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     if (urlObj.pathname !== '/api/ws') {
       socket.destroy();
@@ -549,6 +552,12 @@ export async function createEphemeralGateway(opts = {}) {
     socket.on('close', () => wsSockets.delete(socket));
   });
 
+  server.on('connection', (sock) => {
+    sock.on('error', () => {});
+  });
+  server.on('clientError', (_err, socket) => {
+    socket.destroy();
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;

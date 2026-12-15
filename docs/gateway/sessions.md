@@ -11,13 +11,13 @@
 | `session.close` | `session_id` `profile` | `closed` `messages` | `packages/core/src/session/SessionLifecycleService.ts:40` | ✅ 0.22.5 |
 | `session.compress` | `session_id` `profile` `focus_topic` | `status` `removed` `before_messages` `after_messages` `before_tokens` `after_tokens` `summary` `usage` `info` `messages` `compressed` `lock_held` `message` `turn_isolation` `host_ack` | `packages/core/src/rpc/client.ts:1304` | Skipped: Context compression persistently rewrites session history and compaction nodes; explicitly skipped in offline probes and guarded by idle-guard unit tests and the contract allowlist. |
 | `session.context_breakdown` | `session_id` `profile` | `categories` `context_max` `context_percent` `context_used` `estimated_total` `context_estimated` `context_source` `model` `context_files` | `packages/core/src/rpc/client.ts:1293` | Skipped: Context breakdown requires session state with an active model; explicitly skipped in offline probes and guarded by the contract allowlist, Core parser, and status-bar component unit tests. |
-| `session.create` | `profile` `cols` `source` `cwd` `cwd_explicit` `messages` `parent_session_id` `title` `model` `provider` `reasoning_effort` `fast` `service_tier` `close_on_disconnect` `hidden` `room_plumbing` `follow_profile_config` `idempotency_key` `request_id` `row_cwd` `base_url` `api_key` `toolsets` `reasoning` `max_turns` `ignore_rules` `yolo` `safe_mode` `ignore_user_config` `skills` `checkpoints` `accept_hooks` `pass_session_id` `editor` `run_budget` `verbose` `client_env` `client` | `session_id` `stored_session_id` `message_count` `messages` `info` | `packages/core/src/profile/profileService.ts:385`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:57`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:62`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:69` | ✅ 0.22.5 |
+| `session.create` | `profile` `cols` `source` `cwd` `cwd_explicit` `messages` `parent_session_id` `title` `model` `provider` `reasoning_effort` `fast` `service_tier` `close_on_disconnect` `hidden` `room_plumbing` `follow_profile_config` `idempotency_key` `request_id` `row_cwd` `base_url` `api_key` `toolsets` `reasoning` `max_turns` `ignore_rules` `yolo` `safe_mode` `ignore_user_config` `skills` `checkpoints` `accept_hooks` `pass_session_id` `editor` `run_budget` `verbose` `client_env` `client` | `session_id` `stored_session_id` `message_count` `messages` `info` | `packages/core/src/profile/profileService.ts:415`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:57`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:62`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:69` | ✅ 0.22.5 |
 | `session.delete` | `session_id` `profile` | `deleted` | `packages/core/src/session/SessionLifecycleService.ts:52` | ✅ 0.22.5 |
 | `session.events.since` | `session_id` `profile` `last_seen` `replay_epoch` `last_sequence` | `events` `latest_seq` `truncated` `count` `epoch` `open_requests` | `packages/core/src/rpc/client.ts:1144` | Skipped: 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护 |
 | `session.interrupt` | `session_id` `profile` `expected_hosted_task_id` `execution_generation` | `status` `interrupted` `turn_isolation` | `packages/core/src/session/SessionLifecycleService.ts:45`<br>`packages/core/src/session/interactiveService.ts:196`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:948` | ✅ 0.22.5 |
-| `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` | `sessions` | `packages/core/src/profile/profileService.ts:355`<br>`packages/core/src/rpc/clientChannelHelpers.ts:137` | ✅ 0.22.5 |
+| `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` | `sessions` | `packages/core/src/profile/profileService.ts:379`<br>`packages/core/src/rpc/clientChannelHelpers.ts:137` | ✅ 0.22.5 |
 | `session.resume` | `session_id` `profile` `cols` `source` `lazy` `defer_history` `omit_messages` `eager_build` `close_on_disconnect` `inline_images` `title` `latest` `workspace` `editor` `api_key` `display_projection` | `session_id` `message_count` `messages` `info` `stored_session_id` `resumed` `session_key` `messages_omitted` `hydrating` `running` `turn_started_at` `started_at` `status` `inflight` `queued` `pending_approval` `open_requests` `pending_connection` `todo_state` `auto_continue` | `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:452`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:461`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:468`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:789`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:795`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:485`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:377`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:387`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:395` | ✅ 0.22.5 |
-| `session.set_hidden` | `session_id` `hidden` `profile` | `hidden` `session_key` | `packages/core/src/profile/profileService.ts:401`<br>`packages/core/src/session/SessionLifecycleService.ts:57` | ✅ 0.22.5 |
+| `session.set_hidden` | `session_id` `hidden` `profile` | `hidden` `session_key` | `packages/core/src/profile/profileService.ts:431`<br>`packages/core/src/session/SessionLifecycleService.ts:57` | ✅ 0.22.5 |
 | `session.title` | `session_id` `profile` `title` | `title` `session_key` `pending` | `packages/desktop/src/renderer/services/sessionOperationService.ts:532` | ✅ 0.22.5 |
 
 ## Details
@@ -81,7 +81,7 @@
 - Result type: `SessionCreateResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:385`
+  - `packages/core/src/profile/profileService.ts:415`
   - `packages/desktop/src/renderer/services/sessionCreatePayload.ts:57`
   - `packages/desktop/src/renderer/services/sessionCreatePayload.ts:62`
   - `packages/desktop/src/renderer/services/sessionCreatePayload.ts:69`
@@ -119,7 +119,7 @@
 - Result type: `SessionListResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:355`
+  - `packages/core/src/profile/profileService.ts:379`
   - `packages/core/src/rpc/clientChannelHelpers.ts:137`
 
 ### `session.resume`
@@ -144,7 +144,7 @@
 - Result type: `SessionSetHiddenResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:401`
+  - `packages/core/src/profile/profileService.ts:431`
   - `packages/core/src/session/SessionLifecycleService.ts:57`
 
 ### `session.title`
