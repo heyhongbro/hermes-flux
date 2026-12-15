@@ -556,6 +556,22 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
               completedSess.time = formatTimestamp(Date.now());
               state.sessions = [completedSess, ...state.sessions.filter((s) => s !== completedSess)];
               deps.persistSessionsToCache(state.sessions);
+              const slotGw = sourceGatewayId || completedSess.gatewayId;
+              if (slotGw && deps.mutateSlotSessions) {
+                deps.mutateSlotSessions(slotGw, (prev) => {
+                  const hit = prev.find(
+                    (s) => s.id === completedTargetId && (!slotGw || !s.gatewayId || s.gatewayId === slotGw),
+                  );
+                  if (!hit) return prev;
+                  const updated: NormalizedSession = {
+                    ...hit,
+                    preview: completedSess.preview,
+                    timestamp: completedSess.timestamp,
+                    time: completedSess.time,
+                  };
+                  return [updated, ...prev.filter((s) => s !== hit)];
+                });
+              }
             }
             if (isSessionFocused && !finalReplace && !completedStream && action.finalText) {
               liveCoord.scheduleActiveSessionIdleSync(0);
@@ -674,6 +690,11 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
                   !s.gatewayId || s.gatewayId === sourceGatewayId ? applySessionTitle([s], action.sessionId, action.title)[0] : s,
                 )
               : applySessionTitle(state.sessions, action.sessionId, action.title);
+          if (sourceGatewayId && deps.mutateSlotSessions) {
+            deps.mutateSlotSessions(sourceGatewayId, (prev) =>
+              applySessionTitle([...prev], action.sessionId, action.title),
+            );
+          }
           needsRender = true;
           break;
 

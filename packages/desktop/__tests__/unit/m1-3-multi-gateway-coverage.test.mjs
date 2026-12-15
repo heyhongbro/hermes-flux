@@ -208,7 +208,7 @@ test('M1.3 multiGatewayCoordinator extracted renderer helpers, fallbacks, and bo
       getStorageItem: () => null,
     });
     await coldSessionPlain.applyColdStartFocus();
-    assert.deepEqual(picked.pop(), { kind: 'session', id: 's-plain', opts: undefined });
+    assert.deepEqual(picked.pop(), { kind: 'session', id: 's-plain', opts: { gatewayId: 'gw-a' } });
 
     const coldSessionMultiFallback = createColdStartFocusRunner({
       getState: () => ({ ...state, profiles: [], profileName: 'default', sessions: [{ id: 's-plain', title: 'P', timestamp: 1, time: '1', preview: '' }] }),
@@ -300,7 +300,7 @@ test('M1.3 multiGatewayCoordinator extracted renderer helpers, fallbacks, and bo
     assert.equal(renderToolPatchForMessage('tool-m', state, 'st-cache', msgCache, () => '<div>tool</div>'), '<div>tool</div>');
     assert.equal(renderToolPatchForMessage('missing', state, null, msgCache, () => '<div>tool</div>'), '');
 
-    // Coordinator fallbacks (omitted fallback registries + null runtime client + refreshAllSlotsIfMulti)
+    // Coordinator fallbacks (omitted fallback registries + null runtime client + refreshAllSlots)
     const runtimeStub = {
       getSlot: () => undefined,
       getClient: () => null,
@@ -318,20 +318,17 @@ test('M1.3 multiGatewayCoordinator extracted renderer helpers, fallbacks, and bo
       getSnapshot: () => new Map(),
       onEvent: () => () => {},
     };
-    const fallbackClient = { call: async () => ({}) };
     const bareCoord = createMultiGatewayCoordinator({
       runtime: runtimeStub,
       getState: () => ({ ...state, gatewayCount: 1 }),
       render: () => {},
-      getFallbackClient: () => fallbackClient,
     });
     assert.ok(bareCoord.getHandleRegistry());
     assert.equal(bareCoord.getLiveStreamRegistry(), undefined);
-    assert.equal(bareCoord.resolveActiveClient(fallbackClient), fallbackClient);
+    assert.equal(bareCoord.resolveActiveClient(), null);
     assert.equal(bareCoord.getActiveGatewayUrl('http://fallback'), 'http://fallback');
     assert.ok(bareCoord.getActiveHandleRegistry());
-    assert.equal(await bareCoord.refreshAllSlotsIfMulti(), false);
-    assert.equal(await bareCoord.refreshAllSlotsIfMulti(() => true), true);
+    await bareCoord.refreshAllSlots();
 
     // createDesktopMultiGatewayWiring omitted onManageGateways, onHealthChange/bootstrap with null client, and omitted getFallbackPassword
     const stateObj = { activeFocus: { type: 'session', sessionId: '' }, activeGatewayId: '', gatewayConnected: false, gatewayCount: 0, gatewayHealthSummary: undefined, activeEntityGatewayOffline: false, profiles: [], sessions: [], groupRooms: [], gatewayUrl: 'http://127.0.0.1:1', password: 'pw' };

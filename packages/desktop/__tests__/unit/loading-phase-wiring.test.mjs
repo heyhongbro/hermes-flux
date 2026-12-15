@@ -30,6 +30,8 @@ const msgLoadPath = path.resolve(__dirname, '../../src/renderer/services/message
 const msgLoadSource = existsSync(msgLoadPath) ? readFileSync(msgLoadPath, 'utf8') : '';
 const multiGwCoordPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayCoordinator.ts');
 const multiGwCoordSource = existsSync(multiGwCoordPath) ? readFileSync(multiGwCoordPath, 'utf8') : '';
+const multiGwHelpersPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayHelpers.ts');
+const multiGwHelpersSource = existsSync(multiGwHelpersPath) ? readFileSync(multiGwHelpersPath, 'utf8') : '';
 
 /** 取函数体片段：从签名起到同缩进级别闭合花括号之前。 */
 function bodyOf(signatureMarker) {
@@ -57,6 +59,9 @@ function bodyOf(signatureMarker) {
       start = fileSource.indexOf(signatureMarker);
     } else if (multiGwCoordSource.includes(signatureMarker)) {
       fileSource = multiGwCoordSource;
+      start = fileSource.indexOf(signatureMarker);
+    } else if (multiGwHelpersSource.includes(signatureMarker)) {
+      fileSource = multiGwHelpersSource;
       start = fileSource.indexOf(signatureMarker);
     }
   }
@@ -117,7 +122,7 @@ test('进入群聊：进入声明 loading，记录落地即收敛（各自恰好
 
 test('冷启动落点：三域可执行性必须先于封存，且兜底字面量不得当作用户选择', () => {
   const body = bodyOf('async function applyColdStartFocus(');
-  const guardIndex = body.indexOf('if (!resolveActiveClient() || (!getEffectiveUrl(state.gatewayUrl) && (state.gatewayCount ?? 1) < 2) || !state.gatewayConnected) return;');
+  const guardIndex = body.indexOf('if (!resolveActiveClient() || !state.gatewayConnected) return;');
   const sealIndex = body.indexOf('coldStartFocusApplied = true;');
   assert.ok(guardIndex >= 0, '必须同时检查客户端对象、网关地址与传输连接态');
   assert.ok(sealIndex >= 0, '必须有封存标记');

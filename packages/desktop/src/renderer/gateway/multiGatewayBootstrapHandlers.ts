@@ -12,15 +12,15 @@ export function resolveSessionEnterPhase(
 /** 创建冷启动/休眠恢复期单双模网关生命周期编排适配器。 */
 export function createAppBootstrapGatewayHandlers(deps: {
   readonly multiGateway: {
-    isMultiGatewayConfigured(): boolean;
+    isMultiGatewayConfigured?: () => boolean;
     isPoolOwningSingleGateway?: () => boolean;
     bootstrap(): Promise<void>;
     wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult | void>;
   };
-  readonly connectLegacy: () => Promise<void> | void;
+  readonly connectLegacy?: () => Promise<void> | void;
   readonly onAllGatewaysDisabled?: () => void;
-  readonly wakeLegacy: (reason: string) => Promise<ProbeOrWakeResult>;
-  readonly syncOnConnected: () => Promise<void> | void;
+  readonly wakeLegacy?: (reason: string) => Promise<ProbeOrWakeResult>;
+  readonly syncOnConnected?: () => Promise<void> | void;
   readonly syncOnResumeAlive: () => Promise<void> | void;
 }): {
   connect(): void;
@@ -31,32 +31,40 @@ export function createAppBootstrapGatewayHandlers(deps: {
   return {
     connect(): void {
       if (areAllConfiguredGatewaysDisabled()) { deps.onAllGatewaysDisabled?.(); return; }
-      if (deps.multiGateway.isMultiGatewayConfigured()) {
-        void deps.multiGateway.bootstrap().then(() => deps.syncOnConnected());
+      if (!deps.multiGateway.isMultiGatewayConfigured || deps.multiGateway.isMultiGatewayConfigured()) {
+        if (deps.multiGateway.isMultiGatewayConfigured && deps.syncOnConnected) {
+          void deps.multiGateway.bootstrap().then(() => deps.syncOnConnected?.());
+        } else {
+          void deps.multiGateway.bootstrap();
+        }
         return;
       }
-      void deps.connectLegacy();
+      void deps.connectLegacy?.();
     },
     async onWakeOrRetry(reason: string): Promise<ProbeOrWakeResult> {
       if (areAllConfiguredGatewaysDisabled()) return 'disconnected';
-      if (deps.multiGateway.isMultiGatewayConfigured() || deps.multiGateway.isPoolOwningSingleGateway?.()) {
+      if (
+        !deps.multiGateway.isMultiGatewayConfigured ||
+        deps.multiGateway.isMultiGatewayConfigured() ||
+        deps.multiGateway.isPoolOwningSingleGateway?.()
+      ) {
         const res = (await deps.multiGateway.wakeAllSlots(reason)) ?? 'alive';
         if (res !== 'disconnected') {
           await deps.syncOnResumeAlive();
         }
         return res;
       }
-      return deps.wakeLegacy(reason);
+      return deps.wakeLegacy ? deps.wakeLegacy(reason) : 'disconnected';
     },
     async onSettingsConnect(): Promise<void> {
-      if (deps.multiGateway.isMultiGatewayConfigured()) {
+      if (!deps.multiGateway.isMultiGatewayConfigured || deps.multiGateway.isMultiGatewayConfigured()) {
         await deps.multiGateway.bootstrap();
         return;
       }
-      await deps.connectLegacy();
+      await deps.connectLegacy?.();
     },
     bootstrapPostInit(): void {
-      if (!deps.multiGateway.isMultiGatewayConfigured()) {
+      if (deps.multiGateway.isMultiGatewayConfigured && !deps.multiGateway.isMultiGatewayConfigured()) {
         void deps.multiGateway.bootstrap();
       }
     },

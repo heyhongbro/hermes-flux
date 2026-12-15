@@ -20,6 +20,7 @@
 import type {
   HermesGatewayClient,
   GroupRoomStore,
+  GroupRoomSummary,
   ActivityTransitionTracker,
   NormalizedSession,
   WaitingPromptReason,
@@ -56,6 +57,7 @@ export interface LeftRailControllerDeps {
   openGroupRoom: (roomId: string, gatewayId?: string) => void | Promise<void>;
   fetchProjects: () => void | Promise<void>;
   fetchGroupRooms: () => void | Promise<void>;
+  mutateSlotGroups?: (gatewayId: string, updater: (prev: GroupRoomSummary[]) => GroupRoomSummary[]) => void;
   beginLeftRailResize: (event: React.PointerEvent<HTMLDivElement>) => void;
   getActivityVariant: () => ActivityIndicatorVariant;
   activeRunningSessionIds: ReadonlySet<string>;
@@ -308,6 +310,9 @@ export class LeftRailController {
       r.roomId === roomId && (!targetGw || !r.gatewayId || r.gatewayId === targetGw);
     const previousName = state.groupRooms.find(matchesRoom)?.name;
     state.groupRooms = state.groupRooms.map((r) => (matchesRoom(r) ? { ...r, name: newName } : r));
+    if (targetGw && deps.mutateSlotGroups) {
+      deps.mutateSlotGroups(targetGw, (prev) => prev.map((r) => (matchesRoom(r) ? { ...r, name: newName } : r)));
+    }
     deps.render();
     try {
       const store = deps.getGroupRoomStoreForGateway?.(targetGw) ?? deps.groupRoomStore;
@@ -317,6 +322,11 @@ export class LeftRailController {
     } catch (err) {
       if (previousName !== undefined) {
         state.groupRooms = state.groupRooms.map((r) => (matchesRoom(r) ? { ...r, name: previousName } : r));
+        if (targetGw && deps.mutateSlotGroups) {
+          deps.mutateSlotGroups(targetGw, (prev) =>
+            prev.map((r) => (matchesRoom(r) ? { ...r, name: previousName } : r)),
+          );
+        }
         deps.render();
       }
       deps.showToast(deps.t('ctx.groupRenameFailed', { error: deps.describeRpcError(err) }));

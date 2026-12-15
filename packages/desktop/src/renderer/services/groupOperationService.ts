@@ -28,6 +28,7 @@ import { resolveScopedEntityRuntimeKey, type AppState } from '../state/appState.
 import {
   type HermesGatewayClient,
   type GroupMessageEntry,
+  type GroupRoomSummary,
   type FluxLogger,
   type GuardedRunLogger,
   GroupRoomStore,
@@ -86,6 +87,12 @@ export interface GroupOperationDeps {
   readonly onGroupDisbanded?: (roomId: string) => void;
   readonly selectSession?: (id: string, opts?: { gatewayId?: string }) => Promise<void> | void;
   readonly onMultiGatewayRefresh?: () => Promise<void>;
+  readonly getConnectedGatewayClients?: () => Array<{ gatewayId: string; client: HermesGatewayClient }>;
+  readonly setSlotGroups?: (gatewayId: string, groups: GroupRoomSummary[]) => void;
+  readonly mutateSlotGroups?: (
+    gatewayId: string,
+    updater: (prev: GroupRoomSummary[]) => GroupRoomSummary[],
+  ) => void;
 }
 
 export interface GroupOperationService {
@@ -117,6 +124,68 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
 
   async function fetchGroupRooms(): Promise<void> {
     const state = deps.getState();
+    if (deps.getConnectedGatewayClients && deps.setSlotGroups) {
+      const targets = deps.getConnectedGatewayClients();
+      if (targets.length === 0) return;
+      const results = await Promise.all(
+        targets.map(async ({ gatewayId, client }) => {
+          try {
+            const rpcRooms = await resolveGroupStore(gatewayId).listRooms(client);
+            const activeRooms: GroupRoomSummary[] = [];
+            const slotHosted = new Set<string>();
+            for (const r of rpcRooms) {
+              if (r.isDisbanded) continue;
+              slotHosted.add(r.roomId);
+              const existing = state.groupRooms.find(
+                (old) => old.roomId === r.roomId && (!old.gatewayId || old.gatewayId === gatewayId),
+              );
+              const normUpdatedAt = typeof r.updatedAt === 'number' ? (r.updatedAt > 1e11 ? r.updatedAt : r.updatedAt * 1000) : Date.now();
+              const normCreatedAt = typeof r.createdAt === 'number' ? (r.createdAt > 1e11 ? r.createdAt : r.createdAt * 1000) : Date.now();
+              if (existing && normUpdatedAt > (existing.updatedAt || 0)) {
+                if (state.activeFocus.type !== 'group' || state.activeFocus.roomId !== r.roomId) {
+                  const scopedRoomKey = resolveScopedEntityRuntimeKey(r.roomId, gatewayId, state.gatewayCount);
+                  if (!deps.activeRunningGroupRoomIds.has(scopedRoomKey) && !deps.activeRunningGroupRoomIds.has(r.roomId)) {
+                    deps.unreadGroupRoomIds.add(scopedRoomKey);
+                  }
+                }
+              }
+              activeRooms.push({
+                ...r,
+                gatewayId,
+                createdAt: normCreatedAt,
+                updatedAt: normUpdatedAt,
+                ...(r.lastMessagePreview !== undefined
+                  ? { lastMessagePreview: r.lastMessagePreview }
+                  : existing?.lastMessage !== undefined
+                    ? { lastMessagePreview: existing.lastMessage }
+                    : {}),
+              });
+            }
+            return { ok: true, gatewayId, activeRooms, slotHosted };
+          } catch (e) {
+            console.warn('[Flux] groups.list failed:', e);
+            return { ok: false, gatewayId, activeRooms: [] as GroupRoomSummary[], slotHosted: new Set<string>() };
+          }
+        }),
+      );
+      let anyAuthoritative = false;
+      const allAuthoritative = results.every((r) => r.ok);
+      if (allAuthoritative) {
+        hostedRoomIds.clear();
+      }
+      for (const res of results) {
+        if (!res.ok) continue;
+        anyAuthoritative = true;
+        for (const id of res.slotHosted) hostedRoomIds.add(id);
+        deps.setSlotGroups(res.gatewayId, res.activeRooms);
+      }
+      if (anyAuthoritative) {
+        deps.persistGroupsToCache(deps.getState().groupRooms);
+      }
+      deps.render();
+      return;
+    }
+
     if ((state.gatewayCount ?? 1) >= 2 && deps.onMultiGatewayRefresh) {
       await deps.onMultiGatewayRefresh();
       deps.render();
@@ -420,6 +489,9 @@ export function createGroupOperationService(deps: GroupOperationDeps): GroupOper
     const matchesRoom = (r: { roomId: string; gatewayId?: string }): boolean =>
       r.roomId === roomId && (!targetGw || !r.gatewayId || r.gatewayId === targetGw);
     state.groupRooms = state.groupRooms.filter((r) => !matchesRoom(r));
+    if (targetGw && deps.mutateSlotGroups) {
+      deps.mutateSlotGroups(targetGw, (prev) => prev.filter((r) => !matchesRoom(r)));
+    }
     deps.persistGroupsToCache(state.groupRooms);
     deps.groupPollerManager.stop(roomId);
     const roomKey = resolveScopedEntityRuntimeKey(roomId, targetGw, state.gatewayCount);

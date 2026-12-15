@@ -352,7 +352,7 @@ test('M1.3 Desktop Full Edge Coverage: store/runtime/coordinator/snapshot/media/
     emptyWiring.runtime.syncGateways([]);
     const emptyView = emptyWiring.coordinator.syncPoolToState();
     assert.equal(emptyView.effectiveGatewayCount, 0);
-    assert.equal(wiringState.gatewayCount, 1);
+    assert.equal(wiringState.gatewayCount, 0);
     emptyWiring.runtime.dispose();
 
     Object.defineProperty(globalThis, 'localStorage', {

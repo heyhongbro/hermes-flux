@@ -44,11 +44,10 @@ import {
   toPendingSession,
   upsertSession,
   applyEnteredRead,
-  reconcileSessionList,
-  preserveRunningActivity,
   SessionListGeneration,
   normalizeOrgProfileName,
 } from '@hermes-flux/core';
+import { fetchSlotSessionsReconciled } from './sessionListSyncHelper.js';
 import type { ConfigSetResult } from '@hermes-flux/core';
 import type { RpcConfirmRequestOptions } from './interactivePromptService.js';
 import { safeSetItem, type I18nKey, type MessageViewModel, type StorageWriteFailure } from '@hermes-flux/ui';
@@ -129,6 +128,13 @@ export interface SessionOperationDeps {
   readonly forgetOlderCursorState: (sessionId: string, gatewayId?: string) => void;
   readonly onMultiGatewayRefresh?: () => Promise<boolean>;
   readonly getConnectedGatewayClients?: () => Array<{ gatewayId: string; client: HermesGatewayClient }>;
+  readonly setSlotSessions?: (gatewayId: string, sessions: NormalizedSession[]) => void;
+  readonly mutateSlotSessions?: (
+    gatewayId: string,
+    updater: (prev: NormalizedSession[]) => NormalizedSession[],
+  ) => void;
+  readonly setSlotProfiles?: (gatewayId: string, profiles: AgentProfile[]) => void;
+  readonly getTicketForGateway?: (gatewayId?: string) => string | null;
   readonly sessionListGeneration: { invalidateForDelete: () => void };
 
   // 流式管理相关
@@ -199,7 +205,7 @@ export class SessionOperationService {
 
   private resolveTargetClient(gatewayId?: string): HermesGatewayClient | null {
     return this.deps.getClientForGateway
-      ? this.deps.getClientForGateway(gatewayId)
+      ? (this.deps.getClientForGateway(gatewayId) ?? (!gatewayId && (this.deps.getState().gatewayCount ?? 1) < 2 ? this.deps.getGatewayClient() : null))
       : this.deps.getGatewayClient();
   }
 
@@ -333,6 +339,9 @@ export class SessionOperationService {
         ...(targetGw ? { gatewayId: targetGw } : {}),
       };
       state.sessions = upsertSession(state.sessions, newSessionEntry);
+      if (targetGw && this.deps.mutateSlotSessions) {
+        this.deps.mutateSlotSessions(targetGw, (prev) => upsertSession([...prev], newSessionEntry));
+      }
       const rawInfo: Record<string, unknown> | null =
         res && typeof res === 'object' && 'info' in res && res.info && typeof res.info === 'object'
           ? { ...res.info }
@@ -376,6 +385,9 @@ export class SessionOperationService {
     const shouldPrune = (s: NormalizedSession): boolean =>
       pruneIds.includes(s.id) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw);
     state.sessions = state.sessions.filter((s) => !shouldPrune(s));
+    if (targetGw && this.deps.mutateSlotSessions) {
+      this.deps.mutateSlotSessions(targetGw, (prev) => prev.filter((s) => !shouldPrune(s)));
+    }
     state.archivedSessions = (state.archivedSessions || []).filter((s) => !shouldPrune(s));
     state.pendingSessionIds = state.pendingSessionIds.filter((pid) => pid !== id);
 
@@ -477,7 +489,9 @@ export class SessionOperationService {
             }
           : undefined,
         baseUrl: () => (sameAsPrimary ? primaryUrl : targetBaseUrl),
-        ticket: () => (sameAsPrimary ? (this.deps.getCurrentTicket() ?? '') : ''),
+        ticket: () =>
+          this.deps.getTicketForGateway?.(targetGw) ??
+          (sameAsPrimary ? (this.deps.getCurrentTicket() ?? '') : ''),
       });
       const outcome = await lifecycle.deleteSession(id, [...targetProfiles]);
       for (const failedProfile of outcome.failedProfiles) {
@@ -532,6 +546,11 @@ export class SessionOperationService {
         await gatewayClient.call('session.title', { session_id: id, title: trimmed });
       }
       state.sessions = state.sessions.map((s) => (matchesSessionTarget(s, id, targetGw) ? { ...s, title: trimmed } : s));
+      if (targetGw && this.deps.mutateSlotSessions) {
+        this.deps.mutateSlotSessions(targetGw, (prev) =>
+          prev.map((s) => (matchesSessionTarget(s, id, targetGw) ? { ...s, title: trimmed } : s)),
+        );
+      }
       state.archivedSessions = (state.archivedSessions || []).map((s) =>
         matchesSessionTarget(s, id, targetGw) ? { ...s, title: trimmed } : s,
       );
@@ -539,6 +558,11 @@ export class SessionOperationService {
     } catch {
       // Optimistically update locally even if server returns error
       state.sessions = state.sessions.map((s) => (matchesSessionTarget(s, id, targetGw) ? { ...s, title: trimmed } : s));
+      if (targetGw && this.deps.mutateSlotSessions) {
+        this.deps.mutateSlotSessions(targetGw, (prev) =>
+          prev.map((s) => (matchesSessionTarget(s, id, targetGw) ? { ...s, title: trimmed } : s)),
+        );
+      }
       state.archivedSessions = (state.archivedSessions || []).map((s) =>
         matchesSessionTarget(s, id, targetGw) ? { ...s, title: trimmed } : s,
       );
@@ -574,6 +598,12 @@ export class SessionOperationService {
     const updated: NormalizedSession = { ...target, pinned: nextPinned };
     const rest = state.sessions.filter((s) => !matchesSessionTarget(s, id, targetGw));
     state.sessions = nextPinned ? [updated, ...rest] : [...rest, updated];
+    if (targetGw && this.deps.mutateSlotSessions) {
+      this.deps.mutateSlotSessions(targetGw, (prev) => {
+        const slotRest = prev.filter((s) => !matchesSessionTarget(s, id, targetGw));
+        return nextPinned ? [updated, ...slotRest] : [...slotRest, updated];
+      });
+    }
     this.deps.persistSessionsToCache(state.sessions);
     this.deps.showToast(this.deps.t('toast.pinned', { title: target.title }));
     this.deps.render();
@@ -657,10 +687,16 @@ export class SessionOperationService {
     const updated: NormalizedSession = { ...target, isArchived: archived };
     if (archived) {
       state.sessions = state.sessions.filter((s) => !isSameArchiveEntity(s));
+      if (targetGw && this.deps.mutateSlotSessions) {
+        this.deps.mutateSlotSessions(targetGw, (prev) => prev.filter((s) => !isSameArchiveEntity(s)));
+      }
       state.archivedSessions = upsertSessionByCompositeKey(state.archivedSessions || [], updated, targetGw);
     } else {
       state.archivedSessions = (state.archivedSessions || []).filter((s) => !isSameArchiveEntity(s));
       state.sessions = upsertSessionByCompositeKey(state.sessions, updated, targetGw);
+      if (targetGw && this.deps.mutateSlotSessions) {
+        this.deps.mutateSlotSessions(targetGw, (prev) => upsertSessionByCompositeKey([...prev], updated, targetGw));
+      }
     }
     this.deps.persistSessionsToCache(state.sessions);
     this.deps.render();
@@ -1279,17 +1315,30 @@ export class SessionOperationService {
     this.persistSessionPreviewCache();
 
     let changed = false;
+    const affectedGateways = new Set<string>();
     state.sessions = state.sessions.map((s) => {
       const key = resolveScopedEntityRuntimeKey(s.id, s.gatewayId, state.gatewayCount);
       const upd = updates.get(key);
       if (upd && s.preview !== upd.text) {
         changed = true;
+        if (s.gatewayId) affectedGateways.add(s.gatewayId);
         return { ...s, preview: upd.text };
       }
       return s;
     });
 
     if (changed && gen === this.enrichPreviewGeneration) {
+      if (this.deps.mutateSlotSessions) {
+        for (const gwId of affectedGateways) {
+          this.deps.mutateSlotSessions(gwId, (prev) =>
+            prev.map((s) => {
+              const key = resolveScopedEntityRuntimeKey(s.id, gwId, state.gatewayCount);
+              const upd = updates.get(key);
+              return upd && s.preview !== upd.text ? { ...s, preview: upd.text } : s;
+            }),
+          );
+        }
+      }
       this.deps.syncProfileLastMessages?.();
       this.deps.persistSessionsToCache(state.sessions);
       this.deps.render();
@@ -1300,137 +1349,85 @@ export class SessionOperationService {
     if (this.deps.fetchSessions) {
       return this.deps.fetchSessions();
     }
+    const state = this.deps.getState();
+    if (this.deps.getConnectedGatewayClients && this.deps.setSlotSessions) {
+      const connectedSlots = this.deps.getConnectedGatewayClients();
+      if (connectedSlots.length === 0) return;
+      const currentGen = this.deps.sessionListGeneration instanceof SessionListGeneration
+        ? this.deps.sessionListGeneration.beginFetch()
+        : 0;
+      const previousAll = state.sessions;
+      const slotOutcomes = await Promise.all(
+        connectedSlots.map(async ({ gatewayId, client }) => {
+          const prevSlot = previousAll.filter((s) => !s.gatewayId || s.gatewayId === gatewayId);
+          const res = await fetchSlotSessionsReconciled(this.deps, client, state, gatewayId, prevSlot, currentGen);
+          return { gatewayId, res };
+        }),
+      );
+      if (slotOutcomes.some((o) => o.res.aborted)) return;
+      if (this.deps.sessionListGeneration instanceof SessionListGeneration && !this.deps.sessionListGeneration.mayCommit(currentGen)) {
+        return;
+      }
+      let allAuthoritative = true;
+      let anyAuthoritative = false;
+      const retainedPending = new Set<string>();
+      for (const { gatewayId, res } of slotOutcomes) {
+        this.deps.setSlotSessions(gatewayId, res.sessions);
+        if (res.authoritative) anyAuthoritative = true;
+        else allAuthoritative = false;
+        for (const pid of res.pendingIds) retainedPending.add(pid);
+      }
+      const liveActiveKeys = new Set(
+        state.sessions.filter((s) => !s.isArchived).map((s) => sessionCompositeKey(s)),
+      );
+      if (liveActiveKeys.size > 0 && (state.archivedSessions || []).length > 0) {
+        state.archivedSessions = (state.archivedSessions || []).filter(
+          (s) => !liveActiveKeys.has(sessionCompositeKey(s)),
+        );
+      }
+      state.pendingSessionIds = state.pendingSessionIds.filter((pid) => retainedPending.has(pid));
+      state.sessionsPhase = 'ready';
+      if (anyAuthoritative) this.deps.persistSessionsToCache(state.sessions);
+      if (allAuthoritative) {
+        state.sessionListError = '';
+      } else if (!state.sessionListError) {
+        state.sessionListError = this.deps.t('rail.errorSub');
+      }
+      this.deps.render();
+      void this.enrichVisibleSessionPreviews();
+      return;
+    }
+
     if (this.deps.onMultiGatewayRefresh && (await this.deps.onMultiGatewayRefresh())) {
       return;
     }
     const client = this.deps.getGatewayClient();
     if (!client) return;
-    const state = this.deps.getState();
 
     const currentGen = this.deps.sessionListGeneration instanceof SessionListGeneration
       ? this.deps.sessionListGeneration.beginFetch()
       : 0;
 
-    // 1. 若 profiles 尚未拉取，先动态拉取全量网关 Profile 列表
-    if (state.profiles.length === 0) {
-      try {
-        state.profiles = await client.listProfiles();
-        state.profilesPhase = 'ready';
-      // gate-degrade: 会话列表内联 Profile 拉取失败降级到后续主刷新
-      } catch {}
-    }
+    const res = await fetchSlotSessionsReconciled(this.deps, client, state, state.activeGatewayId, state.sessions, currentGen);
+    if (res.aborted) return;
 
-    const targetProfiles = new Set<string>(['default']);
-    if (state.profileName) targetProfiles.add(state.profileName);
-    for (const p of state.profiles) {
-      if (p.name) targetProfiles.add(p.name);
-    }
-
-    const gw = state.activeGatewayId;
-    const profileMap = new Map<string, AgentProfile>();
-    for (const p of state.profiles) {
-      if (!gw || !p.gatewayId || p.gatewayId === gw) {
-        profileMap.set(p.name, p);
-      }
-    }
-
-    const results = await Promise.allSettled(
-      Array.from(targetProfiles).map(async (profName) => {
-        const outcome = await client.listSessions(profName, 100);
-        if (!outcome.ok || !outcome.sessions) {
-          return { ok: false, profile: profName, error: outcome.error ?? 'unknown error', sessions: [] as NormalizedSession[] };
-        }
-        const prof = profileMap.get(profName);
-        const sessions = outcome.sessions.map((s) => {
-          const botName = s.botName || profName;
-          const matchingProfile = profileMap.get(botName) || prof;
-          const timeWithDate = (this.deps.formatSessionTime ? this.deps.formatSessionTime(s.timestamp) : '') || s.time;
-          const resolvedAvatar = matchingProfile?.avatar || (this.deps.resolveAgentAvatar ? this.deps.resolveAgentAvatar(botName, gw) || this.deps.resolveAgentAvatar(profName, gw) : '') || '';
-          return {
-            ...s,
-            time: timeWithDate,
-            botName,
-            botDisplayName: matchingProfile?.displayName || botName,
-            botAvatar: resolvedAvatar,
-          };
-        });
-        return { ok: true, profile: profName, error: '', sessions };
-      })
-    );
-
-    if (this.deps.sessionListGeneration instanceof SessionListGeneration && !this.deps.sessionListGeneration.mayCommit(currentGen)) {
-      return;
-    }
-
-    const settled = results.map((r) =>
-      r.status === 'fulfilled'
-        ? r.value
-        : { ok: false, profile: 'unknown', error: String(r.reason), sessions: [] as NormalizedSession[] }
-    );
-    const authoritative = settled.every((r) => r.ok);
-
-    if (!authoritative) {
-      this.deps.logSessionWarn?.('session list partially failed', {
-        profiles: settled.filter((r) => !r.ok).map((r) => ({ profile: r.profile, error: r.error })),
-      });
-    }
-
-    const previousSessions = state.sessions;
-    const reconciled = reconcileSessionList({
-      previous: state.sessions,
-      fetched: settled.flatMap((r) => r.sessions),
-      authoritative,
-      pendingIds: state.pendingSessionIds,
-      profileName: state.profileName,
-    });
-    state.sessions = reconciled.sessions;
+    state.sessions = res.sessions;
     const liveActiveKeys = new Set(
-      reconciled.sessions.filter((s) => !s.isArchived).map((s) => sessionCompositeKey(s)),
+      res.sessions.filter((s) => !s.isArchived).map((s) => sessionCompositeKey(s)),
     );
     if (liveActiveKeys.size > 0 && (state.archivedSessions || []).length > 0) {
       state.archivedSessions = (state.archivedSessions || []).filter(
         (s) => !liveActiveKeys.has(sessionCompositeKey(s)),
       );
     }
-    state.pendingSessionIds = reconciled.pendingIds;
+    state.pendingSessionIds = res.pendingIds;
     state.sessionsPhase = 'ready';
-    if (authoritative) this.deps.persistSessionsToCache(reconciled.sessions);
+    if (res.authoritative) this.deps.persistSessionsToCache(res.sessions);
 
-    if (this.deps.activeRunningSessionIds.size > 0) {
-      state.sessions = preserveRunningActivity(state.sessions, previousSessions, this.deps.activeRunningSessionIds);
-    }
-
-    if (reconciled.dropped.length > 0) {
-      this.deps.logSessionDebug?.('session dedupe report', {
-        dropped: reconciled.dropped.length,
-        samples: reconciled.dropped.slice(0, 5),
-      });
-    }
-    if (reconciled.pruned.length > 0) {
-      this.deps.logSessionDebug?.('session superseded by authority', {
-        pruned: reconciled.pruned.length,
-        samples: reconciled.pruned.slice(0, 5),
-      });
-    }
-
-    if (authoritative) {
+    if (res.authoritative) {
       state.sessionListError = '';
     } else if (!state.sessionListError) {
       state.sessionListError = this.deps.t('rail.errorSub');
-    }
-
-    if (this.deps.sessionPreviewCache) {
-      for (const s of state.sessions) {
-        const scopedPrevKey = resolveScopedEntityRuntimeKey(s.id, s.gatewayId);
-        const cachedPrev =
-          this.deps.sessionPreviewCache.get(scopedPrevKey) ?? this.deps.sessionPreviewCache.get(s.id);
-        if (cachedPrev && cachedPrev.text) {
-          const tsDiff = Math.abs((s.timestamp || 0) - (cachedPrev.lastActive || 0));
-          if (tsDiff < 1000 || (cachedPrev.lastActive || 0) >= (s.timestamp || 0)) {
-            s.preview = cachedPrev.text;
-          }
-        }
-      }
     }
 
     this.deps.render();

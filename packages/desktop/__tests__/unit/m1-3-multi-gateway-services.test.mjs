@@ -192,13 +192,13 @@ test('M1.3 Runtime executeRestProxy + Coordinator edge branches & createActiveLi
       // activeFocus defined without gatewayId -> falls back to activeGatewayId
       mState.activeFocus = { type: 'session', sessionId: 's1' };
       sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { n: 2 } }) });
-      // activeGw empty -> not forwarded; same legacyUrl as slotUrl -> not forwarded
-      mState.activeGatewayId = '';
+      // activeGw mismatches gw-b -> not forwarded; gw-b (even with same legacy gatewayUrl) -> forwarded
+      mState.activeGatewayId = 'gw-a';
       sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { n: 3 } }) });
       mState.activeGatewayId = 'gw-b';
       mState.gatewayUrl = 'http://beta.local:8643/';
       sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { n: 4 } }) });
-      assert.deepEqual(forwarded, [{ n: 1 }, { n: 2 }]);
+      assert.deepEqual(forwarded, [{ n: 1 }, { n: 2 }, { n: 4 }]);
     } finally {
       wiringMulti.runtime.dispose();
     }

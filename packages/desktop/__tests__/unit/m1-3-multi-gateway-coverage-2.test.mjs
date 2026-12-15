@@ -372,7 +372,7 @@ test('M1.3 remaining branch closure: coordinator, mediaResolver, services, turnE
   assert.ok(coordSlots.getLiveStreamRegistry('gw-other'));
   assert.equal(coordSlots.resolveActiveClient(), slotClient);
   assert.equal(coordSlots.resolveActiveClient(slotClient), slotClient);
-  assert.equal(await coordSlots.refreshAllSlotsIfMulti(), false);
+  await coordSlots.refreshAllSlots();
 
   const nullCoordRuntime = {
     getSlot: () => undefined,
@@ -959,7 +959,8 @@ test('M1.3 Step 3 isolation: tokenStreamWriter, botActivityStore, services, coor
     wiringWake.runtime.disconnectGateway('gw-b', false);
     assert.equal(await wiringWake.wakeAllSlots(), 'reconnecting');
     assert.equal(await handlers.onWakeOrRetry('focus'), 'reconnecting');
-    wiringWake.runtime.disconnectGateway('gw-a', false);
+    wiringWake.runtime.disconnectGateway('gw-b', true);
+    wiringWake.runtime.disconnectGateway('gw-a', true);
     assert.equal(await wiringWake.wakeAllSlots(), 'disconnected');
     const fakeWakeDisc = await createAppBootstrapGatewayHandlers({
       multiGateway: {

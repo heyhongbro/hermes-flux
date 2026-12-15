@@ -4,7 +4,7 @@
  * Zero private WS glue code: Dual-channel fallback, TokenCoalescer 120 FPS stream, robust model & session lifecycle.
  */
 
-import { type IRpcCaller, runStorageMigrations } from '@hermes-flux/core';
+import { type GroupRoomSummary, type IRpcCaller, runStorageMigrations } from '@hermes-flux/core';
 import { areAllConfiguredGatewaysDisabled } from './gateway/gatewayRegistryStore.js';
 import {
   applyRestoredCacheSnapshotToState,
@@ -464,19 +464,16 @@ const fetchProjects = (gatewayId?: string) => projectOperationService.fetchProje
 const multiGateway = createDesktopMultiGatewayWiring({
   getState: () => state,
   getDesktopApi: () => desktopApi,
-  getFallbackClient: () => gatewayClient,
   getFallbackHandleRegistry: () => defaultSessionHandleRegistry,
   getFallbackLiveStreamRegistry: () => liveStreamRegistry,
-  isLegacyClientConnected: () => Boolean(legacyGatewayClient && legacyGatewayClient.getFsm().getState() === 'CONNECTED'),
-  onRetireLegacyClient: () => { gatewayEventDispatcher.retireLegacyClient(); },
+  onActiveFocusGatewayHealed: (from, to) => fileViewerService.rekeyConversationScope(from, to),
   onPrimaryClientChange: (c) => { gatewayClient = c; },
   onMultiGatewayConnected: (_gwId, isFirstOnline, trigger) => {
     void foregroundSyncCoordinator.syncOnConnected(trigger);
-    if (isFirstOnline && !state.activeSessionId) {
-      void applyColdStartFocus();
-    }
+    void statusIntegration.onConnected(); void automationService.loadJobs({ silent: true }); startProfileAutoRefresh();
+    if (isFirstOnline && !state.activeSessionId) { void applyColdStartFocus(); }
   },
-  onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); },
+  onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); if (multiGateway.runtime.getHealthSummary().onlineCount === 0) stopProfileAutoRefresh(); },
   // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
   // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
   onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); },
@@ -486,6 +483,8 @@ const multiGateway = createDesktopMultiGatewayWiring({
   clientCapabilities: { server_requests: true, desktop_local: false },
   render: () => render(),
 });
+const mutateSlotSessions = (gw: string, fn: (p: NormalizedSession[]) => NormalizedSession[]): void => { multiGateway.coordinator.mutateSlotSlice(gw, (s) => ({ sessions: fn([...s.sessions]) })); };
+const mutateSlotGroups = (gw: string, fn: (p: GroupRoomSummary[]) => GroupRoomSummary[]): void => { multiGateway.coordinator.mutateSlotSlice(gw, (s) => ({ groups: fn([...s.groups]) })); };
 const resolveActiveClient = (): HermesGatewayClient | null => multiGateway.coordinator.resolveActiveClient(gatewayClient);
 let syncFileViewerScope: (() => void) | null = null;
 const handleActiveFocusChanged = createActiveFocusChangeHandler({
@@ -538,7 +537,7 @@ const groupOperationService = createGroupOperationService({
   activeRunningSessionIds, activeRunningBotNames,
   onGroupDisbanded: (roomId) => conversationOrgCoordinator.pruneDeletedEntity('group', roomId),
   selectSession: (id, opts) => selectSession(id, opts),
-  onMultiGatewayRefresh: multiGateway.coordinator.refreshAllSlots,
+  getConnectedGatewayClients: multiGateway.coordinator.getConnectedClients, setSlotGroups: (gw, groups) => multiGateway.runtime.setSlotSlice(gw, { groups }), mutateSlotGroups,
 });
 
 const hostedRoomIds = groupOperationService.hostedRoomIds as Set<string>;
@@ -564,7 +563,7 @@ const profileManagementService = createProfileManagementService({
   logSession, setPendingScrollToBottom: (p) => renderCoordinator.setPendingScrollToBottom(p),
   captureStreamAnchor: () => captureStreamAnchor(),
   onProfilesFetched: (list) => conversationOrgCoordinator.hydrateFromProfiles(list),
-  onMultiGatewayRefresh: multiGateway.coordinator.refreshAllSlots,
+  getConnectedGatewayClients: multiGateway.coordinator.getConnectedClients, setSlotProfiles: (gw, profiles) => multiGateway.runtime.setSlotSlice(gw, { profiles }), mutateSlotProfiles: (gw, fn) => { multiGateway.coordinator.mutateSlotSlice(gw, (s) => ({ profiles: fn([...s.profiles]) })); }, mutateSlotSessions,
 });
 
 const openBotChat = (p: string, g?: string) => profileManagementService.openBotChat(p, g);
@@ -729,7 +728,7 @@ const messageLoadingService = createMessageLoadingService({
   onSessionMessagesLoaded: (sid, gw) => statusIntegration.onSessionMessagesLoaded(sid, gw),
   onLiveSessionReady: (sid, lid, info, bot, gw) => statusIntegration.onLiveSessionReady(sid, lid, info, bot, gw),
   onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: (input) => reconcileResumeWithQueue(input),
-  onActiveTurnDiscovered: (p) => gatewayEventDispatcher.attachLiveTurnFromResume(p),
+  onActiveTurnDiscovered: (p) => gatewayEventDispatcher.attachLiveTurnFromResume(p), mutateSlotSessions,
 });
 
 const queueLifecycle = createQueueLifecycleHelper({
@@ -780,7 +779,7 @@ sessionOperationService = createSessionOperationService({
   requestRpcConfirm: (opts) => interactivePromptService.requestRpcConfirm(opts),
   onSessionCreatedInContainer: (p, sid, cid) => conversationOrgCoordinator.assignNewEntityContainer('session', sid, { profile: p, containerId: cid }),
   onSessionDeleted: (sid, p, gw) => { statusIntegration.onSessionDeleted(sid, gw); interactivePromptService.clearSession(sid); conversationOrgCoordinator.pruneDeletedEntity('session', sid, p); },
-  onMultiGatewayRefresh: () => multiGateway.coordinator.refreshAllSlotsIfMulti(multiGateway.isMultiGatewayConfigured),
+  setSlotSessions: (gw, sessions) => multiGateway.runtime.setSlotSlice(gw, { sessions }), mutateSlotSessions, setSlotProfiles: (gw, profiles) => multiGateway.runtime.setSlotSlice(gw, { profiles }), getTicketForGateway: (gw) => (gw ? multiGateway.runtime.getSlot(gw)?.ticket ?? null : null) ?? currentTicket ?? null,
 });
 
 async function fetchSessions(): Promise<void> {
@@ -861,7 +860,7 @@ const turnExecutionService = createTurnExecutionService({
   onBeforeSendEntity: (k, id, p) => conversationOrgCoordinator.autoReopenIfDone(k, id, p, resolveFocusedGatewayId(state)),
   hasPendingInteractivePrompt: (s, l, gw) => interactivePromptService.hasPendingPromptForSession(s, l, gw), isGroupBlocked: (roomId) => interactivePromptService.hasPendingPromptForGroup(roomId),
   onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: reconcileResumeWithQueue,
-  onSessionInterrupted: queueLifecycle.pauseAutoDrain, onTurnSubmitted: queueLifecycle.clearAutoDrainPause,
+  onSessionInterrupted: queueLifecycle.pauseAutoDrain, onTurnSubmitted: queueLifecycle.clearAutoDrainPause, mutateSlotSessions, mutateSlotGroups,
 });
 
 const groupPollerManager = turnExecutionService.getGroupPollerManager();
@@ -922,7 +921,7 @@ const gatewayEventDispatcher = createGatewayEventDispatcher({
   onToolOutputRisk: (action) => applyToolOutputRiskAction(state.messages, sessionMessagesCache, activeStreamingMessageId, action, (mid) => scheduleToolPatch(mid)),
   onGatewayNotification: interactiveSubsystem.handleNotificationAction,
   onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: reconcileResumeWithQueue,
-  onSessionTurnStarted: queueLifecycle.reconcileOnTurnStarted, onSessionTurnCompleted: (sid, gw, turnStatus) => { queueMicrotask(() => { void inputDockController.drainNextLocalQueuedMessage(sid, gw, turnStatus); }); },
+  onSessionTurnStarted: queueLifecycle.reconcileOnTurnStarted, onSessionTurnCompleted: (sid, gw, turnStatus) => { queueMicrotask(() => { void inputDockController.drainNextLocalQueuedMessage(sid, gw, turnStatus); }); }, mutateSlotSessions,
 });
 
 const isStreamingActiveForCurrentSession = () => turnExecutionService.isStreamingActiveForCurrentSession();
@@ -1027,7 +1026,7 @@ const leftRailController = createLeftRailController({
   onRestoreDone: (k, id, p, g) => { void conversationOrgCoordinator.restoreDone(k, id, p, g); },
   onSearchQueryChanged: (q) => conversationOrgCoordinator.onSearchQueryChanged(q),
   getMoveEntityContext: (k, id, p, g) => conversationOrgCoordinator.getMoveEntityContext(k, id, p, g),
-  getWaitingEntityMaps: () => interactivePromptService.getWaitingEntityMaps(), getBotForeverSessionMap: interactiveSubsystem.getBotForeverSessionMap,
+  getWaitingEntityMaps: () => interactivePromptService.getWaitingEntityMaps(), getBotForeverSessionMap: interactiveSubsystem.getBotForeverSessionMap, mutateSlotGroups,
 });
 
 const createLeftRailActions = (): LeftRailActions => leftRailController.createLeftRailActions();
@@ -1066,8 +1065,7 @@ const deliverableCoordinator = createSessionDeliverableCoordinator({
 
 const handleRetryConnect = async (): Promise<void> => {
   if (areAllConfiguredGatewaysDisabled()) { state.connectionPhase = 'disabled'; state.manualDisconnected = true; render(); return; }
-  if (multiGateway.isMultiGatewayConfigured() || multiGateway.isPoolOwningSingleGateway()) { await bootstrapGwHandlers.onWakeOrRetry('manual-retry'); return; }
-  await gatewayEventDispatcher.retryNow();
+  await bootstrapGwHandlers.onWakeOrRetry('manual-retry');
 };
 
 const renderCoordinator = createRenderCoordinator({

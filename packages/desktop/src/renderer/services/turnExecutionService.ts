@@ -33,6 +33,8 @@ import {
   type CacheChannelRef,
   type GroupRoomStore,
   type GroupMessageEntry,
+  type GroupRoomSummary,
+  type NormalizedSession,
   type ActivityTransitionTracker,
   type TokenCoalescer,
   type SessionHandleRegistry,
@@ -62,39 +64,18 @@ import {
   collectKnownSendProfiles,
   describeRpcError,
   executeAskSideAgent,
+  formatClockTime,
+  formatTimestamp,
   safeUnrefTimer as safeUnref,
 } from './turnSideAgentHelper.js';
+
+export { formatTimestamp };
 import { uploadTurnAttachments } from './turnAttachmentUploader.js';
 export { describeRpcError };
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import type { SessionDraftStore } from '../persistence/sessionDrafts.js';
 import type { BotActivityStore } from '../persistence/botActivityStore.js';
 
-function padZero(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-
-function formatClockTime(d: Date, withSeconds = false): string {
-  const hh = padZero(d.getHours());
-  const mm = padZero(d.getMinutes());
-  if (!withSeconds) return `${hh}:${mm}`;
-  const ss = padZero(d.getSeconds());
-  return `${hh}:${mm}:${ss}`;
-}
-
-export function formatTimestamp(ts: number | string, now: Date = new Date()): string {
-  if (!ts) return '';
-  const date = typeof ts === 'number'
-    ? new Date(ts > 1e11 ? ts : ts * 1000)
-    : new Date(ts);
-  if (Number.isNaN(date.getTime())) return '';
-  const isToday =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  const timeStr = formatClockTime(date, false);
-  return isToday ? timeStr : `${date.getMonth() + 1}/${date.getDate()} ${timeStr}`;
-}
 
 export interface ActiveStreamingContext {
   activeStreamingMessageId: string | null;
@@ -199,6 +180,8 @@ export interface TurnExecutionDeps {
   watchdogIdleTimeoutMs?: TurnWatchdogTimeoutMs;
   readonly onBeforeSendEntity?: (kind: 'session' | 'group', id: string, profile?: string) => void;
   readonly isGroupBlocked?: (roomId: string) => boolean;
+  readonly mutateSlotSessions?: (gatewayId: string, updater: (prev: NormalizedSession[]) => NormalizedSession[]) => void;
+  readonly mutateSlotGroups?: (gatewayId: string, updater: (prev: GroupRoomSummary[]) => GroupRoomSummary[]) => void;
 }
 
 export type TurnExecutionWatchdogFeeder = () => void;
@@ -241,7 +224,13 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
   const groupRoomGatewayMap = new Map<string, string>();
 
   const resolveTargetClient = (gatewayId?: string): HermesGatewayClient | null =>
-    deps.getClientForGateway ? deps.getClientForGateway(gatewayId) : deps.getGatewayClient();
+    deps.getClientForGateway
+      ? (deps.getClientForGateway(gatewayId) ?? (!gatewayId && (deps.getState().gatewayCount ?? 1) < 2 ? deps.getGatewayClient() : null))
+      : deps.getGatewayClient();
+  const promoteSlotGroup = (slotGw: string | undefined, match: (r: AppState['groupRooms'][number]) => boolean, lastMessage: string | undefined, updatedAt: number): void => {
+    if (!slotGw || !deps.mutateSlotGroups) return;
+    deps.mutateSlotGroups(slotGw, (prev) => { const h = prev.find(match); return h ? [{ ...h, lastMessage, updatedAt }, ...prev.filter((r) => !match(r))] : prev; });
+  };
 
   const resolveStreamReg = (gatewayId?: string): LiveStreamRegistry | undefined =>
     deps.getLiveStreamRegistryForGateway?.(gatewayId) ?? deps.getLiveStreamRegistry?.();
@@ -407,8 +396,8 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
     const allowCross = !activeGw || (state.gatewayCount ?? 1) < 2;
     const resolvedProfile =
       streamBotName ||
-      (state.activeFocus.type === 'bot' && isFocusedGatewaySession(state, targetStoredId, activeGw)
-        ? state.activeFocus.botName
+      (state.activeFocus?.type === 'bot' && isFocusedGatewaySession(state, targetStoredId, activeGw)
+        ? state.activeFocus?.botName
         : (state.sessions.find((s) => s.id === targetStoredId && (!activeGw || !s.gatewayId || s.gatewayId === activeGw)) ??
             (allowCross ? state.sessions.find((s) => s.id === targetStoredId) : undefined))?.botName) ||
       deps.resolveBotNameForSession?.(targetStoredId, activeGw) ||
@@ -654,6 +643,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
         ? (rawEntryTs > 1e11 ? rawEntryTs : rawEntryTs * 1000)
         : Date.now();
       state.groupRooms = [targetRoom, ...state.groupRooms.filter((r) => !matchesTargetRoom(r))];
+      promoteSlotGroup(activeGw || targetRoom.gatewayId, matchesTargetRoom, targetRoom.lastMessage, targetRoom.updatedAt ?? Date.now());
     }
     if (state.activeFocus.type === 'group' && state.activeFocus.roomId === roomId) {
       state.messages = logs.map((entry, idx) => {
@@ -797,6 +787,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
       targetRoom.lastMessage = previewText;
       targetRoom.updatedAt = now;
       state.groupRooms = [targetRoom, ...state.groupRooms.filter((r) => !matchesTargetRoom(r))];
+      promoteSlotGroup(targetGw || targetRoom.gatewayId, matchesTargetRoom, previewText, now);
     }
     applyTurnStarted(deps.getActiveRunningGroupRoomIds(), deps.getUnreadGroupRoomIds(), scopedRoomKey);
     deps.syncActiveGroupSpeakerFromMessages();
@@ -1076,6 +1067,8 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
         activeSess.timestamp = Date.now();
         activeSess.time = formatTimestamp(Date.now());
         state.sessions = [activeSess, ...state.sessions.filter((s) => s !== activeSess)];
+        const slotGw = turnGatewayId || activeSess.gatewayId;
+        if (slotGw && deps.mutateSlotSessions) deps.mutateSlotSessions(slotGw, (prev) => { const h = prev.find((s) => s.id === activeSess.id && (!slotGw || !s.gatewayId || s.gatewayId === slotGw)); return h ? [{ ...h, preview: previewText, timestamp: activeSess.timestamp, time: activeSess.time }, ...prev.filter((s) => s !== h)] : prev; });
       }
     }
 

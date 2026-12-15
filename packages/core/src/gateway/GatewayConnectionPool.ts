@@ -666,7 +666,8 @@ export class GatewayConnectionPool {
   ): void {
     const { slot } = record;
     const kind = classifyConnectionError(reasonMsg);
-    const isNonRetryable = Boolean(explicitAuthError) || kind === 'auth' || kind === 'config';
+    const isNonRetryable =
+      typeof explicitAuthError === 'boolean' ? explicitAuthError : kind === 'auth' || kind === 'config';
     slot.connected = false;
     slot.reason = reasonMsg;
     if (isNonRetryable || this.options.enableColdStartRetry === false || slot.manualDisconnected || slot.config.enabled === false) {

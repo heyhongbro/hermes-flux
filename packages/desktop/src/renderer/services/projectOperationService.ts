@@ -147,6 +147,11 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
       }
 
       if (authoritative) {
+        const effectiveGw =
+          gatewayId ||
+          state.activeFocus?.gatewayId ||
+          state.activeGatewayId ||
+          state.gatewayHealthSummary?.slots?.[0]?.gatewayId;
         const activeProjects = summaries
           .filter((s) => !s.archived && Boolean(s.projectId))
           .map((s) => ({
@@ -157,12 +162,11 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
             ...(s.boardSlug ? { boardSlug: s.boardSlug } : {}),
             ...(s.icon ? { icon: s.icon } : {}),
             ...(s.color ? { color: s.color } : {}),
-            ...(gatewayId ? { gatewayId } : {}),
+            ...(effectiveGw ? { gatewayId: effectiveGw } : {}),
             archived: false,
           }));
-        const isMultiGateway = (state.gatewayCount ?? 1) >= 2 && Boolean(gatewayId);
-        state.projects = isMultiGateway
-          ? [...state.projects.filter((p) => p.gatewayId !== gatewayId), ...activeProjects]
+        state.projects = effectiveGw
+          ? [...state.projects.filter((p) => p.gatewayId !== effectiveGw), ...activeProjects]
           : activeProjects;
         state.settingsProjects = {
           status: 'ready',
@@ -174,7 +178,7 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
             ...(p.boardSlug ? { boardSlug: p.boardSlug } : {}),
             ...(p.icon ? { icon: p.icon } : {}),
             ...(p.color ? { color: p.color } : {}),
-            ...(gatewayId ? { gatewayId } : {}),
+            ...(effectiveGw ? { gatewayId: effectiveGw } : {}),
             archived: false,
           })),
         };

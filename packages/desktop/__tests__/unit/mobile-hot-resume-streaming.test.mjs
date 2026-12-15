@@ -213,13 +213,8 @@ function assembleMultiGatewayMobileStack(opts) {
   const multiGateway = createDesktopMultiGatewayWiring({
     getState: () => state,
     getDesktopApi: () => desktopApi,
-    getFallbackClient: () => gatewayClient,
     getFallbackHandleRegistry: () => defaultHandleRegistry,
     getFallbackLiveStreamRegistry: () => fallbackStreamRegistry,
-    isLegacyClientConnected: () => Boolean(legacyGatewayClient && legacyGatewayClient.getFsm().getState() === 'CONNECTED'),
-    onRetireLegacyClient: () => {
-      dispatcher?.retireLegacyClient();
-    },
     onPrimaryClientChange: (c) => {
       gatewayClient = c;
     },

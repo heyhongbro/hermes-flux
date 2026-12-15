@@ -667,7 +667,7 @@ test('M1.3 GatewayEventDispatcher multi-gateway isolation, inspector gating, and
   assert.equal(regB.hasSession('shared-id'), false);
 });
 
-test('M1.3 multiGatewayCoordinator per-gateway registries, refreshAllSlots, wakeAllSlots & legacy same-origin dedupe', async () => {
+test('M1.3 multiGatewayCoordinator per-gateway registries, refreshAllSlots, wakeAllSlots & slot event forwarding', async () => {
   const origWs = globalThis.WebSocket;
   const origLsDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const sockets = [];
@@ -693,7 +693,6 @@ test('M1.3 multiGatewayCoordinator per-gateway registries, refreshAllSlots, wake
     const legacyStream = new LiveStreamRegistry();
     const forwarded = [];
     const serverReqs = [];
-    let legacyConnected = true;
     const primaryClients = [];
 
     wiring = createDesktopMultiGatewayWiring({
@@ -703,14 +702,12 @@ test('M1.3 multiGatewayCoordinator per-gateway registries, refreshAllSlots, wake
       }),
       getFallbackHandleRegistry: () => legacyHandle,
       getFallbackLiveStreamRegistry: () => legacyStream,
-      isLegacyClientConnected: () => legacyConnected,
       onPrimaryClientChange: (c) => primaryClients.push(c),
       onForwardSlotEvent: (params, gw) => forwarded.push({ gw, params }),
       onSlotServerRequest: (gw, req) => serverReqs.push({ gw, req }),
       render: () => {},
     });
 
-    assert.equal(wiring.isMultiGatewayConfigured(), true);
     // Concurrent bootstrap calls share the same promise
     await Promise.all([wiring.bootstrap(), wiring.bootstrap()]);
     await flushMicrotasks();
@@ -726,17 +723,12 @@ test('M1.3 multiGatewayCoordinator per-gateway registries, refreshAllSlots, wake
     assert.equal(wiring.coordinator.getHandleRegistry(), legacyHandle);
     assert.equal(wiring.coordinator.getLiveStreamRegistry(), legacyStream);
 
-    // Same-origin legacy connected deduplicates Alpha events while Beta events forward with gw-b
     const sockA = sockets.find((s) => s.url.includes('8642'));
     const sockB = sockets.find((s) => s.url.includes('8643'));
     sockA.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'ping-a' } }) });
     sockB.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'ping-b' } }) });
-    assert.equal(forwarded.some((e) => e.gw === 'gw-a'), false);
-    assert.equal(forwarded.some((e) => e.gw === 'gw-b'), true);
-
-    legacyConnected = false;
-    sockA.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', method: 'event', params: { type: 'ping-a2' } }) });
     assert.equal(forwarded.some((e) => e.gw === 'gw-a'), true);
+    assert.equal(forwarded.some((e) => e.gw === 'gw-b'), true);
 
     await wiring.coordinator.refreshAllSlots();
     // Manual disconnect stays disconnected across wakeAllSlots; passive disconnect recovers on wakeAllSlots
@@ -1154,8 +1146,6 @@ test('M1.3 syncConfiguredGateways: 单网关运行中新增第二台网关时退
   try {
     const state = createInitialState({ platform: 'android' });
     state.gatewayUrl = 'http://127.0.0.1:8642';
-    let legacyConnected = true;
-    let retireCalls = 0;
     const forwarded = [];
 
     wiring = createDesktopMultiGatewayWiring({
@@ -1163,11 +1153,6 @@ test('M1.3 syncConfiguredGateways: 单网关运行中新增第二台网关时退
       getDesktopApi: () => ({
         authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 1, ticket: 'tk' }),
       }),
-      isLegacyClientConnected: () => legacyConnected,
-      onRetireLegacyClient: () => {
-        retireCalls += 1;
-        legacyConnected = false;
-      },
       onForwardSlotEvent: (params, gw) => forwarded.push({ gw, params }),
       render: () => {},
     });
@@ -1184,9 +1169,6 @@ test('M1.3 syncConfiguredGateways: 单网关运行中新增第二台网关时退
     });
     await flushMicrotasks();
 
-    assert.ok(retireCalls >= 1, '新增第二台网关时必须通知退役旧单网关连接');
-    assert.equal(legacyConnected, false);
-
     const sock1 = sockets.find((s) => s.url.includes('8642'));
     assert.ok(sock1);
     sock1.onmessage?.({
@@ -1199,19 +1181,16 @@ test('M1.3 syncConfiguredGateways: 单网关运行中新增第二台网关时退
     assert.deepEqual(
       forwarded.filter((e) => e.gw === '__default__').map((e) => e.params.type),
       ['message.delta'],
-      '退役旧单网关后，默认网关 slot 事件必须正常转发而不得被吞',
+      '默认网关 slot 事件必须正常转发而不得被吞',
     );
 
-    // Cover bootstrap() and single-gateway explicit connectIds retiring legacy when onRetireLegacyClient is wired
-    retireCalls = 0;
     await wiring.bootstrap();
-    assert.ok(retireCalls >= 1, 'bootstrap 多网关也应触发 onRetireLegacyClient');
+    assert.equal(wiring.coordinator.getConnectedClients().length, 2);
 
-    retireCalls = 0;
     const singleCfg = [{ id: '__default__', name: 'gw1', url: 'http://127.0.0.1:8642', enabled: true, routeKind: 'direct' }];
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
-    assert.ok(retireCalls >= 1, '单网关显式 connectIds 也应触发 onRetireLegacyClient');
+    assert.equal(wiring.coordinator.getConnectedClients().length, 1);
   } finally {
     wiring?.runtime.dispose();
     globalThis.WebSocket = origWs;
@@ -1258,33 +1237,25 @@ test('M1.3 syncConfiguredGateways: 单网关 401 后通过设置连接池 slot �
     state.connectionReason = '认证失败: 用户名或密码错误 (HTTP 401)';
     state.connectionPhase = 'offline';
     state.profiles = [];
-    let retireCalls = 0;
-
     wiring = createDesktopMultiGatewayWiring({
       getState: () => state,
       getDesktopApi: () => ({
         authenticateGateway: async () => ({ ok: true, message: 'ok', latency: 12, ticket: 'tk-ok' }),
       }),
-      isLegacyClientConnected: () => false,
-      onRetireLegacyClient: () => {
-        retireCalls += 1;
-      },
       render: () => {},
     });
 
     const singleCfg = [{ id: '__default__', name: '127.0.0.1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' }];
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
 
-    // Pure legacy mode without explicit pool connectIds should not clobber legacy state while slot is offline
+    // Deferred connect (connectIds: []) does not start connecting slot yet
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: [] });
-    assert.equal(state.connectionAuthError, true);
     assert.equal(state.profiles.length, 0);
 
     // Updating/connecting the sole gateway via pool slot must clear 401 banner and sync profiles
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
     await flushMicrotasks();
 
-    assert.ok(retireCalls >= 1, '单网关池接管后应退役 legacy 客户端');
     assert.equal(state.gatewayConnected, true);
     assert.equal(state.connectionAuthError, false);
     assert.equal(state.connectionReason, '');
@@ -1346,7 +1317,6 @@ test('M1.3 single-gateway pool lifecycle: disconnect clears primary client, 2->1
             ? { ok: false, authError: true, message: '认证失败: 用户名或密码错误 (HTTP 401)', latency: 8 }
             : { ok: true, message: 'ok', latency: 9, ticket: 'tk-ok' },
       }),
-      isLegacyClientConnected: () => false,
       onPrimaryClientChange: (client) => {
         primaryClients.push(client);
       },
@@ -1362,7 +1332,6 @@ test('M1.3 single-gateway pool lifecycle: disconnect clears primary client, 2->1
     assert.equal(state.manualDisconnected, false);
     assert.equal(state.connectionAuthError, true);
     assert.match(state.connectionReason, /401/);
-    assert.equal(wiring.isPoolOwningSingleGateway(), true);
 
     // 2. Retry succeeds -> clears 401, populates profiles, sets non-null primary client
     authShouldFail = false;
@@ -1379,15 +1348,16 @@ test('M1.3 single-gateway pool lifecycle: disconnect clears primary client, 2->1
     await flushMicrotasks();
     assert.equal(state.gatewayConnected, false);
     assert.ok(primaryClients.length > primaryCountBeforeDisconnect);
-    assert.equal(primaryClients.at(-1), wiring.runtime.getClient());
-    assert.equal(primaryClients.at(-1)?.getState(), 'DISCONNECTED');
+    assert.equal(primaryClients.at(-1), null);
+    assert.equal(wiring.coordinator.resolveClient(), null);
 
-    // 4. Clearing all configs resets poolOwnsSingleGateway to false
+    // 4. Clearing all configs resets gatewayCount and connectionPhase
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify([]));
     await wiring.syncConfiguredGateways({ configs: [], connectIds: [] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), false);
+    assert.equal(state.gatewayCount, 0);
+    assert.equal(state.connectionPhase, 'unconfigured');
 
-    // 5. Removing 2nd gateway down to 1 preserves pool ownership across subsequent disconnect
+    // 5. Removing 2nd gateway down to 1 keeps slot operational across subsequent disconnect
     const twoCfgs = [
       { id: '__default__', name: 'gw1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' },
       { id: 'gw-2', name: 'gw2', url: 'http://127.0.0.1:9120', enabled: true, routeKind: 'direct' },
@@ -1397,14 +1367,14 @@ test('M1.3 single-gateway pool lifecycle: disconnect clears primary client, 2->1
     await flushMicrotasks();
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
     await wiring.syncConfiguredGateways({ configs: singleCfg, disconnectIds: ['gw-2'] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), true);
+    assert.equal(wiring.runtime.getHealthSummary().totalCount, 1);
     const primaryCountBeforeSingleDisconnect = primaryClients.length;
     wiring.coordinator.disconnectGateway('__default__');
     await flushMicrotasks();
     assert.equal(state.gatewayConnected, false);
     assert.ok(primaryClients.length > primaryCountBeforeSingleDisconnect);
-    assert.equal(primaryClients.at(-1), wiring.runtime.getClient());
-    assert.equal(primaryClients.at(-1)?.getState(), 'DISCONNECTED');
+    assert.equal(primaryClients.at(-1), null);
+    assert.equal(wiring.coordinator.resolveClient(), null);
 
     // 6. createAppBootstrapGatewayHandlers.onWakeOrRetry uses wakeAllSlots when pool owns single gateway
     let wakeAllCount = 0;

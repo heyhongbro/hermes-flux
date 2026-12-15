@@ -339,11 +339,16 @@ export class LeftRailSnapshotManager {
     const botWaitingReasons = new Map<string, WaitingPromptReason>();
     const botForeverSidByName = new Map<string, string>();
     if (foreverMap) {
-      for (const [sid, botName] of foreverMap.entries()) {
-        botForeverSidByName.set(botName, sid);
+      for (const [sid, rawBotName] of foreverMap.entries()) {
+        const colonIdx = rawBotName.indexOf(':');
+        const scopedKey = colonIdx > 0 ? rawBotName : resolveScopedBotRuntimeKey(rawBotName, undefined, gatewayCount);
+        const plainBot = colonIdx > 0 ? rawBotName.slice(colonIdx + 1) : rawBotName;
+        botForeverSidByName.set(scopedKey, sid);
+        if (!botForeverSidByName.has(plainBot)) botForeverSidByName.set(plainBot, sid);
         const reason = sessionWaitingReasons?.get(sid);
-        if (reason && !botWaitingReasons.has(botName)) {
-          botWaitingReasons.set(botName, reason);
+        if (reason) {
+          if (!botWaitingReasons.has(scopedKey)) botWaitingReasons.set(scopedKey, reason);
+          if (!botWaitingReasons.has(plainBot)) botWaitingReasons.set(plainBot, reason);
         }
       }
     }
@@ -353,8 +358,10 @@ export class LeftRailSnapshotManager {
         if (!s?.id || !s.botName) continue;
         const scopedSid = resolveScopedEntityRuntimeKey(s.id, s.gatewayId, gatewayCount);
         if (!sessionWaitingReasons.has(scopedSid) && !sessionWaitingReasons.has(s.id)) continue;
-        const foreverSid = botForeverSidByName.get(s.botName);
+        const scopedBot = resolveScopedBotRuntimeKey(s.botName, s.gatewayId, gatewayCount);
+        const foreverSid = botForeverSidByName.get(scopedBot) ?? botForeverSidByName.get(s.botName);
         if (s.id !== foreverSid) {
+          childWaitingBots.add(scopedBot);
           childWaitingBots.add(s.botName);
         }
       }

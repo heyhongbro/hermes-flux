@@ -133,6 +133,7 @@ export interface GatewayEventDispatcherDeps {
   }) => void;
   readonly onSessionTurnStarted?: (storedSessionId: string, gatewayId: string | undefined, userText?: string) => void;
   readonly onSessionTurnCompleted?: (storedSessionId: string, gatewayId: string | undefined, turnStatus?: 'complete' | 'error' | 'interrupted') => void;
+  readonly mutateSlotSessions?: (gatewayId: string, updater: (prev: NormalizedSession[]) => NormalizedSession[]) => void;
 }
 
 export interface GatewayEventDispatcher {

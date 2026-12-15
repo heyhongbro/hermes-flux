@@ -208,9 +208,7 @@ export function resolveBotNameForSession(
   state: Pick<AppState, 'activeFocus' | 'activeSessionId'> & Partial<Pick<AppState, 'activeGatewayId' | 'gatewayCount'>>,
   gatewayId?: string,
 ): string | null {
-  const targetGw =
-    gatewayId ??
-    ((state.gatewayCount ?? 1) >= 2 ? (state.activeFocus.gatewayId || state.activeGatewayId) : undefined);
+  const targetGw = gatewayId ?? (state.activeFocus.gatewayId || state.activeGatewayId);
   let fallbackMatch: string | null = null;
   for (const [cacheKey, foreverId] of botForeverChatCache.entries()) {
     if (foreverId !== storedSessionId) continue;

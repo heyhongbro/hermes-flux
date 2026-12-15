@@ -821,7 +821,6 @@ test('M1.3 coverage closure Part 3: single-gateway pool ownership 401->recover, 
     state.connectionPhase = 'connecting';
     state.profiles = [{ name: 'legacy-kept', displayName: 'Legacy' }];
     let authFail = true;
-    let retireCalls = 0;
     const primaryClients = [];
 
     wiring = createDesktopMultiGatewayWiring({
@@ -832,8 +831,6 @@ test('M1.3 coverage closure Part 3: single-gateway pool ownership 401->recover, 
             ? { ok: false, authError: true, message: '认证失败: 用户名或密码错误 (HTTP 401)', latency: 5 }
             : { ok: true, message: 'ok', latency: 8, ticket: 'tk-ok' },
       }),
-      isLegacyClientConnected: () => false,
-      onRetireLegacyClient: () => { retireCalls += 1; },
       onPrimaryClientChange: (c) => { primaryClients.push(c); },
       render: () => {},
     });
@@ -841,25 +838,22 @@ test('M1.3 coverage closure Part 3: single-gateway pool ownership 401->recover, 
     const singleCfg = [{ id: '__default__', name: '127.0.0.1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' }];
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
 
-    // Pure legacy mode (connectIds: []) must NOT overwrite state.profiles or state.connectionPhase
+    // Deferred connect (connectIds: []) seeds state.profiles into slot without forcing connect
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: [] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), false);
     assert.equal(state.profiles[0].name, 'legacy-kept');
-    assert.equal(state.connectionPhase, 'connecting');
+    assert.equal(state.gatewayConnected, false);
 
-    // Single-gateway connectIds failing with 401 sets poolOwnsSingleGateway, clears manualDisconnected & sets authError
+    // Single-gateway connectIds failing with 401 clears manualDisconnected & sets authError
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
     await flushMicrotasks();
-    assert.equal(wiring.isPoolOwningSingleGateway(), true);
     assert.equal(state.manualDisconnected, false);
     assert.equal(state.connectionAuthError, true);
     assert.match(state.connectionReason, /401/);
 
-    // Retry succeeds -> clears 401, syncs profiles, retires legacy, updates primary client
+    // Retry succeeds -> clears 401, syncs profiles, updates primary client
     authFail = false;
     await wiring.syncConfiguredGateways({ configs: singleCfg, connectIds: ['__default__'] });
     await flushMicrotasks(24);
-    assert.ok(retireCalls >= 1);
     assert.equal(state.gatewayConnected, true);
     assert.equal(state.connectionAuthError, false);
     assert.equal(state.connectionReason, '');
@@ -874,17 +868,15 @@ test('M1.3 coverage closure Part 3: single-gateway pool ownership 401->recover, 
     await flushMicrotasks();
     assert.equal(state.gatewayConnected, false);
     assert.ok(primaryClients.length > beforeDisconn);
-    assert.equal(primaryClients.at(-1)?.getState(), 'DISCONNECTED');
+    assert.equal(primaryClients.at(-1), null);
 
-    // Clearing all configs resets poolOwnsSingleGateway to false via syncPoolToState, and totalCount === 0 resets it too
+    // Clearing all configs resets gatewayCount and connectionPhase via syncPoolToState
     ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify([]));
     await wiring.syncConfiguredGateways({ configs: [], connectIds: [] });
-    assert.equal(wiring.isPoolOwningSingleGateway(), false);
-    wiring.coordinator.setPoolOwnsSingleGateway(true);
-    wiring.coordinator.syncPoolToState();
-    assert.equal(wiring.isPoolOwningSingleGateway(), false);
+    assert.equal(state.gatewayCount, 0);
+    assert.equal(state.connectionPhase, 'unconfigured');
 
-    // Fresh wiring: 2 gateways -> 1 connected gateway via syncConfiguredGateways transitions poolOwnsSingleGateway false -> true
+    // Fresh wiring: 2 gateways -> 1 connected gateway via syncConfiguredGateways keeps single slot operational
     const twoCfgs = [
       { id: '__default__', name: 'gw1', url: 'http://127.0.0.1:9119', enabled: true, routeKind: 'direct' },
       { id: 'gw-2', name: 'gw2', url: 'http://127.0.0.1:9120', enabled: true, routeKind: 'direct' },
@@ -901,10 +893,11 @@ test('M1.3 coverage closure Part 3: single-gateway pool ownership 401->recover, 
       ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(twoCfgs));
       await wiring2.syncConfiguredGateways({ configs: twoCfgs, connectIds: ['__default__', 'gw-2'] });
       await flushMicrotasks(24);
-      assert.equal(wiring2.isPoolOwningSingleGateway(), false);
+      assert.equal(state2.gatewayCount, 2);
       ls.setItem(GATEWAY_REGISTRY_STORAGE_KEY, JSON.stringify(singleCfg));
       await wiring2.syncConfiguredGateways({ configs: singleCfg, disconnectIds: ['gw-2'] });
-      assert.equal(wiring2.isPoolOwningSingleGateway(), true);
+      assert.equal(wiring2.runtime.getHealthSummary().totalCount, 1);
+      assert.equal(state2.gatewayCount, 1);
     } finally {
       wiring2.runtime.dispose();
     }
