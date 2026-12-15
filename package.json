@@ -73,6 +73,7 @@
     "coverage:new": "node scripts/verify/new-code-coverage.mjs",
     "gates:coverage-proof": "node --test scripts/__tests__/gate-coverage-interceptor.test.mjs",
     "gates:ci": "node scripts/gates/verify-ci-workflow.mjs",
+    "gates:commit-msg": "node scripts/gates/verify-commit-msg.mjs --ci",
     "gates:workspace-links": "node scripts/gates/verify-workspace-links.mjs",
     "contract:sync": "node scripts/contract/sync.mjs",
     "contract:verify": "node scripts/contract/verify.mjs",

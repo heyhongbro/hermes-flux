@@ -66,6 +66,11 @@ jobs:
       - name: Gate 0a · CI workflow portability
         run: npm run gates:ci
 
+      - name: Gate 0f · Commit message convention
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+        run: npm run gates:commit-msg
+
       - name: Gate 0/4 · Static gates
         run: node scripts/gates/run.mjs
 
@@ -99,6 +104,11 @@ jobs:
 
       - name: Gate 0a · CI workflow portability
         run: npm run gates:ci
+
+      - name: Gate 0f · Commit message convention
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+        run: npm run gates:commit-msg
 
       - name: Gate 0e · Mutation domain registry integrity
         run: npm run mutation:fingerprints
