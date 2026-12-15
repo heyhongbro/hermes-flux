@@ -275,6 +275,124 @@ test('ProfileService - 专职 Bot 管理与 Forever Chat 终身主工位状态�
     }
   });
 
+  await t.test('6.2 getOrCreateForeverChat：并发调用必须合并复用同一在途 Promise，严禁重复创建 Bot Chat', async () => {
+    const service = new ProfileService();
+    let listCount = 0;
+    let createCount = 0;
+    let releaseList;
+    const listGate = new Promise((resolve) => {
+      releaseList = resolve;
+    });
+    const mockBridge = {
+      async request(method) {
+        if (method === 'session.list') {
+          listCount += 1;
+          await listGate;
+          return { sessions: [] };
+        }
+        if (method === 'session.create') {
+          createCount += 1;
+          return { session_id: `sess-concurrent-${createCount}` };
+        }
+        if (method === 'session.set_hidden') {
+          return { success: true };
+        }
+        throw new Error(`Unexpected call: ${method}`);
+      },
+    };
+
+    const p1 = service.getOrCreateForeverChat('default', mockBridge);
+    const p2 = service.getOrCreateForeverChat('default', mockBridge);
+    await Promise.resolve();
+    releaseList();
+    const [first, second] = await Promise.all([p1, p2]);
+    assert.equal(listCount, 1, '并发请求必须共享同一次 session.list 探测');
+    assert.equal(createCount, 1, '并发请求必须共享同一次 session.create，禁止分裂双份 Bot Chat');
+    assert.equal(first.sessionId, 'sess-concurrent-1');
+    assert.equal(second.sessionId, first.sessionId);
+  });
+
+  await t.test('6.3 getOrCreateForeverChat：并发请求失败后必须清理在途句柄，允许后续重试成功', async () => {
+    const service = new ProfileService();
+    let attempt = 0;
+    let releaseFirstAttempt;
+    const firstAttemptGate = new Promise((resolve) => {
+      releaseFirstAttempt = resolve;
+    });
+    const mockBridge = {
+      async request(method) {
+        if (method === 'session.list') {
+          attempt += 1;
+          if (attempt === 1) {
+            await firstAttemptGate;
+            throw new Error('Transient RPC failure');
+          }
+          return { sessions: [{ id: 'sess-recovered-bot-chat', title: 'Bot Chat' }] };
+        }
+        throw new Error(`Unexpected call: ${method}`);
+      },
+    };
+
+    const p1 = service.getOrCreateForeverChat('flaky-bot', mockBridge);
+    const p2 = service.getOrCreateForeverChat('flaky-bot', mockBridge);
+    await Promise.resolve();
+    releaseFirstAttempt();
+    const results = await Promise.allSettled([p1, p2]);
+    assert.equal(results[0].status, 'rejected');
+    assert.equal(results[1].status, 'rejected');
+
+    const recovered = await service.getOrCreateForeverChat('flaky-bot', mockBridge);
+    assert.equal(recovered.sessionId, 'sess-recovered-bot-chat');
+  });
+
+  await t.test('6.4 getOrCreateForeverChat：clearCache() 中途清理后陈旧在途 Promise 结束不得误删新在途句柄', async () => {
+    const service = new ProfileService();
+    let callIdx = 0;
+    let releaseFirst;
+    let releaseSecond;
+    const firstGate = new Promise((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondGate = new Promise((resolve) => {
+      releaseSecond = resolve;
+    });
+    const mockBridge = {
+      async request(method) {
+        if (method === 'session.list') {
+          callIdx += 1;
+          const idx = callIdx;
+          if (idx === 1) {
+            await firstGate;
+            return { sessions: [{ id: 'sess-stale-1', title: 'Bot Chat' }] };
+          }
+          await secondGate;
+          return { sessions: [{ id: 'sess-fresh-2', title: 'Bot Chat' }] };
+        }
+        throw new Error(`Unexpected call: ${method}`);
+      },
+    };
+
+    const firstPromise = service.getOrCreateForeverChat('reset-bot', mockBridge);
+    service.clearCache();
+    const secondPromise = service.getOrCreateForeverChat('reset-bot', mockBridge);
+    await Promise.resolve();
+
+    releaseFirst();
+    const first = await firstPromise;
+    assert.equal(first.sessionId, 'sess-stale-1');
+
+    // 第一个在途请求结束后，仍在途的 secondPromise 必须继续保留在 foreverChatInFlight 中并被第三次调用复用
+    const thirdPromise = service.getOrCreateForeverChat('reset-bot', mockBridge);
+    await Promise.resolve();
+    releaseSecond();
+    const [second, thirdDuringSecond] = await Promise.all([secondPromise, thirdPromise]);
+    assert.equal(callIdx, 2, '陈旧 Promise 结束不得删除新在途句柄导致发出第 3 次 session.list');
+    assert.equal(second.sessionId, 'sess-fresh-2');
+    assert.equal(thirdDuringSecond.sessionId, 'sess-fresh-2');
+    const cachedFourth = await service.getOrCreateForeverChat('reset-bot', mockBridge);
+    assert.equal(cachedFourth.sessionId, 'sess-fresh-2');
+  });
+
   await t.test('7. getOrCreateForeverChat：网络失败严禁伪装为空 (Failure Is Not Empty 显式抛出)', async () => {
     const service = new ProfileService();
     const failingBridge = {

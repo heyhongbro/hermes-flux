@@ -77,6 +77,8 @@ export class ProfileService {
    * 缓存各 Bot 对应的唯一 Forever Chat ID：botProfile -> ForeverChatDescriptor
    */
   private foreverChatCache = new Map<string, ForeverChatDescriptor>();
+  private foreverChatInFlight = new Map<string, Promise<ForeverChatDescriptor>>();
+  private foreverChatEpoch = 0;
 
   /** 最近一次从 `profiles.list` 捕获到的网关实例稳定 ID (`install_id`) */
   private lastInstallId: string | undefined;
@@ -350,6 +352,28 @@ export class ProfileService {
       return cached;
     }
 
+    const inFlight = this.foreverChatInFlight.get(botProfile);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const epoch = this.foreverChatEpoch;
+    const pending = this.resolveOrCreateForeverChat(botProfile, bridge, epoch);
+    this.foreverChatInFlight.set(botProfile, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.foreverChatInFlight.get(botProfile) === pending) {
+        this.foreverChatInFlight.delete(botProfile);
+      }
+    }
+  }
+
+  private async resolveOrCreateForeverChat(
+    botProfile: string,
+    bridge: IRpcCaller,
+    epoch: number
+  ): Promise<ForeverChatDescriptor> {
     // 1. 查询该 Bot 名下的全部会话（包含 hidden=1）
     // 严禁吞掉网络异常：失败必须显式抛出，防止网关瞬断时把已有 Bot Chat 误判为不存在而重复分裂创建
     const listRes = await bridge.request<SessionListResult>('session.list', {
@@ -362,20 +386,26 @@ export class ProfileService {
       ? listRes.data
       : [];
 
-    // 2. 检索是否已有 'Bot Chat'
     const found = sessions.find((s) => s.title === 'Bot Chat');
-    if (found) {
-      const descriptor: ForeverChatDescriptor = {
-        sessionId: found.id,
-        botProfile,
-        title: 'Bot Chat',
-        isForeverChat: true,
-        createdAt: typeof found.created_at === 'number' ? found.created_at : Date.now(),
-      };
+    const descriptor: ForeverChatDescriptor = found
+      ? {
+          sessionId: found.id,
+          botProfile,
+          title: 'Bot Chat',
+          isForeverChat: true,
+          createdAt: typeof found.created_at === 'number' ? found.created_at : Date.now(),
+        }
+      : await this.createAndRegisterForeverChat(botProfile, bridge);
+    if (this.foreverChatEpoch === epoch) {
       this.foreverChatCache.set(botProfile, descriptor);
-      return descriptor;
     }
+    return descriptor;
+  }
 
+  private async createAndRegisterForeverChat(
+    botProfile: string,
+    bridge: IRpcCaller
+  ): Promise<ForeverChatDescriptor> {
     // 3. 不存在时自动为该 Bot 建立终身主工位
     // 契约依据：SessionCreateParams 不含 system_prompt（人格由 profile 的 SOUL 决定），
     // 但支持 hidden，可在创建时直接标记隐藏，避免污染普通会话列表。
@@ -405,15 +435,13 @@ export class ProfileService {
       console.warn('[ProfileService] session.set_hidden failed for forever chat', err);
     }
 
-    const descriptor: ForeverChatDescriptor = {
+    return {
       sessionId,
       botProfile,
       title: 'Bot Chat',
       isForeverChat: true,
       createdAt: Date.now(),
     };
-    this.foreverChatCache.set(botProfile, descriptor);
-    return descriptor;
   }
 
   /**
@@ -428,7 +456,9 @@ export class ProfileService {
    * 清除本地缓存
    */
   public clearCache(): void {
+    this.foreverChatEpoch += 1;
     this.profileCache.clear();
     this.foreverChatCache.clear();
+    this.foreverChatInFlight.clear();
   }
 }
