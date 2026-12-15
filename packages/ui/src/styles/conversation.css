@@ -10628,22 +10628,22 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 
 @keyframes hfNavPush {
   from { opacity: 0; transform: translate3d(18px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes hfNavPop {
   from { opacity: 0; transform: translate3d(-14px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes hfModalIn {
   from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.97); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes hfSheetIn {
   from { opacity: 0; transform: translate3d(0, 28px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes hfBackdropIn {

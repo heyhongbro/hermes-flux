@@ -309,3 +309,426 @@ test('TC-SW-P1-03: Clone conflict with same installId and distinct gwPubKey/fing
   assert.equal(dupView.effectiveGatewayCount, 1);
   assert.equal(dupView.collisions[0]?.kind, 'duplicate-gateway');
 });
+
+test('Startup local-first relay account hydration: getCachedStatus, background sync, onlyConnectNew & error resilience', async () => {
+  const store = createMemorySecretStore();
+  let getMeCalls = 0;
+  let resolveSlowGetMe;
+  let notifySlowGetMeStarted;
+  const slowGetMeStarted = new Promise((resolve) => {
+    notifySlowGetMeStarted = resolve;
+  });
+  const cachedInst = {
+    instanceId: 'inst_startup_1',
+    hostname: 'studio-mac',
+    displayName: 'Studio Mac',
+    gwPubKeyHex: '44'.repeat(32),
+    keyEpoch: 2,
+    activePopId: 'pop-1',
+    standbyPopId: null,
+    activePopRegion: 'us-west',
+    activePopHealthy: true,
+    online: true,
+    lastSeenMs: 1_700_000_000_000,
+    devices: [],
+  };
+  const newRemoteInst = {
+    ...cachedInst,
+    instanceId: 'inst_startup_2',
+    hostname: 'lab-linux',
+    displayName: 'Lab Linux',
+  };
+
+  let getMeMode = 'normal';
+  const svc = createDesktopRelayAccountService({
+    getSecretStore: () => store,
+    relayBridge: {
+      manager: {
+        getClient: () => null,
+        disposeSession: () => false,
+        openRpcSocketForUrl: () => {
+          throw new Error('unused');
+        },
+      },
+      registerSession: () => {
+        throw new Error('unused');
+      },
+      disposeAll: () => {},
+    },
+    accountClient: {
+      login: async () => ({
+        ok: true,
+        user: {
+          userId: 'u_fast',
+          email: 'fast@test.com',
+          displayName: 'Fast User',
+          policyId: 'pro',
+          disabled: false,
+          hasPassword: true,
+          createdAtMs: 1,
+        },
+        sessionToken: 'sess_fast',
+        expiresAtMs: Date.now() + 60_000,
+      }),
+      getMe: async () => {
+        getMeCalls += 1;
+        if (getMeMode === 'slow') {
+          return await new Promise((resolve) => {
+            resolveSlowGetMe = resolve;
+            notifySlowGetMeStarted();
+          });
+        }
+        if (getMeMode === 'outage') {
+          throw new RelayAccountError('cp 503', 503);
+        }
+        if (getMeMode === 'unauthorized') {
+          throw new RelayAccountError('unauthorized', 401);
+        }
+        return {
+          ok: true,
+          user: {
+            userId: 'u_fast',
+            email: 'fast@test.com',
+            displayName: 'Fast User',
+            policyId: 'pro',
+            disabled: false,
+            hasPassword: true,
+            createdAtMs: 1,
+          },
+          instances: [cachedInst, newRemoteInst],
+          devices: [{ deviceId: 'dev_1', userId: 'u_fast', instanceId: 'inst_startup_1', clientPubKeyHex: 'aa'.repeat(32), label: 'Laptop', revokedAtMs: null, revocationEpoch: 1 }],
+        };
+      },
+    },
+  });
+
+  // Before login: cached status is signed_out without hitting getMe
+  const beforeLoginCached = await svc.getCachedStatus();
+  assert.equal(beforeLoginCached.loggedIn, false);
+  assert.equal(getMeCalls, 0);
+
+  await svc.login({ email: 'fast@test.com', password: 'pw' });
+  const callsAfterLogin = getMeCalls;
+
+  // After login (simulating cold restart): getCachedStatus reads SecretStore with 0 network calls
+  const restartCached = await svc.getCachedStatus();
+  assert.equal(getMeCalls, callsAfterLogin, 'getCachedStatus must not call remote getMe');
+  assert.equal(restartCached.loggedIn, true);
+  assert.equal(restartCached.user?.email, 'fast@test.com');
+  assert.equal(restartCached.instances.length, 2);
+  assert.equal(restartCached.devices?.length, 1);
+
+  // Outage preserves cached instances & devices instead of wiping them to []
+  getMeMode = 'outage';
+  const outageView = await svc.getStatus();
+  assert.equal(outageView.loggedIn, true);
+  assert.equal(outageView.instances.length, 2);
+  assert.equal(outageView.devices?.length, 1);
+
+  // Controller hydrateCachedStatus immediately surfaces signed_in + seeds missing local config, then syncInBackground connects only newly added instances
+  let configs = [
+    {
+      id: 'relay_inst_startup_1',
+      name: 'Studio Mac',
+      url: 'https://inst_startup_1.relay.hermes.internal',
+      enabled: true,
+      routeKind: 'relay',
+      relay: { instanceId: 'inst_startup_1', gwPubKey: '44'.repeat(32), keyEpoch: 2 },
+    },
+  ];
+  const syncCalls = [];
+  let renderCount = 0;
+  getMeMode = 'slow';
+  const ctrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayGetCachedAccountStatus: () => svc.getCachedStatus(),
+      relayGetAccountStatus: () => svc.getStatus(),
+    }),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: async (opts) => {
+      syncCalls.push(opts);
+    },
+    render: () => {
+      renderCount += 1;
+    },
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  // Step 1: Hydrate locally before connect
+  await ctrl.hydrateCachedStatus();
+  assert.equal(ctrl.getSnapshot().status, 'signed_in');
+  assert.equal(ctrl.getSnapshot().email, 'fast@test.com');
+  assert.equal(configs.length, 2, 'missing cached cloud instance seeded into configs before connect');
+  assert.equal(syncCalls.length, 0, 'pre-connect hydration must not invoke syncConfiguredGateways');
+
+  // Step 2: Background sync starts without resetting status to idle or signed_out
+  configs = [configs[0]];
+  const bgPromise = ctrl.syncInBackground();
+  assert.equal(ctrl.getSnapshot().status, 'signed_in');
+  assert.equal(ctrl.getSnapshot().busy, true);
+
+  // Coalesced ensureLoaded while background sync in flight must not double-call getMe
+  await slowGetMeStarted;
+  const callsDuringInflight = getMeCalls;
+  const ensurePromise = ctrl.ensureLoaded();
+  assert.equal(getMeCalls, callsDuringInflight);
+
+  resolveSlowGetMe({
+    ok: true,
+    user: {
+      userId: 'u_fast',
+      email: 'fast@test.com',
+      displayName: 'Fast User',
+      policyId: 'pro',
+      disabled: false,
+      hasPassword: true,
+      createdAtMs: 1,
+    },
+    instances: [cachedInst, newRemoteInst],
+    devices: [],
+  });
+  await Promise.all([bgPromise, ensurePromise]);
+  assert.equal(ctrl.getSnapshot().busy, false);
+  assert.equal(syncCalls.length, 1);
+  assert.deepEqual(syncCalls[0].connectIds, ['relay_inst_startup_2'], 'must only connect newly discovered gateway without tearing down existing gateway');
+  assert.ok(renderCount >= 2);
+
+  // 401 Unauthorized clears cached session & account cache
+  getMeMode = 'unauthorized';
+  const expiredView = await svc.getStatus();
+  assert.equal(expiredView.loggedIn, false);
+  const after401Cached = await svc.getCachedStatus();
+  assert.equal(after401Cached.loggedIn, false);
+  assert.equal(after401Cached.instances.length, 0);
+
+  // Edge branches in settingsRelayActions:
+  // (a) signed_out cache skips syncInBackground & short-circuits ensureLoaded(false)
+  let remoteStatusCalls = 0;
+  const signedOutCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayGetCachedAccountStatus: async () => ({
+        loggedIn: false,
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        deviceId: 'dev_1',
+        clientPubKeyHex: 'aa'.repeat(32),
+        instances: [],
+      }),
+      relayGetAccountStatus: async () => {
+        remoteStatusCalls += 1;
+        return {
+          loggedIn: false,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          deviceId: 'dev_1',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [],
+        };
+      },
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  await signedOutCtrl.hydrateCachedStatus();
+  assert.equal(signedOutCtrl.getSnapshot().status, 'signed_out');
+  await signedOutCtrl.hydrateCachedStatus(); // no-op once no longer idle
+  await signedOutCtrl.syncInBackground(); // no-op when signed_out
+  assert.equal(remoteStatusCalls, 0);
+
+  // ensureLoaded(false) with signed_out cache also avoids redundant remote call
+  const ensureSignedOutCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayGetCachedAccountStatus: async () => ({
+        loggedIn: false,
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        deviceId: 'dev_1',
+        clientPubKeyHex: 'aa'.repeat(32),
+        instances: [],
+      }),
+      relayGetAccountStatus: async () => {
+        remoteStatusCalls += 1;
+        return {
+          loggedIn: false,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          deviceId: 'dev_1',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [],
+        };
+      },
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  await ensureSignedOutCtrl.ensureLoaded(false);
+  assert.equal(remoteStatusCalls, 0);
+
+  // (b) hydrateCachedStatus when all cached instances already exist, cache throw recovery, and statusVersion race on logout
+  let rejectRemote;
+  let throwCached = false;
+  let staleRaceResolve;
+  const raceCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayGetCachedAccountStatus: async () => {
+        if (throwCached) throw new Error('cache read failed');
+        return {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_1', email: 'c@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_1',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [cachedInst],
+        };
+      },
+      relayGetAccountStatus: () =>
+        new Promise((resolve, reject) => {
+          staleRaceResolve = resolve;
+          rejectRemote = reject;
+        }),
+      relayLogout: async () => ({ ok: true }),
+    }),
+    getGatewayConfigs: () => [
+      {
+        id: 'relay_inst_startup_1',
+        name: 'Studio Mac',
+        url: 'https://inst_startup_1.relay.hermes.internal',
+        enabled: true,
+        routeKind: 'relay',
+        relay: { instanceId: 'inst_startup_1', gwPubKey: '44'.repeat(32) },
+      },
+    ],
+    saveGatewayConfigs: () => ({ ok: true }),
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  // All cached instances already present -> seedMissingCloudConfigsLocally returns without saving
+  await raceCtrl.hydrateCachedStatus();
+  assert.equal(raceCtrl.getSnapshot().status, 'signed_in');
+
+  // IPC throw during refreshStatus preserves signed_in status from cache
+  const errSync = raceCtrl.syncInBackground();
+  rejectRemote(new Error('ipc timeout'));
+  await errSync;
+  assert.equal(raceCtrl.getSnapshot().status, 'signed_in');
+  assert.equal(raceCtrl.getSnapshot().error, 'ipc timeout');
+
+  // Stale refreshStatus resolving/rejecting after logout must not overwrite signed_out
+  const bgBeforeLogout = raceCtrl.ensureLoaded(true);
+  await raceCtrl.actions.onRelayLogout();
+  staleRaceResolve({
+    loggedIn: true,
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    user: { userId: 'u_1', email: 'c@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+    deviceId: 'dev_1',
+    clientPubKeyHex: 'aa'.repeat(32),
+    instances: [],
+  });
+  await bgBeforeLogout;
+  assert.equal(raceCtrl.getSnapshot().status, 'signed_out');
+  await raceCtrl.syncInBackground(); // no-op once loadedOnce is true
+
+  // Stale refreshStatus rejection after logout also ignored cleanly
+  const bgRejectBeforeLogout = raceCtrl.ensureLoaded(true);
+  await raceCtrl.actions.onRelayLogout();
+  rejectRemote(new Error('late rejection'));
+  await bgRejectBeforeLogout;
+  assert.equal(raceCtrl.getSnapshot().status, 'signed_out');
+
+  // Empty login instances + stale config without relay metadata covers empty-sync & stale-without-relay-meta branches
+  let staleNoMetaConfigs = [{ id: 'relay_no_meta', name: 'Old', url: 'https://old.relay.hermes.internal', enabled: true, routeKind: 'relay' }];
+  const staleNoMetaCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayLogin: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_1', email: 'empty@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_1',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [],
+        },
+      }),
+    }),
+    getGatewayConfigs: () => staleNoMetaConfigs,
+    saveGatewayConfigs: (next) => {
+      staleNoMetaConfigs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: async () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  await staleNoMetaCtrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'empty@test.com', password: 'pw' });
+  assert.equal(staleNoMetaConfigs.length, 0);
+  await staleNoMetaCtrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'empty@test.com', password: 'pw' });
+  assert.equal(staleNoMetaConfigs.length, 0);
+
+  // Cache hydration error & stale cached read superseded by login
+  throwCached = true;
+  const errCacheCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayGetCachedAccountStatus: async () => {
+        if (throwCached) throw new Error('cache read failed');
+        return await new Promise((resolve) => {
+          staleRaceResolve = resolve;
+        });
+      },
+      relayLogin: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_1', email: 'fresh@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_1',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [],
+        },
+      }),
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  await errCacheCtrl.hydrateCachedStatus();
+  assert.equal(errCacheCtrl.getSnapshot().status, 'idle');
+
+  throwCached = false;
+  const slowCachePromise = errCacheCtrl.hydrateCachedStatus();
+  await errCacheCtrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'fresh@test.com', password: 'pw' });
+  staleRaceResolve({
+    loggedIn: false,
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    deviceId: 'dev_1',
+    clientPubKeyHex: 'aa'.repeat(32),
+    instances: [],
+  });
+  await slowCachePromise;
+  assert.equal(errCacheCtrl.getSnapshot().status, 'signed_in');
+  assert.equal(errCacheCtrl.getSnapshot().email, 'fresh@test.com');
+});

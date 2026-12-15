@@ -167,6 +167,8 @@ export interface SettingsDataService {
   getBotManagementSnapshot(): SettingsSnapshot['botManagement'];
   hasUnsavedBotDrafts(): boolean;
   getSettingsSnapshot(): SettingsSnapshot;
+  hydrateRelayAccount(): Promise<void>;
+  syncRelayAccount(): Promise<void>;
   ensureSettingsSectionData(section: SettingsSectionId, force?: boolean): void;
   createSettingsActions(): SettingsActions;
   /** 关闭设置中心的唯一出口（含脏稿拦截）；全局快捷键与标题栏都必须走这里。 */
@@ -1447,6 +1449,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     getBotManagementSnapshot,
     hasUnsavedBotDrafts,
     getSettingsSnapshot,
+    hydrateRelayAccount: () => relayController.hydrateCachedStatus(),
+    syncRelayAccount: () => relayController.syncInBackground(),
     ensureSettingsSectionData,
     createSettingsActions,
     requestSettingsExit,

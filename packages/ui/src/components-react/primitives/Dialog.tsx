@@ -59,7 +59,7 @@ export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrim
             'fixed z-50 grid w-full gap-4 border border-border-subtle bg-popover text-foreground shadow-window focus:outline-none',
             mobileSheet
               ? 'hf-dialog-sheet hf-sheet-in left-0 right-0 bottom-0 top-auto max-w-none rounded-window p-6'
-              : 'left-1/2 top-1/2 max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-window p-6 hf-modal-in',
+              : 'inset-0 m-auto h-fit max-w-lg rounded-window p-6 hf-modal-in',
             className,
           )}
           {...props}

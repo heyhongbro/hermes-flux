@@ -246,6 +246,8 @@ export function registerIpcHandlers(
         }),
     }),
   });
+  ipcMain.removeHandler('relay:account-cached-status');
+  ipcMain.handle('relay:account-cached-status', () => relayAccountService.getCachedStatus());
   ipcMain.removeHandler('relay:account-status');
   ipcMain.handle('relay:account-status', () => relayAccountService.getStatus());
   ipcMain.removeHandler('relay:account-login');

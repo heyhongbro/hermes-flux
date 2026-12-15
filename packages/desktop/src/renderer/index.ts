@@ -1438,6 +1438,8 @@ const appBootstrap = createAppBootstrap({
   getState: () => state, render: () => render(), getDesktopApi: () => desktopApi,
   getGatewayClient: resolveActiveClient,
   connect: () => bootstrapGwHandlers.connect(),
+  hydrateRelayAccount: () => settingsDataService.hydrateRelayAccount(),
+  syncRelayAccount: () => settingsDataService.syncRelayAccount(),
   restoreCacheToState: () => restoreCacheToState(), refreshProfilesFromServer: () => refreshProfilesFromServer(),
   onWakeOrRetry: (reason) => bootstrapGwHandlers.onWakeOrRetry(reason),
   onAppPause: foregroundSyncCoordinator.onAppPause,

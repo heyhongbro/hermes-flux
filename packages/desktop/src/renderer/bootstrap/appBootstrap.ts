@@ -488,6 +488,8 @@ export interface AppBootstrapDeps {
   getDesktopApi: () => HermesDesktopBridge | undefined;
   getGatewayClient: () => HermesGatewayClient | null;
   connect: () => void;
+  hydrateRelayAccount?: () => Promise<void>;
+  syncRelayAccount?: () => Promise<void> | void;
   restoreCacheToState: () => Promise<void>;
   refreshProfilesFromServer: () => Promise<void>;
   onWakeOrRetry?: (reason: string) => Promise<unknown> | void;
@@ -517,6 +519,8 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
     getDesktopApi,
     getGatewayClient,
     connect,
+    hydrateRelayAccount,
+    syncRelayAccount,
     restoreCacheToState,
     refreshProfilesFromServer,
     onWakeOrRetry,
@@ -721,17 +725,22 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
       }
     }
 
-    state.password = await hydrateSingleGatewaySecret({
-      gatewayUrl: state.gatewayUrl,
-      username: state.username,
-      gatewayId: state.activeGatewayId,
-      initialPassword: state.password,
-      storage: typeof localStorage !== 'undefined' ? localStorage : null,
-      secretBridge: desktopApi,
-    });
+    const [hydratedPassword] = await Promise.all([
+      hydrateSingleGatewaySecret({
+        gatewayUrl: state.gatewayUrl,
+        username: state.username,
+        gatewayId: state.activeGatewayId,
+        initialPassword: state.password,
+        storage: typeof localStorage !== 'undefined' ? localStorage : null,
+        secretBridge: desktopApi,
+      }),
+      hydrateRelayAccount?.(),
+    ]);
+    state.password = hydratedPassword;
 
     await restoreCacheToState();
     connect();
+    void syncRelayAccount?.();
 
     setupGlobalEventListeners();
   }

@@ -33,6 +33,29 @@ export function GatewayCloudAccountCard({
 }: GatewayCloudAccountCardProps): React.ReactElement {
   const [logoutOpen, setLogoutOpen] = React.useState(false);
   const [busyLogout, setBusyLogout] = React.useState(false);
+
+  if (relayAccount?.status === 'idle') {
+    return (
+      <div
+        className="hf-gw-cloud-card flex items-center gap-3 rounded-window border border-border-subtle bg-card px-4 py-3 shadow-card"
+        data-testid="gateway-cloud-checking-card"
+      >
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-card badge-tint-cloud">
+          <Cloud size={17} aria-hidden="true" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-body font-semibold text-foreground truncate">
+            {t('settings.gatewayCloudPitchTitle')}
+          </span>
+          <span className="inline-flex items-center gap-2 text-caption text-muted-foreground">
+            <RefreshCw size={12} className="shrink-0 animate-spin" aria-hidden="true" />
+            <span>{t('settings.gatewayCloudCheckingStatus')}</span>
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   const signedIn = relayAccount?.status === 'signed_in';
 
   if (!signedIn) {

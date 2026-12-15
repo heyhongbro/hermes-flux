@@ -49,6 +49,8 @@ export interface SettingsRelayControllerDeps {
 }
 
 export interface SettingsRelayController {
+  hydrateCachedStatus(): Promise<void>;
+  syncInBackground(): Promise<void>;
   ensureLoaded(force?: boolean): Promise<void>;
   getSnapshot(): RelayAccountSnapshot;
   upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']>;
@@ -79,6 +81,7 @@ export function createSettingsRelayController(
     busy: false,
   };
   let loadedOnce = false;
+  let statusVersion = 0;
   let refreshInFlight: Promise<void> | null = null;
   let bindingCode: RelayBindingCodeView | null = null;
 
@@ -90,6 +93,7 @@ export function createSettingsRelayController(
   }
 
   function applyStatusView(view: RelayAccountStatusView): void {
+    statusVersion += 1;
     if (!view.loggedIn) {
       bindingCode = null;
     }
@@ -145,66 +149,35 @@ export function createSettingsRelayController(
     };
   }
 
-  async function syncCloudInstancesToGateways(
+  function findMatchingGatewayConfig(
+    configs: readonly GatewayInstanceConfig[],
+    inst: RelayAccountInstance,
+  ): GatewayInstanceConfig | undefined {
+    const entryId = `relay_${inst.instanceId}`;
+    const byEntry = configs.find((c) => c.id === entryId);
+    if (byEntry) return byEntry;
+    if (inst.installId) {
+      const byInstall = configs.find((c) => c.installId && c.installId === inst.installId);
+      if (byInstall) return byInstall;
+    }
+    if ((inst.endpoints?.length ?? 0) > 0) {
+      return configs.find((c) => {
+        const normUrl = c.url.trim().replace(/\/+$/, '');
+        return Boolean(normUrl && inst.endpoints!.some((ep) => ep.url.trim().replace(/\/+$/, '') === normUrl));
+      });
+    }
+    return undefined;
+  }
+
+  async function mergeCloudInstancesIntoConfigs(
+    initialConfigs: readonly GatewayInstanceConfig[],
     instances: readonly RelayAccountInstance[],
-    options: { autoConnect: boolean; notifyToast?: boolean; reconnectInstanceId?: string },
-  ): Promise<void> {
-    let nextConfigs = deps.getGatewayConfigs();
-    const activeInstanceIds = new Set(instances.map((i) => i.instanceId));
-    const staleConfigs = nextConfigs.filter(
-      (c) =>
-        (c.routeKind === 'relay' || c.id.startsWith('relay_')) &&
-        !activeInstanceIds.has(c.relay?.instanceId || c.id.replace(/^relay_/, '')),
-    );
-    const staleIds = staleConfigs.map((c) => c.id);
-    if (instances.length === 0 && staleIds.length === 0) return;
-
+  ): Promise<GatewayInstanceConfig[]> {
     const state = deps.getState();
-    if (
-      nextConfigs.length === 0 &&
-      state.gatewayUrl?.trim() &&
-      !isRelaySyntheticUrl(state.gatewayUrl)
-    ) {
-      const cleanUrl = state.gatewayUrl.trim();
-      const cleanUser = (state.username || '').trim();
-      nextConfigs = [
-        {
-          id: DEFAULT_CACHE_GATEWAY_ID,
-          name: deriveGatewayShortLabel('', cleanUrl),
-          url: cleanUrl,
-          enabled: true,
-          routeKind: 'direct',
-          ...(cleanUser ? { username: cleanUser } : {}),
-        },
-      ];
-    }
-
-    if (staleIds.length > 0) {
-      const staleSet = new Set(staleIds);
-      nextConfigs = nextConfigs.filter((c) => !staleSet.has(c.id));
-      const desktopApi = deps.getDesktopApi();
-      for (const stale of staleConfigs) {
-        if (stale.relay?.instanceId) {
-          await desktopApi?.relayDisconnectInstance?.(stale.relay.instanceId);
-        }
-      }
-    }
-
+    let nextConfigs = [...initialConfigs];
     for (const inst of instances) {
       const entryId = `relay_${inst.instanceId}`;
-      const byEntry = nextConfigs.find((c) => c.id === entryId);
-      const byInstall =
-        !byEntry && inst.installId
-          ? nextConfigs.find((c) => c.installId && c.installId === inst.installId)
-          : undefined;
-      const byUrl =
-        !byEntry && !byInstall && (inst.endpoints?.length ?? 0) > 0
-          ? nextConfigs.find((c) => {
-              const normUrl = c.url.trim().replace(/\/+$/, '');
-              return Boolean(normUrl && inst.endpoints!.some((ep) => ep.url.trim().replace(/\/+$/, '') === normUrl));
-            })
-          : undefined;
-      const existing = byEntry ?? byInstall ?? byUrl;
+      const existing = findMatchingGatewayConfig(nextConfigs, inst);
       if (existing && existing.id !== entryId) {
         nextConfigs = nextConfigs.filter((c) => c.id !== existing.id);
       }
@@ -279,6 +252,69 @@ export function createSettingsRelayController(
       }
       nextConfigs = upsertGatewayConfig(nextConfigs, nextEntry);
     }
+    return nextConfigs;
+  }
+
+  async function seedMissingCloudConfigsLocally(instances: readonly RelayAccountInstance[]): Promise<void> {
+    const current = deps.getGatewayConfigs();
+    const missing = instances.filter((inst) => !findMatchingGatewayConfig(current, inst));
+    if (missing.length === 0) return;
+    const nextConfigs = await mergeCloudInstancesIntoConfigs(current, missing);
+    reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
+  }
+
+  async function syncCloudInstancesToGateways(
+    instances: readonly RelayAccountInstance[],
+    options: {
+      autoConnect: boolean;
+      onlyConnectNew?: boolean;
+      notifyToast?: boolean;
+      reconnectInstanceId?: string;
+    },
+  ): Promise<void> {
+    let nextConfigs = deps.getGatewayConfigs();
+    const prevConfigIds = new Set(nextConfigs.map((c) => c.id));
+    const activeInstanceIds = new Set(instances.map((i) => i.instanceId));
+    const staleConfigs = nextConfigs.filter(
+      (c) =>
+        (c.routeKind === 'relay' || c.id.startsWith('relay_')) &&
+        !activeInstanceIds.has(c.relay?.instanceId || c.id.replace(/^relay_/, '')),
+    );
+    const staleIds = staleConfigs.map((c) => c.id);
+    if (instances.length === 0 && staleIds.length === 0) return;
+
+    const state = deps.getState();
+    if (
+      nextConfigs.length === 0 &&
+      state.gatewayUrl?.trim() &&
+      !isRelaySyntheticUrl(state.gatewayUrl)
+    ) {
+      const cleanUrl = state.gatewayUrl.trim();
+      const cleanUser = (state.username || '').trim();
+      nextConfigs = [
+        {
+          id: DEFAULT_CACHE_GATEWAY_ID,
+          name: deriveGatewayShortLabel('', cleanUrl),
+          url: cleanUrl,
+          enabled: true,
+          routeKind: 'direct',
+          ...(cleanUser ? { username: cleanUser } : {}),
+        },
+      ];
+    }
+
+    if (staleIds.length > 0) {
+      const staleSet = new Set(staleIds);
+      nextConfigs = nextConfigs.filter((c) => !staleSet.has(c.id));
+      const desktopApi = deps.getDesktopApi();
+      for (const stale of staleConfigs) {
+        if (stale.relay?.instanceId) {
+          await desktopApi?.relayDisconnectInstance?.(stale.relay.instanceId);
+        }
+      }
+    }
+
+    nextConfigs = await mergeCloudInstancesIntoConfigs(nextConfigs, instances);
 
     reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
 
@@ -290,10 +326,13 @@ export function createSettingsRelayController(
         return Boolean(cfg && cfg.enabled !== false);
       });
 
+    const filteredAutoConnectIds = options.onlyConnectNew
+      ? onlineConnectIds.filter((id) => !prevConfigIds.has(id))
+      : onlineConnectIds;
     const reconnectId = options.reconnectInstanceId ? `relay_${options.reconnectInstanceId}` : undefined;
     const reconnectCfg = reconnectId ? nextConfigs.find((c) => c.id === reconnectId) : undefined;
     const reconnectTarget = reconnectCfg && reconnectCfg.enabled !== false ? [reconnectCfg.id] : [];
-    const connectTargets = options.autoConnect ? onlineConnectIds : reconnectTarget;
+    const connectTargets = options.autoConnect ? filteredAutoConnectIds : reconnectTarget;
     if (staleIds.length === 0 && connectTargets.length === 0) return;
 
     if (nextConfigs.length === 0) {
@@ -326,15 +365,39 @@ export function createSettingsRelayController(
     }
   }
 
-  async function refreshStatus(): Promise<void> {
+  async function hydrateCachedStatus(): Promise<void> {
+    const desktopApi = deps.getDesktopApi();
+    if (!desktopApi?.relayGetCachedAccountStatus || snapshot.status !== 'idle') return;
+    const startVersion = statusVersion;
+    try {
+      const view = await desktopApi.relayGetCachedAccountStatus();
+      if (statusVersion !== startVersion || snapshot.status !== 'idle') return;
+      applyStatusView(view);
+      if (view.loggedIn && !view.error && view.instances.length > 0) {
+        await seedMissingCloudConfigsLocally(view.instances);
+      }
+      deps.render();
+    // gate-degrade: 启动本地缓存水合失败时安全保留 idle，交由在线刷新兜底
+    } catch {
+      // ignore cache hydration failure
+    }
+  }
+
+  function isSignedOutSnapshot(): boolean {
+    return snapshot.status === 'signed_out';
+  }
+
+  async function refreshStatus(options?: { onlyConnectNew?: boolean }): Promise<void> {
     if (refreshInFlight) return refreshInFlight;
     const desktopApi = deps.getDesktopApi();
     if (!desktopApi?.relayGetAccountStatus) return;
+    const startVersion = statusVersion;
     const task = (async (): Promise<void> => {
       snapshot = { ...snapshot, busy: true, error: undefined };
       deps.render();
       try {
         const view = await desktopApi.relayGetAccountStatus!();
+        if (statusVersion !== startVersion) return;
         applyStatusView(view);
         loadedOnce = true;
         if (view.loggedIn && !view.error) {
@@ -348,13 +411,17 @@ export function createSettingsRelayController(
               !activeIds.has(`relay_${c.relay?.instanceId || c.id.replace(/^relay_/, '')}`),
           );
           if (hasMissingCloud || hasStaleCloud) {
-            await syncCloudInstancesToGateways(view.instances, { autoConnect: true });
+            await syncCloudInstancesToGateways(view.instances, {
+              autoConnect: true,
+              ...(options?.onlyConnectNew ? { onlyConnectNew: true } : {}),
+            });
           }
         }
       } catch (err) {
+        if (statusVersion !== startVersion) return;
         snapshot = {
           ...snapshot,
-          status: 'signed_out',
+          status: snapshot.status === 'signed_in' ? 'signed_in' : 'signed_out',
           busy: false,
           error: err instanceof Error ? err.message : String(err),
         };
@@ -365,6 +432,18 @@ export function createSettingsRelayController(
     })();
     refreshInFlight = task;
     return task;
+  }
+
+  async function ensureLoaded(force = false): Promise<void> {
+    if (loadedOnce && !force) return;
+    if (!force && snapshot.status === 'idle' && !refreshInFlight && deps.getDesktopApi()?.relayGetCachedAccountStatus) {
+      await hydrateCachedStatus();
+      if (isSignedOutSnapshot()) {
+        loadedOnce = true;
+        return;
+      }
+    }
+    await refreshStatus();
   }
 
   async function pushLocalDirectToCloud(instances: readonly RelayAccountInstance[]): Promise<RelayAccountInstance[]> {
@@ -429,16 +508,19 @@ export function createSettingsRelayController(
     authFn: () => Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>,
     fallbackErrorKey: I18nKey,
   ): Promise<{ ok: boolean; message?: string }> {
+    statusVersion += 1;
     snapshot = { ...snapshot, busy: true, error: undefined };
     deps.render();
     const res = await authFn();
     if (!res.ok || !res.status) {
+      statusVersion += 1;
       const msg = res.error || deps.t(fallbackErrorKey);
       snapshot = { ...snapshot, busy: false, error: msg };
       deps.render();
       return { ok: false, message: msg };
     }
     applyStatusView(res.status);
+    loadedOnce = true;
     const mergedInstances = await pushLocalDirectToCloud(res.status.instances);
     await syncCloudInstancesToGateways(mergedInstances, {
       autoConnect: true,
@@ -449,10 +531,18 @@ export function createSettingsRelayController(
   }
 
   return {
-    async ensureLoaded(force = false): Promise<void> {
-      if (loadedOnce && !force) return;
-      await refreshStatus();
+    hydrateCachedStatus,
+
+    async syncInBackground(): Promise<void> {
+      if (snapshot.status === 'signed_out') {
+        loadedOnce = true;
+        return;
+      }
+      if (loadedOnce) return;
+      await refreshStatus({ onlyConnectNew: true });
     },
+
+    ensureLoaded,
 
     getSnapshot(): RelayAccountSnapshot {
       if (snapshot.bindingCode && snapshot.bindingCode.expiresAtMs <= Date.now()) {
@@ -731,7 +821,9 @@ export function createSettingsRelayController(
             resetStateForZeroGateways(deps.getState());
           }
         }
+        statusVersion += 1;
         bindingCode = null;
+        loadedOnce = true;
         snapshot = {
           status: 'signed_out',
           controlPlaneUrl: snapshot.controlPlaneUrl,

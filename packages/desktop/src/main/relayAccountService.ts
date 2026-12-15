@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import {
   base64ToBytes,
+  buildCachedRelayAccountStatus,
+  buildOfflineRelayAccountStatus,
+  buildRelayAccountStatusFromOverview,
   buildRelaySyntheticOrigin,
   bytesToHex,
   createRelayAccountClient,
@@ -11,18 +14,21 @@ import {
   normalizeControlPlaneUrl,
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
+  parseRelayAccountCache,
   parseRelaySyntheticOrigin,
+  RELAY_ACCOUNT_CACHE_SECRET_KEY,
   RelayAccountError,
+  serializeRelayAccountCache,
   type BinaryWsTransportFactory,
   type GatewayEndpointConfig,
   type GatewayRoutePolicy,
   type IRpcSocket,
   type RelayAccountClient,
-  type RelayAccountDevice,
-  type RelayAccountInstance,
-  type RelayAccountUser,
+  type RelayAccountStatusView,
   type RelayLoginResult,
-  type RelayUsageSummary,
+  type StoredRelayAccountCache,
+  type StoredRelayAccountSession,
+  type StoredRelayClientIdentity,
 } from '@hermes-flux/core';
 import { createNodeBinaryWsTransport } from './nodeBinaryWsTransport.js';
 import type { OtpChallengeSolver } from './otpChallengeWindow.js';
@@ -38,33 +44,9 @@ function resolveDefaultControlPlaneUrl(): string {
   return override || DEFAULT_RELAY_CONTROL_PLANE_URL;
 }
 
-interface StoredClientIdentity {
-  deviceId: string;
-  privKeyHex: string;
-  pubKeyHex: string;
-}
-
-interface StoredAccountSession {
-  controlPlaneUrl: string;
-  sessionToken: string;
-  userId: string;
-  email: string;
-  displayName: string | null;
-  policyId: string;
-  expiresAtMs: number;
-}
-
-export interface RelayAccountStatusView {
-  readonly loggedIn: boolean;
-  readonly controlPlaneUrl: string;
-  readonly user?: RelayAccountUser;
-  readonly deviceId: string;
-  readonly clientPubKeyHex: string;
-  readonly instances: readonly RelayAccountInstance[];
-  readonly usage?: RelayUsageSummary;
-  readonly devices?: readonly RelayAccountDevice[];
-  readonly error?: string;
-}
+type StoredClientIdentity = StoredRelayClientIdentity;
+type StoredAccountSession = StoredRelayAccountSession;
+export type { RelayAccountStatusView };
 
 export interface RelayConnectResult {
   readonly ok: boolean;
@@ -85,6 +67,7 @@ export interface RelayRpcEventPayload {
 }
 
 export interface DesktopRelayAccountService {
+  getCachedStatus(): Promise<RelayAccountStatusView>;
   getStatus(): Promise<RelayAccountStatusView>;
   login(input: {
     controlPlaneUrl?: string;
@@ -224,6 +207,31 @@ export function createDesktopRelayAccountService(deps: {
     return parseJsonSafe<StoredAccountSession>(await store.getSecret(RELAY_SESSION_SECRET_KEY));
   }
 
+  async function readStoredAccountCache(): Promise<StoredRelayAccountCache | null> {
+    const store = deps.getSecretStore();
+    return parseRelayAccountCache(await store.getSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY));
+  }
+
+  async function writeStoredAccountCache(view: RelayAccountStatusView, userId: string): Promise<void> {
+    const payload = serializeRelayAccountCache({
+      controlPlaneUrl: view.controlPlaneUrl,
+      userId,
+      user: view.user,
+      instances: view.instances,
+      usage: view.usage,
+      devices: view.devices,
+    });
+    await deps.getSecretStore().setSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY, payload);
+  }
+
+  async function clearStoredSession(): Promise<void> {
+    const store = deps.getSecretStore();
+    await Promise.all([
+      store.deleteSecret(RELAY_SESSION_SECRET_KEY),
+      store.deleteSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY),
+    ]);
+  }
+
   interface PinnedGwKeyEntry {
     gwPubKeyHex: string;
     keyEpoch: number;
@@ -329,64 +337,43 @@ export function createDesktopRelayAccountService(deps: {
     identity: StoredClientIdentity,
   ): Promise<RelayAccountStatusView> {
     if (!session) {
-      return {
-        loggedIn: false,
-        controlPlaneUrl: resolveDefaultControlPlaneUrl(),
-        deviceId: identity.deviceId,
-        clientPubKeyHex: identity.pubKeyHex,
-        instances: [],
-        devices: [],
-      };
+      return buildCachedRelayAccountStatus({
+        session: null,
+        identity,
+        cache: null,
+        defaultControlPlaneUrl: resolveDefaultControlPlaneUrl(),
+      });
     }
     try {
       const me = await accountClient.getMe({
         controlPlaneUrl: session.controlPlaneUrl,
         sessionToken: session.sessionToken,
       });
-      return {
-        loggedIn: true,
+      const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
-        user: me.user,
-        deviceId: identity.deviceId,
-        clientPubKeyHex: identity.pubKeyHex,
-        instances: (me.instances ?? []).map((inst) => ({
-          ...inst,
-          devices: Array.isArray(inst.devices) ? inst.devices : [],
-        })),
-        usage: me.usage,
-        devices: Array.isArray(me.devices) ? me.devices : [],
-      };
+        identity,
+        overview: me,
+      });
+      await writeStoredAccountCache(view, session.userId);
+      return view;
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {
-        await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
-        return {
-          loggedIn: false,
-          controlPlaneUrl: session.controlPlaneUrl,
-          deviceId: identity.deviceId,
-          clientPubKeyHex: identity.pubKeyHex,
-          instances: [],
-          devices: [],
-        };
+        await clearStoredSession();
+        return buildCachedRelayAccountStatus({
+          session: null,
+          identity,
+          cache: null,
+          defaultControlPlaneUrl: session.controlPlaneUrl,
+        });
       }
       const msg = err instanceof Error ? err.message : String(err);
-      return {
-        loggedIn: true,
-        controlPlaneUrl: session.controlPlaneUrl,
-        user: {
-          userId: session.userId,
-          email: session.email,
-          displayName: session.displayName,
-          policyId: session.policyId,
-          disabled: false,
-          hasPassword: true,
-          createdAtMs: 0,
-        },
-        deviceId: identity.deviceId,
-        clientPubKeyHex: identity.pubKeyHex,
-        instances: [],
-        devices: [],
+      const cache = await readStoredAccountCache();
+      return buildOfflineRelayAccountStatus({
+        session,
+        identity,
+        cache,
         error: msg,
-      };
+      });
     }
   }
 
@@ -428,7 +415,7 @@ export function createDesktopRelayAccountService(deps: {
 
   async function handleAuthMutationError(err: unknown): Promise<{ ok: false; error: string }> {
     if (isUnauthorizedRelayError(err)) {
-      await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+      await clearStoredSession();
     }
     return {
       ok: false,
@@ -463,6 +450,20 @@ export function createDesktopRelayAccountService(deps: {
   }
 
   return {
+    async getCachedStatus() {
+      const [identity, session, cache] = await Promise.all([
+        ensureClientIdentity(),
+        readStoredSession(),
+        readStoredAccountCache(),
+      ]);
+      return buildCachedRelayAccountStatus({
+        session,
+        identity,
+        cache,
+        defaultControlPlaneUrl: resolveDefaultControlPlaneUrl(),
+      });
+    },
+
     async getStatus() {
       const [identity, session] = await Promise.all([
         ensureClientIdentity(),
@@ -649,7 +650,7 @@ export function createDesktopRelayAccountService(deps: {
           // ignore remote logout error
         }
       }
-      await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+      await clearStoredSession();
       closeAllRpcSockets();
       activePopMeta.clear();
       connectingByInstance.clear();
@@ -793,7 +794,7 @@ export function createDesktopRelayAccountService(deps: {
           };
         } catch (err) {
           if (isUnauthorizedRelayError(err)) {
-            await deps.getSecretStore().deleteSecret(RELAY_SESSION_SECRET_KEY);
+            await clearStoredSession();
           }
           return {
             ok: false,

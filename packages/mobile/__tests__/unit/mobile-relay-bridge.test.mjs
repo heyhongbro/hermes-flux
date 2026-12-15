@@ -1362,3 +1362,93 @@ test('TC-SW-P0-06: Mobile OTP step-up challenge: parseChallengeDeepLink, solver 
   assert.equal(docCalls[0].locale, 'en-US');
   assert.equal(docCalls[1].locale, undefined);
 });
+
+test('MobileRelayAccountService.getCachedStatus restores cached account & instances without calling getMe and clears on 401/logout', async () => {
+  const filesystem = createMemoryFilesystem();
+  const { createMobileRelayAccountService } = await import('../../dist/capacitor-bridge.mjs');
+  let getMeCalls = 0;
+  let getMeMode = 'normal';
+
+  const svc = createMobileRelayAccountService({
+    relayBridge: createMobileRelayBridge(),
+    secretStore: {
+      getSecret: async (k) => filesystem.files.get(k) ?? null,
+      setSecret: async (k, v) => { filesystem.files.set(k, v); return true; },
+      deleteSecret: async (k) => filesystem.files.delete(k),
+    },
+    accountClient: {
+      login: async () => ({
+        ok: true,
+        user: {
+          userId: 'u_mob_cache',
+          email: 'mobcache@test.com',
+          displayName: 'Mobile User',
+          policyId: 'default',
+          disabled: false,
+          hasPassword: true,
+          createdAtMs: 1,
+        },
+        sessionToken: 'mob_cache_tok',
+        expiresAtMs: Date.now() + 60_000,
+      }),
+      getMe: async () => {
+        getMeCalls += 1;
+        if (getMeMode === 'outage') {
+          throw new RelayAccountError('cp unavailable', 503);
+        }
+        if (getMeMode === 'unauthorized') {
+          throw new RelayAccountError('expired', 401);
+        }
+        return {
+          ok: true,
+          user: {
+            userId: 'u_mob_cache',
+            email: 'mobcache@test.com',
+            displayName: 'Mobile User',
+            policyId: 'default',
+            disabled: false,
+            hasPassword: true,
+            createdAtMs: 1,
+          },
+          instances: [
+            {
+              instanceId: 'inst_mob_c1',
+              hostname: 'mob-gw',
+              gwPubKeyHex: '55'.repeat(32),
+              activePopId: 'pop-1',
+              standbyPopId: null,
+              activePopRegion: 'us-east',
+              activePopHealthy: true,
+              online: true,
+              devices: [],
+            },
+          ],
+          devices: [],
+        };
+      },
+      logout: async () => ({ ok: true }),
+    },
+  });
+
+  const before = await svc.getCachedStatus();
+  assert.equal(before.loggedIn, false);
+  assert.equal(getMeCalls, 0);
+
+  await svc.login({ email: 'mobcache@test.com', password: 'pw' });
+  const callsAfterLogin = getMeCalls;
+  const cached = await svc.getCachedStatus();
+  assert.equal(getMeCalls, callsAfterLogin);
+  assert.equal(cached.loggedIn, true);
+  assert.equal(cached.user?.email, 'mobcache@test.com');
+  assert.equal(cached.instances.length, 1);
+
+  getMeMode = 'outage';
+  const outage = await svc.getStatus();
+  assert.equal(outage.loggedIn, true);
+  assert.equal(outage.instances.length, 1);
+
+  await svc.logout();
+  const afterLogout = await svc.getCachedStatus();
+  assert.equal(afterLogout.loggedIn, false);
+  assert.equal(afterLogout.instances.length, 0);
+});

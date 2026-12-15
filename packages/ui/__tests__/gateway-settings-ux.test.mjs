@@ -463,6 +463,23 @@ test('Dialog mobileSheet renders bottom-sheet data attribute and grab handle pil
   );
   assert.match(sheetHtml, /data-mobile-sheet="true"/);
   assert.match(sheetHtml, /hf-dialog-sheet-handle/);
+
+  const centeredHtml = renderToStaticMarkup(
+    React.createElement(
+      Dialog,
+      { open: true },
+      React.createElement(
+        DialogContent,
+        { portal: false },
+        React.createElement(DialogTitle, null, 'Centered'),
+      ),
+    ),
+  );
+  assert.match(centeredHtml, /\binset-0\b/);
+  assert.match(centeredHtml, /\bm-auto\b/);
+  assert.match(centeredHtml, /\bh-fit\b/);
+  assert.equal(centeredHtml.includes('-translate-x-1/2'), false);
+  assert.equal(centeredHtml.includes('-translate-y-1/2'), false);
 });
 
 test('GatewayCloudAccountCard renders logout impact breakdown', () => {
@@ -1194,6 +1211,26 @@ test('Step 1 branch closeout: Onboarding step back, CloudCard logout fail, Direc
     mobileNavs.at(-1)?.onBack?.();
     rmPanel.rerender();
     rmPanel.unmount();
+
+    // GatewayCloudAccountCard: idle status renders checking card instead of signed-out login pitch
+    const idleHtml = renderToStaticMarkup(
+      React.createElement(GatewayCloudAccountCard, {
+        relayAccount: {
+          status: 'idle',
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          instances: [],
+          busy: false,
+        },
+        syncedGatewayCount: 0,
+        onlineRelayCount: 0,
+        onOpenCloudLogin: () => {},
+        onRefresh: () => {},
+        onOpenDevices: () => {},
+        onLogout: () => {},
+      }),
+    );
+    assert.match(idleHtml, /data-testid="gateway-cloud-checking-card"/);
+    assert.equal(idleHtml.includes('data-testid="gateway-cloud-pitch-card"'), false);
   } finally {
     t.mock.timers.reset();
   }

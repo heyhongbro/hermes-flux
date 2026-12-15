@@ -673,6 +673,30 @@ test('AppBootstrap: hermes_flux_gateways_v1 为 [] 时禁止复活默认网关�
     assert.equal(s2.gatewayUrl, 'http://127.0.0.1:9999');
     assert.equal(loadGatewayConfigs(freshLs).length, 1);
     assert.deepEqual(order, ['restored', 'connected']);
+
+    // Startup sequence hydrates relay account locally BEFORE restoreCacheToState & connect, then triggers background sync after connect
+    const bootOrder = [];
+    let resolveSync;
+    const { deps: d3 } = createMockDeps();
+    d3.hydrateRelayAccount = async () => {
+      await Promise.resolve();
+      bootOrder.push('relay-hydrated');
+    };
+    d3.restoreCacheToState = async () => {
+      bootOrder.push('cache-restored');
+    };
+    d3.connect = () => {
+      bootOrder.push('connected');
+    };
+    d3.syncRelayAccount = () => {
+      bootOrder.push('relay-sync-started');
+      return new Promise((r) => {
+        resolveSync = r;
+      });
+    };
+    await createAppBootstrap(d3).init();
+    assert.deepEqual(bootOrder, ['relay-hydrated', 'cache-restored', 'connected', 'relay-sync-started']);
+    resolveSync?.();
   } finally {
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
     else delete globalThis.localStorage;

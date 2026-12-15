@@ -135,6 +135,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   /** 清理指定网关 origin 的主进程会话 Cookie */
   clearGatewayCookie?: (originOrUrl: string) => Promise<boolean>;
   /** 云端中继账号与 E2EE 隧道管理 */
+  relayGetCachedAccountStatus?: () => Promise<import('../main/relayAccountService.js').RelayAccountStatusView>;
   relayGetAccountStatus?: () => Promise<import('../main/relayAccountService.js').RelayAccountStatusView>;
   relayLogin?: (input: {
     controlPlaneUrl?: string;
@@ -287,6 +288,7 @@ const bridge: HermesDesktopBridge = {
     return () => ipcRenderer.removeListener('update:state-changed', handler);
   },
   clearGatewayCookie: (originOrUrl: string) => ipcRenderer.invoke('gateway:clear-cookie', originOrUrl),
+  relayGetCachedAccountStatus: () => ipcRenderer.invoke('relay:account-cached-status'),
   relayGetAccountStatus: () => ipcRenderer.invoke('relay:account-status'),
   relayLogin: (input) => ipcRenderer.invoke('relay:account-login', input),
   relayRequestOtp: (input) => ipcRenderer.invoke('relay:request-otp', input),
