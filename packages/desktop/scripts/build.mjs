@@ -421,6 +421,7 @@ async function buildAll() {
       'learningService',
       'automationService',
       'automationMount',
+      'artifactsMount',
       'sessionStatusService',
       'statusIntegration',
       'conversationOrgCoordinator',

@@ -120,6 +120,7 @@ import { createMobileShellCoordinator } from './mobile/mobileShellCoordinator.js
 import { createDropdownKeybindController } from './dropdownKeybindController.js';
 import { createAutomationService } from './services/automationService.js';
 import { createAutomationMountController, prefillDesktopAutomationCommand } from './services/automationMount.js';
+import { createArtifactsMountController } from './services/artifactsMount.js';
 import type { HermesDesktopBridge } from '../preload/index.js';
 import {
   LOG_LEVEL_STORAGE_KEY,
@@ -1081,7 +1082,7 @@ const renderCoordinator = createRenderCoordinator({
   getLeftRailSnapshot: () => getLeftRailSnapshot(), createLeftRailActions: () => createLeftRailActions(),
   getPromptNavigatorSnapshot: () => getPromptNavigatorSnapshot(), createPromptNavigatorActions: () => createPromptNavigatorActions(),
   setPromptNavigatorUpdateHandler: (handler) => promptNavigatorManager.setUpdateHandler(handler), rebuildPromptEntries: () => rebuildPromptEntries(), syncPromptNavigatorMeta: () => syncPromptNavigatorMeta(),
-  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), syncReactAutomation: () => automationMount.syncDesktopHost(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
+  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), syncReactAutomation: () => automationMount.syncDesktopHost(), syncReactArtifacts: () => artifactsMount.syncDesktopHost(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   syncAgentPresenceHost: () => syncAgentPresenceHost(), syncInteractiveHosts: () => interactiveWiring?.syncHosts(), syncAgentPresence: () => syncAgentPresence(),
   captureStreamAnchor: () => captureStreamAnchor(), applyStreamAnchor: (anchor, pin) => applyStreamAnchor(anchor, pin), stabilizeStreamAnchor: (anchor) => stabilizeStreamAnchor(anchor),
   isStreamNearBottom: (stream) => isStreamNearBottom(stream), syncStreamBottomInset: () => syncStreamBottomInset(), settleInitialBottom: () => settleInitialBottom(), bindEvents: () => bindEvents(),
@@ -1265,6 +1266,14 @@ const fileViewerService = createFileViewerService({
   onMobileOpenFile: async (p, u) => { if (!renderCoordinator.isMobileShellActive()) return false; await mobileShellCoordinator.openFileInReader(p, u); return true; },
   onOpenMediaLightbox: renderCoordinator.openMediaLightbox, resolveMediaUrl: mediaResolver.resolveMediaUrl, getSessionDeliverables: deliverableCoordinator.getSessionDeliverables,
   onAutomationTabOpened: () => { automationService.openDashboard(); }, onAutomationTabClosed: () => { state.isAutomationOpen = false; },
+});
+const artifactsMount = createArtifactsMountController({
+  getState: () => state,
+  render,
+  getSessionDeliverables: deliverableCoordinator.getSessionDeliverables,
+  resolveMediaUrl: (filePath, gatewayId) =>
+    mediaResolver.resolveMediaUrl(filePath, gatewayId ? { gatewayId } : undefined),
+  fileViewerService,
 });
 syncFileViewerScope = () => fileViewerService.syncConversationScope();
 const handleOpenFilePreview = fileViewerService.handleOpenFilePreview;

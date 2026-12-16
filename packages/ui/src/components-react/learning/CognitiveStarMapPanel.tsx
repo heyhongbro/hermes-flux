@@ -21,12 +21,14 @@ import {
   type LearningLoadState,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
-import type { SettingsActions } from '../settings/settingsModel.js';
-import { CognitiveSkillList } from './CognitiveSkillList.js';
+import {
+  CognitiveSkillList,
+} from './CognitiveSkillList.js';
 import { CognitiveStarMapCanvas, type StarMapFocusRequest } from './CognitiveStarMapCanvas.js';
 import {
   ConstellationNodeDetailDialog,
   type RelatedSkillChip,
+  type SkillInspectHandler,
 } from './ConstellationNodeDetailDialog.js';
 
 export interface CognitiveStarMapPanelProps {
@@ -41,7 +43,7 @@ export interface CognitiveStarMapPanelProps {
   onSelectNodeDetail: (id: string, profile?: string) => void;
   onSaveEdit?: (id: string, content: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onDeleteNode?: (id: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
-  onInspectSkill?: SettingsActions['onInspectSkill'];
+  onInspectSkill?: SkillInspectHandler;
   onCopyText?: (text: string) => void;
   onNotify?: (message: string) => void;
   footerHint?: string;

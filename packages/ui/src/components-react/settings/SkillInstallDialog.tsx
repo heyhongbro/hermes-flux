@@ -1,13 +1,12 @@
 import * as React from 'react';
-import { Check, Download, Search, X } from 'lucide-react';
+import { Check, Download, Search } from 'lucide-react';
 import type { SkillHubSearchResult } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
-import { Tooltip } from '../primitives/Tooltip.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import type { SettingsActionResult } from './settingsModel.js';
 
 /**
@@ -136,42 +135,23 @@ export function SkillInstallDialog({
   const { data } = state;
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next && !installingId) onClose();
       }}
-    >
-      <DialogContent
-        portal={false}
-        data-skill-install-dialog="true"
-        className="flex max-h-modal-md w-full max-w-2xl flex-col gap-0 overflow-hidden rounded-window p-0"
-      >
-        <div className="flex shrink-0 items-start justify-between gap-4 px-5 pb-2 pt-5">
-          <div className="min-w-0">
-            <DialogTitle className="text-section font-semibold text-foreground">{t('bot.skillHubTitle')}</DialogTitle>
-            <DialogDescription className="mt-1 text-caption text-muted-foreground">
-              {t('bot.skillHubDesc')}
-            </DialogDescription>
-          </div>
-          <Tooltip content={t('settings.close')} placement="bottom">
-            <span className="inline-flex shrink-0">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                disabled={Boolean(installingId)}
-                aria-label={t('settings.close')}
-                onClick={onClose}
-              >
-                <X aria-hidden="true" className="size-4" />
-              </Button>
-            </span>
-          </Tooltip>
-        </div>
-
+      onClose={onClose}
+      closeDisabled={Boolean(installingId)}
+      portal={false}
+      size="2xl"
+      maxHeight="md"
+      contentDataAttrs={{ 'data-skill-install-dialog': 'true' }}
+      bodyDataAttrs={{ 'data-skill-install-scroll': 'true' }}
+      title={t('bot.skillHubTitle')}
+      description={t('bot.skillHubDesc')}
+      subHeader={
         <form
-          className="flex shrink-0 items-center gap-2 px-5 py-2"
+          className="flex items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void runSearch(query, 1);
@@ -192,9 +172,45 @@ export function SkillInstallDialog({
             {t('bot.skillHubSearchAction')}
           </Button>
         </form>
-
-        <div data-skill-install-scroll="true" className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <div className="flex flex-col gap-3">
+      }
+      footerLeft={
+        data.totalPages > 1 ? (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={state.loading || Boolean(installingId) || page <= 1}
+              onClick={() => {
+                void runSearch(query, page - 1);
+              }}
+            >
+              {t('bot.skillHubPrev')}
+            </Button>
+            <span className="font-code text-caption text-muted-foreground">
+              {t('bot.skillHubPage', { page, total: data.totalPages })}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={state.loading || Boolean(installingId) || page >= data.totalPages}
+              onClick={() => {
+                void runSearch(query, page + 1);
+              }}
+            >
+              {t('bot.skillHubNext')}
+            </Button>
+          </div>
+        ) : undefined
+      }
+      footer={
+        <Button type="button" variant="ghost" size="sm" disabled={Boolean(installingId)} onClick={onClose}>
+          {t('settings.close')}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
           {state.error ? (
             <p role="alert" className="rounded-panel surface-raised px-3 py-2 text-caption text-destructive">
               {state.error}
@@ -259,45 +275,6 @@ export function SkillInstallDialog({
             </Surface>
           )}
           </div>
-        </div>
-
-        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-5 pt-3">
-          <div className="flex items-center gap-2">
-            {data.totalPages > 1 ? (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={state.loading || Boolean(installingId) || page <= 1}
-                  onClick={() => {
-                    void runSearch(query, page - 1);
-                  }}
-                >
-                  {t('bot.skillHubPrev')}
-                </Button>
-                <span className="font-code text-caption text-muted-foreground">
-                  {t('bot.skillHubPage', { page, total: data.totalPages })}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={state.loading || Boolean(installingId) || page >= data.totalPages}
-                  onClick={() => {
-                    void runSearch(query, page + 1);
-                  }}
-                >
-                  {t('bot.skillHubNext')}
-                </Button>
-              </>
-            ) : null}
-          </div>
-          <Button type="button" variant="ghost" size="sm" disabled={Boolean(installingId)} onClick={onClose}>
-            {t('settings.close')}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+    </ModalShell>
   );
 }

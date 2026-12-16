@@ -195,7 +195,7 @@ test('Composer dock - 输入舱语义与几何', async (t) => {
     assert.ok(list.includes('overscroll-behavior: contain'), '模型列表滚动不得穿透到对话区');
 
     const optionMatches = [...css.matchAll(/\.model-option\s*\{([\s\S]*?)\}/g)].map((m) => m[1]).join('\n');
-    assert.ok(optionMatches.includes('min-height: 34px'), '模型行高需与斜杠/@ 浮层对齐 34px');
+    assert.ok(optionMatches.includes('min-height: 40px'), '模型行高需保持舒展 40px，与全站统一模型选择器对齐');
     assert.ok(optionMatches.includes('border-radius: var(--radius-card, 6px)'), '模型行需使用 6px 卡片圆角');
 
     const html = renderInputDock({

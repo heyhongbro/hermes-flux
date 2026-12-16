@@ -80,6 +80,13 @@ import { isStringArray, safeParseJson } from '../persistence/persistedJson.js';
 import { loadGatewayConfigs } from '../gateway/gatewayRegistryStore.js';
 import type { QueuedPromptEntry } from '../queueControl.js';
 
+const VALID_REASONING_LEVELS: ReadonlySet<string> = new Set(['default', 'none', 'low', 'high', 'max', 'off', 'medium']);
+
+function isReasoningLevelRecord(raw: unknown): raw is Record<string, AppState['reasoningLevel']> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  return Object.values(raw).every((val) => typeof val === 'string' && VALID_REASONING_LEVELS.has(val));
+}
+
 export interface AppState {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
   theme: 'obsidian-gold' | 'suet-jade' | 'jade-white' | 'warm-paper' | 'ayu-light' | 'ayu-dark';
@@ -146,6 +153,7 @@ export interface AppState {
   messagesPhase: DataPhase;
   pendingSessionIds: string[];
   reasoningLevel: 'default' | 'none' | 'low' | 'high' | 'max' | 'off' | 'medium';
+  modelReasoningMap?: Record<string, AppState['reasoningLevel']>;
   approvalMode: 'manual' | 'smart' | 'off';
   isStreaming: boolean;
   gatewayConnected: boolean;
@@ -451,6 +459,11 @@ export function createInitialState(params: InitialStateParams): AppState {
     ),
     modelSearchQuery: '',
     reasoningLevel: 'high',
+    modelReasoningMap: safeParseJson<Record<string, AppState['reasoningLevel']>>(
+      getStorage('hermes_flux_model_reasoning'),
+      {},
+      isReasoningLevelRecord,
+    ),
     approvalMode: 'smart',
     isStreaming: false,
     gatewayConnected: false,

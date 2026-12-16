@@ -74,6 +74,7 @@ import type { InteractivePromptService } from '../services/interactivePromptServ
 import type { LeftRailController } from '../events/leftRailController.js';
 import { openBrowserAttachmentPicker } from '../events/inputAttachmentPicker.js';
 import { resolveActiveWorkspaceCwd, type AppState } from '../state/appState.js';
+import { buildMobileSnapshotModelDetails, toggleMobileFavoriteModel } from './mobileModelHelper.js';
 import type { ActiveViewContext } from '../services/foregroundSyncCoordinator.js';
 import { buildOpenFileTabKey } from '../services/mediaScope.js';
 
@@ -504,22 +505,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       allProfiles.find((p) => matchGw(p) && p.name.toLowerCase() === inspectorBotProfile.toLowerCase()) ||
       allProfiles.find((p) => p.name.toLowerCase() === inspectorBotProfile.toLowerCase());
 
-    const modelDetails: MobileWorkspaceSnapshot['modelDetails'] =
-      Array.isArray(state.modelCatalog) && state.modelCatalog.length > 0
-        ? state.modelCatalog.map((d) => ({
-            id: d.id,
-            provider: d.providerSlug,
-            providerName: d.providerName,
-            name: d.name,
-            displayName: d.displayName,
-            unavailable: d.unavailable,
-          }))
-        : state.modelDetails.map((d) => ({
-            id: d.id,
-            provider: d.provider,
-            name: d.name,
-            displayName: d.displayName,
-          }));
+    const modelDetails = buildMobileSnapshotModelDetails(state);
 
     return {
       platform: state.platform,
@@ -583,6 +569,8 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       backgroundWaitingSummaries: deps.interactivePromptService?.getBackgroundWaitingSummaries() ?? [],
       availableModels: state.availableModels,
       modelDetails,
+      favoriteModels: state.favoriteModels,
+      recentModels: state.recentModels,
       attachments: state.attachments,
       dockNotice: state.dockNotice,
       inspectorTab,
@@ -1046,6 +1034,10 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       deps.onCancelRollback?.();
     },
     onSelectModel: (model, provider) => { void deps.switchModel(model, provider); },
+    onToggleFavoriteModel: (modelId) => {
+      toggleMobileFavoriteModel(deps.getState(), modelId);
+      deps.render();
+    },
     onSelectReasoning: (level) => { void deps.switchReasoning?.(level); },
     onSelectApprovalMode: (mode) => { void deps.switchApproval?.(mode); },
     onReplyInteractive: async (prompt, payload) => {

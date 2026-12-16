@@ -21,6 +21,7 @@
 import * as React from 'react';
 import { ChevronLeft, ChevronRight, Download, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
 
 export interface MediaLightboxItem {
   id: string;
@@ -456,8 +457,10 @@ export function MediaLightbox({
         </div>
         <div className="flux-lightbox__actions">
           {onShare ? (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="icon-sm"
               className="flux-lightbox__icon-btn"
               data-testid="lightbox-share"
               aria-label={t('conversation.lightboxShare')}
@@ -465,11 +468,13 @@ export function MediaLightbox({
               onClick={() => onShare(currentItem)}
             >
               <Share2 size={16} aria-hidden="true" />
-            </button>
+            </Button>
           ) : null}
           {onDownload ? (
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="icon-sm"
               className="flux-lightbox__icon-btn"
               data-testid="lightbox-download"
               aria-label={t('conversation.lightboxDownload')}
@@ -477,10 +482,12 @@ export function MediaLightbox({
               onClick={() => onDownload(currentItem)}
             >
               <Download size={16} aria-hidden="true" />
-            </button>
+            </Button>
           ) : null}
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="icon-sm"
             className="flux-lightbox__icon-btn"
             data-testid="lightbox-close"
             aria-label={t('conversation.lightboxClose')}
@@ -488,7 +495,7 @@ export function MediaLightbox({
             onClick={onClose}
           >
             <X size={18} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -513,8 +520,10 @@ export function MediaLightbox({
         }}
       >
         {items.length > 1 && index > 0 ? (
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="icon"
             className="flux-lightbox__nav flux-lightbox__nav--prev m-no-swipe"
             data-testid="lightbox-prev"
             aria-label={t('conversation.lightboxPrev')}
@@ -524,7 +533,7 @@ export function MediaLightbox({
             }}
           >
             <ChevronLeft size={20} aria-hidden="true" />
-          </button>
+          </Button>
         ) : null}
 
         {displaySrc ? (
@@ -575,8 +584,10 @@ export function MediaLightbox({
           <div className="flux-lightbox__error" data-testid="lightbox-error">
             <span>{t('conversation.deliverableMediaFailed')}</span>
             {resolveMediaUrl ? (
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="xs"
                 className="conv-deliverable-retry-btn"
                 data-testid="lightbox-retry"
                 onClick={(event) => {
@@ -602,7 +613,7 @@ export function MediaLightbox({
               >
                 <RotateCcw size={13} aria-hidden="true" />
                 <span>{t('conversation.deliverableRetry')}</span>
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : (
@@ -610,8 +621,10 @@ export function MediaLightbox({
         )}
 
         {items.length > 1 && index < items.length - 1 ? (
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="icon"
             className="flux-lightbox__nav flux-lightbox__nav--next m-no-swipe"
             data-testid="lightbox-next"
             aria-label={t('conversation.lightboxNext')}
@@ -621,13 +634,15 @@ export function MediaLightbox({
             }}
           >
             <ChevronRight size={20} aria-hidden="true" />
-          </button>
+          </Button>
         ) : null}
       </div>
 
       <div className="flux-lightbox__toolbar m-no-swipe" data-gesture-ignore="pan-x">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           className="flux-lightbox__tool-btn"
           data-testid="lightbox-zoom-out"
           aria-label={t('conversation.lightboxZoomOut')}
@@ -636,12 +651,14 @@ export function MediaLightbox({
           onClick={() => adjustScale(scale - LIGHTBOX_SCALE_STEP)}
         >
           <Minus size={15} aria-hidden="true" />
-        </button>
+        </Button>
         <span className="flux-lightbox__zoom-readout" data-testid="lightbox-zoom-label">
           {zoomPercent}
         </span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           className="flux-lightbox__tool-btn"
           data-testid="lightbox-zoom-in"
           aria-label={t('conversation.lightboxZoomIn')}
@@ -650,9 +667,11 @@ export function MediaLightbox({
           onClick={() => adjustScale(scale + LIGHTBOX_SCALE_STEP)}
         >
           <Plus size={15} aria-hidden="true" />
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           className="flux-lightbox__tool-btn"
           data-testid="lightbox-zoom-reset"
           aria-label={t('conversation.lightboxZoomReset')}
@@ -660,7 +679,7 @@ export function MediaLightbox({
           onClick={resetTransform}
         >
           <RotateCcw size={14} aria-hidden="true" />
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -23,14 +23,15 @@
  */
 
 import * as React from 'react';
-import { Check, ChevronLeft, ChevronRight, Folder, Users, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Folder, Users, X } from 'lucide-react';
 import { extractProjectIdFromContainer } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
+import { BotSelector, type BotSelectorOption } from './patterns/BotSelector.js';
 import { Button } from './primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './primitives/Dialog.js';
 import { Select } from './primitives/Select.js';
 import { Tooltip } from './primitives/Tooltip.js';
-import { Avatar, CollageAvatar, EntityGatewayBadgePill } from './RailEntityRow.js';
+import { CollageAvatar, EntityGatewayBadgePill } from './RailEntityRow.js';
 import type { LeftRailProfile } from './leftRailModel.js';
 import {
   buildAutoGroupTitle,
@@ -297,15 +298,17 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
               <span className="truncate">{t('newChat.folderBoundHint', { name: selectedCustomFolder.name })}</span>
             </span>
             <Tooltip content={t('ctx.removeFromFolder')} placement="top">
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 aria-label={t('ctx.removeFromFolder')}
                 disabled={submitting}
                 onClick={() => setContainerId('')}
-                className="relative flex size-7 shrink-0 items-center justify-center rounded-card text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                className="relative shrink-0"
               >
                 <X size={12} aria-hidden="true" />
-              </button>
+              </Button>
             </Tooltip>
           </div>
         ) : null}
@@ -376,44 +379,48 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                 {t('newChat.chooseAgent')}
               </div>
 
-              <div
-                role="list"
-                className="scrollbar-thin -mr-2 flex max-h-picker-menu flex-col gap-1 overflow-y-auto pr-2"
-              >
-                {displayProfiles.map((profile) => {
+              <BotSelector
+                variant="list"
+                listStyle="cards"
+                listRole="list"
+                mode="single"
+                includeAll={false}
+                value=""
+                ariaLabel={t('newChat.chooseAgent')}
+                stripTestId="new-chat-agent-list"
+                chipTestIdPrefix="new-chat-bot-option"
+                className="scrollbar-thin -mr-2 max-h-picker-menu overflow-y-auto pr-2"
+                profiles={displayProfiles.map((profile): BotSelectorOption => {
                   const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
                   const desc = (profile.description || '').trim();
-                  return (
-                    <button
-                      key={makeNewChatProfileKey(profile)}
-                      type="button"
-                      data-new-chat-bot={profile.name}
-                      data-gateway-id={meta.gatewayId}
-                      disabled={!meta.connected || submitting}
-                      onClick={() => void handleSelectAgent(profile)}
-                      className="group flex min-h-12 w-full items-center gap-3 rounded-window px-3 py-2 text-left transition-colors hover:bg-card-hover active:bg-card-active disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      <Avatar profile={profile} size={36} shape="circle" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-body font-medium text-foreground">
-                          {profile.displayName || profile.name}
-                        </span>
-                        {desc ? (
-                          <span className="block truncate text-caption text-muted-foreground">
-                            {desc}
-                          </span>
-                        ) : null}
-                      </span>
-                      {isMultiGateway && meta.gatewayLabel ? (
+                  return {
+                    key: makeNewChatProfileKey(profile),
+                    id: profile.name,
+                    displayName: profile.displayName || profile.name,
+                    avatar: profile.avatar,
+                    subtitle: desc || undefined,
+                    disabled: !meta.connected || submitting,
+                    selected: false,
+                    dataAttributes: {
+                      'data-new-chat-bot': profile.name,
+                      'data-gateway-id': meta.gatewayId,
+                    },
+                    trailing:
+                      isMultiGateway && meta.gatewayLabel ? (
                         <EntityGatewayBadgePill
                           badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
                           className="max-w-28 shrink-0"
                         />
-                      ) : null}
-                    </button>
-                  );
+                      ) : undefined,
+                  };
                 })}
-              </div>
+                onChange={() => {}}
+                onSelectOption={(opt) => {
+                  const target = displayProfiles.find((p) => makeNewChatProfileKey(p) === opt.key);
+                  if (target) return handleSelectAgent(target);
+                  return undefined;
+                }}
+              />
 
               <div className="pt-1">
                 <button
@@ -516,12 +523,19 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
 
               {renderProjectSelector(true)}
 
-              <div
-                role="group"
-                aria-label={t('modal.selectMembers')}
-                className="scrollbar-thin flex max-h-picker-menu flex-col gap-1 overflow-y-auto rounded-window bg-input p-2"
-              >
-                {displayProfiles.map((profile) => {
+              <BotSelector
+                variant="list"
+                listStyle="cards"
+                listRole="group"
+                mode="multi"
+                includeAll={false}
+                value=""
+                selectedValues={selectedMembers}
+                ariaLabel={t('modal.selectMembers')}
+                stripTestId="new-chat-group-member-list"
+                chipTestIdPrefix="new-chat-member-option"
+                className="scrollbar-thin max-h-picker-menu overflow-y-auto rounded-window bg-input p-2"
+                profiles={displayProfiles.map((profile): BotSelectorOption => {
                   const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
                   const rowGw = meta.gatewayId || '';
                   const picked =
@@ -529,68 +543,52 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                     (!isMultiGateway || !groupGatewayId || rowGw === groupGatewayId);
                   const lockedOut = isMultiGateway && Boolean(groupGatewayId) && rowGw !== groupGatewayId;
                   const rowDisabled = submitting || !meta.connected || lockedOut;
-                  return (
-                    <button
-                      key={makeNewChatProfileKey(profile)}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={picked}
-                      disabled={rowDisabled}
-                      data-new-chat-member={profile.name}
-                      data-gateway-id={meta.gatewayId}
-                      data-locked={lockedOut ? 'true' : undefined}
-                      onClick={() => {
-                        setSubmitError(null);
-                        if (selectedMembers.length === 0) {
-                          setSelectedMembers([profile.name]);
-                          setGroupGatewayId(rowGw);
-                          if (rowGw) {
-                            const nextProjects = resolveActiveNewChatProjects(filterProjectsForGateway(projects, rowGw));
-                            setProjectId((prev) => resolveValidProjectId(nextProjects, prev));
-                          }
-                          return;
-                        }
-                        if (lockedOut) return;
-                        const next = toggleGroupMember(selectedMembers, profile.name);
-                        setSelectedMembers(next);
-                        if (next.length === 0) setGroupGatewayId('');
-                      }}
-                      className={`flex min-h-12 w-full items-center gap-3 rounded-panel px-3 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-50 ${
-                        picked
-                          ? 'bg-card text-foreground shadow-card'
-                          : 'text-secondary-foreground hover:bg-card-hover hover:text-foreground'
-                      }`}
-                    >
-                      <Avatar profile={profile} size={36} shape="circle" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-body font-medium text-foreground">
-                          {profile.displayName || profile.name}
-                        </span>
-                        {(profile.description || '').trim() ? (
-                          <span className="block truncate text-caption text-muted-foreground">
-                            {profile.description}
-                          </span>
-                        ) : null}
-                      </span>
-                      {isMultiGateway && meta.gatewayLabel ? (
+                  const desc = (profile.description || '').trim();
+                  return {
+                    key: makeNewChatProfileKey(profile),
+                    id: profile.name,
+                    displayName: profile.displayName || profile.name,
+                    avatar: profile.avatar,
+                    subtitle: desc || undefined,
+                    disabled: rowDisabled,
+                    selected: picked,
+                    dataAttributes: {
+                      'data-new-chat-member': profile.name,
+                      'data-gateway-id': meta.gatewayId,
+                      'data-locked': lockedOut ? 'true' : undefined,
+                    },
+                    trailing:
+                      isMultiGateway && meta.gatewayLabel ? (
                         <EntityGatewayBadgePill
                           badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
                           className="max-w-28 shrink-0"
                         />
-                      ) : null}
-                      <span
-                        className={`flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                          picked
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'border-border-strong bg-transparent'
-                        }`}
-                      >
-                        {picked ? <Check size={12} strokeWidth={2.5} aria-hidden="true" /> : null}
-                      </span>
-                    </button>
-                  );
+                      ) : undefined,
+                  };
                 })}
-              </div>
+                onChange={() => {}}
+                onSelectOption={(opt) => {
+                  const profile = displayProfiles.find((p) => makeNewChatProfileKey(p) === opt.key);
+                  if (!profile) return;
+                  const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+                  const rowGw = meta.gatewayId || '';
+                  const lockedOut = isMultiGateway && Boolean(groupGatewayId) && rowGw !== groupGatewayId;
+                  setSubmitError(null);
+                  if (selectedMembers.length === 0) {
+                    setSelectedMembers([profile.name]);
+                    setGroupGatewayId(rowGw);
+                    if (rowGw) {
+                      const nextProjects = resolveActiveNewChatProjects(filterProjectsForGateway(projects, rowGw));
+                      setProjectId((prev) => resolveValidProjectId(nextProjects, prev));
+                    }
+                    return;
+                  }
+                  if (lockedOut) return;
+                  const next = toggleGroupMember(selectedMembers, profile.name);
+                  setSelectedMembers(next);
+                  if (next.length === 0) setGroupGatewayId('');
+                }}
+              />
             </div>
 
             <footer className="flex items-center justify-between gap-3 px-4 pb-4 pt-2">

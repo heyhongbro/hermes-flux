@@ -2,7 +2,7 @@ import * as React from 'react';
 import { ArrowRight, Cloud, LogOut, RefreshCw, Smartphone } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import type { RelayAccountSnapshot } from './settingsModel.js';
 
 export interface GatewayCloudAccountCardProps {
@@ -163,57 +163,56 @@ export function GatewayCloudAccountCard({
         </div>
       </div>
 
-      {logoutOpen ? (
-        <Dialog open onOpenChange={(next) => !busyLogout && setLogoutOpen(next)}>
-          <DialogContent
-            portal={false}
-            mobileSheet={mobileSheet}
-            className="max-w-sm"
-            data-testid="gateway-logout-confirm-dialog"
-          >
-            <DialogTitle className="text-section font-semibold text-foreground">
-              {t('settings.gatewayCloudLogoutConfirmTitle')}
-            </DialogTitle>
-            <DialogDescription className="text-aux text-muted-foreground">
-              {t('settings.gatewayCloudLogoutConfirmDesc')}
-            </DialogDescription>
-            <div className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/50 px-3 py-2 text-caption text-secondary-foreground">
-              <span className="font-medium text-foreground">{t('settings.gatewayCloudLogoutImpactTitle')}</span>
-              <span>· {t('settings.gatewayCloudLogoutImpactKeep')}</span>
-              <span>· {t('settings.gatewayCloudLogoutImpactClear')}</span>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busyLogout}
-                onClick={() => setLogoutOpen(false)}
-              >
-                {t('settings.cancel')}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={busyLogout}
-                data-testid="gateway-logout-confirm-btn"
-                onClick={async () => {
-                  setBusyLogout(true);
-                  try {
-                    await onLogout();
-                    setLogoutOpen(false);
-                  } finally {
-                    setBusyLogout(false);
-                  }
-                }}
-              >
-                {t('settings.relayLogoutBtn')}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+      <ModalShell
+        open={logoutOpen}
+        onOpenChange={(next) => !busyLogout && setLogoutOpen(next)}
+        portal={false}
+        mobileSheet={mobileSheet}
+        size="sm"
+        maxHeight="none"
+        scrollableBody={false}
+        showClose={false}
+        data-testid="gateway-logout-confirm-dialog"
+        title={t('settings.gatewayCloudLogoutConfirmTitle')}
+        description={t('settings.gatewayCloudLogoutConfirmDesc')}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busyLogout}
+              onClick={() => setLogoutOpen(false)}
+            >
+              {t('settings.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={busyLogout}
+              data-testid="gateway-logout-confirm-btn"
+              onClick={async () => {
+                setBusyLogout(true);
+                try {
+                  await onLogout();
+                  setLogoutOpen(false);
+                } finally {
+                  setBusyLogout(false);
+                }
+              }}
+            >
+              {t('settings.relayLogoutBtn')}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/50 px-3 py-2 text-caption text-secondary-foreground">
+          <span className="font-medium text-foreground">{t('settings.gatewayCloudLogoutImpactTitle')}</span>
+          <span>· {t('settings.gatewayCloudLogoutImpactKeep')}</span>
+          <span>· {t('settings.gatewayCloudLogoutImpactClear')}</span>
+        </div>
+      </ModalShell>
     </div>
   );
 }

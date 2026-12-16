@@ -27,6 +27,7 @@ import {
 import { extractTurnDeliverables, normalizeDeliverableKey, type DeliverableItem } from '@hermes-flux/core';
 import { formatDeliverableExtLabel, resolveDeliverableDisplayName } from '../../lib/deliverableViewModel.js';
 import { t } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
 import type { ConversationMessageVM } from './types.js';
 import type { MediaLightboxItem } from './MediaLightbox.js';
 
@@ -290,8 +291,10 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
           <span>{t('conversation.deliverablesCount', { count: String(deliverables.length) })}</span>
         </span>
         {canBatch ? (
-          <button
+          <Button
             type="button"
+            variant={selectMode ? 'default' : 'secondary'}
+            size="xs"
             className="conv-deliverables__select-btn"
             data-testid="turn-deliverables-select-toggle"
             aria-pressed={selectMode}
@@ -304,14 +307,16 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
           >
             <ListChecks size={13} aria-hidden="true" />
             <span>{selectMode ? t('conversation.deliverableSelectDone') : t('conversation.deliverableSelect')}</span>
-          </button>
+          </Button>
         ) : null}
       </div>
 
       {selectMode ? (
         <div className="conv-deliverables__batch-bar" data-testid="turn-deliverables-batch-bar">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             className="conv-deliverables__batch-link"
             data-testid="turn-deliverables-select-all"
             onClick={() => {
@@ -325,15 +330,17 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
             }}
           >
             {allSelected ? t('conversation.deliverableClearSelection') : t('conversation.deliverableSelectAll')}
-          </button>
+          </Button>
           <span className="conv-deliverables__batch-count">
             {t('conversation.deliverableSelectedCount', { count: String(selectedItems.length) })}
           </span>
           <div className="conv-deliverables__batch-actions">
             {onDownloadDeliverables ? (
-              <button
+              <Button
                 type="button"
-                className="conv-deliverables__batch-btn conv-deliverables__batch-btn--primary"
+                variant="default"
+                size="xs"
+                className="conv-deliverables__batch-btn"
                 data-testid="turn-deliverables-batch-download"
                 disabled={selectedItems.length === 0}
                 onClick={() => {
@@ -344,11 +351,13 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
               >
                 <Download size={12} aria-hidden="true" />
                 <span>{t('conversation.deliverableBatchDownload')}</span>
-              </button>
+              </Button>
             ) : null}
             {onShareDeliverables ? (
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="xs"
                 className="conv-deliverables__batch-btn"
                 data-testid="turn-deliverables-batch-share"
                 disabled={selectedItems.length === 0}
@@ -358,7 +367,7 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
               >
                 <Share2 size={12} aria-hidden="true" />
                 <span>{t('conversation.deliverableBatchShare')}</span>
-              </button>
+              </Button>
             ) : null}
           </div>
         </div>
@@ -396,23 +405,27 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                       <span className="conv-deliverable-tile__failed-name">{displayName}</span>
                       <div className="conv-deliverable-tile__failed-actions">
                         {resolveMediaUrl ? (
-                          <button
+                          <Button
                             type="button"
+                            variant="secondary"
+                            size="xs"
                             className="conv-deliverable-retry-btn"
                             onClick={() => handleRetryMedia(img.path)}
                           >
                             <RotateCw size={12} aria-hidden="true" />
                             <span>{t('conversation.deliverableRetry')}</span>
-                          </button>
+                          </Button>
                         ) : null}
                         {onOpenFile ? (
-                          <button
+                          <Button
                             type="button"
+                            variant="secondary"
+                            size="xs"
                             className="conv-deliverable-retry-btn"
                             onClick={() => onOpenFile(img.path, img.previewUrl)}
                           >
                             <span>{t('conversation.deliverableOpen')}</span>
-                          </button>
+                          </Button>
                         ) : null}
                       </div>
                     </div>
@@ -500,9 +513,11 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                       {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
                     </span>
                   ) : onDownloadDeliverables || onDownloadMediaItem ? (
-                    <button
+                    <Button
                       type="button"
-                      className="conv-deliverable-tile__quick-dl"
+                      variant="secondary"
+                      size="icon-xs"
+                      className="conv-deliverable-tile__quick-dl rounded-full"
                       aria-label={t('conversation.deliverableDownload')}
                       title={t('conversation.deliverableDownload')}
                       onClick={(event) => {
@@ -511,7 +526,7 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                       }}
                     >
                       <Download size={13} aria-hidden="true" />
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               );
@@ -582,8 +597,10 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                 ) : (
                   <div className="conv-deliverable-doc__actions">
                     {failed && retryVideoHandler ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="xs"
                         className="conv-deliverable-retry-btn"
                         onClick={() => {
                           setExpandedVideos((prev) => ({ ...prev, [vid.id]: true }));
@@ -592,29 +609,33 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                       >
                         <RotateCw size={12} aria-hidden="true" />
                         <span>{t('conversation.deliverableRetry')}</span>
-                      </button>
+                      </Button>
                     ) : null}
                     {onShareDeliverables ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-xs"
                         className="conv-deliverable-doc__action-btn"
                         title={t('conversation.deliverableShare')}
                         aria-label={t('conversation.deliverableShare')}
                         onClick={() => onShareDeliverables([vid])}
                       >
                         <Share2 size={13} aria-hidden="true" />
-                      </button>
+                      </Button>
                     ) : null}
                     {onOpenFile ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-xs"
                         className="conv-deliverable-doc__action-btn"
                         data-testid="turn-deliverable-video-open"
                         title={t('conversation.deliverableOpen')}
                         onClick={() => onOpenFile(vid.path, url || vid.previewUrl)}
                       >
                         <Download size={13} aria-hidden="true" />
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                 )}
@@ -708,8 +729,10 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                   ) : onDownloadDeliverables || onShareDeliverables ? (
                     <div className="conv-deliverable-doc__actions">
                       {onDownloadDeliverables ? (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           className="conv-deliverable-doc__action-btn"
                           title={t('conversation.deliverableDownload')}
                           aria-label={t('conversation.deliverableDownload')}
@@ -719,11 +742,13 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                           }}
                         >
                           <Download size={13} aria-hidden="true" />
-                        </button>
+                        </Button>
                       ) : null}
                       {onShareDeliverables ? (
-                        <button
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           className="conv-deliverable-doc__action-btn"
                           title={t('conversation.deliverableShare')}
                           aria-label={t('conversation.deliverableShare')}
@@ -733,7 +758,7 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                           }}
                         >
                           <Share2 size={13} aria-hidden="true" />
-                        </button>
+                        </Button>
                       ) : null}
                     </div>
                   ) : null}

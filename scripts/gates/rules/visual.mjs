@@ -444,9 +444,8 @@ const FRACTIONAL_SPACING_RE =
 
 export const fractionalSpacing = makeClassTokenRule({
   id: 'visual/fractional-spacing',
-  title: '视觉契约 · 小数间距落在 4px 网格外（警告）',
+  title: '视觉契约 · 小数间距落在 4px 网格外',
   pattern: FRACTIONAL_SPACING_RE,
-  severity: 'warning',
   buildMessage: ({ token }) => {
     // token 可能带变体前缀（after:-inset-1.5），建议值必须把变体原样带回去，否则照抄会丢语义
     const cut = token.lastIndexOf(':') + 1;
@@ -462,7 +461,7 @@ export const fractionalSpacing = makeClassTokenRule({
 });
 
 /**
- * 任意值（warning-only）。
+ * 任意值（阻断）。
  * `w-[212px]` / `h-[min(...)]` 直接绕过 Token，是「AI 写出来的样式不合规范」的最高频形态；
  * 但 data-[state=open] / aria-[...] / has-[...] / content-[''] 是 Radix 变体语法，必须豁免，
  * 否则一次误伤就会让整组规则被注释掉。
@@ -473,10 +472,10 @@ const ARBITRARY_EXEMPT =
 export const arbitraryValue = {
   id: 'visual/no-arbitrary-value',
   gate: 'Gate 4',
-  title: '视觉契约 · 禁止任意值类绕过 Token（警告）',
+  title: '视觉契约 · 禁止任意值类绕过 Token',
   check(file, ctx) {
     if (!isVisualSurface(file)) return [];
-    if (!ctx.warnings) ctx.warnings = [];
+    const out = [];
     const seen = new Set();
 
     for (const region of getClassRegions(ctx)) {
@@ -497,17 +496,18 @@ export const arbitraryValue = {
         seen.add(key);
         if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
 
-        ctx.warnings.push({
+        out.push({
           file,
           line: lineNo,
           lineIdx: lineNo - 1,
           ruleId: 'visual/no-arbitrary-value',
-          message: `[visual/no-arbitrary-value] :${lineNo} 任意值 ${token} 绕过设计 Token：优先改用语义类（如 h-dock / w-window）或把尺寸收敛到 packages/ui/src/tokens 的 DIMENSIONS；确属一次性特例须在上一行写 // gate-theme-allow: 理由`,
+          message: `任意值 ${token} 绕过设计 Token：优先改用语义类（如 h-dock / w-window）或把尺寸收敛到 packages/ui/src/tokens 的 DIMENSIONS；确属一次性特例须在上一行写 // gate-theme-allow: 理由`,
+          snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
         });
       }
     }
 
-    return [];
+    return out;
   },
 };
 
@@ -626,6 +626,314 @@ export const tokenFallbackDrift = {
  * 【设计意图 (Why)】按 id 独立成条，run.mjs 的 byRule 统计才能给出逐规则命中数；
  *   若合并成一个大规则，"哪条契约在退化"就不可观测。
  */
+/* ---------------- 原语复用与样式封口契约（阻断） ---------------- */
+
+const PRIMITIVES_PREFIX = 'packages/ui/src/components-react/primitives/';
+
+function scanSwitchSelectorOutsideNot(cssLine) {
+  const withoutNot = cssLine.replace(/:not\([^)]*\)/g, '');
+  return /\[\s*role\s*=\s*["']switch["']\s*\]|\.m-toggle-switch\b/.test(withoutNot);
+}
+
+export const noRawSwitch = {
+  id: 'visual/no-raw-switch',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止手写开关控件（必须使用 primitives/Switch）',
+  cssAware: true,
+  check(file, ctx) {
+    if (!isVisualSurface(file)) return [];
+    if (file === `${PRIMITIVES_PREFIX}Switch.tsx`) return [];
+    const out = [];
+    const isCss = /\.css$/.test(file);
+
+    ctx.codeLines.forEach((line, i) => {
+      const hit = isCss
+        ? scanSwitchSelectorOutsideNot(line)
+        : /\brole\s*=\s*(?:"switch"|'switch'|\{\s*['"]switch['"]\s*\})|\.m-toggle-switch\b/.test(line);
+      if (!hit) return;
+      if (hasInlineAllowance(ctx.rawLines, i, 'theme')) return;
+      out.push({
+        file,
+        line: i + 1,
+        lineIdx: i,
+        ruleId: 'visual/no-raw-switch',
+        message: '禁止手写开关控件或 .m-toggle-switch：统一 import { Switch } from "../primitives/Switch.js"',
+        snippet: (ctx.rawLines[i] ?? '').trim().slice(0, 110),
+      });
+    });
+
+    return out;
+  },
+};
+
+export const noRawSelect = {
+  id: 'visual/no-raw-select',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止原生 <select>（必须使用 primitives/Select）',
+  check(file, ctx) {
+    if (!isVisualSurface(file)) return [];
+    if (/\.css$/.test(file)) return [];
+    if (file === `${PRIMITIVES_PREFIX}Select.tsx`) return [];
+    const out = [];
+    const re = /<select(?:\s|>)/g;
+    let m;
+    while ((m = re.exec(ctx.stripped)) !== null) {
+      const lineNo = lineAt(ctx.stripped, m.index);
+      if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
+      out.push({
+        file,
+        line: lineNo,
+        lineIdx: lineNo - 1,
+        ruleId: 'visual/no-raw-select',
+        message: '禁止原生 <select>：统一改用 primitives/Select 或 patterns/GatewaySwitcher|BotSelector',
+        snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
+      });
+    }
+    return out;
+  },
+};
+
+export const noPrimitiveCssOverride = {
+  id: 'visual/no-primitive-css-override',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止样式表覆写原语内部样式',
+  cssAware: true,
+  check(file, ctx) {
+    if (!isVisualSurface(file)) return [];
+    if (!/\.css$/.test(file)) return [];
+    const out = [];
+    ctx.codeLines.forEach((line, i) => {
+      const withoutNot = line.replace(/:not\([^)]*\)/g, '');
+      const hit =
+        /\.hf-apple-switch(?:__thumb)?\b|\.m-toggle-switch(?:__thumb)?\b|\.m-settings-scope-select\b|\[data-atom\s*=|\[\s*role\s*=\s*["']switch["']\s*\]/.test(
+          withoutNot,
+        );
+      if (!hit) return;
+      if (hasInlineAllowance(ctx.rawLines, i, 'theme')) return;
+      out.push({
+        file,
+        line: i + 1,
+        lineIdx: i,
+        ruleId: 'visual/no-primitive-css-override',
+        message: '禁止通过 CSS 覆写原语外观（.hf-apple-switch / .m-toggle-switch / [data-atom] / [role="switch"]）：改用原语自身 variant 或 density',
+        snippet: (ctx.rawLines[i] ?? '').trim().slice(0, 110),
+      });
+    });
+    return out;
+  },
+};
+
+const PRIMITIVE_TAG_RE = /<(Switch|Select|Button|Badge|Input|Surface)\b/g;
+const NON_COLOR_TEXT_SEG = /^(?:hero|title|section|body|aux|caption|micro|overline|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|truncate)$/;
+const NON_COLOR_BORDER_SEG = /^(?:0|none|collapse|separate|solid|dashed|dotted|double|hidden|t|b|l|r|x|y|s|e|\d+|[tblrxyse]-\d+)$/;
+
+function isPrimitiveColorToken(rawToken) {
+  const token = rawToken.replace(/^!/, '');
+  const seg = token.split(':').pop() ?? token;
+  if (seg.startsWith('bg-')) return true;
+  if (seg.startsWith('text-')) {
+    const rest = seg.slice('text-'.length);
+    return rest.length > 0 && !NON_COLOR_TEXT_SEG.test(rest);
+  }
+  if (seg.startsWith('border-')) {
+    const rest = seg.slice('border-'.length);
+    return rest.length > 0 && !NON_COLOR_BORDER_SEG.test(rest);
+  }
+  return false;
+}
+
+function readBalancedTagAttrs(src, startIdx) {
+  const attrs = [];
+  let i = startIdx;
+  const n = src.length;
+  while (i < n) {
+    while (i < n && /\s/.test(src[i])) i += 1;
+    if (i >= n) break;
+    if (src[i] === '>' || (src[i] === '/' && src[i + 1] === '>')) break;
+
+    if (src[i] === '{') {
+      let depth = 1;
+      i += 1;
+      while (i < n && depth > 0) {
+        const ch = src[i];
+        if (QUOTE_CHARS.has(ch)) {
+          let j = i + 1;
+          while (j < n) {
+            if (src[j] === '\\') { j += 2; continue; }
+            if (src[j] === ch) break;
+            j += 1;
+          }
+          i = j + 1;
+          continue;
+        }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') depth -= 1;
+        i += 1;
+      }
+      continue;
+    }
+
+    const nameStart = i;
+    while (i < n && /[A-Za-z0-9_:-]/.test(src[i])) i += 1;
+    const name = src.slice(nameStart, i);
+    if (!name) { i += 1; continue; }
+
+    while (i < n && /\s/.test(src[i])) i += 1;
+    if (src[i] !== '=') continue;
+    i += 1;
+    while (i < n && /\s/.test(src[i])) i += 1;
+
+    if (QUOTE_CHARS.has(src[i])) {
+      const q = src[i];
+      const valStart = i + 1;
+      let j = valStart;
+      while (j < n) {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === q) break;
+        j += 1;
+      }
+      attrs.push({ name, offset: valStart, raw: src.slice(valStart, j), isExpr: false });
+      i = j + 1;
+    } else if (src[i] === '{') {
+      const valStart = i + 1;
+      let depth = 1;
+      i += 1;
+      while (i < n && depth > 0) {
+        const ch = src[i];
+        if (QUOTE_CHARS.has(ch)) {
+          let j = i + 1;
+          while (j < n) {
+            if (src[j] === '\\') { j += 2; continue; }
+            if (src[j] === ch) break;
+            j += 1;
+          }
+          i = j + 1;
+          continue;
+        }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') depth -= 1;
+        i += 1;
+      }
+      attrs.push({ name, offset: valStart, raw: src.slice(valStart, i - 1), isExpr: true });
+    }
+  }
+  return attrs;
+}
+
+const STRICT_COLOR_PRIMITIVES = new Set(['Switch', 'Select']);
+const INCREMENTAL_COLOR_PRIMITIVES = new Set(['Button', 'Badge', 'Input', 'Surface']);
+
+export const noPrimitiveColorOverride = {
+  id: 'visual/no-primitive-color-override',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止业务页向原语传颜色覆写类或内联颜色',
+  check(file, ctx) {
+    if (!isVisualSurface(file)) return [];
+    if (/\.css$/.test(file)) return [];
+    if (file.startsWith(PRIMITIVES_PREFIX)) return [];
+    const out = [];
+    const seen = new Set();
+    const src = ctx.stripped;
+
+    PRIMITIVE_TAG_RE.lastIndex = 0;
+    let m;
+    while ((m = PRIMITIVE_TAG_RE.exec(src)) !== null) {
+      const tagName = m[1];
+      const tagLine = lineAt(src, m.index);
+      const isStrictTag = STRICT_COLOR_PRIMITIVES.has(tagName);
+      if (!isStrictTag && INCREMENTAL_COLOR_PRIMITIVES.has(tagName)) {
+        if (!(ctx.addedLines instanceof Set)) continue;
+      }
+      const afterTag = m.index + m[0].length;
+      const attrs = readBalancedTagAttrs(src, afterTag);
+
+      for (const attr of attrs) {
+        if (attr.name === 'className') {
+          const literals = attr.isExpr
+            ? [...attr.raw.matchAll(/(["'`])((?:\\.|(?!\1)[\s\S])*)\1/g)].map((lm) => ({
+                text: lm[2],
+                pos: attr.offset + (lm.index ?? 0) + 1,
+              }))
+            : [{ text: attr.raw, pos: attr.offset }];
+
+          for (const lit of literals) {
+            for (const tok of lit.text.split(/\s+/)) {
+              if (!tok || !isPrimitiveColorToken(tok)) continue;
+              const lineNo = lineAt(src, lit.pos);
+              if (!isStrictTag && !ctx.addedLines.has(lineNo) && !ctx.addedLines.has(tagLine)) continue;
+              const key = `${lineNo}\u0000${tagName}\u0000${tok}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
+              out.push({
+                file,
+                line: lineNo,
+                lineIdx: lineNo - 1,
+                ruleId: 'visual/no-primitive-color-override',
+                message: `禁止给 <${tagName}> 传颜色覆写类 "${tok}"：请使用原语声明的 variant / level / tone 属性`,
+                snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
+              });
+            }
+          }
+        } else if (attr.name === 'style') {
+          if (/\b(?:backgroundColor|background|color|borderColor)\s*:/.test(attr.raw)) {
+            const lineNo = lineAt(src, attr.offset);
+            if (!isStrictTag && !ctx.addedLines.has(lineNo) && !ctx.addedLines.has(tagLine)) continue;
+            const key = `${lineNo}\u0000${tagName}\u0000style`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
+            out.push({
+              file,
+              line: lineNo,
+              lineIdx: lineNo - 1,
+              ruleId: 'visual/no-primitive-color-override',
+              message: `禁止给 <${tagName}> 传内联颜色 style：请使用原语声明的 variant / level / tone 属性`,
+              snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
+            });
+          }
+        }
+      }
+    }
+
+    return out;
+  },
+};
+
+export const noRawInput = {
+  id: 'visual/no-raw-input',
+  gate: 'Gate 4',
+  title: '视觉契约 · 新增代码禁止裸写文本/搜索 <input>（必须使用 primitives/Input）',
+  check(file, ctx) {
+    if (!isVisualSurface(file)) return [];
+    if (/\.css$/.test(file)) return [];
+    if (file === `${PRIMITIVES_PREFIX}Input.tsx` || file === `${PRIMITIVES_PREFIX}Textarea.tsx`) return [];
+    if (!(ctx.addedLines instanceof Set) || ctx.addedLines.size === 0) return [];
+
+    const out = [];
+    const re = /<input\b([^>]*)>/g;
+    let m;
+    while ((m = re.exec(ctx.stripped)) !== null) {
+      const attrs = m[1] ?? '';
+      if (/\btype\s*=\s*(?:"(?:file|checkbox|radio|hidden)"|'(?:file|checkbox|radio|hidden)')/i.test(attrs)) {
+        continue;
+      }
+      const lineNo = lineAt(ctx.stripped, m.index);
+      if (!ctx.addedLines.has(lineNo)) continue;
+      if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
+      out.push({
+        file,
+        line: lineNo,
+        lineIdx: lineNo - 1,
+        ruleId: 'visual/no-raw-input',
+        message: '新增文本/搜索输入禁止裸写 <input>：统一改用 primitives/Input（无框搜索框传 variant="ghost"）',
+        snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
+      });
+    }
+    return out;
+  },
+};
+
 export const visualRules = [
   noRawPalette,
   noLegacyRadius,
@@ -636,4 +944,9 @@ export const visualRules = [
   tokenFallbackDrift,
   arbitraryValue,
   fractionalSpacing,
+  noRawSwitch,
+  noRawSelect,
+  noPrimitiveCssOverride,
+  noPrimitiveColorOverride,
+  noRawInput,
 ];

@@ -399,19 +399,41 @@ export function normalizeSkillSearchResults(
  * 【规则】仅当首段以 `---` 成对闭合且含合法 `key: value` 键时才视作 frontmatter，
  *   否则完整保留在 `body` 中，绝不误伤普通 Markdown 分割线。
  */
+const SKILL_DISPATCH_HEADER_RE = /^\uFEFF?\[IMPORTANT:[^\]]*?\bskill\b[^\]]*\]\s*(?:\r?\n)+\s*/i;
+const SKILL_DISPATCH_FOOTER_RE = /(?:\r?\n)+\[Skill directory:[\s\S]*$/i;
+
+/**
+ * 剥离网关 `command.dispatch` 附带的 Agent 提示词信封（首行 `[IMPORTANT: ...]` 与末尾 `[Skill directory: ...]`）。
+ */
+export function stripSkillDispatchEnvelope(markdown: string): string {
+  if (!markdown) return '';
+  return markdown
+    .replace(SKILL_DISPATCH_HEADER_RE, '')
+    .replace(SKILL_DISPATCH_FOOTER_RE, '')
+    .trim();
+}
+
+/**
+ * 剥离 SKILL.md 顶部的 YAML frontmatter 元数据块，防止渲染为普通文本或误解析为 Setext H2。
+ *
+ * 【规则】仅当 `---` 后存在合法 `key: value` 键值对且以独立 `---` 闭合时才视为 frontmatter，
+ *   否则完整保留在 `body` 中，绝不误伤普通 Markdown 分割线。
+ */
 export function splitSkillMarkdownFrontmatter(markdown: string): {
   frontmatter: Array<{ key: string; value: string }>;
   body: string;
 } {
-  if (!markdown) return { frontmatter: [], body: '' };
-  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(markdown);
-  if (!match) return { frontmatter: [], body: markdown };
+  const cleaned = stripSkillDispatchEnvelope(markdown);
+  if (!cleaned) return { frontmatter: [], body: '' };
+  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(cleaned);
+  if (!match) return { frontmatter: [], body: cleaned };
 
   const block = match[1];
   const rest = (match[2] ?? '').replace(/^\r?\n+/, '');
   const frontmatter: Array<{ key: string; value: string }> = [];
 
   for (const rawLine of block.split(/\r?\n/)) {
+    if (/^[ \t]+/.test(rawLine)) continue;
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
     const kv = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
@@ -429,7 +451,7 @@ export function splitSkillMarkdownFrontmatter(markdown: string): {
   }
 
   if (frontmatter.length === 0) {
-    return { frontmatter: [], body: markdown };
+    return { frontmatter: [], body: cleaned };
   }
   return { frontmatter, body: rest };
 }
@@ -464,17 +486,17 @@ export function normalizeSkillInspectResult(
   const dispatchType = dispatch ? asTrimmedString(dispatch.type) : '';
   const dispatchMd =
     dispatch && (!dispatchType || dispatchType === 'skill')
-      ? asTrimmedString(dispatch.message)
+      ? stripSkillDispatchEnvelope(asTrimmedString(dispatch.message))
       : '';
 
   let markdown = '';
   let isPreview = false;
   if (fullInfoMd) {
-    markdown = fullInfoMd;
+    markdown = stripSkillDispatchEnvelope(fullInfoMd);
   } else if (dispatchMd && (!previewMd || dispatchMd.length >= previewMd.length)) {
     markdown = dispatchMd;
   } else if (previewMd) {
-    markdown = previewMd;
+    markdown = stripSkillDispatchEnvelope(previewMd);
     isPreview = true;
   }
 

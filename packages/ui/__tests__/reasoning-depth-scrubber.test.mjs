@@ -11,13 +11,18 @@ import { setLocale, t } from '../dist/i18n/index.js';
 import {
   REASONING_SCRUB_MAX_INDEX,
   REASONING_SCRUB_STOPS,
+  buildModelReasoningKey,
   computeNeuralRingPoint,
   computeScrubPosition,
   detectDarkThemeSurface,
+  getMountedReasoningDepthScrubber,
   indexToReasoningLevel,
   mountReasoningDepthScrubber,
   normalizeReasoningScrubLevel,
   reasoningLevelToIndex,
+  resolveEffectiveReasoningLevel,
+  resolveModelReasoningCapability,
+  sampleAuroraHaloSpectrum,
   stepSpringPhysics,
 } from '../dist/lib/reasoningDepthScrubber.js';
 import { ReasoningDepthBar } from '../dist/components-react/primitives/ReasoningDepthBar.js';
@@ -129,6 +134,7 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
       return grad;
     },
     beginPath() {},
+    clip() {},
     closePath() {
       if (curFrame) curFrame.closes += 1;
     },
@@ -203,8 +209,18 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
     },
   };
 
+  const rootAttrs = new Map();
   const root = {
     ownerDocument,
+    setAttribute(name, val) {
+      rootAttrs.set(name, String(val));
+    },
+    removeAttribute(name) {
+      rootAttrs.delete(name);
+    },
+    getAttribute(name) {
+      return rootAttrs.has(name) ? rootAttrs.get(name) : null;
+    },
     querySelector(sel) {
       if (sel === '.reasoning-scrub__canvas') return canvas;
       if (sel === '.reasoning-scrub__core') return core;
@@ -441,12 +457,28 @@ test('reasoningDepthScrubber - 纯函数归一化、物理弹簧、磁吸位置�
     REASONING_SCRUB_STOPS.map((s) => [s.level, s.index, s.rings, s.amp, s.rotSpeed, s.motes, s.mist]),
     [
       ['none', 0, 1, 0, 0, 0, 0],
-      ['default', 1, 2, 0.85, 0.35, 6, 0.16],
-      ['low', 2, 3, 1.55, 0.72, 12, 0.32],
-      ['high', 3, 4, 2.35, 1.18, 20, 0.48],
-      ['max', 4, 5, 3.15, 1.75, 30, 0.65],
+      ['default', 1, 2, 0.85, 1.2, 6, 0.16],
+      ['low', 2, 3, 1.55, 2.6, 12, 0.32],
+      ['high', 3, 4, 2.35, 5.2, 20, 0.48],
+      ['max', 4, 5, 3.15, 9.0, 30, 0.65],
     ],
   );
+  // 转速随等级严格递增，且键名/能力位归一化纯函数覆盖完整
+  for (let i = 1; i < REASONING_SCRUB_STOPS.length; i += 1) {
+    assert.ok(REASONING_SCRUB_STOPS[i].rotSpeed > REASONING_SCRUB_STOPS[i - 1].rotSpeed);
+  }
+  assert.equal(buildModelReasoningKey('OpenAI', 'gpt-5.4'), 'openai::gpt-5.4');
+  assert.equal(buildModelReasoningKey('anthropic', ''), '');
+  assert.deepEqual(resolveModelReasoningCapability(undefined), { supported: true, canDisable: true });
+  assert.deepEqual(resolveModelReasoningCapability({ capabilities: { reasoning: false, can_disable_reasoning: false } }), {
+    supported: false,
+    canDisable: false,
+  });
+  assert.equal(resolveEffectiveReasoningLevel('max', { supported: false, canDisable: true }), 'none');
+  assert.equal(resolveEffectiveReasoningLevel('none', { supported: true, canDisable: false }), 'default');
+  assert.equal(resolveEffectiveReasoningLevel('high', { supported: true, canDisable: false }), 'high');
+  assert.equal(sampleAuroraHaloSpectrum(3, true).length, 4);
+  assert.notDeepEqual(sampleAuroraHaloSpectrum(3, true), sampleAuroraHaloSpectrum(3, false));
   assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbDark], [130, 138, 152]);
   assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbDarkSecondary], [96, 104, 118]);
   assert.deepEqual([...REASONING_SCRUB_STOPS[0].rgbLight], [120, 128, 142]);
@@ -576,7 +608,7 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
   };
 
   try {
-    // 1. 静态 none 档（dark）：校验无光晕/单环/刻痕/光针灰调/Canvas 像素级绘制
+    // 1. 静态 none 档（dark）：校验无光晕/磨砂静息玻璃环 + 高光月牙/刻痕/光针灰调/Canvas 绘制
     const noneDom = createMockScrubberDom();
     const noneHandle = mountReasoningDepthScrubber(noneDom.root, {
       initialLevel: 'none',
@@ -595,50 +627,34 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     assert.deepEqual(noneFrame.setTransform, [2, 0, 0, 2, 0, 0]);
     assert.deepEqual(noneFrame.clearRect, [0, 0, 380, 48]);
     assert.equal(noneFrame.gradients.length, 0);
-    assert.equal(noneFrame.strokes.length, 1);
-    assert.equal(noneFrame.strokes[0].lineWidth, 1.25);
-    assert.equal(noneFrame.strokes[0].strokeStyle, 'rgba(130, 138, 152, 0.340)');
-    assert.deepEqual(noneFrame.translates[0], [23, 24]);
-    assert.deepEqual(noneFrame.scales[0], [1, 1]);
-    assert.equal(noneFrame.moves, 1);
-    assert.equal(noneFrame.lines, 64);
-    assert.equal(noneFrame.closes, 1);
-    assert.equal(noneFrame.arcs.length, 1);
-    assert.ok(Math.abs(noneFrame.arcs[0].r - 1.8) < 1e-6);
-    assert.equal(noneFrame.fills[0].fillStyle, 'rgba(130, 138, 152, 0.320)');
+    assert.equal(noneFrame.strokes.length, 2);
+    assert.equal(noneFrame.strokes[0].strokeStyle, 'rgba(148, 156, 170, 0.340)');
+    assert.equal(noneFrame.strokes[1].strokeStyle, 'rgba(255, 255, 255, 0.320)');
+    assert.equal(noneFrame.arcs.length, 2);
     noneHandle.dispose();
 
-    // 2. max 档（dark）校验 5 环星核、主/副渐变、焦点光晕与 30 个微米浮尘循环
+    // 2. max 档（dark）校验 Apple Intelligence 极光棱镜环：双 Pass 光谱段 + 外晕渐变 + 高光弧
     const maxDom = createMockScrubberDom();
     const maxHandle = mountReasoningDepthScrubber(maxDom.root, {
       initialLevel: 'max',
       onSelectLevel: () => {},
     });
     assert.equal(maxDom.fill.style.width, '100.00%');
-    assert.ok(maxDom.fill.style.background.includes('rgba(217, 169, 98, 0.250)'));
-    assert.ok(maxDom.fill.style.background.includes(`rgba(243, 208, 138, ${(0.65 + 0.65 * 0.35).toFixed(3)})`));
+    assert.ok(maxDom.fill.style.background.includes('rgba(56, 189, 248, 0.880)'));
+    assert.ok(maxDom.fill.style.background.includes('rgba(192, 132, 252, 0.940)'));
+    assert.ok(maxDom.fill.style.background.includes('rgba(253, 210, 120, 0.960)'));
     assert.equal(maxDom.needle.style.background, 'rgb(243, 208, 138)');
-    assert.equal(maxDom.needle.style.boxShadow, '0 0 12.5px rgba(243, 208, 138, 0.550)');
+    assert.equal(maxDom.needle.style.boxShadow, '0 0 12.5px rgba(243, 208, 138, 0.580)');
     assert.equal(maxDom.ticks[4].style.height, '0px');
-    assert.equal(maxDom.ticks[0].style.height, '5px');
+    assert.equal(maxDom.ticks[0].style.height, '4px');
     assert.equal(maxDom.ticks[0].style.backgroundColor, 'rgba(243, 208, 138, 0.650)');
     const mf = maxDom.frames[0];
-    assert.equal(mf.gradients.length, 2);
-    assert.ok(Math.abs(mf.gradients[0].args[5] - 27.2) < 1e-6);
-    assert.equal(mf.gradients[0].stops[0][1], 'rgba(243, 208, 138, 0.143)');
-    assert.equal(mf.gradients[0].stops[1][1], 'rgba(243, 208, 138, 0.000)');
-    assert.equal(mf.gradients[1].args[0], 260);
-    assert.equal(mf.gradients[1].args[1], 35);
-    assert.ok(Math.abs(mf.gradients[1].args[5] - 27.7) < 1e-6);
-    assert.equal(mf.gradients[1].stops[0][1], 'rgba(243, 208, 138, 0.156)');
-    assert.equal(mf.strokes.length, 5);
-    assert.deepEqual(mf.strokes.map((s) => s.lineWidth), [1.25, 0.88, 0.88, 0.88, 0.88]);
-    assert.ok(mf.strokes[0].strokeStyle.includes('243, 208, 138'));
-    assert.ok(mf.strokes[1].strokeStyle.includes('217, 169, 98'));
-    assert.ok(mf.arcs.some((a) => Math.abs(a.r - 2.515) < 1e-6));
-    const moteArcs = mf.arcs.slice(2).filter((a) => a.r >= 0.55 && a.r <= 1.2);
-    assert.ok(moteArcs.length >= 20);
-    assert.ok(moteArcs.some((a) => a.y < 35) && moteArcs.some((a) => a.y > 35), '浮尘必须沿主轴上下双向溢出');
+    assert.equal(mf.gradients.length, 1);
+    assert.equal(mf.gradients[0].stops[0][1], 'rgba(56, 189, 248, 0.000)');
+    assert.equal(mf.gradients[0].stops[1][1], 'rgba(192, 132, 252, 0.240)');
+    assert.ok(mf.strokes.length >= 193, 'max 档应渲染双 Pass 48 段光谱外晕+主丝线+高光弧');
+    assert.equal(mf.moves, 192);
+    assert.equal(mf.lines, 192);
     maxHandle.dispose();
 
     // 3. 交互闭环：点击、拖拽、捕获、键盘、rAF 帧推进与 dispose
@@ -680,9 +696,17 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
 
     const pDown = dom.track.dispatch('pointerdown', { clientX: 60, pointerId: 2 });
     assert.equal(pDown.stats.stopped, true);
+    assert.equal(pDown.stats.prevented, true);
+    assert.equal(dom.root.getAttribute('data-dragging'), 'true');
     assert.deepEqual(dom.captureLog.set, [2]);
     assert.equal(dom.track.classList.contains('is-dragging'), true);
     assert.equal(selected[selected.length - 1], 'none');
+
+    // 拖拽期间忽略外部 setLevel / setCapability 回写，避免松手前滑块反向回弹；严格 1:1 跟随鼠标位置（无磁吸黏滞）
+    handle.setLevel('max');
+    handle.setCapability({ supported: true, canDisable: true });
+    assert.equal(dom.track.getAttribute('aria-valuetext'), 'none');
+    assert.equal(getMountedReasoningDepthScrubber(dom.root), handle);
 
     let ts = 100;
     for (let i = 0; i < 6; i += 1) {
@@ -692,11 +716,14 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
       for (const [, cb] of entries) cb(ts);
     }
 
-    dom.track.dispatch('pointermove', { clientX: 61 }); // <3px 忽略
+    dom.track.dispatch('pointermove', { clientX: 61 }); // <3px 不触发 moved，仍为 none
     assert.equal(selected[selected.length - 1], 'none');
+    dom.track.dispatch('pointermove', { clientX: 112 }); // (112-60)/200 = 26.00%，紧邻 25% 档位仍保持 1:1 跟手
+    assert.equal(dom.needle.style.left, '26.00%');
     dom.track.dispatch('pointermove', { clientX: 210 }); // 拖至 high
     assert.equal(selected[selected.length - 1], 'high');
     dom.track.dispatch('pointerup', { pointerId: 2 });
+    assert.equal(dom.root.getAttribute('data-dragging'), null);
     assert.deepEqual(dom.captureLog.release, [2]);
     assert.equal(dom.track.classList.contains('is-dragging'), false);
 
@@ -735,6 +762,15 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     assert.deepEqual(capDom.captureLog.release, [7]);
     capHandle.dispose();
 
+    // 同一节点重复挂载会自动清理旧句柄，避免监听叠加与双动画竞争
+    const firstOnCap = mountReasoningDepthScrubber(capDom.root, { initialLevel: 'low', onSelectLevel: () => {} });
+    assert.equal(getMountedReasoningDepthScrubber(capDom.root), firstOnCap);
+    const dupOnCap = mountReasoningDepthScrubber(capDom.root, { initialLevel: 'high', onSelectLevel: () => {} });
+    assert.equal(getMountedReasoningDepthScrubber(capDom.root), dupOnCap);
+    assert.equal(capDom.track.listenerCount('pointerdown'), 1);
+    dupOnCap.dispose();
+    assert.equal(getMountedReasoningDepthScrubber(capDom.root), null);
+
     const pendingRafsBeforeDispose = [...rafQueue.values()];
     handle.dispose();
     handle.dispose();
@@ -761,11 +797,29 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     lightHandle.setLevel('max');
     assert.equal(lightDom.fill.style.width, '100.00%');
     assert.equal(lightDom.needle.style.background, 'rgb(180, 104, 22)');
-    assert.equal(lightDom.needle.style.boxShadow, '0 0 12.5px rgba(180, 104, 22, 0.320)');
+    assert.equal(lightDom.needle.style.boxShadow, '0 0 12.5px rgba(180, 104, 22, 0.360)');
     const lf = lightDom.frames[lightDom.frames.length - 1];
-    assert.equal(lf.gradients[0].stops[0][1], `rgba(180, 104, 22, ${(0.14 * 0.65).toFixed(3)})`);
-    assert.equal(lf.gradients[1].stops[0][1], `rgba(180, 104, 22, ${(0.13 * 0.65).toFixed(3)})`);
+    assert.equal(lf.gradients.length, 1);
+    assert.equal(lf.gradients[0].stops[1][1], 'rgba(192, 132, 252, 0.240)');
     lightHandle.dispose();
+
+    // 5. 能力位门控：supported=false 禁止点击与拖拽；canDisable=false 禁闭 none 档并夹取至 default..max
+    const capLockPicked = [];
+    const capLockDom = createMockScrubberDom();
+    const capLockHandle = mountReasoningDepthScrubber(capLockDom.root, {
+      initialLevel: 'default',
+      supported: false,
+      onSelectLevel: (lvl) => capLockPicked.push(lvl),
+    });
+    capLockDom.stops[4].dispatch('click');
+    assert.equal(capLockPicked.length, 0);
+    assert.equal(capLockDom.track.getAttribute('aria-disabled'), 'true');
+    capLockHandle.setCapability({ supported: true, canDisable: false });
+    capLockDom.stops[0].dispatch('click');
+    assert.equal(capLockPicked.length, 0);
+    capLockDom.stops[3].dispatch('click');
+    assert.deepEqual(capLockPicked, ['high']);
+    capLockHandle.dispose();
 
     const noCtxDom = createMockScrubberDom({ withCanvas: false });
     mountReasoningDepthScrubber(noCtxDom.root, { initialLevel: 'high', onSelectLevel: () => {} }).dispose();

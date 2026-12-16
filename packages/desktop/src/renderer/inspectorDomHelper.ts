@@ -118,8 +118,13 @@ export function syncInspectorRailChrome(
   automationActiveCount = getAutomationActiveCount(state),
 ): void {
   const inspectEl = root.querySelector('#flux-inspector-pod') as HTMLElement | null;
+  const hasOpenFiles = Boolean((state.openFiles?.length ?? 0) > 0 || (state.artifacts?.length ?? 0) > 0);
+  const isArtifactsEmpty =
+    state.activeInspectorTab === 'artifacts' && deliverablesCount === 0 && !hasOpenFiles;
   if (inspectEl) {
     inspectEl.setAttribute?.('data-inspector-tab', state.activeInspectorTab);
+    inspectEl.setAttribute?.('data-has-open-files', hasOpenFiles ? 'true' : 'false');
+    inspectEl.setAttribute?.('data-artifacts-empty', isArtifactsEmpty ? 'true' : 'false');
   }
   const isPodFilesOpen = !state.inspectorCollapsed && targetMode === 'files';
   root.querySelectorAll('#flux-inspector-rail .vertical-tab-item').forEach((btn) => {
@@ -153,7 +158,13 @@ export function syncInspectorFilesHost(
   getSessionDeliverables?: () => readonly DeliverableItem[],
 ): string | null {
   const filesHost = root.querySelector('#flux-inspector-files-host') as HTMLElement | null;
-  if (state.inspectorCollapsed || targetMode !== 'files' || state.activeInspectorTab === 'automation') {
+  const hasOpenFiles = Boolean((state.openFiles?.length ?? 0) > 0 || (state.artifacts?.length ?? 0) > 0);
+  if (
+    state.inspectorCollapsed ||
+    targetMode !== 'files' ||
+    state.activeInspectorTab === 'automation' ||
+    (state.activeInspectorTab === 'artifacts' && !hasOpenFiles)
+  ) {
     if (filesHost && (filesHost.innerHTML !== '' || filesHost.childElementCount > 0)) {
       filesHost.innerHTML = '';
     }

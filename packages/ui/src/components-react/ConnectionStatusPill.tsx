@@ -23,6 +23,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { GatewayConnectionPhase } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { useMotionPresence, type UseMotionPresenceOptions } from '../motion/useMotionPresence.js';
+import { Button } from './primitives/Button.js';
 
 export type ConnectionPillLayout = 'stage' | 'floating';
 
@@ -189,24 +190,28 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
       </span>
       <span className="conn-pill__label" title={label}>{label}</span>
       {showSettingsAction ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           className="conn-pill__action m-no-swipe"
           data-gesture-ignore="pan-x"
           onClick={onOpenSettings}
         >
           {isAllDisabled ? t('conn.openGatewaySettings') : t('conn.settings')}
-        </button>
+        </Button>
       ) : null}
       {showRetryAction ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           className="conn-pill__action m-no-swipe"
           data-gesture-ignore="pan-x"
           onClick={onRetry}
         >
           {t('conn.retry')}
-        </button>
+        </Button>
       ) : null}
     </div>
   );

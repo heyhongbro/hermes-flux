@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, Laptop, RefreshCw, Smartphone } from 'lucide-
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import type { RelayAccountSnapshot, RelayDeviceView } from './settingsModel.js';
 
 export interface GatewayDevicesSubpageProps {
@@ -242,7 +242,7 @@ export function GatewayDevicesSubpage({
       )}
 
       {confirmDevice ? (
-        <Dialog
+        <ModalShell
           open
           onOpenChange={(next) => {
             if (!next && !busy) {
@@ -250,30 +250,17 @@ export function GatewayDevicesSubpage({
               setConfirmDevice(null);
             }
           }}
-        >
-          <DialogContent
-            portal={false}
-            mobileSheet={mobileSheet}
-            className="max-w-sm"
-            data-testid="gateway-revoke-device-dialog"
-          >
-            <DialogTitle className="text-section font-semibold text-foreground">
-              {t('settings.cloudDeviceRevokeBtn')}
-            </DialogTitle>
-            <DialogDescription className="text-aux text-muted-foreground">
-              {confirmDevice.label || confirmDevice.deviceId}
-            </DialogDescription>
-            {confirmDevice.deviceId === relayAccount.deviceId ? (
-              <p className="rounded-card border badge-tint-destructive px-3 py-2 text-caption">
-                {t('settings.cloudDeviceRevokeCurrentWarn')}
-              </p>
-            ) : null}
-            {errorMsg ? (
-              <p role="alert" className="text-caption text-destructive">
-                {errorMsg}
-              </p>
-            ) : null}
-            <div className="flex items-center justify-end gap-2 pt-2">
+          portal={false}
+          mobileSheet={mobileSheet}
+          size="sm"
+          maxHeight="none"
+          scrollableBody={false}
+          showClose={false}
+          data-testid="gateway-revoke-device-dialog"
+          title={t('settings.cloudDeviceRevokeBtn')}
+          description={confirmDevice.label || confirmDevice.deviceId}
+          footer={
+            <>
               <Button
                 type="button"
                 variant="ghost"
@@ -296,9 +283,24 @@ export function GatewayDevicesSubpage({
               >
                 {t('settings.cloudDeviceRevokeConfirmBtn')}
               </Button>
+            </>
+          }
+        >
+          {confirmDevice.deviceId === relayAccount.deviceId || errorMsg ? (
+            <div className="flex flex-col gap-2">
+              {confirmDevice.deviceId === relayAccount.deviceId ? (
+                <p className="rounded-card border badge-tint-destructive px-3 py-2 text-caption">
+                  {t('settings.cloudDeviceRevokeCurrentWarn')}
+                </p>
+              ) : null}
+              {errorMsg ? (
+                <p role="alert" className="text-caption text-destructive">
+                  {errorMsg}
+                </p>
+              ) : null}
             </div>
-          </DialogContent>
-        </Dialog>
+          ) : null}
+        </ModalShell>
       ) : null}
     </div>
   );

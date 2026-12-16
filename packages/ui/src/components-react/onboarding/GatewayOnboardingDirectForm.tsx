@@ -131,12 +131,13 @@ export function GatewayOnboardingDirectForm({
           </label>
           <div className="hf-onboard-url-combo" data-compact={compact ? 'true' : 'false'}>
             <Select
+              variant="ghost"
               size="sm"
               value={protocol}
               groups={PROTOCOL_GROUPS}
               ariaLabel={t('settings.onboardDirectUrlLabel')}
               data-testid="onboard-direct-proto"
-              className="hf-onboard-url-proto h-full w-auto shrink-0 rounded-none bg-transparent px-3 font-code text-body focus-visible:ring-0"
+              className="hf-onboard-url-proto h-full w-auto shrink-0 rounded-none px-3 font-code text-body focus-visible:ring-0"
               contentClassName="w-32"
               onChange={(next) => setProtocol(next === 'https://' ? 'https://' : 'http://')}
             />

@@ -649,3 +649,68 @@ test('automationService exhaustively exercises status mappers, pending ids, poll
     t.mock.timers.reset();
   }
 });
+
+test('automationService.updateJob creates new job, preserves pause, removes old, and guards scripts/failures', async () => {
+  const rpcCalls = [];
+  const toasts = [];
+  const state = makeState({
+    profiles: [{ name: 'default', displayName: 'Default' }],
+    automationJobsState: { status: 'ready', data: [] },
+  });
+  let addOk = true;
+  const svc = createAutomationService({
+    getState: () => state,
+    render: () => {},
+    t: (k) => k,
+    showToast: (m) => toasts.push(m),
+    describeRpcError: (e) => String(e?.message || e),
+    getGatewayClient: () => ({
+      getState: () => 'CONNECTED',
+      call: async (method, params) => {
+        rpcCalls.push([method, params]);
+        if (method === 'cron.manage' && params.action === 'add') {
+          if (!addOk) return { success: false, error: 'add failed' };
+          return { success: true, job: { id: 'created-new-id' } };
+        }
+        if (method === 'cron.manage' && params.action === 'list') {
+          return { success: true, jobs: [] };
+        }
+        return { success: true };
+      },
+    }),
+  });
+
+  // 1. Script job is safely rejected
+  const scriptRes = await svc.updateJob(
+    makeJob({ jobId: 'script-1', noAgent: true }),
+    { name: 'X', profile: 'default', schedule: '0 9 * * *', prompt: 'P', continuity: false },
+  );
+  assert.equal(scriptRes.ok, false);
+  assert.equal(rpcCalls.length, 0);
+
+  // 2. Add failure leaves old job intact (no remove called)
+  addOk = false;
+  const failRes = await svc.updateJob(
+    makeJob({ jobId: 'old-1', enabled: true }),
+    { name: 'Updated', profile: 'default', schedule: '0 9 * * *', prompt: 'New prompt', continuity: false },
+  );
+  assert.equal(failRes.ok, false);
+  assert.equal(rpcCalls.some(([, p]) => p.action === 'remove'), false);
+
+  // 3. Paused job update calls add -> pause(newId) -> remove(oldId) -> list
+  addOk = true;
+  rpcCalls.length = 0;
+  const okRes = await svc.updateJob(
+    makeJob({ jobId: 'old-2', enabled: false, profile: 'default' }),
+    { name: 'Paused Edited', profile: 'default', schedule: '0 10 * * *', prompt: 'Hello', deliver: 'origin', repeat: '3', continuity: true },
+  );
+  assert.equal(okRes.ok, true);
+  assert.deepEqual(
+    rpcCalls.map(([, p]) => p.action),
+    ['add', 'pause', 'remove', 'list'],
+  );
+  assert.equal(rpcCalls[1][1].name, 'created-new-id');
+  assert.equal(rpcCalls[2][1].name, 'old-2');
+  assert.equal(toasts.includes('automation.jobUpdatedNotice'), true);
+  svc.dispose();
+});

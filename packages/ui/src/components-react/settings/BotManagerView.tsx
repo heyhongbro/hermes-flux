@@ -27,8 +27,8 @@ import { presentModel } from '../../lib/modelPresentation.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { AvatarProcessingError, cropAvatarToDataUrl } from '../../utils/cropAvatar.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives/Menu.js';
 import { Skeleton } from '../primitives/Skeleton.js';
 import { Switch } from '../primitives/Switch.js';
@@ -1387,38 +1387,34 @@ export function BotManagerView({
         }}
       />
 
-      {view.exitPrompt ? (
-        <Dialog
-          open
-          onOpenChange={(next) => {
-            if (!next) actions.onCancelBotExit();
-          }}
-        >
-          <DialogContent portal={false} className="flex w-full max-w-md flex-col gap-0 overflow-hidden rounded-window p-0">
-            <div className="px-5 pb-2 pt-5">
-              <DialogTitle className="text-section font-semibold text-foreground">
-                {t('bot.discardConfirmTitle')}
-              </DialogTitle>
-            </div>
-            <div className="px-5 py-2">
-              <DialogDescription className="text-caption leading-relaxed text-muted-foreground">
-                {t('bot.discardConfirmBody')}
-              </DialogDescription>
-            </div>
-            <div className="flex items-center justify-end gap-2 px-5 pb-5 pt-3">
-              <Button variant="ghost" size="sm" type="button" onClick={actions.onCancelBotExit}>
-                {t('settings.cancel')}
-              </Button>
-              <Button variant="outline" size="sm" type="button" onClick={() => actions.onConfirmBotExit('keep')}>
-                {t('bot.keepDraftBtn')}
-              </Button>
-              <Button variant="destructive" size="sm" type="button" onClick={() => actions.onConfirmBotExit('discard')}>
-                {t('bot.discardBtn')}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+      <ModalShell
+        open={Boolean(view.exitPrompt)}
+        onOpenChange={(next) => {
+          if (!next) actions.onCancelBotExit();
+        }}
+        portal={false}
+        size="md"
+        maxHeight="sm"
+        scrollableBody={false}
+        showClose={false}
+        title={t('bot.discardConfirmTitle')}
+        description={t('bot.discardConfirmBody')}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" type="button" onClick={actions.onCancelBotExit}>
+              {t('settings.cancel')}
+            </Button>
+            <Button variant="outline" size="sm" type="button" onClick={() => actions.onConfirmBotExit('keep')}>
+              {t('bot.keepDraftBtn')}
+            </Button>
+            <Button variant="destructive" size="sm" type="button" onClick={() => actions.onConfirmBotExit('discard')}>
+              {t('bot.discardBtn')}
+            </Button>
+          </>
+        }
+      >
+        {null}
+      </ModalShell>
     </div>
   );
 }

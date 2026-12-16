@@ -83,6 +83,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       gatewayConnected: true,
       activeTab: 'preview',
       fileTreeCollapsed: true,
+      innerOnly: true,
       openFiles: [{ path: '/repo/src/app.ts', content: 'const x = 1;' }],
       activeFilePath: '/repo/src/app.ts',
     });
@@ -102,7 +103,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       gatewayConnected: true,
       deliverables: [],
     });
-    assert.ok(artifactsPaneHtml.includes('class="inspector-tree-resize-handle"') && artifactsPaneHtml.includes('data-inspector-tree-handle="true"'));
+    assert.ok(artifactsPaneHtml.includes('inspector-tree-resize-handle') && artifactsPaneHtml.includes('data-inspector-tree-handle="true"'));
 
     const automationTabHtml = renderInspectionPod({
       collapsed: false,
@@ -134,15 +135,22 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     });
     assert.ok(noMatch.includes('未找到匹配的文件'));
 
-    // 折叠左侧树后必须展示右侧标签栏展开入口，且不渲染分隔条
+    // 折叠左侧树后必须展示右侧标签栏展开入口，且文件树宿主内不渲染分隔条
     const collapsedTreeHtml = renderInspectionPod({
       collapsed: false,
       gatewayConnected: true,
       fileTreeState: readyTree,
       fileTreeCollapsed: true,
     });
+    const collapsedInnerHtml = renderInspectionPod({
+      collapsed: false,
+      gatewayConnected: true,
+      fileTreeState: readyTree,
+      fileTreeCollapsed: true,
+      innerOnly: true,
+    });
     assert.equal(collapsedTreeHtml.includes('class="inspector-file-tree-pane"'), false);
-    assert.equal(collapsedTreeHtml.includes('data-inspector-tree-handle="true"'), false);
+    assert.equal(collapsedInnerHtml.includes('data-inspector-tree-handle="true"'), false);
     assert.ok(collapsedTreeHtml.includes('id="btn-file-tree-expand"'));
   });
 
@@ -429,7 +437,7 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       },
     ]);
 
-    const artHtml = renderInspectionPod({
+    const shellArtHtml = renderInspectionPod({
       collapsed: false,
       gatewayConnected: true,
       activeTab: 'artifacts',
@@ -437,9 +445,18 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
       artifactsFilterQuery: '',
     });
 
-    assert.ok(artHtml.includes('data-tab="artifacts"'), '竖栏必须提供 data-tab="artifacts" 成果物入口');
-    assert.ok(artHtml.includes('data-testid="desktop-artifacts-badge"') && artHtml.includes('>2<'), '竖栏成果物按钮必须渲染数量角标');
-    assert.ok(artHtml.includes('data-testid="desktop-artifacts-pane"'), '选中 artifacts 时左侧应渲染成果物列表分栏');
+    assert.ok(shellArtHtml.includes('data-tab="artifacts"'), '竖栏必须提供 data-tab="artifacts" 成果物入口');
+    assert.ok(shellArtHtml.includes('data-testid="desktop-artifacts-badge"') && shellArtHtml.includes('>2<'), '竖栏成果物按钮必须渲染数量角标');
+    assert.ok(shellArtHtml.includes('id="react-artifacts-host"'), '必须保留持久化 #react-artifacts-host 挂载节点');
+    assert.ok(shellArtHtml.includes('data-artifacts-empty="false"') && shellArtHtml.includes('data-has-open-files="false"'));
+
+    const artHtml = renderInspectorArtifactsPane({
+      deliverables: items,
+      activeFilePath: '',
+      filterQuery: '',
+    });
+
+    assert.ok(artHtml.includes('data-testid="desktop-artifacts-pane"'), 'renderInspectorArtifactsPane 应渲染成果物列表分栏');
     assert.ok(artHtml.includes('<span class="inspector-artifact-name">release-report.html</span>'));
     assert.ok(artHtml.includes('<span class="inspector-artifact-name">release-timeline.png</span>'));
     assert.equal(artHtml.includes('<span class="inspector-artifact-name">/workspace/'), false, '桌面端成果物侧边栏仅展示纯文件名');
@@ -450,16 +467,14 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(artHtml.includes('data-testid="desktop-artifacts-view-toggle"'));
     assert.equal(/border:\s*1px\s+solid\s+var\(--border/.test(artHtml), false, '成果物面板不得残留内联 1px 边框样式');
 
-    const gridBatchHtml = renderInspectionPod({
-      collapsed: false,
-      gatewayConnected: true,
-      activeTab: 'artifacts',
+    const gridBatchHtml = renderInspectorArtifactsPane({
       deliverables: items,
-      artifactsFilterQuery: '',
-      artifactsCategoryFilter: 'image',
-      artifactsViewMode: 'grid',
-      artifactsSelectMode: true,
-      artifactsSelectedPaths: ['/workspace/demo-project/drafts/img/release-timeline.png'],
+      activeFilePath: '',
+      filterQuery: '',
+      categoryFilter: 'image',
+      viewMode: 'grid',
+      selectMode: true,
+      selectedPaths: ['/workspace/demo-project/drafts/img/release-timeline.png'],
     });
     assert.ok(gridBatchHtml.includes('data-view-mode="grid"'));
     assert.ok(gridBatchHtml.includes('data-testid="desktop-artifacts-batch-bar"'));
@@ -469,26 +484,21 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.ok(gridBatchHtml.includes('release-timeline.png'));
     assert.equal(gridBatchHtml.includes('release-report.html'), false, '分类筛选为图片时应隐藏文档条目');
 
-    const docZeroSelHtml = renderInspectionPod({
-      collapsed: false,
-      gatewayConnected: true,
-      activeTab: 'artifacts',
+    const docZeroSelHtml = renderInspectorArtifactsPane({
       deliverables: items,
-      artifactsFilterQuery: '',
-      artifactsCategoryFilter: 'doc',
-      artifactsViewMode: 'grid',
-      artifactsSelectMode: true,
-      artifactsSelectedPaths: [],
+      activeFilePath: '',
+      filterQuery: '',
+      categoryFilter: 'doc',
+      viewMode: 'grid',
+      selectMode: true,
+      selectedPaths: [],
     });
     assert.ok(docZeroSelHtml.includes('inspector-artifact-grid-card--doc'));
     assert.ok(docZeroSelHtml.includes('inspector-artifact-grid-doc-name'));
     assert.ok(docZeroSelHtml.includes('release-report.html'));
     assert.ok(docZeroSelHtml.includes('disabled'));
 
-    const videoGridHtml = renderInspectionPod({
-      collapsed: false,
-      gatewayConnected: true,
-      activeTab: 'artifacts',
+    const videoGridHtml = renderInspectorArtifactsPane({
       deliverables: [
         {
           id: 'vid-1',
@@ -499,33 +509,30 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
           timeLabel: '12-02 15:40',
         },
       ],
-      artifactsFilterQuery: '',
-      artifactsCategoryFilter: 'all',
-      artifactsViewMode: 'grid',
+      activeFilePath: '',
+      filterQuery: '',
+      categoryFilter: 'all',
+      viewMode: 'grid',
     });
     assert.ok(videoGridHtml.includes('inspector-artifact-grid-card--video'));
     assert.ok(videoGridHtml.includes('inspector-artifact-grid-play'));
     assert.ok(videoGridHtml.includes('inspector-artifact-grid-ext-pill'));
     assert.ok(videoGridHtml.includes('MP4'));
 
-    const videoEmptyHtml = renderInspectionPod({
-      collapsed: false,
-      gatewayConnected: true,
-      activeTab: 'artifacts',
+    const videoEmptyHtml = renderInspectorArtifactsPane({
       deliverables: items,
-      artifactsFilterQuery: '',
-      artifactsCategoryFilter: 'video',
-      artifactsViewMode: 'list',
-      artifactsSelectMode: false,
+      activeFilePath: '',
+      filterQuery: '',
+      categoryFilter: 'video',
+      viewMode: 'list',
+      selectMode: false,
     });
     assert.ok(videoEmptyHtml.includes('data-testid="desktop-artifacts-list"'));
 
-    const filteredHtml = renderInspectionPod({
-      collapsed: false,
-      gatewayConnected: true,
-      activeTab: 'artifacts',
+    const filteredHtml = renderInspectorArtifactsPane({
       deliverables: items,
-      artifactsFilterQuery: 'timeline',
+      activeFilePath: '',
+      filterQuery: 'timeline',
     });
     assert.ok(filteredHtml.includes('release-timeline.png') && !filteredHtml.includes('release-report.html'));
 
@@ -572,12 +579,10 @@ test('InspectionPod 右侧常驻竖栏与悬浮文件树分栏全状态渲染', 
     assert.equal(timedItems[0].modifiedAt, sameYearTs);
     assert.equal('modifiedAt' in timedItems[1], false);
     assert.equal(timedItems[1].modifiedAt, undefined);
-    const timedHtml = renderInspectionPod({
-      collapsed: false,
-      gatewayConnected: true,
-      activeTab: 'artifacts',
+    const timedHtml = renderInspectorArtifactsPane({
       deliverables: timedItems,
-      artifactsFilterQuery: '',
+      activeFilePath: '',
+      filterQuery: '',
     });
     assert.ok(timedHtml.includes('data-testid="desktop-artifact-time">12-02 14:35</span>'));
 

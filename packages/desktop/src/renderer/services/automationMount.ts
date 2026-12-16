@@ -191,6 +191,7 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
       void deps.service.ensureLoaded({ force: true });
     },
     onCreateJob: (draft) => deps.service.createJob(draft),
+    onUpdateJob: (job, draft) => deps.service.updateJob(job, draft),
     onTogglePauseJob: (job) => deps.service.togglePauseJob(job),
     onDeleteJob: (job) => deps.service.deleteJob(job),
     onRunJobNow: (job) => deps.service.runJobNow(job),

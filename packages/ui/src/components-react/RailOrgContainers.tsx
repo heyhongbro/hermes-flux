@@ -118,18 +118,20 @@ export function RailOrgContainerSection({
 
         {onNewChat ? (
           <Tooltip content={t('rail.newChatInContainer', { name })} placement="top">
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               data-testid={`rail-container-add-${containerId}`}
               aria-label={t('rail.newChatInContainer', { name })}
               onClick={(event) => {
                 event.stopPropagation();
                 onNewChat();
               }}
-              className="relative flex size-6 shrink-0 items-center justify-center rounded-card text-muted-foreground opacity-0 transition-opacity hover:bg-card-active hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 after:absolute after:-inset-1 after:content-['']"
+              className="relative shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 after:absolute after:-inset-1 after:content-['']"
             >
               <Plus size={12} strokeWidth={2} aria-hidden="true" />
-            </button>
+            </Button>
           </Tooltip>
         ) : null}
       </div>

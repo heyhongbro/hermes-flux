@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Eye, EyeOff, Server, User, X } from 'lucide-react';
+import { Eye, EyeOff, Server, User } from 'lucide-react';
 import {
   deriveEndpointId,
   type CustomEndpointRow,
@@ -7,8 +7,8 @@ import {
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { FanOutMemberList } from './FanOutMemberList.js';
 import { LoadBoundary } from './LoadBoundary.js';
@@ -285,63 +285,86 @@ export function AddProviderDialog({
         : '';
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next) closeWithCleanup();
       }}
+      onClose={closeWithCleanup}
+      portal={false}
+      size="xl"
+      maxHeight="md"
+      title={isEditing ? t('settings.editTitle') : t('settings.addTitle')}
+      srDescription={headerHint}
+      subHeader={
+        isEditing ? undefined : (
+          <SegmentedControl
+            variant="tabs"
+            ariaLabel={t('settings.addTitle')}
+            value={tab}
+            onChange={(next) => {
+              setTab(next);
+              if (next === 'custom' && !login) {
+                dispatch({
+                  type: 'initAdd',
+                  initialProfiles: defaultSelectedProfiles(bots, defaultProfile),
+                });
+              }
+            }}
+            options={[
+              { value: 'subscription', label: t('settings.addTabSubscription'), icon: <User size={14} /> },
+              { value: 'custom', label: t('settings.addTabCustom'), icon: <Server size={14} /> },
+            ]}
+          />
+        )
+      }
+      footerNotice={
+        tab === 'custom' && (form.error || form.warning || form.notice) ? (
+          <>
+            {form.error ? (
+              <p className="text-caption text-destructive" role="alert">
+                {form.error}
+              </p>
+            ) : null}
+            {form.warning ? (
+              <p className="text-caption text-warning" role="status">
+                {form.warning}
+              </p>
+            ) : null}
+            {form.notice ? (
+              <p className="text-caption text-success" role="status">
+                {form.notice}
+              </p>
+            ) : null}
+          </>
+        ) : undefined
+      }
+      footerLeft={
+        tab === 'custom' && isEditing ? (
+          <span className="text-caption text-muted-foreground">
+            {t('settings.customEndpointMembersHint', { count: editingProfiles?.length ?? 0 })}
+          </span>
+        ) : undefined
+      }
+      footer={
+        tab === 'custom' ? (
+          <>
+            <Button variant="ghost" size="sm" type="button" onClick={closeWithCleanup}>
+              {t('settings.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              type="button"
+              disabled={saveDisabled}
+              onClick={() => { void save(); }}
+            >
+              {form.savePending ? t('settings.customEndpointSaving') : t('settings.customEndpointSave')}
+            </Button>
+          </>
+        ) : undefined
+      }
     >
-      <DialogContent
-        portal={false}
-        className="flex max-h-modal-md w-full max-w-xl flex-col gap-0 overflow-hidden rounded-window p-0"
-      >
-        <div className="shrink-0 px-5 pb-2 pt-5">
-          <div className="flex items-center justify-between gap-3">
-            <DialogTitle className="truncate text-section font-semibold text-foreground">
-              {isEditing ? t('settings.editTitle') : t('settings.addTitle')}
-            </DialogTitle>
-            <DialogDescription className="sr-only">{headerHint}</DialogDescription>
-            <Tooltip content={t('settings.close')} placement="bottom">
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                className="shrink-0"
-                aria-label={t('settings.close')}
-                onClick={closeWithCleanup}
-              >
-                <X size={14} aria-hidden="true" />
-              </Button>
-            </Tooltip>
-          </div>
-        </div>
-
-        {/* 添加模式提供清晰满宽双列页签；编辑态锁定在自定义端点，绝不出现页签。 */}
-        {isEditing ? null : (
-          <div className="shrink-0 px-5 pt-2">
-            <SegmentedControl
-              variant="tabs"
-              ariaLabel={t('settings.addTitle')}
-              value={tab}
-              onChange={(next) => {
-                setTab(next);
-                if (next === 'custom' && !login) {
-                  dispatch({
-                    type: 'initAdd',
-                    initialProfiles: defaultSelectedProfiles(bots, defaultProfile),
-                  });
-                }
-              }}
-              options={[
-                { value: 'subscription', label: t('settings.addTabSubscription'), icon: <User size={14} /> },
-                { value: 'custom', label: t('settings.addTabCustom'), icon: <Server size={14} /> },
-              ]}
-            />
-          </div>
-        )}
-
-        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {tab === 'subscription' ? (
+      {tab === 'subscription' ? (
             <div className="flex flex-col gap-3">
               {login ? (
                 <LoginPanel
@@ -557,7 +580,7 @@ export function AddProviderDialog({
               ) : null}
 
               {!isEditing ? (
-                <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2">
                   <label
                     htmlFor="custom-endpoint-make-default"
                     className="cursor-pointer text-body text-foreground"
@@ -575,53 +598,6 @@ export function AddProviderDialog({
               ) : null}
             </div>
           )}
-        </div>
-
-        {tab === 'custom' && (form.error || form.warning || form.notice) ? (
-          <div className="shrink-0 px-5 py-2">
-            {form.error ? (
-              <p className="text-caption text-destructive" role="alert">
-                {form.error}
-              </p>
-            ) : null}
-            {form.warning ? (
-              <p className="text-caption text-warning" role="status">
-                {form.warning}
-              </p>
-            ) : null}
-            {form.notice ? (
-              <p className="text-caption text-success" role="status">
-                {form.notice}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {tab === 'custom' ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-5 pt-3">
-            {isEditing ? (
-              <span className="text-caption text-muted-foreground">
-                {t('settings.customEndpointMembersHint', { count: editingProfiles?.length ?? 0 })}
-              </span>
-            ) : (
-              <span />
-            )}
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" type="button" onClick={closeWithCleanup}>
-                {t('settings.cancel')}
-              </Button>
-              <Button
-                size="sm"
-                type="button"
-                disabled={saveDisabled}
-                onClick={() => { void save(); }}
-              >
-                {form.savePending ? t('settings.customEndpointSaving') : t('settings.customEndpointSave')}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    </ModalShell>
   );
 }

@@ -107,6 +107,14 @@ export * from './lib/autoHideScrollbars.js';
 export * from './lib/reasoningDepthScrubber.js';
 export * from './utils/imagePreprocessor.js';
 export * from './components-react/primitives/index.js';
+export * from './components-react/patterns/index.js';
+export {
+  ArtifactsPane,
+  mountArtifactsPane,
+  type ArtifactsPaneProps,
+  type ArtifactsPaneSnapshot,
+  type ArtifactsPaneActions,
+} from './components-react/inspector/ArtifactsPane.js';
 export { StatusBar, type StatusBarProps } from './components-react/StatusBar.js';
 export { Titlebar, type TitlebarProps as ReactTitlebarProps } from './components-react/Titlebar.js';
 export {

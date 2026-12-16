@@ -22,7 +22,7 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
      *   这类场景的按钮与 11~12px 的说明文字同排，用 sm 的 32px 高度 + 13px 字号会把
      *   一整条说明压成三行大字，用户的评价是"按钮太大、字体太大、太丑"。
      * 【约束与规则 (Rules)】xs 是桌面端下限：h-7 = 28px，恰好等于审查规范的
-     *   桌面触控热区下限 28px，禁止再往下开档；移动端形态不得使用 xs。
+     *   桌面触控热区下限 28px，禁止再往下开档；移动端使用 density="mobile"（min-h-11 = 44px）。
      */
     size: {
       default: 'h-9 px-4 py-2',
@@ -33,15 +33,26 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
       'icon-sm': 'size-8',
       'icon-xs': 'size-7',
     },
+    density: {
+      desktop: '',
+      mobile: 'min-h-11 min-w-11',
+    },
   },
-  defaultVariants: { variant: 'default', size: 'default' },
+  defaultVariants: { variant: 'default', size: 'default', density: 'desktop' },
 });
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> { asChild?: boolean }
 
-export function Button({ className, variant, size, asChild = false, ...props }: ButtonProps): React.ReactElement {
+export function Button({ className, variant, size, density, asChild = false, ...props }: ButtonProps): React.ReactElement {
   const Component = asChild ? Slot : 'button';
-  return <Component className={cn(buttonVariants({ variant, size }), className)} data-variant={variant ?? 'default'} {...props} />;
+  return (
+    <Component
+      className={cn(buttonVariants({ variant, size, density }), className)}
+      data-variant={variant ?? 'default'}
+      data-density={density ?? 'desktop'}
+      {...props}
+    />
+  );
 }
 
 export { buttonVariants };

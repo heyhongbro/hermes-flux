@@ -11,7 +11,7 @@ import type {
   CronJobStatus,
   CronRunState,
 } from '@hermes-flux/core';
-import type { SettingsGatewayItem } from '../settings/settingsModel.js';
+import type { GatewaySwitcherItem } from '../patterns/GatewaySwitcher.js';
 
 export type AutomationViewTab = 'jobs' | 'blueprints';
 export type CronStatusFilter = 'all' | 'active' | 'paused' | 'error';
@@ -29,7 +29,7 @@ export interface AutomationDashboardSnapshot {
   readonly isFullscreen?: boolean;
   readonly activeTab: AutomationViewTab;
   readonly selectedGatewayId?: string;
-  readonly gateways?: readonly SettingsGatewayItem[];
+  readonly gateways?: readonly GatewaySwitcherItem[];
   readonly gatewayConnected: boolean;
   readonly profileFilter: string;
   readonly profiles: readonly AutomationProfileOption[];
@@ -56,6 +56,7 @@ export interface AutomationDashboardActions {
   readonly onOpenGatewaySettings: () => void;
   readonly onRefresh: () => void;
   readonly onCreateJob: (draft: CronJobCreateDraft) => Promise<AutomationMutationResult>;
+  readonly onUpdateJob?: (originalJob: CronJobItem, draft: CronJobCreateDraft) => Promise<AutomationMutationResult>;
   readonly onTogglePauseJob: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onDeleteJob: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onRunJobNow: (job: CronJobItem) => Promise<AutomationMutationResult>;

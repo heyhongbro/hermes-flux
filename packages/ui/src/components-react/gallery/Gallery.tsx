@@ -24,9 +24,18 @@ import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { ListRow } from '../primitives/ListRow.js';
+import { Select } from '../primitives/Select.js';
 import { Stat } from '../primitives/Stat.js';
 import { Surface } from '../primitives/Surface.js';
+import { Switch } from '../primitives/Switch.js';
 import { Toolbar } from '../primitives/Toolbar.js';
+import { BotSelector } from '../patterns/BotSelector.js';
+import { EmptyState } from '../patterns/EmptyState.js';
+import { FilterTabs } from '../patterns/FilterTabs.js';
+import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
+import { ModalShell } from '../patterns/ModalShell.js';
+import { ModelSelector } from '../patterns/ModelSelector.js';
+import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 
 /** 行首用的小方点，只承载层级感，不承载业务语义。 */
 function RowDot({ tone = 'muted' }: { tone?: 'muted' | 'primary' }): React.ReactElement {
@@ -34,6 +43,8 @@ function RowDot({ tone = 'muted' }: { tone?: 'muted' | 'primary' }): React.React
 }
 
 export function Gallery(): React.ReactElement {
+  const [modalOpen, setModalOpen] = React.useState(false);
+
   return (
     <div id="gallery-root" data-flux-island className="min-h-screen bg-background p-6 text-foreground">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -122,6 +133,106 @@ export function Gallery(): React.ReactElement {
             <span className="text-body text-muted-foreground">{t('gallery.noticeBody')}</span>
           </div>
         </Surface>
+
+        <RightInspectorShell
+          title={t('automation.title')}
+          summary={t('automation.tabJobs')}
+          actions={
+            <GatewaySwitcher
+              variant="toolbar"
+              selectedGatewayId="gw-prod"
+              gateways={[
+                { id: 'gw-prod', name: 'hk-prod', url: 'https://prod.example', enabled: true, status: 'connected' },
+                { id: 'gw-dev', name: 'sg-dev', url: 'https://dev.example', enabled: true, status: 'offline' },
+              ]}
+              onSelectGateway={() => {}}
+            />
+          }
+          utilityBar={
+            <FilterTabs
+              ariaLabel={t('automation.title')}
+              value="jobs"
+              onChange={() => {}}
+              options={[
+                { id: 'jobs', label: t('automation.tabJobs'), count: 3 },
+                { id: 'blueprints', label: t('automation.tabBlueprints'), count: 4 },
+              ]}
+              trailing={
+                <Select
+                  variant="ghost"
+                  size="xs"
+                  ariaLabel={t('automation.filterAll')}
+                  value="all"
+                  groups={[
+                    {
+                      label: '',
+                      options: [
+                        { value: 'all', label: t('automation.filterAll') },
+                        { value: 'active', label: t('automation.filterActive') },
+                      ],
+                    },
+                  ]}
+                  onChange={() => {}}
+                  className="w-auto"
+                />
+              }
+            />
+          }
+        >
+          <div className="flex flex-col gap-3 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Switch checked aria-label={t('automation.statusActive')} onCheckedChange={() => {}} />
+                <Switch checked={false} density="mobile" aria-label={t('automation.statusPaused')} onCheckedChange={() => {}} />
+              </div>
+              <BotSelector
+                mode="filter"
+                variant="chips"
+                value="all"
+                profiles={[
+                  { id: 'default', displayName: t('rail.defaultAssistant'), count: 2 },
+                  { id: 'ops', displayName: 'Ops', count: 1 },
+                ]}
+                allCount={3}
+                showCounts
+                onChange={() => {}}
+              />
+            </div>
+            <ModelSelector
+              ariaLabel={t('settings.providerModelPick')}
+              value="claude-sonnet-4"
+              groups={[
+                { id: 'anthropic', label: 'Anthropic', models: ['claude-sonnet-4', 'claude-opus-4'] },
+              ]}
+              onChange={() => {}}
+            />
+            <EmptyState
+              size="compact"
+              title={t('automation.jobsEmptyTitle')}
+              description={t('automation.jobsEmptyDesc')}
+              actions={
+                <Button variant="outline" size="xs" onClick={() => setModalOpen(true)}>
+                  {t('gallery.addProvider')}
+                </Button>
+              }
+            />
+            <ModalShell
+              open={modalOpen}
+              onOpenChange={setModalOpen}
+              size="md"
+              maxHeight="sm"
+              title={t('gallery.addProvider')}
+              description={t('gallery.noticeBody')}
+              footer={
+                <Button variant="ghost" size="sm" onClick={() => setModalOpen(false)}>
+                  {t('settings.close')}
+                </Button>
+              }
+            >
+              <span className="text-aux text-muted-foreground">{t('gallery.noticeTitle')}</span>
+            </ModalShell>
+          </div>
+        </RightInspectorShell>
       </div>
     </div>
   );

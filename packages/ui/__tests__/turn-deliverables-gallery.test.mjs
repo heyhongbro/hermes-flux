@@ -95,14 +95,14 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   assert.equal(findAll(view.tree, (n) => n.props?.className === 'conv-deliverable-doc__badge conv-deliverable-doc__badge--html').length, 1);
   assert.ok(JSON.stringify(findAll(view.tree, (n) => n.props?.className === 'conv-deliverable-doc__sub')[0]).includes(t('conversation.deliverableKindHtml')));
 
-  const quickTileDl = findAll(view.tree, (n) => n.props?.className === 'conv-deliverable-tile__quick-dl')[0];
+  const quickTileDl = findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-tile__quick-dl'))[0];
   let quickStopped = 0;
   quickTileDl.props.onClick({ stopPropagation() { quickStopped += 1; } });
   assert.equal(quickStopped, 1);
   assert.equal(quickTileDl.props['aria-label'], t('conversation.deliverableDownload'));
   assert.equal(quickTileDl.props.title, t('conversation.deliverableDownload'));
 
-  const docActionBtns = findAll(view.tree, (n) => n.props?.className === 'conv-deliverable-doc__action-btn');
+  const docActionBtns = findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-doc__action-btn'));
   let docActStopped = 0;
   docActionBtns.forEach((btn) => {
     btn.props.onClick({ stopPropagation() { docActStopped += 1; } });
@@ -227,7 +227,7 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   findAll(minView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-image')[0].props.onClick();
   assert.deepEqual(openedFiles2, ['https://cdn.example.com/only.png']);
   // Quick dl uses resolvedUrl || previewUrl || path via onDownloadMediaItem
-  findAll(minView.tree, (n) => n.props?.className === 'conv-deliverable-tile__quick-dl')[0].props.onClick({ stopPropagation() {} });
+  findAll(minView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-tile__quick-dl'))[0].props.onClick({ stopPropagation() {} });
   assert.equal(singleDl[0].name, 'only.png');
   assert.equal(singleDl[0].src, 'https://cdn.example.com/only.png');
   // Wait for async resolveMediaUrl(null) to mark /out/failed.png as failed, then trigger img onError too
@@ -236,13 +236,13 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   const imgEls = findAll(minView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img');
   imgEls[0]?.props.onError?.();
   minView.rerender();
-  const retryBtns = findAll(minView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn');
+  const retryBtns = findAll(minView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn'));
   assert.ok(retryBtns.length >= 2);
   assert.ok(JSON.stringify(retryBtns).includes(t('conversation.deliverableRetry')));
   assert.ok(JSON.stringify(retryBtns).includes(t('conversation.deliverableOpen')));
   retryBtns.forEach((b) => b.props.onClick?.());
   // Video select mode & video share & video open buttons
-  const docBtns = findAll(minView.tree, (n) => n.props?.className === 'conv-deliverable-doc__action-btn');
+  const docBtns = findAll(minView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-doc__action-btn'));
   docBtns.forEach((b) => b.props.onClick?.({ stopPropagation() {} }));
   assert.ok(vidShares.some((ids) => ids.includes('v1')));
   assert.ok(openedFiles2.includes('https://cdn.example.com/clip.mp4'));

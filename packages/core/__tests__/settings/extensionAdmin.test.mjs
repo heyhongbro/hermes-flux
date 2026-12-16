@@ -441,6 +441,17 @@ test('splitSkillMarkdownFrontmatter：提取头部 YAML 元数据并保护普通
     frontmatter: [],
     body: plainHr,
   });
+
+  // 网关 command.dispatch 包装信封 + 嵌套缩进 YAML：须剥除首尾信封并只保留顶层元数据
+  const wrapped =
+    '[IMPORTANT: The user has invoked the "hermes-agent" skill, indicating they want you to follow its instructions. The full skill content is loaded below.]\n\n---\nname: hermes-agent\ndescription: "Use and configure."\nmetadata:\n  hermes:\n    tags: [a, b]\n---\n\n# Hermes Agent\nBody here\n\n[Skill directory: /home/user/.hermes/skills/hermes-agent]';
+  assert.deepEqual(splitSkillMarkdownFrontmatter(wrapped), {
+    frontmatter: [
+      { key: 'name', value: 'hermes-agent' },
+      { key: 'description', value: 'Use and configure.' },
+    ],
+    body: '# Hermes Agent\nBody here',
+  });
 });
 
 test('normalizeSkillInspectResult：优先级、预览标记、标签去重与降级全覆盖', () => {
@@ -471,17 +482,20 @@ test('normalizeSkillInspectResult：优先级、预览标记、标签去重与�
     isPreview: false,
   });
 
-  // 2. command.dispatch（type=skill 且更长）优于缩短的 skill_md_preview
+  // 2. command.dispatch（type=skill 且更长）优于缩短的 skill_md_preview，并剥离提示词信封
   const fromDispatch = normalizeSkillInspectResult('local-skill', {
     inspectPayload: { skill_md_preview: 'short preview' },
     dispatchPayload: {
       type: 'skill',
       name: 'local-skill',
-      message: '---\ndescription: From Frontmatter\n---\n\n## Usage\nRun this skill.',
+      message:
+        '[IMPORTANT: The user has invoked the "local-skill" skill, indicating they want you to follow its instructions.]\n\n---\ndescription: From Frontmatter\n---\n\n## Usage\nRun this skill.\n\n[Skill directory: /tmp/local-skill]',
     },
   });
   assert.equal(fromDispatch.isPreview, false);
   assert.equal(fromDispatch.description, 'From Frontmatter');
+  assert.equal(fromDispatch.markdown.includes('[IMPORTANT:'), false);
+  assert.equal(fromDispatch.markdown.includes('[Skill directory:'), false);
   assert.ok(fromDispatch.markdown.includes('## Usage'));
 
   // 3. 非 skill 类型的 dispatch 消息不得污染；仅有 preview 时标记 isPreview=true

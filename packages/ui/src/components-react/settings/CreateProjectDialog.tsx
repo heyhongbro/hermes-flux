@@ -12,12 +12,11 @@
  */
 
 import * as React from 'react';
-import { Plus, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
-import { Tooltip } from '../primitives/Tooltip.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { ProjectDirectoryPicker, remapPathPrefix } from './ProjectDirectoryPicker.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
 import type { SettingsActions } from './settingsModel.js';
@@ -87,124 +86,99 @@ export function CreateProjectDialog({
   };
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next && !creating) onClose();
       }}
+      onClose={onClose}
+      closeDisabled={creating}
+      portal={false}
+      size="xl"
+      maxHeight="md"
+      data-testid="create-project-dialog"
+      title={t('settings.projectsCreateTitle')}
+      description={t('settings.projectsEmptyDesc')}
+      onSubmit={(e) => void handleSubmit(e)}
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={creating}
+            onClick={onClose}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!isConnected || creating || !nameDraft.trim() || !pathDraft.trim()}
+            data-testid={submitTestId}
+          >
+            <Plus aria-hidden="true" size={12} />
+            {creating ? t('settings.projectsCreating') : t('settings.projectsCreateBtn')}
+          </Button>
+        </>
+      }
     >
-      <DialogContent
-        portal={false}
-        data-testid="create-project-dialog"
-        className="flex max-h-modal-md w-full max-w-xl flex-col gap-0 overflow-hidden rounded-window p-0"
-      >
-        <div className="flex shrink-0 items-start justify-between gap-4 px-5 pb-2 pt-5">
-          <div className="min-w-0">
-            <DialogTitle className="text-section font-semibold text-foreground">
-              {t('settings.projectsCreateTitle')}
-            </DialogTitle>
-            <DialogDescription className="mt-1 text-caption text-muted-foreground">
-              {t('settings.projectsEmptyDesc')}
-            </DialogDescription>
+      <div className="flex flex-col gap-3">
+        {formError ? (
+          <div role="alert" className="rounded-panel border border-destructive bg-card px-3 py-2 text-caption text-destructive">
+            {formError}
           </div>
-          <Tooltip content={t('settings.close')} placement="bottom">
-            <span className="inline-flex shrink-0">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                disabled={creating}
-                aria-label={t('settings.close')}
-                onClick={onClose}
-              >
-                <X size={14} aria-hidden="true" />
-              </Button>
-            </span>
-          </Tooltip>
-        </div>
+        ) : null}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <div className="flex flex-col gap-3">
-              {formError ? (
-                <div role="alert" className="rounded-panel border border-destructive bg-card px-3 py-2 text-caption text-destructive">
-                  {formError}
-                </div>
-              ) : null}
-
-              <SettingTwoColumn>
-                <SettingField label={t('settings.projectsNameLabel')} htmlFor="settings-project-name">
-                  <Input
-                    id="settings-project-name"
-                    size="sm"
-                    disabled={!isConnected || creating}
-                    value={nameDraft}
-                    placeholder={t('settings.projectsNamePlaceholder')}
-                    onChange={(e) => {
-                      setNameDraft(e.currentTarget.value);
-                      setFormError(null);
-                    }}
-                  />
-                </SettingField>
-                <SettingField label={t('settings.projectsPathLabel')} htmlFor="settings-project-path">
-                  <Input
-                    id="settings-project-path"
-                    size="sm"
-                    disabled={!isConnected || creating}
-                    value={pathDraft}
-                    placeholder={t('settings.projectsPathPlaceholder')}
-                    onChange={(e) => {
-                      setPathDraft(e.currentTarget.value);
-                      setFormError(null);
-                    }}
-                  />
-                </SettingField>
-              </SettingTwoColumn>
-
-              <ProjectDirectoryPicker
-                variant={variant}
-                value={pathDraft}
-                disabled={creating}
-                isConnected={isConnected}
-                onBrowse={onBrowseProjectDirectory}
-                onCreateDirectory={onCreateProjectDirectory}
-                onRenameDirectory={onRenameProjectDirectory}
-                onSelectPath={(selectedPath, folderName) => {
-                  setPathDraft(selectedPath);
-                  setFormError(null);
-                  if (!nameDraft.trim() && folderName) {
-                    setNameDraft(folderName);
-                  }
-                }}
-                onPathRenamed={(oldPath, newPath) => {
-                  setPathDraft((prev) => remapPathPrefix(prev, oldPath, newPath));
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center justify-end gap-2 px-5 py-3">
-            <Button
-              type="button"
-              variant="ghost"
+        <SettingTwoColumn>
+          <SettingField label={t('settings.projectsNameLabel')} htmlFor="settings-project-name">
+            <Input
+              id="settings-project-name"
               size="sm"
-              disabled={creating}
-              onClick={onClose}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              type="submit"
+              disabled={!isConnected || creating}
+              value={nameDraft}
+              placeholder={t('settings.projectsNamePlaceholder')}
+              onChange={(e) => {
+                setNameDraft(e.currentTarget.value);
+                setFormError(null);
+              }}
+            />
+          </SettingField>
+          <SettingField label={t('settings.projectsPathLabel')} htmlFor="settings-project-path">
+            <Input
+              id="settings-project-path"
               size="sm"
-              disabled={!isConnected || creating || !nameDraft.trim() || !pathDraft.trim()}
-              data-testid={submitTestId}
-            >
-              <Plus aria-hidden="true" size={12} />
-              {creating ? t('settings.projectsCreating') : t('settings.projectsCreateBtn')}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+              disabled={!isConnected || creating}
+              value={pathDraft}
+              placeholder={t('settings.projectsPathPlaceholder')}
+              onChange={(e) => {
+                setPathDraft(e.currentTarget.value);
+                setFormError(null);
+              }}
+            />
+          </SettingField>
+        </SettingTwoColumn>
+
+        <ProjectDirectoryPicker
+          variant={variant}
+          value={pathDraft}
+          disabled={creating}
+          isConnected={isConnected}
+          onBrowse={onBrowseProjectDirectory}
+          onCreateDirectory={onCreateProjectDirectory}
+          onRenameDirectory={onRenameProjectDirectory}
+          onSelectPath={(selectedPath, folderName) => {
+            setPathDraft(selectedPath);
+            setFormError(null);
+            if (!nameDraft.trim() && folderName) {
+              setNameDraft(folderName);
+            }
+          }}
+          onPathRenamed={(oldPath, newPath) => {
+            setPathDraft((prev) => remapPathPrefix(prev, oldPath, newPath));
+          }}
+        />
+      </div>
+    </ModalShell>
   );
 }

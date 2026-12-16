@@ -1,12 +1,11 @@
 import * as React from 'react';
-import { BookOpen, Copy, RotateCcw, X } from 'lucide-react';
+import { BookOpen, Copy, RotateCcw } from 'lucide-react';
 import type { SkillInspectView } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Skeleton } from '../primitives/Skeleton.js';
-import { Tooltip } from '../primitives/Tooltip.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { SegmentedControl } from './SegmentedControl.js';
 import { SkillMarkdownView, type SkillMarkdownViewMode } from './SkillMarkdownView.js';
 import type { SettingsActions } from './settingsModel.js';
@@ -109,83 +108,66 @@ export function SkillDetailDialog({
   };
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-    >
-      <DialogContent
-        portal={false}
-        data-skill-detail-dialog="true"
-        className="flex h-modal-xl max-h-modal-xl w-modal-xl max-w-none flex-col gap-0 overflow-hidden rounded-window p-0"
-      >
-        <div className="flex shrink-0 items-start justify-between gap-4 px-5 pb-2 pt-5">
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <span
-              aria-hidden="true"
-              className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-card surface-raised text-muted-foreground"
-            >
-              <BookOpen aria-hidden="true" className="size-4" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <DialogTitle className="truncate text-section font-semibold text-foreground">
-                  {data?.name || skillName}
-                </DialogTitle>
-                {typeof uses === 'number' ? (
-                  <Badge variant="secondary">{t('mobile.memory.usesCount', { count: uses })}</Badge>
-                ) : null}
-                {date ? <Badge variant="secondary">{date}</Badge> : null}
-                {data?.source ? (
-                  <Badge variant="secondary">{`${t('bot.skillMetaSource')}: ${data.source}`}</Badge>
-                ) : null}
-                {data?.category ? <Badge variant="secondary">{data.category}</Badge> : null}
-                {data?.isPreview ? <Badge variant="secondary">{t('bot.skillInspectPreviewBadge')}</Badge> : null}
-                {data?.tags?.map((tag) => (
-                  <Badge key={tag} variant="secondary">
-                    {tag}
-                  </Badge>
-                ))}
-              </div>
-              <DialogDescription className="mt-1 text-caption text-muted-foreground">
-                {description || skillName}
-              </DialogDescription>
-              {relatedSkills && relatedSkills.length > 0 && onSelectRelatedSkill ? (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span className="text-caption text-muted-foreground">{t('mobile.memory.relatedSkillsTitle')}</span>
-                  {relatedSkills.map((rel) => (
-                    <Button
-                      key={rel.id}
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={() => onSelectRelatedSkill(rel.id)}
-                    >
-                      <span>{rel.label}</span>
-                      {rel.uses > 0 ? <span className="font-code text-muted-foreground">{`x${rel.uses}`}</span> : null}
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+      onClose={onClose}
+      portal={false}
+      size="sheet-xl"
+      maxHeight="xl"
+      contentDataAttrs={{ 'data-skill-detail-dialog': 'true' }}
+      bodyDataAttrs={{ 'data-skill-detail-scroll': 'true' }}
+      leading={
+        <span
+          aria-hidden="true"
+          className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-card surface-raised text-muted-foreground"
+        >
+          <BookOpen aria-hidden="true" className="size-4" />
+        </span>
+      }
+      title={data?.name || skillName}
+      titleMeta={
+        <>
+          {typeof uses === 'number' ? (
+            <Badge variant="secondary">{t('mobile.memory.usesCount', { count: uses })}</Badge>
+          ) : null}
+          {date ? <Badge variant="secondary">{date}</Badge> : null}
+          {data?.source ? (
+            <Badge variant="secondary">{`${t('bot.skillMetaSource')}: ${data.source}`}</Badge>
+          ) : null}
+          {data?.category ? <Badge variant="secondary">{data.category}</Badge> : null}
+          {data?.isPreview ? <Badge variant="secondary">{t('bot.skillInspectPreviewBadge')}</Badge> : null}
+          {data?.tags?.map((tag) => (
+            <Badge key={tag} variant="secondary">
+              {tag}
+            </Badge>
+          ))}
+        </>
+      }
+      description={description || skillName}
+      headerExtra={
+        relatedSkills && relatedSkills.length > 0 && onSelectRelatedSkill ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-caption text-muted-foreground">{t('mobile.memory.relatedSkillsTitle')}</span>
+            {relatedSkills.map((rel) => (
+              <Button
+                key={rel.id}
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => onSelectRelatedSkill(rel.id)}
+              >
+                <span>{rel.label}</span>
+                {rel.uses > 0 ? <span className="font-code text-muted-foreground">{`x${rel.uses}`}</span> : null}
+              </Button>
+            ))}
           </div>
-
-          <Tooltip content={t('settings.close')} placement="bottom">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={t('settings.close')}
-              onClick={onClose}
-              className="shrink-0"
-            >
-              <X aria-hidden="true" className="size-4" />
-            </Button>
-          </Tooltip>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-2">
+        ) : undefined
+      }
+      subHeader={
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <SegmentedControl
             value={viewMode}
             options={[
@@ -211,47 +193,42 @@ export function SkillDetailDialog({
             </Button>
           ) : null}
         </div>
-
-        <div
-          data-skill-detail-scroll="true"
-          className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-4"
-        >
-          {state.loading ? (
-            <div className="flex flex-col gap-3" role="status" aria-label={t('bot.skillInspectLoading')}>
-              <Skeleton className="h-5 w-48" />
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-5/6" />
-              <Skeleton className="h-24 w-full" />
-              <p className="text-caption text-muted-foreground">{t('bot.skillInspectLoading')}</p>
-            </div>
-          ) : state.error ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-panel surface-raised px-4 py-3 text-caption text-destructive"
-            >
-              <span>{state.error}</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  void loadSkill();
-                }}
-                className="shrink-0"
-              >
-                <RotateCcw aria-hidden="true" className="size-3" />
-                <span>{t('bot.retry')}</span>
-              </Button>
-            </div>
-          ) : !markdown ? (
-            <p className="rounded-panel surface-raised px-4 py-6 text-center text-caption text-muted-foreground">
-              {t('bot.skillInspectEmpty')}
-            </p>
-          ) : (
-            <SkillMarkdownView markdown={markdown} viewMode={viewMode} />
-          )}
+      }
+    >
+      {state.loading ? (
+        <div className="flex flex-col gap-3" role="status" aria-label={t('bot.skillInspectLoading')}>
+          <Skeleton className="h-5 w-48" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-5/6" />
+          <Skeleton className="h-24 w-full" />
+          <p className="text-caption text-muted-foreground">{t('bot.skillInspectLoading')}</p>
         </div>
-      </DialogContent>
-    </Dialog>
+      ) : state.error ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-panel surface-raised px-4 py-3 text-caption text-destructive"
+        >
+          <span>{state.error}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              void loadSkill();
+            }}
+            className="shrink-0"
+          >
+            <RotateCcw aria-hidden="true" className="size-3" />
+            <span>{t('bot.retry')}</span>
+          </Button>
+        </div>
+      ) : !markdown ? (
+        <p className="rounded-panel surface-raised px-4 py-6 text-center text-caption text-muted-foreground">
+          {t('bot.skillInspectEmpty')}
+        </p>
+      ) : (
+        <SkillMarkdownView markdown={markdown} viewMode={viewMode} />
+      )}
+    </ModalShell>
   );
 }

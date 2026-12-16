@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  BotSelector,
   NewChatDialog,
   buildAutoGroupTitle,
   createNewChatSubmitGate,
@@ -26,7 +27,29 @@ import {
   buildNewChatSubmitPayload,
   setLocale,
 } from '../dist/index.js';
+import { Button } from '../dist/components-react/primitives/Button.js';
+import { Tooltip } from '../dist/components-react/primitives/Tooltip.js';
 import { CollageAvatar } from '../dist/components-react/RailEntityRow.js';
+
+function expandNewChatTree(node) {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map(expandNewChatTree);
+  let curr = node;
+  while (
+    curr &&
+    typeof curr === 'object' &&
+    (curr.type === BotSelector ||
+      curr.type === Button ||
+      curr.type === Tooltip ||
+      curr.type?.name === 'BotMiniAvatar')
+  ) {
+    curr = curr.type(curr.props);
+  }
+  if (curr && typeof curr === 'object' && curr.props?.children) {
+    return { ...curr, props: { ...curr.props, children: expandNewChatTree(curr.props.children) } };
+  }
+  return curr;
+}
 
 const PROFILES = [
   { name: 'default', displayName: 'Default 助理', description: '全能中枢', isDefault: true },
@@ -521,7 +544,7 @@ test('NewChatDialog 清除自定义文件夹绑定：点击 X 后提交载荷显
       if (node && typeof node.type === 'function') {
         node = node.type(node.props);
       }
-      return node;
+      return expandNewChatTree(node);
     } finally {
       internals.H = prevH;
     }
@@ -735,7 +758,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       if (node && typeof node.type === 'function') {
         node = node.type(node.props);
       }
-      return node;
+      return expandNewChatTree(node);
     } finally {
       internals.H = prevH;
     }
@@ -798,7 +821,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       if (node && typeof node.type === 'function') {
         node = node.type(node.props);
       }
-      return node;
+      return expandNewChatTree(node);
     } finally {
       internals.H = savedH;
     }

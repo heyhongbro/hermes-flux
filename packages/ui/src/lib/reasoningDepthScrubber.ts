@@ -64,7 +64,7 @@ export const REASONING_SCRUB_STOPS: readonly ReasoningStopSpec[] = Object.freeze
     rgbLightSecondary: [100, 116, 139],
     rings: 2,
     amp: 0.85,
-    rotSpeed: 0.35,
+    rotSpeed: 1.2,
     motes: 6,
     mist: 0.16,
   },
@@ -77,7 +77,7 @@ export const REASONING_SCRUB_STOPS: readonly ReasoningStopSpec[] = Object.freeze
     rgbLightSecondary: [37, 99, 235],
     rings: 3,
     amp: 1.55,
-    rotSpeed: 0.72,
+    rotSpeed: 2.6,
     motes: 12,
     mist: 0.32,
   },
@@ -90,7 +90,7 @@ export const REASONING_SCRUB_STOPS: readonly ReasoningStopSpec[] = Object.freeze
     rgbLightSecondary: [99, 102, 241],
     rings: 4,
     amp: 2.35,
-    rotSpeed: 1.18,
+    rotSpeed: 5.2,
     motes: 20,
     mist: 0.48,
   },
@@ -103,11 +103,141 @@ export const REASONING_SCRUB_STOPS: readonly ReasoningStopSpec[] = Object.freeze
     rgbLightSecondary: [217, 119, 6],
     rings: 5,
     amp: 3.15,
-    rotSpeed: 1.75,
+    rotSpeed: 9.0,
     motes: 30,
     mist: 0.65,
   },
 ]);
+
+export type AuroraSpectrumQuad = readonly [RgbTriple, RgbTriple, RgbTriple, RgbTriple];
+
+export const AURORA_HALO_SPECTRUM_DARK: readonly AuroraSpectrumQuad[] = Object.freeze([
+  [
+    [130, 138, 152],
+    [110, 118, 132],
+    [148, 156, 170],
+    [120, 128, 140],
+  ],
+  [
+    [156, 184, 228],
+    [122, 156, 214],
+    [192, 214, 244],
+    [134, 164, 210],
+  ],
+  [
+    [56, 189, 248],
+    [34, 211, 238],
+    [96, 165, 250],
+    [165, 243, 252],
+  ],
+  [
+    [59, 130, 246],
+    [168, 85, 247],
+    [244, 114, 182],
+    [56, 189, 248],
+  ],
+  [
+    [56, 189, 248],
+    [192, 132, 252],
+    [251, 113, 133],
+    [253, 210, 120],
+  ],
+]);
+
+export const AURORA_HALO_SPECTRUM_LIGHT: readonly AuroraSpectrumQuad[] = Object.freeze([
+  [
+    [148, 156, 170],
+    [126, 134, 148],
+    [165, 174, 188],
+    [138, 146, 160],
+  ],
+  [
+    [90, 108, 135],
+    [125, 145, 175],
+    [162, 180, 208],
+    [78, 96, 124],
+  ],
+  [
+    [2, 132, 199],
+    [6, 182, 212],
+    [37, 99, 235],
+    [56, 189, 248],
+  ],
+  [
+    [37, 99, 235],
+    [124, 58, 237],
+    [219, 39, 119],
+    [14, 165, 233],
+  ],
+  [
+    [14, 165, 233],
+    [147, 51, 234],
+    [225, 29, 72],
+    [217, 119, 6],
+  ],
+]);
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpRgb(c0: RgbTriple, c1: RgbTriple, t: number): RgbTriple {
+  return [
+    Math.round(lerpNum(c0[0], c1[0], t)),
+    Math.round(lerpNum(c0[1], c1[1], t)),
+    Math.round(lerpNum(c0[2], c1[2], t)),
+  ];
+}
+
+/** 按连续档位采样 Apple Intelligence 极光棱镜环四色光谱。 */
+export function sampleAuroraHaloSpectrum(levelIndex: number, isDark: boolean): AuroraSpectrumQuad {
+  const clamped = Math.max(0, Math.min(REASONING_SCRUB_MAX_INDEX, levelIndex));
+  const lo = Math.floor(clamped);
+  const hi = Math.min(REASONING_SCRUB_MAX_INDEX, lo + 1);
+  const frac = clamped - lo;
+  const bank = isDark ? AURORA_HALO_SPECTRUM_DARK : AURORA_HALO_SPECTRUM_LIGHT;
+  return [
+    lerpRgb(bank[lo][0], bank[hi][0], frac),
+    lerpRgb(bank[lo][1], bank[hi][1], frac),
+    lerpRgb(bank[lo][2], bank[hi][2], frac),
+    lerpRgb(bank[lo][3], bank[hi][3], frac),
+  ];
+}
+
+export interface ModelReasoningCapability {
+  readonly supported: boolean;
+  readonly canDisable: boolean;
+}
+
+/** 生成按 (provider, modelId) 独立记忆思考深度的存储键。 */
+export function buildModelReasoningKey(provider?: string | null, modelId?: string | null): string {
+  const id = (modelId ?? '').trim();
+  if (!id) return '';
+  const slug = (provider ?? '').trim().toLowerCase();
+  return `${slug}::${id}`;
+}
+
+/** 根据模型目录能力位解析思考深度调节权限（缺省视为可调、可关闭）。 */
+export function resolveModelReasoningCapability(entry?: {
+  capabilities?: { reasoning?: boolean; can_disable_reasoning?: boolean | null } | null;
+} | null): ModelReasoningCapability {
+  const caps = entry?.capabilities;
+  return {
+    supported: caps?.reasoning !== false,
+    canDisable: caps?.can_disable_reasoning !== false,
+  };
+}
+
+/** 在模型能力约束下归一化目标思考深度。 */
+export function resolveEffectiveReasoningLevel(
+  rawLevel: string | null | undefined,
+  capability: ModelReasoningCapability,
+): ReasoningScrubLevel {
+  if (!capability.supported) return 'none';
+  const normalized = normalizeReasoningScrubLevel(rawLevel);
+  if (!capability.canDisable && normalized === 'none') return 'default';
+  return normalized;
+}
 
 export const REASONING_SCRUB_MAX_INDEX = REASONING_SCRUB_STOPS.length - 1;
 const MAGNETIC_DETENT_RADIUS = 0.14;
@@ -246,17 +376,30 @@ function createDustMotes(count = 30): DustMote[] {
 
 export interface ReasoningDepthScrubberOptions {
   initialLevel?: string;
+  supported?: boolean;
+  canDisable?: boolean;
   onSelectLevel: (level: ReasoningScrubLevel) => void;
   isDark?: () => boolean;
 }
 
 export interface ReasoningDepthScrubberHandle {
   setLevel(level: string): void;
+  setCapability(cap: Partial<ModelReasoningCapability>): void;
   dispose(): void;
 }
 
+const activeScrubbersByRoot = new WeakMap<HTMLElement, ReasoningDepthScrubberHandle>();
+
+/** 获取已挂载在指定根节点上的思考深度推拉器句柄（防止多控制器重复挂载竞争）。 */
+export function getMountedReasoningDepthScrubber(
+  root: HTMLElement | null | undefined,
+): ReasoningDepthScrubberHandle | null {
+  if (!root) return null;
+  return activeScrubbersByRoot.get(root) ?? null;
+}
+
 /**
- * 挂载 48px 极简推拉交互与 38px 腕表级缩微星核 Canvas 动效到已有 DOM 容器。
+ * 挂载 48px 极简推拉交互与 Apple Intelligence 极光棱镜环 Canvas 动效到已有 DOM 容器。
  *
  * 期望容器内部包含：
  *   - `.reasoning-scrub__canvas`（透明无界画布）
@@ -272,9 +415,19 @@ export function mountReasoningDepthScrubber(
   root: HTMLElement,
   options: ReasoningDepthScrubberOptions,
 ): ReasoningDepthScrubberHandle {
-  let targetIndex = reasoningLevelToIndex(options.initialLevel);
+  activeScrubbersByRoot.get(root)?.dispose();
+  let supported = options.supported !== false;
+  let canDisable = options.canDisable !== false;
+  const minStopIndex = (): number => (canDisable ? 0 : 1);
+  const clampForCapability = (idx: number): number => {
+    if (!supported) return 0;
+    return Math.max(minStopIndex(), Math.min(REASONING_SCRUB_MAX_INDEX, Math.round(idx)));
+  };
+
+  let targetIndex = clampForCapability(reasoningLevelToIndex(options.initialLevel));
   let pos = targetIndex;
   let vel = 0;
+  let burst = 0;
   let dragging = false;
   let downX = 0;
   let moved = false;
@@ -301,7 +454,6 @@ export function mountReasoningDepthScrubber(
     phase: 0,
   };
 
-  const motes = createDustMotes(30);
   const canvas = root.querySelector<HTMLCanvasElement>('.reasoning-scrub__canvas');
   const coreSlot = root.querySelector<HTMLElement>('.reasoning-scrub__core');
   const trackZone = root.querySelector<HTMLElement>('.reasoning-scrub__track');
@@ -318,25 +470,45 @@ export function mountReasoningDepthScrubber(
 
   const syncAriaAndStops = (idx: number): void => {
     const level = indexToReasoningLevel(idx);
+    root.classList?.toggle('is-unsupported', !supported);
     if (trackZone) {
       trackZone.setAttribute('aria-valuenow', String(idx));
       trackZone.setAttribute('aria-valuetext', level);
+      trackZone.setAttribute('aria-disabled', supported ? 'false' : 'true');
       trackZone.dataset.level = level;
     }
+    const minIdx = minStopIndex();
     stopEls.forEach((btn) => {
       const btnLevel = btn.getAttribute('data-level');
-      const active = btnLevel === level;
+      const btnIdx = btnLevel ? reasoningLevelToIndex(btnLevel) : -1;
+      const locked = !supported || btnIdx < minIdx;
+      const active = supported && btnLevel === level;
       btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-locked', locked);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.setAttribute('aria-disabled', locked ? 'true' : 'false');
+      if ('disabled' in btn) {
+        (btn as HTMLButtonElement).disabled = locked;
+      }
     });
   };
 
   const applySelection = (nextIndex: number, fromDrag: boolean, emit: boolean): void => {
-    const clamped = Math.max(0, Math.min(REASONING_SCRUB_MAX_INDEX, Math.round(nextIndex)));
+    if (!supported) {
+      targetIndex = 0;
+      pos = 0;
+      vel = 0;
+      burst = 0;
+      syncAriaAndStops(0);
+      if (reducedMotion) renderSingleFrame(0);
+      return;
+    }
+    const clamped = clampForCapability(nextIndex);
     const changed = clamped !== targetIndex;
     targetIndex = clamped;
     if (!fromDrag) {
       vel += (clamped - pos) * 5;
+      if (changed && clamped > 0) burst = 1;
     }
     syncAriaAndStops(clamped);
     if (emit && changed) {
@@ -360,8 +532,12 @@ export function mountReasoningDepthScrubber(
         vel = stepped.vel;
       }
     }
+    if (burst > 0) {
+      burst = reducedMotion ? 0 : Math.max(0, burst - dt * 2.1);
+    }
 
-    const stop = REASONING_SCRUB_STOPS[targetIndex];
+    const effectiveIdx = supported ? targetIndex : 0;
+    const stop = REASONING_SCRUB_STOPS[effectiveIdx];
     const targetRgb = dark ? stop.rgbDark : stop.rgbLight;
     const targetRgb2 = dark ? stop.rgbDarkSecondary : stop.rgbLightSecondary;
     const ease = reducedMotion ? 1 : 0.09;
@@ -381,28 +557,43 @@ export function mountReasoningDepthScrubber(
       anim.phase += dt * anim.rot;
     }
 
-    const ratio = Math.max(0, Math.min(1, pos / REASONING_SCRUB_MAX_INDEX));
+    const continuousPos = supported ? pos : 0;
+    const ratio = Math.max(0, Math.min(1, continuousPos / REASONING_SCRUB_MAX_INDEX));
+    const levelL = Math.max(0, Math.min(REASONING_SCRUB_MAX_INDEX, continuousPos));
+    const energy = levelL / REASONING_SCRUB_MAX_INDEX;
+    const spec = sampleAuroraHaloSpectrum(levelL, true);
 
     if (fillEl && needleEl) {
       fillEl.style.width = `${(ratio * 100).toFixed(2)}%`;
-      fillEl.style.background = `linear-gradient(90deg, ${formatRgba(anim.r2, anim.g2, anim.b2, 0.25)} 0%, ${formatRgba(anim.r, anim.g, anim.b, 0.65 + anim.mist * 0.35)} 100%)`;
+      if (effectiveIdx === 0 || ratio <= 0.005) {
+        fillEl.style.background = 'transparent';
+        fillEl.style.boxShadow = 'none';
+      } else {
+        fillEl.style.background = `linear-gradient(90deg, ${formatRgba(spec[0][0], spec[0][1], spec[0][2], 0.88)} 0%, ${formatRgba(spec[1][0], spec[1][1], spec[1][2], 0.94)} 28%, ${formatRgba(spec[2][0], spec[2][1], spec[2][2], 0.94)} 56%, ${formatRgba(spec[3][0], spec[3][1], spec[3][2], 0.96)} 82%, ${formatRgba(spec[0][0], spec[0][1], spec[0][2], 0.88)} 100%)`;
+        fillEl.style.backgroundSize = '220% 100%';
+        fillEl.style.animationDuration = `${(4.4 - energy * 2.6).toFixed(2)}s`;
+        fillEl.style.boxShadow = `0 0 ${(6 + anim.mist * 10).toFixed(1)}px ${formatRgba(spec[1][0], spec[1][1], spec[1][2], dark ? 0.42 : 0.24)}`;
+      }
       needleEl.style.left = `${(ratio * 100).toFixed(2)}%`;
       needleEl.style.background =
-        targetIndex === 0
+        effectiveIdx === 0
           ? dark
             ? formatRgba(200, 206, 218, 0.65)
             : formatRgba(71, 85, 105, 0.65)
           : formatRgb(anim.r, anim.g, anim.b);
       needleEl.style.boxShadow =
-        targetIndex === 0
+        effectiveIdx === 0
           ? 'none'
-          : `0 0 ${(6 + anim.mist * 10).toFixed(1)}px ${formatRgba(anim.r, anim.g, anim.b, dark ? 0.55 : 0.32)}`;
+          : `0 0 ${(6 + anim.mist * 10).toFixed(1)}px ${formatRgba(anim.r, anim.g, anim.b, dark ? 0.58 : 0.36)}`;
 
+      const minIdx = minStopIndex();
       tickEls.forEach((tk) => {
         const tickIdx = Number(tk.getAttribute('data-tick') ?? '-1');
-        const active = tickIdx === targetIndex;
-        const passed = tickIdx <= pos + 0.06 && targetIndex > 0;
-        tk.style.height = active ? '0px' : passed ? '5px' : '4px';
+        const active = supported && tickIdx === effectiveIdx;
+        const locked = !supported || tickIdx < minIdx;
+        const passed = supported && tickIdx <= continuousPos + 0.06 && effectiveIdx > 0;
+        tk.classList.toggle('is-locked', locked);
+        tk.style.height = active ? '0px' : '4px';
         tk.style.backgroundColor = passed ? formatRgba(anim.r, anim.g, anim.b, 0.65) : '';
       });
     }
@@ -428,114 +619,138 @@ export function mountReasoningDepthScrubber(
 
     const cvRect = canvas.getBoundingClientRect();
     const sRect = coreSlot.getBoundingClientRect();
-    const zRect = (hairline ?? trackZone).getBoundingClientRect();
 
-    // 1. 左侧 38px 腕表级纯几何缩微星核
+    // 方案 3：Apple Intelligence 极光棱镜环（全主题透明背景 + source-over 保留虹彩色散 + 转速随思考等级递增）
     const cx = sRect.left - cvRect.left + sRect.width * 0.5;
     const cy = sRect.top - cvRect.top + sRect.height * 0.5;
-    const baseR = 13.2;
+    const baseR = Math.min(sRect.width, sRect.height) * 0.36;
+    const ringR = baseR * (0.78 + burst * 0.06);
 
-    if (anim.mist > 0.02) {
-      const coronaR = 22 + anim.mist * 8;
-      const cg = ctx.createRadialGradient(cx, cy, 1, cx, cy, coronaR);
-      cg.addColorStop(0, formatRgba(anim.r, anim.g, anim.b, (dark ? 0.22 : 0.14) * anim.mist));
-      cg.addColorStop(1, formatRgba(anim.r, anim.g, anim.b, 0));
-      ctx.fillStyle = cg;
+    if (levelL < 0.12) {
+      const restW = Math.max(2.2, baseR * 0.18);
+      ctx.strokeStyle = formatRgba(148, 156, 170, 0.34);
+      ctx.lineWidth = restW;
       ctx.beginPath();
-      ctx.arc(cx, cy, coronaR, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const segments = 64;
-    for (let layer = 0; layer < 5; layer += 1) {
-      const vis = Math.max(0, Math.min(1, anim.rings - layer));
-      if (vis <= 0.01) continue;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(anim.phase * (layer % 2 === 0 ? 1 : -0.78) + layer * 0.72);
-      const scaleY = layer === 0 ? 1 : 0.58 + 0.42 * Math.sin(anim.phase * 0.55 + layer * 1.15);
-      ctx.scale(1, scaleY);
-
-      ctx.beginPath();
-      for (let s = 0; s <= segments; s += 1) {
-        const theta = (s / segments) * Math.PI * 2;
-        const pt = computeNeuralRingPoint(theta, baseR, layer, anim.amp, anim.phase);
-        if (s === 0) ctx.moveTo(pt.x, pt.y);
-        else ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.closePath();
-
-      const useSec = layer % 2 === 1;
-      const baseAlpha = targetIndex === 0 ? 0.34 : 0.72 - layer * 0.1;
-      ctx.strokeStyle = useSec
-        ? formatRgba(anim.r2, anim.g2, anim.b2, baseAlpha * vis)
-        : formatRgba(anim.r, anim.g, anim.b, baseAlpha * vis);
-      ctx.lineWidth = layer === 0 ? 1.25 : 0.88;
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
+
+      ctx.strokeStyle = formatRgba(255, 255, 255, 0.32);
+      ctx.lineWidth = restW * 0.42;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, -Math.PI * 0.85, -Math.PI * 0.42);
+      ctx.stroke();
+      return;
     }
 
-    ctx.fillStyle = formatRgba(anim.r, anim.g, anim.b, targetIndex === 0 ? 0.32 : 0.88);
+    // 1. 柔和光谱外晕
+    const bloomR = ringR * 1.48;
+    const aura = ctx.createRadialGradient(cx, cy, ringR * 0.45, cx, cy, bloomR);
+    aura.addColorStop(0, formatRgba(spec[0][0], spec[0][1], spec[0][2], 0));
+    aura.addColorStop(0.55, formatRgba(spec[1][0], spec[1][1], spec[1][2], 0.24 * energy));
+    aura.addColorStop(1, formatRgba(spec[2][0], spec[2][1], spec[2][2], 0));
+    ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(cx, cy, 1.8 + anim.mist * 1.1, 0, Math.PI * 2);
+    ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. 右侧游标聚焦轻雾与微米级浮尘（无边框裁剪，柔和溢散）
-    if (anim.mist > 0.03 && zRect.width > 0) {
-      const zL = zRect.left - cvRect.left;
-      const zW = zRect.width;
-      const lineY = zRect.top - cvRect.top + zRect.height * 0.5;
-      const focusX = zL + ratio * zW;
+    // 2. 分段可变厚度光谱流环（source-over 混合保留高饱和极光色带，浅色/深色透明底一致不发白）
+    const segs = 48;
+    const passes = levelL > 1.8 ? 2 : 1;
+    const spinPhase = anim.phase;
 
-      const glowR = 16 + anim.mist * 18;
-      const fg = ctx.createRadialGradient(focusX, lineY, 1, focusX, lineY, glowR);
-      fg.addColorStop(0, formatRgba(anim.r, anim.g, anim.b, (dark ? 0.24 : 0.13) * anim.mist));
-      fg.addColorStop(1, formatRgba(anim.r, anim.g, anim.b, 0));
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(focusX, lineY, glowR, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.lineCap = 'round';
 
-      const moteCount = Math.round(anim.motes);
-      for (let i = 0; i < moteCount; i += 1) {
-        const m = motes[i];
-        if (!reducedMotion) {
-          m.life += dt * m.spd * (0.45 + anim.mist * 0.75);
-          if (m.life >= 1) {
-            m.life -= 1;
-            m.u = Math.random() * Math.max(0.06, ratio);
-          }
-        }
-        const easeLife = 1 - Math.pow(1 - m.life, 2);
-        const px = zL + m.u * zW + m.driftX * easeLife;
-        const py = lineY + m.dirY * m.spreadY * easeLife * (0.5 + anim.mist * 0.65);
-        const edgeY = Math.min(1, Math.max(0, Math.min(py, height - py) / 10));
-        const alpha = Math.sin(m.life * Math.PI) * edgeY * (dark ? 0.58 : 0.45) * anim.mist;
-        if (alpha > 0.015) {
-          ctx.fillStyle = formatRgba(anim.r, anim.g, anim.b, alpha);
-          ctx.beginPath();
-          ctx.arc(px, py, m.size, 0, Math.PI * 2);
-          ctx.fill();
-        }
+    for (let pass = 0; pass < passes; pass += 1) {
+      const eccX = pass === 0 ? 0 : Math.cos(spinPhase * 0.72) * baseR * 0.08 * energy;
+      const eccY = pass === 0 ? 0 : Math.sin(spinPhase * 0.72) * baseR * 0.08 * energy;
+      const passShift = pass * 2.1;
+
+      for (let i = 0; i < segs; i += 1) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1.08) / segs) * Math.PI * 2;
+        const aMid = (a0 + a1) * 0.5;
+
+        const dirPhase = pass === 0 ? 1.0 : -0.82;
+        const phasePos = (((aMid + spinPhase * dirPhase + passShift) / (Math.PI * 2)) % 1 + 1) % 1;
+        const sScaled = phasePos * 4;
+        const sLo = Math.floor(sScaled) % 4;
+        const sHi = (sLo + 1) % 4;
+        const color = lerpRgb(spec[sLo], spec[sHi], sScaled - Math.floor(sScaled));
+
+        const swell = 0.55 + 0.45 * Math.sin(aMid * 2 - spinPhase + passShift);
+        const rLocal = ringR + Math.sin(aMid * 3 + spinPhase * 0.8 + passShift) * baseR * 0.045 * energy;
+        const wBase = baseR * (0.12 + 0.08 * energy) * (0.75 + 0.45 * swell);
+
+        const x0 = cx + eccX + Math.cos(a0) * rLocal;
+        const y0 = cy + eccY + Math.sin(a0) * rLocal;
+        const x1 = cx + eccX + Math.cos(a1) * rLocal;
+        const y1 = cy + eccY + Math.sin(a1) * rLocal;
+
+        ctx.strokeStyle = formatRgba(color[0], color[1], color[2], 0.20 * (0.5 + 0.5 * energy));
+        ctx.lineWidth = wBase * 1.85;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        ctx.strokeStyle = formatRgba(
+          color[0],
+          color[1],
+          color[2],
+          (pass === 0 ? 0.86 : 0.58) * (0.5 + 0.5 * energy),
+        );
+        ctx.lineWidth = pass === 0 ? wBase : wBase * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
       }
+    }
+
+    // 3. 水晶高光弧（随等级加速旋转）
+    ctx.strokeStyle = formatRgba(255, 255, 255, 0.42 + 0.24 * energy);
+    ctx.lineWidth = Math.max(0.85, baseR * 0.055);
+    const hlRot = spinPhase * 0.85;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR, hlRot - Math.PI * 0.72, hlRot - Math.PI * 0.32);
+    ctx.stroke();
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
+
+    if (burst > 0.01) {
+      ctx.strokeStyle = formatRgba(spec[3][0], spec[3][1], spec[3][2], burst * 0.52);
+      ctx.lineWidth = Math.max(1, baseR * 0.06);
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR * (1 + (1 - burst) * 0.36), 0, Math.PI * 2);
+      ctx.stroke();
     }
   };
 
   const handleStopClick = (ev: Event): void => {
     ev.stopPropagation();
+    if (!supported) return;
     const btn = ev.currentTarget as HTMLElement;
     const rawLevel = btn.getAttribute('data-level');
     if (!rawLevel) return;
-    applySelection(reasoningLevelToIndex(rawLevel), false, true);
+    const idx = reasoningLevelToIndex(rawLevel);
+    if (idx < minStopIndex()) return;
+    applySelection(idx, false, true);
   };
 
   const handlePointerDown = (ev: PointerEvent): void => {
     const target = ev.target as HTMLElement | null;
     if (target?.closest('.reasoning-scrub__stop')) return;
+    ev.preventDefault();
     ev.stopPropagation();
+    if (!supported) return;
     dragging = true;
     moved = false;
     downX = ev.clientX;
+    root.setAttribute?.('data-dragging', 'true');
     trackZone?.classList.add('is-dragging');
     try {
       trackZone?.setPointerCapture?.(ev.pointerId);
@@ -545,38 +760,47 @@ export function mountReasoningDepthScrubber(
     if (!ref) return;
     const rect = ref.getBoundingClientRect();
     const next = computeScrubPosition(ev.clientX, rect.left, rect.width);
-    pos = next.continuous;
+    const clampedCont = Math.max(minStopIndex(), next.continuous);
+    pos = clampedCont;
     applySelection(next.nearestIndex, true, true);
+    renderSingleFrame(0);
   };
 
   const handlePointerMove = (ev: PointerEvent): void => {
-    if (!dragging) return;
-    if (!moved && Math.abs(ev.clientX - downX) < 3) return;
-    moved = true;
+    if (!dragging || !supported) return;
+    if (Math.abs(ev.clientX - downX) >= 3) {
+      moved = true;
+    }
     const ref = hairline ?? trackZone;
     if (!ref) return;
     const rect = ref.getBoundingClientRect();
     const next = computeScrubPosition(ev.clientX, rect.left, rect.width);
-    pos = next.magnetic;
-    if (next.nearestIndex !== targetIndex) {
-      applySelection(next.nearestIndex, true, true);
+    // 拖拽期严格 1:1 连续跟随鼠标横坐标，禁用磁吸减速区，松手后交由物理弹簧柔顺落位
+    const clampedCont = Math.max(minStopIndex(), next.continuous);
+    pos = clampedCont;
+    const clampedNearest = clampForCapability(next.nearestIndex);
+    if (clampedNearest !== targetIndex) {
+      applySelection(clampedNearest, true, true);
     }
+    renderSingleFrame(0);
   };
 
   const finishPointerDrag = (ev: PointerEvent): void => {
     if (!dragging) return;
     dragging = false;
+    root.removeAttribute?.('data-dragging');
     trackZone?.classList.remove('is-dragging');
     try {
       trackZone?.releasePointerCapture?.(ev.pointerId);
     // gate-degrade: 若指针捕获已由系统提前释放，忽略 releasePointerCapture 抛错
     } catch {}
-    if (moved) {
+    if (moved && supported) {
       applySelection(Math.round(pos), false, true);
     }
   };
 
   const handleKeyDown = (ev: KeyboardEvent): void => {
+    if (!supported) return;
     if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {
       ev.preventDefault();
       ev.stopPropagation();
@@ -592,7 +816,7 @@ export function mountReasoningDepthScrubber(
     if (ev.key === 'Home') {
       ev.preventDefault();
       ev.stopPropagation();
-      applySelection(0, false, true);
+      applySelection(minStopIndex(), false, true);
       return;
     }
     if (ev.key === 'End') {
@@ -627,13 +851,29 @@ export function mountReasoningDepthScrubber(
     rafId = requestAnimationFrame(loop);
   }
 
-  return {
+  const handle: ReasoningDepthScrubberHandle = {
     setLevel(level: string): void {
+      if (dragging) return;
       applySelection(reasoningLevelToIndex(level), false, false);
+    },
+    setCapability(cap: Partial<ModelReasoningCapability>): void {
+      const nextSupported = typeof cap.supported === 'boolean' ? cap.supported : supported;
+      const nextCanDisable = typeof cap.canDisable === 'boolean' ? cap.canDisable : canDisable;
+      if (dragging || (nextSupported === supported && nextCanDisable === canDisable)) {
+        return;
+      }
+      supported = nextSupported;
+      canDisable = nextCanDisable;
+      applySelection(targetIndex, false, false);
     },
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      dragging = false;
+      root.removeAttribute?.('data-dragging');
+      if (activeScrubbersByRoot.get(root) === handle) {
+        activeScrubbersByRoot.delete(root);
+      }
       if (rafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -646,4 +886,6 @@ export function mountReasoningDepthScrubber(
       trackZone?.removeEventListener('keydown', handleKeyDown);
     },
   };
+  activeScrubbersByRoot.set(root, handle);
+  return handle;
 }

@@ -13,6 +13,8 @@ import { isSyntheticSubagentId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { ConversationMessageList } from '../conversation/ConversationMessageList.js';
 import { useNow } from '../conversation/useNow.js';
+import { Input } from '../primitives/Input.js';
+import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 import {
   formatTokenShort,
   isActiveLifecycleStatus,
@@ -157,8 +159,13 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
   const summaryPayload = task?.summary || task?.resultSummary || task?.error || task?.goal || '';
 
   return (
-    <div className="status-pod-window subagent-detail-window" data-testid="subagent-detail-view">
-      {/* 顶栏：幽灵返回键 + 无框透明切换器 + 全屏（桌面） + 收起 */}
+    <RightInspectorShell
+      height="full"
+      headerMode="custom"
+      data-testid="subagent-detail-view"
+      className="status-pod-window subagent-detail-window"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden"
+      customHeader={(
       <header className="subagent-detail-topbar">
         <button
           type="button"
@@ -260,6 +267,8 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
           </button>
         </div>
       </header>
+      )}
+    >
 
       {/* 遥测摘要与可点击单色文件标签 */}
       {task && taskStatusMeta ? (
@@ -392,8 +401,9 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
               </div>
             ) : null}
             <form className="subagent-steer-form" onSubmit={(e) => void handleSteerSubmit(e)}>
-              <input
+              <Input
                 type="text"
+                size="xs"
                 className="subagent-steer__input"
                 data-testid="subagent-steer-input"
                 disabled={steerDisabled}
@@ -463,6 +473,6 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
           </footer>
         )
       ) : null}
-    </div>
+    </RightInspectorShell>
   );
 }

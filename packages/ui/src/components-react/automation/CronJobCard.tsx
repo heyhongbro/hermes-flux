@@ -1,155 +1,152 @@
 import * as React from 'react';
-import { AlertCircle, Clock, FileCode2, Play, RefreshCw, Repeat, Send, Sparkles, Terminal } from 'lucide-react';
+import { AlertCircle, FileCode2, Play, RefreshCw, Terminal } from 'lucide-react';
 import type { CronJobItem, CronRunState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
-import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
-import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import { Tooltip } from '../primitives/Tooltip.js';
-import { formatCompactTimestamp, formatRelativeFireLabel, formatScheduleHuman } from './scheduleLabels.js';
+import { formatRelativeFireLabel, formatScheduleHuman } from './scheduleLabels.js';
 import type { AutomationProfileOption } from './types.js';
 
 export interface CronJobCardProps {
   readonly job: CronJobItem;
   readonly profileOption?: AutomationProfileOption;
-  readonly compact?: boolean;
   readonly selected?: boolean;
   readonly busy?: boolean;
   readonly runState?: CronRunState;
+  readonly density?: 'desktop' | 'mobile';
+  readonly compact?: boolean;
   readonly onSelect: (job: CronJobItem) => void;
   readonly onTogglePause: (job: CronJobItem) => void;
   readonly onRunNow: (job: CronJobItem) => void;
 }
 
-const STATUS_DOT_CLASS: Record<CronJobItem['status'], string> = {
-  active: 'bg-success',
-  paused: 'bg-muted-foreground',
-  error: 'bg-destructive',
-  completed: 'bg-primary',
-};
-
-const STATUS_LABEL_KEY = {
-  active: 'automation.statusActive',
-  paused: 'automation.statusPaused',
-  error: 'automation.statusError',
-  completed: 'automation.statusCompleted',
-} as const;
-
+/**
+ * 定时任务单条行组件（Linear hairline 行式设计，桌面与移动端共用同一交互结构）。
+ *
+ * 【视觉契约】
+ * - 桌面 idle 时 Run Now 随 hover/focus-within 渐显；一旦进入 `isRunningNow` 立即常驻防遮挡。
+ * - 移动端 (`density="mobile"`) 所有操作保持常驻可见且满足 `>= 44px` 触控热区。
+ * - 副标题优先展示故障诊断，无错误时展示人类可读频率、倒计时与归属 Bot 标签。
+ */
 export function CronJobCard({
   job,
   profileOption,
-  compact = false,
   selected = false,
   busy = false,
   runState,
+  density = 'desktop',
+  compact: _compact = false,
   onSelect,
   onTogglePause,
   onRunNow,
 }: CronJobCardProps): React.ReactElement {
+  const isMobile = density === 'mobile';
   const isRunningNow =
     runState?.phase === 'submitting' || runState?.phase === 'queued' || runState?.phase === 'running';
-  const humanSchedule = formatScheduleHuman(job.schedule);
+
   const nextRel = formatRelativeFireLabel(job.nextRunAt);
-  const lastTime = formatCompactTimestamp(job.lastRunAt);
-  const hasError = job.status === 'error';
+  const humanSchedule = formatScheduleHuman(job.schedule);
   const profileLabel = profileOption?.displayName || job.profile;
   const profileAvatarHtml = React.useMemo(
     () => renderBotAvatar(job.profile, profileLabel, profileOption?.avatar, 16, 'circle'),
     [job.profile, profileLabel, profileOption?.avatar],
   );
+  const diagnosticText = job.lastError || job.lastFireError || job.lastDeliveryError;
+  const isErrorState = job.status === 'error' || Boolean(diagnosticText);
   const hasScript = Boolean(job.script || job.monitorScript);
 
   return (
-    <Surface
-      level="card"
-      padding={compact ? 'normal' : 'loose'}
-      bordered
-      specular
-      data-testid={`cron-job-card-${job.jobId}`}
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid={isMobile ? `mobile-cron-card-${job.jobId}` : `cron-job-card-${job.jobId}`}
       data-selected={selected ? 'true' : 'false'}
-      className={cn(
-        'group flex cursor-pointer flex-col transition-colors hover:bg-card-hover',
-        compact ? 'gap-2' : 'gap-3',
-        selected && 'border-primary-border bg-card-active',
-      )}
+      data-density={density}
       onClick={() => onSelect(job)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect(job);
+        }
+      }}
+      className={cn(
+        'group box-border flex w-full cursor-pointer flex-col gap-1 border-b border-border-subtle text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+        isMobile ? 'min-h-14 px-4 py-3' : 'px-3 py-2',
+        selected ? 'bg-card-active' : 'hover:bg-card-hover',
+      )}
     >
-      {/* 顶行：状态点 + 名称 + Bot 归属 + 快捷执行与启停开关 */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
+      {/* 第一行：状态点 + 标题 + 模式徽记 + Run Now + Switch */}
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              isErrorState ? 'bg-destructive' : job.enabled ? 'bg-success' : 'bg-muted-foreground',
+            )}
+            aria-hidden="true"
+          />
+          <span
+            className={cn(
+              'min-w-0 truncate font-medium text-foreground',
+              isMobile ? 'text-section' : 'text-body',
+            )}
+          >
+            {job.name}
+          </span>
+          {job.noAgent ? (
             <span
-              className={cn('size-2 shrink-0 rounded-full', STATUS_DOT_CLASS[job.status])}
-              aria-label={t(STATUS_LABEL_KEY[job.status])}
-            />
-            <span className="truncate text-section font-semibold text-foreground">
-              {job.name}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1">
-            <span
-              className="flux-auto-profile-pill"
-              data-testid="cron-job-profile-pill"
-              title={profileLabel}
+              data-testid="cron-mode-script-only"
+              title={t('automation.modeScriptOnly')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-inner bg-secondary px-1 py-0 text-micro text-secondary-foreground"
             >
-              <span
-                className="flux-auto-avatar"
-                aria-hidden="true"
-                dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
-              />
-              <span className="truncate">{profileLabel}</span>
+              <Terminal size={10} aria-hidden="true" />
+              <span className="hidden sm:inline">{t('automation.modeScriptOnly')}</span>
             </span>
-            {job.noAgent ? (
-              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground" data-testid="cron-mode-script-only">
-                <Terminal size={10} aria-hidden="true" />
-                {t('automation.modeScriptOnly')}
-              </Badge>
-            ) : hasScript ? (
-              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground" data-testid="cron-mode-script-agent">
-                <FileCode2 size={10} aria-hidden="true" />
-                {t('automation.modeScriptAgent')}
-              </Badge>
-            ) : null}
-            {job.skill ? (
-              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground">
-                <Sparkles size={10} aria-hidden="true" />
-                {job.skill}
-              </Badge>
-            ) : null}
-            {job.continuity ? (
-              <Badge variant="outline" className="text-micro text-secondary-foreground">
-                {t('automation.continuityBadge')}
-              </Badge>
-            ) : null}
-          </div>
+          ) : hasScript ? (
+            <span
+              data-testid="cron-mode-script-agent"
+              title={t('automation.modeScriptAgent')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-inner bg-secondary px-1 py-0 text-micro text-secondary-foreground"
+            >
+              <FileCode2 size={10} aria-hidden="true" />
+              <span className="hidden sm:inline">{t('automation.modeScriptAgent')}</span>
+            </span>
+          ) : null}
         </div>
 
         <div
           className="flex shrink-0 items-center gap-2"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
         >
           <Tooltip content={t('automation.runNowBtn')} placement="top">
             <Button
               type="button"
               variant="ghost"
               size="icon-xs"
+              density={density}
               disabled={busy || isRunningNow}
               data-testid={`cron-run-btn-${job.jobId}`}
               aria-label={`${t('automation.runNowBtn')} ${job.name}`}
               onClick={() => onRunNow(job)}
+              className={cn(
+                !isMobile &&
+                  !isRunningNow &&
+                  'opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
+              )}
             >
               {isRunningNow ? (
-                <RefreshCw size={13} className="animate-spin text-primary" aria-hidden="true" />
+                <RefreshCw size={isMobile ? 15 : 13} className="animate-spin text-primary" aria-hidden="true" />
               ) : (
-                <Play size={13} aria-hidden="true" />
+                <Play size={isMobile ? 15 : 13} aria-hidden="true" />
               )}
             </Button>
           </Tooltip>
 
           <Switch
+            density={density}
             checked={job.enabled}
             disabled={busy}
             data-testid={`cron-toggle-${job.jobId}`}
@@ -163,55 +160,40 @@ export function CronJobCard({
         </div>
       </div>
 
-      {/* 调度周期条 */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded-inner bg-secondary px-2 py-1 font-code text-caption text-foreground">
-          <Clock size={11} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-          {job.schedule || '—'}
-        </span>
-        <span className="text-aux text-secondary-foreground">{humanSchedule}</span>
-      </div>
-
-      {/* 指令摘要 */}
-      {job.promptPreview ? (
-        <p className="flux-auto-clamp-2 m-0 text-aux text-muted-foreground">
-          {job.promptPreview}
-        </p>
-      ) : null}
-
-      {/* 底部元信息：上次运行 / 错误提示 / 下次触发倒计时 */}
-      <div className="flex flex-nowrap items-center justify-between gap-2 border-t border-border-subtle pt-2 text-caption">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          {hasError ? (
-            <span className="inline-flex min-w-0 flex-1 items-center gap-1 text-destructive">
+      {/* 第二行：故障优先 / 频率 + 倒计时 + Bot 标签 */}
+      <div className="flex min-w-0 items-center justify-between gap-2 pl-4 text-caption">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {isErrorState ? (
+            <span className="inline-flex min-w-0 items-center gap-1 text-destructive">
               <AlertCircle size={12} className="shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                {job.lastError || job.lastFireError || job.lastDeliveryError || t('automation.statusError')}
-              </span>
+              <span className="truncate">{diagnosticText || t('automation.statusError')}</span>
             </span>
+          ) : job.pausedReason ? (
+            <span className="truncate text-muted-foreground">{job.pausedReason}</span>
           ) : (
-            <span className="truncate text-muted-foreground">
-              {job.lastRunAt ? `${t('automation.lastRunLabel')} ${lastTime}` : t('automation.neverRun')}
-            </span>
+            <>
+              <span className="truncate font-code text-muted-foreground">{humanSchedule}</span>
+              <span className="shrink-0 text-muted-foreground">·</span>
+              <span className="truncate text-muted-foreground">
+                {job.enabled && nextRel ? nextRel : t('automation.statusPaused')}
+              </span>
+            </>
           )}
-          {job.deliver ? (
-            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-              <Send size={10} aria-hidden="true" />
-              {job.deliver}
-            </span>
-          ) : null}
-          {job.repeat !== null ? (
-            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-              <Repeat size={10} aria-hidden="true" />
-              {t('automation.repeatLabel', { count: String(job.repeat) })}
-            </span>
-          ) : null}
         </div>
 
-        <span className="shrink-0 font-code text-caption text-secondary-foreground">
-          {job.enabled && nextRel ? nextRel : t(STATUS_LABEL_KEY[job.status])}
+        <span
+          className="inline-flex max-w-28 shrink-0 items-center gap-1 text-micro text-secondary-foreground"
+          data-testid={isMobile ? 'mobile-cron-profile-pill' : 'cron-job-profile-pill'}
+          title={profileLabel}
+        >
+          <span
+            className="inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full"
+            aria-hidden="true"
+            dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
+          />
+          <span className="truncate">{profileLabel}</span>
         </span>
       </div>
-    </Surface>
+    </div>
   );
 }

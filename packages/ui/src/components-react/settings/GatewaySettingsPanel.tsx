@@ -17,15 +17,10 @@ import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import {
   OnboardingCloudAuthStep,
   OnboardingPluginWizardStep,
@@ -968,184 +963,181 @@ export function GatewaySettingsPanel({
       {body}
 
       {/* Signed-in Add Gateway 2-option picker dialog */}
-      {addChoiceOpen && !subpage ? (
-        <Dialog open onOpenChange={setAddChoiceOpen}>
-          <DialogContent
-            portal={false}
-            mobileSheet={isMobileShell}
-            className="max-h-modal-md max-w-md overflow-y-auto"
-            data-testid="gateway-add-choice-dialog"
+      <ModalShell
+        open={Boolean(addChoiceOpen && !subpage)}
+        onOpenChange={setAddChoiceOpen}
+        portal={false}
+        mobileSheet={isMobileShell}
+        size="md"
+        maxHeight="md"
+        scrollableBody={!isMobileShell}
+        showClose={false}
+        data-testid="gateway-add-choice-dialog"
+        title={t('settings.gatewayAddChoiceTitle')}
+        description={t('settings.gatewayAddChoiceDesc')}
+      >
+        <div className="grid grid-cols-1 gap-3">
+          <button
+            type="button"
+            data-card-option="true"
+            onClick={() => {
+              setAddChoiceOpen(false);
+              setSubpage({ kind: 'add-relay' });
+            }}
+            className="hf-press flex items-start gap-3 rounded-card border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover"
+            data-testid="gateway-choice-relay-btn"
           >
-            <DialogTitle>{t('settings.gatewayAddChoiceTitle')}</DialogTitle>
-            <DialogDescription>{t('settings.gatewayAddChoiceDesc')}</DialogDescription>
-            <div className="grid grid-cols-1 gap-3 pt-2">
-              <button
-                type="button"
-                data-card-option="true"
-                onClick={() => {
-                  setAddChoiceOpen(false);
-                  setSubpage({ kind: 'add-relay' });
-                }}
-                className="hf-press flex items-start gap-3 rounded-card border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover"
-                data-testid="gateway-choice-relay-btn"
-              >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-primary-subtle text-foreground">
-                  <Cloud size={16} aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-body font-semibold text-foreground">
-                    {t('settings.gatewayAddRelayTitle')}
-                  </div>
-                  <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                    {t('settings.gatewayAddRelayDesc')}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                data-card-option="true"
-                onClick={() => {
-                  setAddChoiceOpen(false);
-                  setSubpage({ kind: 'add-direct' });
-                }}
-                className="hf-press flex items-start gap-3 rounded-card border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover"
-                data-testid="gateway-choice-local-btn"
-              >
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-secondary text-foreground">
-                  <Monitor size={16} aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-body font-semibold text-foreground">
-                    {t('settings.gatewayAddLocalTitle')}
-                  </div>
-                  <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                    {t('settings.gatewayAddLocalDesc')}
-                  </div>
-                </div>
-              </button>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-primary-subtle text-foreground">
+              <Cloud size={16} aria-hidden="true" />
             </div>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+            <div className="min-w-0">
+              <div className="text-body font-semibold text-foreground">
+                {t('settings.gatewayAddRelayTitle')}
+              </div>
+              <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
+                {t('settings.gatewayAddRelayDesc')}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            data-card-option="true"
+            onClick={() => {
+              setAddChoiceOpen(false);
+              setSubpage({ kind: 'add-direct' });
+            }}
+            className="hf-press flex items-start gap-3 rounded-card border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover"
+            data-testid="gateway-choice-local-btn"
+          >
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-secondary text-foreground">
+              <Monitor size={16} aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-body font-semibold text-foreground">
+                {t('settings.gatewayAddLocalTitle')}
+              </div>
+              <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
+                {t('settings.gatewayAddLocalDesc')}
+              </div>
+            </div>
+          </button>
+        </div>
+      </ModalShell>
 
       {/* Credentials / Re-auth dialog */}
       {reauthTarget ? (
-        <Dialog
+        <ModalShell
           open
           onOpenChange={(open) => {
             if (!open && !reauthSubmitting) setReauthTarget(null);
           }}
+          portal={false}
+          mobileSheet={isMobileShell}
+          size="sm"
+          maxHeight="none"
+          scrollableBody={false}
+          showClose={false}
+          data-testid="gateway-reauth-dialog"
+          title={t('settings.gatewayCredentialsDialogTitle', {
+            name: reauthTarget.name,
+          })}
+          description={t('settings.gatewayCredentialsSection')}
+          onSubmit={handleSubmitReauth}
+          formTestId={`gateway-reauth-form-${reauthTarget.id}`}
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={reauthSubmitting}
+                onClick={() => setReauthTarget(null)}
+              >
+                {t('settings.cancel')}
+              </Button>
+              <Button
+                type="submit"
+                variant="default"
+                size="sm"
+                disabled={reauthSubmitting}
+                data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
+              >
+                {t('settings.gatewayReauthSubmit')}
+              </Button>
+            </>
+          }
         >
-          <DialogContent
-            portal={false}
-            mobileSheet={isMobileShell}
-            className="max-w-sm"
-            data-testid="gateway-reauth-dialog"
-          >
-            <DialogTitle>
-              {t('settings.gatewayCredentialsDialogTitle', {
-                name: reauthTarget.name,
-              })}
-            </DialogTitle>
-            <DialogDescription>{t('settings.gatewayCredentialsSection')}</DialogDescription>
-            <form
-              onSubmit={handleSubmitReauth}
-              className="flex flex-col gap-3 pt-2"
-              data-testid={`gateway-reauth-form-${reauthTarget.id}`}
-            >
-              <SettingField label={t('settings.gatewayUsername')}>
+          <div className="flex flex-col gap-3">
+            <SettingField label={t('settings.gatewayUsername')}>
+              <Input
+                value={reauthUser}
+                onChange={(e) => setReauthUser(e.target.value)}
+                placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                data-testid={`gateway-reauth-username-${reauthTarget.id}`}
+              />
+            </SettingField>
+            <SettingField label={t('settings.gatewayPassword')}>
+              <div className="hf-onboard-pass-wrap">
                 <Input
-                  value={reauthUser}
-                  onChange={(e) => setReauthUser(e.target.value)}
+                  type={showReauthPass ? 'text' : 'password'}
+                  value={reauthPass}
+                  onChange={(e) => setReauthPass(e.target.value)}
                   placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                  data-testid={`gateway-reauth-username-${reauthTarget.id}`}
+                  data-testid={`gateway-reauth-password-${reauthTarget.id}`}
+                  className="pr-9 font-code"
                 />
-              </SettingField>
-              <SettingField label={t('settings.gatewayPassword')}>
-                <div className="hf-onboard-pass-wrap">
-                  <Input
-                    type={showReauthPass ? 'text' : 'password'}
-                    value={reauthPass}
-                    onChange={(e) => setReauthPass(e.target.value)}
-                    placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                    data-testid={`gateway-reauth-password-${reauthTarget.id}`}
-                    className="pr-9 font-code"
-                  />
-                  <button
-                    type="button"
-                    className="hf-onboard-pass-eye"
-                    aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
-                    onClick={() => setShowReauthPass((prev) => !prev)}
-                  >
-                    {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                  </button>
-                </div>
-              </SettingField>
-              {reauthError ? (
-                <p className="text-aux text-destructive">{reauthError}</p>
-              ) : null}
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
+                <button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={reauthSubmitting}
-                  onClick={() => setReauthTarget(null)}
+                  className="hf-onboard-pass-eye"
+                  aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
+                  onClick={() => setShowReauthPass((prev) => !prev)}
                 >
-                  {t('settings.cancel')}
-                </Button>
-                <Button
-                  type="submit"
-                  variant="default"
-                  size="sm"
-                  disabled={reauthSubmitting}
-                  data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
-                >
-                  {t('settings.gatewayReauthSubmit')}
-                </Button>
+                  {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                </button>
               </div>
-            </form>
-          </DialogContent>
-        </Dialog>
+            </SettingField>
+            {reauthError ? (
+              <p className="text-aux text-destructive">{reauthError}</p>
+            ) : null}
+          </div>
+        </ModalShell>
       ) : null}
 
       {/* Remove / Unbind confirm dialog */}
       {removeTarget ? (
-        <Dialog
+        <ModalShell
           open
           onOpenChange={(open) => {
             if (!open && !removing) setRemoveTarget(null);
           }}
-        >
-          <DialogContent
-            portal={false}
-            mobileSheet={isMobileShell}
-            className="max-w-sm"
-            data-testid="gateway-remove-dialog"
-          >
-            <DialogTitle>
-              {removeTarget.hasRelay || removeTarget.routeKind === 'relay'
-                ? t('settings.gatewayUnbindDialogTitle', {
-                    name: removeTarget.name,
-                  })
-                : t('settings.gatewayDeleteDialogTitle', {
-                    name: removeTarget.name,
-                  })}
-            </DialogTitle>
-            <DialogDescription>
-              {removeTarget.hasRelay || removeTarget.routeKind === 'relay'
-                ? t('settings.gatewayUnbindDialogDesc', {
-                    name: removeTarget.name,
-                  })
-                : t('settings.gatewayRemoveConfirm', {
-                    name: removeTarget.name,
-                  })}
-            </DialogDescription>
-            {removeError ? (
-              <p className="text-aux text-destructive">{removeError}</p>
-            ) : null}
-            <div className="flex justify-end gap-2 pt-3">
+          portal={false}
+          mobileSheet={isMobileShell}
+          size="sm"
+          maxHeight="none"
+          scrollableBody={false}
+          showClose={false}
+          data-testid="gateway-remove-dialog"
+          title={
+            removeTarget.hasRelay || removeTarget.routeKind === 'relay'
+              ? t('settings.gatewayUnbindDialogTitle', {
+                  name: removeTarget.name,
+                })
+              : t('settings.gatewayDeleteDialogTitle', {
+                  name: removeTarget.name,
+                })
+          }
+          description={
+            removeTarget.hasRelay || removeTarget.routeKind === 'relay'
+              ? t('settings.gatewayUnbindDialogDesc', {
+                  name: removeTarget.name,
+                })
+              : t('settings.gatewayRemoveConfirm', {
+                  name: removeTarget.name,
+                })
+          }
+          footer={
+            <>
               <Button
                 type="button"
                 variant="ghost"
@@ -1165,9 +1157,11 @@ export function GatewaySettingsPanel({
               >
                 {t('settings.gatewayRemoveBtn')}
               </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+            </>
+          }
+        >
+          {removeError ? <p className="text-aux text-destructive">{removeError}</p> : null}
+        </ModalShell>
       ) : null}
     </div>
   );

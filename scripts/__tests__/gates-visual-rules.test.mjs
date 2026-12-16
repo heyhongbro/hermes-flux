@@ -73,7 +73,7 @@ function assertWarnings(id, src, n, file = TSX) {
  * ================================================================== */
 
 test('visualRules 已全部装配进 RULES，且统一归属 Gate 4', () => {
-  assert.equal(visualRules.length, 9);
+  assert.equal(visualRules.length, 14);
   for (const rule of visualRules) {
     assert.ok(RULES.includes(rule), `${rule.id} 未进入 RULES 导出`);
     assert.equal(rule.gate, 'Gate 4', `${rule.id} 必须归属 Gate 4`);
@@ -90,6 +90,11 @@ test('visualRules 已全部装配进 RULES，且统一归属 Gate 4', () => {
     'visual/token-fallback-drift',
     'visual/no-arbitrary-value',
     'visual/fractional-spacing',
+    'visual/no-raw-switch',
+    'visual/no-raw-select',
+    'visual/no-primitive-css-override',
+    'visual/no-primitive-color-override',
+    'visual/no-raw-input',
   ]);
 });
 
@@ -305,35 +310,27 @@ test('gate-theme-allow 同行注解亦可豁免', () => {
  * 6. 警告型：不阻断但必须可见
  * ================================================================== */
 
-test('visual/no-arbitrary-value：任意值只警告不阻断，Radix 变体语法豁免', () => {
-  const [w] = assertWarnings('visual/no-arbitrary-value', `<div className="w-[212px]" />;`, 1);
-  assert.equal(w.line, 1);
-  assert.match(w.message, /w-\[212px\]/);
-  assert.match(w.message, /gate-theme-allow/);
+test('visual/no-arbitrary-value：任意值直接阻断，Radix 变体语法豁免', () => {
+  const [v] = assertHits('visual/no-arbitrary-value', `<div className="w-[212px]" />;`, 1);
+  assert.equal(v.line, 1);
+  assert.match(v.message, /w-\[212px\]/);
+  assert.match(v.message, /gate-theme-allow/);
 
   // 豁免清单：data- / aria- / group-data- / peer-data- / has- / supports- / content-
-  assertWarnings(
+  assertHits(
     'visual/no-arbitrary-value',
     `<div className="data-[state=open]:bg-card aria-[label=x]:p-2 group-data-[x=y]:p-1 peer-data-[a=b]:p-1 has-[>svg]:p-1 supports-[x=y]:p-1 content-['']:p-1" />;`,
     0,
   );
 });
 
-test('visual/fractional-spacing：小数间距只警告不阻断，4px 整数倍放行', () => {
-  const warnings = assertWarnings('visual/fractional-spacing', `<div className="gap-1.5" />;`, 1);
-  assert.match(warnings[0].message, /6px/);
-  assert.match(warnings[0].message, /gap-1/);
-  assert.match(warnings[0].message, /gap-2/);
+test('visual/fractional-spacing：小数间距直接阻断，4px 整数倍放行', () => {
+  const [v] = assertHits('visual/fractional-spacing', `<div className="gap-1.5" />;`, 1);
+  assert.match(v.message, /6px/);
+  assert.match(v.message, /gap-1/);
+  assert.match(v.message, /gap-2/);
 
-  assertWarnings('visual/fractional-spacing', `<div className="gap-1 gap-2 p-4 px-3 size-8 top-0" />;`, 0);
+  assertHits('visual/fractional-spacing', `<div className="gap-1 gap-2 p-4 px-3 size-8 top-0" />;`, 0);
   // 分数写法 w-1/2 不是小数档，不在本规则范围
-  assertWarnings('visual/fractional-spacing', `<div className="w-1/2" />;`, 0);
-});
-
-test('警告型规则同样不得把命中写进阻断数组（否则门禁当天变红）', () => {
-  const src = `<div className="w-[212px] gap-1.5" />;`;
-  for (const id of ['visual/no-arbitrary-value', 'visual/fractional-spacing']) {
-    const { violations } = runRule(id, src);
-    assert.deepEqual(violations, [], `${id} 不得产出阻断违规`);
-  }
+  assertHits('visual/fractional-spacing', `<div className="w-1/2" />;`, 0);
 });

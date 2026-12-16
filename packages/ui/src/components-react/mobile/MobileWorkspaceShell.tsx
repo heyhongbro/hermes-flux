@@ -595,7 +595,10 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         reasoningLevel={snapshot.reasoningLevel}
         availableModels={snapshot.availableModels}
         modelDetails={snapshot.modelDetails}
+        favoriteModels={snapshot.favoriteModels}
+        recentModels={snapshot.recentModels}
         onSelectModel={actions.onSelectModel}
+        onToggleFavorite={actions.onToggleFavoriteModel}
         onSelectReasoning={actions.onSelectReasoning}
         onClose={() => setModelPickerOpen(false)}
         onRefreshModels={actions.onRefreshModels}

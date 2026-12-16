@@ -72,6 +72,10 @@ import {
 } from '@hermes-flux/core';
 import { type AppState, resolveActiveViewportKey, resolveActiveWorkspaceCwd } from './state/appState.js';
 import { resolveFocusedGatewayId } from './gateway/multiGatewayCoordinator.js';
+import {
+  isOnlyReasoningLevelDockChange,
+  patchInputDockReasoningLevelDom,
+} from './services/modelReasoningHelper.js';
 import { resolveConversationScopeKey } from './services/fileViewerScope.js';
 import { createDesktopMediaLightboxController } from './services/desktopMediaLightboxController.js';
 import {
@@ -750,6 +754,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
     deps.syncReactSettings();
     deps.syncReactAutomation?.();
+    deps.syncReactArtifacts?.();
     syncReactNewChat();
     syncReactMessageList();
     deps.syncAgentPresenceHost();
@@ -1098,7 +1103,12 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
       const existingDock = root.querySelector('.input-dock-container');
       const dockChanged = hasDockSnapshotChanged(lastInputDockSnapshot, currentDockSnapshot);
-      const shouldBuildDock = preserveShell && (!existingDock || dockChanged);
+      const reasoningOnlyChange = Boolean(
+        existingDock &&
+          preserveShell &&
+          isOnlyReasoningLevelDockChange(lastInputDockSnapshot, currentDockSnapshot),
+      );
+      const shouldBuildDock = preserveShell && (!existingDock || (dockChanged && !reasoningOnlyChange));
 
       const nextDockHtml = shouldBuildDock
         ? renderInputDock({
@@ -1136,6 +1146,9 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           if (!preserveShell) {
             existingDock.remove();
             lastInputDockSnapshot = null;
+          } else if (reasoningOnlyChange) {
+            patchInputDockReasoningLevelDom(state.reasoningLevel);
+            lastInputDockSnapshot = currentDockSnapshot;
           } else if (dockChanged && nextDockHtml) {
             existingDock.outerHTML = nextDockHtml;
             lastInputDockSnapshot = currentDockSnapshot;

@@ -3094,7 +3094,8 @@ test('Switch 单色高对比样式、模型/厂商双图标选择器、技能简
     }),
   );
   assert.ok(triggerHtml.includes('icons/lobe/deepseek'), '触发器必须渲染模型厂商图标');
-  assert.ok(triggerHtml.includes('data-model-trigger-vendor="true"') && triggerHtml.includes('icons/lobe/openrouter'), '触发器必须同步渲染接入厂商图标胶囊');
+  assert.ok(triggerHtml.includes('DeepSeek V4.1 Flash'), '触发器必须完整展示可读模型名');
+  assert.equal(triggerHtml.includes('data-model-trigger-vendor'), false, '触发器不再用提供方胶囊挤压模型全名');
 
   const unboundHtml = renderToStaticMarkup(
     React.createElement(GroupedModelSelect, {
@@ -3181,7 +3182,10 @@ test('Switch 单色高对比样式、模型/厂商双图标选择器、技能简
   assert.ok(skillDetailHtml.includes(t('bot.skillCopyMarkdown')));
 
   const detailDlgSrc = readSettingsSource('SkillDetailDialog.tsx');
-  const markdownViewSrc = readSettingsSource('SkillMarkdownView.tsx');
+  const markdownViewSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components-react/patterns/SkillMarkdownView.tsx'),
+    'utf8',
+  );
   assert.ok(detailDlgSrc.includes('seqRef'), 'SkillDetailDialog 必须持请求序号防止切换技能串台');
   assert.ok(detailDlgSrc.includes('<SkillMarkdownView'), 'SkillDetailDialog 必须消费共享的 SkillMarkdownView');
   assert.ok(markdownViewSrc.includes('<MarkdownBlock'), '优雅预览必须复用全站唯一的 MarkdownBlock');

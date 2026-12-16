@@ -4,6 +4,8 @@ import type { TitlebarConnectionStatus } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { BrandSwiftMark } from '../icons/BrandMark.js';
 import { SettingsGlyph } from '../icons/titlebarGlyphs.js';
+import { Button } from './primitives/Button.js';
+import { Tooltip } from './primitives/Tooltip.js';
 import type { TitlebarGatewayHealthItem } from './GatewayHealthPopover.js';
 import type { AppUpdateSnapshot } from './settings/settingsModel.js';
 
@@ -95,59 +97,68 @@ export function RailBrandFooter({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        <button
-          id="rail-gateway-health-btn"
-          data-testid="rail-gateway-health-btn"
-          type="button"
-          className="inline-flex h-7 items-center gap-1 rounded-card px-2 text-caption text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
-          title={`${t('gateway.healthTitle')} · ${statusTitle}${gatewayCountText ? ` (${gatewayCountText})` : ''}`}
-          aria-label={`${t('gateway.healthTitle')} · ${statusTitle}`}
-          onClick={onManageGateways ?? onOpenSettings}
-        >
-          <span
-            className="titlebar-connection-indicator"
-            data-connected={gatewayConnected}
-            data-status={effectiveStatus}
-          />
-          <span className="whitespace-nowrap">{statusTitle}</span>
-        </button>
+        <Tooltip content={`${t('gateway.healthTitle')} · ${statusTitle}${gatewayCountText ? ` (${gatewayCountText})` : ''}`} placement="top">
+          <Button
+            id="rail-gateway-health-btn"
+            data-testid="rail-gateway-health-btn"
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="gap-1 font-normal"
+            aria-label={`${t('gateway.healthTitle')} · ${statusTitle}`}
+            onClick={onManageGateways ?? onOpenSettings}
+          >
+            <span
+              className="titlebar-connection-indicator"
+              data-connected={gatewayConnected}
+              data-status={effectiveStatus}
+            />
+            <span className="whitespace-nowrap">{statusTitle}</span>
+          </Button>
+        </Tooltip>
 
         {showUpdateDownload ? (
-          <button
-            id="rail-download-update-btn"
-            data-testid="rail-download-update-btn"
-            type="button"
-            className="icon-btn relative"
-            title={updateButtonTitle}
-            aria-label={updateButtonTitle}
-            onClick={handleUpdateClick}
-          >
-            <Download
-              size={14}
-              strokeWidth={1.75}
-              className={updateStatus === 'downloading' ? 'animate-pulse' : undefined}
-              aria-hidden="true"
-            />
-            {updateStatus === 'available' || updateStatus === 'downloaded' ? (
-              <span
-                className="absolute right-1 top-1 size-2 rounded-full bg-success"
+          <Tooltip content={updateButtonTitle} placement="top">
+            <Button
+              id="rail-download-update-btn"
+              data-testid="rail-download-update-btn"
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="relative"
+              title={updateButtonTitle}
+              aria-label={updateButtonTitle}
+              onClick={handleUpdateClick}
+            >
+              <Download
+                size={14}
+                strokeWidth={1.75}
+                className={updateStatus === 'downloading' ? 'animate-pulse' : undefined}
                 aria-hidden="true"
               />
-            ) : null}
-          </button>
+              {updateStatus === 'available' || updateStatus === 'downloaded' ? (
+                <span
+                  className="absolute right-1 top-1 size-2 rounded-full bg-success"
+                  aria-hidden="true"
+                />
+              ) : null}
+            </Button>
+          </Tooltip>
         ) : null}
 
-        <button
-          id="rail-open-settings-btn"
-          data-testid="rail-open-settings-btn"
-          type="button"
-          className="icon-btn text-muted-foreground hover:text-foreground"
-          title={t('titlebar.settings')}
-          aria-label={t('titlebar.settings')}
-          onClick={onOpenSettings}
-        >
-          <SettingsGlyph />
-        </button>
+        <Tooltip content={t('titlebar.settings')} placement="top">
+          <Button
+            id="rail-open-settings-btn"
+            data-testid="rail-open-settings-btn"
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t('titlebar.settings')}
+            onClick={onOpenSettings}
+          >
+            <SettingsGlyph />
+          </Button>
+        </Tooltip>
       </div>
     </div>
   );

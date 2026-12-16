@@ -50,7 +50,13 @@ import {
 import { fetchSlotSessionsReconciled } from './sessionListSyncHelper.js';
 import type { ConfigSetResult } from '@hermes-flux/core';
 import type { RpcConfirmRequestOptions } from './interactivePromptService.js';
-import { safeSetItem, type I18nKey, type MessageViewModel, type StorageWriteFailure } from '@hermes-flux/ui';
+import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
+import {
+  GATEWAY_REASONING_EFFORT_MAP,
+  applyModelReasoningSelection,
+  persistStorageKeyValue,
+  resolveSwitchModelReasoning,
+} from './modelReasoningHelper.js';
 import { planRollbackLeaveRestore } from '../rollbackTransaction.js';
 import { isCorruptedSystemErrorDraft, type SessionDraftStore } from '../persistence/sessionDrafts.js';
 import {
@@ -1105,46 +1111,39 @@ export class SessionOperationService {
     const gatewayClient = this.resolveTargetClient(state.activeFocus?.gatewayId || state.activeGatewayId);
 
     const previous = state.selectedModel;
+    const previousProvider = state.currentProvider;
+    const previousReasoning = state.reasoningLevel;
+    const { effectiveProvider, capability, savedReasoning, nextReasoning } = resolveSwitchModelReasoning(
+      state,
+      model,
+      provider,
+    );
+
     state.selectedModel = model;
-    if (provider) state.currentProvider = provider;
+    if (effectiveProvider) state.currentProvider = effectiveProvider;
+    state.reasoningLevel = nextReasoning;
     state.modelMenuOpen = false;
     state.dockNotice = '';
 
-    // Update recent models list (keep top 8, persist in localStorage)
     state.recentModels = [model, ...state.recentModels.filter((m) => m !== model)].slice(0, 8);
-    // 最近模型落盘（P-032）：写盘失败只影响下次启动的记忆，不得中断后续 render 与 config.set。
-    // 不预取 getStorage()：`typeof localStorage` 在隐私模式下会随 getter 抛错，
-    // 参数求值早于 safeSetItem 的 try，会把异常漏到 render 之前。直接把注入值交给原语。
-    const recentPayload = JSON.stringify(state.recentModels);
-    let recentFailure: StorageWriteFailure = { ok: true };
-    for (const key of ['hermes_flux_recent_models', 'hermes_aura_recent_models'] as const) {
-      const result = safeSetItem(key, recentPayload, this.deps.storage);
-      if (!result.ok && recentFailure.ok) recentFailure = result;
-    }
-    if (!recentFailure.ok && recentFailure.reason !== 'unavailable') {
-      const meta = { reason: recentFailure.reason, error: String(recentFailure.error) };
-      const message = '[session] failed to persist recent models; memory state is still active';
-      if (this.deps.logSessionWarn) this.deps.logSessionWarn(message, meta);
-      else console.warn(message, meta);
-    }
+    persistStorageKeyValue(
+      ['hermes_flux_recent_models', 'hermes_aura_recent_models'],
+      JSON.stringify(state.recentModels),
+      'recent models',
+      this.deps.storage,
+      this.deps.logSessionWarn,
+    );
 
     this.deps.render();
 
     if (previous === model && !provider) return;
-
-    if (!gatewayClient || !state.activeSessionId) {
-      // No live conversation yet: the choice is applied right after session.create.
-      return;
-    }
-
-    // 【规则 (Rules)】群聊视口中切换模型仅更新选择器状态与近期偏好，禁止向不存在的 session 发送 config.set
-    if (state.activeFocus.type === 'group') {
-      return;
-    }
+    if (!gatewayClient || !state.activeSessionId || state.activeFocus.type === 'group') return;
 
     const liveId = await this.deps.ensureLiveSessionId();
     if (!liveId) {
       state.selectedModel = previous;
+      state.currentProvider = previousProvider;
+      state.reasoningLevel = previousReasoning;
       state.dockNotice = 'Cannot switch model: live session channel unavailable';
       this.deps.render();
       return;
@@ -1159,10 +1158,27 @@ export class SessionOperationService {
     );
     if (!outcome.applied) {
       state.selectedModel = previous;
+      state.currentProvider = previousProvider;
+      state.reasoningLevel = previousReasoning;
       if (outcome.error) {
         state.dockNotice = `Switch model failed: ${outcome.error}`;
       }
       this.deps.render();
+      return;
+    }
+
+    const baselineReasoning = previousReasoning ?? 'default';
+    if (capability.supported && (savedReasoning !== undefined || nextReasoning !== baselineReasoning)) {
+      try {
+        await gatewayClient.call('config.set', {
+          session_id: liveId,
+          key: 'reasoning',
+          value: GATEWAY_REASONING_EFFORT_MAP[nextReasoning] || 'default',
+        });
+      } catch (e) {
+        state.dockNotice = `Set reasoning failed: ${describeRpcError(e)}`;
+        this.deps.render();
+      }
     }
   }
 
@@ -1170,12 +1186,15 @@ export class SessionOperationService {
   async switchReasoning(effort: AppState['reasoningLevel']): Promise<void> {
     const state = this.deps.getState();
     const gatewayClient = this.resolveTargetClient(state.activeFocus?.gatewayId || state.activeGatewayId);
-
-    state.reasoningLevel = effort;
+    const { supported, resolved } = applyModelReasoningSelection(
+      state,
+      effort,
+      this.deps.storage,
+      this.deps.logSessionWarn,
+    );
     this.deps.render();
 
-    if (!gatewayClient || !state.activeSessionId) return;
-    if (state.activeFocus.type === 'group') return;
+    if (!supported || !gatewayClient || !state.activeSessionId || state.activeFocus.type === 'group') return;
 
     const liveId = await this.deps.ensureLiveSessionId();
     if (!liveId) {
@@ -1184,21 +1203,11 @@ export class SessionOperationService {
       return;
     }
 
-    const gatewayEffortMap: Record<string, string> = {
-      default: 'default',
-      none: 'off',
-      off: 'off',
-      low: 'low',
-      medium: 'high',
-      high: 'high',
-      max: 'max',
-    };
-
     try {
       await gatewayClient.call('config.set', {
         session_id: liveId,
         key: 'reasoning',
-        value: gatewayEffortMap[effort] || 'default',
+        value: GATEWAY_REASONING_EFFORT_MAP[resolved] || 'default',
       });
       state.dockNotice = '';
     } catch (e) {

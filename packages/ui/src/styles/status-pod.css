@@ -53,7 +53,8 @@
 }
 
 #flux-inspector-pod[data-pod-mode="subagent"] > #react-right-pod-host,
-#flux-inspector-pod[data-pod-mode="files"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="artifacts"]):not([data-inspector-tab="automation"]) > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="false"] > #react-artifacts-host,
 #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #react-automation-host {
   flex: 1 1 0%;
   min-width: 0;
@@ -61,6 +62,39 @@
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="true"] > #react-artifacts-host {
+  flex: 0 0 var(--inspector-tree-w, 280px);
+  width: var(--inspector-tree-w, 280px);
+  min-width: 200px;
+  max-width: min(520px, 65%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="true"] > #flux-inspector-files-host {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+#flux-inspector-files-host:empty {
+  display: none;
+}
+
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="true"] > #react-artifacts-host [data-pattern="right-inspector-shell"] {
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="true"] > #flux-inspector-files-host .inspector-floating-window {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 #flux-inspector-pod[data-pod-mode="subagent"] .right-pod-island {
@@ -74,16 +108,41 @@
 }
 
 #flux-inspector-pod[data-pod-mode="files"] > #react-right-pod-host,
+#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="artifacts"]) > #react-artifacts-host,
+#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="artifacts"]) > [data-artifacts-resize-handle="true"],
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="false"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="automation"]) > #react-automation-host,
 #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="status"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="status"] > #react-artifacts-host,
+#flux-inspector-pod[data-pod-mode="status"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="status"] > #react-automation-host,
 #flux-inspector-pod[data-pod-mode="subagent"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="subagent"] > #react-artifacts-host,
+#flux-inspector-pod[data-pod-mode="subagent"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="subagent"] > #react-automation-host,
 #flux-inspector-pod[data-pod-mode="closed"] > #react-right-pod-host,
+#flux-inspector-pod[data-pod-mode="closed"] > #react-artifacts-host,
+#flux-inspector-pod[data-pod-mode="closed"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="closed"] > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="closed"] > #react-automation-host {
   display: none;
+}
+
+.inspector-artifacts-resize-handle {
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+  cursor: col-resize;
+  background: transparent;
+}
+
+html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-handle:hover) #react-artifacts-host [data-pattern="right-inspector-shell"],
+html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-handle:focus-visible) #react-artifacts-host [data-pattern="right-inspector-shell"] {
+  border-right-color: color-mix(in oklab, var(--primary) 50%, transparent);
 }
 
 .rail-resize-handle[data-rail-handle="right"] {
@@ -101,10 +160,6 @@
   width: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--card);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--specular-line);
   overflow: hidden;
   color: var(--foreground);
 }
@@ -156,12 +211,14 @@
     align-items: stretch;
   }
 
-  #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] {
+  #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"],
+  #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="false"] {
     flex: 0 0 min(var(--rail-w-right, 520px), 46vw);
     width: min(var(--rail-w-right, 520px), 46vw);
     min-width: 380px;
   }
 
+  #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-artifacts-empty="true"],
   #flux-inspector-pod[data-pod-mode="files"]:has(.inspector-floating-window[data-artifacts-empty="true"]) {
     flex: 0 0 300px;
     width: 300px;
@@ -563,6 +620,7 @@
 }
 
 .sp-agent-row:hover .sp-stop-mini,
+.sp-agent-row:focus-within .sp-stop-mini,
 .sp-stop-mini:focus-visible {
   opacity: 1;
 }

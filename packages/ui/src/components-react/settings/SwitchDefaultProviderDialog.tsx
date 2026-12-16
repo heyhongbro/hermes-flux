@@ -5,10 +5,14 @@ import { t } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { cn } from '../../lib/utils.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
-import { Tooltip } from '../primitives/Tooltip.js';
-import { ModelOptionRow } from './ModelPicker.js';
+import { ModalShell } from '../patterns/ModalShell.js';
+import {
+  HorizontalSourceRail,
+  ModelOptionRow,
+  ProviderVendorIcon,
+  type HorizontalSourceRailItem,
+} from '../patterns/ModelSelector.js';
 import type { SettingsActionResult } from './settingsModel.js';
 
 /**
@@ -65,6 +69,7 @@ export function SwitchDefaultProviderDialog({
 
   const [selected, setSelected] = React.useState<{ providerId: string; model: string } | null>(firstSelection);
   const [query, setQuery] = React.useState('');
+  const [activeProviderFilter, setActiveProviderFilter] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
   const [warning, setWarning] = React.useState('');
   const [error, setError] = React.useState('');
@@ -76,6 +81,7 @@ export function SwitchDefaultProviderDialog({
     prevTargetRef.current = targetKey;
     setSelected(firstSelection);
     setQuery('');
+    setActiveProviderFilter(null);
     setPending(false);
     setWarning('');
     setError('');
@@ -85,6 +91,24 @@ export function SwitchDefaultProviderDialog({
 
   const totalCandidates = groups.reduce((sum, group) => sum + group.models.length, 0);
   const needle = query.trim().toLowerCase();
+  const effectiveProviderFilter =
+    !needle && activeProviderFilter && groups.some((g) => g.providerId === activeProviderFilter)
+      ? activeProviderFilter
+      : null;
+  const railItems: HorizontalSourceRailItem[] =
+    groups.length > 1
+      ? [
+          { id: 'all', label: t('settings.providerAll'), count: totalCandidates, dataFilter: 'all' },
+          ...groups.map((group) => ({
+            id: group.providerId,
+            label: group.providerName,
+            count: group.models.length,
+            providerSlug: group.providerId,
+            providerName: group.providerName,
+            dataFilter: group.providerId,
+          })),
+        ]
+      : [];
   const visibleGroups = needle
     ? groups
         .map((group) => {
@@ -96,7 +120,9 @@ export function SwitchDefaultProviderDialog({
           return { ...group, models: filtered };
         })
         .filter((group) => group.models.length > 0)
-    : groups;
+    : effectiveProviderFilter
+      ? groups.filter((group) => group.providerId === effectiveProviderFilter)
+      : groups;
 
   const resolvedModelName = currentModel ? presentModel(currentModel, providerView.name).name : '';
   const bodyMessage = resolvedModelName
@@ -148,139 +174,37 @@ export function SwitchDefaultProviderDialog({
       : t('settings.providerSwitchConfirm');
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next && !pending) onClose();
       }}
-    >
-      <DialogContent
-        portal={false}
-        className="flex max-h-modal-lg w-full max-w-lg flex-col gap-0 overflow-hidden rounded-window p-0"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-5">
-          <DialogTitle className="truncate text-section font-semibold text-foreground">
-            {t('settings.providerSwitchTitle')}
-          </DialogTitle>
-          <DialogDescription className="sr-only">{bodyMessage}</DialogDescription>
-          <Tooltip content={t('settings.close')} placement="bottom">
-            <span className="inline-flex shrink-0">
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                className="shrink-0"
-                disabled={pending}
-                aria-label={t('settings.close')}
-                onClick={onClose}
-              >
-                <X size={14} aria-hidden="true" />
-              </Button>
-            </span>
-          </Tooltip>
-        </div>
-
-        <div className="flex flex-1 flex-col gap-3 overflow-hidden px-5 py-3">
-          <div className="flex items-start gap-2 rounded-panel surface-raised px-3 py-3 text-aux text-foreground">
-            <AlertCircle size={16} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
-            <p className="leading-relaxed">{bodyMessage}</p>
-          </div>
-
-          {groups.length > 0 && totalCandidates > 6 ? (
-            <div className="relative flex shrink-0 items-center">
-              <Search
-                size={14}
-                aria-hidden="true"
-                className="pointer-events-none absolute left-3 text-muted-foreground"
-              />
-              <Input
-                size="sm"
-                value={query}
-                disabled={pending}
-                placeholder={t('settings.providerModelSearchPlaceholder')}
-                aria-label={t('settings.providerModelSearchPlaceholder')}
-                onChange={(event) => setQuery(event.target.value)}
-                className="pl-8"
-              />
-            </div>
-          ) : null}
-
-          <div
-            role="radiogroup"
-            aria-label={t('settings.providerModelPick')}
-            className="max-h-picker-list flex-1 overflow-y-auto rounded-panel surface-raised p-2"
-          >
-            {groups.length === 0 ? (
-              <p className="px-3 py-6 text-center text-caption text-muted-foreground">
-                {t('settings.providerSwitchNoCandidate')}
+      onClose={onClose}
+      closeDisabled={pending}
+      portal={false}
+      size="lg"
+      maxHeight="lg"
+      contentClassName="max-h-modal-lg"
+      title={t('settings.providerSwitchTitle')}
+      srDescription={bodyMessage}
+      footerNotice={
+        warning || error ? (
+          <>
+            {warning ? (
+              <p className="text-caption text-warning" role="alert">
+                {warning}
               </p>
-            ) : visibleGroups.length === 0 ? (
-              <p className="px-3 py-6 text-center text-caption text-muted-foreground">
-                {t('settings.providerModelSearchEmpty')}
+            ) : null}
+            {error ? (
+              <p className="text-caption text-destructive" role="alert">
+                {error}
               </p>
-            ) : (
-              visibleGroups.map((group) => (
-                <div key={group.providerKey} className="mb-2 last:mb-0">
-                  <div className="flex items-center justify-between gap-2 px-2 py-1 text-caption font-medium text-muted-foreground">
-                    <span className="truncate">{group.providerName}</span>
-                    <span className="shrink-0 rounded-inner bg-popover px-1 text-micro text-muted-foreground">
-                      {group.kind === 'subscription'
-                        ? t('settings.providerKindSubscription')
-                        : t('settings.providerKindCustom')}
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    {group.models.map((model) => {
-                      const active = selected?.providerId === group.providerId && selected?.model === model;
-                      return (
-                        <button
-                          key={`${group.providerId}:${model}`}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          disabled={pending || busy}
-                          data-replacement-provider={group.providerId}
-                          data-replacement-model={model}
-                          onClick={() => {
-                            setSelected({ providerId: group.providerId, model });
-                            setWarning('');
-                            setError('');
-                          }}
-                          className={cn(
-                            'flex w-full items-center gap-2 rounded-card border border-transparent px-3 py-2 text-left transition-colors disabled:opacity-60',
-                            active
-                              ? 'bg-popover shadow-card'
-                              : 'hover:bg-foreground/5',
-                          )}
-                        >
-                          <ModelOptionRow
-                            modelId={model}
-                            providerName={group.providerName}
-                            selected={active}
-                            size="comfortable"
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {warning ? (
-          <p className="shrink-0 px-5 py-2 text-caption text-warning" role="alert">
-            {warning}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="shrink-0 px-5 py-2 text-caption text-destructive" role="alert">
-            {error}
-          </p>
-        ) : null}
-
-        <div className="flex shrink-0 items-center justify-end gap-2 px-5 pb-5 pt-3">
+            ) : null}
+          </>
+        ) : undefined
+      }
+      footer={
+        <>
           <Button variant="ghost" size="sm" type="button" disabled={pending} onClick={onClose}>
             {t('settings.cancel')}
           </Button>
@@ -292,8 +216,125 @@ export function SwitchDefaultProviderDialog({
           >
             {confirmLabel}
           </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex items-start gap-2 rounded-panel surface-raised px-3 py-3 text-aux text-foreground">
+          <AlertCircle size={16} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
+          <p className="leading-relaxed">{bodyMessage}</p>
         </div>
-      </DialogContent>
-    </Dialog>
+
+        {railItems.length > 0 && !needle ? (
+          <HorizontalSourceRail
+            items={railItems}
+            activeId={effectiveProviderFilter ?? 'all'}
+            onSelect={(nextId) => {
+              if (nextId === 'all') {
+                setActiveProviderFilter(null);
+                return;
+              }
+              setActiveProviderFilter(effectiveProviderFilter === nextId ? null : nextId);
+            }}
+            density="desktop"
+            ariaLabel={t('settings.providerModelPick')}
+          />
+        ) : null}
+
+        {groups.length > 0 && totalCandidates > 6 ? (
+          <div className="flex items-center gap-2 rounded-panel surface-inset px-3">
+            <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+            <Input
+              variant="ghost"
+              size="sm"
+              type="text"
+              value={query}
+              disabled={pending}
+              placeholder={t('settings.providerModelSearchPlaceholder')}
+              aria-label={t('settings.providerModelSearchPlaceholder')}
+              onChange={(event) => setQuery(event.target.value)}
+              className="h-8 min-w-0 flex-1 px-0 text-aux focus:outline-none"
+            />
+            {query ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t('rail.clearSearch')}
+                onClick={() => setQuery('')}
+              >
+                <X size={12} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div
+          role="radiogroup"
+          aria-label={t('settings.providerModelPick')}
+          className="scrollbar-thin max-h-picker-list overflow-y-auto rounded-panel surface-raised p-2"
+        >
+          {groups.length === 0 ? (
+            <p className="px-3 py-6 text-center text-caption text-muted-foreground">
+              {t('settings.providerSwitchNoCandidate')}
+            </p>
+          ) : visibleGroups.length === 0 ? (
+            <p className="px-3 py-6 text-center text-caption text-muted-foreground">
+              {t('settings.providerModelSearchEmpty')}
+            </p>
+          ) : (
+            visibleGroups.map((group) => (
+              <div key={group.providerKey} className="mb-2 last:mb-0">
+                <div className="flex items-center justify-between gap-2 px-2 py-1 text-caption font-medium text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ProviderVendorIcon providerSlug={group.providerId} providerName={group.providerName} size={13} />
+                    <span className="truncate text-secondary-foreground">{group.providerName}</span>
+                    <span className="font-code text-micro text-muted-foreground tabular-nums">{group.models.length}</span>
+                  </span>
+                  <span className="shrink-0 rounded-inner bg-popover px-1 text-micro text-muted-foreground">
+                    {group.kind === 'subscription'
+                      ? t('settings.providerKindSubscription')
+                      : t('settings.providerKindCustom')}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-col gap-1">
+                  {group.models.map((model) => {
+                    const active = selected?.providerId === group.providerId && selected?.model === model;
+                    const view = presentModel(model, group.providerName);
+                    return (
+                      <button
+                        key={`${group.providerId}:${model}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={pending || busy}
+                        data-replacement-provider={group.providerId}
+                        data-replacement-model={model}
+                        onClick={() => {
+                          setSelected({ providerId: group.providerId, model });
+                          setWarning('');
+                          setError('');
+                        }}
+                        className={cn(
+                          'flex min-h-10 w-full items-center gap-2 rounded-panel px-3 text-left transition-colors disabled:opacity-60',
+                          active ? 'bg-card-active font-medium text-foreground' : 'hover:bg-card-hover',
+                        )}
+                      >
+                        <ModelOptionRow
+                          modelId={model}
+                          providerName={group.providerName}
+                          selected={active}
+                          meta={view.context}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </ModalShell>
   );
 }

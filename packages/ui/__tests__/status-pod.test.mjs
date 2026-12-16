@@ -613,6 +613,10 @@ test('InspectionPod innerOnly / back-from-files 与 status-pod.css / i18n 静态
       return out;
     }
     if (pred(node)) out.push(node);
+    if (node.props?.customHeader) collectEls(node.props.customHeader, pred, out);
+    if (node.props?.actions) collectEls(node.props.actions, pred, out);
+    if (node.props?.utilityBar) collectEls(node.props.utilityBar, pred, out);
+    if (node.props?.footer) collectEls(node.props.footer, pred, out);
     if (node.props?.children) collectEls(node.props.children, pred, out);
     return out;
   };
