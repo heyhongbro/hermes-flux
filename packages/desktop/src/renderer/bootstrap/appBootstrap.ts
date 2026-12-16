@@ -295,104 +295,119 @@ export function bindRailResizeEvents(): void {
 }
 
 export function bindInspectorTreeResizeHandle(): void {
-  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
-  const handle = document.querySelector<HTMLElement>('[data-inspector-tree-handle="true"]');
-  if (!handle) return;
+  if (typeof document === 'undefined') return;
+  const handles =
+    typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll<HTMLElement>('[data-inspector-tree-handle="true"]'))
+      : typeof document.querySelector === 'function'
+        ? ([document.querySelector<HTMLElement>('[data-inspector-tree-handle="true"]')].filter(
+            Boolean,
+          ) as HTMLElement[])
+        : [];
+  if (handles.length === 0) return;
 
-  const resolveMaxWidth = (): number => {
-    const winEl = typeof handle.closest === 'function' ? handle.closest('.inspector-floating-window') : null;
-    const rectW = winEl && typeof winEl.getBoundingClientRect === 'function' ? winEl.getBoundingClientRect().width : 0;
-    if (Number.isFinite(rectW) && rectW > 0) {
-      return Math.max(
-        INSPECTOR_TREE_WIDTH.min,
-        Math.min(INSPECTOR_TREE_WIDTH.max, Math.round(rectW * 0.65)),
-      );
-    }
-    return INSPECTOR_TREE_WIDTH.max;
-  };
+  for (const handle of handles) {
+    const resolveMaxWidth = (): number => {
+      const winEl =
+        typeof handle.closest === 'function'
+          ? (handle.closest('.inspector-floating-window') ?? handle.closest('#flux-inspector-pod'))
+          : null;
+      const rectW =
+        winEl && typeof winEl.getBoundingClientRect === 'function'
+          ? winEl.getBoundingClientRect().width
+          : 0;
+      if (Number.isFinite(rectW) && rectW > 0) {
+        return Math.max(
+          INSPECTOR_TREE_WIDTH.min,
+          Math.min(INSPECTOR_TREE_WIDTH.max, Math.round(rectW * 0.65)),
+        );
+      }
+      return INSPECTOR_TREE_WIDTH.max;
+    };
 
-  const applyWidth = (width: number, persist: boolean): number => {
-    const clamped = clampInspectorTreeWidth(width, resolveMaxWidth());
-    document.documentElement.style.setProperty('--inspector-tree-w', `${clamped}px`);
-    if (persist && typeof localStorage !== 'undefined') {
-      localStorage.setItem(INSPECTOR_TREE_STORAGE_KEY, String(clamped));
-    }
-    return clamped;
-  };
+    const applyWidth = (width: number, persist: boolean): number => {
+      const clamped = clampInspectorTreeWidth(width, resolveMaxWidth());
+      document.documentElement.style.setProperty('--inspector-tree-w', `${clamped}px`);
+      if (persist && typeof localStorage !== 'undefined') {
+        localStorage.setItem(INSPECTOR_TREE_STORAGE_KEY, String(clamped));
+      }
+      return clamped;
+    };
 
-  handle.ondblclick = (e) => {
-    e.stopPropagation();
-    applyWidth(INSPECTOR_TREE_WIDTH.defaultValue, true);
-  };
-
-  handle.onkeydown = (ev: KeyboardEvent) => {
-    const cur = clampInspectorTreeWidth(
-      getComputedStyle(document.documentElement).getPropertyValue('--inspector-tree-w'),
-      resolveMaxWidth(),
-    );
-    if (ev.key === 'ArrowRight') {
-      ev.preventDefault();
-      applyWidth(cur + 16, true);
-    } else if (ev.key === 'ArrowLeft') {
-      ev.preventDefault();
-      applyWidth(cur - 16, true);
-    } else if (ev.key === 'Home') {
-      ev.preventDefault();
+    handle.ondblclick = (e) => {
+      e.stopPropagation();
       applyWidth(INSPECTOR_TREE_WIDTH.defaultValue, true);
-    }
-  };
+    };
 
-  handle.onpointerdown = (ev: PointerEvent) => {
-    if (ev.button !== 0) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-
-    try {
-      handle.setPointerCapture(ev.pointerId);
-    // gate-degrade: PointerCapture 容错处理
-    } catch {}
-
-    const maxW = resolveMaxWidth();
-    const startX = ev.clientX;
-    const startWidth = clampInspectorTreeWidth(
-      getComputedStyle(document.documentElement).getPropertyValue('--inspector-tree-w'),
-      maxW,
-    );
-    document.documentElement.setAttribute('data-rail-resizing', 'inspector-tree');
-
-    let currentW = startWidth;
-    let rafId = 0;
-
-    const onPointerMove = (moveEv: PointerEvent) => {
-      currentW = clampInspectorTreeWidth(startWidth + (moveEv.clientX - startX), maxW);
-      if (!rafId) {
-        rafId = requestAnimationFrame(() => {
-          document.documentElement.style.setProperty('--inspector-tree-w', `${currentW}px`);
-          rafId = 0;
-        });
+    handle.onkeydown = (ev: KeyboardEvent) => {
+      const cur = clampInspectorTreeWidth(
+        getComputedStyle(document.documentElement).getPropertyValue('--inspector-tree-w'),
+        resolveMaxWidth(),
+      );
+      if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        applyWidth(cur + 16, true);
+      } else if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        applyWidth(cur - 16, true);
+      } else if (ev.key === 'Home') {
+        ev.preventDefault();
+        applyWidth(INSPECTOR_TREE_WIDTH.defaultValue, true);
       }
     };
 
-    const onPointerUp = (upEv: PointerEvent) => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
+    handle.onpointerdown = (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+
       try {
-        handle.releasePointerCapture(upEv.pointerId);
-      // gate-degrade: 释放失败不影响
+        handle.setPointerCapture(ev.pointerId);
+      // gate-degrade: PointerCapture 容错处理
       } catch {}
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-      applyWidth(currentW, true);
-      requestAnimationFrame(() => document.documentElement.removeAttribute('data-rail-resizing'));
-    };
 
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
-  };
+      const maxW = resolveMaxWidth();
+      const startX = ev.clientX;
+      const startWidth = clampInspectorTreeWidth(
+        getComputedStyle(document.documentElement).getPropertyValue('--inspector-tree-w'),
+        maxW,
+      );
+      document.documentElement.setAttribute('data-rail-resizing', 'inspector-tree');
+
+      let currentW = startWidth;
+      let rafId = 0;
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        currentW = clampInspectorTreeWidth(startWidth + (moveEv.clientX - startX), maxW);
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            document.documentElement.style.setProperty('--inspector-tree-w', `${currentW}px`);
+            rafId = 0;
+          });
+        }
+      };
+
+      const onPointerUp = (upEv: PointerEvent) => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        try {
+          handle.releasePointerCapture(upEv.pointerId);
+        // gate-degrade: 释放失败不影响
+        } catch {}
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        applyWidth(currentW, true);
+        requestAnimationFrame(() => document.documentElement.removeAttribute('data-rail-resizing'));
+      };
+
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    };
+  }
 }
 
 export function isConversationDemoMode(): boolean {

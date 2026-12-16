@@ -557,7 +557,7 @@ export function AddProviderDialog({
               ) : null}
 
               {!isEditing ? (
-                <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2">
                   <label
                     htmlFor="custom-endpoint-make-default"
                     className="cursor-pointer text-body text-foreground"

@@ -1,0 +1,283 @@
+import * as React from 'react';
+import { Power, RefreshCw, Server, Settings2 } from 'lucide-react';
+import { t, type I18nKey } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
+import { Button } from '../primitives/Button.js';
+import { Select, type SelectOption } from '../primitives/Select.js';
+
+export type GatewayStatusKind = 'connected' | 'connecting' | 'offline' | 'disabled' | 'auth_error';
+
+export interface GatewaySwitcherItem {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly enabled: boolean;
+  readonly status: GatewayStatusKind;
+  readonly error?: string;
+}
+
+export interface GatewayStatusVisualMeta {
+  readonly dotClass: string;
+  readonly dotPulse?: boolean;
+  readonly labelKey: I18nKey;
+}
+
+/** 统一映射网关连接状态点样式与文案键，供开关器、列表与守卫共用。 */
+export function resolveGatewayStatusVisual(status: GatewayStatusKind): GatewayStatusVisualMeta {
+  switch (status) {
+    case 'connected':
+      return { dotClass: 'bg-success', labelKey: 'settings.gatewayConnected' };
+    case 'connecting':
+      return { dotClass: 'bg-warning', dotPulse: true, labelKey: 'settings.gatewayConnecting' };
+    case 'auth_error':
+      return { dotClass: 'bg-destructive', labelKey: 'settings.gatewayStatusAuthError' };
+    case 'disabled':
+      return { dotClass: 'hf-gw-status-dot--disabled', labelKey: 'settings.gatewayStatusDisabled' };
+    case 'offline':
+    default:
+      return { dotClass: 'hf-gw-status-dot--offline', labelKey: 'settings.gatewayDisconnected' };
+  }
+}
+
+export interface GatewaySwitcherProps {
+  readonly gateways?: readonly GatewaySwitcherItem[];
+  readonly selectedGatewayId?: string;
+  readonly onSelectGateway?: (gatewayId: string) => void;
+  /** toolbar=顶栏无框紧凑选择器；bar=带作用域标签与地址提示的横条；sheet=移动端底部抽屉模式 */
+  readonly variant?: 'toolbar' | 'bar' | 'sheet';
+  readonly density?: 'desktop' | 'mobile';
+  readonly className?: string;
+  readonly selectClassName?: string;
+  readonly 'data-testid'?: string;
+}
+
+function GatewayTriggerContent({ gateway }: { gateway: GatewaySwitcherItem }): React.ReactElement {
+  const meta = resolveGatewayStatusVisual(gateway.status);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span
+        className={cn('size-2 shrink-0 rounded-full', meta.dotClass, meta.dotPulse && 'hf-gw-status-dot--pulse')}
+        aria-hidden="true"
+      />
+      <span className="truncate font-medium text-foreground">{gateway.name}</span>
+    </span>
+  );
+}
+
+function GatewayOptionContent({ gateway }: { gateway: GatewaySwitcherItem }): React.ReactElement {
+  const meta = resolveGatewayStatusVisual(gateway.status);
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass)} aria-hidden="true" />
+      <span className="truncate font-medium text-foreground">{gateway.name}</span>
+      <span className="truncate font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
+    </span>
+  );
+}
+
+/**
+ * 全站唯一多网关切换器（统一替代设置页丑下拉框、定时任务跨区引用的 ScopeBar 与移动端自绘选择器）。
+ * 单网关时自动隐身，零多余视觉噪音。
+ */
+export function GatewaySwitcher({
+  gateways,
+  selectedGatewayId,
+  onSelectGateway,
+  variant = 'toolbar',
+  density = 'desktop',
+  className,
+  selectClassName,
+  'data-testid': dataTestId = 'settings-gateway-select',
+}: GatewaySwitcherProps): React.ReactElement | null {
+  if (!gateways || gateways.length < 2) {
+    return null;
+  }
+
+  const selected = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
+  const byId = new Map<string, GatewaySwitcherItem>(gateways.map((gw) => [gw.id, gw]));
+  const options: SelectOption[] = gateways.map((gw) => ({
+    value: gw.id,
+    label: gw.name,
+  }));
+  const isSheet = variant === 'sheet' || density === 'mobile';
+  const effectiveDensity = isSheet ? 'mobile' : 'desktop';
+
+  const selectControl = (
+    <Select
+      id="settings-gateway-scope-select"
+      data-testid={dataTestId}
+      variant="ghost"
+      size="xs"
+      density={effectiveDensity}
+      presentation={isSheet ? 'sheet' : 'menu'}
+      className={cn('w-auto min-w-0 max-w-44', selectClassName)}
+      contentClassName="w-64"
+      ariaLabel={t('settings.gatewayScopeLabel')}
+      value={selected.id}
+      disabled={!onSelectGateway}
+      groups={[{ label: '', options }]}
+      onChange={(nextId) => onSelectGateway?.(nextId)}
+      renderValue={(val) => {
+        const gw = byId.get(val) ?? selected;
+        return <GatewayTriggerContent gateway={gw} />;
+      }}
+      renderOption={(option) => {
+        const gw = byId.get(option.value);
+        return gw ? <GatewayOptionContent gateway={gw} /> : <span>{option.label}</span>;
+      }}
+    />
+  );
+
+  if (variant === 'toolbar') {
+    return selectControl;
+  }
+
+  return (
+    <div
+      data-testid="settings-gateway-scope-bar"
+      title={selected.url}
+      className={cn(
+        'm-settings-scope-bar flex items-center justify-between gap-2 py-2',
+        className,
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:flex-none sm:justify-start">
+        <span className="shrink-0 text-micro text-muted-foreground">
+          {t('settings.gatewayScopeLabel')}
+        </span>
+        {selectControl}
+      </div>
+      <span className="hidden max-w-48 truncate font-code text-micro text-muted-foreground sm:inline">
+        {selected.url}
+      </span>
+    </div>
+  );
+}
+
+export interface GatewayScopeGuardProps {
+  readonly gateways?: readonly GatewaySwitcherItem[];
+  readonly selectedGatewayId?: string;
+  readonly onConnectGateway?: (gatewayId: string) => Promise<void> | void;
+  readonly onToggleGatewayEnabled?: (gatewayId: string, enabled: boolean) => Promise<void> | void;
+  readonly onOpenGatewaySettings: (gatewayId?: string) => void;
+  readonly fillHeight?: boolean;
+  readonly density?: 'desktop' | 'mobile';
+  readonly children: React.ReactNode;
+}
+
+/**
+ * 多网关所选实例离线或停用时的统一恢复拦截视图。
+ */
+export function GatewayScopeGuard({
+  gateways,
+  selectedGatewayId,
+  onConnectGateway,
+  onToggleGatewayEnabled,
+  onOpenGatewaySettings,
+  fillHeight = false,
+  density = 'desktop',
+  children,
+}: GatewayScopeGuardProps): React.ReactElement {
+  if (!gateways || gateways.length < 2) {
+    return <>{children}</>;
+  }
+  const selected = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
+  if (selected.status === 'connected') {
+    return <>{children}</>;
+  }
+
+  const btnSize = density === 'mobile' ? 'default' : 'sm';
+
+  if (selected.status === 'disabled') {
+    return (
+      <div className={fillHeight ? 'p-4' : 'py-2'} data-testid="settings-gateway-disabled-guard">
+        <div className="flex flex-col gap-3 p-2">
+          <div className="flex items-start gap-3">
+            <Power size={18} className="mt-1 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-body font-medium text-foreground">
+                {t('settings.gatewayDisabledGuardTitle', { name: selected.name })}
+              </span>
+              <span className="text-caption text-muted-foreground">{t('settings.gatewayDisabledGuardDesc')}</span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleGatewayEnabled ? (
+              <Button
+                type="button"
+                size={btnSize}
+                density={density}
+                data-testid="settings-scope-enable-btn"
+                onClick={() => {
+                  void onToggleGatewayEnabled(selected.id, true);
+                }}
+              >
+                {t('settings.gatewayEnableBtn')}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size={btnSize}
+              density={density}
+              onClick={() => onOpenGatewaySettings(selected.id)}
+            >
+              <Settings2 size={13} aria-hidden="true" />
+              {t('settings.gatewayOpenSettingsBtn')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={fillHeight ? 'p-4' : 'py-2'} data-testid="settings-gateway-offline-guard">
+      <div className="flex flex-col gap-3 p-2">
+        <div className="flex items-start gap-3">
+          <Server
+            size={18}
+            className={cn('mt-1 shrink-0', selected.status === 'auth_error' ? 'text-destructive' : 'text-warning')}
+            aria-hidden="true"
+          />
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-body font-medium text-foreground">
+              {t('settings.gatewayOfflineGuardTitle', { name: selected.name })}
+            </span>
+            <span className="text-caption text-muted-foreground">
+              {selected.error || t('settings.gatewayOfflineGuardDesc')}
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {onConnectGateway ? (
+            <Button
+              type="button"
+              variant="outline"
+              size={btnSize}
+              density={density}
+              data-testid="settings-scope-reconnect-btn"
+              disabled={selected.status === 'connecting'}
+              onClick={() => {
+                void onConnectGateway(selected.id);
+              }}
+            >
+              <RefreshCw size={13} className={selected.status === 'connecting' ? 'animate-spin' : undefined} aria-hidden="true" />
+              {selected.status === 'connecting' ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size={btnSize}
+            density={density}
+            onClick={() => onOpenGatewaySettings(selected.id)}
+          >
+            <Settings2 size={13} aria-hidden="true" />
+            {t('settings.gatewayOpenSettingsBtn')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

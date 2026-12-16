@@ -1,5 +1,7 @@
 export * from './Button.js';
 export * from './Input.js';
+export * from './Textarea.js';
+export * from './Select.js';
 export * from './Dialog.js';
 export * from './Menu.js';
 export * from './Badge.js';

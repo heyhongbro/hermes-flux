@@ -3181,7 +3181,10 @@ test('Switch 单色高对比样式、模型/厂商双图标选择器、技能简
   assert.ok(skillDetailHtml.includes(t('bot.skillCopyMarkdown')));
 
   const detailDlgSrc = readSettingsSource('SkillDetailDialog.tsx');
-  const markdownViewSrc = readSettingsSource('SkillMarkdownView.tsx');
+  const markdownViewSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components-react/patterns/SkillMarkdownView.tsx'),
+    'utf8',
+  );
   assert.ok(detailDlgSrc.includes('seqRef'), 'SkillDetailDialog 必须持请求序号防止切换技能串台');
   assert.ok(detailDlgSrc.includes('<SkillMarkdownView'), 'SkillDetailDialog 必须消费共享的 SkillMarkdownView');
   assert.ok(markdownViewSrc.includes('<MarkdownBlock'), '优雅预览必须复用全站唯一的 MarkdownBlock');

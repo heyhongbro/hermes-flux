@@ -7,6 +7,7 @@ import { Brain, ChevronDown, ChevronRight, CircleDashed, Database, Network } fro
 import { isSyntheticSubagentId, type SubagentTaskState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
+import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 import { ContextBreakdownDrawer } from './ContextBreakdownDrawer.js';
 import { SubagentRow } from './SubagentRow.js';
 import {
@@ -113,9 +114,14 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
   };
 
   return (
-    <div className="status-pod-window" data-testid="session-status-panel" data-mode={snapshot.conversationMode}>
-      {/* 上区：Agent 头像与名称（右端记忆入口） + 可点击工作区目录 + 条件 Git 分支 */}
-      <header className="sp-section status-zone status-zone--top">
+    <RightInspectorShell
+      height="auto"
+      headerMode="custom"
+      data-testid="session-status-panel"
+      className="status-pod-window"
+      bodyClassName="flex flex-col gap-1"
+      customHeader={(
+      <header className="sp-section status-zone status-zone--top" data-mode={snapshot.conversationMode}>
         <div className="sp-env-row sp-env-row--agent" data-testid="status-agent-row">
           <span
             className="sp-agent-head-avatar"
@@ -191,6 +197,8 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
           </div>
         ) : null}
       </header>
+      )}
+    >
 
       {/* 中区：单行子 Agent 列表或群聊成员活跃列表 */}
       <section
@@ -434,6 +442,6 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
           ) : null}
         </footer>
       ) : null}
-    </div>
+    </RightInspectorShell>
   );
 }

@@ -17,7 +17,6 @@ import {
   detectFileLanguage,
   escapeInspectorHtml,
   renderFileTab,
-  renderInspectorArtifactsPane,
   renderInspectorFileContent,
   renderInspectorFileTreePane,
   type ArtifactsCategoryFilter,
@@ -112,6 +111,11 @@ export function renderInspectionPod(props: InspectionPodProps): string {
   const activeTab: InspectorTab = props.activeTab || 'preview';
   const podMode: RightPodMode['kind'] = props.podMode ?? (props.collapsed ? 'closed' : 'files');
   const deliverables = props.deliverables ?? [];
+  const hasOpenFiles = Boolean(
+    (props.openFiles && props.openFiles.length > 0) ||
+      (props.artifacts && props.artifacts.length > 0),
+  );
+  const isEmptyArtifactsView = activeTab === 'artifacts' && deliverables.length === 0 && !hasOpenFiles;
   const railHtml = renderVerticalRail(
     activeTab,
     props.collapsed,
@@ -174,42 +178,34 @@ export function renderInspectionPod(props: InspectionPodProps): string {
     const isNonPreview = Boolean(currentFile?.isBinary || currentFile?.isTooLarge || currentFile?.isLoading);
     const textToolDisabledAttr = isNonPreview ? 'disabled' : '';
 
-    const treePaneHtml = !treeCollapsed
-      ? activeTab === 'artifacts'
-        ? renderInspectorArtifactsPane({
-            deliverables,
-            activeFilePath: currentFile?.path || props.activeFilePath || '',
-            filterQuery: props.artifactsFilterQuery || '',
-            categoryFilter: props.artifactsCategoryFilter,
-            viewMode: props.artifactsViewMode,
-            selectMode: props.artifactsSelectMode,
-            selectedPaths: props.artifactsSelectedPaths,
-          })
+    const treePaneHtml =
+      activeTab === 'artifacts' || treeCollapsed
+        ? ''
         : renderInspectorFileTreePane({
             fileTreeState,
             expandedPaths: props.fileTreeExpandedPaths ?? [],
             activeFilePath: currentFile?.path || props.activeFilePath || '',
             filterQuery: props.fileTreeFilterQuery || '',
             workspaceRootName: props.workspaceRootName,
-          })
-      : '';
+          });
 
-    const isEmptyArtifactsView = activeTab === 'artifacts' && deliverables.length === 0 && !currentFile;
     const backStatusBtnHtml = props.canReturnToStatus
       ? `<button type="button" id="btn-inspector-back-status" class="icon-btn" title="${t('statusPod.backToStatus')}" aria-label="${t('statusPod.backToStatus')}">
            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
          </button>`
       : '';
 
-    const expandTreeBtnHtml = treeCollapsed
-      ? `<button type="button" id="btn-file-tree-expand" class="icon-btn" title="${t('inspector.fileTreeExpand')}" style="margin-left: 4px;">
+    const expandTreeBtnHtml =
+      activeTab !== 'artifacts' && treeCollapsed
+        ? `<button type="button" id="btn-file-tree-expand" class="icon-btn" title="${t('inspector.fileTreeExpand')}" style="margin-left: 4px;">
            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
          </button>`
-      : '';
+        : '';
 
-    const treeResizeHandleHtml = !treeCollapsed
-      ? `<div class="inspector-tree-resize-handle" data-inspector-tree-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>`
-      : '';
+    const treeResizeHandleHtml =
+      activeTab !== 'artifacts' && !treeCollapsed
+        ? `<div class="inspector-tree-resize-handle" data-inspector-tree-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>`
+        : '';
 
     const actionToolbarHtml = currentFile
       ? `<!-- Row 2: Secondary Path & File Action Toolbar -->
@@ -244,6 +240,9 @@ export function renderInspectionPod(props: InspectionPodProps): string {
             </div>`
       : '';
 
+    if (activeTab === 'artifacts' && files.length === 0) {
+      innerFilesHtml = '';
+    } else {
     innerFilesHtml = `
         <div class="inspector-floating-window" data-artifacts-empty="${isEmptyArtifactsView ? 'true' : 'false'}">
           ${treePaneHtml}
@@ -310,6 +309,7 @@ export function renderInspectionPod(props: InspectionPodProps): string {
           </div>
         </div>
     `;
+    }
   }
 
   if (props.innerOnly) {
@@ -327,9 +327,11 @@ export function renderInspectionPod(props: InspectionPodProps): string {
 
   return `
     <div id="flux-inspector-shell" class="flux-inspector-shell ${isFullscreen ? 'inspector-shell-fullscreen' : ''}">
-      <aside id="flux-inspector-pod" class="${podClasses.join(' ')}" data-pod-mode="${podMode}" data-inspector-tab="${activeTab}">
+      <aside id="flux-inspector-pod" class="${podClasses.join(' ')}" data-pod-mode="${podMode}" data-inspector-tab="${activeTab}" data-has-open-files="${hasOpenFiles ? 'true' : 'false'}" data-artifacts-empty="${isEmptyArtifactsView ? 'true' : 'false'}">
         ${resizeHandleHtml}
         <div id="react-right-pod-host" data-flux-island=""></div>
+        <div id="react-artifacts-host" data-flux-island=""></div>
+        <div class="inspector-tree-resize-handle inspector-artifacts-resize-handle" data-inspector-tree-handle="true" data-artifacts-resize-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>
         <div id="flux-inspector-files-host">${innerFilesHtml}</div>
         <div id="react-automation-host" data-flux-island=""></div>
       </aside>

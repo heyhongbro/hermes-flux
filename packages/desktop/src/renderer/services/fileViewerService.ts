@@ -25,7 +25,6 @@ import {
   isVideoExtension,
   mergeDirectoryChildren,
   normalizeWorkspacePath,
-  normalizeDeliverableKey,
   reduceRightPodMode,
   resolveDocumentPreviewWorkspaceRoot,
   resolveFileContent,
@@ -33,16 +32,20 @@ import {
   resolvePreviewDocumentPath,
   resolveWorkspaceDirectory,
   type DeliverableItem,
+  type DeliverableKind,
   type FileTreeNode,
   type HermesGatewayClient,
   type IRpcCaller,
   type RightPodMode,
 } from '@hermes-flux/core';
 import { createFileViewerTransferHelper, type DeliverableTransferItem } from './fileViewerTransfer.js';
-import { createArtifactsPaneController } from './artifactsPaneController.js';
+import {
+  createArtifactsPaneController,
+  resolveArtifactPreviewDispatch,
+  type ArtifactsPaneController,
+} from './artifactsPaneController.js';
 import { bindInspectorTreeResizeHandle } from '../bootstrap/appBootstrap.js';
 import {
-  resolveDeliverableDisplayName,
   type InspectorTab,
   type I18nKey,
   type MediaLightboxItem,
@@ -124,6 +127,8 @@ export interface FileViewerService {
   toggleDirectory(dirPath: string): Promise<void>;
   setFileTreeFilter(query: string): void;
   setArtifactsFilter(query: string): void;
+  artifactsController: ArtifactsPaneController;
+  openArtifact(filePath: string, kind: DeliverableKind | string): void;
   toggleFileTreePane(): void;
   bindEvents(): void;
 }
@@ -1203,44 +1208,28 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
   const shareItems = (items: readonly DeliverableTransferItem[]) =>
     transferHelper.shareItems(items);
 
+  const openArtifact = (filePath: string, kind: DeliverableKind | string): void => {
+    const dispatch = resolveArtifactPreviewDispatch(
+      getState(),
+      deps.getSessionDeliverables?.() ?? [],
+      filePath,
+      kind,
+    );
+    if (dispatch.type === 'lightbox' && deps.onOpenMediaLightbox) {
+      deps.onOpenMediaLightbox(dispatch.list, dispatch.index);
+      return;
+    }
+    const origin = dispatch.type === 'file' ? dispatch.origin : undefined;
+    void handleOpenFilePreview(filePath, undefined, origin ? { origin } : undefined);
+  };
+
   const artifactsPaneController = createArtifactsPaneController({
     getState,
     render,
     getSessionDeliverables: deps.getSessionDeliverables,
     resolveMediaUrl: deps.resolveMediaUrl,
     downloadBatch,
-    onOpenArtifact: (filePath, kind) => {
-      const matchedDeliv = (deps.getSessionDeliverables?.() ?? []).find((d) => d.path === filePath);
-      const matchedArt = getState().artifacts.find((a) => a.name === filePath);
-      const explicitOrigin: Partial<OpenFileOrigin> | undefined =
-        matchedDeliv?.gatewayId || matchedArt?.gatewayId
-          ? {
-              gatewayId: matchedDeliv?.gatewayId || matchedArt?.gatewayId,
-              ...(matchedArt?.sessionId ? { sessionId: matchedArt.sessionId } : {}),
-            }
-          : undefined;
-      if (kind === 'image' && deps.onOpenMediaLightbox) {
-        const allImages = (deps.getSessionDeliverables?.() ?? [])
-          .filter((d) => d.kind === 'image')
-          .map((d) => ({
-            id: d.id,
-            src: d.previewUrl || d.path,
-            path: d.path,
-            name: resolveDeliverableDisplayName(d.path, d.name),
-            alt: resolveDeliverableDisplayName(d.path, d.name),
-          }));
-        const fallbackName = resolveDeliverableDisplayName(filePath);
-        const list: MediaLightboxItem[] =
-          allImages.length > 0
-            ? allImages
-            : [{ id: `art-img-${filePath}`, src: filePath, path: filePath, name: fallbackName, alt: fallbackName }];
-        const key = normalizeDeliverableKey(filePath);
-        const idx = list.findIndex((it) => normalizeDeliverableKey(it.path || it.src) === key);
-        deps.onOpenMediaLightbox(list, Math.max(0, idx));
-        return;
-      }
-      void handleOpenFilePreview(filePath, undefined, explicitOrigin ? { origin: explicitOrigin } : undefined);
-    },
+    onOpenArtifact: openArtifact,
   });
 
   function closeInspector(): void {
@@ -1322,9 +1311,12 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     }
     bindInspectorTreeResizeHandle();
 
-    const artifactsFilterInput = document.getElementById('inspector-artifacts-filter-input') as HTMLInputElement | null;
-    if (artifactsFilterInput) {
-      artifactsFilterInput.oninput = () => setArtifactsFilter(artifactsFilterInput.value);
+    const hasReactArtifactsHost = Boolean(document.getElementById('react-artifacts-host'));
+    if (!hasReactArtifactsHost) {
+      const artifactsFilterInput = document.getElementById('inspector-artifacts-filter-input') as HTMLInputElement | null;
+      if (artifactsFilterInput) {
+        artifactsFilterInput.oninput = () => setArtifactsFilter(artifactsFilterInput.value);
+      }
     }
 
     document.querySelectorAll<HTMLElement>('[data-open-file-candidate]').forEach((btn) => {
@@ -1336,7 +1328,9 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       };
     });
 
-    artifactsPaneController.bindEvents();
+    if (!hasReactArtifactsHost) {
+      artifactsPaneController.bindEvents();
+    }
 
     document.querySelectorAll<HTMLElement>('[data-tree-dir]').forEach((dirEl) => {
       dirEl.onclick = () => {
@@ -1483,6 +1477,8 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     toggleDirectory,
     setFileTreeFilter,
     setArtifactsFilter,
+    artifactsController: artifactsPaneController,
+    openArtifact,
     toggleFileTreePane,
     bindEvents,
   };

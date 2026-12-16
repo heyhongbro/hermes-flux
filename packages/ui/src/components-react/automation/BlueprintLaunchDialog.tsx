@@ -12,6 +12,7 @@ import {
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { BotSelector } from '../patterns/BotSelector.js';
 import { Button } from '../primitives/Button.js';
 import {
   Dialog,
@@ -80,11 +81,13 @@ export function BlueprintLaunchForm({
     setErrorMsg(null);
   }, [blueprint]);
 
-  const profileOptions = React.useMemo(
+  const density = mobile ? 'mobile' : 'desktop';
+  const botOptions = React.useMemo(
     () =>
       (profiles.length > 0 ? profiles : [{ id: 'default', displayName: 'default' }]).map((p) => ({
-        value: p.id,
-        label: p.displayName || p.id,
+        id: p.id,
+        displayName: p.displayName || p.id,
+        avatar: p.avatar,
       })),
     [profiles],
   );
@@ -163,6 +166,7 @@ export function BlueprintLaunchForm({
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldName')}</span>
           <Input
+            density={density}
             data-testid="bp-launch-name"
             value={jobName}
             onChange={(e) => setJobName(e.currentTarget.value)}
@@ -170,10 +174,14 @@ export function BlueprintLaunchForm({
         </label>
         <div className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldProfile')}</span>
-          <Select
+          <BotSelector
+            mode="single"
+            variant="select"
+            density={density}
+            includeAll={false}
             ariaLabel={t('automation.fieldProfile')}
+            profiles={botOptions}
             value={profile}
-            groups={[{ label: '', options: profileOptions }]}
             onChange={setProfile}
             className="w-full"
           />
@@ -201,6 +209,7 @@ export function BlueprintLaunchForm({
                 </span>
                 {slot.type === 'select' && slot.options ? (
                   <Select
+                    density={density}
                     ariaLabel={sText.label}
                     value={val}
                     groups={[
@@ -225,6 +234,7 @@ export function BlueprintLaunchForm({
                   />
                 ) : (
                   <Input
+                    density={density}
                     type={slot.type === 'number' ? 'number' : slot.type === 'time' ? 'time' : 'text'}
                     data-testid={`bp-slot-${slot.key}`}
                     value={val}
@@ -249,7 +259,7 @@ export function BlueprintLaunchForm({
               onClick={() => setSchedule(preset.cron)}
               className={cn(
                 'rounded-full border px-3 py-1 text-caption transition-colors',
-                mobile ? 'min-h-9' : 'min-h-7',
+                mobile ? 'min-h-11' : 'min-h-7',
                 schedule.trim() === preset.cron
                   ? 'border-primary-border bg-primary-subtle font-medium text-foreground'
                   : 'border-border-subtle bg-secondary text-secondary-foreground hover:bg-card-hover',
@@ -261,6 +271,7 @@ export function BlueprintLaunchForm({
         </div>
         <div className="flex flex-col gap-1">
           <Input
+            density={density}
             data-testid="bp-launch-schedule"
             className="font-code"
             value={schedule}
@@ -275,7 +286,7 @@ export function BlueprintLaunchForm({
       {/* 投递目标与上下文开关 */}
       <label className="flex flex-col gap-1">
         <span className="text-aux font-medium text-foreground">{t('automation.fieldDeliver')}</span>
-        <Input value={deliver} onChange={(e) => setDeliver(e.currentTarget.value)} />
+        <Input density={density} value={deliver} onChange={(e) => setDeliver(e.currentTarget.value)} />
       </label>
 
       <div className="flex items-center justify-between gap-3 rounded-card border border-border-subtle bg-secondary px-3 py-3">
@@ -283,7 +294,7 @@ export function BlueprintLaunchForm({
           <span className="text-body font-medium text-foreground">{t('automation.fieldContinuity')}</span>
           <span className="text-caption text-muted-foreground">{t('automation.fieldContinuityHint')}</span>
         </div>
-        <Switch checked={continuity} onCheckedChange={setContinuity} />
+        <Switch density={density} checked={continuity} onCheckedChange={setContinuity} />
       </div>
 
       {/* 实时编译提示词预览 */}

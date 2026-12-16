@@ -104,4 +104,99 @@ export function isCodeSurface(rel) {
   return /\.(ts|tsx|mjs|cjs|js|css|scss|less)$/.test(posix);
 }
 
+/**
+ * 解析 `git diff -U0` 输出中的新增行号（1-based），按 POSIX 相对路径分组。
+ * @param {string | null} diffText
+ * @param {Map<string, Set<number>>} [target]
+ * @returns {Map<string, Set<number>>}
+ */
+export function parseUnifiedDiffAddedLines(diffText, target = new Map()) {
+  if (!diffText) return target;
+  let currentFile = null;
+  let curNewLine = 0;
+
+  for (const rawLine of diffText.split(/\r?\n/)) {
+    if (rawLine.startsWith('+++ ')) {
+      const spec = rawLine.slice(4).trim();
+      if (spec === '/dev/null') {
+        currentFile = null;
+      } else {
+        const clean = spec.startsWith('b/') ? spec.slice(2) : spec;
+        currentFile = clean.split(path.sep).join('/');
+      }
+      continue;
+    }
+    if (!currentFile) continue;
+    if (rawLine.startsWith('@@ ')) {
+      const m = /\+(\d+)(?:,(\d+))?/.exec(rawLine);
+      if (m) {
+        curNewLine = Number.parseInt(m[1], 10);
+      }
+      continue;
+    }
+    if (rawLine.startsWith('+') && !rawLine.startsWith('+++')) {
+      let set = target.get(currentFile);
+      if (!set) {
+        set = new Set();
+        target.set(currentFile, set);
+      }
+      set.add(curNewLine);
+      curNewLine += 1;
+    }
+  }
+  return target;
+}
+
+function addAllLinesOfUntrackedFile(rel, map) {
+  const abs = path.join(REPO_ROOT, rel);
+  if (!fs.existsSync(abs)) return;
+  let src = '';
+  try {
+    src = fs.readFileSync(abs, 'utf8');
+  // gate-degrade: 无法读取的未跟踪文件跳过行号映射
+  } catch {
+    return;
+  }
+  const lineCount = src.split('\n').length;
+  const set = new Set();
+  for (let i = 1; i <= lineCount; i += 1) set.add(i);
+  map.set(rel, set);
+}
+
+/**
+ * 计算本次改动的新增行号集合（供增量门禁使用）。
+ * @param {{stagedOnly?: boolean, baseRef?: string}} [opts]
+ * @returns {Map<string, Set<number>> | null} null 表示无法/无需做增量行比对
+ */
+export function readAddedLines(opts = {}) {
+  if (!hasGit()) return null;
+  const map = new Map();
+
+  if (opts.stagedOnly) {
+    parseUnifiedDiffAddedLines(git(['diff', '--cached', '-U0', '--diff-filter=ACMR']), map);
+    return map;
+  }
+
+  parseUnifiedDiffAddedLines(git(['diff', '-U0', '--diff-filter=ACMR', 'HEAD']), map);
+  parseUnifiedDiffAddedLines(git(['diff', '--cached', '-U0', '--diff-filter=ACMR']), map);
+  for (const rel of normalize(git(['ls-files', '--others', '--exclude-standard']))) {
+    addAllLinesOfUntrackedFile(rel, map);
+  }
+  if (map.size > 0) return map;
+
+  const rawBase = (opts.baseRef ?? process.env.GITHUB_BASE_REF ?? process.env.PR_BASE_REF ?? '').trim();
+  if (rawBase) {
+    const candidates = rawBase.startsWith('origin/') ? [rawBase] : [`origin/${rawBase}`, rawBase];
+    for (const candidate of candidates) {
+      const mergeBase = git(['merge-base', 'HEAD', candidate])?.trim();
+      if (mergeBase) {
+        parseUnifiedDiffAddedLines(git(['diff', '-U0', '--diff-filter=ACMR', `${mergeBase}..HEAD`]), map);
+        return map;
+      }
+    }
+  }
+
+  return null;
+}
+
 export { toRel };

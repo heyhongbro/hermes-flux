@@ -1,0 +1,260 @@
+import * as React from 'react';
+import { Check } from 'lucide-react';
+import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
+import { renderBotAvatar } from '../../utils/botAvatar.js';
+import { Select, type SelectOption } from '../primitives/Select.js';
+
+export interface BotSelectorOption {
+  readonly id: string;
+  readonly displayName: string;
+  readonly avatar?: string;
+  readonly count?: number;
+  readonly subtitle?: string;
+  readonly disabled?: boolean;
+}
+
+export interface BotSelectorProps {
+  readonly profiles: readonly BotSelectorOption[];
+  readonly value: string;
+  readonly selectedValues?: readonly string[];
+  readonly onChange: (value: string) => void;
+  readonly onMultiChange?: (values: string[]) => void;
+  readonly mode?: 'filter' | 'single' | 'multi';
+  readonly variant?: 'chips' | 'select' | 'list';
+  readonly density?: 'desktop' | 'mobile';
+  readonly includeAll?: boolean;
+  readonly allLabel?: string;
+  readonly allCount?: number;
+  readonly ariaLabel?: string;
+  readonly placeholder?: string;
+  readonly disabled?: boolean;
+  readonly className?: string;
+  readonly stripTestId?: string;
+  readonly chipTestIdPrefix?: string;
+  readonly selectTestId?: string;
+  readonly showCounts?: boolean;
+}
+
+function BotMiniAvatar({
+  id,
+  label,
+  avatar,
+  size = 16,
+}: {
+  id: string;
+  label: string;
+  avatar?: string;
+  size?: number;
+}): React.ReactElement {
+  const html = React.useMemo(() => renderBotAvatar(id, label, avatar, size, 'circle'), [id, label, avatar, size]);
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full',
+        size >= 24 ? 'size-6' : 'size-4',
+      )}
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+/**
+ * 全站唯一智能体选择器（统一替代定时任务筛选条、新建弹窗下拉、移动端克隆选择与群聊选角列表）。
+ */
+export function BotSelector({
+  profiles,
+  value,
+  selectedValues = [],
+  onChange,
+  onMultiChange,
+  mode = 'single',
+  variant = 'select',
+  density = 'desktop',
+  includeAll = mode === 'filter',
+  allLabel,
+  allCount,
+  ariaLabel,
+  placeholder,
+  disabled = false,
+  className,
+  stripTestId = 'bot-selector-strip',
+  chipTestIdPrefix = 'bot-selector-chip',
+  selectTestId,
+  showCounts = false,
+}: BotSelectorProps): React.ReactElement | null {
+  const isMobile = density === 'mobile';
+  const effectiveAllLabel = allLabel ?? t('automation.allProfiles');
+  const effectiveAriaLabel = ariaLabel ?? t('automation.profileFilterAria');
+
+  if (variant === 'chips') {
+    return (
+      <div
+        role="group"
+        aria-label={effectiveAriaLabel}
+        data-testid={stripTestId}
+        className={cn(
+          'flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto scrollbar-none',
+          isMobile && 'm-no-swipe py-1',
+          className,
+        )}
+      >
+        {includeAll ? (
+          <button
+            type="button"
+            data-testid={`${chipTestIdPrefix}-all`}
+            data-active={(value || 'all') === 'all' ? 'true' : 'false'}
+            onClick={() => onChange('all')}
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full border px-3 text-caption transition-colors cursor-pointer',
+              isMobile ? 'min-h-11 px-4 text-aux' : 'h-7',
+              (value || 'all') === 'all'
+                ? 'border-border-strong bg-card-active font-medium text-foreground'
+                : 'border-border-subtle bg-transparent text-muted-foreground hover:bg-card-hover hover:text-foreground',
+            )}
+          >
+            <span>{effectiveAllLabel}</span>
+            {showCounts && allCount !== undefined ? (
+              <span className="font-code text-micro text-muted-foreground">{allCount}</span>
+            ) : null}
+          </button>
+        ) : null}
+        {profiles.map((p) => {
+          const active = (value || 'all').toLowerCase() === p.id.toLowerCase();
+          const label = p.displayName || p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              data-testid={`${chipTestIdPrefix}-${p.id}`}
+              data-active={active ? 'true' : 'false'}
+              onClick={() => onChange(p.id)}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-2 rounded-full border pl-1 pr-3 text-caption transition-colors cursor-pointer',
+                isMobile ? 'min-h-11 pl-2 pr-4 text-aux' : 'h-7',
+                active
+                  ? 'border-border-strong bg-card-active font-medium text-foreground'
+                  : 'border-border-subtle bg-transparent text-muted-foreground hover:bg-card-hover hover:text-foreground',
+              )}
+            >
+              <BotMiniAvatar id={p.id} label={label} avatar={p.avatar} size={isMobile ? 20 : 16} />
+              <span className="max-w-28 truncate">{label}</span>
+              {showCounts && p.count !== undefined ? (
+                <span className="font-code text-micro text-muted-foreground">{p.count}</span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  if (variant === 'list') {
+    const selectedSet = new Set(selectedValues.map((v) => v.toLowerCase()));
+    return (
+      <div
+        role={mode === 'multi' ? 'group' : 'listbox'}
+        aria-label={effectiveAriaLabel}
+        data-testid={stripTestId}
+        className={cn('flex flex-col divide-y divide-border-subtle', className)}
+      >
+        {profiles.map((p) => {
+          const label = p.displayName || p.id;
+          const isSelected =
+            mode === 'multi'
+              ? selectedSet.has(p.id.toLowerCase())
+              : value.toLowerCase() === p.id.toLowerCase();
+          return (
+            <button
+              key={p.id}
+              type="button"
+              disabled={p.disabled}
+              data-testid={`${chipTestIdPrefix}-${p.id}`}
+              data-active={isSelected ? 'true' : 'false'}
+              onClick={() => {
+                if (mode === 'multi' && onMultiChange) {
+                  const next = isSelected
+                    ? selectedValues.filter((item) => item.toLowerCase() !== p.id.toLowerCase())
+                    : [...selectedValues, p.id];
+                  onMultiChange(next);
+                } else {
+                  onChange(p.id);
+                }
+              }}
+              className={cn(
+                'flex w-full items-center gap-3 px-3 text-left transition-colors cursor-pointer disabled:opacity-50',
+                isMobile ? 'min-h-11 py-2' : 'min-h-10 py-2',
+                isSelected ? 'bg-card-active text-foreground' : 'hover:bg-card-hover text-foreground',
+              )}
+            >
+              <BotMiniAvatar id={p.id} label={label} avatar={p.avatar} size={24} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-body font-medium text-foreground">{label}</span>
+                {p.subtitle ? (
+                  <span className="block truncate text-caption text-muted-foreground">{p.subtitle}</span>
+                ) : null}
+              </span>
+              {isSelected ? <Check size={14} className="shrink-0 text-primary" aria-hidden="true" /> : null}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const byId = new Map<string, BotSelectorOption>(profiles.map((p) => [p.id, p]));
+  const options: SelectOption[] = [
+    ...(includeAll ? [{ value: 'all', label: effectiveAllLabel }] : []),
+    ...profiles.map((p) => ({
+      value: p.id,
+      label: p.displayName || p.id,
+      disabled: p.disabled,
+    })),
+  ];
+
+  return (
+    <Select
+      value={value}
+      groups={[{ label: '', options }]}
+      onChange={onChange}
+      ariaLabel={effectiveAriaLabel}
+      placeholder={placeholder}
+      disabled={disabled}
+      density={density}
+      size={isMobile ? 'default' : 'sm'}
+      data-testid={selectTestId}
+      className={className}
+      renderValue={(val) => {
+        if (includeAll && val === 'all') {
+          return <span className="truncate text-foreground">{effectiveAllLabel}</span>;
+        }
+        const picked = byId.get(val);
+        if (!picked) {
+          return <span className="truncate text-muted-foreground">{placeholder ?? ''}</span>;
+        }
+        const label = picked.displayName || picked.id;
+        return (
+          <span className="flex min-w-0 items-center gap-2">
+            <BotMiniAvatar id={picked.id} label={label} avatar={picked.avatar} size={16} />
+            <span className="truncate text-foreground">{label}</span>
+          </span>
+        );
+      }}
+      renderOption={(option) => {
+        if (includeAll && option.value === 'all') {
+          return <span className="truncate">{effectiveAllLabel}</span>;
+        }
+        const item = byId.get(option.value);
+        if (!item) return <span className="truncate">{option.label}</span>;
+        const label = item.displayName || item.id;
+        return (
+          <span className="flex min-w-0 items-center gap-2">
+            <BotMiniAvatar id={item.id} label={label} avatar={item.avatar} size={16} />
+            <span className="truncate">{label}</span>
+          </span>
+        );
+      }}
+    />
+  );
+}

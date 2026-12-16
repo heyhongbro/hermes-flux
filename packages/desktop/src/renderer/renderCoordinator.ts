@@ -750,6 +750,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
     deps.syncReactSettings();
     deps.syncReactAutomation?.();
+    deps.syncReactArtifacts?.();
     syncReactNewChat();
     syncReactMessageList();
     deps.syncAgentPresenceHost();

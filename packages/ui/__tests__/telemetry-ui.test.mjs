@@ -15,6 +15,7 @@ import {
 import { PrivacyDiagnosticsPanel } from '../dist/components-react/settings/PrivacyDiagnosticsPanel.js';
 import { SETTINGS_SEARCH_ENTRIES } from '../dist/components-react/settings/settingsModel.js';
 import { TelemetryConsentModal } from '../dist/components-react/telemetry/TelemetryConsentModal.js';
+import { Switch } from '../dist/components-react/primitives/Switch.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 
 test('TTT-L2-UI-01: TelemetryConsentModal enforces symmetric outline buttons, neutral copy, valid sample JSON, and close->decline', async () => {
@@ -108,7 +109,7 @@ test('TTT-L2-UI-02: PrivacyDiagnosticsPanel and MobileSettingsPage maintain full
 
   // MobileSettingsPage parity (switch, anonIdShort, recent toggle, reset, export)
   const mobileCalls = [];
-  const mobileDriver = createHookDriver();
+  const mobileDriver = createHookDriver({}, { shallowComponents: [Switch] });
   const mobileMount = mobileDriver.mount(() =>
     React.createElement(MobileSettingsPage, {
       open: true,
@@ -149,7 +150,7 @@ test('TTT-L2-UI-02: PrivacyDiagnosticsPanel and MobileSettingsPage maintain full
     assert.equal(html.includes('mobile-telemetry-recent-btn'), false);
     assert.equal(html.includes('mobile-telemetry-reset-id-btn'), false);
     assert.equal(html.includes('mobile-telemetry-export-btn'), false);
-    findByTestId(mobileMount.tree, 'mobile-telemetry-opt-in-switch').props.onClick();
+    findByTestId(mobileMount.tree, 'mobile-telemetry-opt-in-switch').props.onCheckedChange(true);
     assert.deepEqual(mobileCalls, [['toggle', true]]);
   } finally {
     mobileMount.unmount();

@@ -27,9 +27,14 @@ import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
-import { SegmentedControl } from '../settings/SegmentedControl.js';
-import { SkillMarkdownView } from '../settings/SkillMarkdownView.js';
-import type { SettingsActions } from '../settings/settingsModel.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
+import { SkillMarkdownView } from '../patterns/SkillMarkdownView.js';
+
+export type SkillInspectHandler = (
+  profile: string,
+  skillName: string,
+  fallbackDescription?: string,
+) => Promise<{ ok: boolean; data?: SkillInspectView; message?: string }>;
 
 export interface RelatedSkillChip {
   id: string;
@@ -48,7 +53,7 @@ export interface ConstellationNodeDetailDialogProps {
   onClose: () => void;
   onSelectRelatedNode: (nodeId: string) => void;
   onSelectNodeDetail: (id: string, profile?: string) => void;
-  onInspectSkill?: SettingsActions['onInspectSkill'];
+  onInspectSkill?: SkillInspectHandler;
   onSaveEdit?: (id: string, content: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onDeleteNode?: (id: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onCopyText?: (text: string) => void;

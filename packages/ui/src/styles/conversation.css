@@ -8225,7 +8225,6 @@ html[data-page-hidden="true"] .conn-pill *,
 
   .hf-gw-row-shell,
   .hf-gw-squircle,
-  .hf-apple-switch__thumb,
   .hf-press,
   .hf-collapse-grid {
     transition: none !important;
@@ -10514,19 +10513,6 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   }
 }
 
-.hf-apple-switch__thumb {
-  transition: transform 200ms var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
-    background-color 140ms ease;
-}
-
-.hf-gw-pane .hf-apple-switch[data-state='checked'] {
-  background-color: var(--success);
-}
-
-.hf-gw-pane .hf-apple-switch[data-state='checked'] .hf-apple-switch__thumb {
-  background-color: var(--background);
-}
-
 .hf-press {
   transition: transform var(--duration-enter, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
     background-color 140ms ease,
@@ -10596,7 +10582,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   overflow-y: auto;
   border-radius: var(--radius-window) var(--radius-window) 0 0;
   border-bottom: none;
-  padding: 12px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 18px calc(20px + var(--m-bottom-inset, env(safe-area-inset-bottom, 0px)));
 }
 
 .hf-sheet-in {
@@ -10617,7 +10603,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
     overflow-y: auto;
     border-radius: var(--radius-window) var(--radius-window) 0 0;
     border-bottom: none;
-    padding: 12px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 18px calc(20px + var(--m-bottom-inset, env(safe-area-inset-bottom, 0px)));
   }
 }
 

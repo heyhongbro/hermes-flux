@@ -13,10 +13,12 @@ import { BlueprintLaunchDialog } from '../dist/components-react/automation/Bluep
 import { CronJobCreateDialog } from '../dist/components-react/automation/CronJobCreateDialog.js';
 import { CronJobDetailPanel } from '../dist/components-react/automation/CronJobDetailPanel.js';
 import { MobileAutomationScreen } from '../dist/components-react/automation/MobileAutomationScreen.js';
+import { Select } from '../dist/components-react/primitives/Select.js';
 
-function createHookDriver() {
+function createHookDriver({ shallowComponents = [] } = {}) {
   const slots = new Map();
   let pendingEffects = [];
+  const shallowSet = new Set(shallowComponents);
 
   function resolve(node, key = 'root') {
     if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') {
@@ -27,6 +29,9 @@ function createHookDriver() {
     const elType = node.type;
     if (typeof elType === 'symbol') {
       return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.f`) } };
+    }
+    if (shallowSet.has(elType)) {
+      return node;
     }
     if (
       elType &&
@@ -419,7 +424,7 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
       },
     }),
   );
-  assert.ok(collect(vc.tree, (n) => String(n.props?.className || '').includes('min-h-9')).length >= 1);
+  assert.ok(collect(vc.tree, (n) => String(n.props?.className || '').includes('min-h-11')).length >= 1);
   const setIn = (tid, val) => collect(vc.tree, (n) => n.props?.['data-testid'] === tid)[0].props.onChange(makeInputEv(val));
   const submitCreateForm = () => collect(vc.tree, (n) => n.type === 'form')[0].props.onSubmit(fakeEvent());
 
@@ -550,7 +555,7 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
 
 test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status filters, loading/error/empty states & local tabs', async () => {
   setLocale('zh-CN');
-  const d = createHookDriver();
+  const d = createHookDriver({ shallowComponents: [Select] });
 
   const calls = [];
   const futureIso = new Date(Date.now() + 3600_000).toISOString();
@@ -620,11 +625,11 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   vd.rerender();
   assert.equal(collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-all').length, 0);
   const allBpCount = collect(vd.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('blueprint-launch-btn-')).length;
-  collect(vd.tree, (n) => n.props?.['data-testid'] === 'bp-cat-engineering')[0].props.onClick();
+  collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-category-filter')[0].props.onChange('engineering');
   vd.rerender();
   const engBpCount = collect(vd.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('blueprint-launch-btn-')).length;
   assert.ok(engBpCount > 0 && engBpCount < allBpCount);
-  collect(vd.tree, (n) => n.props?.['data-testid'] === 'bp-cat-all')[0].props.onClick();
+  collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-category-filter')[0].props.onChange('all');
   vd.rerender();
   assert.equal(collect(vd.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('blueprint-launch-btn-')).length, allBpCount);
   collect(vd.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('blueprint-launch-btn-'))[0].props.onClick();
@@ -643,7 +648,7 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
       actions: makeActions({ onSelectTab: (tab) => ctrlTabs.push(tab) }),
     }),
   );
-  assert.equal(collect(vCtrl.tree, (n) => String(n.props?.className || '').includes('h-6 w-44')).length, 6);
+  assert.equal(collect(vCtrl.tree, (n) => String(n.props?.className || '').includes('h-5 w-44')).length, 4);
   collect(vCtrl.tree, (n) => n.type === 'button' && textOf(n).includes('定时任务'))[0].props.onClick();
   assert.deepEqual(ctrlTabs, ['jobs']);
   vCtrl.unmount();
@@ -717,11 +722,11 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   assert.deepEqual(mCalls.at(-1), ['run', 'job-3']);
 
   // Status filter chips (paused -> all)
-  const chipPaused = collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('m-auto-chip') && textOf(n).trim() === '已暂停')[0];
+  const chipPaused = collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('min-h-11') && textOf(n).trim() === '已暂停')[0];
   chipPaused.props.onClick();
   vm.rerender();
   assert.equal(collect(vm.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('mobile-cron-card-')).length, 1);
-  const chipAll = collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('m-auto-chip') && textOf(n).trim() === '全部')[0];
+  const chipAll = collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('min-h-11') && textOf(n).trim() === '全部')[0];
   chipAll.props.onClick();
   vm.rerender();
   assert.equal(collect(vm.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('mobile-cron-card-')).length, 3);
@@ -762,7 +767,7 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   vm.rerender();
   assert.ok(textOf(vm.tree).includes('网关'));
   assert.ok(textOf(vm.tree).includes('内置'));
-  collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('m-auto-chip') && textOf(n).includes('工程'))[0].props.onClick();
+  collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('min-h-11') && textOf(n).includes('工程'))[0].props.onClick();
   vm.rerender();
   assert.equal(textOf(vm.tree).includes('网关'), true);
 

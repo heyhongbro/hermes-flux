@@ -6,14 +6,22 @@
  *   从 `fileViewerService.ts` 中独立出来，维持单文件 <= 1500 行，并支持独立单元测试。
  */
 
-import { normalizeWorkspacePath, type DeliverableItem } from '@hermes-flux/core';
+import {
+  normalizeDeliverableKey,
+  normalizeWorkspacePath,
+  type DeliverableItem,
+} from '@hermes-flux/core';
 import {
   buildDeliverableListItems,
   filterDeliverableRows,
+  resolveDeliverableDisplayName,
   type ArtifactsCategoryFilter,
+  type MediaLightboxItem,
 } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 import type { DeliverableTransferItem } from './fileViewerTransfer.js';
+
+type OpenFileOrigin = NonNullable<AppState['openFiles'][number]['origin']>;
 
 export interface ArtifactsPaneControllerDeps {
   getState: () => AppState;
@@ -37,6 +45,48 @@ export interface ArtifactsPaneController {
 
 const MAX_THUMB_CACHE = 128;
 const SAFE_THUMB_URL_RE = /^(?:data:image\/|https?:\/\/|blob:)/i;
+
+/** 解析成果物点击目标：图片组装灯箱序列，其余解析可选网关来源后触发预览。 */
+export function resolveArtifactPreviewDispatch(
+  state: AppState,
+  deliverables: readonly DeliverableItem[],
+  filePath: string,
+  kind: string,
+):
+  | { readonly type: 'lightbox'; readonly list: MediaLightboxItem[]; readonly index: number }
+  | { readonly type: 'file'; readonly origin?: Partial<OpenFileOrigin> } {
+  const matchedDeliv = deliverables.find((d) => d.path === filePath);
+  const matchedArt = state.artifacts.find((a) => a.name === filePath);
+  const explicitOrigin: Partial<OpenFileOrigin> | undefined =
+    matchedDeliv?.gatewayId || matchedArt?.gatewayId
+      ? {
+          gatewayId: matchedDeliv?.gatewayId || matchedArt?.gatewayId,
+          ...(matchedArt?.sessionId ? { sessionId: matchedArt.sessionId } : {}),
+        }
+      : undefined;
+
+  if (kind === 'image') {
+    const allImages = deliverables
+      .filter((d) => d.kind === 'image')
+      .map((d) => ({
+        id: d.id,
+        src: d.previewUrl || d.path,
+        path: d.path,
+        name: resolveDeliverableDisplayName(d.path, d.name),
+        alt: resolveDeliverableDisplayName(d.path, d.name),
+      }));
+    const fallbackName = resolveDeliverableDisplayName(filePath);
+    const list: MediaLightboxItem[] =
+      allImages.length > 0
+        ? allImages
+        : [{ id: `art-img-${filePath}`, src: filePath, path: filePath, name: fallbackName, alt: fallbackName }];
+    const key = normalizeDeliverableKey(filePath);
+    const index = Math.max(0, list.findIndex((it) => normalizeDeliverableKey(it.path || it.src) === key));
+    return { type: 'lightbox', list, index };
+  }
+
+  return { type: 'file', ...(explicitOrigin ? { origin: explicitOrigin } : {}) };
+}
 
 /** 创建桌面端成果物分栏控制器。 */
 export function createArtifactsPaneController(deps: ArtifactsPaneControllerDeps): ArtifactsPaneController {

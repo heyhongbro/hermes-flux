@@ -489,8 +489,9 @@ test('Desktop ProjectsPanel 与 MobileSettingsPage 渲染每个项目的显隐�
     assert.equal(mSwP2.props['aria-checked'], false);
     assert.equal(mSwP2.props['data-state'], 'unchecked');
 
-    mSwP1.props.onClick();
-    mSwP2.props.onClick();
+    const syntheticClick = { isPropagationStopped: () => false, stopPropagation() {} };
+    mSwP1.props.onClick(syntheticClick);
+    mSwP2.props.onClick(syntheticClick);
     assert.deepEqual(orgPatchesMobile, [
       { hiddenProjectIds: ['p-2', 'p-1'] },
       { hiddenProjectIds: [] },

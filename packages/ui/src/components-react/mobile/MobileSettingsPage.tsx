@@ -44,11 +44,12 @@ import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
+import { Switch } from '../primitives/Switch.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from '../settings/GatewaySettingsPanel.js';
-import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
+import { GatewayScopeGuard, GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
 import {
   hasPendingAppUpdate,
   isSelectedSettingsGatewayConnected,
@@ -343,63 +344,43 @@ export function MobileSettingsPage({
         <div className="m-settings-card">
           <div className="m-settings-kv-row">
             <span className="m-settings-kv-row__label">{t('mobile.settings.showDoneSection')}</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={orgPrefs.showDoneSection}
-              data-state={orgPrefs.showDoneSection ? 'checked' : 'unchecked'}
+            <Switch
+              density="mobile"
+              checked={orgPrefs.showDoneSection}
               aria-label={t('mobile.settings.showDoneSection')}
               data-testid="mobile-org-show-done-switch"
-              className="m-toggle-switch"
-              onClick={() => updateOrgPrefs({ showDoneSection: !orgPrefs.showDoneSection })}
-            >
-              <span className="m-toggle-switch__thumb" />
-            </button>
+              onCheckedChange={(checked) => updateOrgPrefs({ showDoneSection: checked })}
+            />
           </div>
           <div className="m-settings-kv-row">
             <span className="m-settings-kv-row__label">{t('mobile.settings.autoReopenOnSend')}</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={orgPrefs.autoReopenOnSend}
-              data-state={orgPrefs.autoReopenOnSend ? 'checked' : 'unchecked'}
+            <Switch
+              density="mobile"
+              checked={orgPrefs.autoReopenOnSend}
               aria-label={t('mobile.settings.autoReopenOnSend')}
               data-testid="mobile-org-auto-reopen-switch"
-              className="m-toggle-switch"
-              onClick={() => updateOrgPrefs({ autoReopenOnSend: !orgPrefs.autoReopenOnSend })}
-            >
-              <span className="m-toggle-switch__thumb" />
-            </button>
+              onCheckedChange={(checked) => updateOrgPrefs({ autoReopenOnSend: checked })}
+            />
           </div>
           <div className="m-settings-kv-row">
             <span className="m-settings-kv-row__label">{t('mobile.settings.showGatewayBadge')}</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={orgPrefs.showGatewayBadge}
-              data-state={orgPrefs.showGatewayBadge ? 'checked' : 'unchecked'}
+            <Switch
+              density="mobile"
+              checked={orgPrefs.showGatewayBadge}
               aria-label={t('mobile.settings.showGatewayBadge')}
               data-testid="mobile-org-show-gateway-badge-switch"
-              className="m-toggle-switch"
-              onClick={() => updateOrgPrefs({ showGatewayBadge: !orgPrefs.showGatewayBadge })}
-            >
-              <span className="m-toggle-switch__thumb" />
-            </button>
+              onCheckedChange={(checked) => updateOrgPrefs({ showGatewayBadge: checked })}
+            />
           </div>
           <div className="m-settings-kv-row">
             <span className="m-settings-kv-row__label">{t('mobile.settings.showRowSubtitle')}</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={orgPrefs.showRowSubtitle}
-              data-state={orgPrefs.showRowSubtitle ? 'checked' : 'unchecked'}
+            <Switch
+              density="mobile"
+              checked={orgPrefs.showRowSubtitle}
               aria-label={t('mobile.settings.showRowSubtitle')}
               data-testid="mobile-org-show-row-subtitle-switch"
-              className="m-toggle-switch"
-              onClick={() => updateOrgPrefs({ showRowSubtitle: !orgPrefs.showRowSubtitle })}
-            >
-              <span className="m-toggle-switch__thumb" />
-            </button>
+              onCheckedChange={(checked) => updateOrgPrefs({ showRowSubtitle: checked })}
+            />
           </div>
         </div>
       </section>
@@ -415,18 +396,13 @@ export function MobileSettingsPage({
                   {t('settings.privacyToggleHint')}
                 </div>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(snapshot.telemetry?.enabled)}
-                data-state={snapshot.telemetry?.enabled ? 'checked' : 'unchecked'}
+              <Switch
+                density="mobile"
+                checked={Boolean(snapshot.telemetry?.enabled)}
                 aria-label={t('settings.privacyToggleLabel')}
                 data-testid="mobile-telemetry-opt-in-switch"
-                className="m-toggle-switch"
-                onClick={() => settingsActions.onTelemetryToggle?.(!snapshot.telemetry?.enabled)}
-              >
-                <span className="m-toggle-switch__thumb" />
-              </button>
+                onCheckedChange={(checked) => settingsActions.onTelemetryToggle?.(checked)}
+              />
             </div>
           </div>
         </section>
@@ -568,16 +544,26 @@ export function MobileSettingsPage({
   };
 
   const wrapScope = (node: React.ReactNode): React.ReactElement => (
-    <SettingsGatewayScopeBar
-      gateways={snapshot.gateways}
-      selectedGatewayId={snapshot.selectedGatewayId}
-      onSelectGateway={settingsActions.onSelectSettingsGateway}
-      onConnectGateway={settingsActions.onConnectGatewayInstance}
-      onToggleGatewayEnabled={settingsActions.onToggleGatewayEnabled}
-      onOpenGatewaySettings={() => onSelectSubpage('gateway')}
-    >
-      {node}
-    </SettingsGatewayScopeBar>
+    <div className="flex flex-col gap-4">
+      <GatewaySwitcher
+        gateways={snapshot.gateways}
+        selectedGatewayId={snapshot.selectedGatewayId}
+        onSelectGateway={settingsActions.onSelectSettingsGateway}
+        variant="bar"
+        density="mobile"
+        selectClassName="m-settings-scope-select max-w-56"
+      />
+      <GatewayScopeGuard
+        gateways={snapshot.gateways}
+        selectedGatewayId={snapshot.selectedGatewayId}
+        onConnectGateway={settingsActions.onConnectGatewayInstance}
+        onToggleGatewayEnabled={settingsActions.onToggleGatewayEnabled}
+        onOpenGatewaySettings={() => onSelectSubpage('gateway')}
+        density="mobile"
+      >
+        {node}
+      </GatewayScopeGuard>
+    </div>
   );
 
   const renderProjectsSubpage = (): React.ReactElement => {
@@ -716,21 +702,16 @@ export function MobileSettingsPage({
                         ? (() => {
                             const projectVisible = !isProjectHidden(orgPrefs, proj.id);
                             return (
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={projectVisible}
-                                data-state={projectVisible ? 'checked' : 'unchecked'}
+                              <Switch
+                                density="mobile"
+                                checked={projectVisible}
                                 aria-label={t('settings.projectsShowInRailLabel', { name: proj.name })}
                                 data-mobile-project-visible={proj.id}
-                                className="m-toggle-switch"
-                                onClick={() => {
-                                  const nextPrefs = setProjectVisibility(orgPrefs, proj.id, !projectVisible);
+                                onCheckedChange={(checked) => {
+                                  const nextPrefs = setProjectVisibility(orgPrefs, proj.id, checked);
                                   updateOrgPrefs({ hiddenProjectIds: nextPrefs.hiddenProjectIds });
                                 }}
-                              >
-                                <span className="m-toggle-switch__thumb" />
-                              </button>
+                              />
                             );
                           })()
                         : null}

@@ -25,7 +25,7 @@ import type { InputAttachmentItem } from '../../components/InputDock/InputDock.j
 import type { ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
 import { ReasoningDepthBar } from '../primitives/ReasoningDepthBar.js';
-import { ModelVendorIcon } from '../settings/ModelPicker.js';
+import { ModelVendorIcon } from '../patterns/ModelSelector.js';
 import { buildMobileModelPickerItems, resolveShortModelName } from './mobileShellModel.js';
 import type { MobileModelOption } from './types.js';
 

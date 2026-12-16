@@ -25,10 +25,12 @@ import { MobileBotHubScreen } from '../dist/components-react/mobile/MobileBotHub
 import { MobileHomeScreen } from '../dist/components-react/mobile/MobileHomeScreen.js';
 import { MobileWorkspaceShell } from '../dist/components-react/mobile/MobileWorkspaceShell.js';
 import { buildMobileHomeModel } from '../dist/components-react/mobile/mobileShellModel.js';
+import { Select } from '../dist/components-react/primitives/Select.js';
 
-function createHookDriver() {
+function createHookDriver({ shallowComponents = [] } = {}) {
   const slots = new Map();
   let pendingEffects = [];
+  const shallowSet = new Set(shallowComponents);
 
   function resolve(node, key = 'root') {
     if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') {
@@ -41,6 +43,9 @@ function createHookDriver() {
     const elType = node.type;
     if (typeof elType === 'symbol') {
       return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.f`) } };
+    }
+    if (shallowSet.has(elType)) {
+      return node;
     }
     if (
       elType &&
@@ -451,7 +456,7 @@ function makeSnapshot(overrides = {}) {
 
 test('BlueprintCard & CronJobCard assert origin badges, slot slicing, compact/selected/disabled/error states and callbacks', () => {
   setLocale('zh-CN');
-  const d = createHookDriver();
+  const d = createHookDriver({ shallowComponents: [Select] });
 
   // BlueprintCard: gateway vs builtin, slots===0 vs slots>3, click onLaunch passes exact item
   const launched = [];
@@ -529,7 +534,7 @@ test('BlueprintCard & CronJobCard assert origin badges, slot slicing, compact/se
 
 test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog validate, submit, cancel and handle errors synchronously & asynchronously', async () => {
   setLocale('zh-CN');
-  const d = createHookDriver();
+  const d = createHookDriver({ shallowComponents: [Select] });
   const detailLog = [];
 
   // 1. CronJobDetailPanel: desktop close button, runState banners, cancel button guard, delete confirm dialog
@@ -762,7 +767,7 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog validate, 
 
 test('AutomationDashboard, MobileAutomationScreen, MobileBotHubScreen, MobileHomeScreen & MobileWorkspaceShell cover all branch paths', async () => {
   setLocale('zh-CN');
-  const d = createHookDriver();
+  const d = createHookDriver({ shallowComponents: [Select] });
   const dashLog = [];
 
   // 1. AutomationDashboard: gateways>=2 SettingsGatewayScopeBar, dialog open/close, fullscreen detail, blueprint launch, search
@@ -796,8 +801,8 @@ test('AutomationDashboard, MobileAutomationScreen, MobileBotHubScreen, MobileHom
   dashView.rerender();
   assert.equal(collect(dashView.tree, (n) => n.props?.['data-testid'] === 'cron-detail-panel-job-1').length, 1);
 
-  // Switch localTab to blueprints (first via status empty search, then blueprints)
-  collect(dashView.tree, (n) => n.props?.['data-testid'] === 'cron-filter-paused')[0].props.onClick();
+  // Filter via Select and search to hit empty match state
+  collect(dashView.tree, (n) => n.props?.['data-testid'] === 'automation-status-filter')[0].props.onChange('paused');
   dashView.rerender();
   collect(dashView.tree, (n) => n.props?.['data-testid'] === 'automation-search-input')[0].props.onChange({ currentTarget: { value: 'no-such-job-xyz' } });
   dashView.rerender();
@@ -926,7 +931,7 @@ test('AutomationDashboard, MobileAutomationScreen, MobileBotHubScreen, MobileHom
 
 test('MobileWorkspaceShell effects, swipe locks & MobileHomeScreen fallback/hub triggers kill branch mutants', async () => {
   setLocale('zh-CN');
-  const d = createHookDriver();
+  const d = createHookDriver({ shallowComponents: [Select] });
   const prevWin = globalThis.window;
   const prevEl = globalThis.Element;
   class FakeEl {

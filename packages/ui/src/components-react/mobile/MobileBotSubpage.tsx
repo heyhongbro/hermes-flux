@@ -47,6 +47,7 @@ import { t, type I18nKey } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { AvatarProcessingError, cropAvatarToDataUrl } from '../../utils/cropAvatar.js';
+import { Select } from '../primitives/Select.js';
 import { Switch } from '../primitives/Switch.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import {
@@ -957,20 +958,24 @@ export function MobileBotWizardSheet({
 
           {draft.mode === 'clone' && roster.length > 0 ? (
             <>
-              <label className="m-settings-field">
+              <div className="m-settings-field">
                 <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
-                <select
-                  className="m-matte-input"
+                <Select
+                  density="mobile"
+                  ariaLabel={t('bot.cloneFrom')}
                   value={draft.cloneFrom}
-                  onChange={(e) => settingsActions.onBotWizardDraftChange({ cloneFrom: e.target.value })}
-                >
-                  {roster.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.displayName || item.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  groups={[
+                    {
+                      label: '',
+                      options: roster.map((item) => ({
+                        value: item.id,
+                        label: item.displayName || item.id,
+                      })),
+                    },
+                  ]}
+                  onChange={(next) => settingsActions.onBotWizardDraftChange({ cloneFrom: next })}
+                />
+              </div>
               <div className="m-settings-kv-row">
                 <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
                 <Switch

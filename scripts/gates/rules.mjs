@@ -159,6 +159,37 @@ const architectureRules = {
       });
     }
 
+    // 跨功能域禁止直接导入 settings/ 内部实现（共享组件必须放进 primitives/ 或 patterns/）
+    const STRICT_NO_SETTINGS_FEATURE_RE = /^packages\/ui\/src\/components-react\/(?:automation|conversation|status|inspector|learning)\//;
+    const MOBILE_FEATURE_RE = /^packages\/ui\/src\/components-react\/mobile\//;
+    if (STRICT_NO_SETTINGS_FEATURE_RE.test(file)) {
+      codeLines.forEach((line, i) => {
+        if (!/(?:from|import)\s*\(?\s*['"][^'"]*(?:\/settings\/|\/settings['"]|components-react\/settings)/.test(line)) return;
+        if (hasInlineAllowance(rawLines, i, 'arch')) return;
+        out.push({
+          file,
+          line: i + 1,
+          lineIdx: i,
+          ruleId: 'arch/no-cross-feature-settings-import',
+          message: '非设置域禁止直接引用 settings/ 内部模块：共享控件/模型请迁移或引用 patterns/ 或 primitives/',
+          snippet: line.trim().slice(0, 110),
+        });
+      });
+    } else if (MOBILE_FEATURE_RE.test(file)) {
+      codeLines.forEach((line, i) => {
+        if (!/(?:from|import)\s*\(?\s*['"][^'"]*\/settings\/(?:SettingsGatewayScopeBar|SegmentedControl|ModelPicker|SkillMarkdownView)(?:\.js)?['"]/.test(line)) return;
+        if (hasInlineAllowance(rawLines, i, 'arch')) return;
+        out.push({
+          file,
+          line: i + 1,
+          lineIdx: i,
+          ruleId: 'arch/no-cross-feature-settings-import',
+          message: '移动端禁止继续引入 settings/ 内的 ScopeBar/SegmentedControl/ModelPicker：改用 patterns/ 共享组件',
+          snippet: line.trim().slice(0, 110),
+        });
+      });
+    }
+
     return out;
   },
 };

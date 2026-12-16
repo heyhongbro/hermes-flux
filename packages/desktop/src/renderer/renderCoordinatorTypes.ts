@@ -106,6 +106,7 @@ export interface RenderCoordinatorDeps {
   syncReactSettings: () => void;
   syncReactOnboarding?: () => void;
   syncReactAutomation?: () => void;
+  syncReactArtifacts?: () => void;
   ensureSettingsSectionData: (section: SettingsSectionId) => void;
 
   // 在场指示器与连接胶囊

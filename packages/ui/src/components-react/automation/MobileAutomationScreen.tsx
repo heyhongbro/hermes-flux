@@ -1,27 +1,13 @@
 /**
- * 移动端定时任务与蓝图纯哑光视图 (MobileAutomationScreen)
+ * 移动端定时任务与蓝图视图 (MobileAutomationScreen)
  *
  * 【设计意图 (Why)】
- *   作为移动端首页第三主视角 (`homeTab === 'automation'`) 融入悬浮胶囊顶栏体系：
- *   1. 纯哑光扁平卡片 (`var(--card)`，零发光边、零 top specular)；
- *   2. 所有触控按钮与分段开关满足 >=44px 热区，横向筛选条声明 `.m-no-swipe` 防误触三屏切换；
- *   3. 详情查看、新建定时任务、蓝图槽位部署均以全屏哑光二级子页展开，顶部挂载共享 `MobileFloatingBackBar`
- *      并响应 Android 物理返回键。
+ *   与桌面侧栏共享 `CronJobCard`、`BlueprintCard`、`GatewaySwitcher`、`BotSelector`、`FilterTabs`
+ *   及 `Input`/`Button` 原语，仅通过 `density="mobile"` 放大触控热区 (`>= 44px`) 与底部抽屉。
  */
 
 import * as React from 'react';
-import {
-  AlertCircle,
-  CalendarClock,
-  Clock,
-  FileCode2,
-  Layers,
-  Play,
-  Plus,
-  RefreshCw,
-  Search,
-  Terminal,
-} from 'lucide-react';
+import { CalendarClock, Layers, Plus, RefreshCw, Search } from 'lucide-react';
 import {
   computeAutomationMetrics,
   filterBlueprints,
@@ -33,17 +19,19 @@ import {
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
-import { renderBotAvatar } from '../../utils/botAvatar.js';
-import { Switch } from '../primitives/Switch.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
+import { BotSelector } from '../patterns/BotSelector.js';
+import { EmptyState } from '../patterns/EmptyState.js';
+import { FilterTabs } from '../patterns/FilterTabs.js';
+import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
 import { MobileFloatingBackBar } from '../mobile/MobileMenuPrimitives.js';
+import { BlueprintCard } from './BlueprintCard.js';
 import { BlueprintLaunchForm } from './BlueprintLaunchDialog.js';
+import { CronJobCard } from './CronJobCard.js';
 import { CronJobCreateForm } from './CronJobCreateDialog.js';
 import { CronJobDetailPanel } from './CronJobDetailPanel.js';
-import {
-  formatRelativeFireLabel,
-  formatScheduleHuman,
-  resolveBlueprintText,
-} from './scheduleLabels.js';
+import { formatRelativeFireLabel, resolveBlueprintText } from './scheduleLabels.js';
 import type {
   AutomationDashboardActions,
   AutomationDashboardSnapshot,
@@ -149,6 +137,16 @@ export function MobileAutomationScreen({
     return map;
   }, [snapshot.profiles]);
 
+  const botOptions = React.useMemo(
+    () =>
+      snapshot.profiles.map((p) => ({
+        id: p.id,
+        displayName: p.displayName || p.id,
+        avatar: p.avatar,
+      })),
+    [snapshot.profiles],
+  );
+
   return (
     <div className="m-auto-root" data-testid="mobile-automation-screen">
       <div className="m-home__scroll m-auto-scroll">
@@ -163,58 +161,66 @@ export function MobileAutomationScreen({
           </button>
         ) : null}
 
-        {/* 2x2 哑光摘要胶囊 */}
-        <div className="m-auto-kpi-grid">
-          <div className="m-auto-kpi">
-            <span className="m-auto-kpi__label">{t('automation.kpiActive')}</span>
-            <span className="m-auto-kpi__value font-code">{metrics.active}</span>
-          </div>
-          <div className="m-auto-kpi">
-            <span className="m-auto-kpi__label">{t('automation.kpiPaused')}</span>
-            <span className="m-auto-kpi__value font-code">{metrics.paused}</span>
-          </div>
-          <div className="m-auto-kpi">
-            <span className="m-auto-kpi__label">{t('automation.kpiAttention')}</span>
-            <span className={cn('m-auto-kpi__value font-code', metrics.error > 0 && 'text-destructive')}>
-              {metrics.error}
+        {/* 多网关切换器（单网关自动隐身） */}
+        <GatewaySwitcher
+          variant="sheet"
+          density="mobile"
+          gateways={snapshot.gateways}
+          selectedGatewayId={snapshot.selectedGatewayId}
+          onSelectGateway={actions.onSelectGateway}
+        />
+
+        {/* 单行轻量状态摘要 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2 text-aux text-muted-foreground">
+          <div className="flex items-center gap-3">
+            <span>
+              {t('automation.kpiActive')}{' '}
+              <strong className="font-code font-semibold text-foreground">{metrics.active}</strong>
             </span>
+            <span>
+              {t('automation.kpiPaused')}{' '}
+              <strong className="font-code font-semibold text-foreground">{metrics.paused}</strong>
+            </span>
+            {metrics.error > 0 ? (
+              <span className="text-destructive">
+                {t('automation.kpiAttention')}{' '}
+                <strong className="font-code font-semibold">{metrics.error}</strong>
+              </span>
+            ) : null}
           </div>
-          <div className="m-auto-kpi">
-            <span className="m-auto-kpi__label">{t('automation.kpiNextFire')}</span>
-            <span className="m-auto-kpi__value m-auto-kpi__value--text font-code">{nextFireText}</span>
-          </div>
+          <span className="truncate font-code text-caption text-muted-foreground">{nextFireText}</span>
         </div>
 
         {/* 二级分段切换：定时任务 | 蓝图目录 + 刷新按钮 */}
-        <div className="m-auto-toolbar">
-          <div className="m-auto-seg m-no-swipe" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'jobs'}
-              data-active={activeTab === 'jobs' ? 'true' : 'false'}
-              data-testid="mobile-auto-tab-jobs"
-              className="m-auto-seg__btn"
-              onClick={() => setTab('jobs')}
-            >
-              {`${t('automation.tabJobs')} (${jobs.length})`}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'blueprints'}
-              data-active={activeTab === 'blueprints' ? 'true' : 'false'}
-              data-testid="mobile-auto-tab-blueprints"
-              className="m-auto-seg__btn"
-              onClick={() => setTab('blueprints')}
-            >
-              {`${t('automation.tabBlueprints')} (${blueprints.length})`}
-            </button>
-          </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <FilterTabs
+            variant="segmented"
+            density="mobile"
+            value={activeTab}
+            onChange={setTab}
+            ariaLabel={t('automation.title')}
+            className="flex-1"
+            options={[
+              {
+                id: 'jobs',
+                label: t('automation.tabJobs'),
+                count: jobs.length,
+                testId: 'mobile-auto-tab-jobs',
+              },
+              {
+                id: 'blueprints',
+                label: t('automation.tabBlueprints'),
+                count: blueprints.length,
+                testId: 'mobile-auto-tab-blueprints',
+              },
+            ]}
+          />
 
-          <button
+          <Button
             type="button"
-            className="m-icon-btn"
+            variant="ghost"
+            size="icon"
+            density="mobile"
             aria-label={t('automation.refreshBtn')}
             onClick={actions.onRefresh}
           >
@@ -223,294 +229,175 @@ export function MobileAutomationScreen({
               className={snapshot.jobsState.status === 'loading' ? 'animate-spin' : undefined}
               aria-hidden="true"
             />
-          </button>
+          </Button>
         </div>
 
-        {/* 搜索框 */}
-        <div className="m-auto-search">
-          <Search size={15} className="text-muted-foreground" aria-hidden="true" />
-          <input
+        {/* 搜索框（统一 primitives/Input density="mobile"） */}
+        <div className="relative flex shrink-0 items-center">
+          <Search
+            size={15}
+            className="pointer-events-none absolute left-3 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
             type="search"
-            className="m-auto-search__input"
+            density="mobile"
             value={query}
             placeholder={
               activeTab === 'jobs'
                 ? t('automation.searchJobsPlaceholder')
                 : t('automation.searchBlueprintsPlaceholder')
             }
+            aria-label={
+              activeTab === 'jobs'
+                ? t('automation.searchJobsPlaceholder')
+                : t('automation.searchBlueprintsPlaceholder')
+            }
             onChange={(e) => setQuery(e.currentTarget.value)}
+            className="pl-9"
           />
         </div>
 
-        {/* 多智能体头像轻筛选栏 */}
+        {/* 多智能体轻筛选栏 */}
         {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
-          <div className="m-auto-chips m-no-swipe" data-gesture-ignore="pan-x" data-testid="mobile-auto-profile-chips">
-            <button
-              type="button"
-              data-active={(snapshot.profileFilter || 'all') === 'all' ? 'true' : 'false'}
-              className="m-auto-chip"
-              onClick={() => actions.onSelectProfileFilter?.('all')}
-            >
-              {t('automation.allProfiles')}
-            </button>
-            {snapshot.profiles.map((p) => {
-              const label = p.displayName || p.id;
-              const active = (snapshot.profileFilter || 'all').toLowerCase() === p.id.toLowerCase();
-              const avatarHtml = renderBotAvatar(p.id, label, p.avatar, 16, 'circle');
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  data-active={active ? 'true' : 'false'}
-                  className="m-auto-chip m-auto-profile-pill"
-                  onClick={() => actions.onSelectProfileFilter?.(p.id)}
-                >
-                  <span
-                    className="flux-auto-avatar"
-                    aria-hidden="true"
-                    dangerouslySetInnerHTML={{ __html: avatarHtml }}
-                  />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
+          <div data-gesture-ignore="pan-x" className="m-no-swipe shrink-0">
+            <BotSelector
+              mode="filter"
+              variant="chips"
+              density="mobile"
+              profiles={botOptions}
+              value={snapshot.profileFilter || 'all'}
+              onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
+              includeAll
+              stripTestId="mobile-auto-profile-chips"
+              chipTestIdPrefix="mobile-auto-profile-chip"
+            />
           </div>
         ) : null}
 
-        {/* 筛选胶囊条 */}
-        <div className="m-auto-chips m-no-swipe" data-gesture-ignore="pan-x">
+        {/* 状态 / 分类筛选胶囊条 (>= 44px 热区 + 防误滑) */}
+        <div
+          className="scrollbar-none m-no-swipe flex shrink-0 items-center gap-2 overflow-x-auto"
+          data-gesture-ignore="pan-x"
+        >
           {activeTab === 'jobs'
-            ? STATUS_FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  data-active={statusFilter === f.id ? 'true' : 'false'}
-                  className="m-auto-chip"
-                  onClick={() => setStatusFilter(f.id)}
-                >
-                  {t(f.labelKey)}
-                </button>
-              ))
-            : BP_CATEGORIES.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  data-active={categoryFilter === c.id ? 'true' : 'false'}
-                  className="m-auto-chip"
-                  onClick={() => setCategoryFilter(c.id)}
-                >
-                  {t(c.labelKey)}
-                </button>
-              ))}
+            ? STATUS_FILTERS.map((f) => {
+                const active = statusFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    data-active={active ? 'true' : 'false'}
+                    onClick={() => setStatusFilter(f.id)}
+                    className={cn(
+                      'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border px-4 text-aux font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'border-border-strong bg-card-active text-foreground'
+                        : 'border-border-subtle bg-card text-muted-foreground hover:bg-card-hover',
+                    )}
+                  >
+                    {t(f.labelKey)}
+                  </button>
+                );
+              })
+            : BP_CATEGORIES.map((c) => {
+                const active = categoryFilter === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    data-active={active ? 'true' : 'false'}
+                    onClick={() => setCategoryFilter(c.id)}
+                    className={cn(
+                      'inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-full border px-4 text-aux font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'border-border-strong bg-card-active text-foreground'
+                        : 'border-border-subtle bg-card text-muted-foreground hover:bg-card-hover',
+                    )}
+                  >
+                    {t(c.labelKey)}
+                  </button>
+                );
+              })}
         </div>
 
-        {/* 主列表 */}
+        {/* 主列表（复用同一套 CronJobCard / BlueprintCard，移动端 density="mobile"） */}
         {activeTab === 'jobs' ? (
           snapshot.jobsState.status === 'loading' ? (
-            <div className="m-auto-empty">{t('automation.jobsLoading')}</div>
+            <EmptyState size="compact" title={t('automation.jobsLoading')} />
           ) : snapshot.jobsState.status === 'error' ? (
             <div className="m-bot-banner m-bot-banner--error" role="alert">
               <span className="m-bot-banner__text">{snapshot.jobsState.message}</span>
-              <button type="button" className="m-secondary-btn" onClick={actions.onRefresh}>
+              <Button type="button" variant="secondary" density="mobile" onClick={actions.onRefresh}>
                 {t('automation.retryBtn')}
-              </button>
+              </Button>
             </div>
           ) : jobs.length === 0 ? (
-            <div className="m-auto-empty-card">
-              <CalendarClock size={24} className="text-muted-foreground" aria-hidden="true" />
-              <p className="m-auto-empty-card__title">{t('automation.jobsEmptyTitle')}</p>
-              <p className="m-auto-empty-card__desc">{t('automation.jobsEmptyDesc')}</p>
-              <div className="m-auto-empty-card__actions">
-                <button
-                  type="button"
-                  className="m-secondary-btn"
-                  onClick={() => setTab('blueprints')}
-                >
-                  <Layers size={15} aria-hidden="true" />
-                  <span>{t('automation.browseBlueprintsBtn')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="m-primary-btn"
-                  disabled={!snapshot.gatewayConnected}
-                  onClick={() => onChangeOverlay({ kind: 'create' })}
-                >
-                  <Plus size={15} aria-hidden="true" />
-                  <span>{t('automation.newJobBtn')}</span>
-                </button>
-              </div>
-            </div>
+            <EmptyState
+              icon={<CalendarClock size={22} aria-hidden="true" />}
+              title={t('automation.jobsEmptyTitle')}
+              description={t('automation.jobsEmptyDesc')}
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    density="mobile"
+                    onClick={() => setTab('blueprints')}
+                  >
+                    <Layers size={15} aria-hidden="true" />
+                    {t('automation.browseBlueprintsBtn')}
+                  </Button>
+                  <Button
+                    type="button"
+                    density="mobile"
+                    disabled={!snapshot.gatewayConnected}
+                    onClick={() => onChangeOverlay({ kind: 'create' })}
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    {t('automation.newJobBtn')}
+                  </Button>
+                </>
+              }
+            />
           ) : filteredJobs.length === 0 ? (
-            <div className="m-auto-empty">{t('automation.jobsSearchEmpty')}</div>
+            <EmptyState size="compact" title={t('automation.jobsSearchEmpty')} />
           ) : (
-            <div className="m-auto-list">
+            <div className="flex flex-col border-t border-border-subtle">
               {filteredJobs.map((job) => {
                 const key = `${job.profile}::${job.jobId}`;
-                const runState = snapshot.runStatesByJobId[job.jobId];
-                const isRunningNow =
-                  runState?.phase === 'submitting' ||
-                  runState?.phase === 'queued' ||
-                  runState?.phase === 'running';
-                const busy = pendingSet.has(job.jobId);
-                const nextRel = formatRelativeFireLabel(job.nextRunAt);
                 return (
-                  <div
+                  <CronJobCard
                     key={key}
-                    role="button"
-                    tabIndex={0}
-                    data-testid={`mobile-cron-card-${job.jobId}`}
-                    className="m-auto-card"
-                    onClick={() => onChangeOverlay({ kind: 'detail', jobKey: key })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onChangeOverlay({ kind: 'detail', jobKey: key });
-                      }
+                    job={job}
+                    density="mobile"
+                    profileOption={profileById.get(job.profile.toLowerCase())}
+                    busy={pendingSet.has(job.jobId)}
+                    runState={snapshot.runStatesByJobId[job.jobId]}
+                    onSelect={() => onChangeOverlay({ kind: 'detail', jobKey: key })}
+                    onTogglePause={(target) => {
+                      void actions.onTogglePauseJob(target);
                     }}
-                  >
-                    <div className="m-auto-card__head">
-                      <div className="m-auto-card__title-wrap">
-                        <span
-                          className={cn(
-                            'size-2 shrink-0 rounded-full',
-                            job.status === 'error'
-                              ? 'bg-destructive'
-                              : job.enabled
-                                ? 'bg-success'
-                                : 'bg-muted-foreground',
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="m-auto-card__title">{job.name}</span>
-                      </div>
-                      <div
-                        className="flex shrink-0 items-center gap-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          className="m-icon-btn"
-                          disabled={busy || isRunningNow}
-                          aria-label={`${t('automation.runNowBtn')} ${job.name}`}
-                          onClick={() => {
-                            void actions.onRunJobNow(job);
-                          }}
-                        >
-                          {isRunningNow ? (
-                            <RefreshCw size={16} className="animate-spin text-primary" aria-hidden="true" />
-                          ) : (
-                            <Play size={16} aria-hidden="true" />
-                          )}
-                        </button>
-                        <Switch
-                          checked={job.enabled}
-                          disabled={busy}
-                          aria-label={
-                            job.enabled
-                              ? t('automation.pauseJobAria', { name: job.name })
-                              : t('automation.resumeJobAria', { name: job.name })
-                          }
-                          onCheckedChange={() => {
-                            void actions.onTogglePauseJob(job);
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="m-auto-card__meta">
-                      <span className="rounded-inner bg-secondary px-2 py-1 font-code text-caption text-foreground">
-                        {job.schedule || '—'}
-                      </span>
-                      <span className="text-caption text-secondary-foreground">
-                        {formatScheduleHuman(job.schedule)}
-                      </span>
-                      {(() => {
-                        const prof = profileById.get(job.profile.toLowerCase());
-                        const label = prof?.displayName || job.profile;
-                        const avatarHtml = renderBotAvatar(job.profile, label, prof?.avatar, 16, 'circle');
-                        return (
-                          <span className="flux-auto-profile-pill" data-testid="mobile-cron-profile-pill">
-                            <span
-                              className="flux-auto-avatar"
-                              aria-hidden="true"
-                              dangerouslySetInnerHTML={{ __html: avatarHtml }}
-                            />
-                            <span className="truncate">{label}</span>
-                          </span>
-                        );
-                      })()}
-                      {job.noAgent ? (
-                        <span className="inline-flex items-center gap-1 rounded-inner bg-secondary px-2 py-1 text-micro text-secondary-foreground">
-                          <Terminal size={10} aria-hidden="true" />
-                          {t('automation.modeScriptOnly')}
-                        </span>
-                      ) : job.script || job.monitorScript ? (
-                        <span className="inline-flex items-center gap-1 rounded-inner bg-secondary px-2 py-1 text-micro text-secondary-foreground">
-                          <FileCode2 size={10} aria-hidden="true" />
-                          {t('automation.modeScriptAgent')}
-                        </span>
-                      ) : null}
-                    </div>
-
-                    {job.promptPreview ? (
-                      <p className="m-auto-card__desc">{job.promptPreview}</p>
-                    ) : null}
-
-                    <div className="m-auto-card__foot">
-                      {job.status === 'error' ? (
-                        <span className="inline-flex min-w-0 items-center gap-1 text-caption text-destructive">
-                          <AlertCircle size={12} className="shrink-0" aria-hidden="true" />
-                          <span className="truncate">{job.lastError || job.lastFireError || t('automation.statusError')}</span>
-                        </span>
-                      ) : (
-                        <span className="text-caption text-muted-foreground">
-                          {job.enabled && nextRel ? nextRel : t('automation.statusPaused')}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                    onRunNow={(target) => {
+                      void actions.onRunJobNow(target);
+                    }}
+                  />
                 );
               })}
             </div>
           )
         ) : filteredBlueprints.length === 0 ? (
-          <div className="m-auto-empty">{t('automation.blueprintsEmpty')}</div>
+          <EmptyState size="compact" title={t('automation.blueprintsEmpty')} />
         ) : (
-          <div className="m-auto-list">
-            {filteredBlueprints.map((bp) => {
-              const bpText = resolveBlueprintText(bp);
-              return (
-                <div
-                  key={bp.slug}
-                  data-testid={`mobile-bp-card-${bp.slug}`}
-                  className="m-auto-card"
-                >
-                  <div className="m-auto-card__head">
-                    <div className="m-auto-card__title-wrap">
-                      <span className="m-auto-card__title">{bpText.title}</span>
-                    </div>
-                    <span className="rounded-full bg-secondary px-2 py-1 text-micro text-secondary-foreground">
-                      {bp.origin === 'gateway' ? t('automation.originGateway') : t('automation.originBuiltin')}
-                    </span>
-                  </div>
-                  <p className="m-auto-card__desc">{bpText.description}</p>
-                  <div className="m-auto-card__foot">
-                    <span className="inline-flex items-center gap-1 font-code text-caption text-muted-foreground">
-                      <Clock size={12} aria-hidden="true" />
-                      {formatScheduleHuman(bp.defaultSchedule)}
-                    </span>
-                    <button
-                      type="button"
-                      className="m-auto-cta-btn"
-                      data-testid={`mobile-bp-launch-${bp.slug}`}
-                      onClick={() => onChangeOverlay({ kind: 'launch', blueprint: bp })}
-                    >
-                      {t('automation.useBlueprintBtn')}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="flex flex-col border-t border-border-subtle">
+            {filteredBlueprints.map((bp) => (
+              <BlueprintCard
+                key={bp.slug}
+                blueprint={bp}
+                density="mobile"
+                onLaunch={(picked) => onChangeOverlay({ kind: 'launch', blueprint: picked })}
+              />
+            ))}
           </div>
         )}
       </div>

@@ -25,7 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO_ROOT, listSourceFiles, readSource, shortHash } from './lib/scanner.mjs';
-import { changedFiles } from './lib/changed.mjs';
+import { changedFiles, readAddedLines } from './lib/changed.mjs';
 import { listAllTestAndHelperFiles } from './lib/test-targets.mjs';
 import { RULES } from './rules.mjs';
 import {
@@ -117,6 +117,9 @@ function resolveTargets() {
 const CSS_SCAN_TARGETS = [
   'packages/ui/src/styles/conversation.css',
   'packages/ui/src/styles/status-pod.css',
+  'packages/ui/src/styles/automation.css',
+  'packages/ui/src/styles/mobile-shell.css',
+  'packages/ui/src/styles/constellation.css',
   'packages/desktop/src/renderer/styles.css',
 ];
 
@@ -183,6 +186,7 @@ function saveBaseline(violations) {
 /* ---------------- 执行 ---------------- */
 function run() {
   const targets = resolveTargets();
+  const addedLinesMap = readAddedLines({ stagedOnly: flags.staged });
   const baseline = loadBaseline();
   const frozenPool = { ...baseline.entries };
 
@@ -195,6 +199,7 @@ function run() {
     try {
       // 当处于 --staged 模式时，强制通过 Git Index (git show :<file>) 流式抽取暂存快照
       const parsed = makeScanCtx(file, { fromIndex: flags.staged });
+      parsed.addedLines = addedLinesMap?.get(file) ?? null;
       // warnings 通道用于「必须可见但不阻断」的已登记偏差
       ctx = parsed;
     } catch (err) {
@@ -234,6 +239,7 @@ function run() {
     let ctx;
     try {
       ctx = makeScanCtx(file, { fromIndex: flags.staged });
+      ctx.addedLines = addedLinesMap?.get(file) ?? null;
     } catch (err) {
       console.error(warnLine(`无法读取 ${file}: ${err.message}`));
       continue;

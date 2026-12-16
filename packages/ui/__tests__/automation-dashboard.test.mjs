@@ -25,6 +25,7 @@ import {
 } from '../dist/index.js';
 import { buildMobileHomeModel } from '../dist/components-react/mobile/mobileShellModel.js';
 import { buildGroupedLeftRailModel } from '../dist/components-react/groupedLeftRailModel.js';
+import { Select } from '../dist/components-react/primitives/Select.js';
 
 function makeSampleJob(overrides = {}) {
   return {
@@ -422,8 +423,8 @@ test('CronJobCard, CronJobDetailPanel, CronJobCreateDialog, BlueprintCard, and B
       onRunNow: () => {},
     }),
   );
-  assert.match(completedCardHtml, /尚未执行/);
-  assert.match(completedCardHtml, /剩余 2 次/);
+  assert.match(completedCardHtml, /已暂停/);
+  assert.match(completedCardHtml, /自定义表达式/);
 
   for (const phase of ['submitting', 'queued', 'completed', 'failed', 'cancelled']) {
     const dHtml = renderToStaticMarkup(
@@ -943,6 +944,9 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
     if (typeof elType === 'symbol') {
       return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
     }
+    if (elType === Select) {
+      return node;
+    }
     if (elType && typeof elType === 'object' && (elType.$$typeof === Symbol.for('react.context') || elType.$$typeof === Symbol.for('react.provider'))) {
       const ctx = elType._context ?? elType;
       const prevVal = ctx._currentValue;
@@ -1014,6 +1018,7 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
   tree = renderDash();
   assert.ok(findAll(tree, (n) => n.props?.['data-testid'] === 'automation-docked-back-btn').length === 1);
   findAll(tree, (n) => n.props?.['data-testid'] === 'automation-docked-back-btn')[0].props.onClick();
+  tree = renderDash();
   findAll(tree, (n) => n.props?.['data-testid'] === 'automation-fullscreen-btn')[0].props.onClick();
   tree = renderDash();
   assert.deepEqual(calls, [['filter', 'all'], ['filter', 'ops'], ['fs', true]]);
@@ -1109,7 +1114,10 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
   findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-run-btn-j-null-next')[0].props.onClick();
   const fakeClickEvt = { isPropagationStopped: () => false, stopPropagation() {}, defaultPrevented: false, preventDefault() {} };
   findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-toggle-j-null-next')[0].props.onClick(fakeClickEvt);
-  findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-filter-all')[0].props.onClick();
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'automation-status-filter')[0].props.onChange('paused');
+  dTree = renderDashExtra({ profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
+  findAll(dTree, (n) => n.props?.['data-testid'] === 'automation-status-filter')[0].props.onChange('all');
+  dTree = renderDashExtra({ profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
   const cardBtn = findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-job-card-j-null-next')[0];
   cardBtn.props.onClick();
   dTree = renderDashExtra({ profiles: [{ id: 'default', displayName: 'Default' }, { id: 'ops', displayName: '' }] });
@@ -1121,8 +1129,8 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
   findAll(dTree, (n) => n.props?.['data-testid'] === 'cron-job-card-j-null-next')[0].props.onClick();
   // Switch to blueprints tab and filter non-'all' category
   dTree = renderDashExtra({ activeTab: 'blueprints' });
-  const engineeringCat = findAll(dTree, (n) => n.props?.['data-testid'] === 'bp-cat-engineering')[0];
-  engineeringCat.props.onClick();
+  const engineeringCat = findAll(dTree, (n) => n.props?.['data-testid'] === 'automation-category-filter')[0];
+  engineeringCat.props.onChange('engineering');
   dTree = renderDashExtra({ activeTab: 'blueprints' });
 
   // MobileAutomationScreen without actions.onSelectTab (localTab) & profile chips / card actions
@@ -1243,6 +1251,9 @@ test('AutomationDashboard toggles isOpen true -> false -> true without React hoo
     const elType = node.type;
     if (typeof elType === 'symbol') {
       return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
+    }
+    if (elType === Select) {
+      return node;
     }
     if (elType && typeof elType === 'object' && (elType.$$typeof === Symbol.for('react.context') || elType.$$typeof === Symbol.for('react.provider'))) {
       const ctx = elType._context ?? elType;

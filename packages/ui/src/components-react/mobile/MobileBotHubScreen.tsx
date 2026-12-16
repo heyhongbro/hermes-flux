@@ -38,7 +38,7 @@ import { t } from '../../i18n/index.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import type { LeftRailProfile } from '../leftRailModel.js';
 import type { BotRosterEntry, SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
-import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';
+import { GatewayScopeGuard, GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
 import {
   computeSoulLineCount,
   countEnabledCapabilities,
@@ -382,13 +382,21 @@ export function MobileBotHubScreen({
     <div className="m-bot-hub" data-testid="mobile-bot-hub">
       <div className="m-bot-hub__scroll">
         <div className="flux-settings m-settings-embedded-panel">
-          <SettingsGatewayScopeBar
+          <GatewaySwitcher
             gateways={settingsSnapshot.gateways}
             selectedGatewayId={selectedGatewayId}
             onSelectGateway={settingsActions.onSelectSettingsGateway}
+            variant="bar"
+            density="mobile"
+            selectClassName="m-settings-scope-select max-w-56"
+          />
+          <GatewayScopeGuard
+            gateways={settingsSnapshot.gateways}
+            selectedGatewayId={selectedGatewayId}
             onConnectGateway={settingsActions.onConnectGatewayInstance}
             onToggleGatewayEnabled={settingsActions.onToggleGatewayEnabled}
             onOpenGatewaySettings={onOpenSettingsGateway}
+            density="mobile"
           >
             {showOfflineBanner ? (
           <button
@@ -625,7 +633,7 @@ export function MobileBotHubScreen({
             </MobileMenuCard>
           </MobileMenuGroup>
         </div>
-          </SettingsGatewayScopeBar>
+          </GatewayScopeGuard>
         </div>
       </div>
 

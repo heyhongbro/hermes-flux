@@ -105,7 +105,7 @@ test('GeneralSettingsPanel 与 MobileSettingsPage 均暴露工作台展示开关
   }
 
   const mobileChanges = [];
-  const mobileDriver = createHookDriver();
+  const mobileDriver = createHookDriver({}, { shallowComponents: [Switch] });
   const mobileMount = mobileDriver.mount(() =>
     React.createElement(MobileSettingsPage, {
       open: true,
@@ -140,12 +140,14 @@ test('GeneralSettingsPanel 与 MobileSettingsPage 均暴露工作台展示开关
   );
   const mobileSwitch = findByTestId(mobileMount.tree, 'mobile-org-show-gateway-badge-switch');
   assert.ok(mobileSwitch);
-  assert.equal(mobileSwitch.props['aria-checked'], false);
-  mobileSwitch.props.onClick();
+  assert.equal(mobileSwitch.props.checked, false);
+  assert.equal(mobileSwitch.props.density, 'mobile');
+  mobileSwitch.props.onCheckedChange(true);
   const mobileSubtitleSwitch = findByTestId(mobileMount.tree, 'mobile-org-show-row-subtitle-switch');
   assert.ok(mobileSubtitleSwitch);
-  assert.equal(mobileSubtitleSwitch.props['aria-checked'], true);
-  mobileSubtitleSwitch.props.onClick();
+  assert.equal(mobileSubtitleSwitch.props.checked, true);
+  assert.equal(mobileSubtitleSwitch.props.density, 'mobile');
+  mobileSubtitleSwitch.props.onCheckedChange(false);
   assert.deepEqual(mobileChanges, [{ showGatewayBadge: true }, { showRowSubtitle: false }]);
   mobileMount.unmount();
 });

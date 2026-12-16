@@ -1,231 +1,31 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, ChevronRight, Pencil, Search, X } from 'lucide-react';
-import { resolveProviderVendorId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
-import { selectTriggerVariants } from '../../lib/selectTrigger.js';
-import { describeModelVendorIcon, describeVendorIcon, type VendorIconDescriptor } from '../../lib/vendorIcon.js';
-import { presentModel, type ModelPresentation } from '../../lib/modelPresentation.js';
+import { selectTriggerVariants } from '../patterns/selectTrigger.js';
+import { presentModel } from '../../lib/modelPresentation.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives/Menu.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 
-/** 共享 `.vendor-icon` 五态 DOM 渲染内核，供模型维度与厂商维度共用，避免重复拼装。 */
-function VendorIconView({
-  icon,
-  className = 'text-muted-foreground',
-  suppressBadge = false,
-}: {
-  icon: VendorIconDescriptor;
-  className?: string;
-  suppressBadge?: boolean;
-}): React.ReactElement | null {
-  const classes = ['vendor-icon', className].filter(Boolean).join(' ');
-  const boxStyle: React.CSSProperties = { width: icon.size, height: icon.size };
+import {
+  handleModelSearchKeyDown,
+  ModelOptionRow,
+  ModelVendorIcon,
+  ProviderVendorIcon,
+  type ModelSearchKeyEvent,
+} from '../patterns/ModelSelector.js';
 
-  if (icon.variant === 'badge') {
-    if (suppressBadge) return null;
-    return (
-      <span className={`${classes} vendor-icon--badge`} style={boxStyle} aria-hidden="true">
-        {icon.badgeLetter}
-      </span>
-    );
-  }
-
-  // SAFETY: CSS 自定义属性不在 React.CSSProperties 的类型面内；值来自已判定的厂商资产路径，
-  // 不含用户输入，也不需要运行时转义。
-  const monoSrc = { '--vendor-icon-src': `url('${icon.monoSrc}')` } as React.CSSProperties;
-  const mono = <span className="vendor-icon__mono" style={monoSrc} />;
-  const color = (
-    <img
-      className="vendor-icon__color"
-      src={icon.colorSrc}
-      alt=""
-      width={icon.size}
-      height={icon.size}
-      draggable={false}
-      decoding="async"
-    />
-  );
-
-  if (icon.variant === 'mono') {
-    return <span className={classes} style={boxStyle} aria-hidden="true">{mono}</span>;
-  }
-  if (icon.variant === 'color') {
-    return <span className={classes} style={boxStyle} aria-hidden="true">{color}</span>;
-  }
-  const dualClass = icon.variant === 'dual-inverse' ? 'vendor-icon--dual vendor-icon--dual-inverse' : 'vendor-icon--dual';
-  return (
-    <span className={`${classes} ${dualClass}`} style={boxStyle} aria-hidden="true">
-      {color}
-      {mono}
-    </span>
-  );
-}
-
-/**
- * 模型厂商图标（React 版）。
- *
- * 【设计意图 (Why)】
- *   与输入舱模型切换器必须是**同一个图标**：设置页曾经用 lucide 通用描边图形
- *   （Anthropic = 大脑、OpenAI = 闪电）冒充品牌，用户认不出是哪家。现在两条渲染路径
- *   共用 `describeModelVendorIcon` 的判定与 lobe 品牌资产，只差一层 DOM 表达。
- *
- * 【约束与规则 (Rules)】
- *   1. 资产路径相对渲染产物根目录（desktop 构建会把 `icons/lobe` 拷进 dist/renderer）；
- *   2. 判不出厂商时渲染首字母 badge，绝不返回 null 让行首塌陷；
- *   3. 图形只做装饰，`aria-hidden`；可读名由相邻文本承担，`title` 只放厂商展示名。
- */
-export function ModelVendorIcon({
-  modelId,
-  providerName = '',
-  // 与输入舱模型列表行同档 14px（触发按钮是 16px）；行内图标必须比模型名退后一层。
-  size = 14,
-  className = 'text-muted-foreground',
-}: {
-  modelId: string;
-  providerName?: string;
-  size?: number;
-  className?: string;
-}): React.ReactElement {
-  const icon = describeModelVendorIcon(modelId, providerName, { size });
-  return <VendorIconView icon={icon} className={className} /> as React.ReactElement;
-}
-
-/**
- * 提供商/厂商维度图标（React 版，对齐 InputDock 分组标题的厂商识别规范）。
- */
-export function ProviderVendorIcon({
-  providerSlug,
-  providerName = '',
-  size = 14,
-  className = 'text-muted-foreground',
-  suppressBadge = false,
-}: {
-  providerSlug: string;
-  providerName?: string;
-  size?: number;
-  className?: string;
-  suppressBadge?: boolean;
-}): React.ReactElement | null {
-  const vendorId = resolveProviderVendorId(providerSlug, providerName);
-  const icon = describeVendorIcon({
-    vendorId,
-    label: providerName || providerSlug,
-    size,
-  });
-  return <VendorIconView icon={icon} className={className} suppressBadge={suppressBadge} />;
-}
-
-/**
- * 一行模型：图标 + 计算后的完整可读名。
- *
- * 【设计意图 (Why)】
- *   模型选择器、查看模型弹框、端点编辑下拉共用这一行，名字与图形的解析只做一次。
- *   裸 ID 永远不出现在可见文本里，只在写回时使用。
- *
- * 【规则】不再额外渲染变体/量化/上下文标签：`name` 已经把 ID 里的尾部标签全部拼回，
- *   再挂一枚 `Fast` 会出现 `Opus 4.8 Fast Fast` 的重复。标签只作为名字的视觉强调时
- *   才有意义，而这里没有独立的强调位，所以只保留一份完整名字。
- */
-export function ModelOptionRow({
-  modelId,
-  providerName,
-  current,
-  selected,
-  size = 'compact',
-}: {
-  modelId: string;
-  providerName: string;
-  current?: boolean;
-  selected?: boolean;
-  /** 列表密度：`compact` 用于普通下拉菜单；`comfortable` 用于独立弹窗主内容与等宽下拉项。 */
-  size?: 'compact' | 'comfortable';
-}): React.ReactElement {
-  const view: ModelPresentation = presentModel(modelId, providerName);
-  const nameClass = size === 'comfortable' ? 'text-body font-medium' : 'text-aux';
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-2">
-      <ModelVendorIcon modelId={modelId} providerName={providerName} />
-      <span className={`min-w-0 flex-1 truncate ${nameClass} text-foreground`}>{view.name}</span>
-      {current ? <span className="shrink-0 text-micro text-success">{t('settings.providerCurrent')}</span> : null}
-      {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2.2} /> : null}
-    </span>
-  );
-}
-
-export interface ModelSearchKeyEvent {
-  key: string;
-  shiftKey?: boolean;
-  preventDefault: () => void;
-  stopPropagation: () => void;
-  currentTarget: {
-    closest: (selector: string) => {
-      querySelectorAll: (selector: string) => ArrayLike<{ focus?: () => void }>;
-    } | null;
-  };
-}
-
-/**
- * 隔离并接管下拉搜索输入框的键盘事件。
- *
- * 【设计意图 (Why)】
- *   模型数量较多时在 DropdownMenu 内部提供实时搜索框；必须兼顾“打字输入不被菜单抢焦”和“箭头/Tab 顺滑切回候选列表”。
- *
- * 【防范的历史坑 (Pitfall)】
- *   1. 若仅过滤不拦截字符键，Radix `MenuContent` 会触发 `handleTypeaheadSearch` 把输入劫持为首字母 jump；
- *   2. 若对 `Tab` 不做 `stopPropagation()`，Radix `MenuContent` 会显式调用 `event.preventDefault()` 吞噬 `Tab`，
- *      叠加 `modal` FocusScope 会把键盘焦点永久锁死在输入框里。
- *
- * 【约束与规则 (Rules)】
- *   1. `Escape` 完全放行（不调 `stopPropagation`/`preventDefault`），由 Radix DismissableLayer 关窗回焦触发按钮；
- *   2. `ArrowDown` 或正向 `Tab` 聚焦首个可用 `[role="menuitem"]` / `[role="menuitemradio"]`；无候选且按 `Tab` 时关窗；
- *   3. `ArrowUp` 聚焦最后一个可用菜单项；`Shift+Tab` 关窗离开菜单；其它字符与编辑键只做 `stopPropagation()`。
- */
-export function handleModelSearchKeyDown(
-  event: ModelSearchKeyEvent,
-  options: { closeMenu: () => void },
-): void {
-  const queryItems = (): ArrayLike<{ focus?: () => void }> =>
-    event.currentTarget
-      .closest('[data-radix-menu-content]')
-      ?.querySelectorAll('[role="menuitem"]:not([data-disabled]), [role="menuitemradio"]:not([data-disabled])') ?? [];
-
-  if (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey)) {
-    event.preventDefault();
-    event.stopPropagation();
-    const items = queryItems();
-    if (items.length > 0) {
-      items[0].focus?.();
-    } else if (event.key === 'Tab') {
-      options.closeMenu();
-    }
-    return;
-  }
-  if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    event.stopPropagation();
-    const items = queryItems();
-    if (items.length > 0) {
-      items[items.length - 1].focus?.();
-    }
-    return;
-  }
-  // 正向 Tab（!event.shiftKey）已在上方提前 return，因此到达此处的 Tab 必为 Shift+Tab。
-  if (event.key === 'Tab') {
-    event.preventDefault();
-    event.stopPropagation();
-    options.closeMenu();
-    return;
-  }
-  // Esc 交由 Radix DismissableLayer 栈分层关闭，其余字符/编辑键仅阻断冒泡以防触发菜单首字母定位。
-  if (event.key !== 'Escape') {
-    event.stopPropagation();
-  }
-}
+export {
+  handleModelSearchKeyDown,
+  ModelOptionRow,
+  ModelVendorIcon,
+  ProviderVendorIcon,
+  type ModelSearchKeyEvent,
+};
 
 /**
  * 端点表单的默认模型选择器（可输入 + 等宽可搜索下拉）。
@@ -349,13 +149,15 @@ export function ModelPickerField({
           >
             <div className="flex items-center gap-2 rounded-panel surface-inset px-3">
               <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-              <input
+              <Input
+                variant="ghost"
+                size="sm"
                 type="text"
                 value={query}
                 placeholder={t('settings.providerModelSearchPlaceholder')}
                 aria-label={t('settings.providerModelSearchPlaceholder')}
                 onChange={(event) => setQuery(event.target.value)}
-                className="h-8 min-w-0 flex-1 bg-transparent text-aux text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="min-w-0 flex-1 px-0 text-aux"
               />
               {query ? (
                 <button
@@ -572,13 +374,15 @@ export function ModelPickerDialog({
           {showSearch ? (
             <div className="flex shrink-0 items-center gap-2 rounded-panel surface-inset px-3">
               <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-              <input
+              <Input
+                variant="ghost"
+                size="sm"
                 type="text"
                 value={query}
                 placeholder={t('settings.providerModelSearchPlaceholder')}
                 aria-label={t('settings.providerModelSearchPlaceholder')}
                 onChange={(event) => setQuery(event.target.value)}
-                className="h-8 min-w-0 flex-1 bg-transparent text-aux text-foreground placeholder:text-muted-foreground focus:outline-none"
+                className="min-w-0 flex-1 px-0 text-aux"
               />
               {query ? (
                 <button
@@ -958,15 +762,17 @@ export function GroupedModelSelect({
               <div className="flex shrink-0 items-center gap-2">
                 <div className="flex min-w-0 flex-1 items-center gap-2 rounded-panel surface-inset px-3">
                   <Search aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-                  <input
+                  <Input
                     ref={searchRef}
+                    variant="ghost"
+                    size="sm"
                     type="text"
                     value={query}
                     data-grouped-model-search="true"
                     placeholder={labels.searchPlaceholder}
                     aria-label={labels.searchPlaceholder}
                     onChange={(event) => setQuery(event.target.value)}
-                    className="h-8 min-w-0 flex-1 bg-transparent text-aux text-foreground placeholder:text-muted-foreground focus:outline-none"
+                    className="h-8 min-w-0 flex-1 text-aux focus:outline-none"
                   />
                   {query ? (
                     <Tooltip content={t('rail.clearSearch')} placement="top">

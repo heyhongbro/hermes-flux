@@ -8,6 +8,7 @@ import {
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { BotSelector } from '../patterns/BotSelector.js';
 import { Button } from '../primitives/Button.js';
 import {
   Dialog,
@@ -16,7 +17,6 @@ import {
   DialogTitle,
 } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
-import { Select } from '../primitives/Select.js';
 import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { formatCompactTimestamp, formatScheduleHuman } from './scheduleLabels.js';
@@ -55,11 +55,13 @@ export function CronJobCreateForm({
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
 
-  const profileOptions = React.useMemo(
+  const density = mobile ? 'mobile' : 'desktop';
+  const botOptions = React.useMemo(
     () =>
       (profiles.length > 0 ? profiles : [{ id: 'default', displayName: 'default' }]).map((p) => ({
-        value: p.id,
-        label: p.displayName || p.id,
+        id: p.id,
+        displayName: p.displayName || p.id,
+        avatar: p.avatar,
       })),
     [profiles],
   );
@@ -112,6 +114,7 @@ export function CronJobCreateForm({
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldName')}</span>
           <Input
+            density={density}
             data-testid="cron-create-name"
             value={name}
             placeholder={t('automation.fieldNamePlaceholder')}
@@ -127,10 +130,14 @@ export function CronJobCreateForm({
 
         <div className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldProfile')}</span>
-          <Select
+          <BotSelector
+            mode="single"
+            variant="select"
+            density={density}
+            includeAll={false}
             ariaLabel={t('automation.fieldProfile')}
+            profiles={botOptions}
             value={profile}
-            groups={[{ label: '', options: profileOptions }]}
             onChange={setProfile}
             className="w-full"
           />
@@ -153,7 +160,7 @@ export function CronJobCreateForm({
                 }}
                 className={cn(
                   'rounded-full border px-3 py-1 text-caption transition-colors',
-                  mobile ? 'min-h-9' : 'min-h-7',
+                  mobile ? 'min-h-11' : 'min-h-7',
                   active
                     ? 'border-primary-border bg-primary-subtle font-medium text-foreground'
                     : 'border-border-subtle bg-secondary text-secondary-foreground hover:bg-card-hover',
@@ -165,6 +172,7 @@ export function CronJobCreateForm({
           })}
         </div>
         <Input
+          density={density}
           data-testid="cron-create-schedule"
           className="font-code"
           value={schedule}
@@ -216,6 +224,7 @@ export function CronJobCreateForm({
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldDeliver')}</span>
           <Input
+            density={density}
             data-testid="cron-create-deliver"
             value={deliver}
             placeholder={t('automation.fieldDeliverPlaceholder')}
@@ -226,6 +235,7 @@ export function CronJobCreateForm({
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldRepeat')}</span>
           <Input
+            density={density}
             data-testid="cron-create-repeat"
             type="number"
             min={1}
@@ -247,7 +257,7 @@ export function CronJobCreateForm({
           <span className="text-aux font-medium text-foreground">{t('automation.fieldContinuity')}</span>
           <span className="text-caption text-muted-foreground">{t('automation.fieldContinuityHint')}</span>
         </div>
-        <Switch checked={continuity} onCheckedChange={setContinuity} />
+        <Switch density={density} checked={continuity} onCheckedChange={setContinuity} />
       </div>
 
       {submitError ? (
