@@ -574,7 +574,15 @@ test('短模型名收敛、模型列表归一化、轮播拖拽物理与子代�
     ],
   );
   assert.deepEqual(buildMobileModelPickerItems([], [], 'only-selected'), [
-    { key: ':only-selected', id: 'only-selected', label: 'only-selected', active: true, unavailable: false },
+    {
+      key: ':only-selected',
+      id: 'only-selected',
+      label: 'only-selected',
+      active: true,
+      unavailable: false,
+      reasoningSupported: true,
+      reasoningCanDisable: true,
+    },
   ]);
   assert.deepEqual(buildMobileModelPickerItems([], [], ''), []);
 

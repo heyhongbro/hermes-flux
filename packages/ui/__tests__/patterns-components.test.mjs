@@ -9,6 +9,7 @@ import {
   FilterTabs,
   GatewayScopeGuard,
   GatewaySwitcher,
+  HorizontalSourceRail,
   Input,
   ModelOptionRow,
   ModelSelector,
@@ -374,6 +375,39 @@ test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/
     }),
   );
   assert.match(menuClosedHtml, /data-testid="model-selector-trigger"/);
+  assert.match(menuClosedHtml, /data-model-trigger="true"/);
+  assert.match(menuClosedHtml, /lucide-chevrons-up-down/);
+
+  let pickedRail = '';
+  const railHtml = renderToStaticMarkup(
+    React.createElement(HorizontalSourceRail, {
+      'dataTestId': 'test-source-rail',
+      ariaLabel: 'Provider Rail',
+      activeId: 'openai',
+      items: [
+        { id: 'all', label: 'All', count: 5 },
+        { id: 'openai', label: 'OpenAI', count: 3, providerSlug: 'openai', providerName: 'OpenAI' },
+        { id: 'anthropic', label: 'Anthropic', count: 2, providerSlug: 'anthropic', providerName: 'Anthropic' },
+      ],
+      onSelect: (id) => { pickedRail = id; },
+    }),
+  );
+  assert.match(railHtml, /data-testid="test-source-rail"/);
+  assert.match(railHtml, /model-source-rail__fade--right/);
+  const railDriver = createHookDriver();
+  const railMount = railDriver.mount(() =>
+    React.createElement(HorizontalSourceRail, {
+      items: [
+        { id: 'all', label: 'All', count: 5 },
+        { id: 'anthropic', label: 'Anthropic', count: 2 },
+      ],
+      activeId: 'all',
+      onSelect: (id) => { pickedRail = id; },
+    }),
+  );
+  findAll(railMount.tree, (n) => n.type === 'button')[1].props.onClick();
+  assert.equal(pickedRail, 'anthropic');
+  railMount.unmount();
 
   const iconHtml = renderToStaticMarkup(
     React.createElement(React.Fragment, null,

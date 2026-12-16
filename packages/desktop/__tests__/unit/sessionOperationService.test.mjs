@@ -253,6 +253,112 @@ test('SessionOperationService - 核心生命周期与状态切换测试', async 
     assert.equal(state.reasoningLevel, 'high', '客户端思考级别状态仍应正确记录');
   });
 
+  await t.test('6e. switchModel / switchReasoning: 按 (provider, modelId) 独立记忆，互不覆盖', async () => {
+    const { deps, state, rpcCalls } = createMockDeps();
+    state.activeSessionId = 'sess-1';
+    state.activeFocus = { type: 'bot', botName: 'default' };
+    state.modelCatalog = [
+      {
+        id: 'claude-sonnet-4.6',
+        providerSlug: 'anthropic',
+        providerName: 'Anthropic',
+        name: 'Claude Sonnet 4.6',
+        displayName: 'Claude Sonnet 4.6',
+        variant: '',
+        quant: '',
+        context: '',
+        route: '',
+        date: '',
+        vendor: 'Anthropic',
+        vendorId: 'anthropic',
+        featured: false,
+        unavailable: false,
+        capabilities: { fast: false, reasoning: true, can_disable_reasoning: true },
+      },
+      {
+        id: 'gpt-5.4',
+        providerSlug: 'openai',
+        providerName: 'OpenAI',
+        name: 'GPT-5.4',
+        displayName: 'GPT-5.4',
+        variant: '',
+        quant: '',
+        context: '',
+        route: '',
+        date: '',
+        vendor: 'OpenAI',
+        vendorId: 'openai',
+        featured: false,
+        unavailable: false,
+        capabilities: { fast: false, reasoning: true, can_disable_reasoning: true },
+      },
+      {
+        id: 'claude-haiku-4.5',
+        providerSlug: 'anthropic',
+        providerName: 'Anthropic',
+        name: 'Claude Haiku 4.5',
+        displayName: 'Claude Haiku 4.5',
+        variant: '',
+        quant: '',
+        context: '',
+        route: '',
+        date: '',
+        vendor: 'Anthropic',
+        vendorId: 'anthropic',
+        featured: false,
+        unavailable: false,
+        capabilities: { fast: true, reasoning: false, can_disable_reasoning: true },
+      },
+      {
+        id: 'o3-pro',
+        providerSlug: 'openai',
+        providerName: 'OpenAI',
+        name: 'o3-pro',
+        displayName: 'o3-pro',
+        variant: '',
+        quant: '',
+        context: '',
+        route: '',
+        date: '',
+        vendor: 'OpenAI',
+        vendorId: 'openai',
+        featured: false,
+        unavailable: false,
+        capabilities: { fast: false, reasoning: true, can_disable_reasoning: false },
+      },
+    ];
+    const service = createSessionOperationService(deps);
+
+    await service.switchModel('claude-sonnet-4.6', 'anthropic');
+    await service.switchReasoning('none');
+    assert.equal(state.reasoningLevel, 'none');
+
+    // 切到 GPT-5.4 后不得继承上一个模型的 none，应恢复自身默认 default
+    await service.switchModel('gpt-5.4', 'openai');
+    assert.equal(state.reasoningLevel, 'default');
+    await service.switchReasoning('max');
+    assert.equal(state.reasoningLevel, 'max');
+
+    // 切回 Claude Sonnet 4.6 自动还原其专属 none
+    await service.switchModel('claude-sonnet-4.6', 'anthropic');
+    assert.equal(state.reasoningLevel, 'none');
+    const lastReasoningCall = rpcCalls.filter((c) => c.method === 'config.set' && c.params?.key === 'reasoning').at(-1);
+    assert.equal(lastReasoningCall?.params?.value, 'off');
+
+    // 切到不支持思考的模型：强制 none 且不再向网关写 reasoning
+    await service.switchModel('claude-haiku-4.5', 'anthropic');
+    assert.equal(state.reasoningLevel, 'none');
+    const callsBeforeUnsupported = rpcCalls.length;
+    await service.switchReasoning('high');
+    assert.equal(rpcCalls.length, callsBeforeUnsupported);
+    assert.equal(state.reasoningLevel, 'none');
+
+    // 切到强制思考模型：尝试设 none 自动夹取到 default
+    await service.switchModel('o3-pro', 'openai');
+    await service.switchReasoning('none');
+    assert.equal(state.reasoningLevel, 'default');
+  });
+
   await t.test('6b. switchModel 落盘抛错不得中断 render 与模型切换（P-032）', async () => {
     // 【杀伤力】把 safeSetItem 换回裸 storage.setItem，QuotaExceededError 会冒泡并跳过 render。
     const { deps, state, rendered } = createMockDeps();

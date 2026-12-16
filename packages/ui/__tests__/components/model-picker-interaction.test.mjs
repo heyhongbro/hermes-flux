@@ -338,6 +338,6 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
     const html = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG });
     assert.equal((html.match(/class="model-option__cascade"/g) ?? []).length, 0, '模型行不得残留侧边级联箭头');
     const css = fs.readFileSync(new URL('../../src/styles/conversation.css', import.meta.url), 'utf8');
-    assert.match(css, /\.reasoning-scrub\s*\{[^}]*height:\s*48px/, '思考深度推拉区必须保持 48px 克制高度');
+    assert.match(css, /\.reasoning-scrub__body\s*\{[^}]*height:\s*44px/, '思考深度推拉区轨道体必须保持 44px 克制高度');
   });
 });

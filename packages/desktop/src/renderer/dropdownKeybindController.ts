@@ -18,9 +18,13 @@
  */
 
 import {
+  getMountedReasoningDepthScrubber,
+  mountHorizontalSourceRailDom,
   mountReasoningDepthScrubber,
   reasoningLevelLabel,
   renderModelPickerTree,
+  renderModelSourceRail,
+  resolveDockModelCapability,
   type ReasoningDepthScrubberHandle,
   type RenderInputDockSnapshot,
   type SettingsSectionId,
@@ -74,6 +78,7 @@ export function createDropdownKeybindController(
   let reasoningScrubberHandle: ReasoningDepthScrubberHandle | null = null;
   let reasoningScrubberRoot: HTMLElement | null = null;
   let modelFilterTab: 'all' | 'fav' | 'recent' = 'all';
+  let modelProviderFilter: string | null = null;
 
   let keydownCleanup: (() => void) | null = null;
   let outsideClickCleanup: (() => void) | null = null;
@@ -87,6 +92,11 @@ export function createDropdownKeybindController(
   function syncReasoningScrubber(): void {
     if (typeof document === 'undefined') return;
     const state = deps.getState();
+    const capability = resolveDockModelCapability({
+      modelCatalog: state.modelCatalog,
+      selectedModel: state.selectedModel,
+      currentProvider: state.currentProvider,
+    });
     const dropdown = document.getElementById('dock-model-dropdown');
     const root = document.getElementById('dock-reasoning-scrubber');
     const isOpen = Boolean(state.modelMenuOpen) && (!dropdown || dropdown.style.display !== 'none');
@@ -95,13 +105,24 @@ export function createDropdownKeybindController(
       return;
     }
     if (reasoningScrubberHandle && reasoningScrubberRoot === root) {
+      reasoningScrubberHandle.setCapability(capability);
       reasoningScrubberHandle.setLevel(state.reasoningLevel);
+      return;
+    }
+    const existingMounted = getMountedReasoningDepthScrubber(root);
+    if (existingMounted) {
+      reasoningScrubberHandle = existingMounted;
+      reasoningScrubberRoot = root;
+      existingMounted.setCapability(capability);
+      existingMounted.setLevel(state.reasoningLevel);
       return;
     }
     disposeReasoningScrubber();
     reasoningScrubberRoot = root;
     reasoningScrubberHandle = mountReasoningDepthScrubber(root, {
       initialLevel: state.reasoningLevel,
+      supported: capability.supported,
+      canDisable: capability.canDisable,
       onSelectLevel: (level) => {
         const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
         if (levelEl) levelEl.textContent = reasoningLevelLabel(level);
@@ -135,19 +156,35 @@ export function createDropdownKeybindController(
       };
     }
 
-    // 视图切换胶囊（全部 / 收藏 / 最近）
+    // 视图切换胶囊（全部 / 收藏 / 最近）与提供商横滑源轨
+    const railMount = document.getElementById('model-source-rail-mount');
+    if (railMount) {
+      mountHorizontalSourceRailDom(railMount.querySelector('.model-source-rail'));
+    }
     document.querySelectorAll('.model-dropdown__tab').forEach((tabBtn) => {
       const btn = tabBtn as HTMLElement;
       const tab = btn.getAttribute('data-model-tab');
-      const isActive = tab === modelFilterTab;
+      const isActive = tab === modelFilterTab && (tab !== 'all' || !modelProviderFilter);
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
       btn.onclick = (e) => {
         e.stopPropagation();
         if (tab === 'all' || tab === 'fav' || tab === 'recent') {
           modelFilterTab = tab;
+          modelProviderFilter = null;
           updateModelDropdownSubtree();
         }
+      };
+    });
+    document.querySelectorAll('[data-provider-filter]').forEach((filterBtn) => {
+      const btn = filterBtn as HTMLElement;
+      const slug = btn.getAttribute('data-provider-filter');
+      if (!slug) return;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        modelFilterTab = 'all';
+        modelProviderFilter = modelProviderFilter === slug ? null : slug;
+        updateModelDropdownSubtree();
       };
     });
 
@@ -256,6 +293,7 @@ export function createDropdownKeybindController(
     const state = deps.getState();
     state.modelSearchQuery = '';
     modelFilterTab = 'all';
+    modelProviderFilter = null;
     const lastInputDockSnapshot = deps.getLastInputDockSnapshot();
     if (lastInputDockSnapshot) {
       deps.setLastInputDockSnapshot({ ...lastInputDockSnapshot, modelSearchQuery: '' });
@@ -286,7 +324,7 @@ export function createDropdownKeybindController(
     const scrollList = document.getElementById('model-picker-scroll-list');
     if (!scrollList) return;
     const state = deps.getState();
-    scrollList.innerHTML = renderModelPickerTree({
+    const dockProps = {
       selectedModel: state.selectedModel,
       models: state.availableModels,
       modelDetails: state.modelDetails,
@@ -296,10 +334,25 @@ export function createDropdownKeybindController(
       recentModels: state.recentModels,
       modelSearchQuery: state.modelSearchQuery,
       modelFilterTab,
+      modelProviderFilter,
       collapsedProviders: state.collapsedProviders,
       reasoningLevel: state.reasoningLevel,
       approvalMode: state.approvalMode,
       isStreaming: state.isStreaming,
+    };
+    const railMount = document.getElementById('model-source-rail-mount');
+    if (railMount) {
+      const prevScroller = railMount.querySelector<HTMLElement>('.model-source-rail__scroll');
+      const prevScrollLeft = prevScroller?.scrollLeft ?? 0;
+      railMount.innerHTML = renderModelSourceRail(dockProps);
+      const nextScroller = railMount.querySelector<HTMLElement>('.model-source-rail__scroll');
+      if (nextScroller && prevScrollLeft > 0) nextScroller.scrollLeft = prevScrollLeft;
+    }
+    scrollList.innerHTML = renderModelPickerTree({
+      ...dockProps,
+      modelCatalog: state.modelCatalog,
+      currentProvider: state.currentProvider,
+      collapsedProviders: state.collapsedProviders,
     });
     bindModelDropdownEvents();
   }
@@ -381,6 +434,7 @@ export function createDropdownKeybindController(
       (e) => {
         const state = deps.getState();
         if (!state.modelMenuOpen) return;
+        if (document.querySelector('#dock-reasoning-scrubber[data-dragging="true"]')) return;
         const target = e.target as Node | null;
         if (!target) return;
         const dropdown = document.getElementById('dock-model-dropdown');

@@ -44,6 +44,9 @@ export interface MobileModelOption {
   name?: string;
   displayName?: string;
   unavailable?: boolean;
+  contextLength?: number;
+  reasoningSupported?: boolean;
+  reasoningCanDisable?: boolean;
 }
 
 export interface MobileInspectorReaderItem {
@@ -173,6 +176,8 @@ export interface MobileWorkspaceSnapshot {
   backgroundWaitingSummaries?: readonly BackgroundWaitingSummary[];
   availableModels: string[];
   modelDetails: MobileModelOption[];
+  favoriteModels?: string[];
+  recentModels?: string[];
   attachments: InputAttachmentItem[];
   dockNotice: string;
   inspectorTab: MobileInspectorTab;
@@ -252,6 +257,7 @@ export interface MobileWorkspaceActions {
   onInterruptTurn: () => void;
   onCancelRollback?: () => void;
   onSelectModel: (model: string, provider?: string) => void;
+  onToggleFavoriteModel?: (modelId: string) => void;
   onSelectReasoning?: (level: ReasoningScrubLevel) => void;
   onSelectApprovalMode?: (mode: 'manual' | 'smart' | 'off') => void;
   onReplyInteractive?: (prompt: InteractivePrompt, payload: InteractiveReplyPayload) => Promise<boolean | void>;

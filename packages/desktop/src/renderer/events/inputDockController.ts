@@ -28,10 +28,14 @@ import {
   type RenderInputDockSnapshot,
   type ComposerBadgeItem,
   type ReasoningDepthScrubberHandle,
+  getMountedReasoningDepthScrubber,
   mountReasoningDepthScrubber,
+  mountHorizontalSourceRailDom,
   reasoningLevelLabel,
   renderModelPickerTree,
+  renderModelSourceRail,
   renderInputDock,
+  resolveDockModelCapability,
   hasDockSnapshotChanged,
   renderSlashPopper,
   renderMentionPopper,
@@ -39,6 +43,10 @@ import {
 } from '@hermes-flux/ui';
 import { type IRpcCaller, type InteractiveService, deriveSessionKind } from '@hermes-flux/core';
 import type { AppState } from '../state/appState.js';
+import {
+  isOnlyReasoningLevelDockChange,
+  patchInputDockReasoningLevelDom,
+} from '../services/modelReasoningHelper.js';
 import {
   canSendDraft,
   clampComposerHeight,
@@ -107,6 +115,7 @@ export class InputDockController {
   private reasoningScrubberHandle: ReasoningDepthScrubberHandle | null = null;
   private reasoningScrubberRoot: HTMLElement | null = null;
   private modelFilterTab: 'all' | 'fav' | 'recent' = 'all';
+  private modelProviderFilter: string | null = null;
 
   constructor(private readonly deps: InputDockControllerDeps) {
     this.modelCascadeManager = new ModelCascadeManager({
@@ -707,6 +716,7 @@ export class InputDockController {
    */
   public resetModelSearchOnOpen(): void {
     this.modelFilterTab = 'all';
+    this.modelProviderFilter = null;
     this.deps.commitState({ modelSearchQuery: '' });
     this.deps.onModelMenuStateChange?.(true);
     this.updateModelDropdownSubtree();
@@ -721,6 +731,11 @@ export class InputDockController {
   private syncReasoningScrubber(): void {
     if (typeof document === 'undefined') return;
     const state = this.deps.getState();
+    const capability = resolveDockModelCapability({
+      modelCatalog: state.modelCatalog,
+      selectedModel: state.selectedModel,
+      currentProvider: state.currentProvider,
+    });
     const dropdown = document.getElementById('dock-model-dropdown');
     const root = document.getElementById('dock-reasoning-scrubber');
     const isOpen = Boolean(state.modelMenuOpen) && (!dropdown || dropdown.style.display !== 'none');
@@ -729,13 +744,24 @@ export class InputDockController {
       return;
     }
     if (this.reasoningScrubberHandle && this.reasoningScrubberRoot === root) {
+      this.reasoningScrubberHandle.setCapability(capability);
       this.reasoningScrubberHandle.setLevel(state.reasoningLevel);
+      return;
+    }
+    const existingMounted = getMountedReasoningDepthScrubber(root);
+    if (existingMounted) {
+      this.reasoningScrubberHandle = existingMounted;
+      this.reasoningScrubberRoot = root;
+      existingMounted.setCapability(capability);
+      existingMounted.setLevel(state.reasoningLevel);
       return;
     }
     this.disposeReasoningScrubber();
     this.reasoningScrubberRoot = root;
     this.reasoningScrubberHandle = mountReasoningDepthScrubber(root, {
       initialLevel: state.reasoningLevel,
+      supported: capability.supported,
+      canDisable: capability.canDisable,
       onSelectLevel: (level) => {
         const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
         if (levelEl) levelEl.textContent = reasoningLevelLabel(level);
@@ -771,7 +797,7 @@ export class InputDockController {
     const scrollList = document.getElementById('model-picker-scroll-list');
     if (!scrollList) return;
     const state = this.deps.getState();
-    scrollList.innerHTML = renderModelPickerTree({
+    const dockProps = {
       selectedModel: state.selectedModel,
       models: state.availableModels,
       modelDetails: state.modelDetails,
@@ -781,11 +807,21 @@ export class InputDockController {
       recentModels: state.recentModels,
       modelSearchQuery: state.modelSearchQuery,
       modelFilterTab: this.modelFilterTab,
+      modelProviderFilter: this.modelProviderFilter,
       collapsedProviders: state.collapsedProviders,
       reasoningLevel: state.reasoningLevel,
       approvalMode: state.approvalMode,
       isStreaming: state.isStreaming,
-    });
+    };
+    const railMount = document.getElementById('model-source-rail-mount');
+    if (railMount) {
+      const prevScroller = railMount.querySelector<HTMLElement>('.model-source-rail__scroll');
+      const prevScrollLeft = prevScroller?.scrollLeft ?? 0;
+      railMount.innerHTML = renderModelSourceRail(dockProps);
+      const nextScroller = railMount.querySelector<HTMLElement>('.model-source-rail__scroll');
+      if (nextScroller && prevScrollLeft > 0) nextScroller.scrollLeft = prevScrollLeft;
+    }
+    scrollList.innerHTML = renderModelPickerTree(dockProps);
     this.bindModelDropdownEvents();
   }
 
@@ -824,19 +860,35 @@ export class InputDockController {
       };
     }
 
-    // 1b. 视图切换胶囊（全部 / 收藏 / 最近）
+    // 1b. 视图切换胶囊（全部 / 收藏 / 最近）与提供商横滑源轨
+    const railMount = document.getElementById('model-source-rail-mount');
+    if (railMount) {
+      mountHorizontalSourceRailDom(railMount.querySelector('.model-source-rail'));
+    }
     document.querySelectorAll('.model-dropdown__tab').forEach((tabBtn) => {
       const btn = tabBtn as HTMLElement;
       const tab = btn.getAttribute('data-model-tab');
-      const isActive = tab === this.modelFilterTab;
+      const isActive = tab === this.modelFilterTab && (tab !== 'all' || !this.modelProviderFilter);
       btn.classList.toggle('is-active', isActive);
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
       btn.onclick = (e) => {
         e.stopPropagation();
         if (tab === 'all' || tab === 'fav' || tab === 'recent') {
           this.modelFilterTab = tab;
+          this.modelProviderFilter = null;
           this.updateModelDropdownSubtree();
         }
+      };
+    });
+    document.querySelectorAll('[data-provider-filter]').forEach((filterBtn) => {
+      const btn = filterBtn as HTMLElement;
+      const slug = btn.getAttribute('data-provider-filter');
+      if (!slug) return;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        this.modelFilterTab = 'all';
+        this.modelProviderFilter = this.modelProviderFilter === slug ? null : slug;
+        this.updateModelDropdownSubtree();
       };
     });
 
@@ -1163,6 +1215,8 @@ export class InputDockController {
       favoriteModels: state.favoriteModels,
       recentModels: state.recentModels,
       modelSearchQuery: state.modelSearchQuery,
+      modelFilterTab: this.modelFilterTab,
+      modelProviderFilter: this.modelProviderFilter,
       collapsedProviders: state.collapsedProviders,
       reasoningLevel: state.reasoningLevel,
       approvalMode: state.approvalMode,
@@ -1235,13 +1289,21 @@ export class InputDockController {
     const existingDock = root.querySelector('.input-dock-container');
     const currentSnapshot = this.buildDockSnapshot();
     const dockChanged = hasDockSnapshotChanged(lastSnapshot, currentSnapshot);
-    const shouldBuildDock = state.gatewayConnected && (!existingDock || dockChanged);
+    const reasoningOnlyChange = Boolean(
+      existingDock &&
+        state.gatewayConnected &&
+        isOnlyReasoningLevelDockChange(lastSnapshot, currentSnapshot),
+    );
+    const shouldBuildDock = state.gatewayConnected && (!existingDock || (dockChanged && !reasoningOnlyChange));
     const nextDockHtml = shouldBuildDock ? this.buildDockHtml(hasDraft) : '';
 
     if (existingDock) {
       if (!state.gatewayConnected) {
         existingDock.remove();
         return null;
+      } else if (reasoningOnlyChange) {
+        patchInputDockReasoningLevelDom(state.reasoningLevel);
+        return currentSnapshot;
       } else if (dockChanged && nextDockHtml) {
         existingDock.outerHTML = nextDockHtml;
         return currentSnapshot;

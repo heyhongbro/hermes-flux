@@ -14,7 +14,14 @@ import { t } from '../../i18n/index.js';
 import { formatModelDisplayName, modelLabelFromCatalog, parseModelDisplay, type ModelCatalogEntry } from '@hermes-flux/core';
 import type { FollowUpMode } from '../../tokens/followUpMode.js';
 import { renderModelVendorIcon, renderProviderVendorIcon, renderVendorIcon } from '../../lib/vendorIcon.js';
-import { REASONING_SCRUB_STOPS, reasoningLevelToIndex } from '../../lib/reasoningDepthScrubber.js';
+import {
+  REASONING_SCRUB_STOPS,
+  normalizeReasoningScrubLevel,
+  reasoningLevelToIndex,
+  resolveEffectiveReasoningLevel,
+  resolveModelReasoningCapability,
+  type ModelReasoningCapability,
+} from '../../lib/reasoningDepthScrubber.js';
 
 export interface InputAttachmentItem {
   id: string;
@@ -102,8 +109,11 @@ export interface InputDockProps {
   recentModels?: string[];
   modelSearchQuery?: string;
   modelFilterTab?: 'all' | 'fav' | 'recent';
+  modelProviderFilter?: string | null;
   collapsedProviders?: string[];
   reasoningLevel: 'default' | 'none' | 'low' | 'high' | 'max' | 'off' | 'medium';
+  reasoningSupported?: boolean;
+  reasoningCanDisable?: boolean;
   /** 网关三态；auto / ask / sandbox 仅作为历史入参兼容，渲染前统一归一。 */
   approvalMode: ApprovalMode | 'auto' | 'ask' | 'sandbox';
   isStreaming: boolean;
@@ -233,7 +243,7 @@ export function reasoningLevelLabel(level: InputDockProps['reasoningLevel'] | ''
 
 const SEND_GLYPH = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.5 19.5 12 9 18.5Z"/><path d="M9 12h5.2"/></svg>`;
 
-const CARET_GLYPH = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+const CARET_GLYPH = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>`;
 
 const PAPERCLIP_GLYPH = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.82-2.83l8.48-8.48"/></svg>`;
 
@@ -275,30 +285,65 @@ const SPARKLES_GLYPH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="no
 
 const SEARCH_GLYPH = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20 20-3.5-3.5"/></svg>`;
 
+/** 从模型目录解析当前选中模型的思考深度能力位。 */
+export function resolveDockModelCapability(
+  props: Pick<
+    InputDockProps,
+    'modelCatalog' | 'selectedModel' | 'currentProvider' | 'reasoningSupported' | 'reasoningCanDisable'
+  >,
+): ModelReasoningCapability {
+  const cleanModel = (props.selectedModel || '').trim();
+  const catalog = Array.isArray(props.modelCatalog) ? props.modelCatalog : [];
+  const matched = cleanModel
+    ? (props.currentProvider
+        ? catalog.find((e) => e.id === cleanModel && e.providerSlug === props.currentProvider)
+        : undefined) ?? catalog.find((e) => e.id === cleanModel)
+    : undefined;
+  const inferred = resolveModelReasoningCapability(matched);
+  return {
+    supported: props.reasoningSupported ?? inferred.supported,
+    canDisable: props.reasoningCanDisable ?? inferred.canDisable,
+  };
+}
+
 /**
- * 48px 极简克制思考深度推拉条（方案 A · 极细游标光针 + 38px 腕表级缩微星核）。
- * 与移动端 React 组件 `ReasoningDepthBar` 共用同一 DOM 契约与 `mountReasoningDepthScrubber` 物理引擎。
+ * 极简思考深度推拉条（与移动端 `ReasoningDepthBar` 共用同一 DOM 契约与 Apple Intelligence 极光棱镜环引擎）。
  */
-function renderReasoningDepthScrubber(level: InputDockProps['reasoningLevel'] | '' | undefined): string {
-  const activeLevel = normalizeReasoningLevel(level);
+function renderReasoningDepthScrubber(
+  level: InputDockProps['reasoningLevel'] | '' | undefined,
+  capability: ModelReasoningCapability = { supported: true, canDisable: true },
+): string {
+  const activeLevel = resolveEffectiveReasoningLevel(level, capability);
   const activeIdx = reasoningLevelToIndex(activeLevel);
   const pct = (activeIdx / (REASONING_SCRUB_STOPS.length - 1)) * 100;
+  const hint = !capability.supported
+    ? t('dock.reasoningUnsupported')
+    : !capability.canDisable
+      ? t('dock.reasoningRequired')
+      : '';
   return `
-    <div id="dock-reasoning-scrubber" class="model-dropdown__reasoning reasoning-scrub" data-reasoning-scrubber="true">
-      <canvas class="reasoning-scrub__canvas" aria-hidden="true"></canvas>
-      <div class="reasoning-scrub__core" aria-hidden="true" title="${escapeHtml(t('dock.reasoningDepth'))}"></div>
-      <div class="reasoning-scrub__track" role="slider" tabindex="0" aria-label="${escapeHtml(t('dock.reasoningDepth'))}" aria-valuemin="0" aria-valuemax="4" aria-valuenow="${activeIdx}" aria-valuetext="${activeLevel}" data-level="${activeLevel}">
-        <div class="reasoning-scrub__stops">
-          ${REASONING_SCRUB_STOPS.map((stop) => {
-            const isActive = stop.level === activeLevel;
-            return `<button type="button" class="reasoning-scrub__stop${isActive ? ' is-active' : ''}" data-level="${stop.level}" aria-pressed="${isActive ? 'true' : 'false'}">${escapeHtml(reasoningLevelLabel(stop.level))}</button>`;
-          }).join('')}
-        </div>
-        <div class="reasoning-scrub__hairline-wrap">
-          <div class="reasoning-scrub__hairline">
-            <div class="reasoning-scrub__fill" style="width: ${pct}%;"></div>
-            ${REASONING_SCRUB_STOPS.map((stop) => `<span class="reasoning-scrub__tick" data-tick="${stop.index}" style="left: ${stop.index * 25}%;"></span>`).join('')}
-            <div class="reasoning-scrub__needle" style="left: ${pct}%;"></div>
+    <div id="dock-reasoning-scrubber" class="model-dropdown__reasoning reasoning-scrub${!capability.supported ? ' is-unsupported' : ''}" data-reasoning-scrubber="true">
+      <div class="reasoning-scrub__head">
+        <span class="reasoning-scrub__title">${escapeHtml(t('dock.reasoningDepth'))}</span>
+        ${hint ? `<span class="reasoning-scrub__hint">${escapeHtml(hint)}</span>` : ''}
+      </div>
+      <div class="reasoning-scrub__body">
+        <canvas class="reasoning-scrub__canvas" aria-hidden="true"></canvas>
+        <div class="reasoning-scrub__core" aria-hidden="true" title="${escapeHtml(t('dock.reasoningDepth'))}"></div>
+        <div class="reasoning-scrub__track" role="slider" tabindex="0" aria-label="${escapeHtml(t('dock.reasoningDepth'))}" aria-valuemin="0" aria-valuemax="4" aria-valuenow="${activeIdx}" aria-valuetext="${activeLevel}" aria-disabled="${capability.supported ? 'false' : 'true'}" data-level="${activeLevel}">
+          <div class="reasoning-scrub__stops">
+            ${REASONING_SCRUB_STOPS.map((stop) => {
+              const locked = !capability.supported || (!capability.canDisable && stop.level === 'none');
+              const isActive = capability.supported && stop.level === activeLevel;
+              return `<button type="button" class="reasoning-scrub__stop${isActive ? ' is-active' : ''}${locked ? ' is-locked' : ''}" data-level="${stop.level}" aria-pressed="${isActive ? 'true' : 'false'}"${locked ? ' disabled aria-disabled="true"' : ''}>${escapeHtml(reasoningLevelLabel(stop.level))}</button>`;
+            }).join('')}
+          </div>
+          <div class="reasoning-scrub__hairline-wrap">
+            <div class="reasoning-scrub__hairline">
+              <div class="reasoning-scrub__fill" style="width: ${pct}%;"></div>
+              ${REASONING_SCRUB_STOPS.map((stop) => `<span class="reasoning-scrub__tick${!capability.supported || (!capability.canDisable && stop.level === 'none') ? ' is-locked' : ''}" data-tick="${stop.index}" style="left: ${stop.index * 25}%;"></span>`).join('')}
+              <div class="reasoning-scrub__needle" style="left: ${pct}%;"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -347,7 +392,10 @@ export function renderInputDock(props: InputDockProps): string {
   const phase: ComposerPhase = isStreaming ? 'running' : 'idle';
   const primary = resolveComposerPrimaryAction(phase);
   const approval = normalizeApprovalMode(props.approvalMode);
-  const levelLabel = reasoningLevelLabel(props.reasoningLevel);
+  const levelLabel = reasoningLevelLabel(
+    normalizeReasoningScrubLevel(props.reasoningLevel),
+  );
+  const capability = resolveDockModelCapability(props);
 
   // 模型名称与图标都必须来自同一条解析链：名称走 core 目录派生，图标走共享的厂商判定，
   // 与设置页 `ModelOptionRow` 保持同一套数据源，禁止在两处各写一遍。
@@ -413,15 +461,12 @@ export function renderInputDock(props: InputDockProps): string {
               </button>
 
               <div id="dock-model-dropdown" class="model-dropdown-menu" style="display: ${modelMenuOpen ? 'block' : 'none'};" role="listbox" aria-label="${t('dock.selectModel')}">
+                <div id="model-source-rail-mount">${renderModelSourceRail(props)}</div>
+
                 <div class="model-dropdown__search">
                   <div class="model-dropdown__search-box">
                     ${SEARCH_GLYPH}
                     <input id="dock-model-search-input" type="text" placeholder="${t('dock.searchModel')}" value="${escapeHtml(props.modelSearchQuery || '')}" aria-label="${t('dock.searchModel')}" />
-                  </div>
-                  <div class="model-dropdown__tabs" role="tablist" aria-label="${escapeHtml(t('dock.selectModel'))}">
-                    <button type="button" class="model-dropdown__tab${(props.modelFilterTab ?? 'all') === 'all' ? ' is-active' : ''}" data-model-tab="all" role="tab" aria-selected="${(props.modelFilterTab ?? 'all') === 'all' ? 'true' : 'false'}">${escapeHtml(t('dock.allModels'))}</button>
-                    <button type="button" class="model-dropdown__tab${props.modelFilterTab === 'fav' ? ' is-active' : ''}" data-model-tab="fav" role="tab" aria-selected="${props.modelFilterTab === 'fav' ? 'true' : 'false'}">${escapeHtml(t('dock.favorites'))}</button>
-                    <button type="button" class="model-dropdown__tab${props.modelFilterTab === 'recent' ? ' is-active' : ''}" data-model-tab="recent" role="tab" aria-selected="${props.modelFilterTab === 'recent' ? 'true' : 'false'}">${escapeHtml(t('dock.recents'))}</button>
                   </div>
                   <button id="btn-refresh-models" class="model-dropdown__refresh" type="button" title="${t('dock.refresh')}" aria-label="${t('dock.refresh')}">${REFRESH_GLYPH}</button>
                 </div>
@@ -430,9 +475,9 @@ export function renderInputDock(props: InputDockProps): string {
                   ${renderModelPickerTree(props)}
                 </div>
 
-                <!-- 48px 极简克制思考深度推拉区（替代悬空二级级联，与移动端同源） -->
+                <!-- 极简思考深度推拉区（与移动端同源） -->
                 <div class="model-dropdown__reasoning-wrap">
-                  ${renderReasoningDepthScrubber(props.reasoningLevel)}
+                  ${renderReasoningDepthScrubber(props.reasoningLevel, capability)}
                 </div>
               </div>
             </div>
@@ -834,6 +879,136 @@ export function resolveModelPickerRows(
 }
 
 /**
+ * 全端统一可横滑源轨（桌面字符串宿主版，对应 `HorizontalSourceRail`）
+ */
+export function renderModelSourceRail(props: InputDockProps): string {
+  const allDetails = resolveModelPickerRows(props);
+  const favorites = new Set(props.favoriteModels || []);
+  const recents = props.recentModels || [];
+  const favCount = allDetails.filter((d) => favorites.has(d.id)).length;
+  const recentCount = recents.filter((id) => allDetails.some((d) => d.id === id)).length;
+
+  const providerBuckets: Array<{ slug: string; name: string; count: number }> = [];
+  const seen = new Map<string, { slug: string; name: string; count: number }>();
+  for (const row of allDetails) {
+    const slug = row.provider || 'OTHER';
+    let bucket = seen.get(slug);
+    if (!bucket) {
+      bucket = { slug, name: row.providerName || slug, count: 0 };
+      seen.set(slug, bucket);
+      providerBuckets.push(bucket);
+    }
+    bucket.count += 1;
+  }
+
+  const activeTab = props.modelFilterTab ?? 'all';
+  const activeProvider = activeTab === 'all' ? (props.modelProviderFilter ?? null) : null;
+  const allActive = activeTab === 'all' && !activeProvider;
+
+  return `
+    <div class="model-source-rail">
+      <div class="model-source-rail__scroll" role="tablist" aria-label="${escapeHtml(t('dock.selectModel'))}">
+        <button type="button" class="model-dropdown__tab${allActive ? ' is-active' : ''}" data-model-tab="all" role="tab" aria-selected="${allActive ? 'true' : 'false'}">
+          <span>${escapeHtml(t('dock.allModels'))}</span>
+          <span class="model-source-rail__count">${allDetails.length}</span>
+        </button>
+        <button type="button" class="model-dropdown__tab${activeTab === 'fav' ? ' is-active' : ''}" data-model-tab="fav" role="tab" aria-selected="${activeTab === 'fav' ? 'true' : 'false'}">
+          <span>${escapeHtml(t('dock.favorites'))}</span>
+          <span class="model-source-rail__count">${favCount}</span>
+        </button>
+        <button type="button" class="model-dropdown__tab${activeTab === 'recent' ? ' is-active' : ''}" data-model-tab="recent" role="tab" aria-selected="${activeTab === 'recent' ? 'true' : 'false'}">
+          <span>${escapeHtml(t('dock.recents'))}</span>
+          <span class="model-source-rail__count">${recentCount}</span>
+        </button>
+        ${
+          providerBuckets.length > 1
+            ? providerBuckets
+                .map((b) => {
+                  const isActive = activeProvider === b.slug;
+                  const iconHtml = renderProviderVendorIcon(b.slug, b.name, { size: 12 });
+                  return `<button type="button" class="model-source-rail__pill${isActive ? ' is-active' : ''}" data-provider-filter="${escapeHtml(b.slug)}" aria-pressed="${isActive ? 'true' : 'false'}">${iconHtml}<span>${escapeHtml(b.name)}</span><span class="model-source-rail__count">${b.count}</span></button>`;
+                })
+                .join('')
+            : ''
+        }
+      </div>
+      <div class="model-source-rail__fade model-source-rail__fade--left" aria-hidden="true"></div>
+      <div class="model-source-rail__fade model-source-rail__fade--right" aria-hidden="true"></div>
+    </div>
+  `;
+}
+
+/** 挂载原生 DOM 横滑滚轮、拖拽与两侧渐隐遮罩到 `.model-source-rail`。 */
+export function mountHorizontalSourceRailDom(railEl: HTMLElement | null): void {
+  if (!railEl || typeof railEl.querySelector !== 'function') return;
+  const scroller = railEl.querySelector<HTMLElement>('.model-source-rail__scroll');
+  if (!scroller || typeof scroller.addEventListener !== 'function') return;
+
+  const updateFades = (): void => {
+    const canLeft = scroller.scrollLeft > 4;
+    const canRight = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 4;
+    railEl.classList?.toggle('can-left', canLeft);
+    railEl.classList?.toggle('can-right', canRight);
+  };
+  updateFades();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(updateFades);
+  }
+
+  if (scroller.dataset?.railBound === 'true') return;
+  if (scroller.dataset) scroller.dataset.railBound = 'true';
+
+  scroller.addEventListener('scroll', updateFades, { passive: true });
+  scroller.addEventListener(
+    'wheel',
+    (ev: WheelEvent) => {
+      if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX)) return;
+      if (scroller.scrollWidth <= scroller.clientWidth) return;
+      ev.preventDefault();
+      scroller.scrollLeft += ev.deltaY;
+      updateFades();
+    },
+    { passive: false },
+  );
+
+  let dragging = false;
+  let moved = false;
+  let startX = 0;
+  let scrollStart = 0;
+  scroller.addEventListener('pointerdown', (ev: PointerEvent) => {
+    dragging = true;
+    moved = false;
+    startX = ev.clientX;
+    scrollStart = scroller.scrollLeft;
+    scroller.classList?.add('is-dragging');
+  });
+  scroller.addEventListener('pointermove', (ev: PointerEvent) => {
+    if (!dragging) return;
+    const dx = ev.clientX - startX;
+    if (Math.abs(dx) > 4) moved = true;
+    scroller.scrollLeft = scrollStart - dx;
+    updateFades();
+  });
+  const endDrag = (): void => {
+    if (!dragging) return;
+    dragging = false;
+    scroller.classList?.remove('is-dragging');
+    if (moved) {
+      const suppress = (ev: Event): void => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      };
+      scroller.addEventListener('click', suppress, { capture: true, once: true });
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => scroller.removeEventListener('click', suppress, { capture: true }), 50);
+      }
+    }
+  };
+  scroller.addEventListener('pointerup', endDrag);
+  scroller.addEventListener('pointercancel', endDrag);
+}
+
+/**
  * Provider 折叠手风琴模型选择器 (Provider Accordion)
  */
 export function renderModelPickerTree(props: InputDockProps): string {
@@ -841,18 +1016,26 @@ export function renderModelPickerTree(props: InputDockProps): string {
   const allDetails = resolveModelPickerRows(props);
   const favorites = new Set(props.favoriteModels || []);
   const recents = props.recentModels || [];
+  const activeTab = query ? 'all' : (props.modelFilterTab ?? 'all');
+  const providerFilter = !query && activeTab === 'all' ? (props.modelProviderFilter || null) : null;
   // 【规则】搜索时必须无视折叠状态：命中的模型被折叠起来，等于搜索「没结果」，
   // 用户只能靠再点开分组才知道东西其实在。
-  const collapsedSet = query ? new Set<string>() : new Set(props.collapsedProviders || []);
+  const collapsedSet = query || providerFilter ? new Set<string>() : new Set(props.collapsedProviders || []);
 
-  // Filter models by search query
+  // Filter models by search query (or selected provider pill)
   const filtered = allDetails.filter((d) => {
-    if (!query) return true;
-    return (
-      d.id.toLowerCase().includes(query) ||
-      d.name.toLowerCase().includes(query) ||
-      d.provider.toLowerCase().includes(query)
-    );
+    if (query) {
+      return (
+        d.id.toLowerCase().includes(query) ||
+        d.name.toLowerCase().includes(query) ||
+        d.provider.toLowerCase().includes(query) ||
+        d.providerName.toLowerCase().includes(query)
+      );
+    }
+    if (providerFilter) {
+      return (d.provider || 'OTHER') === providerFilter;
+    }
+    return true;
   });
 
   // Group by provider
@@ -871,7 +1054,6 @@ export function renderModelPickerTree(props: InputDockProps): string {
     .map((rId) => allDetails.find((d) => d.id === rId))
     .filter((d): d is NonNullable<typeof d> => Boolean(d));
 
-  const activeTab = query ? 'all' : (props.modelFilterTab ?? 'all');
   if (activeTab === 'fav') {
     return favoriteItems.length > 0
       ? `<div class="model-picker-section" role="group" aria-label="${escapeHtml(t('dock.favorites'))}">${favoriteItems.map((item) => renderModelItemRow(item, props.selectedModel, true)).join('')}</div>`

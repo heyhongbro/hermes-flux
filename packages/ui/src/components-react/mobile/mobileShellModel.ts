@@ -821,6 +821,9 @@ export interface MobileModelPickerItem {
   providerLabel?: string;
   active: boolean;
   unavailable: boolean;
+  contextLabel?: string;
+  reasoningSupported: boolean;
+  reasoningCanDisable: boolean;
 }
 
 export type SwipeLockAxis = 'none' | 'horizontal' | 'vertical';
@@ -974,6 +977,9 @@ export function buildMobileModelPickerItems(
     name?: string;
     displayName?: string;
     unavailable?: boolean;
+    contextLength?: number;
+    reasoningSupported?: boolean;
+    reasoningCanDisable?: boolean;
   }>,
   selectedModel: string,
   currentProvider?: string,
@@ -989,6 +995,13 @@ export function buildMobileModelPickerItems(
     if (seenKeys.has(key)) continue;
     seenKeys.add(key);
     seenIds.add(detail.id);
+    const ctxLen = detail.contextLength;
+    const contextLabel =
+      typeof ctxLen === 'number' && ctxLen > 0
+        ? ctxLen >= 1000000
+          ? `${Math.round((ctxLen / 1000000) * 10) / 10}M`
+          : `${Math.round(ctxLen / 1000)}K`
+        : undefined;
     items.push({
       key,
       id: detail.id,
@@ -999,6 +1012,9 @@ export function buildMobileModelPickerItems(
         detail.id === selectedModel &&
         (!currentProvider || !prov || prov === currentProvider),
       unavailable: Boolean(detail.unavailable),
+      contextLabel,
+      reasoningSupported: detail.reasoningSupported !== false,
+      reasoningCanDisable: detail.reasoningCanDisable !== false,
     });
   }
 
@@ -1011,6 +1027,8 @@ export function buildMobileModelPickerItems(
       label: id,
       active: id === selectedModel,
       unavailable: false,
+      reasoningSupported: true,
+      reasoningCanDisable: true,
     });
   }
 
@@ -1021,6 +1039,8 @@ export function buildMobileModelPickerItems(
       label: selectedModel,
       active: true,
       unavailable: false,
+      reasoningSupported: true,
+      reasoningCanDisable: true,
     });
   }
 

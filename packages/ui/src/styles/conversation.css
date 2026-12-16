@@ -2277,6 +2277,13 @@ details[open] > summary > .tool-row__expand {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--muted-foreground);
+  opacity: 0.52;
+  transition: opacity 140ms ease;
+}
+
+.composer-ctrl:hover .composer-ctrl__caret,
+.composer-ctrl:focus-visible .composer-ctrl__caret {
+  opacity: 0.95;
 }
 
 /*
@@ -2371,7 +2378,6 @@ details[open] > summary > .tool-row__expand {
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-window) + 4px);
   background: var(--popover);
-  background: color-mix(in oklab, var(--popover) 82%, transparent);
   box-shadow:
     0 24px 60px -14px color-mix(in oklab, var(--background) 82%, transparent),
     var(--shadow-window),
@@ -2386,18 +2392,123 @@ details[open] > summary > .tool-row__expand {
 [data-theme="warm-paper"] .model-dropdown-menu,
 [data-theme="ayu-light"] .model-dropdown-menu,
 [data-appearance="light"] .model-dropdown-menu {
-  background: color-mix(in srgb, var(--popover) 95%, transparent);
+  background: var(--popover);
   box-shadow:
     0 20px 48px -14px color-mix(in srgb, var(--foreground) 12%, transparent),
     0 4px 12px color-mix(in srgb, var(--foreground) 5%, transparent),
     var(--specular-line);
 }
 
+/* 全端统一顶部可横滑源轨：支持滚轮转横滑、指针拖拽与动态左右渐隐遮罩 */
+.model-source-rail {
+  position: relative;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.model-source-rail__scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.model-source-rail__scroll.is-mobile {
+  padding: 6px 14px 10px;
+}
+
+.model-source-rail__scroll.is-dragging {
+  cursor: grabbing;
+}
+
+.model-source-rail__scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.model-source-rail__fade {
+  position: absolute;
+  top: 0;
+  bottom: 1px;
+  width: 28px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.model-source-rail__fade--left {
+  left: 0;
+  background: linear-gradient(to right, var(--popover) 24%, transparent);
+}
+
+.model-source-rail__fade--right {
+  right: 0;
+  background: linear-gradient(to left, var(--popover) 24%, transparent);
+}
+
+.model-source-rail.can-left .model-source-rail__fade--left,
+.model-source-rail.can-right .model-source-rail__fade--right {
+  opacity: 1;
+}
+
+.model-source-rail__pill,
+.model-source-rail__scroll > .model-dropdown__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption, 11px);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.model-source-rail__pill.is-mobile {
+  height: 32px;
+  padding: 0 11px;
+  font-size: var(--fs-aux, 12px);
+  gap: 6px;
+}
+
+.model-source-rail__pill:hover,
+.model-source-rail__scroll > .model-dropdown__tab:hover {
+  background: var(--card-hover);
+  color: var(--foreground);
+}
+
+.model-source-rail__pill.is-active,
+.model-source-rail__scroll > .model-dropdown__tab.is-active {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+  font-weight: 600;
+}
+
+.model-source-rail__count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro, 10px);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
 .model-dropdown__search {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 12px 12px 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--muted-foreground);
 }
 
@@ -2541,33 +2652,64 @@ details[open] > summary > .tool-row__expand {
 
 .model-dropdown__reasoning-wrap {
   position: relative;
-  padding: 4px 12px 8px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--border-subtle);
 }
 
 /* ==========================================================================
-   48px 极简克制思考深度推拉条（方案 A · 极细游标光针 + 38px 腕表级缩微星核）
+   极简思考深度推拉条（Apple Intelligence 极光棱镜环 + 发光物理滑块）
    桌面端 InputDock 与移动端 MobileModelPickerSheet 共用同一组语义类名。
    ========================================================================== */
 .reasoning-scrub {
   position: relative;
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: visible;
+}
+
+.reasoning-scrub__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reasoning-scrub__title {
+  font-size: var(--fs-caption, 11px);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.reasoning-scrub__hint {
+  font-size: var(--fs-micro, 10px);
+  color: var(--muted-foreground);
+  opacity: 0.85;
+}
+
+.reasoning-scrub__body {
+  position: relative;
+  display: flex;
   align-items: center;
   gap: 10px;
-  height: 48px;
+  height: 44px;
   padding: 0 2px;
   overflow: visible;
 }
 
+.reasoning-scrub.is-unsupported .reasoning-scrub__body {
+  opacity: 0.56;
+}
+
 .reasoning-scrub__canvas {
   position: absolute;
-  top: -12px;
+  top: -10px;
   right: -8px;
   bottom: -6px;
   left: -8px;
   z-index: 1;
   width: calc(100% + 16px);
-  height: calc(100% + 18px);
+  height: calc(100% + 16px);
   pointer-events: none;
 }
 
@@ -2575,8 +2717,8 @@ details[open] > summary > .tool-row__expand {
   position: relative;
   z-index: 2;
   flex-shrink: 0;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   pointer-events: none;
 }
 
@@ -2587,13 +2729,17 @@ details[open] > summary > .tool-row__expand {
   flex: 1;
   flex-direction: column;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
-  height: 40px;
+  height: 42px;
   outline: none;
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+
+.reasoning-scrub__track[aria-disabled="true"] {
+  cursor: not-allowed;
 }
 
 .reasoning-scrub__track.is-dragging {
@@ -2627,7 +2773,7 @@ details[open] > summary > .tool-row__expand {
   text-align: right;
 }
 
-.reasoning-scrub__stop:hover {
+.reasoning-scrub__stop:hover:not(:disabled) {
   color: var(--secondary-foreground);
 }
 
@@ -2636,19 +2782,38 @@ details[open] > summary > .tool-row__expand {
   font-weight: 600;
 }
 
+.reasoning-scrub__stop:disabled,
+.reasoning-scrub__stop.is-locked {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
 .reasoning-scrub__hairline-wrap {
   position: relative;
   display: flex;
   align-items: center;
-  height: 12px;
+  height: 22px;
 }
 
 .reasoning-scrub__hairline {
   position: relative;
   width: 100%;
-  height: 1.5px;
+  height: 10px;
   border-radius: var(--radius-pill);
-  background: var(--border);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--foreground) 16%, transparent),
+    0 1px 0 color-mix(in srgb, var(--background) 65%, transparent);
+}
+
+@keyframes reasoning-silk-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 220% 50%;
+  }
 }
 
 .reasoning-scrub__fill {
@@ -2656,14 +2821,36 @@ details[open] > summary > .tool-row__expand {
   top: 0;
   bottom: 0;
   left: 0;
+  overflow: hidden;
   border-radius: var(--radius-pill);
   pointer-events: none;
+  animation: reasoning-silk-flow 3.2s linear infinite;
+}
+
+.reasoning-scrub__fill::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 50% 0;
+  border-radius: var(--radius-pill) var(--radius-pill) 0 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--background) 38%, transparent) 0%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reasoning-scrub__fill {
+    animation: none;
+  }
 }
 
 .reasoning-scrub__tick {
   position: absolute;
   top: 50%;
-  width: 1px;
+  z-index: 2;
+  width: 2px;
   height: 4px;
   border-radius: var(--radius-pill);
   background: var(--border-strong);
@@ -2672,22 +2859,27 @@ details[open] > summary > .tool-row__expand {
   transition: height 160ms ease, background-color 160ms ease;
 }
 
+.reasoning-scrub__tick.is-locked {
+  opacity: 0.28;
+}
+
 .reasoning-scrub__needle {
   position: absolute;
   top: 50%;
   z-index: 4;
-  width: 3px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--popover);
   border-radius: var(--radius-pill);
   background: var(--foreground);
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(1);
+  box-shadow: var(--shadow-card);
   pointer-events: none;
-  transition: height 140ms ease, width 140ms ease;
+  transition: transform 140ms ease, box-shadow 160ms ease;
 }
 
 .reasoning-scrub__track.is-dragging .reasoning-scrub__needle {
-  width: 3.5px;
-  height: 15px;
+  transform: translate(-50%, -50%) scale(1.16);
 }
 
 .reasoning-scrub__track:focus-visible .reasoning-scrub__hairline {
@@ -4277,7 +4469,16 @@ details[open] > summary > .tool-row__expand {
 }
 
 .model-provider-items {
-  margin-top: 2px;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .model-provider-group-header__title {
@@ -4306,16 +4507,12 @@ details[open] > summary > .tool-row__expand {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 34px;
-  padding: 4px 10px;
+  min-height: 40px;
+  padding: 0 10px;
   border-radius: var(--radius-card, 6px);
   color: var(--foreground);
   font-size: var(--fs-aux, 12px);
   cursor: pointer;
-}
-
-.model-option + .model-option {
-  margin-top: 2px;
 }
 
 .model-option.is-locked {

@@ -19,15 +19,28 @@
  */
 
 import * as React from 'react';
-import { ArrowUp, Check, ChevronDown, Plus, Search, Shield, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronsUpDown, Cpu, Plus, Search, Shield, Square, Star, X } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
-import type { ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
+import { normalizeReasoningScrubLevel, type ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
 import { ReasoningDepthBar } from '../primitives/ReasoningDepthBar.js';
-import { ModelVendorIcon } from '../patterns/ModelSelector.js';
+import {
+  HorizontalSourceRail,
+  ModelVendorIcon,
+  ProviderVendorIcon,
+  type HorizontalSourceRailItem,
+} from '../patterns/ModelSelector.js';
 import { buildMobileModelPickerItems, resolveShortModelName } from './mobileShellModel.js';
 import type { MobileModelOption } from './types.js';
+
+const REASONING_LABEL_KEY: Readonly<Record<ReasoningScrubLevel, I18nKey>> = {
+  none: 'dock.reasoningNone',
+  default: 'dock.reasoningDefault',
+  low: 'dock.reasoningLow',
+  high: 'dock.reasoningHigh',
+  max: 'dock.reasoningMax',
+};
 
 export interface MobileModelPickerSheetProps {
   open: boolean;
@@ -36,7 +49,10 @@ export interface MobileModelPickerSheetProps {
   reasoningLevel?: string;
   availableModels: string[];
   modelDetails: MobileModelOption[];
+  favoriteModels?: readonly string[];
+  recentModels?: readonly string[];
   onSelectModel: (model: string, provider?: string) => void;
+  onToggleFavorite?: (modelId: string) => void;
   onSelectReasoning?: (level: ReasoningScrubLevel) => void;
   onClose: () => void;
   onRefreshModels?: () => void;
@@ -52,15 +68,22 @@ export function MobileModelPickerSheet({
   reasoningLevel,
   availableModels,
   modelDetails,
+  favoriteModels,
+  recentModels,
   onSelectModel,
+  onToggleFavorite,
   onSelectReasoning,
   onClose,
   onRefreshModels,
 }: MobileModelPickerSheetProps): React.ReactElement | null {
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [sourceTab, setSourceTab] = React.useState<string>('all');
 
   React.useEffect(() => {
-    if (!open) setSearchQuery('');
+    if (!open) {
+      setSearchQuery('');
+      setSourceTab('all');
+    }
   }, [open]);
 
   if (!open) return null;
@@ -70,8 +93,50 @@ export function MobileModelPickerSheet({
     selectedModel,
     currentProvider,
   );
+  const favSet = new Set(favoriteModels ?? []);
+  const recentOrder = recentModels ?? [];
+
+  const providerBuckets: Array<{ id: string; label: string; items: typeof items }> = [];
+  const bucketById = new Map<string, { id: string; label: string; items: typeof items }>();
+  for (const item of items) {
+    const pid = item.provider || '';
+    const plabel = item.providerLabel || pid;
+    if (!pid) continue;
+    let bucket = bucketById.get(pid);
+    if (!bucket) {
+      bucket = { id: pid, label: plabel, items: [] };
+      bucketById.set(pid, bucket);
+      providerBuckets.push(bucket);
+    }
+    bucket.items.push(item);
+  }
+
+  const railItems: HorizontalSourceRailItem[] = [];
+  const hasQuickFilters = Boolean(favoriteModels || recentModels || providerBuckets.length > 1);
+  if (hasQuickFilters) {
+    railItems.push({ id: 'all', label: t('dock.allModels'), count: items.length });
+    if (favoriteModels) {
+      const favCount = items.filter((it) => favSet.has(it.id)).length;
+      railItems.push({ id: 'fav', label: t('dock.favorites'), count: favCount });
+    }
+    if (recentModels) {
+      const recCount = recentOrder.filter((id) => items.some((it) => it.id === id)).length;
+      railItems.push({ id: 'recent', label: t('dock.recents'), count: recCount });
+    }
+    for (const bucket of providerBuckets) {
+      railItems.push({
+        id: bucket.id,
+        label: bucket.label,
+        count: bucket.items.length,
+        providerSlug: bucket.id,
+        providerName: bucket.label,
+      });
+    }
+  }
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const visibleItems = normalizedQuery
+  const isSearching = normalizedQuery.length > 0;
+  let visibleItems = isSearching
     ? items.filter(
         (item) =>
           item.label.toLowerCase().includes(normalizedQuery) ||
@@ -79,6 +144,86 @@ export function MobileModelPickerSheet({
           (item.providerLabel ?? '').toLowerCase().includes(normalizedQuery),
       )
     : items;
+
+  const activeSource = railItems.some((r) => r.id === sourceTab) ? sourceTab : 'all';
+  if (!isSearching) {
+    if (activeSource === 'fav') {
+      visibleItems = visibleItems.filter((it) => favSet.has(it.id));
+    } else if (activeSource === 'recent') {
+      visibleItems = recentOrder
+        .map((id) => visibleItems.find((it) => it.id === id))
+        .filter((it): it is NonNullable<typeof it> => Boolean(it));
+    } else if (activeSource !== 'all') {
+      visibleItems = visibleItems.filter((it) => (it.provider || '') === activeSource);
+    }
+  }
+
+  const shouldGroupByProvider =
+    !isSearching &&
+    (activeSource === 'all' || activeSource === 'fav') &&
+    providerBuckets.length > 1;
+  const activeModelItem = items.find((it) => it.active);
+  const activeReasoningSupported = activeModelItem ? activeModelItem.reasoningSupported : true;
+  const activeReasoningCanDisable = activeModelItem ? activeModelItem.reasoningCanDisable : true;
+
+  const renderOption = (item: (typeof items)[number], showProviderMeta: boolean): React.ReactElement => {
+    const isFav = favSet.has(item.id);
+    const metaParts: string[] = [];
+    if (showProviderMeta && item.providerLabel) metaParts.push(item.providerLabel);
+    if (item.contextLabel) metaParts.push(item.contextLabel);
+    const metaText = metaParts.join(' · ');
+    return (
+      <button
+        key={item.key}
+        type="button"
+        className="m-sheet-option"
+        data-model-id={item.id}
+        data-provider={item.provider || ''}
+        data-active={item.active ? 'true' : 'false'}
+        disabled={item.unavailable}
+        aria-disabled={item.unavailable ? 'true' : 'false'}
+        onClick={() => {
+          onSelectModel(item.id, item.provider);
+          onClose();
+        }}
+      >
+        <span className="m-sheet-option__icon" aria-hidden="true">
+          <ModelVendorIcon modelId={item.id} providerName={item.provider || ''} size={15} />
+        </span>
+        <span className="m-sheet-option__main">
+          <span className="m-sheet-option__title">{item.label}</span>
+          {metaText ? <span className="m-sheet-option__meta">{metaText}</span> : null}
+        </span>
+        {onToggleFavorite ? (
+          <span
+            role="button"
+            tabIndex={0}
+            aria-label={t('dock.favorites')}
+            aria-pressed={isFav}
+            className="m-sheet-option__fav"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(item.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggleFavorite(item.id);
+              }
+            }}
+          >
+            <Star size={14} fill={isFav ? 'currentColor' : 'none'} aria-hidden="true" />
+          </span>
+        ) : null}
+        {item.unavailable ? (
+          <span className="m-sheet-option__badge">{t('dock.modelLockedBadge')}</span>
+        ) : item.active ? (
+          <Check size={16} className="m-sheet-option__check" />
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <div
@@ -103,6 +248,15 @@ export function MobileModelPickerSheet({
             <X size={18} />
           </button>
         </div>
+        {railItems.length > 0 && !isSearching ? (
+          <HorizontalSourceRail
+            items={railItems}
+            activeId={activeSource}
+            onSelect={setSourceTab}
+            density="mobile"
+            ariaLabel={t('mobile.stage.modelPickerTitle')}
+          />
+        ) : null}
         {items.length > 6 ? (
           <div className="m-sheet-search">
             <Search size={14} className="m-sheet-search__icon" aria-hidden="true" />
@@ -141,42 +295,38 @@ export function MobileModelPickerSheet({
           </div>
         ) : (
           <div className="m-sheet-list">
-            {visibleItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className="m-sheet-option"
-                data-model-id={item.id}
-                data-provider={item.provider || ''}
-                data-active={item.active ? 'true' : 'false'}
-                disabled={item.unavailable}
-                aria-disabled={item.unavailable ? 'true' : 'false'}
-                onClick={() => {
-                  onSelectModel(item.id, item.provider);
-                  onClose();
-                }}
-              >
-                <span className="m-sheet-option__icon" aria-hidden="true">
-                  <ModelVendorIcon modelId={item.id} providerName={item.provider || ''} size={15} />
-                </span>
-                <span className="m-sheet-option__main">
-                  <span className="m-sheet-option__title">{item.label}</span>
-                  {item.providerLabel ? (
-                    <span className="m-sheet-option__meta">{item.providerLabel}</span>
-                  ) : null}
-                </span>
-                {item.unavailable ? (
-                  <span className="m-sheet-option__badge">{t('dock.modelLockedBadge')}</span>
-                ) : item.active ? (
-                  <Check size={16} className="m-sheet-option__check" />
-                ) : null}
-              </button>
-            ))}
+            {shouldGroupByProvider
+              ? providerBuckets.map((bucket) => {
+                  const bucketItems = visibleItems.filter((it) => (it.provider || '') === bucket.id);
+                  if (bucketItems.length === 0) return null;
+                  return (
+                    <React.Fragment key={bucket.id}>
+                      <div className="m-sheet-group-head">
+                        <ProviderVendorIcon
+                          providerSlug={bucket.id}
+                          providerName={bucket.label}
+                          size={12}
+                        />
+                        <span className="truncate">{bucket.label}</span>
+                        <span className="m-sheet-group-count">{bucketItems.length}</span>
+                      </div>
+                      {bucketItems.map((item) => renderOption(item, false))}
+                    </React.Fragment>
+                  );
+                })
+              : visibleItems.map((item) =>
+                  renderOption(item, isSearching || activeSource === 'recent' || activeSource === 'fav'),
+                )}
           </div>
         )}
         {onSelectReasoning ? (
           <div className="m-sheet-reasoning" data-testid="mobile-model-reasoning-bar">
-            <ReasoningDepthBar level={reasoningLevel} onChange={onSelectReasoning} />
+            <ReasoningDepthBar
+              level={reasoningLevel}
+              supported={activeReasoningSupported}
+              canDisable={activeReasoningCanDisable}
+              onChange={onSelectReasoning}
+            />
           </div>
         ) : null}
       </div>
@@ -345,6 +495,9 @@ export function MobileMorphingComposer({
       : approvalMode === 'off'
         ? 'dock.approvalOff'
         : 'dock.approvalSmart';
+  const levelLabel = onSelectReasoning
+    ? t(REASONING_LABEL_KEY[normalizeReasoningScrubLevel(reasoningLevel)])
+    : '';
 
   return (
     <>
@@ -446,18 +599,37 @@ export function MobileMorphingComposer({
               type="button"
               className="m-composer__model-pill"
               data-testid="mobile-composer-model-pill"
+              data-model-trigger="true"
+              aria-haspopup="listbox"
+              aria-expanded={modelPickerOpen || forceModelPickerOpen ? 'true' : 'false'}
               onMouseDown={keepToolbarAlive}
               onPointerDown={keepToolbarAlive}
               onClick={handleOpenModelPicker}
             >
+              {selectedModel ? (
+                <ModelVendorIcon modelId={selectedModel} providerName={currentProvider || ''} size={15} />
+              ) : (
+                <Cpu size={15} className="m-composer__model-icon" aria-hidden="true" />
+              )}
               <span className="m-composer__model-label">{shortModel}</span>
-              <ChevronDown size={13} aria-hidden="true" />
+              {levelLabel ? (
+                <>
+                  <span className="m-composer__model-sep" aria-hidden="true">/</span>
+                  <span className="m-composer__model-level">{levelLabel}</span>
+                </>
+              ) : null}
+              <ChevronsUpDown
+                size={12}
+                strokeWidth={1.75}
+                className="m-composer__model-caret"
+                aria-hidden="true"
+              />
             </button>
 
             {!hideApprovalMode && onOpenApprovalSheet ? (
               <button
                 type="button"
-                className="m-composer__model-pill"
+                className="m-composer__action-pill"
                 data-testid="mobile-composer-approval-pill"
                 aria-label={`${t('dock.approval')}: ${t(approvalLabelKey)}`}
                 onMouseDown={keepToolbarAlive}

@@ -1293,4 +1293,62 @@ test('InputDockController 领域行为测试', async (t) => {
       globalThis.document = prevDoc;
     }
   });
+
+  await t.test('16. updateDock 仅思考等级变更时原地刷新文案且不销毁输入舱 DOM', () => {
+    const prevDoc = globalThis.document;
+    let outerReplaceCount = 0;
+    const levelEl = { textContent: 'Default' };
+    const triggerEl = {
+      querySelector(sel) {
+        return sel === '.composer-ctrl__level' ? levelEl : null;
+      },
+    };
+    const existingDock = {
+      remove() {},
+      set outerHTML(_v) {
+        outerReplaceCount += 1;
+      },
+    };
+    const fakeRoot = {
+      querySelector(sel) {
+        if (sel === '.input-dock-container') return existingDock;
+        return null;
+      },
+    };
+    globalThis.document = {
+      getElementById(id) {
+        return id === 'dock-model-selector-btn' ? triggerEl : null;
+      },
+    };
+    try {
+      const { deps } = createMockDeps({
+        gatewayConnected: true,
+        selectedModel: 'openai/gpt-5.4',
+        currentProvider: 'openai',
+        modelCatalogHash: 'hash-1',
+        reasoningLevel: 'default',
+        approvalMode: 'smart',
+        modelMenuOpen: true,
+        availableModels: ['openai/gpt-5.4'],
+        modelDetails: [],
+        favoriteModels: [],
+        recentModels: [],
+        queuedMessages: [],
+        followUpMode: 'queue',
+      });
+      const ctrl = new InputDockController(deps);
+      const snap1 = ctrl.buildDockSnapshot();
+      deps.commitState({ reasoningLevel: 'high' });
+      const snap2 = ctrl.updateDock(fakeRoot, false, snap1);
+      assert.equal(outerReplaceCount, 0, '仅思考等级变化严禁 outerHTML 销毁推拉条 DOM');
+      assert.equal(snap2.reasoningLevel, 'high');
+      assert.ok(levelEl.textContent !== 'Default');
+
+      deps.commitState({ selectedModel: 'openai/gpt-5.5' });
+      ctrl.updateDock(fakeRoot, false, snap2);
+      assert.equal(outerReplaceCount, 1, '模型切换时仍须正常重建输入舱');
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

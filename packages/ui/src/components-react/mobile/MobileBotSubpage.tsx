@@ -55,7 +55,12 @@ import { Textarea } from '../primitives/Textarea.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { ModelVendorIcon } from '../patterns/ModelSelector.js';
+import {
+  HorizontalSourceRail,
+  ModelVendorIcon,
+  ProviderVendorIcon,
+  type HorizontalSourceRailItem,
+} from '../patterns/ModelSelector.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import {
@@ -145,6 +150,7 @@ export function MobileBotSubpagePanel({
   const saving = view.status.status === 'saving' || view.isBusy;
 
   const [modelQuery, setModelQuery] = React.useState('');
+  const [modelProviderFilter, setModelProviderFilter] = React.useState('all');
   const [capQuery, setCapQuery] = React.useState('');
   const [capFilter, setCapFilter] = React.useState<BotCapFilterMode>('all');
   const [copyDone, setCopyDone] = React.useState(false);
@@ -590,19 +596,92 @@ export function MobileBotSubpagePanel({
 
     if (subpage === 'model') {
       const needle = modelQuery.trim().toLowerCase();
-      const filtered = view.availableModels.filter(
-        (m) =>
-          !needle ||
-          m.id.toLowerCase().includes(needle) ||
-          m.name.toLowerCase().includes(needle) ||
-          m.providerName.toLowerCase().includes(needle),
-      );
+      const providerBuckets: Array<{ id: string; label: string; models: typeof view.availableModels }> = [];
+      const bucketById = new Map<string, { id: string; label: string; models: typeof view.availableModels }>();
+      for (const opt of view.availableModels) {
+        const pid = opt.provider;
+        let bucket = bucketById.get(pid);
+        if (!bucket) {
+          bucket = { id: pid, label: opt.providerName || opt.provider, models: [] };
+          bucketById.set(pid, bucket);
+          providerBuckets.push(bucket);
+        }
+        bucket.models.push(opt);
+      }
+
+      const effectiveFilter =
+        !needle && bucketById.has(modelProviderFilter) ? modelProviderFilter : 'all';
+      const railItems: HorizontalSourceRailItem[] =
+        providerBuckets.length > 1
+          ? [
+              { id: 'all', label: t('dock.allModels'), count: view.availableModels.length },
+              ...providerBuckets.map((b) => ({
+                id: b.id,
+                label: b.label,
+                count: b.models.length,
+                providerSlug: b.id,
+                providerName: b.label,
+              })),
+            ]
+          : [];
+
+      const filtered = view.availableModels.filter((m) => {
+        if (needle) {
+          return (
+            m.id.toLowerCase().includes(needle) ||
+            m.name.toLowerCase().includes(needle) ||
+            m.providerName.toLowerCase().includes(needle)
+          );
+        }
+        return effectiveFilter === 'all' || m.provider === effectiveFilter;
+      });
       const isOffline = Boolean(
         draft.model && !view.availableModels.some((opt) => opt.id === draft.model),
       );
+      const groupedInAll = !needle && effectiveFilter === 'all' && providerBuckets.length > 1;
+
+      const renderBotModelRow = (
+        opt: (typeof view.availableModels)[number],
+        showProviderSubtitle: boolean,
+      ): React.ReactElement => {
+        const selected = draft.model === opt.id && (!draft.provider || draft.provider === opt.provider);
+        const viewModel = presentModel(opt.id, opt.providerName);
+        const displayName = viewModel.name || opt.name;
+        const metaParts = [showProviderSubtitle ? opt.providerName || opt.provider : '', viewModel.context].filter(
+          Boolean,
+        );
+        return (
+          <button
+            key={`${opt.provider}:${opt.id}`}
+            type="button"
+            className="m-menu-row m-bot-model-opt"
+            data-active={selected ? 'true' : 'false'}
+            onClick={() => patchDraft({ model: opt.id, provider: opt.provider })}
+          >
+            <ModelVendorIcon modelId={opt.id} providerName={opt.providerName || opt.provider} size={18} />
+            <span className="m-bot-model-opt__body">
+              <span className="m-menu-row__title">{displayName}</span>
+              {metaParts.length > 0 ? (
+                <span className="m-bot-cap-row__desc">{metaParts.join(' · ')}</span>
+              ) : null}
+            </span>
+            {selected ? <Check size={16} className="m-sheet-option__check" aria-hidden="true" /> : null}
+          </button>
+        );
+      };
 
       return (
         <>
+          {railItems.length > 0 && !needle ? (
+            <HorizontalSourceRail
+              items={railItems}
+              activeId={effectiveFilter}
+              onSelect={setModelProviderFilter}
+              density="mobile"
+              ariaLabel={t('bot.modelSearchPlaceholder')}
+            />
+          ) : null}
+
           <div className="relative min-w-0">
             <Search
               size={15}
@@ -634,29 +713,29 @@ export function MobileBotSubpagePanel({
             />
           ) : filtered.length === 0 ? (
             <EmptyState size="compact" title={t('bot.modelEmptySearch')} />
-          ) : (
-            <MobileMenuCard>
-              {filtered.map((opt) => {
-                const selected = draft.model === opt.id && (!draft.provider || draft.provider === opt.provider);
-                const displayName = presentModel(opt.id, opt.providerName).name || opt.name;
+          ) : groupedInAll ? (
+            <div className="flex flex-col gap-2">
+              {providerBuckets.map((bucket) => {
+                const items = filtered.filter((opt) => opt.provider === bucket.id);
+                if (items.length === 0) return null;
                 return (
-                  <button
-                    key={`${opt.provider}:${opt.id}`}
-                    type="button"
-                    className="m-menu-row m-bot-model-opt"
-                    data-active={selected ? 'true' : 'false'}
-                    onClick={() => patchDraft({ model: opt.id, provider: opt.provider })}
-                  >
-                    <ModelVendorIcon modelId={opt.id} providerName={opt.providerName || opt.provider} size={18} />
-                    <span className="m-bot-model-opt__body">
-                      <span className="m-menu-row__title">{displayName}</span>
-                      <span className="m-bot-cap-row__desc">{opt.providerName || opt.provider}</span>
-                    </span>
-                    {selected ? <Check size={16} className="m-sheet-option__check" aria-hidden="true" /> : null}
-                  </button>
+                  <div key={bucket.id} className="flex flex-col gap-1">
+                    <div className="m-sheet-group-head">
+                      <ProviderVendorIcon
+                        providerSlug={bucket.id}
+                        providerName={bucket.label}
+                        size={12}
+                      />
+                      <span className="truncate">{bucket.label}</span>
+                      <span className="m-sheet-group-count">{items.length}</span>
+                    </div>
+                    <MobileMenuCard>{items.map((opt) => renderBotModelRow(opt, false))}</MobileMenuCard>
+                  </div>
                 );
               })}
-            </MobileMenuCard>
+            </div>
+          ) : (
+            <MobileMenuCard>{filtered.map((opt) => renderBotModelRow(opt, Boolean(needle)))}</MobileMenuCard>
           )}
 
           <Button

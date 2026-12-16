@@ -626,7 +626,6 @@
  */
 .surface-glass {
   background-color: var(--popover);
-  background-color: color-mix(in srgb, var(--popover) 84%, transparent);
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
   border-radius: calc(var(--radius-window) + 4px);
@@ -642,7 +641,6 @@
 [data-theme="ayu-light"] .surface-glass,
 [data-appearance="light"] .surface-glass {
   background-color: var(--popover);
-  background-color: color-mix(in srgb, var(--popover) 95%, transparent);
   box-shadow:
     0 20px 48px -14px color-mix(in srgb, var(--foreground) 12%, transparent),
     0 4px 12px color-mix(in srgb, var(--foreground) 5%, transparent),
@@ -733,12 +731,7 @@
 [data-theme="suet-jade"] .surface-glass [role="option"][aria-selected="true"],
 [data-theme="warm-paper"] .surface-glass [role="option"][aria-selected="true"],
 [data-theme="ayu-light"] .surface-glass [role="option"][aria-selected="true"],
-[data-appearance="light"] .surface-glass [role="option"][aria-selected="true"],
-[data-theme="jade-white"] .surface-glass [data-provider-filter][aria-pressed="true"],
-[data-theme="suet-jade"] .surface-glass [data-provider-filter][aria-pressed="true"],
-[data-theme="warm-paper"] .surface-glass [data-provider-filter][aria-pressed="true"],
-[data-theme="ayu-light"] .surface-glass [data-provider-filter][aria-pressed="true"],
-[data-appearance="light"] .surface-glass [data-provider-filter][aria-pressed="true"] {
+[data-appearance="light"] .surface-glass [role="option"][aria-selected="true"] {
   background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
 
