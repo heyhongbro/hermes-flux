@@ -3,12 +3,12 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
 
 const inputVariants = cva(
-  'box-border flex w-full rounded-card text-foreground transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+  'box-border flex w-full rounded-card text-foreground transition-colors placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
   {
     variants: {
       variant: {
-        field: 'border border-border bg-input focus-visible:border-border-strong',
-        ghost: 'border border-transparent bg-transparent focus-visible:ring-0',
+        field: 'border border-border bg-input focus:border-border-strong focus-visible:border-border-strong focus-visible:ring-1 focus-visible:ring-ring/30',
+        ghost: 'border border-transparent bg-transparent focus:ring-0 focus-visible:ring-0',
       },
       size: {
         default: 'h-9 px-3 py-1 text-body',

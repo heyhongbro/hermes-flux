@@ -23,6 +23,10 @@ export interface BotSelectorProps {
   readonly mode?: 'filter' | 'single' | 'multi';
   readonly variant?: 'chips' | 'select' | 'list';
   readonly density?: 'desktop' | 'mobile';
+  readonly triggerVariant?: 'field' | 'subtle' | 'ghost';
+  readonly size?: 'default' | 'sm' | 'xs';
+  readonly align?: 'start' | 'center' | 'end';
+  readonly contentClassName?: string;
   readonly includeAll?: boolean;
   readonly allLabel?: string;
   readonly allCount?: number;
@@ -72,6 +76,10 @@ export function BotSelector({
   mode = 'single',
   variant = 'select',
   density = 'desktop',
+  triggerVariant,
+  size,
+  align = 'start',
+  contentClassName,
   includeAll = mode === 'filter',
   allLabel,
   allCount,
@@ -94,6 +102,11 @@ export function BotSelector({
         role="group"
         aria-label={effectiveAriaLabel}
         data-testid={stripTestId}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && e.currentTarget.scrollWidth > e.currentTarget.clientWidth) {
+            e.currentTarget.scrollLeft += e.deltaY;
+          }
+        }}
         className={cn(
           'flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto scrollbar-none',
           isMobile && 'm-no-swipe py-1',
@@ -159,6 +172,31 @@ export function BotSelector({
         data-testid={stripTestId}
         className={cn('flex flex-col divide-y divide-border-subtle', className)}
       >
+        {includeAll && mode !== 'multi' ? (
+          <button
+            type="button"
+            data-testid={`${chipTestIdPrefix}-all`}
+            data-active={(value || 'all') === 'all' ? 'true' : 'false'}
+            onClick={() => onChange('all')}
+            className={cn(
+              'flex w-full cursor-pointer items-center gap-3 border-0 px-3 text-left transition-colors',
+              isMobile ? 'min-h-11 py-2' : 'min-h-10 py-2',
+              (value || 'all') === 'all'
+                ? 'bg-card-active text-foreground'
+                : 'bg-transparent hover:bg-card-hover text-foreground',
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
+              {effectiveAllLabel}
+            </span>
+            {showCounts && allCount !== undefined ? (
+              <span className="shrink-0 font-code text-micro text-muted-foreground">{allCount}</span>
+            ) : null}
+            {(value || 'all') === 'all' ? (
+              <Check size={14} className="shrink-0 text-primary" aria-hidden="true" />
+            ) : null}
+          </button>
+        ) : null}
         {profiles.map((p) => {
           const label = p.displayName || p.id;
           const isSelected =
@@ -183,9 +221,9 @@ export function BotSelector({
                 }
               }}
               className={cn(
-                'flex w-full items-center gap-3 px-3 text-left transition-colors cursor-pointer disabled:opacity-50',
+                'flex w-full cursor-pointer items-center gap-3 border-0 px-3 text-left transition-colors disabled:opacity-50',
                 isMobile ? 'min-h-11 py-2' : 'min-h-10 py-2',
-                isSelected ? 'bg-card-active text-foreground' : 'hover:bg-card-hover text-foreground',
+                isSelected ? 'bg-card-active text-foreground' : 'bg-transparent hover:bg-card-hover text-foreground',
               )}
             >
               <BotMiniAvatar id={p.id} label={label} avatar={p.avatar} size={24} />
@@ -195,6 +233,9 @@ export function BotSelector({
                   <span className="block truncate text-caption text-muted-foreground">{p.subtitle}</span>
                 ) : null}
               </span>
+              {showCounts && p.count !== undefined ? (
+                <span className="shrink-0 font-code text-micro text-muted-foreground">{p.count}</span>
+              ) : null}
               {isSelected ? <Check size={14} className="shrink-0 text-primary" aria-hidden="true" /> : null}
             </button>
           );
@@ -221,8 +262,11 @@ export function BotSelector({
       ariaLabel={effectiveAriaLabel}
       placeholder={placeholder}
       disabled={disabled}
+      variant={triggerVariant ?? 'field'}
       density={density}
-      size={isMobile ? 'default' : 'sm'}
+      size={size ?? (isMobile ? 'default' : 'sm')}
+      align={align}
+      contentClassName={contentClassName ?? 'w-56'}
       data-testid={selectTestId}
       className={className}
       renderValue={(val) => {
@@ -243,15 +287,27 @@ export function BotSelector({
       }}
       renderOption={(option) => {
         if (includeAll && option.value === 'all') {
-          return <span className="truncate">{effectiveAllLabel}</span>;
+          return (
+            <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+              <span className="truncate">{effectiveAllLabel}</span>
+              {showCounts && allCount !== undefined ? (
+                <span className="shrink-0 font-code text-micro text-muted-foreground">{allCount}</span>
+              ) : null}
+            </span>
+          );
         }
         const item = byId.get(option.value);
         if (!item) return <span className="truncate">{option.label}</span>;
         const label = item.displayName || item.id;
         return (
-          <span className="flex min-w-0 items-center gap-2">
-            <BotMiniAvatar id={item.id} label={label} avatar={item.avatar} size={16} />
-            <span className="truncate">{label}</span>
+          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <BotMiniAvatar id={item.id} label={label} avatar={item.avatar} size={16} />
+              <span className="truncate">{label}</span>
+            </span>
+            {showCounts && item.count !== undefined ? (
+              <span className="shrink-0 font-code text-micro text-muted-foreground">{item.count}</span>
+            ) : null}
           </span>
         );
       }}

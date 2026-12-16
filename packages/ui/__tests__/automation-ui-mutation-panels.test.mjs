@@ -344,6 +344,7 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
         }),
         profileOption: { id: 'ops', displayName: '' },
         variant: 'mobile',
+        onEdit: () => {},
         onRunNow: async () => ({ ok: true }),
         onTogglePause: async () => ({ ok: true }),
         onDelete: async () => ({ ok: true }),
@@ -363,20 +364,22 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
     assert.ok(txt.includes('watch.py'));
     assert.ok(txt.includes('#1'));
     assert.ok(txt.includes('#3'));
-    assert.ok(String(collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-run-btn')[0].props.className || '').includes('h-9'));
-    const copyBtn = collect(vb.tree, (n) => n.type === 'button' && textOf(n).includes('复制 /cron 指令'))[0];
+    assert.ok(String(collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-run-btn')[0].props.className || '').includes('h-8'));
+    const copyBtn = collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-copy-btn')[0];
     await copyBtn.props.onClick();
-    assert.equal(copyNotifies.length, 0);
+    collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-edit-btn')[0].props.onClick();
+    assert.deepEqual(copyNotifies, ['脚本类任务暂不支持在线表单编辑']);
     vb.unmount();
   }
 
-  // Delete failure without/with message, delete success, & copy true notice
+  // Delete failure without/with message, delete success, edit callback, & copy true notice
   const delLogs = [];
   let delRes = { ok: false, message: '' };
   const vd = d.mount(() =>
     React.createElement(CronJobDetailPanel, {
       job: makeJob({ jobId: 'del-1' }),
       variant: 'desktop',
+      onEdit: (j) => delLogs.push(['edit', j.jobId]),
       onRunNow: async () => ({ ok: true }),
       onTogglePause: async () => ({ ok: true }),
       onDelete: async () => delRes,
@@ -385,7 +388,8 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
       onClose: () => delLogs.push(['close']),
     }),
   );
-  await collect(vd.tree, (n) => n.type === 'button' && textOf(n).includes('复制 /cron 指令'))[0].props.onClick();
+  await collect(vd.tree, (n) => n.props?.['data-testid'] === 'cron-detail-copy-btn')[0].props.onClick();
+  collect(vd.tree, (n) => n.props?.['data-testid'] === 'cron-detail-edit-btn')[0].props.onClick();
   collect(vd.tree, (n) => n.props?.['aria-label'] === '关闭任务详情')[0].props.onClick();
   collect(vd.tree, (n) => n.props?.['data-testid'] === 'cron-detail-delete-btn')[0].props.onClick();
   vd.rerender();
@@ -398,12 +402,43 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
   vd.rerender();
   assert.deepEqual(delLogs, [
     ['n', '已复制 /cron 指令'],
+    ['edit', 'del-1'],
     ['close'],
     ['n', 'Forbidden'],
     ['close'],
   ]);
   assert.equal(collect(vd.tree, (n) => n.props?.['data-testid'] === 'cron-confirm-delete-btn').length, 0);
   vd.unmount();
+
+  // Edit mode prefill & submit in CronJobCreateDialog
+  const editCalls = [];
+  const editDialog = d.mount(() =>
+    React.createElement(CronJobCreateDialog, {
+      open: true,
+      editingJob: makeJob({
+        jobId: 'edit-1',
+        name: 'Daily Digest',
+        schedule: '0 8 * * *',
+        promptFull: 'Summarize updates',
+        deliver: 'origin',
+        repeat: 5,
+        continuity: true,
+      }),
+      profiles: [{ id: 'default', displayName: 'Default' }],
+      onCancel: () => editCalls.push('cancel'),
+      onSubmit: async (draft) => {
+        editCalls.push(['submit', draft]);
+        return { ok: true };
+      },
+      onNotify: (m) => editCalls.push(['notify', m]),
+    }),
+  );
+  assert.equal(collect(editDialog.tree, (n) => n.props?.['data-testid'] === 'cron-create-name')[0].props.value, 'Daily Digest');
+  assert.ok(textOf(editDialog.tree).includes('编辑定时任务'));
+  await collect(editDialog.tree, (n) => n.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+  assert.equal(editCalls.some(([k]) => k === 'submit'), true);
+  assert.equal(editCalls.includes('cancel'), true);
+  editDialog.unmount();
 
   // 2. CronJobCreateDialog: profile fallback, range/syntax/repeat errors, field clearing, nextRunPreview, mobile size
   let cancelCreate = 0;
@@ -588,11 +623,12 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   });
   const vd = d.mount(() => React.createElement(AutomationDashboard, { snapshot: dashSnap, actions: dashActs }));
   assert.equal(textOf(vd.tree).includes('暂无计划'), false);
-  assert.ok(textOf(collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-all')[0]).includes('3'));
-  assert.ok(textOf(collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-DEFAULT')[0]).includes('2'));
-  const opsChipTxt = textOf(collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-ops')[0]);
-  assert.ok(opsChipTxt.includes('ops') && opsChipTxt.includes('1'));
-  collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-ops')[0].props.onClick();
+  const vdProfSel = collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-filter')[0];
+  assert.ok(textOf(vdProfSel.props.renderOption({ value: 'all', label: '全部智能体' })).includes('3'));
+  assert.ok(textOf(vdProfSel.props.renderOption({ value: 'DEFAULT', label: 'Default Bot' })).includes('2'));
+  const opsOptTxt = textOf(vdProfSel.props.renderOption({ value: 'ops', label: 'ops' }));
+  assert.ok(opsOptTxt.includes('ops') && opsOptTxt.includes('1'));
+  vdProfSel.props.onChange('ops');
   assert.deepEqual(calls.at(-1), ['prof', 'ops']);
   assert.ok(collect(vd.tree, (n) => String(n.props?.className || '').includes('text-destructive')).length >= 1);
 
@@ -623,7 +659,7 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
 
   collect(vd.tree, (n) => n.type === 'button' && textOf(n).includes('蓝图目录'))[0].props.onClick();
   vd.rerender();
-  assert.equal(collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-all').length, 0);
+  assert.equal(collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-profile-filter').length, 0);
   const allBpCount = collect(vd.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('blueprint-launch-btn-')).length;
   collect(vd.tree, (n) => n.props?.['data-testid'] === 'automation-category-filter')[0].props.onChange('engineering');
   vd.rerender();
@@ -701,12 +737,14 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   assert.equal(tabJobs.props['data-active'], 'true');
   assert.equal(tabBps.props['data-active'], 'false');
 
-  // Profile chips: all active by default, case-insensitive DEFAULT count & ops fallback
-  const profStrip = collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chips')[0];
-  const profBtns = collect(profStrip, (n) => n.type === 'button');
-  assert.equal(profBtns[0].props['data-active'], 'true');
-  assert.ok(textOf(profBtns[2]).includes('ops'));
-  profBtns[2].props.onClick();
+  // Open consolidated filter sheet & verify Bot list (all active by default, ops fallback & count)
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-btn')[0].props.onClick();
+  vm.rerender();
+  const allBotRow = collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chip-all')[0];
+  assert.equal(allBotRow.props['data-active'], 'true');
+  const opsBotRow = collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chip-ops')[0];
+  assert.ok(textOf(opsBotRow).includes('ops') && textOf(opsBotRow).includes('1'));
+  opsBotRow.props.onClick();
   assert.deepEqual(mCalls.at(-1), ['prof', 'ops']);
   assert.ok(textOf(collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-cron-card-job-2')[0]).includes('FireOnly'));
   assert.ok(collect(vm.tree, (n) => String(n.props?.className || '').includes('bg-destructive')).length >= 1);
@@ -721,15 +759,15 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   run3.props.onClick();
   assert.deepEqual(mCalls.at(-1), ['run', 'job-3']);
 
-  // Status filter chips (paused -> all)
-  const chipPaused = collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('min-h-11') && textOf(n).trim() === '已暂停')[0];
-  chipPaused.props.onClick();
+  // Status filter options inside sheet (paused -> all) + close sheet
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-status-opt-paused')[0].props.onClick();
   vm.rerender();
   assert.equal(collect(vm.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('mobile-cron-card-')).length, 1);
-  const chipAll = collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('min-h-11') && textOf(n).trim() === '全部')[0];
-  chipAll.props.onClick();
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-reset')[0].props.onClick();
   vm.rerender();
   assert.equal(collect(vm.tree, (n) => String(n.props?.['data-testid'] || '').startsWith('mobile-cron-card-')).length, 3);
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-done')[0].props.onClick();
+  vm.rerender();
 
   // Keyboard open & Escape ignore + overlays (create, missing detail, launch cancel)
   const c1 = collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-cron-card-job-1')[0];
@@ -752,10 +790,12 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   assert.equal(mOverlay, null);
   vm.rerender();
 
-  // Blueprints tab via local click, category chips, origin badges
+  // Blueprints tab via local click, consolidated category filter, origin badges
   collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-tab-blueprints')[0].props.onClick();
   vm.rerender();
-  assert.equal(collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chips').length, 0);
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-btn')[0].props.onClick();
+  vm.rerender();
+  assert.equal(collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-filter').length, 0);
   assert.equal(collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-tab-blueprints')[0].props['data-active'], 'true');
   mSnap.blueprintsState = {
     status: 'ready',
@@ -767,9 +807,11 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   vm.rerender();
   assert.ok(textOf(vm.tree).includes('网关'));
   assert.ok(textOf(vm.tree).includes('内置'));
-  collect(vm.tree, (n) => n.type === 'button' && String(n.props?.className || '').includes('min-h-11') && textOf(n).includes('工程'))[0].props.onClick();
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-cat-opt-engineering')[0].props.onClick();
   vm.rerender();
   assert.equal(textOf(vm.tree).includes('网关'), true);
+  collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-inline-reset')[0].props.onClick();
+  vm.rerender();
 
   mSnap.activeTab = 'blueprints';
   vm.rerender();
@@ -782,7 +824,7 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   mSnap.profiles = [{ id: 'default', displayName: 'Default' }];
   mSnap.jobsState = { status: 'loading', data: [] };
   vm.rerender();
-  assert.equal(collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chips').length, 0);
+  assert.equal(collect(vm.tree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-filter').length, 0);
   mSnap.jobsState = { status: 'error', message: 'MobileErr', data: [] };
   vm.rerender();
   assert.ok(textOf(vm.tree).includes('MobileErr'));

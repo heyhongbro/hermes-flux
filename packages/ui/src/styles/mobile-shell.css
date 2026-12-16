@@ -4224,7 +4224,7 @@
 .m-auto-scroll {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   padding-bottom: calc(24px + var(--m-bottom-inset, 0px));
 }
 

@@ -4,7 +4,7 @@ import {
   Clock,
   Copy,
   FileCode2,
-  Pause,
+  Pencil,
   Play,
   RefreshCw,
   Terminal,
@@ -27,6 +27,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '../primitives/Dialog.js';
+import { Switch } from '../primitives/Switch.js';
 import { formatCompactTimestamp, formatScheduleHuman } from './scheduleLabels.js';
 import type { AutomationMutationResult, AutomationProfileOption } from './types.js';
 
@@ -37,6 +38,7 @@ export interface CronJobDetailPanelProps {
   readonly runState?: CronRunState;
   readonly variant?: 'desktop' | 'mobile' | 'docked';
   readonly onClose: () => void;
+  readonly onEdit?: (job: CronJobItem) => void;
   readonly onTogglePause: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onDelete: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onRunNow: (job: CronJobItem) => Promise<AutomationMutationResult>;
@@ -55,6 +57,7 @@ export function CronJobDetailPanel({
   runState,
   variant = 'desktop',
   onClose,
+  onEdit,
   onTogglePause,
   onDelete,
   onRunNow,
@@ -64,6 +67,7 @@ export function CronJobDetailPanel({
 }: CronJobDetailPanelProps): React.ReactElement {
   const isMobile = variant === 'mobile';
   const density = isMobile ? 'mobile' : 'desktop';
+  const sectionPadX = isMobile ? 'px-0' : variant === 'docked' ? 'px-3' : 'px-4';
   const profileLabel = profileOption?.displayName || job.profile;
   const profileAvatarHtml = React.useMemo(
     () => renderBotAvatar(job.profile, profileLabel, profileOption?.avatar, 16, 'circle'),
@@ -85,6 +89,15 @@ export function CronJobDetailPanel({
   const isRunningNow =
     runState?.phase === 'submitting' || runState?.phase === 'queued' || runState?.phase === 'running';
   const diagnosticText = job.lastError || job.lastFireError || job.lastDeliveryError;
+  const isScriptJob = Boolean(job.noAgent || job.script || job.monitorScript);
+
+  const handleEditClick = (): void => {
+    if (isScriptJob) {
+      onNotify(t('automation.editScriptUnsupported'));
+      return;
+    }
+    onEdit?.(job);
+  };
 
   const handleCopyCommand = async (): Promise<void> => {
     const cmd = `/cron ${job.name}`;
@@ -127,26 +140,32 @@ export function CronJobDetailPanel({
     <div
       data-testid={`cron-detail-panel-${job.jobId}`}
       className={cn(
-        'flex flex-col',
+        'box-border flex min-w-0 max-w-full flex-col overflow-x-hidden',
         variant === 'desktop'
-          ? 'h-full w-96 shrink-0 overflow-y-auto border-l border-border-subtle bg-panel scrollbar-thin'
-          : 'w-full pb-6',
+          ? 'h-full w-96 shrink-0 gap-4 overflow-y-auto border-l border-border-subtle bg-panel py-4 scrollbar-thin'
+          : variant === 'docked'
+            ? 'w-full gap-4 py-3'
+            : 'w-full gap-5 pb-6',
       )}
     >
-      {/* 头部标题与状态徽记（docked 模式由 RightInspectorShell 承接返回栏） */}
-      <div className="flex items-start justify-between gap-2 border-b border-border-subtle px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          {variant !== 'docked' ? (
-            <>
+      {/* 头部标题、状态徽记与内联启用开关 */}
+      <div className={cn('flex items-start justify-between gap-3', sectionPadX)}>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          {variant === 'desktop' ? (
+            <div className="flex flex-col gap-0">
               <span className="text-micro uppercase tracking-wide text-muted-foreground">
                 {t('automation.detailTitle')}
               </span>
               <h3 className="m-0 break-words text-section font-semibold text-foreground">
                 {job.name}
               </h3>
-            </>
+            </div>
+          ) : variant === 'mobile' ? (
+            <h3 className="m-0 break-words text-title font-semibold text-foreground">
+              {job.name}
+            </h3>
           ) : null}
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant={job.status === 'error' ? 'destructive' : job.enabled ? 'default' : 'secondary'}>
               {job.status === 'error'
                 ? t('automation.statusError')
@@ -154,7 +173,7 @@ export function CronJobDetailPanel({
                   ? t('automation.statusActive')
                   : t('automation.statusPaused')}
             </Badge>
-            <span className="inline-flex items-center gap-1 rounded-inner border border-border-subtle bg-secondary px-2 py-0 text-caption text-secondary-foreground" title={profileLabel}>
+            <span className="inline-flex max-w-full items-center gap-1 rounded-inner border border-border-subtle bg-secondary px-2 py-0 text-caption text-secondary-foreground" title={profileLabel}>
               <span
                 className="inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full"
                 aria-hidden="true"
@@ -163,62 +182,76 @@ export function CronJobDetailPanel({
               <span className="truncate">{profileLabel}</span>
             </span>
             {job.noAgent ? (
-              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground">
+              <Badge variant="outline" className="gap-1">
                 <Terminal size={10} aria-hidden="true" />
                 {t('automation.modeScriptOnly')}
               </Badge>
             ) : job.script || job.monitorScript ? (
-              <Badge variant="outline" className="gap-1 text-micro text-secondary-foreground">
+              <Badge variant="outline" className="gap-1">
                 <FileCode2 size={10} aria-hidden="true" />
                 {t('automation.modeScriptAgent')}
               </Badge>
             ) : null}
           </div>
         </div>
-        {variant === 'desktop' ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t('automation.detailCloseAria')}
-            onClick={onClose}
-          >
-            <X size={14} aria-hidden="true" />
-          </Button>
-        ) : null}
+
+        <div className="flex shrink-0 items-center gap-2">
+          <Switch
+            checked={job.enabled}
+            disabled={busy}
+            density="desktop"
+            data-testid="cron-detail-toggle-btn"
+            aria-label={t('automation.scheduleToggleAria')}
+            onCheckedChange={() => {
+              void onTogglePause(job);
+            }}
+          />
+          {variant === 'desktop' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('automation.detailCloseAria')}
+              onClick={onClose}
+            >
+              <X size={14} aria-hidden="true" />
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {/* 手动执行状态条 */}
       {runState && runBannerLabel ? (
-        <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-panel px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {isRunningNow ? (
-              <RefreshCw size={13} className="shrink-0 animate-spin text-primary" aria-hidden="true" />
+        <div className={sectionPadX}>
+          <div className="flex items-center justify-between gap-2 rounded-panel border border-border-subtle bg-card px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {isRunningNow ? (
+                <RefreshCw size={13} className="shrink-0 animate-spin text-primary" aria-hidden="true" />
+              ) : null}
+              <span className="truncate text-aux text-foreground">{runBannerLabel}</span>
+            </div>
+            {isRunningNow && onCancelRun && runState.sessionId && runState.admissionId ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                density={density}
+                onClick={() => {
+                  void onCancelRun(job);
+                }}
+              >
+                {t('automation.cancelRunBtn')}
+              </Button>
             ) : null}
-            <span className="truncate text-aux text-foreground">{runBannerLabel}</span>
           </div>
-          {isRunningNow && onCancelRun && runState.sessionId && runState.admissionId ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              density={density}
-              onClick={() => {
-                void onCancelRun(job);
-              }}
-            >
-              {t('automation.cancelRunBtn')}
-            </Button>
-          ) : null}
         </div>
       ) : null}
 
-      {/* 主操作按钮行 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-3">
+      {/* 紧凑单行 Linear 操作条：双端统一贴合内容尺寸，告别大块砖头按钮 */}
+      <div className={cn('flex flex-wrap items-center gap-2', sectionPadX)}>
         <Button
           type="button"
-          size={isMobile ? 'default' : 'xs'}
-          density={density}
+          size={isMobile ? 'sm' : 'xs'}
           disabled={busy || isRunningNow}
           data-testid="cron-detail-run-btn"
           onClick={() => {
@@ -232,156 +265,177 @@ export function CronJobDetailPanel({
         <Button
           type="button"
           variant="secondary"
-          size={isMobile ? 'default' : 'xs'}
-          density={density}
-          disabled={busy}
-          data-testid="cron-detail-toggle-btn"
-          onClick={() => {
-            void onTogglePause(job);
-          }}
+          size={isMobile ? 'sm' : 'xs'}
+          disabled={busy || !onEdit}
+          data-testid="cron-detail-edit-btn"
+          onClick={handleEditClick}
         >
-          {job.enabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-          {job.enabled ? t('automation.pauseBtn') : t('automation.resumeBtn')}
+          <Pencil size={13} aria-hidden="true" />
+          {t('automation.editBtn')}
         </Button>
 
         <Button
           type="button"
-          variant="outline"
-          size={isMobile ? 'default' : 'xs'}
-          density={density}
+          variant="ghost"
+          size={isMobile ? 'sm' : 'xs'}
+          data-testid="cron-detail-copy-btn"
+          aria-label={t('automation.copyCronCmdBtn')}
           onClick={() => {
             void handleCopyCommand();
           }}
         >
           <Copy size={13} aria-hidden="true" />
-          {t('automation.copyCronCmdBtn')}
+          {isMobile ? t('automation.copyShortBtn') : t('automation.copyCronCmdBtn')}
         </Button>
+      </div>
 
+      {/* 故障诊断卡片 */}
+      {diagnosticText || job.pausedReason ? (
+        <div className={sectionPadX}>
+          <div className="flex min-w-0 flex-col gap-2 rounded-panel border border-border-strong bg-card p-4">
+            <div className="flex items-center gap-2 text-aux font-medium text-destructive">
+              <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+              <span>{t('automation.detailErrorTitle')}</span>
+            </div>
+            {diagnosticText ? (
+              <p className="m-0 whitespace-pre-wrap break-all font-code text-caption leading-relaxed text-foreground">
+                {diagnosticText}
+              </p>
+            ) : null}
+            {job.pausedReason ? (
+              <p className="m-0 break-words text-caption text-muted-foreground">
+                {t('automation.detailPausedReason', { reason: job.pausedReason })}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* 分组卡片 1：调度计划与未来触发 */}
+      <div className={cn('flex flex-col gap-2', sectionPadX)}>
+        <span className="text-caption font-medium text-muted-foreground">
+          {t('automation.detailScheduleTitle')}
+        </span>
+        <div className="flex min-w-0 flex-col gap-3 rounded-panel border border-border-subtle bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-body font-semibold text-foreground">{humanSchedule}</span>
+            <span className="rounded-inner bg-secondary px-2 py-1 font-code text-caption text-muted-foreground">
+              {job.schedule || '—'}
+            </span>
+          </div>
+          <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
+            <span className="text-caption text-muted-foreground">{t('automation.nextRunLabel')}</span>
+            {upcomingRuns.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {upcomingRuns.map((ts, idx) => (
+                  <div key={`${ts}-${idx}`} className="flex items-center justify-between gap-2 font-code text-aux">
+                    <span className="inline-flex items-center gap-2 text-muted-foreground">
+                      <Clock size={12} className="shrink-0" aria-hidden="true" />
+                      <span>{`#${idx + 1}`}</span>
+                    </span>
+                    <span className="text-foreground">{formatCompactTimestamp(ts)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="text-aux text-muted-foreground">{t('automation.detailUpcomingEmpty')}</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 分组卡片 2：执行指令 */}
+      <div className={cn('flex flex-col gap-2', sectionPadX)}>
+        <span className="text-caption font-medium text-muted-foreground">
+          {t('automation.detailPromptTitle')}
+        </span>
+        <div className="rounded-panel border border-border-subtle bg-card p-4 font-code text-aux leading-relaxed text-foreground whitespace-pre-wrap break-words">
+          {job.promptFull || job.promptPreview || '—'}
+        </div>
+      </div>
+
+      {/* 分组卡片 3：双列呼吸感运行配置 */}
+      <div className={cn('flex flex-col gap-2', sectionPadX)}>
+        <span className="text-caption font-medium text-muted-foreground">
+          {t('automation.detailSectionConfig')}
+        </span>
+        <div className="rounded-panel border border-border-subtle bg-card p-4">
+          <dl className="m-0 grid grid-cols-2 gap-4">
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className="text-caption text-muted-foreground">{t('automation.detailMetaProfile')}</dt>
+              <dd className="m-0 flex min-w-0 items-center gap-2 text-aux font-medium text-foreground">
+                <span
+                  className="inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full"
+                  aria-hidden="true"
+                  dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
+                />
+                <span className="truncate">{profileLabel}</span>
+              </dd>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className="text-caption text-muted-foreground">{t('automation.detailMetaModel')}</dt>
+              <dd className="m-0 truncate font-code text-aux text-foreground">
+                {job.model || t('automation.detailMetaDefault')}
+              </dd>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className="text-caption text-muted-foreground">{t('automation.detailMetaDeliver')}</dt>
+              <dd className="m-0 truncate font-code text-aux text-foreground">{job.deliver || '—'}</dd>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <dt className="text-caption text-muted-foreground">{t('automation.detailMetaRepeat')}</dt>
+              <dd className="m-0 font-code text-aux text-foreground">
+                {job.repeat !== null ? String(job.repeat) : t('automation.detailMetaUnlimited')}
+              </dd>
+            </div>
+
+            <div className="col-span-2 flex min-w-0 flex-col gap-1">
+              <dt className="text-caption text-muted-foreground">{t('automation.detailMetaContinuity')}</dt>
+              <dd className="m-0 text-aux text-foreground">
+                {job.continuity ? t('automation.detailContinuityOn') : t('automation.detailContinuityOff')}
+              </dd>
+            </div>
+
+            {job.workdir ? (
+              <div className="col-span-2 flex min-w-0 flex-col gap-1">
+                <dt className="text-caption text-muted-foreground">{t('automation.detailMetaWorkdir')}</dt>
+                <dd className="m-0 break-all font-code text-aux text-foreground">{job.workdir}</dd>
+              </div>
+            ) : null}
+
+            {job.script || job.monitorScript ? (
+              <div className="col-span-2 flex min-w-0 flex-col gap-1">
+                <dt className="text-caption text-muted-foreground">{t('automation.scriptLabel')}</dt>
+                <dd className="m-0 break-all font-code text-aux text-foreground">
+                  {job.script || job.monitorScript}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        </div>
+      </div>
+
+      {/* 底部安静删除区 */}
+      <div className={cn('flex justify-end border-t border-border-subtle pt-3', sectionPadX)}>
         <Button
           type="button"
           variant="destructive"
-          size={isMobile ? 'default' : 'xs'}
-          density={density}
+          size={isMobile ? 'sm' : 'xs'}
           disabled={busy}
           data-testid="cron-detail-delete-btn"
           onClick={() => setConfirmOpen(true)}
         >
           <Trash2 size={13} aria-hidden="true" />
-          {t('automation.deleteBtn')}
+          {isMobile ? t('automation.deleteTaskBtn') : t('automation.deleteBtn')}
         </Button>
-      </div>
-
-      {/* 故障诊断信息 */}
-      {diagnosticText || job.pausedReason ? (
-        <div className="flex flex-col gap-1 border-b border-border-subtle bg-panel px-4 py-3">
-          <div className="flex items-center gap-2 text-aux font-medium text-destructive">
-            <AlertCircle size={14} aria-hidden="true" />
-            <span>{t('automation.detailErrorTitle')}</span>
-          </div>
-          {diagnosticText ? (
-            <p className="m-0 break-words font-code text-caption text-foreground">{diagnosticText}</p>
-          ) : null}
-          {job.pausedReason ? (
-            <p className="m-0 text-caption text-muted-foreground">
-              {t('automation.detailPausedReason', { reason: job.pausedReason })}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Linear key-value 属性表：调度频率与未来触发 + 元数据 */}
-      <dl className="m-0 flex flex-col divide-y divide-border-subtle border-b border-border-subtle text-caption">
-        <div className="flex items-start justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.detailScheduleTitle')}</dt>
-          <dd className="m-0 flex min-w-0 flex-col items-end gap-1 text-right">
-            <span className="text-aux text-foreground">{humanSchedule}</span>
-            <span className="font-code text-micro text-muted-foreground">{job.schedule || '—'}</span>
-          </dd>
-        </div>
-
-        <div className="flex items-start justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.nextRunLabel')}</dt>
-          <dd className="m-0 flex min-w-0 flex-col items-end gap-1 text-right">
-            {upcomingRuns.length > 0 ? (
-              upcomingRuns.map((ts, idx) => (
-                <span key={`${ts}-${idx}`} className="inline-flex items-center gap-1 font-code text-foreground">
-                  <Clock size={11} className="text-muted-foreground" aria-hidden="true" />
-                  <span className="text-muted-foreground">{`#${idx + 1}`}</span>
-                  {formatCompactTimestamp(ts)}
-                </span>
-              ))
-            ) : (
-              <span className="text-muted-foreground">{t('automation.detailUpcomingEmpty')}</span>
-            )}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.detailMetaProfile')}</dt>
-          <dd className="m-0 inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
-            <span
-              className="inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full"
-              aria-hidden="true"
-              dangerouslySetInnerHTML={{ __html: profileAvatarHtml }}
-            />
-            <span className="truncate">{profileLabel}</span>
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.detailMetaModel')}</dt>
-          <dd className="m-0 truncate font-code text-foreground">
-            {job.model || t('automation.detailMetaDefault')}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.detailMetaDeliver')}</dt>
-          <dd className="m-0 truncate font-code text-foreground">{job.deliver || '—'}</dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.detailMetaRepeat')}</dt>
-          <dd className="m-0 font-code text-foreground">
-            {job.repeat !== null ? String(job.repeat) : t('automation.detailMetaUnlimited')}
-          </dd>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 px-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{t('automation.detailMetaContinuity')}</dt>
-          <dd className="m-0 text-foreground">
-            {job.continuity ? t('automation.detailContinuityOn') : t('automation.detailContinuityOff')}
-          </dd>
-        </div>
-
-        {job.workdir ? (
-          <div className="flex items-start justify-between gap-3 px-4 py-2">
-            <dt className="shrink-0 text-muted-foreground">{t('automation.detailMetaWorkdir')}</dt>
-            <dd className="m-0 break-all text-right font-code text-foreground">{job.workdir}</dd>
-          </div>
-        ) : null}
-
-        {job.script || job.monitorScript ? (
-          <div className="flex items-start justify-between gap-3 px-4 py-2">
-            <dt className="shrink-0 text-muted-foreground">{t('automation.scriptLabel')}</dt>
-            <dd className="m-0 break-all text-right font-code text-foreground">
-              {job.script || job.monitorScript}
-            </dd>
-          </div>
-        ) : null}
-      </dl>
-
-      {/* 完整执行指令 */}
-      <div className="flex flex-col gap-2 px-4 py-3">
-        <span className="text-aux font-semibold text-foreground">{t('automation.detailPromptTitle')}</span>
-        <div className="rounded-card border border-border-subtle bg-code p-3 font-code text-aux leading-relaxed text-foreground whitespace-pre-wrap break-words">
-          {job.promptFull || job.promptPreview || '—'}
-        </div>
       </div>
 
       {/* 删除二次确认对话框 */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent portal={false} className="max-w-md">
+        <DialogContent className="max-w-md">
           <DialogTitle className="text-section font-semibold text-foreground">
             {t('automation.deleteConfirmTitle')}
           </DialogTitle>

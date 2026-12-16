@@ -117,7 +117,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             data-segmented-value={option.value}
             onClick={() => onChange(option.value)}
-            className={`relative z-10 inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-card px-3 text-caption transition-colors ${
+            className={`relative z-10 inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 text-caption transition-colors ${
               active
                 ? `${glider ? '' : 'bg-popover shadow-card '}font-medium text-foreground`
                 : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground'

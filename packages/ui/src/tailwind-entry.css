@@ -596,9 +596,9 @@
     appearance: none;
   }
 
-  [data-flux-island] :focus-visible,
-  .flux-left-rail :focus-visible,
-  .flux-settings :focus-visible {
+  [data-flux-island] :focus-visible:not(input):not(textarea),
+  .flux-left-rail :focus-visible:not(input):not(textarea),
+  .flux-settings :focus-visible:not(input):not(textarea) {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }

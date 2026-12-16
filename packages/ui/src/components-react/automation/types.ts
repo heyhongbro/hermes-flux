@@ -56,6 +56,7 @@ export interface AutomationDashboardActions {
   readonly onOpenGatewaySettings: () => void;
   readonly onRefresh: () => void;
   readonly onCreateJob: (draft: CronJobCreateDraft) => Promise<AutomationMutationResult>;
+  readonly onUpdateJob?: (originalJob: CronJobItem, draft: CronJobCreateDraft) => Promise<AutomationMutationResult>;
   readonly onTogglePauseJob: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onDeleteJob: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onRunJobNow: (job: CronJobItem) => Promise<AutomationMutationResult>;

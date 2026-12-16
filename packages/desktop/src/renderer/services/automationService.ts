@@ -79,6 +79,7 @@ export interface AutomationService {
   loadJobs(options?: { force?: boolean; silent?: boolean }): Promise<void>;
   loadBlueprints(options?: { force?: boolean }): Promise<void>;
   createJob(draft: CronJobCreateDraft): Promise<AutomationMutationResult>;
+  updateJob(originalJob: CronJobItem, draft: CronJobCreateDraft): Promise<AutomationMutationResult>;
   togglePauseJob(job: CronJobItem): Promise<AutomationMutationResult>;
   deleteJob(job: CronJobItem): Promise<AutomationMutationResult>;
   runJobNow(job: CronJobItem): Promise<AutomationMutationResult>;
@@ -513,6 +514,77 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     }
   }
 
+  async function updateJob(
+    originalJob: CronJobItem,
+    draft: CronJobCreateDraft,
+  ): Promise<AutomationMutationResult> {
+    if (originalJob.noAgent || originalJob.script || originalJob.monitorScript) {
+      const msg = deps.t('automation.editScriptUnsupported');
+      deps.showToast(msg);
+      return { ok: false, message: msg };
+    }
+    const targetGw = resolveTargetGatewayId();
+    const client = resolveRpcClient(targetGw);
+    if (!client) {
+      const msg = deps.t('automation.gatewayOfflineBanner');
+      deps.showToast(msg);
+      return { ok: false, message: msg };
+    }
+    const trimmedName = draft.name.trim();
+    const trimmedProfile = draft.profile.trim();
+    const addParams: CronManageParams = {
+      action: 'add',
+      name: trimmedName,
+      schedule: draft.schedule.trim(),
+      prompt: draft.prompt.trim(),
+      profile: trimmedProfile,
+      ...(draft.deliver?.trim() ? { deliver: draft.deliver.trim() } : {}),
+      ...(draft.repeat?.trim() ? { repeat: draft.repeat.trim() } : {}),
+      ...(draft.continuity ? { continuity: true } : {}),
+    };
+    addPendingJobId(originalJob.jobId);
+    try {
+      const addRes = await client.call<CronManageResult>('cron.manage', addParams);
+      assertCronManageSuccess(addRes);
+
+      if (!originalJob.enabled) {
+        const createdObj =
+          addRes && typeof addRes.job === 'object' && addRes.job !== null
+            ? (addRes.job as Record<string, unknown>)
+            : null;
+        const createdId =
+          (typeof createdObj?.id === 'string' && createdObj.id.trim()) ||
+          (typeof createdObj?.job_id === 'string' && createdObj.job_id.trim()) ||
+          trimmedName;
+        const pauseRes = await client.call<CronManageResult>('cron.manage', {
+          action: 'pause',
+          name: createdId,
+          ...(trimmedProfile ? { profile: trimmedProfile } : {}),
+        });
+        assertCronManageSuccess(pauseRes);
+      }
+
+      const rmRes = await client.call<CronManageResult>('cron.manage', {
+        action: 'remove',
+        name: originalJob.jobId,
+        ...(originalJob.profile ? { profile: originalJob.profile } : {}),
+      });
+      assertCronManageSuccess(rmRes);
+
+      clearPollTimer(originalJob.jobId);
+      const okMsg = deps.t('automation.jobUpdatedNotice', { name: trimmedName });
+      deps.showToast(okMsg);
+      await loadJobs({ force: true, silent: true });
+      return { ok: true, message: okMsg };
+    } catch (err) {
+      const msg = deps.describeRpcError(err);
+      deps.showToast(msg);
+      return { ok: false, message: msg };
+    } finally {
+      removePendingJobId(originalJob.jobId);
+    }
+  }
+
   async function togglePauseJob(job: CronJobItem): Promise<AutomationMutationResult> {
     const targetGw = resolveTargetGatewayId();
     const client = resolveRpcClient(targetGw);
@@ -802,6 +874,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     loadJobs,
     loadBlueprints,
     createJob,
+    updateJob,
     togglePauseJob,
     deleteJob,
     runJobNow,

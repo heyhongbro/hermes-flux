@@ -51,26 +51,45 @@ export interface GatewaySwitcherProps {
   readonly 'data-testid'?: string;
 }
 
+function formatGatewayHost(url: string): string {
+  return url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
+
 function GatewayTriggerContent({ gateway }: { gateway: GatewaySwitcherItem }): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span
-        className={cn('size-2 shrink-0 rounded-full', meta.dotClass, meta.dotPulse && 'hf-gw-status-dot--pulse')}
+        className="relative inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground"
         aria-hidden="true"
-      />
-      <span className="truncate font-medium text-foreground">{gateway.name}</span>
+      >
+        <Server size={14} />
+        <span
+          className={cn(
+            'absolute bottom-0 right-0 size-1 rounded-full ring-1 ring-background',
+            meta.dotClass,
+            meta.dotPulse && 'hf-gw-status-dot--pulse',
+          )}
+        />
+      </span>
+      <span className="truncate text-caption font-medium text-foreground">{gateway.name}</span>
     </span>
   );
 }
 
 function GatewayOptionContent({ gateway }: { gateway: GatewaySwitcherItem }): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
+  const host = gateway.url ? formatGatewayHost(gateway.url) : '';
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass)} aria-hidden="true" />
-      <span className="truncate font-medium text-foreground">{gateway.name}</span>
-      <span className="truncate font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
+    <span className="flex min-w-0 flex-1 flex-col gap-0">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass)} aria-hidden="true" />
+        <span className="truncate text-aux font-medium text-foreground">{gateway.name}</span>
+        <span className="shrink-0 font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
+      </span>
+      {host ? (
+        <span className="truncate pl-4 font-code text-micro text-muted-foreground">{host}</span>
+      ) : null}
     </span>
   );
 }
@@ -100,22 +119,23 @@ export function GatewaySwitcher({
     label: gw.name,
   }));
   const isSheet = variant === 'sheet' || density === 'mobile';
-  const effectiveDensity = isSheet ? 'mobile' : 'desktop';
 
   const selectControl = (
     <Select
       id="settings-gateway-scope-select"
       data-testid={dataTestId}
       variant="ghost"
-      size="xs"
-      density={effectiveDensity}
+      size={isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
+      density="desktop"
+      indicator="chevron"
+      align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
-      className={cn('w-auto min-w-0 max-w-44', selectClassName)}
+      className={cn('w-auto min-w-0 max-w-44 gap-1 px-2', selectClassName)}
       contentClassName="w-64"
       ariaLabel={t('settings.gatewayScopeLabel')}
       value={selected.id}
       disabled={!onSelectGateway}
-      groups={[{ label: '', options }]}
+      groups={[{ label: t('settings.gatewayScopeLabel'), options }]}
       onChange={(nextId) => onSelectGateway?.(nextId)}
       renderValue={(val) => {
         const gw = byId.get(val) ?? selected;
@@ -137,19 +157,24 @@ export function GatewaySwitcher({
       data-testid="settings-gateway-scope-bar"
       title={selected.url}
       className={cn(
-        'm-settings-scope-bar flex items-center justify-between gap-2 py-2',
+        'm-settings-scope-bar flex items-center justify-between gap-3 border-b border-border-subtle py-2',
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:flex-none sm:justify-start">
-        <span className="shrink-0 text-micro text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2">
+        <Server size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="truncate text-caption font-medium text-muted-foreground">
           {t('settings.gatewayScopeLabel')}
         </span>
+      </div>
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
+        {selected.url ? (
+          <span className="hidden max-w-48 truncate font-code text-micro text-muted-foreground sm:inline">
+            {formatGatewayHost(selected.url)}
+          </span>
+        ) : null}
         {selectControl}
       </div>
-      <span className="hidden max-w-48 truncate font-code text-micro text-muted-foreground sm:inline">
-        {selected.url}
-      </span>
     </div>
   );
 }

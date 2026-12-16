@@ -127,6 +127,8 @@ test('RightInspectorShell, FilterTabs, EmptyState, SegmentedControl & SkillMarkd
     }),
   );
   assert.match(mobileSegHtml, /min-h-11/);
+  assert.match(mobileSegHtml, /bg-popover/);
+  assert.match(mobileSegHtml, /border-border-subtle/);
 
   let segSelected = 'one';
   const segHtml = renderToStaticMarkup(
@@ -211,6 +213,7 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
     }),
   );
   assert.match(barHtml, /data-testid="settings-gateway-scope-bar"/);
+  assert.match(barHtml, /https:\/\/gw2\.local/);
 
   const toolbarHtml = renderToStaticMarkup(
     React.createElement(GatewaySwitcher, {
@@ -221,6 +224,8 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
     }),
   );
   assert.match(toolbarHtml, /data-testid="settings-gateway-select"/);
+  assert.match(toolbarHtml, /bg-transparent/);
+  assert.match(toolbarHtml, /lucide-server/);
 
   // Disabled & offline & auth_error & connecting guards
   const guardCalls = [];
@@ -261,6 +266,10 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
       onChange: (v) => botChanges.push(v),
     }),
   );
+  const stripNode = findByTestId(chipMount.tree, 'bot-selector-strip');
+  const wheelTarget = { scrollWidth: 400, clientWidth: 200, scrollLeft: 0 };
+  stripNode.props.onWheel({ deltaY: 32, deltaX: 0, currentTarget: wheelTarget });
+  assert.equal(wheelTarget.scrollLeft, 32);
   findByTestId(chipMount.tree, 'bot-selector-chip-all').props.onClick();
   findByTestId(chipMount.tree, 'bot-selector-chip-ops').props.onClick();
   assert.deepEqual(botChanges, ['all', 'ops']);
@@ -283,10 +292,34 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   assert.deepEqual(multiChanges, [[], ['default', 'ops']]);
   listMount.unmount();
 
+  const filterListChanges = [];
+  const filterListDriver = createHookDriver();
+  const filterListMount = filterListDriver.mount(() =>
+    React.createElement(BotSelector, {
+      mode: 'filter',
+      variant: 'list',
+      density: 'mobile',
+      includeAll: true,
+      showCounts: true,
+      allCount: 7,
+      profiles: PROFILES,
+      value: 'ops',
+      onChange: (v) => filterListChanges.push(v),
+    }),
+  );
+  findByTestId(filterListMount.tree, 'bot-selector-chip-all').props.onClick();
+  assert.deepEqual(filterListChanges, ['all']);
+  filterListMount.unmount();
+
   const selectBotHtml = renderToStaticMarkup(
     React.createElement(BotSelector, {
       mode: 'single',
       variant: 'select',
+      triggerVariant: 'subtle',
+      align: 'end',
+      includeAll: true,
+      showCounts: true,
+      allCount: 5,
       profiles: PROFILES,
       value: 'ops',
       selectTestId: 'bot-select-box',
@@ -294,6 +327,7 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
     }),
   );
   assert.match(selectBotHtml, /data-testid="bot-select-box"/);
+  assert.match(selectBotHtml, /border-border-subtle/);
 });
 
 test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/mobile density and keyboard nav', () => {

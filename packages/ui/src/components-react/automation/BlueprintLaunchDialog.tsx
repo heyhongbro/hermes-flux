@@ -372,7 +372,7 @@ export function BlueprintLaunchDialog({
         if (!next) onCancel();
       }}
     >
-      <DialogContent portal={false} className="flux-auto-dialog-scroll max-w-xl scrollbar-thin">
+      <DialogContent className="flux-auto-dialog-scroll max-w-xl scrollbar-thin">
         <div className="flex flex-col gap-1">
           <DialogTitle className="text-title font-semibold text-foreground">
             {t('automation.launchTitle', { title: bpText.title })}

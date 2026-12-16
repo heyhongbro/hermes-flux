@@ -203,7 +203,7 @@ test('AutomationDashboard renders jobs, blueprints, empty/error/offline states, 
   assert.match(dockedMarkup, /data-testid="automation-dashboard"/);
   assert.match(dockedMarkup, /data-layout-mode="docked"/);
   assert.match(dockedMarkup, /data-testid="automation-fullscreen-btn"/);
-  assert.match(dockedMarkup, /data-testid="automation-profile-filter-strip"/);
+  assert.match(dockedMarkup, /data-testid="automation-profile-filter"/);
   assert.match(dockedMarkup, /data-testid="cron-job-card-job-1"/);
   assert.match(dockedMarkup, /data-testid="cron-job-profile-pill"/);
   assert.match(dockedMarkup, /Morning Brief/);
@@ -915,7 +915,8 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
   );
   assert.match(monitorHtml, /纯脚本 · 0 Token/);
   assert.match(monitorHtml, /脚本 \+ AI/);
-  assert.match(monitorHtml, /data-testid="mobile-auto-profile-chips"/);
+  assert.match(monitorHtml, /data-testid="mobile-auto-filter-btn"/);
+  assert.match(monitorHtml, /data-flux-island=""/);
 
   const detailScriptHtml = renderToStaticMarkup(
     React.createElement(CronJobDetailPanel, {
@@ -962,6 +963,15 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
       ? (p) => innerType.render(p, p.ref ?? node.ref ?? null)
       : typeof innerType === 'function' ? innerType : null;
     if (compFn) {
+      const compName = compFn.displayName || compFn.name || '';
+      if (compName === 'Presence') {
+        const ch = typeof node.props.children === 'function'
+          ? node.props.children({ present: Boolean(node.props.present) })
+          : node.props.present
+            ? node.props.children
+            : null;
+        return resolve(ch, `${key}.p`);
+      }
       const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
       let slot = slots.get(scopedKey);
       if (!slot) { slot = { states: [], refs: [], memos: [] }; slots.set(scopedKey, slot); }
@@ -1012,8 +1022,9 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
     }),
   }));
   let tree = renderDash();
-  findAll(tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-all')[0].props.onClick();
-  findAll(tree, (n) => n.props?.['data-testid'] === 'automation-profile-chip-ops')[0].props.onClick();
+  const profSel = findAll(tree, (n) => n.props?.['data-testid'] === 'automation-profile-filter')[0];
+  profSel.props.onChange('all');
+  profSel.props.onChange('ops');
   findAll(tree, (n) => n.props?.['data-testid'] === 'cron-job-card-job-1')[0].props.onClick();
   tree = renderDash();
   assert.ok(findAll(tree, (n) => n.props?.['data-testid'] === 'automation-docked-back-btn').length === 1);
@@ -1156,8 +1167,12 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
     onOpenSettingsGateway: () => {},
   }));
   let mobTree = renderMob();
-  const chipWrap = findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chips')[0];
-  findAll(chipWrap, (n) => n.type === 'button').forEach((btn) => btn.props.onClick());
+  findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-btn')[0].props.onClick();
+  mobTree = renderMob();
+  findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chip-all')[0].props.onClick();
+  findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-profile-chip-ops')[0].props.onClick();
+  findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-done')[0].props.onClick();
+  mobTree = renderMob();
   const mobCard = findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-cron-card-j-null-next')[0];
   mobCard.props.onClick();
   mobCard.props.onKeyDown({ key: 'Enter', preventDefault() {} });
@@ -1169,8 +1184,10 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
   });
   findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-tab-blueprints')[0].props.onClick();
   mobTree = renderMob();
-  const bpCatBtns = findAll(mobTree, (n) => n.props?.className === 'm-auto-chip');
-  bpCatBtns[1]?.props?.onClick();
+  findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-filter-btn')[0].props.onClick();
+  mobTree = renderMob();
+  const bpCatOpt = findAll(mobTree, (n) => n.props?.['data-testid'] === 'mobile-auto-cat-opt-engineering')[0];
+  bpCatOpt?.props?.onClick();
   mobTree = renderMob();
   assert.ok(extraCalls.some(([k]) => k === 'mrun'));
   assert.ok(extraCalls.some(([k]) => k === 'mpause'));
@@ -1198,7 +1215,7 @@ test('Interactive AutomationDashboard docked/fullscreen transitions and MobileHo
   }));
   const detailBtns = findAll(detailTree, (n) => n.type === 'button');
   for (const b of detailBtns) {
-    if (b.props?.onClick) b.props.onClick();
+    if (b.props?.onClick) b.props.onClick(fakeClickEvt);
   }
   const failedDetailHtml = renderToStaticMarkup(React.createElement(CronJobDetailPanel, {
     job: makeSampleJob(),

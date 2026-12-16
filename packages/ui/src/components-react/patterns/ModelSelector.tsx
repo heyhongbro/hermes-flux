@@ -299,7 +299,7 @@ export function ModelSelector({
             if (!next) setQuery('');
           }}
         >
-          <DialogContent mobileSheet portal={false} className="gap-3 p-4">
+          <DialogContent mobileSheet className="gap-3 p-4">
             <DialogTitle className="text-section font-semibold text-foreground">{ariaLabel}</DialogTitle>
             <DialogDescription className="sr-only">{ariaLabel}</DialogDescription>
             {searchBar}

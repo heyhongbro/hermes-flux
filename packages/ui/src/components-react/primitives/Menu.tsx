@@ -18,7 +18,7 @@ export const MenuContent = React.forwardRef<React.ElementRef<typeof MenuPrimitiv
         data-flux-island=""
         sideOffset={sideOffset}
         className={cn(
-          'z-50 min-w-32 overflow-hidden rounded-panel border border-border-subtle bg-popover specular-top p-1 text-foreground shadow-window',
+          'surface-glass z-50 min-w-32 overflow-hidden rounded-panel border border-border-subtle p-2 text-foreground',
           className,
         )}
         {...props}
@@ -55,17 +55,17 @@ export const MenuRadioItem = React.forwardRef<React.ElementRef<typeof MenuPrimit
     <MenuPrimitive.RadioItem
       ref={ref}
       className={cn(
-        'relative flex cursor-default select-none items-center rounded-inner py-1 pl-6 pr-2 text-body outline-none focus:bg-accent focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex cursor-pointer select-none items-center rounded-card py-2 pl-3 pr-8 text-body outline-none transition-colors focus:bg-card-hover focus:text-foreground data-[state=checked]:bg-card-active/60 data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className,
       )}
       {...props}
     >
-      <span className="absolute left-2 flex size-3 items-center justify-center">
+      {children}
+      <span className="absolute right-3 flex size-4 items-center justify-center">
         <MenuPrimitive.ItemIndicator>
           <Check aria-hidden="true" className="size-3 text-primary" strokeWidth={2.5} />
         </MenuPrimitive.ItemIndicator>
       </span>
-      {children}
     </MenuPrimitive.RadioItem>
   ),
 );

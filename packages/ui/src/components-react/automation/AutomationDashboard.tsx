@@ -80,6 +80,7 @@ export function AutomationDashboard({
   const [statusFilter, setStatusFilter] = React.useState<CronStatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = React.useState<BlueprintCategoryFilter>('all');
   const [selectedJobKey, setSelectedJobKey] = React.useState<string | null>(null);
+  const [editingJob, setEditingJob] = React.useState<CronJobItem | null>(null);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [launchingBlueprint, setLaunchingBlueprint] = React.useState<BlueprintItem | null>(null);
 
@@ -169,7 +170,7 @@ export function AutomationDashboard({
         gateways={snapshot.gateways}
         selectedGatewayId={snapshot.selectedGatewayId}
         onSelectGateway={actions.onSelectGateway}
-        selectClassName="max-w-28"
+        selectClassName="max-w-36"
       />
 
       <Tooltip content={t('automation.refreshBtn')} placement="bottom">
@@ -271,47 +272,6 @@ export function AutomationDashboard({
         { id: 'jobs', label: t('automation.tabJobs'), count: jobs.length },
         { id: 'blueprints', label: t('automation.tabBlueprints'), count: blueprints.length },
       ]}
-      trailing={
-        <div className="flex min-w-0 items-center gap-1">
-          <div className={cn('flex items-center gap-1 rounded-inner px-1', isFullscreen ? 'w-48' : 'w-24 sm:w-28')}>
-            <Search size={12} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <Input
-              variant="ghost"
-              size="xs"
-              data-testid="automation-search-input"
-              value={query}
-              placeholder={
-                activeTab === 'jobs'
-                  ? t('automation.searchJobsPlaceholder')
-                  : t('automation.searchBlueprintsPlaceholder')
-              }
-              aria-label={
-                activeTab === 'jobs'
-                  ? t('automation.searchJobsPlaceholder')
-                  : t('automation.searchBlueprintsPlaceholder')
-              }
-              onChange={(e) => setQuery(e.currentTarget.value)}
-              className="h-6 min-w-0 flex-1 px-0 text-caption"
-            />
-          </div>
-          <Select
-            variant="ghost"
-            size="xs"
-            data-testid={activeTab === 'jobs' ? 'automation-status-filter' : 'automation-category-filter'}
-            ariaLabel={activeTab === 'jobs' ? t('automation.filterAll') : t('automation.catAll')}
-            value={activeTab === 'jobs' ? statusFilter : categoryFilter}
-            groups={filterSelectGroups}
-            onChange={(val) => {
-              if (activeTab === 'jobs') {
-                setStatusFilter(val as CronStatusFilter);
-              } else {
-                setCategoryFilter(val as BlueprintCategoryFilter);
-              }
-            }}
-            className="w-auto max-w-24 shrink-0"
-          />
-        </div>
-      }
     />
   );
 
@@ -359,23 +319,68 @@ export function AutomationDashboard({
         </div>
       ) : null}
 
-      {/* 多 Bot 单行横滑筛选条 */}
-      {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
-        <div className="border-b border-border-subtle px-3 py-2">
-          <BotSelector
-            mode="filter"
-            variant="chips"
-            profiles={botSelectorProfiles}
-            value={snapshot.profileFilter || 'all'}
-            onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
-            includeAll
-            showCounts
-            allCount={jobs.length}
-            stripTestId="automation-profile-filter-strip"
-            chipTestIdPrefix="automation-profile-chip"
+      {/* 统一线性检索筛选栏：左侧自适应搜索框 + 右侧智能体/状态筛选器 */}
+      <div className="flex items-center gap-2 border-b border-border-subtle bg-panel px-3 py-2">
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-card border border-border-subtle bg-input px-2 focus-within:border-border-strong">
+          <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+          <Input
+            variant="ghost"
+            size="xs"
+            data-testid="automation-search-input"
+            value={query}
+            placeholder={
+              activeTab === 'jobs'
+                ? t('automation.searchJobsPlaceholder')
+                : t('automation.searchBlueprintsPlaceholder')
+            }
+            aria-label={
+              activeTab === 'jobs'
+                ? t('automation.searchJobsPlaceholder')
+                : t('automation.searchBlueprintsPlaceholder')
+            }
+            onChange={(e) => setQuery(e.currentTarget.value)}
+            className="h-7 min-w-0 flex-1 px-0 text-caption"
           />
         </div>
-      ) : null}
+        <div className="flex shrink-0 items-center gap-2">
+          {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
+            <BotSelector
+              mode="filter"
+              variant="select"
+              triggerVariant="subtle"
+              size="sm"
+              align="end"
+              profiles={botSelectorProfiles}
+              value={snapshot.profileFilter || 'all'}
+              onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
+              includeAll
+              showCounts
+              allCount={jobs.length}
+              selectTestId="automation-profile-filter"
+              className="w-auto max-w-36 shrink-0"
+              contentClassName="w-56"
+            />
+          ) : null}
+          <Select
+            variant="subtle"
+            size="sm"
+            align="end"
+            data-testid={activeTab === 'jobs' ? 'automation-status-filter' : 'automation-category-filter'}
+            ariaLabel={activeTab === 'jobs' ? t('automation.filterAll') : t('automation.catAll')}
+            value={activeTab === 'jobs' ? statusFilter : categoryFilter}
+            groups={filterSelectGroups}
+            onChange={(val) => {
+              if (activeTab === 'jobs') {
+                setStatusFilter(val as CronStatusFilter);
+              } else {
+                setCategoryFilter(val as BlueprintCategoryFilter);
+              }
+            }}
+            className="w-auto max-w-28 shrink-0"
+            contentClassName="w-40"
+          />
+        </div>
+      </div>
 
       {/* 列表主体 */}
       {activeTab === 'jobs' ? (
@@ -511,6 +516,7 @@ export function AutomationDashboard({
         runState={snapshot.runStatesByJobId[selectedJob.jobId]}
         variant="docked"
         onClose={() => setSelectedJobKey(null)}
+        onEdit={(job) => setEditingJob(job)}
         onTogglePause={actions.onTogglePauseJob}
         onDelete={actions.onDeleteJob}
         onRunNow={actions.onRunJobNow}
@@ -545,6 +551,7 @@ export function AutomationDashboard({
             runState={snapshot.runStatesByJobId[selectedJob.jobId]}
             variant="desktop"
             onClose={() => setSelectedJobKey(null)}
+            onEdit={(job) => setEditingJob(job)}
             onTogglePause={actions.onTogglePauseJob}
             onDelete={actions.onDeleteJob}
             onRunNow={actions.onRunJobNow}
@@ -570,6 +577,25 @@ export function AutomationDashboard({
         initialProfile={snapshot.profileFilter}
         onCancel={() => setCreateOpen(false)}
         onSubmit={actions.onCreateJob}
+        onNotify={actions.onNotify}
+      />
+
+      {/* 弹窗：编辑定时任务 */}
+      <CronJobCreateDialog
+        open={Boolean(editingJob)}
+        editingJob={editingJob}
+        profiles={snapshot.profiles}
+        onCancel={() => setEditingJob(null)}
+        onSubmit={async (draft) => {
+          if (!editingJob) return { ok: false };
+          const res = actions.onUpdateJob
+            ? await actions.onUpdateJob(editingJob, draft)
+            : await actions.onCreateJob(draft);
+          if (res.ok) {
+            setSelectedJobKey(null);
+          }
+          return res;
+        }}
         onNotify={actions.onNotify}
       />
 

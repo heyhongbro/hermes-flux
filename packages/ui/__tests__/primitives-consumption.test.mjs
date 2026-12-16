@@ -189,6 +189,7 @@ const CONSUMPTION = {
       'components-react/automation/BlueprintLaunchDialog.tsx',
       'components-react/automation/CronJobCreateDialog.tsx',
       'components-react/automation/CronJobDetailPanel.tsx',
+      'components-react/automation/MobileAutomationScreen.tsx',
       'components-react/telemetry/TelemetryConsentModal.tsx',
     ],
   },
@@ -218,6 +219,7 @@ const CONSUMPTION = {
       'components-react/automation/BlueprintLaunchDialog.tsx',
       'components-react/automation/CronJobCard.tsx',
       'components-react/automation/CronJobCreateDialog.tsx',
+      'components-react/automation/CronJobDetailPanel.tsx',
     ],
   },
   /**

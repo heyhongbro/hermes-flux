@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronsUpDown } from 'lucide-react';
 import type { VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
 import { selectTriggerVariants } from '../patterns/selectTrigger.js';
@@ -52,6 +52,10 @@ export interface SelectProps extends VariantProps<typeof selectTriggerVariants> 
   renderValue?: (value: string, current: SelectOption | null) => React.ReactNode;
   /** 下拉面板宽度类，默认 w-72。 */
   contentClassName?: string;
+  /** 下拉菜单水平对齐方向（靠右顶栏建议用 end）。 */
+  align?: 'start' | 'center' | 'end';
+  /** 触发器右侧指示图标：chevron（单向箭头）或 chevrons（双向切换箭头，Linear 风格）。 */
+  indicator?: 'chevron' | 'chevrons';
   /** 浮层形态：auto 在 density="mobile" 下使用底部 Sheet，desktop 下使用 Menu。 */
   presentation?: 'auto' | 'menu' | 'sheet';
   /** 可选测试标识，透传至触发器按钮。 */
@@ -73,14 +77,16 @@ export function Select({
   renderOption,
   renderValue,
   contentClassName,
+  align = 'start',
+  indicator = 'chevron',
   presentation = 'auto',
   'data-testid': dataTestId,
 }: SelectProps): React.ReactElement {
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const options = React.useMemo(() => groups.flatMap((group) => group.options), [groups]);
   const current = options.find((option) => option.value === value) ?? null;
-  const showGroupTitles = groups.length > 1;
   const useSheet = presentation === 'sheet' || (presentation === 'auto' && density === 'mobile');
+  const iconSizeClass = density === 'mobile' || size === 'default' || !size ? 'size-4' : 'size-3';
 
   const triggerBody = (
     <>
@@ -93,7 +99,11 @@ export function Select({
           </span>
         )}
       </span>
-      <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      {indicator === 'chevrons' ? (
+        <ChevronsUpDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+      ) : (
+        <ChevronDown aria-hidden="true" className={cn('shrink-0 text-muted-foreground', iconSizeClass)} />
+      )}
     </>
   );
 
@@ -114,13 +124,13 @@ export function Select({
           {triggerBody}
         </button>
         <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
-          <DialogContent mobileSheet portal={false} className="gap-3 p-4">
+          <DialogContent mobileSheet className="gap-3 p-4">
             <DialogTitle className="text-section font-semibold text-foreground">{ariaLabel}</DialogTitle>
             <DialogDescription className="sr-only">{ariaLabel}</DialogDescription>
             <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
               {groups.map((group, groupIndex) => (
                 <React.Fragment key={`${group.label}:${groupIndex}`}>
-                  {showGroupTitles && group.label ? (
+                  {group.label && group.label !== ariaLabel ? (
                     <div className="px-2 py-1 text-caption font-medium text-muted-foreground" role="presentation">
                       {group.label}
                     </div>
@@ -137,15 +147,17 @@ export function Select({
                           setSheetOpen(false);
                         }}
                         className={cn(
-                          'flex min-h-11 w-full items-center gap-2 rounded-card px-3 text-left text-body transition-colors disabled:opacity-50',
-                          selected ? 'bg-card-active text-foreground' : 'text-foreground hover:bg-card-hover',
+                          'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-card border px-3 py-2 text-left text-body transition-colors disabled:opacity-50',
+                          selected
+                            ? 'border-border-strong bg-card-active font-medium text-foreground'
+                            : 'border-transparent bg-transparent text-foreground hover:bg-card-hover',
                         )}
                       >
                         <span className="flex min-w-0 flex-1 items-center gap-2">
                           {renderOption ? renderOption(option) : <span className="min-w-0 flex-1 truncate">{option.label}</span>}
                         </span>
                         {selected ? (
-                          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-foreground" />
+                          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
                         ) : null}
                       </button>
                     );
@@ -175,8 +187,9 @@ export function Select({
         </button>
       </MenuTrigger>
       {/* 下拉经 Radix Portal 挂到 body，用语义档位 z-menu 高于设置弹窗宿主 */}
-      <MenuContent align="start" className={cn('z-menu max-h-64 overflow-y-auto', contentClassName ?? 'w-72')}>
+      <MenuContent align={align} className={cn('z-menu max-h-64 overflow-y-auto', contentClassName ?? 'w-72')}>
         <MenuRadioGroup
+          className="flex flex-col gap-1"
           value={value}
           onValueChange={(next) => {
             if (next !== value) onChange(next);
@@ -184,8 +197,8 @@ export function Select({
         >
           {groups.map((group, groupIndex) => (
             <React.Fragment key={`${group.label}:${groupIndex}`}>
-              {showGroupTitles && group.label ? (
-                <div className="px-2 py-1 text-micro text-muted-foreground" role="presentation">
+              {group.label ? (
+                <div className="px-2 py-1 text-micro font-medium text-muted-foreground" role="presentation">
                   {group.label}
                 </div>
               ) : null}

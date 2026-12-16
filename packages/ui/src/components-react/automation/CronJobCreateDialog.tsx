@@ -4,6 +4,7 @@ import {
   computeNextCronRuns,
   validateCronJobDraft,
   type CronJobCreateDraft,
+  type CronJobItem,
   type CronJobValidationErrors,
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
@@ -25,6 +26,7 @@ import type { AutomationMutationResult, AutomationProfileOption } from './types.
 export interface CronJobCreateFormProps {
   readonly profiles: readonly AutomationProfileOption[];
   readonly initialProfile?: string;
+  readonly editingJob?: CronJobItem | null;
   readonly mobile?: boolean;
   readonly onCancel: () => void;
   readonly onSubmit: (draft: CronJobCreateDraft) => Promise<AutomationMutationResult>;
@@ -34,6 +36,7 @@ export interface CronJobCreateFormProps {
 export function CronJobCreateForm({
   profiles,
   initialProfile,
+  editingJob,
   mobile = false,
   onCancel,
   onSubmit,
@@ -44,16 +47,28 @@ export function CronJobCreateForm({
       ? initialProfile
       : profiles[0]?.id || 'default';
 
-  const [name, setName] = React.useState('');
-  const [profile, setProfile] = React.useState(defaultProfile);
-  const [schedule, setSchedule] = React.useState('0 9 * * *');
-  const [prompt, setPrompt] = React.useState('');
-  const [deliver, setDeliver] = React.useState('origin');
-  const [repeat, setRepeat] = React.useState('');
-  const [continuity, setContinuity] = React.useState(false);
+  const [name, setName] = React.useState(editingJob?.name ?? '');
+  const [profile, setProfile] = React.useState(editingJob?.profile || defaultProfile);
+  const [schedule, setSchedule] = React.useState(editingJob?.schedule || '0 9 * * *');
+  const [prompt, setPrompt] = React.useState(editingJob ? (editingJob.promptFull || editingJob.promptPreview || '') : '');
+  const [deliver, setDeliver] = React.useState(editingJob ? (editingJob.deliver || 'origin') : 'origin');
+  const [repeat, setRepeat] = React.useState(editingJob && editingJob.repeat !== null ? String(editingJob.repeat) : '');
+  const [continuity, setContinuity] = React.useState(Boolean(editingJob?.continuity));
   const [errors, setErrors] = React.useState<CronJobValidationErrors>({});
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
+
+  React.useEffect(() => {
+    setName(editingJob?.name ?? '');
+    setProfile(editingJob?.profile || defaultProfile);
+    setSchedule(editingJob?.schedule || '0 9 * * *');
+    setPrompt(editingJob ? (editingJob.promptFull || editingJob.promptPreview || '') : '');
+    setDeliver(editingJob ? (editingJob.deliver || 'origin') : 'origin');
+    setRepeat(editingJob && editingJob.repeat !== null ? String(editingJob.repeat) : '');
+    setContinuity(Boolean(editingJob?.continuity));
+    setErrors({});
+    setSubmitError(null);
+  }, [editingJob, defaultProfile]);
 
   const density = mobile ? 'mobile' : 'desktop';
   const botOptions = React.useMemo(
@@ -77,7 +92,11 @@ export function CronJobCreateForm({
     try {
       const res = await onSubmit(draft);
       if (res.ok) {
-        onNotify(t('automation.jobCreatedNotice', { name: name.trim() }));
+        onNotify(
+          t(editingJob ? 'automation.jobUpdatedNotice' : 'automation.jobCreatedNotice', {
+            name: name.trim(),
+          }),
+        );
         onCancel();
       } else {
         setSubmitError(res.message || t('settings.loadFailed'));
@@ -276,7 +295,9 @@ export function CronJobCreateForm({
           disabled={submitting}
           data-testid="cron-create-submit-btn"
         >
-          {submitting ? t('automation.creatingBtn') : t('automation.createSubmitBtn')}
+          {submitting
+            ? t(editingJob ? 'automation.savingBtn' : 'automation.creatingBtn')
+            : t(editingJob ? 'automation.saveChangesBtn' : 'automation.createSubmitBtn')}
         </Button>
       </div>
     </form>
@@ -290,6 +311,7 @@ export interface CronJobCreateDialogProps extends CronJobCreateFormProps {
 export function CronJobCreateDialog({
   open,
   onCancel,
+  editingJob,
   ...rest
 }: CronJobCreateDialogProps): React.ReactElement | null {
   if (!open) return null;
@@ -300,16 +322,16 @@ export function CronJobCreateDialog({
         if (!next) onCancel();
       }}
     >
-      <DialogContent portal={false} className="flux-auto-dialog-scroll max-w-xl scrollbar-thin">
+      <DialogContent className="flux-auto-dialog-scroll max-w-xl scrollbar-thin">
         <div className="flex flex-col gap-1">
           <DialogTitle className="text-title font-semibold text-foreground">
-            {t('automation.createTitle')}
+            {t(editingJob ? 'automation.editTitle' : 'automation.createTitle')}
           </DialogTitle>
           <DialogDescription className="text-aux text-muted-foreground">
-            {t('automation.createSubtitle')}
+            {t(editingJob ? 'automation.editSubtitle' : 'automation.createSubtitle')}
           </DialogDescription>
         </div>
-        <CronJobCreateForm onCancel={onCancel} {...rest} />
+        <CronJobCreateForm onCancel={onCancel} editingJob={editingJob} {...rest} />
       </DialogContent>
     </Dialog>
   );
