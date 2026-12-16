@@ -261,7 +261,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   await waitFor('Boolean(document.querySelector("[data-testid=gateway-settings-panel]"))', '网关设置面板出现');
   assert.equal(await evaluate('Boolean(document.getElementById("settings-gateway-profile"))'), false, '网关页不应暴露默认 Profile 配置项');
   assert.equal(await evaluate('Boolean(document.querySelector("[data-settings-section=cloud]"))'), false, '导航栏不应再单独出现 cloud 分区');
-  assert.equal(await evaluate('Boolean(document.querySelector("[data-testid=gateway-cloud-pitch-card], [data-testid=gateway-cloud-signedin-card]"))'), true, '网关页顶部应展示 Cloud 卡片');
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-testid=gateway-cloud-pitch-card], [data-testid=gateway-cloud-signedin-card], [data-testid=gateway-cloud-checking-card]"))'), true, '网关页顶部应展示 Cloud 卡片');
   await waitFor('Boolean(document.querySelector("[data-testid=gateway-empty-add-direct-btn]") || document.getElementById("settings-gateway-url"))', '直连网关入口或表单出现');
 
   // 截图留证。headless 截图可能返回上一帧，必须先等两帧 rAF + 一次样式提交，

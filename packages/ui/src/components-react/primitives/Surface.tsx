@@ -62,6 +62,8 @@ export interface SurfaceProps extends React.HTMLAttributes<HTMLDivElement> {
   specular?: boolean;
   /** 是否抬起一层阴影，默认 false（只有真正悬浮于底图之上的卡片才需要）。 */
   elevated?: boolean;
+  /** 是否开启 hover 交互高亮底色，默认 false。 */
+  interactive?: boolean;
 }
 
 export const Surface = React.forwardRef<HTMLDivElement, SurfaceProps>(function Surface(
@@ -71,6 +73,7 @@ export const Surface = React.forwardRef<HTMLDivElement, SurfaceProps>(function S
     bordered = true,
     specular = true,
     elevated = false,
+    interactive = false,
     className,
     children,
     ...rest
@@ -92,6 +95,7 @@ export const Surface = React.forwardRef<HTMLDivElement, SurfaceProps>(function S
         bordered && 'border border-border-subtle',
         specular && 'specular-top',
         elevated && 'shadow-card',
+        interactive && 'transition-colors hover:bg-card-hover',
         className,
       )}
       {...rest}

@@ -324,6 +324,7 @@ export function MobileSettingsPage({
             <span className="m-settings-kv-row__label">{t('mobile.settings.language')}</span>
             <SegmentedControl
               density="mobile"
+              className="m-settings-lang-pills"
               ariaLabel={t('mobile.settings.language')}
               value={snapshot.locale}
               onChange={(locale) => settingsActions.onLocaleChange(locale)}

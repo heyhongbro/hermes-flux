@@ -399,7 +399,8 @@ function ProviderRow({
       padding="normal"
       bordered={false}
       specular={false}
-      className="sm:-mx-3 flex flex-col transition-colors hover:bg-card-hover"
+      interactive
+      className="sm:-mx-3 flex flex-col"
       data-provider-key={view.key}
     >
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">

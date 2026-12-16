@@ -392,6 +392,7 @@ export function ArtifactsPane({
                 key={item.id}
                 role="button"
                 tabIndex={0}
+                aria-label={item.name}
                 title={item.path}
                 data-testid={`desktop-artifact-item-${item.id}`}
                 data-artifact-file={item.path}
@@ -485,6 +486,7 @@ export function ArtifactsPane({
                 key={item.id}
                 role="button"
                 tabIndex={0}
+                aria-label={item.name}
                 title={item.path}
                 data-testid={`desktop-artifact-item-${item.id}`}
                 data-artifact-file={item.path}

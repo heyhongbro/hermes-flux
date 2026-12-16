@@ -216,11 +216,12 @@ export function OnboardingCloudAuthStep({
 
         <div className="hf-onboard-otp-row">
           {otpDigits.map((digit, idx) => (
-            <input
+            <Input
               key={idx}
               ref={(el) => {
                 otpRefs.current[idx] = el;
               }}
+              variant="field"
               type="text"
               inputMode="numeric"
               maxLength={OTP_LENGTH}
