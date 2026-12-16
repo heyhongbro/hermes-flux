@@ -127,10 +127,10 @@ export function GatewaySwitcher({
       variant="ghost"
       size={isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
       density="desktop"
-      indicator="chevron"
+      indicator="chevrons"
       align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
-      className={cn('w-auto min-w-0 max-w-44 gap-1 px-2', selectClassName)}
+      className={cn('w-auto min-w-0 max-w-44 gap-2 px-2', selectClassName)}
       contentClassName="w-64"
       ariaLabel={t('settings.gatewayScopeLabel')}
       value={selected.id}
@@ -167,12 +167,7 @@ export function GatewaySwitcher({
           {t('settings.gatewayScopeLabel')}
         </span>
       </div>
-      <div className="flex min-w-0 shrink-0 items-center gap-2">
-        {selected.url ? (
-          <span className="hidden max-w-48 truncate font-code text-micro text-muted-foreground sm:inline">
-            {formatGatewayHost(selected.url)}
-          </span>
-        ) : null}
+      <div className="flex min-w-0 shrink-0 items-center">
         {selectControl}
       </div>
     </div>

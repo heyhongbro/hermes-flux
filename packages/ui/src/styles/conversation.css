@@ -10550,7 +10550,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 }
 
 .hf-modal-in {
-  animation: hfModalIn var(--duration-exit, 200ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: hfModalIn var(--duration-exit, 200ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
 }
 
 .hf-backdrop-in {

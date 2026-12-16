@@ -102,7 +102,8 @@ One problem = one canonical Pattern component used across Desktop & Mobile:
 | `GatewaySwitcher` | `SettingsGatewayScopeBar` ugly `<Select>`, `AutomationDashboard` cross-import, Mobile gateway selectors | `variant="toolbar" \| "bar" \| "sheet"`; `density="desktop" \| "mobile"`. Shows live status dot, compact ghost trigger in toolbars, structured status menu (or bottom sheet on mobile), and shared `GatewayScopeGuard` offline/disabled recovery card. |
 | `BotSelector` | `flux-auto-profile-chip`, `CronJobCreateDialog` `<Select>`, `BlueprintLaunchDialog` `<Select>`, `MobileAutomationScreen` chips, `MobileBotSubpage` raw `<select>`, `NewChatDialog`/`MobileNewChatSheet` convergence | `mode="filter" \| "single" \| "multi"`; `variant="chips" \| "select" \| "list"`; `density="desktop" \| "mobile"`. Includes Bot avatar, count badge, and `"all"` filter option. |
 | `ModelSelector` | Unifies `ModelVendorIcon`, `ProviderVendorIcon`, `ModelOptionRow`, `settings/ModelPicker` (`GroupedModelSelect`), `MobileMorphingComposer` (`MobileModelPickerSheet`), and `MobileBotSubpage` model selection | `presentation="menu" \| "dialog" \| "sheet"`; `density="desktop" \| "mobile"`. Uses `primitives/Input` (`variant="ghost"`) for search and shared `selectTriggerVariants`. *(Legacy HTML `InputDock.ts` converges upon React dock migration.)* |
-| `SegmentedControl` | Moved from `settings/` to `patterns/` | Used cleanly by `learning/` and `settings/` without cross-feature violations. |
+| `ModalShell` | All settings dialogs, confirmation prompts, and mobile bottom sheets (`CreateProjectDialog`, `AddProviderDialog`, `McpAddDialog`, `McpRemoveConfirmDialog`, `SkillInstallDialog`, `SkillDetailDialog`, `SwitchDefaultProviderDialog`, `ModelPickerDialog`, Gateway dialogs, `MobileBotWizardSheet`) | Unified header (`title`, `description`/`srDescription`, `leading`, `titleMeta`, `headerExtra`, `showClose`), optional `subHeader`, scrollable/static body with hairline boundaries, `footerNotice`/`footerLeft`/`footer`, `size` & `maxHeight` tokens, `mobileSheet` |
+| `SegmentedControl` | Moved from `settings/` to `patterns/` | Used cleanly by `learning/`, `mobile/`, and `settings/` without cross-feature violations; supports `density="desktop" \| "mobile"`, `fullWidth`, `roleMode="group" \| "radiogroup"`. |
 
 ---
 
@@ -146,3 +147,4 @@ PR UI preview recordings cover Desktop Right Inspector (Automation, Artifacts, S
 | Multi-Gateway Switcher | `patterns/GatewaySwitcher` | Importing `SettingsGatewayScopeBar` outside `settings/` or raw `<Select>` |
 | Bot / Profile Picker | `patterns/BotSelector` | `.flux-auto-profile-chip`, ad-hoc avatar pill loops, raw `<Select>` |
 | Model Selector | `patterns/ModelSelector` | Hand-coded provider/model dropdowns or raw `<input>` search boxes |
+| Modal / Bottom Sheet | `patterns/ModalShell` | Hand-rolled `<DialogContent>` header/body/footer padding or `.m-sheet-backdrop` |

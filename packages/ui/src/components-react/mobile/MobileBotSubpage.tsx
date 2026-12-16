@@ -31,7 +31,6 @@ import {
   RotateCcw,
   Search,
   Trash2,
-  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -47,8 +46,17 @@ import { t, type I18nKey } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { AvatarProcessingError, cropAvatarToDataUrl } from '../../utils/cropAvatar.js';
+import { Badge } from '../primitives/Badge.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
 import { Select } from '../primitives/Select.js';
 import { Switch } from '../primitives/Switch.js';
+import { Textarea } from '../primitives/Textarea.js';
+import { EmptyState } from '../patterns/EmptyState.js';
+import { FilterTabs } from '../patterns/FilterTabs.js';
+import { ModalShell } from '../patterns/ModalShell.js';
+import { ModelVendorIcon } from '../patterns/ModelSelector.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import {
   canResetBotAvatar,
@@ -252,31 +260,36 @@ export function MobileBotSubpagePanel({
     return (
       <div className="m-bot-cap-toolbar">
         <div className="m-bot-cap-toolbar__top">
-          <div className="m-bot-search-wrap">
-            <Search size={15} className="m-bot-search-wrap__icon" aria-hidden="true" />
-            <input
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
               type="search"
-              className="m-matte-input m-bot-search-wrap__input"
+              density="mobile"
               value={capQuery}
               placeholder={t('bot.capSearchPlaceholder')}
+              aria-label={t('bot.capSearchPlaceholder')}
               onChange={(e) => setCapQuery(e.target.value)}
+              className="pl-9"
             />
           </div>
           {rightAction}
         </div>
-        <div className="m-bot-filter-pills" role="group">
-          {filterModes.map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              className="m-settings-chip-btn"
-              data-active={capFilter === mode ? 'true' : 'false'}
-              onClick={() => setCapFilter(mode)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <FilterTabs
+          variant="underline"
+          density="mobile"
+          ariaLabel={t('bot.capSearchPlaceholder')}
+          value={capFilter}
+          onChange={setCapFilter}
+          options={filterModes.map(([mode, label]) => ({
+            id: mode,
+            label,
+            testId: `mobile-bot-cap-filter-${mode}`,
+          }))}
+        />
       </div>
     );
   };
@@ -297,11 +310,12 @@ export function MobileBotSubpagePanel({
           <div className="m-bot-banner m-bot-banner--warn">{t('bot.capabilityReadonly')}</div>
         ) : null}
         {list.rows.length === 0 ? (
-          <div className="m-bot-subpage__empty">
-            {list.authoritative ? t('bot.capabilityNone') : t('bot.capabilityEmpty')}
-          </div>
+          <EmptyState
+            size="compact"
+            title={list.authoritative ? t('bot.capabilityNone') : t('bot.capabilityEmpty')}
+          />
         ) : filtered.length === 0 ? (
-          <div className="m-bot-subpage__empty">{t('bot.capEmptyFiltered')}</div>
+          <EmptyState size="compact" title={t('bot.capEmptyFiltered')} />
         ) : (
           <MobileMenuCard>
             {filtered.map((row) => {
@@ -347,28 +361,33 @@ export function MobileBotSubpagePanel({
 
                   <div className="m-bot-cap-row__right">
                     {kind === 'mcp' && settingsActions.onTestMcpServer ? (
-                      <button
+                      <Button
                         type="button"
-                        className="m-icon-btn"
+                        variant="ghost"
+                        size="icon-sm"
+                        density="mobile"
                         aria-label={t('bot.mcpTestBtn')}
                         disabled={saving || testingMcpId === row.id}
                         onClick={() => void handleTestMcp(row.id)}
                       >
-                        <Zap size={15} />
-                      </button>
+                        <Zap size={15} aria-hidden="true" />
+                      </Button>
                     ) : null}
                     {kind === 'mcp' && settingsActions.onRemoveMcpServer ? (
-                      <button
+                      <Button
                         type="button"
-                        className="m-icon-btn"
+                        variant="ghost"
+                        size="icon-sm"
+                        density="mobile"
                         aria-label={t('bot.mcpRemoveBtn')}
                         disabled={saving || removingMcp}
                         onClick={() => setConfirmRemoveMcp(row.id)}
                       >
-                        <Trash2 size={15} />
-                      </button>
+                        <Trash2 size={15} aria-hidden="true" />
+                      </Button>
                     ) : null}
                     <Switch
+                      density="mobile"
                       checked={checked}
                       disabled={readonly}
                       aria-label={toggleLabel}
@@ -391,44 +410,78 @@ export function MobileBotSubpagePanel({
       if (!gatewayConnected) {
         return (
           <div className="m-bot-subpage__empty" data-testid="mobile-bot-subpage-offline">
-            <p>{t('mobile.botHub.offlineHint')}</p>
-            {onOpenGateway ? (
-              <button type="button" className="m-secondary-btn" onClick={onOpenGateway}>
-                {t('mobile.home.offlineAction')}
-              </button>
-            ) : null}
+            <EmptyState
+              size="compact"
+              title={t('mobile.botHub.offlineHint')}
+              actions={
+                onOpenGateway ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    density="mobile"
+                    data-testid="mobile-bot-subpage-action"
+                    onClick={onOpenGateway}
+                  >
+                    {t('mobile.home.offlineAction')}
+                  </Button>
+                ) : undefined
+              }
+            />
           </div>
         );
       }
       if (view.status.status === 'list_error') {
         return (
           <div className="m-bot-subpage__empty" data-testid="mobile-bot-subpage-error">
-            <p>{view.status.message}</p>
-            <button type="button" className="m-secondary-btn" onClick={settingsActions.onRetryBotList}>
-              {t('bot.retry')}
-            </button>
+            <EmptyState
+              size="compact"
+              tone="error"
+              title={view.status.message}
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  density="mobile"
+                  data-testid="mobile-bot-subpage-action"
+                  onClick={settingsActions.onRetryBotList}
+                >
+                  {t('bot.retry')}
+                </Button>
+              }
+            />
           </div>
         );
       }
       if (view.status.status === 'detail_error') {
         return (
           <div className="m-bot-subpage__empty" data-testid="mobile-bot-subpage-error">
-            <p>{view.status.message}</p>
-            {targetBotId ? (
-              <button
-                type="button"
-                className="m-secondary-btn"
-                onClick={() => settingsActions.onSelectBotSettle(targetBotId)}
-              >
-                {t('bot.retry')}
-              </button>
-            ) : null}
+            <EmptyState
+              size="compact"
+              tone="error"
+              title={view.status.message}
+              actions={
+                targetBotId ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    density="mobile"
+                    data-testid="mobile-bot-subpage-action"
+                    onClick={() => settingsActions.onSelectBotSettle(targetBotId)}
+                  >
+                    {t('bot.retry')}
+                  </Button>
+                ) : undefined
+              }
+            />
           </div>
         );
       }
       return (
         <div className="m-bot-subpage__empty">
-          <p>{t('settings.loading')}</p>
+          <EmptyState size="compact" title={t('settings.loading')} />
         </div>
       );
     }
@@ -469,33 +522,37 @@ export function MobileBotSubpagePanel({
             <div className="m-bot-identity-id-col">
               <div className="m-bot-identity-id-row">
                 <code className="m-bot-id-code">{activeId}</code>
-                <button
+                <Button
                   type="button"
-                  className="m-icon-btn"
+                  variant="ghost"
+                  size="icon-sm"
+                  density="mobile"
                   aria-label={copyDone ? t('bot.copied') : t('bot.copyId')}
                   onClick={() => void handleCopyId()}
                 >
-                  {copyDone ? <Check size={15} /> : <Copy size={15} />}
-                </button>
+                  {copyDone ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                </Button>
               </div>
               {canReset ? (
-                <button
+                <Button
                   type="button"
-                  className="m-bot-link-btn"
+                  variant="ghost"
+                  size="xs"
+                  data-testid="mobile-bot-avatar-reset"
                   onClick={() => patchDraft({ avatar: { kind: 'clear' } })}
                 >
                   <RotateCcw size={13} aria-hidden="true" />
                   <span>{t('bot.avatarReset')}</span>
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
 
           <label className="m-settings-field">
             <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
-            <input
+            <Input
               type="text"
-              className="m-matte-input"
+              density="mobile"
               value={draft.displayName}
               placeholder={t('bot.namePlaceholder')}
               disabled={saving}
@@ -505,8 +562,7 @@ export function MobileBotSubpagePanel({
 
           <label className="m-settings-field">
             <span className="m-settings-field__label">{t('bot.descLabel')}</span>
-            <textarea
-              className="m-matte-input m-bot-textarea"
+            <Textarea
               rows={3}
               value={draft.description}
               placeholder={t('bot.descPlaceholder')}
@@ -521,6 +577,7 @@ export function MobileBotSubpagePanel({
               <div className="m-settings-field__label">{t('bot.setDefaultHint')}</div>
             </div>
             <Switch
+              density="mobile"
               checked={draft.isDefault}
               disabled={saving}
               aria-label={t('bot.setDefault')}
@@ -546,14 +603,20 @@ export function MobileBotSubpagePanel({
 
       return (
         <>
-          <div className="m-bot-search-wrap">
-            <Search size={15} className="m-bot-search-wrap__icon" aria-hidden="true" />
-            <input
+          <div className="relative min-w-0">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
               type="search"
-              className="m-matte-input m-bot-search-wrap__input"
+              density="mobile"
               value={modelQuery}
               placeholder={t('bot.modelSearchPlaceholder')}
+              aria-label={t('bot.modelSearchPlaceholder')}
               onChange={(e) => setModelQuery(e.target.value)}
+              className="pl-9"
             />
           </div>
 
@@ -564,12 +627,13 @@ export function MobileBotSubpagePanel({
           ) : null}
 
           {view.availableModels.length === 0 ? (
-            <div className="m-bot-subpage__empty">
-              <p>{t('bot.modelCatalogUnavailable')}</p>
-              <p className="m-settings-field__label">{t('bot.modelCatalogHint')}</p>
-            </div>
+            <EmptyState
+              size="compact"
+              title={t('bot.modelCatalogUnavailable')}
+              description={t('bot.modelCatalogHint')}
+            />
           ) : filtered.length === 0 ? (
-            <div className="m-bot-subpage__empty">{t('bot.modelEmptySearch')}</div>
+            <EmptyState size="compact" title={t('bot.modelEmptySearch')} />
           ) : (
             <MobileMenuCard>
               {filtered.map((opt) => {
@@ -583,6 +647,7 @@ export function MobileBotSubpagePanel({
                     data-active={selected ? 'true' : 'false'}
                     onClick={() => patchDraft({ model: opt.id, provider: opt.provider })}
                   >
+                    <ModelVendorIcon modelId={opt.id} providerName={opt.providerName || opt.provider} size={18} />
                     <span className="m-bot-model-opt__body">
                       <span className="m-menu-row__title">{displayName}</span>
                       <span className="m-bot-cap-row__desc">{opt.providerName || opt.provider}</span>
@@ -594,14 +659,16 @@ export function MobileBotSubpagePanel({
             </MobileMenuCard>
           )}
 
-          <button
+          <Button
             type="button"
-            className="m-secondary-btn"
+            variant="outline"
+            density="mobile"
             data-testid="mobile-bot-manage-providers"
+            className="w-full"
             onClick={onOpenProviders}
           >
             {t('mobile.botHub.manageProviders')}
-          </button>
+          </Button>
         </>
       );
     }
@@ -612,44 +679,52 @@ export function MobileBotSubpagePanel({
       const overLimit = isSoulOverLimit(soulBytes);
       return (
         <div className="m-settings-card m-settings-card--form">
-          <div className="m-bot-filter-pills">
-            <button
+          <div className="flex flex-wrap gap-2">
+            <Button
               type="button"
-              className="m-settings-chip-btn"
+              variant="outline"
+              size="xs"
+              data-soul-chip="true"
               onClick={() => insertSoulText('{{user_name}}')}
             >
               {t('bot.soulVarUserShort')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="m-settings-chip-btn"
+              variant="outline"
+              size="xs"
+              data-soul-chip="true"
               onClick={() => insertSoulText('{{workspace_root}}')}
             >
               {t('bot.soulVarWorkspaceShort')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="m-settings-chip-btn"
+              variant="outline"
+              size="xs"
+              data-soul-chip="true"
               onClick={() => insertSoulText(t('bot.soulTemplateArchitectBody'))}
             >
               {t('bot.soulTemplateArchitect')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="m-settings-chip-btn"
+              variant="outline"
+              size="xs"
+              data-soul-chip="true"
               onClick={() => insertSoulText(t('bot.soulTemplateReviewerBody'))}
             >
               {t('bot.soulTemplateReviewer')}
-            </button>
+            </Button>
           </div>
-          <textarea
+          <Textarea
             ref={soulRef}
-            className="m-matte-input m-bot-soul-editor"
             rows={14}
             aria-label={t('bot.soulEditorLabel')}
             value={draft.soul}
             disabled={saving}
             onChange={(e) => patchDraft({ soul: e.target.value })}
+            className="font-code text-aux leading-relaxed"
           />
           <div className="m-settings-kv-row m-bot-soul-meta">
             <span className="m-settings-field__label">{t('bot.soulLines', { count: soulLines })}</span>
@@ -672,14 +747,17 @@ export function MobileBotSubpagePanel({
             activeDetail.skills.rows.length,
             enabledCount,
             settingsActions.onInstallSkill ? (
-              <button
+              <Button
                 type="button"
-                className="m-bot-action-pill"
+                variant="outline"
+                size="sm"
+                density="mobile"
+                data-testid="mobile-bot-cap-action"
                 onClick={() => setSkillHubOpen(true)}
               >
                 <Download size={14} aria-hidden="true" />
                 <span>{t('bot.skillInstallBtn')}</span>
-              </button>
+              </Button>
             ) : null,
           )}
           {renderCapabilityRows(activeDetail.skills, enabledSkillIds, 'skills', (id, next) => {
@@ -714,14 +792,17 @@ export function MobileBotSubpagePanel({
             activeDetail.mcpServers.rows.length,
             enabledCount,
             settingsActions.onAddMcpServer ? (
-              <button
+              <Button
                 type="button"
-                className="m-bot-action-pill"
+                variant="outline"
+                size="sm"
+                density="mobile"
+                data-testid="mobile-bot-cap-action"
                 onClick={() => setMcpAddOpen(true)}
               >
                 <Plus size={14} aria-hidden="true" />
                 <span>{t('bot.mcpAddBtn')}</span>
-              </button>
+              </Button>
             ) : null,
           )}
           {renderCapabilityRows(activeDetail.mcpServers, draft.enabledMcpServers, 'mcp', (id, next) => {
@@ -758,18 +839,23 @@ export function MobileBotSubpagePanel({
             <Lock size={16} aria-hidden="true" />
             <span className="m-settings-kv-row__label">{t('bot.memoryTitle')}</span>
           </div>
-          <div className="m-bot-hub__badge">{t('bot.memoryLocked')}</div>
+          <div>
+            <Badge variant="secondary">{t('bot.memoryLocked')}</Badge>
+          </div>
           <p className="m-settings-field__label">{t('bot.memoryNotice')}</p>
-          <button
+          <Button
             type="button"
-            className="m-primary-btn"
+            variant="default"
+            density="mobile"
+            data-testid="mobile-bot-memory-open-chat"
+            className="w-full"
             onClick={() => {
               onBack();
               onOpenBotChat(activeId);
             }}
           >
             {t('mobile.botHub.openBotChat')}
-          </button>
+          </Button>
         </div>
       </>
     );
@@ -782,6 +868,7 @@ export function MobileBotSubpagePanel({
   return (
     <aside
       className="m-bot-subpage m-no-swipe flux-settings"
+      data-flux-island=""
       data-open={subpage !== null ? 'true' : 'false'}
       data-subpage={subpage || ''}
       aria-hidden={subpage === null}
@@ -870,141 +957,132 @@ export function MobileBotWizardSheet({
   const draft = wizard.draft;
 
   return (
-    <div
-      className="m-sheet-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('mobile.botHub.wizardTitle')}
-      onClick={() => {
+    <ModalShell
+      open={wizard.open}
+      onOpenChange={(next) => {
+        if (!next && !wizard.busy) settingsActions.onCloseBotWizard();
+      }}
+      onClose={() => {
         if (!wizard.busy) settingsActions.onCloseBotWizard();
       }}
-    >
-      <div className="m-bottom-sheet m-no-swipe" onClick={(e) => e.stopPropagation()}>
-        <div className="m-sheet-handle" aria-hidden="true" />
-        <div className="m-sheet-header">
-          <span className="m-sheet-title">{t('mobile.botHub.wizardTitle')}</span>
-          <button
-            type="button"
-            className="m-icon-btn"
-            aria-label={t('mobile.common.close')}
-            disabled={wizard.busy}
-            onClick={() => {
-              if (!wizard.busy) settingsActions.onCloseBotWizard();
-            }}
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="m-settings-seg-row m-bot-wizard-modes" role="radiogroup">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={draft.mode === 'blank'}
-            className="m-settings-seg-btn"
-            data-active={draft.mode === 'blank' ? 'true' : 'false'}
-            onClick={() => settingsActions.onBotWizardDraftChange({ mode: 'blank' })}
-          >
-            {t('mobile.botHub.wizardBlank')}
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={draft.mode === 'clone'}
-            className="m-settings-seg-btn"
-            data-active={draft.mode === 'clone' ? 'true' : 'false'}
-            onClick={() =>
+      closeDisabled={wizard.busy}
+      closeAriaLabel={t('mobile.common.close')}
+      portal={false}
+      mobileSheet
+      showClose
+      data-testid="mobile-bot-wizard-sheet"
+      title={t('mobile.botHub.wizardTitle')}
+      srDescription={t('mobile.botHub.wizardTitle')}
+      subHeader={
+        <SegmentedControl
+          density="mobile"
+          fullWidth
+          roleMode="radiogroup"
+          ariaLabel={t('mobile.botHub.wizardTitle')}
+          value={draft.mode}
+          onChange={(mode) => {
+            if (mode === 'blank') {
+              settingsActions.onBotWizardDraftChange({ mode: 'blank' });
+            } else {
               settingsActions.onBotWizardDraftChange({
                 mode: 'clone',
                 cloneFrom: draft.cloneFrom || roster[0]?.id || '',
-              })
+              });
             }
-          >
-            {t('mobile.botHub.wizardClone')}
-          </button>
-        </div>
-
-        <div className="m-sheet-list">
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.idLabel')}</span>
-            <input
-              type="text"
-              className="m-matte-input"
-              value={draft.name}
-              placeholder={t('bot.idPlaceholder')}
-              onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
-            />
-          </label>
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
-            <input
-              type="text"
-              className="m-matte-input"
-              value={draft.displayName}
-              placeholder={t('bot.namePlaceholder')}
-              onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
-            />
-          </label>
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.descLabel')}</span>
-            <input
-              type="text"
-              className="m-matte-input"
-              value={draft.description}
-              placeholder={t('bot.descPlaceholder')}
-              onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
-            />
-          </label>
-
-          {draft.mode === 'clone' && roster.length > 0 ? (
-            <>
-              <div className="m-settings-field">
-                <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
-                <Select
-                  density="mobile"
-                  ariaLabel={t('bot.cloneFrom')}
-                  value={draft.cloneFrom}
-                  groups={[
-                    {
-                      label: '',
-                      options: roster.map((item) => ({
-                        value: item.id,
-                        label: item.displayName || item.id,
-                      })),
-                    },
-                  ]}
-                  onChange={(next) => settingsActions.onBotWizardDraftChange({ cloneFrom: next })}
-                />
-              </div>
-              <div className="m-settings-kv-row">
-                <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
-                <Switch
-                  checked={draft.cloneChannels}
-                  onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ cloneChannels: next })}
-                />
-              </div>
-              <div className="m-settings-kv-row">
-                <span className="m-settings-kv-row__label">{t('bot.mirrorCredentials')}</span>
-                <Switch
-                  checked={draft.mirrorCredentials}
-                  onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ mirrorCredentials: next })}
-                />
-              </div>
-            </>
-          ) : null}
-
-          {wizard.error ? <div className="m-settings-test-msg">{wizard.error}</div> : null}
-        </div>
-
-        <button
+          }}
+          options={[
+            { value: 'blank', label: t('mobile.botHub.wizardBlank') },
+            { value: 'clone', label: t('mobile.botHub.wizardClone') },
+          ]}
+        />
+      }
+      footer={
+        <Button
           type="button"
-          className="m-primary-btn"
+          variant="default"
+          density="mobile"
+          data-testid="mobile-bot-wizard-submit"
           disabled={wizard.busy}
+          className="w-full"
           onClick={() => void settingsActions.onSubmitCreateBot()}
         >
           {wizard.busy ? t('bot.wizardCreating') : t('mobile.botHub.wizardSubmit')}
-        </button>
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <label className="m-settings-field">
+          <span className="m-settings-field__label">{t('bot.idLabel')}</span>
+          <Input
+            type="text"
+            density="mobile"
+            value={draft.name}
+            placeholder={t('bot.idPlaceholder')}
+            onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
+          />
+        </label>
+        <label className="m-settings-field">
+          <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
+          <Input
+            type="text"
+            density="mobile"
+            value={draft.displayName}
+            placeholder={t('bot.namePlaceholder')}
+            onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
+          />
+        </label>
+        <label className="m-settings-field">
+          <span className="m-settings-field__label">{t('bot.descLabel')}</span>
+          <Input
+            type="text"
+            density="mobile"
+            value={draft.description}
+            placeholder={t('bot.descPlaceholder')}
+            onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
+          />
+        </label>
+
+        {draft.mode === 'clone' && roster.length > 0 ? (
+          <>
+            <div className="m-settings-field">
+              <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
+              <Select
+                density="mobile"
+                ariaLabel={t('bot.cloneFrom')}
+                value={draft.cloneFrom}
+                groups={[
+                  {
+                    label: '',
+                    options: roster.map((item) => ({
+                      value: item.id,
+                      label: item.displayName || item.id,
+                    })),
+                  },
+                ]}
+                onChange={(next) => settingsActions.onBotWizardDraftChange({ cloneFrom: next })}
+              />
+            </div>
+            <div className="m-settings-kv-row">
+              <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
+              <Switch
+                density="mobile"
+                checked={draft.cloneChannels}
+                onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ cloneChannels: next })}
+              />
+            </div>
+            <div className="m-settings-kv-row">
+              <span className="m-settings-kv-row__label">{t('bot.mirrorCredentials')}</span>
+              <Switch
+                density="mobile"
+                checked={draft.mirrorCredentials}
+                onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ mirrorCredentials: next })}
+              />
+            </div>
+          </>
+        ) : null}
+
+        {wizard.error ? <div className="m-settings-test-msg">{wizard.error}</div> : null}
       </div>
-    </div>
+    </ModalShell>
   );
 }

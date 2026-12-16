@@ -15,6 +15,9 @@ export function SegmentedControl<T extends string>({
   onChange,
   ariaLabel,
   variant = 'compact',
+  density = 'desktop',
+  fullWidth = false,
+  roleMode = 'group',
   className = '',
 }: {
   value: T;
@@ -22,8 +25,12 @@ export function SegmentedControl<T extends string>({
   onChange: (value: T) => void;
   ariaLabel: string;
   variant?: 'compact' | 'tabs';
+  density?: 'desktop' | 'mobile';
+  fullWidth?: boolean;
+  roleMode?: 'group' | 'radiogroup';
   className?: string;
 }): React.ReactElement {
+  const isMobile = density === 'mobile';
   const trackRef = React.useRef<HTMLDivElement>(null);
   const btnRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const [glider, setGlider] = React.useState<{ left: number; width: number } | null>(null);
@@ -58,6 +65,7 @@ export function SegmentedControl<T extends string>({
         className={cn(
           options.length === 2 ? 'grid grid-cols-2' : 'flex',
           'w-full gap-1 rounded-panel border border-border-subtle bg-foreground/5 p-1',
+          isMobile && 'm-no-swipe min-h-11',
           className,
         )}
       >
@@ -72,7 +80,8 @@ export function SegmentedControl<T extends string>({
               data-segmented-value={option.value}
               onClick={() => onChange(option.value)}
               className={cn(
-                'flex h-9 flex-1 items-center justify-center gap-2 rounded-card px-2 text-caption transition-colors',
+                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors',
+                isMobile ? 'h-9 text-aux' : 'h-9 text-caption',
                 active
                   ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
                   : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
@@ -90,14 +99,22 @@ export function SegmentedControl<T extends string>({
   return (
     <div
       ref={trackRef}
-      role="group"
+      role={roleMode}
       aria-label={ariaLabel}
-      className={cn('relative inline-flex min-h-9 shrink-0 items-center gap-1 rounded-panel bg-foreground/5 p-1', className)}
+      className={cn(
+        'relative items-center gap-1 rounded-panel bg-foreground/5 p-1',
+        fullWidth ? 'flex w-full' : 'inline-flex shrink-0',
+        isMobile ? 'm-no-swipe min-h-11' : 'min-h-9',
+        className,
+      )}
     >
       {glider ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-1 h-7 rounded-card bg-popover shadow-card transition-transform duration-200 ease-out"
+          className={cn(
+            'pointer-events-none absolute left-0 top-1 rounded-card bg-popover shadow-card transition-transform duration-200 ease-out',
+            isMobile ? 'h-9' : 'h-7',
+          )}
           style={{
             width: glider.width,
             transform: `translate3d(${glider.left}px, 0, 0)`,
@@ -114,17 +131,22 @@ export function SegmentedControl<T extends string>({
               else btnRefs.current.delete(option.value);
             }}
             type="button"
-            aria-pressed={active}
+            role={roleMode === 'radiogroup' ? 'radio' : undefined}
+            aria-checked={roleMode === 'radiogroup' ? active : undefined}
+            aria-pressed={roleMode === 'group' ? active : undefined}
             data-segmented-value={option.value}
             onClick={() => onChange(option.value)}
-            className={`relative z-10 inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 text-caption transition-colors ${
+            className={cn(
+              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 transition-colors',
+              isMobile ? 'h-9 text-aux' : 'h-7 text-caption',
+              fullWidth && 'flex-1',
               active
                 ? `${glider ? '' : 'bg-popover shadow-card '}font-medium text-foreground`
-                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground'
-            }`}
+                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
+            )}
           >
             {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}
-            {option.label}
+            {fullWidth ? <span className="truncate">{option.label}</span> : option.label}
           </button>
         );
       })}

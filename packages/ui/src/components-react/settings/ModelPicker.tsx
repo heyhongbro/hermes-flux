@@ -6,10 +6,10 @@ import { cn } from '../../lib/utils.js';
 import { selectTriggerVariants } from '../patterns/selectTrigger.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives/Menu.js';
 import { Tooltip } from '../primitives/Tooltip.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 
 import {
   handleModelSearchKeyDown,
@@ -160,14 +160,15 @@ export function ModelPickerField({
                 className="min-w-0 flex-1 px-0 text-aux"
               />
               {query ? (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   aria-label={t('rail.clearSearch')}
                   onClick={() => setQuery('')}
-                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
                 >
                   <X size={12} aria-hidden="true" />
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
@@ -335,160 +336,75 @@ export function ModelPickerDialog({
   const confirmPending = warning && pendingModel;
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-    >
-      <DialogContent
-        portal={false}
-        className="flex max-h-modal-lg w-full max-w-xl flex-col gap-4 overflow-hidden rounded-window border border-border surface-glass specular-top p-5"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-panel surface-inset text-muted-foreground">
-              <ProviderVendorIcon providerSlug={providerName} providerName={providerName} size={16} />
-            </span>
-            <DialogTitle className="truncate text-section font-semibold text-foreground">{title}</DialogTitle>
-            <span className="shrink-0 rounded-full surface-inset px-2 py-1 text-micro font-medium text-muted-foreground tabular-nums">
-              {t('settings.providerModels', { count: models.length })}
-            </span>
-          </div>
-          <DialogDescription className="sr-only">{subtitle}</DialogDescription>
-          <Tooltip content={t('settings.close')} placement="bottom">
-            <Button
+      onClose={onClose}
+      portal={false}
+      size="xl"
+      maxHeight="lg"
+      contentClassName="max-h-modal-lg"
+      bodyClassName="max-h-picker-list"
+      leading={
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-panel surface-inset text-muted-foreground">
+          <ProviderVendorIcon providerSlug={providerName} providerName={providerName} size={16} />
+        </span>
+      }
+      title={title}
+      titleMeta={
+        <span className="shrink-0 rounded-full surface-inset px-2 py-1 text-micro font-medium text-muted-foreground tabular-nums">
+          {t('settings.providerModels', { count: models.length })}
+        </span>
+      }
+      srDescription={subtitle}
+      subHeader={
+        showSearch ? (
+          <div className="flex items-center gap-2 rounded-panel surface-inset px-3">
+            <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+            <Input
               variant="ghost"
-              size="icon-xs"
-              type="button"
-              className="shrink-0 rounded-full surface-inset"
-              aria-label={t('settings.close')}
-              onClick={onClose}
-            >
-              <X size={14} aria-hidden="true" />
-            </Button>
-          </Tooltip>
-        </div>
-
-        <div className="flex flex-1 flex-col gap-3 overflow-hidden">
-          {showSearch ? (
-            <div className="flex shrink-0 items-center gap-2 rounded-panel surface-inset px-3">
-              <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-              <Input
+              size="sm"
+              type="text"
+              value={query}
+              placeholder={t('settings.providerModelSearchPlaceholder')}
+              aria-label={t('settings.providerModelSearchPlaceholder')}
+              onChange={(event) => setQuery(event.target.value)}
+              className="min-w-0 flex-1 px-0 text-aux"
+            />
+            {query ? (
+              <Button
+                type="button"
                 variant="ghost"
-                size="sm"
-                type="text"
-                value={query}
-                placeholder={t('settings.providerModelSearchPlaceholder')}
-                aria-label={t('settings.providerModelSearchPlaceholder')}
-                onChange={(event) => setQuery(event.target.value)}
-                className="min-w-0 flex-1 px-0 text-aux"
-              />
-              {query ? (
-                <button
-                  type="button"
-                  aria-label={t('rail.clearSearch')}
-                  onClick={() => setQuery('')}
-                  className="inline-flex size-5 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="scrollbar-thin max-h-picker-list flex-1 overflow-y-auto pr-1">
-            {models.length === 0 ? (
-              <p className="px-3 py-8 text-center text-caption text-muted-foreground">
-                {t('settings.providerNoModels')}
-              </p>
-            ) : filteredModels.length === 0 ? (
-              <p className="px-3 py-8 text-center text-caption text-muted-foreground">
-                {t('settings.providerModelSearchEmpty')}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-model-grid="true">
-                {filteredModels.map((model) => {
-                  const view = presentModel(model, providerName);
-                  const isCurrent = currentModel === model;
-                  const isPending = pendingModel === model && pending;
-                  const metaLabel = [view.vendor, view.context].filter(Boolean).join(' · ') || providerName;
-                  const cardContent = (
-                    <>
-                      <span className="flex w-full items-center justify-between gap-2">
-                        <span className="flex min-w-0 flex-1 items-center gap-2">
-                          <span className="flex size-7 shrink-0 items-center justify-center rounded-card surface-inset">
-                            <ModelVendorIcon modelId={model} providerName={providerName} size={15} />
-                          </span>
-                          <span className="truncate text-body font-semibold text-foreground">{view.name}</span>
-                        </span>
-                        {isPending ? (
-                          <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2.2} />
-                        ) : null}
-                      </span>
-                      <span className="flex w-full items-center justify-between gap-2">
-                        <span className="truncate rounded-inner surface-inset px-2 py-1 text-micro text-muted-foreground">
-                          {metaLabel}
-                        </span>
-                        {isCurrent ? (
-                          <span className="shrink-0 rounded-full surface-success-pill px-2 py-1 text-micro font-medium">
-                            {t('settings.providerCurrent')}
-                          </span>
-                        ) : null}
-                      </span>
-                    </>
-                  );
-
-                  if (onPick) {
-                    return (
-                      <button
-                        key={model}
-                        type="button"
-                        disabled={busy || pending}
-                        data-model-id={model}
-                        data-current={isCurrent ? 'true' : 'false'}
-                        onClick={() => { void pick(model, false); }}
-                        className={cn(
-                          'surface-tactile-card flex w-full flex-col gap-2 rounded-panel p-3 text-left disabled:opacity-60',
-                          isCurrent && 'border-transparent bg-card-active',
-                        )}
-                      >
-                        {cardContent}
-                      </button>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={model}
-                      data-model-id={model}
-                      data-current={isCurrent ? 'true' : 'false'}
-                      className={cn(
-                        'surface-tactile-card flex w-full flex-col gap-2 rounded-panel p-3',
-                        isCurrent && 'border-transparent bg-card-active',
-                      )}
-                    >
-                      {cardContent}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                size="icon-xs"
+                aria-label={t('rail.clearSearch')}
+                onClick={() => setQuery('')}
+              >
+                <X size={12} aria-hidden="true" />
+              </Button>
+            ) : null}
           </div>
-        </div>
-
-        {warning ? (
-          <p className="shrink-0 text-caption text-warning" role="alert">
-            {warning}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="shrink-0 text-caption text-destructive" role="alert">
-            {error}
-          </p>
-        ) : null}
-
-        <div className="flex shrink-0 items-center justify-end gap-2">
+        ) : undefined
+      }
+      footerNotice={
+        warning || error ? (
+          <>
+            {warning ? (
+              <p className="text-caption text-warning" role="alert">
+                {warning}
+              </p>
+            ) : null}
+            {error ? (
+              <p className="text-caption text-destructive" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </>
+        ) : undefined
+      }
+      footer={
+        <>
           <Button variant="ghost" size="sm" type="button" onClick={onClose}>
             {t('settings.close')}
           </Button>
@@ -502,9 +418,86 @@ export function ModelPickerDialog({
               {t('settings.providerUseAnyway')}
             </Button>
           ) : null}
+        </>
+      }
+    >
+      {models.length === 0 ? (
+        <p className="px-3 py-8 text-center text-caption text-muted-foreground">
+          {t('settings.providerNoModels')}
+        </p>
+      ) : filteredModels.length === 0 ? (
+        <p className="px-3 py-8 text-center text-caption text-muted-foreground">
+          {t('settings.providerModelSearchEmpty')}
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-model-grid="true">
+          {filteredModels.map((model) => {
+            const view = presentModel(model, providerName);
+            const isCurrent = currentModel === model;
+            const isPending = pendingModel === model && pending;
+            const metaLabel = [view.vendor, view.context].filter(Boolean).join(' · ') || providerName;
+            const cardContent = (
+              <>
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-card surface-inset">
+                      <ModelVendorIcon modelId={model} providerName={providerName} size={15} />
+                    </span>
+                    <span className="truncate text-body font-semibold text-foreground">{view.name}</span>
+                  </span>
+                  {isPending ? (
+                    <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2.2} />
+                  ) : null}
+                </span>
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span className="truncate rounded-inner surface-inset px-2 py-1 text-micro text-muted-foreground">
+                    {metaLabel}
+                  </span>
+                  {isCurrent ? (
+                    <span className="shrink-0 rounded-full surface-success-pill px-2 py-1 text-micro font-medium">
+                      {t('settings.providerCurrent')}
+                    </span>
+                  ) : null}
+                </span>
+              </>
+            );
+
+            if (onPick) {
+              return (
+                <button
+                  key={model}
+                  type="button"
+                  disabled={busy || pending}
+                  data-model-id={model}
+                  data-current={isCurrent ? 'true' : 'false'}
+                  onClick={() => { void pick(model, false); }}
+                  className={cn(
+                    'surface-tactile-card flex w-full flex-col gap-2 rounded-panel p-3 text-left disabled:opacity-60',
+                    isCurrent && 'border-transparent bg-card-active',
+                  )}
+                >
+                  {cardContent}
+                </button>
+              );
+            }
+
+            return (
+              <div
+                key={model}
+                data-model-id={model}
+                data-current={isCurrent ? 'true' : 'false'}
+                className={cn(
+                  'surface-tactile-card flex w-full flex-col gap-2 rounded-panel p-3',
+                  isCurrent && 'border-transparent bg-card-active',
+                )}
+              >
+                {cardContent}
+              </div>
+            );
+          })}
         </div>
-      </DialogContent>
-    </Dialog>
+      )}
+    </ModalShell>
   );
 }
 

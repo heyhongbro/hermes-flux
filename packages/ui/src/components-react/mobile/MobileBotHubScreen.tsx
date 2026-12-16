@@ -36,6 +36,8 @@ import {
 import { draftFromDetail, isBotDraftDirty, type GatewayConnectionPhase } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
+import { Badge } from '../primitives/Badge.js';
+import { Button } from '../primitives/Button.js';
 import type { LeftRailProfile } from '../leftRailModel.js';
 import type { BotRosterEntry, SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import { GatewayScopeGuard, GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
@@ -317,7 +319,7 @@ export function MobileBotHubScreen({
 
   if (!current) {
     return (
-      <div className="m-bot-hub__scroll" data-testid="mobile-bot-hub">
+      <div className="m-bot-hub__scroll" data-flux-island="" data-testid="mobile-bot-hub">
         {showOfflineBanner ? (
           <button
             type="button"
@@ -331,9 +333,9 @@ export function MobileBotHubScreen({
         <div className="m-bot-hub__empty">
           <p>{t('mobile.botHub.emptyBots')}</p>
           {view.status.status === 'list_error' ? (
-            <button type="button" className="m-secondary-btn" onClick={settingsActions.onRetryBotList}>
+            <Button type="button" variant="outline" density="mobile" onClick={settingsActions.onRetryBotList}>
               {t('bot.retry')}
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>
@@ -379,7 +381,7 @@ export function MobileBotHubScreen({
       : undefined;
 
   return (
-    <div className="m-bot-hub" data-testid="mobile-bot-hub">
+    <div className="m-bot-hub" data-flux-island="" data-testid="mobile-bot-hub">
       <div className="m-bot-hub__scroll">
         <div className="flux-settings m-settings-embedded-panel">
           <GatewaySwitcher
@@ -412,14 +414,16 @@ export function MobileBotHubScreen({
         {view.errorBanner ? (
           <div className="m-bot-banner m-bot-banner--error" role="alert">
             <span className="m-bot-banner__text">{view.errorBanner}</span>
-            <button
+            <Button
               type="button"
-              className="m-icon-btn"
+              variant="ghost"
+              size="icon-sm"
+              density="mobile"
               aria-label={t('bot.errorBannerDismiss')}
               onClick={settingsActions.onDismissBotError}
             >
-              <X size={16} />
-            </button>
+              <X size={16} aria-hidden="true" />
+            </Button>
           </div>
         ) : null}
 
@@ -427,16 +431,18 @@ export function MobileBotHubScreen({
           <div className="m-bot-banner m-bot-banner--warn" role="status">
             <span className="m-bot-banner__text">{view.confirmPending.message || t('bot.confirmRequired')}</span>
             <div className="m-settings-btn-row">
-              <button type="button" className="m-secondary-btn" onClick={settingsActions.onDismissBotConfirm}>
+              <Button type="button" variant="outline" size="sm" density="mobile" onClick={settingsActions.onDismissBotConfirm}>
                 {t('bot.confirmDismiss')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="m-primary-btn"
+                variant="default"
+                size="sm"
+                density="mobile"
                 onClick={() => void settingsActions.onSaveBotConfig(current.id, { confirmExpensive: true })}
               >
                 {t('bot.confirmSave')}
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -444,13 +450,15 @@ export function MobileBotHubScreen({
         {view.status.status === 'detail_error' ? (
           <div className="m-bot-banner m-bot-banner--error" role="alert">
             <span className="m-bot-banner__text">{view.status.message}</span>
-            <button
+            <Button
               type="button"
-              className="m-secondary-btn"
+              variant="outline"
+              size="sm"
+              density="mobile"
               onClick={() => settingsActions.onSelectBotSettle(current.id)}
             >
               {t('bot.retry')}
-            </button>
+            </Button>
           </div>
         ) : null}
 
@@ -536,7 +544,7 @@ export function MobileBotHubScreen({
           <h2 className="m-bot-hub__name">{currentTitle}</h2>
           <div className="m-bot-hub__meta">
             {(draft?.isDefault ?? current.isDefault) ? (
-              <span className="m-bot-hub__badge">{t('bot.defaultBadge')}</span>
+              <Badge variant="secondary">{t('bot.defaultBadge')}</Badge>
             ) : null}
             <span className="m-bot-hub__model">{modelSummary}</span>
           </div>

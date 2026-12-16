@@ -2903,7 +2903,7 @@
   border-radius: var(--radius-window);
   border: 1px solid var(--border-subtle);
   background: var(--card);
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3648,6 +3648,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.m-bot-model-opt {
+  gap: 10px;
 }
 
 .m-bot-model-opt[data-active="true"] {

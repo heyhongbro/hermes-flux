@@ -44,7 +44,12 @@ import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js
 import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
+import { Badge } from '../primitives/Badge.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
+import { EmptyState } from '../patterns/EmptyState.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
@@ -317,24 +322,16 @@ export function MobileSettingsPage({
         <div className="m-settings-card">
           <div className="m-settings-kv-row">
             <span className="m-settings-kv-row__label">{t('mobile.settings.language')}</span>
-            <div className="m-settings-lang-pills">
-              <button
-                type="button"
-                className="m-settings-chip-btn"
-                data-active={snapshot.locale === 'zh' ? 'true' : 'false'}
-                onClick={() => settingsActions.onLocaleChange('zh')}
-              >
-                {t('mobile.settings.langZh')}
-              </button>
-              <button
-                type="button"
-                className="m-settings-chip-btn"
-                data-active={snapshot.locale === 'en' ? 'true' : 'false'}
-                onClick={() => settingsActions.onLocaleChange('en')}
-              >
-                {t('mobile.settings.langEn')}
-              </button>
-            </div>
+            <SegmentedControl
+              density="mobile"
+              ariaLabel={t('mobile.settings.language')}
+              value={snapshot.locale}
+              onChange={(locale) => settingsActions.onLocaleChange(locale)}
+              options={[
+                { value: 'zh', label: t('mobile.settings.langZh') },
+                { value: 'en', label: t('mobile.settings.langEn') },
+              ]}
+            />
           </div>
         </div>
       </section>
@@ -414,49 +411,39 @@ export function MobileSettingsPage({
     <>
       <section className="m-settings-group">
         <h2 className="m-settings-group__title">{t('mobile.settings.skinGroup')}</h2>
-        <div className="m-settings-seg-row" role="radiogroup" aria-label={t('mobile.settings.skinGroup')}>
-          {MOBILE_SKIN_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              role="radio"
-              aria-checked={appearancePref === opt.id}
-              data-appearance-opt={opt.id}
-              className="m-settings-seg-btn"
-              data-active={appearancePref === opt.id ? 'true' : 'false'}
-              onClick={() => onSetAppearancePreference(opt.id)}
-            >
-              {t(opt.labelKey)}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          density="mobile"
+          fullWidth
+          roleMode="radiogroup"
+          ariaLabel={t('mobile.settings.skinGroup')}
+          value={appearancePref}
+          onChange={onSetAppearancePreference}
+          options={MOBILE_SKIN_OPTIONS.map((opt) => ({
+            value: opt.id,
+            label: t(opt.labelKey),
+          }))}
+        />
       </section>
 
       <section className="m-settings-group">
         <h2 className="m-settings-group__title">{t('mobile.settings.fontSizeGroup')}</h2>
-        <div className="m-settings-seg-row" role="radiogroup" aria-label={t('mobile.settings.fontSizeGroup')}>
-          {FONT_SIZE_OPTIONS.map((opt) => {
-            const active = snapshot.fontPrefs.sizeScale === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                className="m-settings-seg-btn"
-                data-active={active ? 'true' : 'false'}
-                onClick={() =>
-                  settingsActions.onFontPrefsChange({
-                    ...snapshot.fontPrefs,
-                    sizeScale: opt.id,
-                  })
-                }
-              >
-                {t(opt.labelKey)}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          density="mobile"
+          fullWidth
+          roleMode="radiogroup"
+          ariaLabel={t('mobile.settings.fontSizeGroup')}
+          value={snapshot.fontPrefs.sizeScale}
+          onChange={(sizeScale) =>
+            settingsActions.onFontPrefsChange({
+              ...snapshot.fontPrefs,
+              sizeScale,
+            })
+          }
+          options={FONT_SIZE_OPTIONS.map((opt) => ({
+            value: opt.id,
+            label: t(opt.labelKey),
+          }))}
+        />
       </section>
 
       <section className="m-settings-group">
@@ -577,52 +564,56 @@ export function MobileSettingsPage({
             <h2 className="m-settings-group__title">{t('mobile.settings.projectsGroup')}</h2>
             <div className="flex items-center gap-2">
               {settingsActions.onRefreshProjects ? (
-                <button
+                <Button
                   type="button"
-                  className="m-bot-action-pill"
+                  variant="outline"
+                  size="sm"
+                  density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   onClick={settingsActions.onRefreshProjects}
                 >
                   <RefreshCw size={14} aria-hidden="true" />
                   <span>{t('mobile.settings.refreshBtn')}</span>
-                </button>
+                </Button>
               ) : null}
               {settingsActions.onCreateProject ? (
-                <button
+                <Button
                   type="button"
-                  className="m-bot-action-pill"
+                  variant="outline"
+                  size="sm"
+                  density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-open-create-btn"
                   onClick={() => setCreateProjectOpen(true)}
                 >
                   <Plus size={14} aria-hidden="true" />
                   <span>{t('settings.projectsCreateTitle')}</span>
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
 
           {!isConnected ? (
-            <div className="m-bot-subpage__empty">{t('settings.projectsOfflineHint')}</div>
+            <EmptyState size="compact" title={t('settings.projectsOfflineHint')} />
           ) : projectsState?.status === 'loading' ? (
-            <div className="m-bot-subpage__empty">{t('settings.loading')}</div>
+            <EmptyState size="compact" title={t('settings.loading')} />
           ) : projectsState?.status === 'error' ? (
-            <div className="m-settings-card">
-              <div className="m-settings-test-msg" data-ok="false">
-                {projectsState.message || t('settings.loadFailed')}
-              </div>
-            </div>
+            <EmptyState
+              size="compact"
+              tone="error"
+              title={projectsState.message || t('settings.loadFailed')}
+            />
           ) : activeProjects.length === 0 ? (
-            <div className="m-bot-subpage__empty">{t('mobile.settings.projectsEmpty')}</div>
+            <EmptyState size="compact" title={t('mobile.settings.projectsEmpty')} />
           ) : (
             <MobileMenuCard>
               {activeProjects.map((proj) => (
                 <div key={proj.id} className="m-bot-cap-row" data-mobile-project-id={proj.id}>
                   <div className="m-bot-cap-row__main">
                     {editingProjectId === proj.id ? (
-                      <input
+                      <Input
                         type="text"
-                        className="m-matte-input"
+                        density="mobile"
                         value={editingProjectName}
                         disabled={projectBusy}
                         placeholder={t('settings.projectsRenamePlaceholder')}
@@ -640,33 +631,37 @@ export function MobileSettingsPage({
                     {(proj.boardSlug || (proj.additionalFolders && proj.additionalFolders.length > 0)) ? (
                       <div className="m-project-meta-badges">
                         {proj.boardSlug ? (
-                          <span className="m-project-meta-pill">
+                          <Badge variant="secondary">
                             {t('settings.projectsBoardBadge', { slug: proj.boardSlug })}
-                          </span>
+                          </Badge>
                         ) : null}
                         {proj.additionalFolders && proj.additionalFolders.length > 0 ? (
-                          <span className="m-project-meta-pill">
+                          <Badge variant="secondary">
                             {t('settings.projectsExtraFolders', { count: proj.additionalFolders.length })}
-                          </span>
+                          </Badge>
                         ) : null}
                       </div>
                     ) : null}
                   </div>
                   {editingProjectId === proj.id ? (
                     <div className="m-bot-cap-row__right">
-                      <button
+                      <Button
                         type="button"
-                        className="m-bot-action-pill"
+                        variant="ghost"
+                        size="icon-sm"
+                        density="mobile"
                         disabled={projectBusy || !editingProjectName.trim()}
                         aria-label={t('common.confirm')}
                         data-testid="mobile-project-rename-confirm"
                         onClick={() => void handleRenameProject(proj.id)}
                       >
                         <Check size={15} aria-hidden="true" />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
-                        className="m-bot-action-pill"
+                        variant="ghost"
+                        size="icon-sm"
+                        density="mobile"
                         disabled={projectBusy}
                         aria-label={t('common.cancel')}
                         onClick={() => {
@@ -675,26 +670,30 @@ export function MobileSettingsPage({
                         }}
                       >
                         <X size={15} aria-hidden="true" />
-                      </button>
+                      </Button>
                     </div>
                   ) : confirmDeleteProjectId === proj.id ? (
                     <div className="m-bot-cap-row__right">
-                      <button
+                      <Button
                         type="button"
-                        className="m-bot-action-pill m-bot-action-pill--danger"
+                        variant="destructive"
+                        size="sm"
+                        density="mobile"
                         disabled={projectBusy}
                         onClick={() => void handleDeleteProject(proj.id)}
                       >
                         {t('common.confirm')}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
-                        className="m-bot-action-pill"
+                        variant="ghost"
+                        size="sm"
+                        density="mobile"
                         disabled={projectBusy}
                         onClick={() => setConfirmDeleteProjectId(null)}
                       >
                         {t('common.cancel')}
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <div className="m-bot-cap-row__right">
@@ -716,9 +715,11 @@ export function MobileSettingsPage({
                           })()
                         : null}
                       {settingsActions.onUpdateProject ? (
-                        <button
+                        <Button
                           type="button"
-                          className="m-icon-btn"
+                          variant="ghost"
+                          size="icon-sm"
+                          density="mobile"
                           aria-label={t('mobile.settings.projectsRename')}
                           disabled={projectBusy || !isConnected}
                           data-mobile-project-rename={proj.id}
@@ -728,13 +729,15 @@ export function MobileSettingsPage({
                             setEditingProjectName(proj.name);
                           }}
                         >
-                          <Pencil size={15} />
-                        </button>
+                          <Pencil size={15} aria-hidden="true" />
+                        </Button>
                       ) : null}
                       {settingsActions.onDeleteProject ? (
-                        <button
+                        <Button
                           type="button"
-                          className="m-icon-btn"
+                          variant="ghost"
+                          size="icon-sm"
+                          density="mobile"
                           aria-label={t('mobile.settings.projectsDelete')}
                           disabled={projectBusy || !isConnected}
                           onClick={() => {
@@ -742,8 +745,8 @@ export function MobileSettingsPage({
                             setConfirmDeleteProjectId(proj.id);
                           }}
                         >
-                          <Trash2 size={15} />
-                        </button>
+                          <Trash2 size={15} aria-hidden="true" />
+                        </Button>
                       ) : null}
                     </div>
                   )}
@@ -878,6 +881,7 @@ export function MobileSettingsPage({
   return (
     <aside
       className="m-settings-page m-no-swipe"
+      data-flux-island=""
       data-open={open ? 'true' : 'false'}
       data-subpage={subpage || 'root'}
       aria-hidden={!open}

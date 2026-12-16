@@ -33,6 +33,7 @@ import { BotSelector } from '../patterns/BotSelector.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
 import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { ModelSelector } from '../patterns/ModelSelector.js';
 import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 
@@ -42,6 +43,8 @@ function RowDot({ tone = 'muted' }: { tone?: 'muted' | 'primary' }): React.React
 }
 
 export function Gallery(): React.ReactElement {
+  const [modalOpen, setModalOpen] = React.useState(false);
+
   return (
     <div id="gallery-root" data-flux-island className="min-h-screen bg-background p-6 text-foreground">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -207,7 +210,27 @@ export function Gallery(): React.ReactElement {
               size="compact"
               title={t('automation.jobsEmptyTitle')}
               description={t('automation.jobsEmptyDesc')}
+              actions={
+                <Button variant="outline" size="xs" onClick={() => setModalOpen(true)}>
+                  {t('gallery.addProvider')}
+                </Button>
+              }
             />
+            <ModalShell
+              open={modalOpen}
+              onOpenChange={setModalOpen}
+              size="md"
+              maxHeight="sm"
+              title={t('gallery.addProvider')}
+              description={t('gallery.noticeBody')}
+              footer={
+                <Button variant="ghost" size="sm" onClick={() => setModalOpen(false)}>
+                  {t('settings.close')}
+                </Button>
+              }
+            >
+              <span className="text-aux text-muted-foreground">{t('gallery.noticeTitle')}</span>
+            </ModalShell>
           </div>
         </RightInspectorShell>
       </div>

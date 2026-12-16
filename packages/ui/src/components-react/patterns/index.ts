@@ -6,3 +6,4 @@ export * from './BotSelector.js';
 export * from './SegmentedControl.js';
 export * from './SkillMarkdownView.js';
 export * from './ModelSelector.js';
+export * from './ModalShell.js';

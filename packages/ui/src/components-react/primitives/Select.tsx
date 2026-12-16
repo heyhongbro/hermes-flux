@@ -100,7 +100,11 @@ export function Select({
         )}
       </span>
       {indicator === 'chevrons' ? (
-        <ChevronsUpDown aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+        <ChevronsUpDown
+          aria-hidden="true"
+          strokeWidth={1.75}
+          className="size-3 shrink-0 text-muted-foreground opacity-50 transition-opacity group-hover:opacity-95 group-focus-visible:opacity-95"
+        />
       ) : (
         <ChevronDown aria-hidden="true" className={cn('shrink-0 text-muted-foreground', iconSizeClass)} />
       )}
@@ -119,7 +123,7 @@ export function Select({
           aria-expanded={sheetOpen}
           disabled={disabled}
           onClick={() => setSheetOpen(true)}
-          className={cn(selectTriggerVariants({ variant, size, density }), className)}
+          className={cn('group', selectTriggerVariants({ variant, size, density }), className)}
         >
           {triggerBody}
         </button>
@@ -181,7 +185,7 @@ export function Select({
           data-testid={dataTestId}
           aria-label={ariaLabel}
           disabled={disabled}
-          className={cn(selectTriggerVariants({ variant, size, density }), className)}
+          className={cn('group', selectTriggerVariants({ variant, size, density }), className)}
         >
           {triggerBody}
         </button>

@@ -1,0 +1,220 @@
+import * as React from 'react';
+import { X } from 'lucide-react';
+import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
+import { Button } from '../primitives/Button.js';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { Tooltip } from '../primitives/Tooltip.js';
+
+export type ModalShellSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'sheet-xl';
+export type ModalShellMaxHeight = 'sm' | 'md' | 'lg' | 'xl' | 'none';
+
+const SIZE_MAP: Record<ModalShellSize, string> = {
+  sm: 'max-w-sm',
+  md: 'max-w-md',
+  lg: 'max-w-lg',
+  xl: 'max-w-xl',
+  '2xl': 'max-w-2xl',
+  'sheet-xl': 'h-modal-xl w-modal-xl max-w-none',
+};
+
+const HEIGHT_MAP: Record<Exclude<ModalShellMaxHeight, 'none'>, string> = {
+  sm: 'max-h-modal-sm',
+  md: 'max-h-modal-md',
+  lg: 'max-h-modal-lg',
+  xl: 'max-h-modal-xl',
+};
+
+export interface ModalShellProps {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly title: React.ReactNode;
+  readonly description?: React.ReactNode;
+  readonly srDescription?: string;
+  readonly leading?: React.ReactNode;
+  readonly titleMeta?: React.ReactNode;
+  readonly headerExtra?: React.ReactNode;
+  readonly subHeader?: React.ReactNode;
+  readonly showClose?: boolean;
+  readonly closeDisabled?: boolean;
+  readonly closeAriaLabel?: string;
+  readonly onClose?: () => void;
+  readonly footerLeft?: React.ReactNode;
+  readonly footer?: React.ReactNode;
+  readonly footerNotice?: React.ReactNode;
+  readonly size?: ModalShellSize;
+  readonly maxHeight?: ModalShellMaxHeight;
+  readonly portal?: boolean;
+  readonly mobileSheet?: boolean;
+  readonly scrollableBody?: boolean;
+  readonly onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void;
+  readonly formTestId?: string;
+  readonly bodyClassName?: string;
+  readonly bodyDataAttrs?: Record<string, string>;
+  readonly contentClassName?: string;
+  readonly contentDataAttrs?: Record<string, string>;
+  readonly 'data-testid'?: string;
+  readonly children: React.ReactNode;
+}
+
+/**
+ * 全站统一弹窗与底部抽屉骨架（Desktop Dialog + Mobile Sheet 同源容器）。
+ *
+ * 锁定顶栏（标题/描述/可选图标与关闭按钮）、可选子栏（Tabs/搜索）、可滚动内容区、
+ * 以及底部提示条与右对齐操作底栏，消除手写弹窗各不相同的 padding 与分隔线漂移。
+ */
+export function ModalShell({
+  open,
+  onOpenChange,
+  title,
+  description,
+  srDescription,
+  leading,
+  titleMeta,
+  headerExtra,
+  subHeader,
+  showClose = true,
+  closeDisabled = false,
+  closeAriaLabel,
+  onClose,
+  footerLeft,
+  footer,
+  footerNotice,
+  size = 'lg',
+  maxHeight = 'md',
+  portal = false,
+  mobileSheet = false,
+  scrollableBody = true,
+  onSubmit,
+  formTestId,
+  bodyClassName,
+  bodyDataAttrs,
+  contentClassName,
+  contentDataAttrs,
+  'data-testid': dataTestId,
+  children,
+}: ModalShellProps): React.ReactElement | null {
+  if (!open) return null;
+
+  const closeLabel = closeAriaLabel ?? t('settings.close');
+  const handleCloseClick = (): void => {
+    if (onClose) onClose();
+    else onOpenChange(false);
+  };
+
+  const hasSubHeader = Boolean(subHeader);
+  const hasBody = children !== undefined && children !== null && children !== false;
+  const hasFooter = footer !== undefined && footer !== null && footer !== false;
+  const hasFooterNotice = footerNotice !== undefined && footerNotice !== null && footerNotice !== false;
+
+  const bodyEl = hasBody ? (
+    <div
+      {...bodyDataAttrs}
+      className={cn(
+        scrollableBody ? 'scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'px-5 py-3',
+        bodyClassName,
+      )}
+    >
+      {children}
+    </div>
+  ) : null;
+
+  const footerSection = (
+    <>
+      {hasFooterNotice ? (
+        <div className="shrink-0 border-t border-border-subtle px-5 py-2">{footerNotice}</div>
+      ) : null}
+      {hasFooter ? (
+        <div
+          className={cn(
+            'flex shrink-0 flex-wrap items-center gap-3 px-5 py-3',
+            scrollableBody ? 'border-t border-border-subtle' : 'pb-5 pt-3',
+            footerLeft ? 'justify-between' : 'justify-end',
+          )}
+        >
+          {footerLeft ? <div className="min-w-0">{footerLeft}</div> : null}
+          <div className="flex flex-wrap items-center justify-end gap-2">{footer}</div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  const bodyAndFooter = onSubmit ? (
+    <form onSubmit={onSubmit} data-testid={formTestId} className="flex min-h-0 flex-1 flex-col">
+      {bodyEl}
+      {footerSection}
+    </form>
+  ) : (
+    <>
+      {bodyEl}
+      {footerSection}
+    </>
+  );
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent
+        portal={portal}
+        mobileSheet={mobileSheet}
+        data-testid={dataTestId}
+        {...contentDataAttrs}
+        className={cn(
+          'flex w-full flex-col gap-0 overflow-hidden rounded-window p-0',
+          !mobileSheet && SIZE_MAP[size],
+          maxHeight !== 'none' && HEIGHT_MAP[maxHeight],
+          contentClassName,
+        )}
+      >
+        <div
+          className={cn(
+            'flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-5',
+            scrollableBody && !hasSubHeader && 'border-b border-border-subtle',
+          )}
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            {leading ? <div className="shrink-0">{leading}</div> : null}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <DialogTitle className="truncate text-section font-semibold text-foreground">
+                  {title}
+                </DialogTitle>
+                {titleMeta}
+              </div>
+              {description !== undefined ? (
+                <DialogDescription className="mt-1 text-caption leading-relaxed text-muted-foreground">
+                  {description}
+                </DialogDescription>
+              ) : srDescription ? (
+                <DialogDescription className="sr-only">{srDescription}</DialogDescription>
+              ) : null}
+              {headerExtra ? <div className="mt-2">{headerExtra}</div> : null}
+            </div>
+          </div>
+
+          {showClose ? (
+            <Tooltip content={closeLabel} placement="bottom">
+              <span className="inline-flex shrink-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={closeDisabled}
+                  aria-label={closeLabel}
+                  onClick={handleCloseClick}
+                >
+                  <X size={14} aria-hidden="true" />
+                </Button>
+              </span>
+            </Tooltip>
+          ) : null}
+        </div>
+
+        {hasSubHeader ? (
+          <div className="shrink-0 border-b border-border-subtle px-5 py-3">{subHeader}</div>
+        ) : null}
+
+        {bodyAndFooter}
+      </DialogContent>
+    </Dialog>
+  );
+}

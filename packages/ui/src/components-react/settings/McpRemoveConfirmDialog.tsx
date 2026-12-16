@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 
 /**
  * 移除 MCP 服务器二次确认弹窗（「BOT 能力矩阵」与「设置 › 扩展」共用唯一实现）。
@@ -35,36 +35,31 @@ export function McpRemoveConfirmDialog({
   if (!serverName) return null;
 
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next && !busy) onCancel();
       }}
-    >
-      <DialogContent
-        portal={false}
-        data-mcp-remove-dialog="true"
-        className="flex max-h-modal-sm w-full max-w-md flex-col gap-0 overflow-hidden rounded-window p-0"
-      >
-        <div className="px-5 pb-2 pt-5">
-          <DialogTitle className="text-section font-semibold text-foreground">
-            {t('bot.mcpRemoveConfirmTitle')}
-          </DialogTitle>
-        </div>
-        <div className="px-5 py-2">
-          <DialogDescription className="text-caption leading-relaxed text-muted-foreground">
-            {t('bot.mcpRemoveConfirmBody', { name: serverName })}
-          </DialogDescription>
-        </div>
-        <div className="flex items-center justify-end gap-2 px-5 pb-5 pt-3">
+      portal={false}
+      size="md"
+      maxHeight="sm"
+      scrollableBody={false}
+      showClose={false}
+      contentDataAttrs={{ 'data-mcp-remove-dialog': 'true' }}
+      title={t('bot.mcpRemoveConfirmTitle')}
+      description={t('bot.mcpRemoveConfirmBody', { name: serverName })}
+      footer={
+        <>
           <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={onCancel}>
             {t('settings.cancel')}
           </Button>
           <Button variant="destructive" size="sm" type="button" disabled={busy} onClick={onConfirm}>
             {busy ? t('bot.mcpRemoving') : t('bot.mcpRemoveBtn')}
           </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {null}
+    </ModalShell>
   );
 }

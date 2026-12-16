@@ -214,6 +214,7 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   );
   assert.match(barHtml, /data-testid="settings-gateway-scope-bar"/);
   assert.match(barHtml, /https:\/\/gw2\.local/);
+  assert.equal(barHtml.includes('>gw2.local<'), false);
 
   const toolbarHtml = renderToStaticMarkup(
     React.createElement(GatewaySwitcher, {
@@ -226,6 +227,7 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   assert.match(toolbarHtml, /data-testid="settings-gateway-select"/);
   assert.match(toolbarHtml, /bg-transparent/);
   assert.match(toolbarHtml, /lucide-server/);
+  assert.match(toolbarHtml, /lucide-chevrons-up-down/);
 
   // Disabled & offline & auth_error & connecting guards
   const guardCalls = [];

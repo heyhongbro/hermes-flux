@@ -17,9 +17,9 @@ import {
 import { classifyConnectionError, convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { SegmentedControl } from './SegmentedControl.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
 import {
@@ -1031,152 +1031,149 @@ export function GatewayManageSubpage({
 
       {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
 
-      {addAddrOpen ? (
-        <Dialog
-          open
-          onOpenChange={(next) => {
-            if (!busy && !next) {
-              closeAddrDialog();
-            }
-          }}
-        >
-          <DialogContent
-            portal={false}
-            mobileSheet={mobileSheet}
-            className="max-w-md"
-            data-testid="gateway-add-address-dialog"
-          >
-            <DialogTitle className="text-section font-semibold text-foreground">
-              {editingEpId ? t('settings.gatewayEditAddressDialogTitle') : t('settings.gatewayAddressDialogTitle')}
-            </DialogTitle>
-            <DialogDescription className="text-caption text-muted-foreground">
-              {t('settings.gatewayAddressesHint')}
-            </DialogDescription>
-            <form className="flex flex-col gap-3" onSubmit={(e) => void handleAddAddressSubmit(e)}>
-              <div className="min-w-0 max-w-full overflow-x-auto">
-                <SegmentedControl
-                  variant="compact"
-                  ariaLabel={t('settings.gatewayAddressDialogTitle')}
-                  value={addrKind}
-                  options={[
-                    { value: 'lan', label: t('settings.gatewayAddressKindLan') },
-                    { value: 'tailscale', label: t('settings.gatewayAddressKindTailscale') },
-                    { value: 'public', label: t('settings.gatewayAddressKindPublic') },
-                    { value: 'custom-direct', label: t('settings.gatewayAddressKindCustom') },
-                  ]}
-                  onChange={(val) => setAddrKind(val as RelayEndpointView['kind'])}
-                />
-              </div>
-              <Input
-                value={addrUrl}
-                disabled={busy}
-                placeholder={t('settings.cloudRouteAddPlaceholder')}
-                data-testid="gateway-add-addr-url-input"
-                onChange={(e) => {
-                  setAddrUrl(e.target.value);
-                  setDialogError(null);
-                  setAllowOfflineAddr(false);
-                }}
-                className="font-code"
-              />
-              {isAddrCleartext ? (
-                <p className="text-micro text-warning">{t('settings.gatewayCleartextWarning')}</p>
-              ) : null}
-              <Input
-                value={addrLabel}
-                disabled={busy}
-                placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
-                onChange={(e) => setAddrLabel(e.target.value)}
-              />
-              {authNeeded ? (
-                <SettingTwoColumn>
-                  <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-add-addr-username">
-                    <Input
-                      id="gateway-add-addr-username"
-                      value={addrUser}
-                      disabled={busy}
-                      placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                      autoComplete="off"
-                      data-testid="gateway-add-addr-username-input"
-                      onChange={(e) => {
-                        setAddrUser(e.target.value);
-                        setDialogError(null);
-                      }}
-                      className="font-code"
-                    />
-                  </SettingField>
-                  <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-add-addr-password">
-                    <div className="hf-onboard-pass-wrap">
-                      <Input
-                        id="gateway-add-addr-password"
-                        type={showAddrPass ? 'text' : 'password'}
-                        value={addrPass}
-                        disabled={busy}
-                        placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                        autoComplete="new-password"
-                        data-testid="gateway-add-addr-password-input"
-                        onChange={(e) => {
-                          setAddrPass(e.target.value);
-                          setDialogError(null);
-                        }}
-                        className="pr-9 font-code"
-                      />
-                      <button
-                        type="button"
-                        className="hf-onboard-pass-eye"
-                        aria-label={showAddrPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
-                        onClick={() => setShowAddrPass((prev) => !prev)}
-                      >
-                        {showAddrPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                      </button>
-                    </div>
-                  </SettingField>
-                </SettingTwoColumn>
-              ) : null}
-              {dialogError ? (
-                <p
-                  role="alert"
-                  data-testid="gateway-add-addr-error"
-                  className="rounded-card border badge-tint-destructive px-3 py-2 text-aux"
-                >
-                  {dialogError}
-                </p>
-              ) : null}
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
+      <ModalShell
+        open={addAddrOpen}
+        onOpenChange={(next) => {
+          if (!busy && !next) {
+            closeAddrDialog();
+          }
+        }}
+        portal={false}
+        mobileSheet={mobileSheet}
+        size="md"
+        maxHeight="none"
+        scrollableBody={false}
+        showClose={false}
+        data-testid="gateway-add-address-dialog"
+        title={editingEpId ? t('settings.gatewayEditAddressDialogTitle') : t('settings.gatewayAddressDialogTitle')}
+        description={t('settings.gatewayAddressesHint')}
+        onSubmit={(e) => void handleAddAddressSubmit(e)}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={closeAddrDialog}
+            >
+              {t('settings.cancel')}
+            </Button>
+            {allowOfflineAddr ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy || !addrUrl.trim()}
+                data-testid="gateway-add-addr-save-offline-btn"
+                onClick={() => void submitAddress(true)}
+              >
+                {t('settings.gatewaySaveOfflineBtn')}
+              </Button>
+            ) : null}
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busy || !addrUrl.trim()}
+              data-testid="gateway-add-addr-submit-btn"
+            >
+              {busy ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveBtn')}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <div className="min-w-0 max-w-full overflow-x-auto">
+            <SegmentedControl
+              variant="compact"
+              ariaLabel={t('settings.gatewayAddressDialogTitle')}
+              value={addrKind}
+              options={[
+                { value: 'lan', label: t('settings.gatewayAddressKindLan') },
+                { value: 'tailscale', label: t('settings.gatewayAddressKindTailscale') },
+                { value: 'public', label: t('settings.gatewayAddressKindPublic') },
+                { value: 'custom-direct', label: t('settings.gatewayAddressKindCustom') },
+              ]}
+              onChange={(val) => setAddrKind(val as RelayEndpointView['kind'])}
+            />
+          </div>
+          <Input
+            value={addrUrl}
+            disabled={busy}
+            placeholder={t('settings.cloudRouteAddPlaceholder')}
+            data-testid="gateway-add-addr-url-input"
+            onChange={(e) => {
+              setAddrUrl(e.target.value);
+              setDialogError(null);
+              setAllowOfflineAddr(false);
+            }}
+            className="font-code"
+          />
+          {isAddrCleartext ? (
+            <p className="text-micro text-warning">{t('settings.gatewayCleartextWarning')}</p>
+          ) : null}
+          <Input
+            value={addrLabel}
+            disabled={busy}
+            placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
+            onChange={(e) => setAddrLabel(e.target.value)}
+          />
+          {authNeeded ? (
+            <SettingTwoColumn>
+              <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-add-addr-username">
+                <Input
+                  id="gateway-add-addr-username"
+                  value={addrUser}
                   disabled={busy}
-                  onClick={closeAddrDialog}
-                >
-                  {t('settings.cancel')}
-                </Button>
-                {allowOfflineAddr ? (
-                  <Button
+                  placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                  autoComplete="off"
+                  data-testid="gateway-add-addr-username-input"
+                  onChange={(e) => {
+                    setAddrUser(e.target.value);
+                    setDialogError(null);
+                  }}
+                  className="font-code"
+                />
+              </SettingField>
+              <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-add-addr-password">
+                <div className="hf-onboard-pass-wrap">
+                  <Input
+                    id="gateway-add-addr-password"
+                    type={showAddrPass ? 'text' : 'password'}
+                    value={addrPass}
+                    disabled={busy}
+                    placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                    autoComplete="new-password"
+                    data-testid="gateway-add-addr-password-input"
+                    onChange={(e) => {
+                      setAddrPass(e.target.value);
+                      setDialogError(null);
+                    }}
+                    className="pr-9 font-code"
+                  />
+                  <button
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy || !addrUrl.trim()}
-                    data-testid="gateway-add-addr-save-offline-btn"
-                    onClick={() => void submitAddress(true)}
+                    className="hf-onboard-pass-eye"
+                    aria-label={showAddrPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
+                    onClick={() => setShowAddrPass((prev) => !prev)}
                   >
-                    {t('settings.gatewaySaveOfflineBtn')}
-                  </Button>
-                ) : null}
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={busy || !addrUrl.trim()}
-                  data-testid="gateway-add-addr-submit-btn"
-                >
-                  {busy ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveBtn')}
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+                    {showAddrPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  </button>
+                </div>
+              </SettingField>
+            </SettingTwoColumn>
+          ) : null}
+          {dialogError ? (
+            <p
+              role="alert"
+              data-testid="gateway-add-addr-error"
+              className="rounded-card border badge-tint-destructive px-3 py-2 text-aux"
+            >
+              {dialogError}
+            </p>
+          ) : null}
+        </div>
+      </ModalShell>
     </div>
   );
 }

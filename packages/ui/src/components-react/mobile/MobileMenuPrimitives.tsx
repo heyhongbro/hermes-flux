@@ -19,6 +19,7 @@ import * as React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { McpTestResultView } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
 
 export interface MobileMenuGroupProps {
   title?: string;
@@ -144,25 +145,31 @@ export function MobileBotSaveBar({
 }: MobileBotSaveBarProps): React.ReactElement | null {
   if (!dirty && !saving) return null;
   return (
-    <div className="m-bot-save-bar" role="status" data-testid={testId}>
+    <div className="m-bot-save-bar" data-flux-island="" role="status" data-testid={testId}>
       <span className="m-bot-save-bar__notice">{t('bot.draftNotice')}</span>
       <div className="m-bot-save-bar__actions">
-        <button
+        <Button
           type="button"
-          className="m-bot-save-bar__reset"
+          variant="ghost"
+          size="sm"
+          density="mobile"
+          data-testid="mobile-bot-save-reset"
           disabled={saving}
           onClick={onReset}
         >
           {t('bot.resetBtn')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="m-bot-save-bar__submit"
+          variant="default"
+          size="sm"
+          density="mobile"
+          data-testid="mobile-bot-save-submit"
           disabled={!dirty || saving}
           onClick={onSave}
         >
           {saving ? t('bot.saving') : t('bot.saveBtn')}
-        </button>
+        </Button>
       </div>
     </div>
   );
