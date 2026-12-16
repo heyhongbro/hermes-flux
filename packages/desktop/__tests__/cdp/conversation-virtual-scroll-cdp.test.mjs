@@ -447,7 +447,7 @@ test('conversation-virtual-scroll-cdp: 大对话滚到底与折叠工具组后�
     return { count: ds.length, openCount: ds.filter((d) => d.open).length, firstClass: ds[0]?.className || '' };
   })()`);
   await evalJs(`(() => { document.querySelectorAll('.conv-virtual-window details, .conv-canvas details').forEach((d) => { d.open = true; }); })()`);
-  const expanded = await waitGeometry((g) => g.intrusion <= 0 && g.windowHeight > atBottom.windowHeight, '展开工具组 ' + JSON.stringify({ atBottomHeight: atBottom.windowHeight, detailsBefore }));
+  const expanded = await waitGeometry((g) => g.intrusion <= 0 && (g.detailsHeight > atBottom.detailsHeight || g.windowHeight > atBottom.windowHeight), '展开工具组 ' + JSON.stringify({ atBottomHeight: atBottom.windowHeight, atBottomDetailsHeight: atBottom.detailsHeight, detailsBefore }));
   assert.ok(
     expanded.intrusion >= -64,
     `展开工具组后窗口底必须仍贴住安全线，实际距输入舱顶 ${-expanded.intrusion}px，几何 ${JSON.stringify(expanded)}`

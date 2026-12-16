@@ -330,7 +330,7 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
         }
       : undefined;
 
-    client = new TelemetryClient({
+    const nextClient = new TelemetryClient({
       controlPlaneUrl: endpoint,
       entityType: 'client',
       platform,
@@ -343,12 +343,12 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
       now,
     });
 
-    await client.init();
+    await nextClient.init();
     if (disposed) {
-      client.dispose();
-      client = null;
+      nextClient.dispose();
       return;
     }
+    client = nextClient;
     initialized = true;
 
     bootElapsedMs = Math.max(0, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - bootT0));

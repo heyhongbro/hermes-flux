@@ -596,7 +596,13 @@ async function main() {
       if (!switchReady) await sleep(200);
     }
     assert.equal(switchReady, true, 'Mobile telemetry opt-in switch must render in General settings');
-    const checkedBefore = await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').getAttribute('aria-checked')`);
+    const acceptedDeadline = Date.now() + 8_000;
+    let checkedBefore = '';
+    while (Date.now() < acceptedDeadline) {
+      checkedBefore = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+      if (checkedBefore === 'true') break;
+      await sleep(150);
+    }
     assert.equal(checkedBefore, 'true', 'Opt-in switch must start checked by default');
     await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').click()`);
 
@@ -662,6 +668,9 @@ async function main() {
       await sleep(200);
     }
     assert.equal(persistedChecked, 'false', 'Opt-in switch must remain unchecked after force-stop cold restart');
+    await sleep(800);
+    const settledChecked = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+    assert.equal(settledChecked, 'false', 'Opt-in switch must remain unchecked after async telemetry init settles');
 
     const countAfterRestart = collected.length;
     adbExec('shell input keyevent KEYCODE_HOME', serial);

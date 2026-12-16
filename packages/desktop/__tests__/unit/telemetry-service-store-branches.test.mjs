@@ -733,6 +733,36 @@ test('telemetryService branches: mobileBridge adapter, desktopApi edge cases, di
         updatedAtMs: 1,
       });
       await p2;
+
+      // Verify snapshot stays disabled before init resolves and respects persisted declined state afterwards
+      let resolveDeclinedLoad;
+      let declinedRenderCount = 0;
+      const declinedPendingSvc = createTelemetryService({
+        getState: () => ({ platform: 'android', appVersion: '1.0.0', isSettingsOpen: false, gatewayConnected: false }),
+        getDesktopApi: () => ({
+          telemetryGetState: () =>
+            new Promise((r) => {
+              resolveDeclinedLoad = r;
+            }),
+          telemetrySetConsent: async () => {},
+        }),
+        render: () => {
+          declinedRenderCount += 1;
+        },
+      });
+      const declinedInitPromise = declinedPendingSvc.init();
+      await Promise.resolve();
+      assert.equal(declinedPendingSvc.getSnapshot().enabled, false);
+      resolveDeclinedLoad({
+        anonInstallId: '99999999-9999-4999-8999-999999999999',
+        consent: 'declined',
+        consentSchemaVersion: 1,
+        updatedAtMs: 1,
+      });
+      await declinedInitPromise;
+      assert.equal(declinedPendingSvc.getSnapshot().enabled, false);
+      assert.ok(declinedRenderCount >= 1);
+      declinedPendingSvc.dispose();
     },
   );
 });
