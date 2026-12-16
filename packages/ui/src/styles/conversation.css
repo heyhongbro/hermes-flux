@@ -1886,10 +1886,13 @@ details[open] > summary > .tool-row__expand {
 }
 
 .dock-banner__action {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  padding: 3px 8px;
+  min-height: 28px;
+  padding: 0 10px;
   border: none;
-  border-radius: var(--radius-inner, 4px);
+  border-radius: var(--radius-card, 6px);
   background: transparent;
   color: var(--foreground);
   font-family: inherit;
@@ -1910,7 +1913,7 @@ details[open] > summary > .tool-row__expand {
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-inner, 4px);
+  border-radius: var(--radius-card, 6px);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -2309,7 +2312,8 @@ details[open] > summary > .tool-row__expand {
   align-items: flex-start;
   gap: 9px;
   width: 100%;
-  padding: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
   border: none;
   border-radius: var(--radius-card, 6px);
   background: transparent;
@@ -2317,6 +2321,7 @@ details[open] > summary > .tool-row__expand {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .composer-approval-option:hover {
@@ -2351,7 +2356,7 @@ details[open] > summary > .tool-row__expand {
 
 .composer-approval-option__hint {
   color: var(--muted-foreground);
-  font-size: var(--fs-micro, 10px);
+  font-size: var(--fs-caption, 11px);
   line-height: 1.5;
 }
 
@@ -3095,7 +3100,7 @@ details[open] > summary > .tool-row__expand {
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-inner, 4px);
+  border-radius: var(--radius-card, 6px);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -8588,48 +8593,24 @@ html[data-page-hidden="true"] .conn-pill *,
 }
 
 .conv-deliverables__select-btn {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  padding: 2px 9px;
-  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--foreground) 4%, transparent);
-  color: var(--muted-foreground);
-  font-family: var(--font-sans);
-  font-size: var(--fs-caption);
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-}
-
-.conv-deliverables__select-btn:hover,
-.conv-deliverables__select-btn[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  color: var(--primary);
 }
 
 .conv-deliverables__batch-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   width: fit-content;
   max-width: 100%;
   padding: 6px 10px;
   border-radius: var(--radius-card);
-  background: color-mix(in srgb, var(--primary) 8%, var(--card));
-  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border-subtle));
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--primary) 20%, var(--border-subtle));
 }
 
 .conv-deliverables__batch-link {
-  border: none;
-  background: transparent;
-  color: var(--primary);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  padding: 2px 4px;
-  cursor: pointer;
+  padding-inline: 8px;
 }
 
 .conv-deliverables__batch-count {
@@ -8645,29 +8626,7 @@ html[data-page-hidden="true"] .conn-pill *,
 }
 
 .conv-deliverables__batch-btn {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.14s ease, opacity 0.14s ease;
-}
-
-.conv-deliverables__batch-btn--primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.conv-deliverables__batch-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .conv-deliverables__cards {
@@ -8829,16 +8788,6 @@ html[data-page-hidden="true"] .conn-pill *,
   position: absolute;
   top: 7px;
   right: 7px;
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--foreground) 55%, transparent);
-  color: var(--primary-foreground);
-  cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s ease, background-color 0.15s ease;
   backdrop-filter: blur(6px);
@@ -8847,10 +8796,6 @@ html[data-page-hidden="true"] .conn-pill *,
 .conv-deliverable-tile-wrap:hover .conv-deliverable-tile__quick-dl,
 .conv-deliverable-tile__quick-dl:focus-visible {
   opacity: 1;
-}
-
-.conv-deliverable-tile__quick-dl:hover {
-  background: var(--primary);
 }
 
 .conv-deliverable-tile__check,
@@ -8896,7 +8841,7 @@ html[data-page-hidden="true"] .conn-pill *,
   gap: 6px;
   padding: 6px 8px;
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+  border: 1px solid var(--border-subtle);
   background: var(--card);
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
@@ -8988,21 +8933,10 @@ html[data-page-hidden="true"] .conn-pill *,
 }
 
 .conv-deliverable-doc__action-btn {
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
   color: var(--muted-foreground);
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .conv-deliverable-doc__action-btn:hover {
-  background: color-mix(in srgb, var(--foreground) 8%, transparent);
   color: var(--foreground);
 }
 
@@ -9028,19 +8962,7 @@ html[data-page-hidden="true"] .conn-pill *,
 }
 
 .conv-deliverable-retry-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 4px;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-inner);
-  background: var(--background);
-  color: var(--foreground);
-  font-size: var(--fs-caption);
-  cursor: pointer;
 }
 
 .conv-deliverable-file__icon {
@@ -9112,23 +9034,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 .flux-lightbox__icon-btn,
 .flux-lightbox__tool-btn,
 .flux-lightbox__nav {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 38px;
-  min-height: 38px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
-  background: var(--card);
-  color: var(--foreground);
-  cursor: pointer;
-  transition: border-color 0.14s ease, opacity 0.14s ease;
-}
-
-.flux-lightbox__tool-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 
 .flux-lightbox__stage {

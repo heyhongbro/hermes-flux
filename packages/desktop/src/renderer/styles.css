@@ -2066,17 +2066,8 @@ button {
   opacity: 1 !important;
 }
 
-.seg-btn:hover {
-  opacity: 0.9;
-}
-
 /* 输入舱聚焦态统一由 conversation.css 的 1px 主色环表达（对标 OpenChamber
    focus-within:ring-1 ring-primary/50），这里不再覆盖边框色，避免两套聚焦语言打架 */
-
-.btn-new-chat:hover {
-  background: var(--bg-card-hover) !important;
-  border-color: var(--accent-border) !important;
-}
 
 .tool-file-link:hover {
   color: var(--accent-hover) !important;

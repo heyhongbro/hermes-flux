@@ -331,6 +331,47 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   );
   assert.match(selectBotHtml, /data-testid="bot-select-box"/);
   assert.match(selectBotHtml, /border-border-subtle/);
+
+  // BotSelector: cards listStyle + custom trailing + dataAttributes + onSelectOption + per-option selected
+  const pickedOptions = [];
+  const cardsDriver = createHookDriver();
+  const cardsMount = cardsDriver.mount(() =>
+    React.createElement(BotSelector, {
+      mode: 'multi',
+      variant: 'list',
+      listStyle: 'cards',
+      listRole: 'group',
+      includeAll: false,
+      value: '',
+      profiles: [
+        {
+          key: 'gw1:default',
+          id: 'default',
+          displayName: 'Alpha',
+          subtitle: 'Core agent',
+          selected: true,
+          dataAttributes: { 'data-custom-bot': 'alpha' },
+          trailing: React.createElement('span', { 'data-testid': 'card-trailing' }, 'NodeA'),
+        },
+        {
+          key: 'gw2:default',
+          id: 'default',
+          displayName: 'Alpha Remote',
+          disabled: true,
+          selected: false,
+        },
+      ],
+      onChange: () => {},
+      onSelectOption: (opt) => pickedOptions.push(opt.key),
+    }),
+  );
+  const firstCard = findAll(cardsMount.tree, (n) => n.props?.['data-custom-bot'] === 'alpha')[0];
+  assert.ok(firstCard, 'cards 模式必须透传 dataAttributes');
+  assert.equal(firstCard.props['aria-checked'], true);
+  assert.ok(findByTestId(cardsMount.tree, 'card-trailing'));
+  firstCard.props.onClick();
+  assert.deepEqual(pickedOptions, ['gw1:default']);
+  cardsMount.unmount();
 });
 
 test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/mobile density and keyboard nav', () => {

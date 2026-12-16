@@ -904,7 +904,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   await new Promise((r) => setTimeout(r, 15));
   tdView.rerender();
 
-  const retryBtns = findAll(tdView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn');
+  const retryBtns = findAll(tdView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn'));
   assert.ok(retryBtns.length >= 3);
   const openInErrBtns = findAll(tdView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video-open');
   openInErrBtns.forEach((b) => b.props.onClick());
@@ -919,7 +919,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   await new Promise((r) => setTimeout(r, 15));
   tdView.rerender();
   mediaResolveMode = 'ok';
-  const retryTextBtns = findAll(tdView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').filter(
+  const retryTextBtns = findAll(tdView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn')).filter(
     (b) => b.props?.['data-testid'] !== 'turn-deliverable-video-open',
   );
   retryTextBtns.forEach((b) => b.props.onClick());
@@ -937,7 +937,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   );
   const resolvedVidRetry = findAll(
     findAll(tdView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video')[0],
-    (n) => n.props?.className === 'conv-deliverable-retry-btn',
+    (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn'),
   ).find((b) => b.props?.['data-testid'] !== 'turn-deliverable-video-open');
   resolvedVidRetry.props.onClick();
   tdView.rerender();
@@ -996,7 +996,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
     '直连 URL 视频报错触发 onError 时不得继续挂载损坏的 video 节点',
   );
   findAll(nullView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video').forEach((vc) => {
-    const rb = findAll(vc, (n) => n.props?.className === 'conv-deliverable-retry-btn')[0];
+    const rb = findAll(vc, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn'))[0];
     rb?.props?.onClick();
   });
   nullView.rerender();
@@ -1324,7 +1324,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   await Promise.resolve();
   await Promise.resolve();
   tdErrView.rerender();
-  assert.equal(findAll(tdErrView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').length >= 1, true);
+  assert.equal(findAll(tdErrView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn')).length >= 1, true);
   tdErrView.unmount();
 
   const tdDirectDriver = createReactHookDriver();
@@ -1343,7 +1343,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   const thumbImg2 = findAll(tdDirectView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0];
   thumbImg2.props.onError();
   tdDirectView.rerender();
-  assert.equal(findAll(tdDirectView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').length >= 1, true);
+  assert.equal(findAll(tdDirectView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn')).length >= 1, true);
   tdDirectView.unmount();
 
   // TurnDeliverables: 直接预览 URL 加载失败后先走 resolveMediaUrl(img.path) 挽救再定成败；MediaLightbox: items 变更清缓存 & same-src URL 失败后回退 resolver
@@ -1410,7 +1410,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   findAll(tdRejView.tree, (n) => n.type === 'img' && n.props?.className === 'conv-deliverable-tile__img')[0].props.onError();
   await flushMicro();
   tdRejView.rerender();
-  assert.equal(findAll(tdRejView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').length >= 1, true);
+  assert.equal(findAll(tdRejView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn')).length >= 1, true);
   tdRejView.unmount();
 
   // TurnDeliverables: 启动期 connection='connecting' 遇 401 失败后，当 connection 转为 'connected' 时自动清除失败态并重试成功
@@ -1427,7 +1427,7 @@ test('TurnDeliverables 全数量/失败重试/视频/文档图标 + MarkdownBloc
   );
   await flushMicro();
   reconnectView.rerender();
-  assert.equal(findAll(reconnectView.tree, (n) => n.props?.className === 'conv-deliverable-retry-btn').length >= 1, true);
+  assert.equal(findAll(reconnectView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-retry-btn')).length >= 1, true);
   bootAuthed = true;
   bootConn = 'connected';
   reconnectView.rerender();

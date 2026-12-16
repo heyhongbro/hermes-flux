@@ -40,9 +40,13 @@ const CONSUMPTION = {
     consumers: [
       'components-react/RailEntityRow.tsx',
       'components-react/RailOrgContainers.tsx',
+      'components-react/RailBrandFooter.tsx',
+      'components-react/ConnectionStatusPill.tsx',
       'components-react/GroupedLeftRail.tsx',
       'components-react/GatewayHealthPopover.tsx',
       'components-react/NewChatDialog.tsx',
+      'components-react/conversation/TurnDeliverables.tsx',
+      'components-react/conversation/MediaLightbox.tsx',
       'components-react/learning/ConstellationNodeDetailDialog.tsx',
       'components-react/patterns/GatewaySwitcher.tsx',
       'components-react/patterns/ModalShell.tsx',
@@ -267,6 +271,7 @@ const CONSUMPTION = {
     consumers: [
       'components-react/RailEntityRow.tsx',
       'components-react/RailOrgContainers.tsx',
+      'components-react/RailBrandFooter.tsx',
       'components-react/Titlebar.tsx',
       'components-react/NewChatDialog.tsx',
       'components-react/learning/CognitiveSkillList.tsx',
