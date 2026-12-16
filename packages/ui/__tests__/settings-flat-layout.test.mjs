@@ -67,7 +67,12 @@ test('提供商行与网关行：flat 档 Surface + 悬停高亮，无 elevated 
   assert.ok(providers.includes('level="flat"'), 'ProviderRow 必须是 flat 档');
   assert.equal(providers.includes('elevated'), false, 'ProviderRow 不得再抬起阴影');
   assert.equal(providers.includes('surface-raised'), false, 'ProviderRow 不得再有派生底色');
-  assert.ok(providers.includes('hover:bg-card-hover'), 'ProviderRow 的层级只能靠悬停高亮表达');
+  const surfaceSrc = fs.readFileSync(path.join(PRIMITIVES_DIR, 'Surface.tsx'), 'utf8');
+  assert.ok(
+    providers.includes('hover:bg-card-hover') ||
+      (/\binteractive\b/.test(providers) && surfaceSrc.includes('hover:bg-card-hover')),
+    'ProviderRow 的层级只能靠悬停高亮表达',
+  );
 
   const gateway = readSettings('GatewaySettingsPanel.tsx');
   assert.ok(gateway.includes('level="flat"'), '网关行必须是 flat 档');

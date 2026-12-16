@@ -22,6 +22,7 @@ import { Bot, CalendarClock, ChevronRight, Plus, Search, Settings } from 'lucide
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
+import { Input } from '../primitives/Input.js';
 import { buildEntityGatewayBadge, type LeftRailProfile } from '../leftRailModel.js';
 import { hasPendingAppUpdate, type SettingsActions, type SettingsSnapshot } from '../settings/settingsModel.js';
 import type {
@@ -423,9 +424,11 @@ export function MobileHomeScreen({
           {searchOpen ? (
             <div className="m-float-search-bar m-no-swipe">
               <Search size={16} className="m-home__search-icon" aria-hidden="true" />
-              <input
+              <Input
                 ref={searchInputRef}
                 type="search"
+                variant="ghost"
+                density="mobile"
                 className="m-home__search-input"
                 value={model.searchQuery}
                 placeholder={t('mobile.home.searchPlaceholder')}

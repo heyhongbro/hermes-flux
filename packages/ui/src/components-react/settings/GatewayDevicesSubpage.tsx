@@ -125,7 +125,7 @@ export function GatewayDevicesSubpage({
               type="button"
               variant="ghost"
               size="xs"
-              className="hf-press text-muted-foreground hover:text-destructive"
+              className="hf-press"
               disabled={busy}
               data-testid={`cloud-revoke-device-${dev.deviceId}`}
               onClick={() => {
@@ -218,7 +218,7 @@ export function GatewayDevicesSubpage({
                 type="button"
                 variant="ghost"
                 size="xs"
-                className="self-start text-muted-foreground"
+                className="self-start"
                 data-testid="cloud-devices-revoked-toggle"
                 onClick={() => setRevokedExpanded((prev) => !prev)}
               >

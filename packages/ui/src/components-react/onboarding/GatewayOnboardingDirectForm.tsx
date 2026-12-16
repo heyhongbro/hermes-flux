@@ -141,8 +141,9 @@ export function GatewayOnboardingDirectForm({
               contentClassName="w-32"
               onChange={(next) => setProtocol(next === 'https://' ? 'https://' : 'http://')}
             />
-            <input
+            <Input
               id="hf-onboard-direct-host"
+              variant="ghost"
               type="text"
               className="hf-onboard-url-host"
               data-testid="onboard-direct-host"

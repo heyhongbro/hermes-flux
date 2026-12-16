@@ -152,7 +152,7 @@ export function GatewayCloudAccountCard({
             type="button"
             variant="ghost"
             size="xs"
-            className="hf-press whitespace-nowrap text-muted-foreground hover:text-destructive"
+            className="hf-press whitespace-nowrap"
             disabled={Boolean(relayAccount?.busy)}
             data-testid="cloud-logout-btn"
             onClick={() => setLogoutOpen(true)}

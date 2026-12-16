@@ -135,6 +135,7 @@ const CONSUMPTION = {
       'components-react/automation/CronJobCreateDialog.tsx',
       'components-react/automation/MobileAutomationScreen.tsx',
       'components-react/mobile/MobileBotSubpage.tsx',
+      'components-react/mobile/MobileHomeScreen.tsx',
       'components-react/mobile/MobileSettingsPage.tsx',
     ],
   },

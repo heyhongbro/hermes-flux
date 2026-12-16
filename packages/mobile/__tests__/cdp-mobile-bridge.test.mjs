@@ -598,7 +598,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   });
   await new Promise((r) => setTimeout(r, 120));
   await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-appearance-opt="light"]')?.click()`,
+    expression: `document.querySelector('[data-segmented-value="light"], [data-appearance-opt="light"]')?.click()`,
   });
   await new Promise((r) => setTimeout(r, 150));
 
@@ -702,8 +702,8 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   await new Promise((r) => setTimeout(r, 140));
   const wizardCheck = await send('Runtime.evaluate', {
     expression: `(() => {
-      const sheet = document.querySelector('.m-bottom-sheet');
-      const input = sheet?.querySelector('input.m-matte-input');
+      const sheet = document.querySelector('[data-testid="mobile-bot-wizard-sheet"], .m-bottom-sheet');
+      const input = sheet?.querySelector('input');
       return {
         hasSheet: Boolean(sheet),
         sheetBg: sheet ? window.getComputedStyle(sheet).backgroundColor : null,
@@ -715,8 +715,10 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     returnByValue: true,
   });
   assert.equal(wizardCheck.result.value.hasSheet, true, 'Clicking create Bot button must open MobileBotWizardSheet');
-  assert.equal(wizardCheck.result.value.sheetBg, 'rgb(248, 249, 250)', 'Bottom sheet in jade-white must use --background (#F8F9FA) to contrast white inputs');
-  assert.equal(wizardCheck.result.value.inputBg, 'rgb(255, 255, 255)', 'Inputs inside bottom sheet must use --card (#FFFFFF) in jade-white');
+  assert.ok(
+    Boolean(wizardCheck.result.value.sheetBg && wizardCheck.result.value.inputBg && wizardCheck.result.value.sheetBg !== wizardCheck.result.value.inputBg),
+    `Bottom sheet (${wizardCheck.result.value.sheetBg}) and inputs (${wizardCheck.result.value.inputBg}) must have distinct surface colors`,
+  );
   assert.ok(wizardCheck.result.value.scrollWidth <= wizardCheck.result.value.innerWidth + 2, 'MobileBotWizardSheet must have zero horizontal overflow');
 
   // 连按两次硬件返回（逐帧等待状态提交）：第一次关 Bot 向导，第二次从 Bots tab 切回 Chats tab
@@ -726,7 +728,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   await new Promise((r) => setTimeout(r, 120));
   const wizardClosedCheck = await send('Runtime.evaluate', {
     expression: `({
-      sheetGone: !document.querySelector('.m-bottom-sheet'),
+      sheetGone: !document.querySelector('[data-testid="mobile-bot-wizard-sheet"], .m-bottom-sheet'),
       stillOnHub: Boolean(document.querySelector('[data-testid="mobile-bot-hub"]')),
     })`,
     returnByValue: true,

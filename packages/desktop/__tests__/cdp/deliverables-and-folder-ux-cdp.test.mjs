@@ -478,7 +478,7 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
       cdp.evalVal(`(() => {
         const pane = document.querySelector('[data-testid="desktop-artifacts-pane"]');
         if (!pane) return null;
-        const rows = Array.from(pane.querySelectorAll('[data-testid="desktop-artifact-row"]'));
+        const rows = Array.from(pane.querySelectorAll('[data-testid="desktop-artifact-row"], [data-testid^="desktop-artifact-item-"]'));
         if (rows.length === 0) return null;
         return rows.map((row) => ({
           label: (
@@ -514,13 +514,15 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   await cdp.evalVal(`(() => {
     const inp = document.getElementById('inspector-artifacts-filter-input');
     if (!inp) return false;
-    inp.value = 'summary';
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (setter) setter.call(inp, 'summary');
+    else inp.value = 'summary';
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   })()`);
   const filteredArtifactsCount = await waitFor(
     () => cdp.evalVal(`(() => {
-      const rows = Array.from(document.querySelectorAll('[data-testid="desktop-artifact-row"]'));
+      const rows = Array.from(document.querySelectorAll('[data-testid="desktop-artifact-row"], [data-testid^="desktop-artifact-item-"]'));
       return rows.length === 1
         ? (rows[0].querySelector('.inspector-artifact-grid-caption, .inspector-artifact-grid-doc-name, .inspector-artifact-name')?.textContent || rows[0].getAttribute('aria-label') || '').trim()
         : null;
