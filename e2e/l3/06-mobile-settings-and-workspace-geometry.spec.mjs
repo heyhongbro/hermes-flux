@@ -265,4 +265,95 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       guard.dispose();
     }
   });
+
+  test('Mobile Conversation Stage pins deliverables/inspector button at top-right across 390/430/320 viewports and opens/closes inspector cleanly', async ({ page }) => {
+    const guard = attachPageErrorGuard(page);
+    try {
+      await connectMobileDirectGateway(page, live.baseUrl, gwA);
+      const firstEntity = page.locator('button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]').first();
+      await expect(firstEntity).toBeVisible({ timeout: 15_000 });
+      await firstEntity.click();
+
+      const shell = page.getByTestId('mobile-workspace-shell');
+      const inspectorBtn = page.getByTestId('mobile-stage-open-inspector');
+      await expect(shell).toHaveAttribute('data-active-pane', 'stage', { timeout: 15_000 });
+      await expect(inspectorBtn).toBeVisible({ timeout: 15_000 });
+
+      const assertTopRightInspectorGeometry = async () => {
+        await expect(async () => {
+          const geom = await page.evaluate(() => {
+            const btn = document.querySelector('[data-testid="mobile-stage-open-inspector"]');
+            const scrim = document.querySelector('.m-stage__presence-scrim');
+            const presence = document.querySelector('#react-conv-presence-host');
+            const connPill = document.querySelector('.m-stage__presence-scrim .conn-pill--stage');
+            if (!btn || !scrim) return null;
+            const cs = window.getComputedStyle(btn);
+            const btnRect = btn.getBoundingClientRect();
+            const scrimRect = scrim.getBoundingClientRect();
+            const headerEl =
+              presence?.getAttribute('data-replaced') === 'true'
+                ? connPill
+                : presence;
+            const headerVisible =
+              headerEl &&
+              window.getComputedStyle(headerEl).display !== 'none' &&
+              window.getComputedStyle(headerEl).visibility !== 'hidden';
+            const headerRect = headerVisible ? headerEl.getBoundingClientRect() : null;
+            return {
+              innerWidth: window.innerWidth,
+              position: cs.position,
+              btnRect: {
+                left: btnRect.left,
+                right: btnRect.right,
+                top: btnRect.top,
+                width: btnRect.width,
+                height: btnRect.height,
+              },
+              scrimRect: {
+                top: scrimRect.top,
+                right: scrimRect.right,
+              },
+              headerRect: headerRect
+                ? { top: headerRect.top, right: headerRect.right, width: headerRect.width }
+                : null,
+            };
+          });
+          expect(geom).not.toBeNull();
+          expect(Math.abs(geom.scrimRect.right - geom.innerWidth)).toBeLessThanOrEqual(2);
+          expect(geom.position).toBe('absolute');
+          expect(geom.btnRect.width).toBeGreaterThanOrEqual(32);
+          expect(geom.btnRect.height).toBeGreaterThanOrEqual(32);
+          expect(Math.abs((geom.scrimRect.right - geom.btnRect.right) - 14)).toBeLessThanOrEqual(6);
+          expect(geom.btnRect.top).toBeGreaterThanOrEqual(geom.scrimRect.top - 1);
+          if (geom.headerRect && geom.headerRect.width > 0) {
+            expect(geom.btnRect.top).toBeLessThanOrEqual(geom.headerRect.top + 12);
+            expect(geom.btnRect.left).toBeGreaterThanOrEqual(geom.headerRect.right - 2);
+          }
+        }).toPass({ timeout: 5_000 });
+      };
+
+      for (const vp of [
+        { width: 390, height: 844 },
+        { width: 430, height: 932 },
+        { width: 320, height: 740 },
+      ]) {
+        await page.setViewportSize(vp);
+        await assertTopRightInspectorGeometry();
+        await assertNoHorizontalOverflow(page);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+
+      await inspectorBtn.click();
+      await expect(shell).toHaveAttribute('data-active-pane', 'inspector', { timeout: 10_000 });
+      await expect(page.getByTestId('mobile-inspector-pane')).toBeVisible({ timeout: 10_000 });
+
+      await page.getByTestId('mobile-inspector-back-stage').click();
+      await expect(shell).toHaveAttribute('data-active-pane', 'stage', { timeout: 10_000 });
+      await expect(inspectorBtn).toBeVisible({ timeout: 10_000 });
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+    }
+  });
 });

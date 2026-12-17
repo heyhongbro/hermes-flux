@@ -815,6 +815,7 @@ export async function startMultiRelayE2EStack(opts = {}) {
         wsOpens,
         wsMessages,
         otpRequests: [...cpStats.otpRequests],
+        authorizedDevices: pops.flatMap((inst) => [...inst.authorizedClients.values()].map((d) => ({ ...d }))),
         byInstance,
       };
     },
@@ -872,6 +873,8 @@ export async function startRelayE2EStack(opts = {}) {
     gatewayPassword: inst.gatewayPassword,
     gwPubKeyHex: inst.gwPubKeyHex,
     getStats: () => multi.getStats(),
+    seedDeviceIdConflict: (deviceId) => multi.seedDeviceIdConflict(deviceId),
+    clearDeviceIdConflicts: () => multi.clearDeviceIdConflicts(),
     close: () => multi.close(),
   };
 }

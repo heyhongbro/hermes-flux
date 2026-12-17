@@ -872,7 +872,15 @@
   left: auto;
   transform: none;
   width: auto;
+  min-width: 0;
   max-width: 100%;
+}
+
+.m-stage__presence-host .conv-presence__verb {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m-stage .conv-presence__text,

@@ -611,6 +611,95 @@ async function runRelayWebViewE2E(deviceId) {
       'enabled #mobile-stage-prompt-input',
       20_000,
     );
+    // 2.5 Verify MainActivity.java HermesDevice/<name>/<release> UA & control-plane Android device metadata
+    const ua = await cdpClient.evalExpr('navigator.userAgent');
+    const uaMatch = /HermesDevice\/([^/\s]+)\/([^/\s]+)/.exec(String(ua || ''));
+    assert.ok(uaMatch, `Expected MainActivity.java HermesDevice/<name>/<release> in Android WebView UA, got: ${ua}`);
+    const decodedDeviceName = decodeURIComponent(uaMatch[1]);
+    const decodedAndroidRelease = decodeURIComponent(uaMatch[2]);
+    assert.ok(decodedDeviceName.length > 0 && decodedDeviceName !== 'hermes-android', `Expected real Android device name, got: ${decodedDeviceName}`);
+    const expectedLabel = `${decodedDeviceName} (Android ${decodedAndroidRelease})`;
+    const expectedOsMajor = `Android ${decodedAndroidRelease}`;
+
+    const initialDevices = stack.getStats().authorizedDevices;
+    assert.ok(initialDevices.length >= 1, 'Expected >=1 authorized Android device recorded by control plane');
+    const androidDev = initialDevices.find((d) => d.instanceId === stack.instanceId) ?? initialDevices[0];
+    const oldDeviceId = androidDev.deviceId;
+    assert.match(oldDeviceId, /^[0-9a-f]{24}$/i, `Expected 24-hex per-userId deviceId, got ${oldDeviceId}`);
+    assert.equal(androidDev.label, expectedLabel, `Expected Android label "${expectedLabel}", got "${androidDev.label}"`);
+    assert.notEqual(androidDev.label, 'hermes-android');
+    assert.equal(androidDev.platform, 'android');
+    assert.equal(androidDev.osMajor, expectedOsMajor);
+
+    // 2.6 Verify conversation stage deliverables/inspector button stays pinned top-right & opens/closes cleanly
+    await waitForCondition(
+      cdpClient,
+      `(() => {
+        const shell = document.querySelector('[data-testid="mobile-workspace-shell"]');
+        const btn = document.querySelector('[data-testid="mobile-stage-open-inspector"]');
+        const scrim = document.querySelector('.m-stage__presence-scrim');
+        if (shell?.getAttribute('data-active-pane') !== 'stage' || !btn || !scrim) return false;
+        return Math.abs(scrim.getBoundingClientRect().right - window.innerWidth) <= 2;
+      })()`,
+      'mobile conversation stage settled & deliverables inspector button',
+      15_000,
+    );
+    const stageGeom = await cdpClient.evalExpr(`(() => {
+      const btn = document.querySelector('[data-testid="mobile-stage-open-inspector"]');
+      const scrim = document.querySelector('.m-stage__presence-scrim');
+      const presence = document.querySelector('#react-conv-presence-host');
+      const connPill = document.querySelector('.m-stage__presence-scrim .conn-pill--stage');
+      if (!btn || !scrim) return null;
+      const cs = window.getComputedStyle(btn);
+      const btnRect = btn.getBoundingClientRect();
+      const scrimRect = scrim.getBoundingClientRect();
+      const headerEl =
+        presence?.getAttribute('data-replaced') === 'true'
+          ? connPill
+          : presence;
+      const headerVisible =
+        headerEl &&
+        window.getComputedStyle(headerEl).display !== 'none' &&
+        window.getComputedStyle(headerEl).visibility !== 'hidden';
+      const headerRect = headerVisible ? headerEl.getBoundingClientRect() : null;
+      return {
+        position: cs.position,
+        btnRect: { left: btnRect.left, right: btnRect.right, top: btnRect.top, width: btnRect.width, height: btnRect.height },
+        scrimRect: { top: scrimRect.top, right: scrimRect.right },
+        headerRect: headerRect ? { top: headerRect.top, right: headerRect.right, width: headerRect.width } : null,
+      };
+    })()`);
+    assert.ok(stageGeom, 'Expected inspector button & presence scrim geometry in Android WebView');
+    assert.equal(stageGeom.position, 'absolute', `Expected .m-stage__inspector-btn position absolute, got ${stageGeom.position}`);
+    assert.ok(stageGeom.btnRect.width >= 32 && stageGeom.btnRect.height >= 32, 'Inspector button must meet >=32px dimensions');
+    assert.ok(Math.abs((stageGeom.scrimRect.right - stageGeom.btnRect.right) - 14) <= 6, `Inspector button right offset drifted: ${JSON.stringify(stageGeom)}`);
+    assert.ok(
+      stageGeom.btnRect.top >= stageGeom.scrimRect.top - 1,
+      `Inspector button above scrim top: ${JSON.stringify(stageGeom)}`,
+    );
+    if (stageGeom.headerRect && stageGeom.headerRect.width > 0) {
+      assert.ok(
+        stageGeom.btnRect.top <= stageGeom.headerRect.top + 12,
+        `Inspector button dropped below header top band: ${JSON.stringify(stageGeom)}`,
+      );
+      assert.ok(stageGeom.btnRect.left >= stageGeom.headerRect.right - 2, `Inspector button overlaps visible header pill: ${JSON.stringify(stageGeom)}`);
+    }
+
+    await clickSelector(cdpClient, '[data-testid="mobile-stage-open-inspector"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('[data-testid="mobile-workspace-shell"]')?.getAttribute('data-active-pane') === 'inspector' && Boolean(document.querySelector('[data-testid="mobile-inspector-pane"]'))`,
+      'mobile inspector pane open',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="mobile-inspector-back-stage"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('[data-testid="mobile-workspace-shell"]')?.getAttribute('data-active-pane') === 'stage' && Boolean(document.querySelector('[data-testid="mobile-stage-open-inspector"]'))`,
+      'mobile stage restored after inspector back',
+      10_000,
+    );
+
     const probePrompt = 'Ping Android WebView Relay UI E2E';
     await fillInputSelector(cdpClient, '#mobile-stage-prompt-input', probePrompt, true);
     await clickSelector(cdpClient, '.m-composer__send-btn[data-ready="true"]', 10_000);
@@ -631,6 +720,138 @@ async function runRelayWebViewE2E(deviceId) {
     assert.ok(stats.wsOpens >= 1, `Expected >=1 tunneled WS open, got ${stats.wsOpens}`);
     assert.ok(stats.wsMessages >= 1, `Expected >=1 tunneled WS message, got ${stats.wsMessages}`);
     console.log('  ✔ Android WebView Real-UI Relay-Only E2EE + Chat Stream check PASSED:', stats);
+
+    // 3. Verify Mobile Settings -> Grouped Devices UI & 409 DEVICE_ID_CONFLICT -> reauthorizeThisDevice recovery
+    const gatewayId = `relay_${stack.instanceId}`;
+    await cdpClient.evalExpr(`window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }))`);
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('[data-testid="mobile-workspace-shell"]')?.getAttribute('data-active-pane') === 'home' && Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`,
+      'return to mobile home from stage',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-trigger"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`,
+      'mobile settings open for devices check',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-row-gateway"]');
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('[data-testid="gateway-open-devices-btn"]'))`,
+      'gateway open devices button',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="gateway-open-devices-btn"]');
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('[data-testid="gateway-devices-subpage"]')) && Boolean(document.querySelector('[data-testid="cloud-device-group-${oldDeviceId}"]'))`,
+      `grouped device row (${oldDeviceId})`,
+      10_000,
+    );
+    const groupText = await cdpClient.evalExpr(
+      `document.querySelector('[data-testid="cloud-device-group-${oldDeviceId}"]')?.innerText || ''`,
+    );
+    assert.ok(groupText.includes(expectedLabel), `Expected Android device group "${expectedLabel}", got: ${groupText}`);
+    assert.ok(groupText.includes(stack.displayName), `Expected instance name "${stack.displayName}" in device group, got: ${groupText}`);
+
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
+    await waitForCondition(
+      cdpClient,
+      `!document.querySelector('[data-testid="gateway-devices-subpage"]') && Boolean(document.querySelector('[data-testid="gateway-manage-btn-${gatewayId}"]'))`,
+      'return to mobile gateway list from devices subpage',
+      10_000,
+    );
+
+    stack.seedDeviceIdConflict(oldDeviceId);
+    const authBeforeConflict = stack.getStats().deviceAuthCalls;
+    await clickSelector(cdpClient, `[data-testid="gateway-manage-btn-${gatewayId}"]`);
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('[data-testid="gateway-manage-disconnect-btn"]'))`,
+      'gateway manage disconnect button',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="gateway-manage-disconnect-btn"]');
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('[data-testid="gateway-connect-btn-${gatewayId}"]'))`,
+      `gateway connect button (${gatewayId})`,
+      15_000,
+    );
+    await clickSelector(cdpClient, `[data-testid="gateway-connect-btn-${gatewayId}"]`);
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('[data-testid="relay-reauthorize-device-btn"]'))`,
+      'relay reauthorize device button after 409 conflict',
+      15_000,
+    );
+    const hasPwModal = await cdpClient.evalExpr(`Boolean(document.querySelector('[data-testid="gateway-reauth-dialog"]'))`);
+    assert.equal(hasPwModal, false, '409 DEVICE_ID_CONFLICT must not open gateway password modal');
+    await sleep(1500);
+    assert.equal(
+      stack.getStats().deviceAuthCalls,
+      authBeforeConflict + 1,
+      'Android 409 DEVICE_ID_CONFLICT must stop retry loop after 1 attempt',
+    );
+
+    await clickSelector(cdpClient, '[data-testid="relay-reauthorize-device-btn"]');
+    await waitForCondition(
+      cdpClient,
+      `!document.querySelector('[data-testid="relay-reauthorize-device-btn"]') && /中继|Relay/i.test(document.querySelector('[data-testid="gateway-active-route-${gatewayId}"]')?.innerText || '')`,
+      'gateway active relay route after Android 409 device re-authorization',
+      20_000,
+    );
+    const postReauthDevs = stack.getStats().authorizedDevices;
+    const rotatedDev = postReauthDevs.find((d) => d.instanceId === stack.instanceId && d.deviceId !== oldDeviceId);
+    assert.ok(rotatedDev, 'Expected rotated Android deviceId recorded after 409 re-authorization');
+    assert.match(rotatedDev.deviceId, /^[0-9a-f]{24}$/i);
+    assert.equal(rotatedDev.label, expectedLabel);
+    assert.equal(rotatedDev.platform, 'android');
+    assert.equal(rotatedDev.osMajor, expectedOsMajor);
+
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('.m-settings-page')?.getAttribute('data-subpage') === 'root'`,
+      'mobile settings back to root after reauth',
+      10_000,
+    );
+    await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'false'`,
+      'mobile settings closed after reauth',
+      10_000,
+    );
+
+    await waitForCondition(
+      cdpClient,
+      `Boolean(document.querySelector('button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]'))`,
+      'mobile home row after 409 reauth',
+      15_000,
+    );
+    await clickSelector(cdpClient, 'button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]');
+    await waitForCondition(
+      cdpClient,
+      `(() => { const el = document.querySelector('#mobile-stage-prompt-input'); return el && !el.disabled; })()`,
+      'enabled #mobile-stage-prompt-input after 409 reauth',
+      20_000,
+    );
+    const postReauthPrompt = 'Ping Android After 409 Reauth';
+    await fillInputSelector(cdpClient, '#mobile-stage-prompt-input', postReauthPrompt, true);
+    await clickSelector(cdpClient, '.m-composer__send-btn[data-ready="true"]', 10_000);
+    await waitForCondition(
+      cdpClient,
+      `String(document.querySelector('#conversation-stream')?.innerText || '').includes('L3 Echo [RelayE2E]: Ping Android After 409 Reauth')`,
+      'streaming echo in Android WebView after 409 reauth',
+      30_000,
+    );
+    cdpClient.assertCleanExceptions('Android WebView post-409 reauth E2E');
+    console.log('  ✔ Android WebView Real Device Meta + Top-Right Inspector + Grouped Devices + 409 Re-auth PASSED');
   } finally {
     try { cdpClient?.ws?.close(); } catch {}
     // Stop app before resetting app locales so WebView/SwiftShader doesn't restart mid-handover to next test.
