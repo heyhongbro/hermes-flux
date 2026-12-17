@@ -485,36 +485,32 @@ export class SessionOperationService {
     const sameAsPrimary =
       targetBaseUrl.replace(/\/+$/, '').toLowerCase() === primaryUrl.replace(/\/+$/, '').toLowerCase();
 
+    const handleRegistry = this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry;
+    const liveSessionId = handleRegistry?.getRegisteredLiveId?.(id) || (state.activeSessionId === id && state.activeLiveSessionId ? state.activeLiveSessionId : undefined);
+
     try {
       const lifecycle = new SessionLifecycleService({
         rpc: gatewayClient,
         platformBridge: sameAsPrimary ? desktopApi : undefined,
-        restFallback: sameAsPrimary
-          ? async () => {
-              throw new Error('Desktop REST proxy is unavailable');
-            }
-          : undefined,
+        restFallback: sameAsPrimary ? async () => { throw new Error('Desktop REST proxy is unavailable'); } : undefined,
         baseUrl: () => (sameAsPrimary ? primaryUrl : targetBaseUrl),
-        ticket: () =>
-          this.deps.getTicketForGateway?.(targetGw) ??
-          (sameAsPrimary ? (this.deps.getCurrentTicket() ?? '') : ''),
+        ticket: () => this.deps.getTicketForGateway?.(targetGw) ?? (sameAsPrimary ? (this.deps.getCurrentTicket() ?? '') : ''),
       });
-      const outcome = await lifecycle.deleteSession(id, [...targetProfiles]);
+      const outcome = await lifecycle.deleteSession(id, [...targetProfiles], liveSessionId ? { liveSessionId } : undefined);
       for (const failedProfile of outcome.failedProfiles) {
         console.warn('[Flux] Session deletion failed for profile:', failedProfile);
       }
-      if (outcome.status === 'failed') throw new Error(`Delete failed for profiles: ${outcome.failedProfiles.join(', ')}`);
+      if (outcome.status === 'failed') {
+        const detail = outcome.errorDetail ? ` (${outcome.errorDetail})` : '';
+        throw new Error(`Delete failed for profiles: ${outcome.failedProfiles.join(', ')}${detail}`);
+      }
 
-      await this.finalizeDeletedSession(id, targetGw, targetSession, outcome.pruneIds, {
-        dropPersistentCache: true,
-      });
+      await this.finalizeDeletedSession(id, targetGw, targetSession, outcome.pruneIds, { dropPersistentCache: true });
     } catch (e: unknown) {
       console.error('[Hermes Gateway] Delete session failed:', e);
       const msg = describeRpcError(e);
       if (rpcErrorCode(e) === RpcErrorCode.SessionMissing) {
-        await this.finalizeDeletedSession(id, targetGw, targetSession, [id], {
-          dropPersistentCache: false,
-        });
+        await this.finalizeDeletedSession(id, targetGw, targetSession, [id], { dropPersistentCache: false });
         return;
       }
       state.dockNotice = `Delete session failed: ${msg}`;

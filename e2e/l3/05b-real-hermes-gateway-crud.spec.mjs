@@ -263,9 +263,14 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await ctxMenu.locator('[data-action="delete"]').click();
       await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible({ timeout: 10_000 });
       await page.locator('#btn-confirm-modal-ok').click();
-      await expect(page.locator(`aside button[data-entity-row="session"][data-id="${sessionId}"]`)).toHaveCount(0, {
-        timeout: 15_000,
-      });
+      try {
+        await expect(page.locator(`aside button[data-entity-row="session"][data-id="${sessionId}"]`)).toHaveCount(0, {
+          timeout: 15_000,
+        });
+      } catch (err) {
+        const notice = String((await page.locator('#dock-notice').textContent().catch(() => '')) || '').trim();
+        throw new Error(notice ? `${err.message}\n[#dock-notice]: ${notice}` : err.message);
+      }
 
       // Toggle Done drawer open/closed cleanly
       await page.getByTestId('rail-done-toggle').click();
