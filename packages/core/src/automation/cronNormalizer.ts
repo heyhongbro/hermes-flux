@@ -69,6 +69,51 @@ function deriveJobStatus(
   return 'active';
 }
 
+const NON_NUMERIC_UNLIMITED_REPEATS = new Set([
+  'forever',
+  'unlimited',
+  'none',
+  'infinite',
+  'null',
+  '0',
+]);
+
+/**
+ * 规范化网关返回的重复次数上限字段：
+ * 真实 Hermes 网关可能下发 `'forever'` / `'0'` / `{ times: null }` 等哨兵值，
+ * 非正整数语义统一收口为 `null`（不限次），仅保留正整数次数或进度比值字符串（如 `'1/5'`）。
+ */
+function normalizeCronRepeat(raw: unknown): number | string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const lower = trimmed.toLowerCase();
+    if (NON_NUMERIC_UNLIMITED_REPEATS.has(lower)) return null;
+    if (lower === 'once') return 1;
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+    }
+    return trimmed;
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const times = (raw as Record<string, unknown>).times;
+    if (typeof times === 'number' && Number.isInteger(times) && times >= 1) {
+      return times;
+    }
+    if (typeof times === 'string' && /^\d+$/.test(times.trim())) {
+      const parsed = Number(times.trim());
+      return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+    }
+    return null;
+  }
+  return null;
+}
+
 export function normalizeCronJobRow(
   raw: unknown,
   fallbackProfile = 'default',
@@ -118,10 +163,7 @@ export function normalizeCronJobRow(
     pausedAt,
   );
 
-  const repeat =
-    typeof row.repeat === 'number' || typeof row.repeat === 'string'
-      ? row.repeat
-      : null;
+  const repeat = normalizeCronRepeat(row.repeat);
 
   return {
     jobId,

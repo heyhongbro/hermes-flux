@@ -34,6 +34,21 @@ export interface CronJobCreateFormProps {
   readonly onNotify: (message: string) => void;
 }
 
+/** 将后端展示值转换为 `<input type="number">` 合法初值；非正整数或无上限哨兵转为空字符串。 */
+function resolveInitialRepeatInput(repeat: number | string | null | undefined): string {
+  if (repeat === null || repeat === undefined) return '';
+  if (typeof repeat === 'number') {
+    return Number.isInteger(repeat) && repeat >= 1 ? String(repeat) : '';
+  }
+  const s = repeat.trim();
+  if (!s) return '';
+  if (/^[1-9]\d*$/.test(s)) return s;
+  if (s.toLowerCase() === 'once') return '1';
+  const frac = s.match(/^\d+\s*\/\s*([1-9]\d*)$/);
+  if (frac) return frac[1];
+  return '';
+}
+
 export function CronJobCreateForm({
   profiles,
   initialProfile,
@@ -54,7 +69,7 @@ export function CronJobCreateForm({
   const [schedule, setSchedule] = React.useState(editingJob?.schedule || '0 9 * * *');
   const [prompt, setPrompt] = React.useState(editingJob ? (editingJob.promptFull || editingJob.promptPreview || '') : '');
   const [deliver, setDeliver] = React.useState(editingJob ? (editingJob.deliver || 'origin') : 'origin');
-  const [repeat, setRepeat] = React.useState(editingJob && editingJob.repeat !== null ? String(editingJob.repeat) : '');
+  const [repeat, setRepeat] = React.useState(resolveInitialRepeatInput(editingJob?.repeat));
   const [continuity, setContinuity] = React.useState(Boolean(editingJob?.continuity));
   const [errors, setErrors] = React.useState<CronJobValidationErrors>({});
   const [submitError, setSubmitError] = React.useState<string | null>(null);
@@ -66,7 +81,7 @@ export function CronJobCreateForm({
     setSchedule(editingJob?.schedule || '0 9 * * *');
     setPrompt(editingJob ? (editingJob.promptFull || editingJob.promptPreview || '') : '');
     setDeliver(editingJob ? (editingJob.deliver || 'origin') : 'origin');
-    setRepeat(editingJob && editingJob.repeat !== null ? String(editingJob.repeat) : '');
+    setRepeat(resolveInitialRepeatInput(editingJob?.repeat));
     setContinuity(Boolean(editingJob?.continuity));
     setErrors({});
     setSubmitError(null);

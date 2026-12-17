@@ -188,6 +188,8 @@ export function ConstellationNodeDetailDialog({
       const res = await onSaveEdit(targetId, editDraft, targetProfile);
       if (latestActiveIdRef.current !== targetId) return;
       if (res.ok) {
+        inspectSeqRef.current += 1;
+        setSkillInspectState({ loading: false });
         setEditing(false);
       } else {
         setActionError(res.message || t('settings.loadFailed'));
