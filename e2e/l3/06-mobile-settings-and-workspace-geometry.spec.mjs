@@ -32,6 +32,13 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
   test.beforeAll(async () => {
     gwA = await createEphemeralGateway({
       tag: 'MobA',
+      defaultWorkspaceCwd: '/workspace/moba',
+      workspaceFiles: {
+        '/workspace/moba': [
+          { name: 'README.md', content: '# Mobile A' },
+          { name: 'app', isDirectory: true, children: [{ name: 'index.ts', content: 'export {};' }] },
+        ],
+      },
       extraProfiles: [
         { name: 'media-ops', display_name: '自媒体运营' },
         { name: 'chief', display_name: '大总管' },
@@ -246,19 +253,46 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
 
       await page.setViewportSize({ width: 390, height: 844 });
 
-      // Verify Add Provider Subscription tab CLI rows are stacked cleanly without 77px title truncation
+      // Verify Add Provider Subscription/Custom, Edit Provider, View Models, and Create Project render as full-screen subpages
       await page
         .getByTestId('mobile-settings-providers')
         .getByRole('button', { name: /添加提供商|Add provider/i })
         .click();
+      await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
+      await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
       await expect(page.locator('[data-subscription-id="qwen-cli"]')).toBeVisible({ timeout: 10_000 });
-      await assertLayoutIntegrity(page, '.m-settings-page [role="dialog"]', {
+      await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]', {
         minTextWidthSelectors: [
           { selector: '[data-subscription-id] > .min-w-0', minWidth: 240 },
           { selector: '[data-subscription-id] > .min-w-0 > span.font-medium', minWidth: 240 },
           { selector: '[data-subscription-id] p', minWidth: 140 },
         ],
       });
+
+      await page.getByTestId('provider-tab-custom').click();
+      await expect(page.locator('#provider-endpoint-name')).toBeVisible({ timeout: 10_000 });
+      await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]');
+      await page.getByTestId('mobile-settings-back').click();
+
+      await page.getByTestId('provider-row-edit-fn').click();
+      await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
+      await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]');
+      await page.getByTestId('mobile-settings-back').click();
+
+      await page.getByTestId('provider-row-models-fn').click();
+      await expect(page.getByTestId('provider-models-page')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
+      await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await assertLayoutIntegrity(page, '[data-testid="provider-models-page"]');
+      await page.getByTestId('mobile-settings-back').click();
+
+      await page.getByTestId('mobile-settings-back').click();
+      await page.getByTestId('mobile-settings-row-projects').click();
+      await page.getByTestId('mobile-projects-open-create-btn').click();
+      await expect(page.getByTestId('create-project-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
+      await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await assertLayoutIntegrity(page, '[data-testid="create-project-dialog"]');
+      await page.getByTestId('mobile-settings-back').click();
 
       guard.assertClean();
     } finally {
@@ -346,8 +380,48 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await inspectorBtn.click();
       await expect(shell).toHaveAttribute('data-active-pane', 'inspector', { timeout: 10_000 });
       await expect(page.getByTestId('mobile-inspector-pane')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('mobile-inspector-back-stage')).toHaveCount(0);
 
-      await page.getByTestId('mobile-inspector-back-stage').click();
+      const originalViewport = page.viewportSize();
+      for (const vp of [
+        { width: 390, height: 844 },
+        { width: 430, height: 932 },
+        { width: 320, height: 740 },
+      ]) {
+        await page.setViewportSize(vp);
+        const geom = await page.evaluate(() => {
+          const wrap = document.querySelector('[data-testid="mobile-inspector-pane"] .m-inspector__seg-wrap');
+          const tablist = document.querySelector('[data-testid="mobile-inspector-pane"] [role="tablist"]');
+          const tabs = Array.from(tablist?.querySelectorAll('[role="tab"]') ?? []);
+          if (!wrap || !tablist) return null;
+          const wrapRect = wrap.getBoundingClientRect();
+          const tablistRect = tablist.getBoundingClientRect();
+          const tabWidths = tabs.map((el) => el.getBoundingClientRect().width);
+          return {
+            wrapWidth: wrapRect.width,
+            tablistLeftOffset: tablistRect.left - wrapRect.left,
+            tablistRightOffset: wrapRect.right - tablistRect.right,
+            tabCount: tabs.length,
+            minTabWidth: Math.min(...tabWidths),
+            maxTabWidth: Math.max(...tabWidths),
+            docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        expect(geom).not.toBeNull();
+        expect(geom.tabCount).toBe(4);
+        expect(Math.abs(geom.tablistLeftOffset - geom.tablistRightOffset)).toBeLessThanOrEqual(4);
+        expect(geom.tablistLeftOffset).toBeGreaterThanOrEqual(8);
+        expect(geom.tablistRightOffset).toBeGreaterThanOrEqual(8);
+        expect(geom.maxTabWidth - geom.minTabWidth).toBeLessThanOrEqual(2);
+        expect(geom.docOverflow).toBeLessThanOrEqual(1);
+      }
+      if (originalViewport) {
+        await page.setViewportSize(originalViewport);
+      }
+
+      await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }));
+      });
       await expect(shell).toHaveAttribute('data-active-pane', 'stage', { timeout: 10_000 });
       await expect(inspectorBtn).toBeVisible({ timeout: 10_000 });
 

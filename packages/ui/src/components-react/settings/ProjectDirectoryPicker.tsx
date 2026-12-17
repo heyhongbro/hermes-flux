@@ -694,7 +694,7 @@ export function ProjectDirectoryPicker({
       ) : null}
 
       <div
-        className="max-h-60 overflow-y-auto rounded-card border border-border-subtle bg-card p-1"
+        className={`${isMobile ? 'max-h-96' : 'max-h-60'} overflow-y-auto rounded-card border border-border-subtle bg-card p-1`}
         role="tree"
         aria-label={t('settings.dirPickerTitle')}
       >

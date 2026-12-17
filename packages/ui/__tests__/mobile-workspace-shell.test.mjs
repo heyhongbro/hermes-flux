@@ -3830,10 +3830,9 @@ test('MessageAttachments、Inspector 文件树、认知星图与 Inspector 滑�
   const dInsp = createReactHookDriver();
   const inspView = dInsp.mount(() => React.createElement(MobileInspectorScreen, inspProps));
   assert.ok(findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-file-tree-loading')[0]);
-  findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-back-stage')[0]?.props.onClick();
+  assert.equal(findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-back-stage').length, 0);
   findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-files-refresh')[0]?.props.onClick();
   findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-files-filter')[0]?.props.onChange({ target: { value: 'app' } });
-  assert.ok(inspCalls.some(([k]) => k === 'backToStage'));
   assert.ok(inspCalls.some(([k, v]) => k === 'loadTree' && v === true));
   assert.ok(inspCalls.some(([k, v]) => k === 'filterTree' && v === 'app'));
 
@@ -4543,8 +4542,7 @@ test('MessageAttachments、Inspector 文件树、认知星图与 Inspector 滑�
     log.length = 0;
     shellSnap.activePane = 'inspector';
     shellView.rerender();
-    findAll(shellView.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-back-stage')[0]?.props.onClick();
-    assert.ok(log.some(([k, v]) => k === 'onSelectPane' && v === 'stage'));
+    assert.equal(findAll(shellView.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-back-stage').length, 0);
 
     log.length = 0;
     const swipeMain = findAll(shellView.tree, (n) => n.props?.className === 'm-shell__main')[0];

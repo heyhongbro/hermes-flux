@@ -154,25 +154,72 @@ export function MobileSettingsPage({
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
   const [nestedNav, setNestedNav] = React.useState<{ title: string; onBack: () => void } | null>(null);
+  const [resetEpoch, setResetEpoch] = React.useState(0);
+  const wasOpenRef = React.useRef(open);
+  const createProjectBusyRef = React.useRef(false);
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
+
+  const supportsChildNestedNav = subpage === 'gateway' || subpage === 'cloud' || subpage === 'providers';
+
+  const handleCreateProjectBusyChange = React.useCallback((busy: boolean): void => {
+    createProjectBusyRef.current = busy;
+  }, []);
+
+  const handleCloseCreateProject = React.useCallback((): void => {
+    if (createProjectBusyRef.current) return;
+    setCreateProjectOpen(false);
+  }, []);
 
   React.useEffect(() => {
-    if (!open || (subpage !== 'gateway' && subpage !== 'cloud')) {
+    if (wasOpenRef.current && !open) {
+      setResetEpoch((prev) => prev + 1);
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open || !supportsChildNestedNav) {
       setNestedNav(null);
     }
-  }, [open, subpage]);
+    if (!open || subpage !== 'projects') {
+      createProjectBusyRef.current = false;
+      setCreateProjectOpen(false);
+    }
+  }, [open, subpage, supportsChildNestedNav]);
+
+  const activeNestedNav = React.useMemo(() => {
+    if (!open) return null;
+    if (subpage === 'projects' && createProjectOpen) {
+      return {
+        title: t('settings.projectsCreateTitle'),
+        onBack: handleCloseCreateProject,
+      };
+    }
+    if (supportsChildNestedNav) {
+      return nestedNav;
+    }
+    return null;
+  }, [open, subpage, createProjectOpen, supportsChildNestedNav, nestedNav, handleCloseCreateProject]);
 
   React.useEffect(() => {
-    if (!open || (subpage !== 'gateway' && subpage !== 'cloud') || !nestedNav) {
+    if (!activeNestedNav) {
       onNestedBackStateChange?.(null);
       return;
     }
-    onNestedBackStateChange?.(nestedNav.onBack);
+    onNestedBackStateChange?.(activeNestedNav.onBack);
     return () => {
       onNestedBackStateChange?.(null);
     };
-  }, [open, subpage, nestedNav, onNestedBackStateChange]);
+  }, [activeNestedNav, onNestedBackStateChange]);
 
-  const gatewayNestedNav = React.useMemo(
+  const hasActiveNestedNav = Boolean(activeNestedNav);
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [open, subpage, hasActiveNestedNav]);
+
+  const subpageNestedNav = React.useMemo(
     () => ({ onNestedNavChange: setNestedNav }),
     [],
   );
@@ -531,16 +578,18 @@ export function MobileSettingsPage({
     }
   };
 
-  const wrapScope = (node: React.ReactNode): React.ReactElement => (
+  const wrapScope = (node: React.ReactNode, options?: { hideSwitcher?: boolean }): React.ReactElement => (
     <div className="flex flex-col gap-4">
-      <GatewaySwitcher
-        gateways={snapshot.gateways}
-        selectedGatewayId={snapshot.selectedGatewayId}
-        onSelectGateway={settingsActions.onSelectSettingsGateway}
-        variant="bar"
-        density="mobile"
-        selectClassName="m-settings-scope-select max-w-56"
-      />
+      {options?.hideSwitcher ? null : (
+        <GatewaySwitcher
+          gateways={snapshot.gateways}
+          selectedGatewayId={snapshot.selectedGatewayId}
+          onSelectGateway={settingsActions.onSelectSettingsGateway}
+          variant="bar"
+          density="mobile"
+          selectClassName="m-settings-scope-select max-w-56"
+        />
+      )}
       <GatewayScopeGuard
         gateways={snapshot.gateways}
         selectedGatewayId={snapshot.selectedGatewayId}
@@ -558,6 +607,26 @@ export function MobileSettingsPage({
     const isConnected = selectedGwConnected;
     const projectsState = snapshot.projects;
     const confirmingProject = activeProjects.find((p) => p.id === confirmDeleteProjectId);
+    if (createProjectOpen && settingsActions.onCreateProject) {
+      return wrapScope(
+        <div className="flux-settings m-settings-embedded-panel m-settings-projects">
+          <CreateProjectDialog
+            open
+            variant="mobile"
+            presentation="page"
+            isConnected={isConnected}
+            submitTestId="mobile-projects-add-submit"
+            onBusyChange={handleCreateProjectBusyChange}
+            onClose={handleCloseCreateProject}
+            onCreateProject={settingsActions.onCreateProject}
+            onBrowseProjectDirectory={settingsActions.onBrowseProjectDirectory}
+            onCreateProjectDirectory={settingsActions.onCreateProjectDirectory}
+            onRenameProjectDirectory={settingsActions.onRenameProjectDirectory}
+          />
+        </div>,
+        { hideSwitcher: true },
+      );
+    }
     return wrapScope(
       <div className="flux-settings m-settings-embedded-panel m-settings-projects" data-testid="mobile-settings-projects">
         <section className="m-settings-group">
@@ -761,20 +830,6 @@ export function MobileSettingsPage({
             </div>
           ) : null}
         </section>
-
-        {settingsActions.onCreateProject ? (
-          <CreateProjectDialog
-            open={createProjectOpen}
-            variant="mobile"
-            isConnected={isConnected}
-            submitTestId="mobile-projects-add-submit"
-            onClose={() => setCreateProjectOpen(false)}
-            onCreateProject={settingsActions.onCreateProject}
-            onBrowseProjectDirectory={settingsActions.onBrowseProjectDirectory}
-            onCreateProjectDirectory={settingsActions.onCreateProjectDirectory}
-            onRenameProjectDirectory={settingsActions.onRenameProjectDirectory}
-          />
-        ) : null}
       </div>
     );
   };
@@ -785,7 +840,7 @@ export function MobileSettingsPage({
         snapshot={snapshot}
         actions={settingsActions}
         gateway={gatewayForm}
-        mobileShell={gatewayNestedNav}
+        mobileShell={subpageNestedNav}
       />
     </div>
   );
@@ -793,8 +848,14 @@ export function MobileSettingsPage({
   const renderProvidersSubpage = (): React.ReactElement =>
     wrapScope(
       <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-providers">
-        <ProvidersAdminPanel snapshot={snapshot} actions={settingsActions} />
+        <ProvidersAdminPanel
+          key={`providers-${resetEpoch}`}
+          snapshot={snapshot}
+          actions={settingsActions}
+          mobileShell={subpageNestedNav}
+        />
       </div>,
+      { hideSwitcher: Boolean(nestedNav) },
     );
 
   const renderAboutSubpage = (): React.ReactElement => (
@@ -877,7 +938,7 @@ export function MobileSettingsPage({
 
   const title = subpage ? t(SUBPAGE_TITLE_KEY[subpage]) : t('mobile.settings.title');
 
-  const activeTitle = nestedNav?.title || title;
+  const activeTitle = activeNestedNav?.title || title;
 
   return (
     <aside
@@ -892,8 +953,8 @@ export function MobileSettingsPage({
       <MobileFloatingBackBar
         title={activeTitle}
         onBack={() => {
-          if (nestedNav) {
-            nestedNav.onBack();
+          if (activeNestedNav) {
+            activeNestedNav.onBack();
           } else if (subpage !== null) {
             onSelectSubpage(null);
           } else {
@@ -904,7 +965,7 @@ export function MobileSettingsPage({
         backTestId="mobile-settings-back"
       />
 
-      <div className="m-settings-page__scroll">{renderContent()}</div>
+      <div ref={scrollRef} className="m-settings-page__scroll">{renderContent()}</div>
     </aside>
   );
 }

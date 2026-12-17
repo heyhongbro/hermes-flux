@@ -692,7 +692,12 @@ async function runRelayWebViewE2E(deviceId) {
       'mobile inspector pane open',
       10_000,
     );
-    await clickSelector(cdpClient, '[data-testid="mobile-inspector-back-stage"]');
+    await waitForCondition(
+      cdpClient,
+      `document.querySelector('[data-testid="mobile-inspector-back-stage"]') === null && window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })) !== undefined`,
+      'mobile inspector back-stage removed and back event dispatched',
+      10_000,
+    );
     await waitForCondition(
       cdpClient,
       `document.querySelector('[data-testid="mobile-workspace-shell"]')?.getAttribute('data-active-pane') === 'stage' && Boolean(document.querySelector('[data-testid="mobile-stage-open-inspector"]'))`,

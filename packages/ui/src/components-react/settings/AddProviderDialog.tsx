@@ -101,6 +101,7 @@ export function AddProviderDialog({
   editing,
   editingProfiles,
   defaultTab = 'subscription',
+  presentation = 'dialog',
 }: {
   open: boolean;
   onClose: () => void;
@@ -111,8 +112,11 @@ export function AddProviderDialog({
   editing: CustomEndpointRow | null;
   editingProfiles?: readonly string[];
   defaultTab?: AddProviderTab;
+  presentation?: 'dialog' | 'page';
 }): React.ReactElement | null {
   const isEditing = Boolean(editing);
+  const isPage = presentation === 'page';
+  const controlDensity = isPage ? 'mobile' : 'desktop';
   const [tab, setTab] = React.useState<AddProviderTab>(() => (editing ? 'custom' : defaultTab));
   const [login, setLogin] = React.useState<LoginState | null>(null);
   const [showKey, setShowKey] = React.useState(false);
@@ -289,6 +293,389 @@ export function AddProviderDialog({
         ? t('settings.customEndpointKeyKeep')
         : '';
 
+  const subHeaderTabs = isEditing ? undefined : (
+    <SegmentedControl
+      variant="tabs"
+      density={controlDensity}
+      fullWidth={isPage}
+      ariaLabel={t('settings.addTitle')}
+      value={tab}
+      onChange={(next) => {
+        setTab(next);
+        if (next === 'custom' && !login) {
+          dispatch({
+            type: 'initAdd',
+            initialProfiles: defaultSelectedProfiles(bots, defaultProfile),
+          });
+        }
+      }}
+      options={[
+        { value: 'subscription', label: t('settings.addTabSubscription'), icon: <User size={14} />, testId: 'provider-tab-subscription' },
+        { value: 'custom', label: t('settings.addTabCustom'), icon: <Server size={14} />, testId: 'provider-tab-custom' },
+      ]}
+    />
+  );
+
+  const footerNoticeNode = tab === 'custom' && (form.error || form.warning || form.notice) ? (
+    <>
+      {form.error ? (
+        <p className="text-caption text-destructive" role="alert">
+          {form.error}
+        </p>
+      ) : null}
+      {form.warning ? (
+        <p className="text-caption text-warning" role="status">
+          {form.warning}
+        </p>
+      ) : null}
+      {form.notice ? (
+        <p className="text-caption text-success" role="status">
+          {form.notice}
+        </p>
+      ) : null}
+    </>
+  ) : undefined;
+
+  const footerLeftNode = tab === 'custom' && isEditing ? (
+    <span className="text-caption text-muted-foreground">
+      {t('settings.customEndpointMembersHint', { count: editingProfiles?.length ?? 0 })}
+    </span>
+  ) : undefined;
+
+  const subscriptionBody = (
+    <div className="flex flex-col gap-3">
+      {login ? (
+        <LoginPanel
+          state={login}
+          onCancel={() => oauthRef.current?.dispose()}
+          onDismiss={() => oauthRef.current?.clear()}
+          onSubmitCallback={(code) => { void oauthRef.current?.submitCallback(code); }}
+          onCopy={(text) => {
+            void Promise.resolve(actionsRef.current.onCopy(text)).then((ok) => {
+              if (ok) actionsRef.current.onNotify(t('toast.copied'));
+            });
+          }}
+        />
+      ) : null}
+      <LoadBoundary
+        state={snapshot.subscriptionCatalog}
+        onRetry={actionsRef.current.onReloadProviders}
+        emptyLabel={t('settings.addSubscriptionEmpty')}
+      >
+        {(rows) => {
+          const available = rows.filter((row) => !row.loggedIn);
+          if (available.length === 0) {
+            return <p className="py-6 text-center text-body text-muted-foreground">{t('settings.addSubscriptionEmpty')}</p>;
+          }
+          return (
+            <div className="flex flex-col rounded-panel surface-raised px-3">
+              {available.map((row) => (
+                <div
+                  key={row.id}
+                  className="flex flex-col gap-2 border-b border-border-subtle py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  data-subscription-id={row.id}
+                >
+                  <div className="min-w-0">
+                    <span className="block truncate text-body font-medium text-foreground">{row.name}</span>
+                    {row.flow === 'external' && row.cliCommand ? (
+                      <p className="mt-1 truncate font-code text-caption text-muted-foreground">{row.cliCommand}</p>
+                    ) : null}
+                  </div>
+                  {row.flow === 'external' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end sm:gap-1">
+                      <span className="text-caption text-muted-foreground">{t('settings.loginManual')}</span>
+                      {row.cliCommand ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          density={controlDensity}
+                          type="button"
+                          data-testid={`provider-sub-copy-${row.id}`}
+                          onClick={() => {
+                            void Promise.resolve(actionsRef.current.onCopy(row.cliCommand!)).then((ok) => {
+                              if (ok) actionsRef.current.onNotify(t('toast.copied'));
+                            });
+                          }}
+                        >
+                          {t('settings.loginCopyCommand')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : row.flow === 'device_code' || row.flow === 'pkce' ? (
+                    <Button
+                      size="sm"
+                      density={controlDensity}
+                      type="button"
+                      data-testid={`provider-sub-login-${row.id}`}
+                      disabled={loginInFlight || busy}
+                      onClick={() => { void oauthRef.current?.start(row.id); }}
+                    >
+                      {t('settings.providerLogin')}
+                    </Button>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end sm:gap-1">
+                      <span
+                        className="text-caption text-muted-foreground"
+                        data-testid={`provider-sub-unsupported-${row.id}`}
+                      >
+                        {t('settings.loginUnsupportedFlow')}
+                      </span>
+                      {row.cliCommand ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          density={controlDensity}
+                          type="button"
+                          data-testid={`provider-sub-copy-${row.id}`}
+                          onClick={() => {
+                            void Promise.resolve(actionsRef.current.onCopy(row.cliCommand!)).then((ok) => {
+                              if (ok) actionsRef.current.onNotify(t('toast.copied'));
+                            });
+                          }}
+                        >
+                          {t('settings.loginCopyCommand')}
+                        </Button>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        }}
+      </LoadBoundary>
+    </div>
+  );
+
+  const customFormBody = (
+    <div className="flex flex-col gap-4">
+      <SettingTwoColumn>
+        <SettingField label={t('settings.customEndpointName')} htmlFor="provider-endpoint-name">
+          <Input
+            id="provider-endpoint-name"
+            density={controlDensity}
+            value={draft.name}
+            placeholder={t('settings.customEndpointNamePlaceholder')}
+            onChange={(event) => dispatch({ type: 'field', patch: { name: event.target.value } })}
+          />
+        </SettingField>
+        <SettingField label={t('settings.customEndpointId')} htmlFor="provider-endpoint-id">
+          <Tooltip content={t('settings.customEndpointIdLocked')} placement="top" disabled={!isEditing}>
+            <Input
+              id="provider-endpoint-id"
+              density={controlDensity}
+              value={draft.id}
+              readOnly={isEditing}
+              aria-readonly={isEditing}
+              placeholder={derivedId || 'internal-gateway'}
+              onChange={(event) => dispatch({ type: 'field', patch: { id: event.target.value } })}
+              className={isEditing ? 'font-code cursor-not-allowed opacity-70' : 'font-code'}
+            />
+          </Tooltip>
+        </SettingField>
+      </SettingTwoColumn>
+
+      <SettingField label={t('settings.customEndpointUrl')} htmlFor="provider-endpoint-url">
+        <Input
+          id="provider-endpoint-url"
+          density={controlDensity}
+          value={draft.baseUrl}
+          placeholder="https://llm.internal/v1"
+          onChange={(event) => dispatch({ type: 'field', patch: { baseUrl: event.target.value } })}
+          className="font-code"
+        />
+      </SettingField>
+
+      <SettingField
+        label={t('settings.customEndpointKey')}
+        htmlFor="provider-endpoint-key"
+        meta={form.probe?.kind === 'ok' ? (
+          <span className="text-caption text-success" role="status">
+            {t('settings.providerTestOk', { count: form.probe.modelCount })}
+          </span>
+        ) : undefined}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-44 flex-1">
+            <Input
+              id="provider-endpoint-key"
+              density={controlDensity}
+              type={showKey ? 'text' : 'password'}
+              autoComplete="off"
+              value={draft.apiKey.kind === 'set' ? draft.apiKey.value : ''}
+              placeholder={keyPlaceholder}
+              onChange={(event) =>
+                dispatch({
+                  type: 'field',
+                  patch: { apiKey: event.target.value ? { kind: 'set', value: event.target.value } : { kind: 'keep' } },
+                })
+              }
+              className="pr-9 font-code"
+            />
+            <Tooltip
+              content={showKey ? t('settings.customEndpointKeyHide') : t('settings.customEndpointKeyShow')}
+              placement="top"
+            >
+              <button
+                type="button"
+                data-testid="provider-toggle-key-btn"
+                aria-label={showKey ? t('settings.customEndpointKeyHide') : t('settings.customEndpointKeyShow')}
+                onClick={() => setShowKey((prev) => !prev)}
+                className="hf-onboard-pass-eye"
+              >
+                {showKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+              </button>
+            </Tooltip>
+          </div>
+          {hasStoredKey && draft.apiKey.kind !== 'clear' ? (
+            <Button
+              variant="outline"
+              density={controlDensity}
+              type="button"
+              data-testid="provider-clear-key-btn"
+              className="shrink-0 whitespace-nowrap"
+              onClick={() => dispatch({ type: 'field', patch: { apiKey: { kind: 'clear' } } })}
+            >
+              {t('settings.customEndpointKeyClear')}
+            </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            density={controlDensity}
+            type="button"
+            data-testid="provider-probe-btn"
+            className="shrink-0 whitespace-nowrap"
+            disabled={disabled || form.probePending || !draft.baseUrl.trim()}
+            onClick={() => { void probe(); }}
+          >
+            {form.probePending ? t('settings.customEndpointTesting') : t('settings.customEndpointTest')}
+          </Button>
+        </div>
+      </SettingField>
+
+      {form.probe && form.probe.kind !== 'ok' ? <ProbeLine probe={form.probe} /> : null}
+
+      <SettingField
+        label={t('settings.customEndpointModel')}
+        meta={draft.models && draft.models.length > 0 ? (
+          <span className="text-caption text-muted-foreground">
+            {t('settings.providerModels', { count: draft.models.length })}
+          </span>
+        ) : undefined}
+      >
+        <ModelPickerField
+          density={controlDensity}
+          value={draft.model}
+          models={draft.models ?? []}
+          providerName={draft.name || draft.id}
+          placeholder="gpt-5.4"
+          ariaLabel={t('settings.customEndpointModel')}
+          onChange={(model) => dispatch({ type: 'field', patch: { model } })}
+        />
+      </SettingField>
+
+      {!isEditing && bots.length > 0 ? (
+        <div
+          role="group"
+          aria-labelledby="custom-endpoint-apply-to"
+          className="flex min-w-0 flex-col gap-2"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span id="custom-endpoint-apply-to" className="text-aux text-muted-foreground">
+              {t('settings.customEndpointApplyTo')}
+            </span>
+            <span className="shrink-0 text-caption text-muted-foreground">
+              {t('settings.customEndpointApplyToCount', {
+                selected: form.selectedProfiles.length,
+                total: bots.length,
+              })}
+            </span>
+          </div>
+          <div className="rounded-panel surface-raised px-3 py-2">
+            <FanOutMemberList
+              bots={bots}
+              selected={form.selectedProfiles}
+              onToggle={(profile) => dispatch({ type: 'toggleProfile', profile })}
+            />
+          </div>
+          {form.selectedProfiles.length === 0 ? (
+            <p className="text-caption text-warning" role="alert">
+              {t('settings.customEndpointApplyToEmpty')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!isEditing ? (
+        <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2">
+          <label
+            htmlFor="custom-endpoint-make-default"
+            className="cursor-pointer text-body text-foreground"
+          >
+            {t('settings.customEndpointSetDefaultForBots')}
+          </label>
+          <Switch
+            id="custom-endpoint-make-default"
+            density={controlDensity}
+            data-testid="custom-endpoint-make-default-switch"
+            checked={form.makeDefault}
+            disabled={disabled}
+            onCheckedChange={(checked) => dispatch({ type: 'setMakeDefault', makeDefault: checked })}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+
+  if (isPage) {
+    return (
+      <div
+        className="hf-nav-push flex flex-col gap-4 pb-6"
+        data-testid="provider-add-dialog"
+        data-presentation="page"
+      >
+        <p className="px-1 text-caption leading-relaxed text-muted-foreground">{headerHint}</p>
+
+        {subHeaderTabs}
+
+        {tab === 'subscription' ? subscriptionBody : customFormBody}
+
+        {tab === 'custom' ? (
+          <>
+            {footerNoticeNode ? (
+              <div className="flex flex-col gap-1 px-1">{footerNoticeNode}</div>
+            ) : null}
+            {footerLeftNode ? <div className="px-1">{footerLeftNode}</div> : null}
+            <div className="flex flex-col-reverse gap-2 pt-2">
+              <Button
+                variant="ghost"
+                size="default"
+                density="mobile"
+                type="button"
+                className="w-full justify-center"
+                data-testid="provider-cancel-btn"
+                onClick={closeWithCleanup}
+              >
+                {t('settings.cancel')}
+              </Button>
+              <Button
+                size="default"
+                density="mobile"
+                type="button"
+                className="w-full justify-center"
+                data-testid="provider-save-btn"
+                disabled={saveDisabled}
+                onClick={() => { void save(); }}
+              >
+                {form.savePending ? t('settings.customEndpointSaving') : t('settings.customEndpointSave')}
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <ModalShell
       open
@@ -302,56 +689,9 @@ export function AddProviderDialog({
       data-testid="provider-add-dialog"
       title={isEditing ? t('settings.editTitle') : t('settings.addTitle')}
       srDescription={headerHint}
-      subHeader={
-        isEditing ? undefined : (
-          <SegmentedControl
-            variant="tabs"
-            ariaLabel={t('settings.addTitle')}
-            value={tab}
-            onChange={(next) => {
-              setTab(next);
-              if (next === 'custom' && !login) {
-                dispatch({
-                  type: 'initAdd',
-                  initialProfiles: defaultSelectedProfiles(bots, defaultProfile),
-                });
-              }
-            }}
-            options={[
-              { value: 'subscription', label: t('settings.addTabSubscription'), icon: <User size={14} />, testId: 'provider-tab-subscription' },
-              { value: 'custom', label: t('settings.addTabCustom'), icon: <Server size={14} />, testId: 'provider-tab-custom' },
-            ]}
-          />
-        )
-      }
-      footerNotice={
-        tab === 'custom' && (form.error || form.warning || form.notice) ? (
-          <>
-            {form.error ? (
-              <p className="text-caption text-destructive" role="alert">
-                {form.error}
-              </p>
-            ) : null}
-            {form.warning ? (
-              <p className="text-caption text-warning" role="status">
-                {form.warning}
-              </p>
-            ) : null}
-            {form.notice ? (
-              <p className="text-caption text-success" role="status">
-                {form.notice}
-              </p>
-            ) : null}
-          </>
-        ) : undefined
-      }
-      footerLeft={
-        tab === 'custom' && isEditing ? (
-          <span className="text-caption text-muted-foreground">
-            {t('settings.customEndpointMembersHint', { count: editingProfiles?.length ?? 0 })}
-          </span>
-        ) : undefined
-      }
+      subHeader={subHeaderTabs}
+      footerNotice={footerNoticeNode}
+      footerLeft={footerLeftNode}
       footer={
         tab === 'custom' ? (
           <>
@@ -371,279 +711,7 @@ export function AddProviderDialog({
         ) : undefined
       }
     >
-      {tab === 'subscription' ? (
-            <div className="flex flex-col gap-3">
-              {login ? (
-                <LoginPanel
-                  state={login}
-                  onCancel={() => oauthRef.current?.dispose()}
-                  onDismiss={() => oauthRef.current?.clear()}
-                  onSubmitCallback={(code) => { void oauthRef.current?.submitCallback(code); }}
-                  onCopy={(text) => {
-                    void Promise.resolve(actionsRef.current.onCopy(text)).then((ok) => {
-                      if (ok) actionsRef.current.onNotify(t('toast.copied'));
-                    });
-                  }}
-                />
-              ) : null}
-              <LoadBoundary
-                state={snapshot.subscriptionCatalog}
-                onRetry={actionsRef.current.onReloadProviders}
-                emptyLabel={t('settings.addSubscriptionEmpty')}
-              >
-                {(rows) => {
-                  const available = rows.filter((row) => !row.loggedIn);
-                  if (available.length === 0) {
-                    return <p className="py-6 text-center text-body text-muted-foreground">{t('settings.addSubscriptionEmpty')}</p>;
-                  }
-                  return (
-                    <div className="flex flex-col rounded-panel surface-raised px-3">
-                      {available.map((row) => (
-                        <div
-                          key={row.id}
-                          className="flex flex-col gap-2 border-b border-border-subtle py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-                          data-subscription-id={row.id}
-                        >
-                          <div className="min-w-0">
-                            <span className="block truncate text-body font-medium text-foreground">{row.name}</span>
-                            {row.flow === 'external' && row.cliCommand ? (
-                              <p className="mt-1 truncate font-code text-caption text-muted-foreground">{row.cliCommand}</p>
-                            ) : null}
-                          </div>
-                          {row.flow === 'external' ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end sm:gap-1">
-                              <span className="text-caption text-muted-foreground">{t('settings.loginManual')}</span>
-                              {row.cliCommand ? (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  type="button"
-                                  data-testid={`provider-sub-copy-${row.id}`}
-                                  onClick={() => {
-                                    void Promise.resolve(actionsRef.current.onCopy(row.cliCommand!)).then((ok) => {
-                                      if (ok) actionsRef.current.onNotify(t('toast.copied'));
-                                    });
-                                  }}
-                                >
-                                  {t('settings.loginCopyCommand')}
-                                </Button>
-                              ) : null}
-                            </div>
-                          ) : row.flow === 'device_code' || row.flow === 'pkce' ? (
-                            <Button
-                              size="sm"
-                              type="button"
-                              data-testid={`provider-sub-login-${row.id}`}
-                              disabled={loginInFlight || busy}
-                              onClick={() => { void oauthRef.current?.start(row.id); }}
-                            >
-                              {t('settings.providerLogin')}
-                            </Button>
-                          ) : (
-                            <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end sm:gap-1">
-                              <span
-                                className="text-caption text-muted-foreground"
-                                data-testid={`provider-sub-unsupported-${row.id}`}
-                              >
-                                {t('settings.loginUnsupportedFlow')}
-                              </span>
-                              {row.cliCommand ? (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  type="button"
-                                  data-testid={`provider-sub-copy-${row.id}`}
-                                  onClick={() => {
-                                    void Promise.resolve(actionsRef.current.onCopy(row.cliCommand!)).then((ok) => {
-                                      if (ok) actionsRef.current.onNotify(t('toast.copied'));
-                                    });
-                                  }}
-                                >
-                                  {t('settings.loginCopyCommand')}
-                                </Button>
-                              ) : null}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                }}
-              </LoadBoundary>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-4">
-              <SettingTwoColumn>
-                <SettingField label={t('settings.customEndpointName')} htmlFor="provider-endpoint-name">
-                  <Input
-                    id="provider-endpoint-name"
-                    value={draft.name}
-                    placeholder={t('settings.customEndpointNamePlaceholder')}
-                    onChange={(event) => dispatch({ type: 'field', patch: { name: event.target.value } })}
-                  />
-                </SettingField>
-                <SettingField label={t('settings.customEndpointId')} htmlFor="provider-endpoint-id">
-                  <Tooltip content={t('settings.customEndpointIdLocked')} placement="top" disabled={!isEditing}>
-                    <Input
-                      id="provider-endpoint-id"
-                      value={draft.id}
-                      readOnly={isEditing}
-                      aria-readonly={isEditing}
-                      placeholder={derivedId || 'internal-gateway'}
-                      onChange={(event) => dispatch({ type: 'field', patch: { id: event.target.value } })}
-                      className={isEditing ? 'font-code cursor-not-allowed text-muted-foreground' : 'font-code'}
-                    />
-                  </Tooltip>
-                </SettingField>
-              </SettingTwoColumn>
-
-              <SettingField label={t('settings.customEndpointUrl')} htmlFor="provider-endpoint-url">
-                <Input
-                  id="provider-endpoint-url"
-                  value={draft.baseUrl}
-                  placeholder="https://llm.internal/v1"
-                  onChange={(event) => dispatch({ type: 'field', patch: { baseUrl: event.target.value } })}
-                  className="font-code"
-                />
-              </SettingField>
-
-              <SettingField
-                label={t('settings.customEndpointKey')}
-                htmlFor="provider-endpoint-key"
-                meta={form.probe?.kind === 'ok' ? (
-                  <span className="text-caption text-success" role="status">
-                    {t('settings.providerTestOk', { count: form.probe.modelCount })}
-                  </span>
-                ) : undefined}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative min-w-44 flex-1">
-                    <Input
-                      id="provider-endpoint-key"
-                      type={showKey ? 'text' : 'password'}
-                      autoComplete="off"
-                      value={draft.apiKey.kind === 'set' ? draft.apiKey.value : ''}
-                      placeholder={keyPlaceholder}
-                      onChange={(event) =>
-                        dispatch({
-                          type: 'field',
-                          patch: { apiKey: event.target.value ? { kind: 'set', value: event.target.value } : { kind: 'keep' } },
-                        })
-                      }
-                      className="pr-9 font-code"
-                    />
-                    <Tooltip
-                      content={showKey ? t('settings.customEndpointKeyHide') : t('settings.customEndpointKeyShow')}
-                      placement="top"
-                    >
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        type="button"
-                        data-testid="provider-toggle-key-btn"
-                        aria-label={showKey ? t('settings.customEndpointKeyHide') : t('settings.customEndpointKeyShow')}
-                        onClick={() => setShowKey((prev) => !prev)}
-                        className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      >
-                        {showKey ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                      </Button>
-                    </Tooltip>
-                  </div>
-                  {hasStoredKey && draft.apiKey.kind !== 'clear' ? (
-                    <Button
-                      variant="outline"
-                      type="button"
-                      data-testid="provider-clear-key-btn"
-                      className="shrink-0 whitespace-nowrap"
-                      onClick={() => dispatch({ type: 'field', patch: { apiKey: { kind: 'clear' } } })}
-                    >
-                      {t('settings.customEndpointKeyClear')}
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    type="button"
-                    data-testid="provider-probe-btn"
-                    className="shrink-0 whitespace-nowrap"
-                    disabled={disabled || form.probePending || !draft.baseUrl.trim()}
-                    onClick={() => { void probe(); }}
-                  >
-                    {form.probePending ? t('settings.customEndpointTesting') : t('settings.customEndpointTest')}
-                  </Button>
-                </div>
-              </SettingField>
-
-              {form.probe && form.probe.kind !== 'ok' ? <ProbeLine probe={form.probe} /> : null}
-
-              <SettingField
-                label={t('settings.customEndpointModel')}
-                meta={draft.models && draft.models.length > 0 ? (
-                  <span className="text-caption text-muted-foreground">
-                    {t('settings.providerModels', { count: draft.models.length })}
-                  </span>
-                ) : undefined}
-              >
-                <ModelPickerField
-                  value={draft.model}
-                  models={draft.models ?? []}
-                  providerName={draft.name || draft.id}
-                  placeholder="gpt-5.4"
-                  ariaLabel={t('settings.customEndpointModel')}
-                  onChange={(model) => dispatch({ type: 'field', patch: { model } })}
-                />
-              </SettingField>
-
-              {!isEditing && bots.length > 0 ? (
-                <div
-                  role="group"
-                  aria-labelledby="custom-endpoint-apply-to"
-                  className="flex min-w-0 flex-col gap-2"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span id="custom-endpoint-apply-to" className="text-aux text-muted-foreground">
-                      {t('settings.customEndpointApplyTo')}
-                    </span>
-                    <span className="shrink-0 text-caption text-muted-foreground">
-                      {t('settings.customEndpointApplyToCount', {
-                        selected: form.selectedProfiles.length,
-                        total: bots.length,
-                      })}
-                    </span>
-                  </div>
-                  <div className="rounded-panel surface-raised px-3 py-2">
-                    <FanOutMemberList
-                      bots={bots}
-                      selected={form.selectedProfiles}
-                      onToggle={(profile) => dispatch({ type: 'toggleProfile', profile })}
-                    />
-                  </div>
-                  {form.selectedProfiles.length === 0 ? (
-                    <p className="text-caption text-warning" role="alert">
-                      {t('settings.customEndpointApplyToEmpty')}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {!isEditing ? (
-                <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2">
-                  <label
-                    htmlFor="custom-endpoint-make-default"
-                    className="cursor-pointer text-body text-foreground"
-                  >
-                    {t('settings.customEndpointSetDefaultForBots')}
-                  </label>
-                  <Switch
-                    id="custom-endpoint-make-default"
-                    data-testid="custom-endpoint-make-default-switch"
-                    checked={form.makeDefault}
-                    disabled={disabled}
-                    onCheckedChange={(checked) => dispatch({ type: 'setMakeDefault', makeDefault: checked })}
-                  />
-                </div>
-              ) : null}
-            </div>
-          )}
+      {tab === 'subscription' ? subscriptionBody : customFormBody}
     </ModalShell>
   );
 }
