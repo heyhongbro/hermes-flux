@@ -215,6 +215,13 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await newChatDlg.locator('[data-new-chat-bot="default"]').first().click();
       await expect(newChatDlg).toHaveCount(0, { timeout: 15_000 });
 
+      const promptInput = page.locator('#dock-prompt-input');
+      await expect(promptInput).toBeEnabled({ timeout: 15_000 });
+      await promptInput.fill(`Persist Real Session ${runTag}`);
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', { timeout: 45_000 });
+      await expect(page.locator('#dock-send-btn')).toBeVisible({ timeout: 25_000 });
+
       const firstSession = page.locator('aside [data-entity-row="session"]').first();
       await expect(firstSession).toBeVisible({ timeout: 15_000 });
       await firstSession.click({ button: 'right' });
@@ -233,6 +240,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
 
       await renamedSession.click({ button: 'right' });
       await ctxMenu.locator('[data-action="mark-done"]').click();
+      await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible({ timeout: 10_000 });
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(
         page.locator('aside [data-section="sessions"]').getByText(`Real Session ${runTag}`),
@@ -258,6 +266,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
         .first()
         .click({ button: 'right' });
       await ctxMenu.locator('[data-action="delete"]').click();
+      await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible({ timeout: 10_000 });
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(page.locator('aside').getByText(`Real Session ${runTag}`)).toHaveCount(0, {
         timeout: 15_000,
