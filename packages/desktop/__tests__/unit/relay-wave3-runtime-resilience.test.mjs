@@ -569,11 +569,22 @@ test('RG-12b: RPC substream drop with live Relay tunnel does NOT set forceRefres
       'Actual 4012 tunnel failure must set forceRefreshPop=true',
     );
 
-    // Explicit reconnectGateway: live tunnel skips forceRefreshPop; dead tunnel sets forceRefreshPop
+    // Explicit reconnectGateway: live tunnel skips forceRefreshPop unless user manually disconnected
     const beforeReconnLive = relayCalls.length;
     tunnelConnected = true;
     assert.equal(await runtime.reconnectGateway('gw_live_relay'), true);
     assert.equal(relayCalls[beforeReconnLive]?.forceRefreshPop, undefined);
+
+    // After manual disconnectGateway, reconnectGateway MUST forceRefreshPop even if tunnel stayed open (allows 409 re-auth)
+    runtime.disconnectGateway('gw_live_relay', true);
+    const beforeManualReconn = relayCalls.length;
+    tunnelConnected = true;
+    assert.equal(await runtime.reconnectGateway('gw_live_relay'), true);
+    assert.equal(
+      relayCalls[beforeManualReconn]?.forceRefreshPop,
+      true,
+      'Manual disconnect followed by reconnectGateway must set forceRefreshPop=true',
+    );
 
     const beforeReconnDead = relayCalls.length;
     tunnelConnected = false;

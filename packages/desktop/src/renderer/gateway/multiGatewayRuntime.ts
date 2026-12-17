@@ -1263,7 +1263,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       const desktopApi = deps.getDesktopApi();
       if (activeRouteByGatewayId.get(gatewayId)?.routeKind === 'relay') {
         const liveCheck = instanceId ? desktopApi?.relayIsTunnelConnected?.(instanceId) : undefined;
-        if (liveCheck !== true) {
+        if (slot?.manualDisconnected || liveCheck !== true) {
           forcePopRefreshOnceByGatewayId.add(gatewayId);
         }
       }
