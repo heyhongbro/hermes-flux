@@ -25,7 +25,32 @@ import { cn } from '../../lib/utils.js';
  *   4. 嵌套弹窗（设置中心 → 添加提供商 / 模型列表 / 离场确认）必须各自使用本组件：
  *      Radix 的 DismissableLayer 栈保证 Esc 只关闭最上层，这是 Esc 穿透的唯一根治方式。
  */
-export const Dialog = DialogPrimitive.Root;
+const DialogOpenContext = React.createContext<boolean | undefined>(undefined);
+
+export function Dialog({
+  open,
+  defaultOpen,
+  onOpenChange,
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Root>): React.ReactElement {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(defaultOpen));
+  const resolvedOpen = open !== undefined ? open : uncontrolledOpen;
+  const handleOpenChange = React.useCallback(
+    (next: boolean) => {
+      if (open === undefined) setUncontrolledOpen(next);
+      onOpenChange?.(next);
+    },
+    [open, onOpenChange],
+  );
+  return (
+    <DialogOpenContext.Provider value={resolvedOpen}>
+      <DialogPrimitive.Root open={resolvedOpen} onOpenChange={handleOpenChange} {...props}>
+        {children}
+      </DialogPrimitive.Root>
+    </DialogOpenContext.Provider>
+  );
+}
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogPortal = DialogPrimitive.Portal;
 export const DialogClose = DialogPrimitive.Close;
@@ -33,7 +58,14 @@ export const DialogTitle = DialogPrimitive.Title;
 export const DialogDescription = DialogPrimitive.Description;
 
 export const DialogOverlay = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Overlay>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>>(
-  ({ className, ...props }, ref) => <DialogPrimitive.Overlay ref={ref} className={cn('fixed inset-0 z-50 bg-backdrop/80 hf-backdrop-in', className)} {...props} />
+  ({ className, ...props }, ref) => (
+    <DialogPrimitive.Overlay
+      ref={ref}
+      data-slot="dialog-overlay"
+      className={cn('fixed inset-0 z-50 bg-backdrop/80 hf-backdrop-in', className)}
+      {...props}
+    />
+  ),
 );
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
@@ -47,7 +79,55 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeo
 }
 
 export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Content>, DialogContentProps>(
-  function DialogContent({ className, children, portal = true, overlayClassName, mobileSheet = false, ...props }, ref) {
+  function DialogContent(
+    {
+      className,
+      children,
+      portal = true,
+      overlayClassName,
+      mobileSheet = false,
+      onEscapeKeyDown,
+      onOpenAutoFocus,
+      onCloseAutoFocus,
+      onPointerDownOutside,
+      onInteractOutside,
+      forceMount,
+      asChild,
+      ...restProps
+    },
+    ref,
+  ) {
+    const dialogOpen = React.useContext(DialogOpenContext);
+    const dialogClassName = cn(
+      'box-border fixed z-50 grid w-full gap-4 border border-border-subtle bg-popover text-foreground shadow-window focus:outline-none',
+      mobileSheet
+        ? 'hf-dialog-sheet hf-sheet-in z-menu left-0 right-0 bottom-0 top-auto max-w-none rounded-window p-6'
+        : 'inset-0 m-auto h-fit max-w-lg rounded-window p-6 hf-modal-in',
+      className,
+    );
+    const hasInteractiveDom =
+      typeof document !== 'undefined' &&
+      Boolean(document.body) &&
+      typeof document.createRange === 'function' &&
+      typeof window !== 'undefined' &&
+      typeof window.getComputedStyle === 'function';
+    if (!hasInteractiveDom) {
+      if (!forceMount && dialogOpen === false) return null;
+      return (
+        <div
+          ref={ref as React.Ref<HTMLDivElement>}
+          role="dialog"
+          aria-modal="true"
+          data-flux-island=""
+          data-mobile-sheet={mobileSheet ? 'true' : undefined}
+          className={dialogClassName}
+          {...(restProps as React.HTMLAttributes<HTMLDivElement>)}
+        >
+          {mobileSheet ? <div aria-hidden="true" className="hf-dialog-sheet-handle" /> : null}
+          {children}
+        </div>
+      );
+    }
     const body = (
       <>
         <DialogOverlay className={cn(mobileSheet && 'z-menu', overlayClassName)} />
@@ -55,22 +135,22 @@ export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrim
           ref={ref}
           data-flux-island=""
           data-mobile-sheet={mobileSheet ? 'true' : undefined}
-          className={cn(
-            'box-border fixed z-50 grid w-full gap-4 border border-border-subtle bg-popover text-foreground shadow-window focus:outline-none',
-            mobileSheet
-              ? 'hf-dialog-sheet hf-sheet-in z-menu left-0 right-0 bottom-0 top-auto max-w-none rounded-window p-6'
-              : 'inset-0 m-auto h-fit max-w-lg rounded-window p-6 hf-modal-in',
-            className,
-          )}
-          {...props}
+          className={dialogClassName}
+          onEscapeKeyDown={onEscapeKeyDown}
+          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={onCloseAutoFocus}
+          onPointerDownOutside={onPointerDownOutside}
+          onInteractOutside={onInteractOutside}
+          forceMount={forceMount}
+          asChild={asChild}
+          {...restProps}
         >
           {mobileSheet ? <div aria-hidden="true" className="hf-dialog-sheet-handle" /> : null}
           {children}
         </DialogPrimitive.Content>
       </>
     );
-    const shouldPortal = portal && typeof document !== 'undefined';
-    return shouldPortal ? <DialogPortal>{body}</DialogPortal> : body;
+    return portal ? <DialogPortal>{body}</DialogPortal> : body;
   },
 );
 DialogContent.displayName = DialogPrimitive.Content.displayName;

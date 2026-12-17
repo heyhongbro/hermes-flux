@@ -24,7 +24,10 @@ import { t, type I18nKey } from '../../i18n/index.js';
 import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
 import { normalizeReasoningScrubLevel, type ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
 import { ReasoningDepthBar } from '../primitives/ReasoningDepthBar.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import {
   HorizontalSourceRail,
   ModelVendorIcon,
@@ -226,111 +229,107 @@ export function MobileModelPickerSheet({
   };
 
   return (
-    <div
-      className="m-sheet-backdrop"
-      data-sheet-kind="model"
+    <ModalShell
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      portal
+      mobileSheet
+      maxHeight="none"
+      title={t('mobile.stage.modelPickerTitle')}
+      srDescription={t('mobile.stage.modelPickerTitle')}
+      closeAriaLabel={t('mobile.common.close')}
+      overlayClassName="m-sheet-overlay--model"
+      contentDataAttrs={{ 'data-sheet-kind': 'model' }}
       data-testid="mobile-model-picker-sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('mobile.stage.modelPickerTitle')}
-      onClick={onClose}
+      contentClassName="m-bottom-sheet m-no-swipe"
+      bodyClassName="flex min-h-0 flex-1 flex-col gap-2 p-0"
+      scrollableBody={false}
     >
-      <div className="m-bottom-sheet m-no-swipe" onClick={(e) => e.stopPropagation()}>
-        <div className="m-sheet-handle" aria-hidden="true" />
-        <div className="m-sheet-header">
-          <span className="m-sheet-title">{t('mobile.stage.modelPickerTitle')}</span>
-          <button
-            type="button"
-            className="m-icon-btn"
-            onClick={onClose}
-            aria-label={t('mobile.common.close')}
-          >
-            <X size={18} />
-          </button>
-        </div>
-        {railItems.length > 0 && !isSearching ? (
-          <HorizontalSourceRail
-            items={railItems}
-            activeId={activeSource}
-            onSelect={setSourceTab}
-            density="mobile"
-            ariaLabel={t('mobile.stage.modelPickerTitle')}
+      {railItems.length > 0 && !isSearching ? (
+        <HorizontalSourceRail
+          items={railItems}
+          activeId={activeSource}
+          onSelect={setSourceTab}
+          density="mobile"
+          ariaLabel={t('mobile.stage.modelPickerTitle')}
+        />
+      ) : null}
+      {items.length > 6 ? (
+        <div className="m-sheet-search">
+          <Search size={14} className="m-sheet-search__icon" aria-hidden="true" />
+          <Input
+            type="text"
+            variant="ghost"
+            className="m-sheet-search__input h-auto px-0"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t('dock.searchModel')}
+            aria-label={t('dock.searchModel')}
           />
-        ) : null}
-        {items.length > 6 ? (
-          <div className="m-sheet-search">
-            <Search size={14} className="m-sheet-search__icon" aria-hidden="true" />
-            <input
-              type="text"
-              className="m-sheet-search__input"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t('dock.searchModel')}
-              aria-label={t('dock.searchModel')}
-            />
-            {searchQuery ? (
-              <button
-                type="button"
-                className="m-sheet-search__clear"
-                onClick={() => setSearchQuery('')}
-                aria-label={t('mobile.common.close')}
-              >
-                <X size={13} />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {items.length === 0 ? (
-          <div className="m-sheet-empty">
-            <p>{t('mobile.stage.modelEmpty')}</p>
-            {onRefreshModels ? (
-              <button type="button" className="m-secondary-btn" onClick={onRefreshModels}>
-                {t('bot.retry')}
-              </button>
-            ) : null}
-          </div>
-        ) : visibleItems.length === 0 ? (
-          <div className="m-sheet-empty">
-            <p>{t('dock.noModelMatch')}</p>
-          </div>
-        ) : (
-          <div className="m-sheet-list">
-            {shouldGroupByProvider
-              ? providerBuckets.map((bucket) => {
-                  const bucketItems = visibleItems.filter((it) => (it.provider || '') === bucket.id);
-                  if (bucketItems.length === 0) return null;
-                  return (
-                    <React.Fragment key={bucket.id}>
-                      <div className="m-sheet-group-head">
-                        <ProviderVendorIcon
-                          providerSlug={bucket.id}
-                          providerName={bucket.label}
-                          size={12}
-                        />
-                        <span className="truncate">{bucket.label}</span>
-                        <span className="m-sheet-group-count">{bucketItems.length}</span>
-                      </div>
-                      {bucketItems.map((item) => renderOption(item, false))}
-                    </React.Fragment>
-                  );
-                })
-              : visibleItems.map((item) =>
-                  renderOption(item, isSearching || activeSource === 'recent' || activeSource === 'fav'),
-                )}
-          </div>
-        )}
-        {onSelectReasoning ? (
-          <div className="m-sheet-reasoning" data-testid="mobile-model-reasoning-bar">
-            <ReasoningDepthBar
-              level={reasoningLevel}
-              supported={activeReasoningSupported}
-              canDisable={activeReasoningCanDisable}
-              onChange={onSelectReasoning}
-            />
-          </div>
-        ) : null}
-      </div>
-    </div>
+          {searchQuery ? (
+            <button
+              type="button"
+              className="m-sheet-search__clear"
+              onClick={() => setSearchQuery('')}
+              aria-label={t('mobile.common.close')}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {items.length === 0 ? (
+        <div className="m-sheet-empty">
+          <p>{t('mobile.stage.modelEmpty')}</p>
+          {onRefreshModels ? (
+            <Button type="button" variant="secondary" density="mobile" onClick={onRefreshModels}>
+              {t('bot.retry')}
+            </Button>
+          ) : null}
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div className="m-sheet-empty">
+          <p>{t('dock.noModelMatch')}</p>
+        </div>
+      ) : (
+        <div className="m-sheet-list">
+          {shouldGroupByProvider
+            ? providerBuckets.map((bucket) => {
+                const bucketItems = visibleItems.filter((it) => (it.provider || '') === bucket.id);
+                if (bucketItems.length === 0) return null;
+                return (
+                  <React.Fragment key={bucket.id}>
+                    <div className="m-sheet-group-head">
+                      <ProviderVendorIcon
+                        providerSlug={bucket.id}
+                        providerName={bucket.label}
+                        size={12}
+                      />
+                      <span className="truncate">{bucket.label}</span>
+                      <span className="m-sheet-group-count">{bucketItems.length}</span>
+                    </div>
+                    {bucketItems.map((item) => renderOption(item, false))}
+                  </React.Fragment>
+                );
+              })
+            : visibleItems.map((item) =>
+                renderOption(item, isSearching || activeSource === 'recent' || activeSource === 'fav'),
+              )}
+        </div>
+      )}
+      {onSelectReasoning ? (
+        <div className="m-sheet-reasoning" data-testid="mobile-model-reasoning-bar">
+          <ReasoningDepthBar
+            level={reasoningLevel}
+            supported={activeReasoningSupported}
+            canDisable={activeReasoningCanDisable}
+            onChange={onSelectReasoning}
+          />
+        </div>
+      ) : null}
+    </ModalShell>
   );
 }
 

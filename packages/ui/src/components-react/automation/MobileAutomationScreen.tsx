@@ -21,8 +21,8 @@ import {
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { BotSelector } from '../patterns/BotSelector.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
@@ -424,111 +424,120 @@ export function MobileAutomationScreen({
         ) : null}
 
         {/* 合并筛选底部 Sheet：智能体 + 任务状态 / 蓝图分类集中一屏 */}
-        <Dialog open={filterSheetOpen} onOpenChange={setFilterSheetOpen}>
-          <DialogContent mobileSheet className="gap-4 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <DialogTitle className="text-section font-semibold text-foreground">
-                {t('automation.filtersBtn')}
-              </DialogTitle>
-              {activeFilterCount > 0 ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  density="mobile"
-                  data-testid="mobile-auto-filter-reset"
-                  onClick={resetFilters}
-                >
-                  {t('automation.filtersReset')}
-                </Button>
-              ) : null}
-            </div>
-            <DialogDescription className="sr-only">{t('automation.filtersBtn')}</DialogDescription>
-
-            {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
-              <div className="flex flex-col gap-2">
-                <span className="text-caption font-medium text-muted-foreground">
-                  {t('automation.filterProfileLabel')}
-                </span>
-                <BotSelector
-                  mode="filter"
-                  variant="list"
-                  density="mobile"
-                  profiles={botOptions}
-                  value={snapshot.profileFilter || 'all'}
-                  onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
-                  includeAll
-                  showCounts
-                  allCount={jobs.length}
-                  stripTestId="mobile-auto-profile-filter"
-                  chipTestIdPrefix="mobile-auto-profile-chip"
-                  className="max-h-56 overflow-y-auto rounded-panel border border-border-subtle bg-card"
-                />
-              </div>
+        <ModalShell
+          open={filterSheetOpen}
+          onOpenChange={setFilterSheetOpen}
+          mobileSheet
+          portal
+          hideHeader
+          showClose={false}
+          maxHeight="none"
+          scrollableBody={false}
+          title={t('automation.filtersBtn')}
+          srDescription={t('automation.filtersBtn')}
+          bodyClassName="flex flex-col gap-4 p-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-section font-semibold text-foreground">
+              {t('automation.filtersBtn')}
+            </span>
+            {activeFilterCount > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                density="mobile"
+                data-testid="mobile-auto-filter-reset"
+                onClick={resetFilters}
+              >
+                {t('automation.filtersReset')}
+              </Button>
             ) : null}
+          </div>
 
+          {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
             <div className="flex flex-col gap-2">
               <span className="text-caption font-medium text-muted-foreground">
-                {activeTab === 'jobs'
-                  ? t('automation.filterStatusLabel')
-                  : t('automation.filterCategoryLabel')}
+                {t('automation.filterProfileLabel')}
               </span>
-              <div className="grid grid-cols-2 gap-2">
-                {activeTab === 'jobs'
-                  ? STATUS_FILTERS.map((f) => {
-                      const active = statusFilter === f.id;
-                      return (
-                        <button
-                          key={f.id}
-                          type="button"
-                          data-testid={`mobile-auto-status-opt-${f.id}`}
-                          data-active={active ? 'true' : 'false'}
-                          onClick={() => setStatusFilter(f.id)}
-                          className={cn(
-                            'box-border flex min-h-11 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
-                            active
-                              ? 'border-border-strong bg-card-active font-semibold text-foreground'
-                              : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',
-                          )}
-                        >
-                          {t(f.labelKey)}
-                        </button>
-                      );
-                    })
-                  : BP_CATEGORIES.map((c) => {
-                      const active = categoryFilter === c.id;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          data-testid={`mobile-auto-cat-opt-${c.id}`}
-                          data-active={active ? 'true' : 'false'}
-                          onClick={() => setCategoryFilter(c.id)}
-                          className={cn(
-                            'box-border flex min-h-11 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
-                            active
-                              ? 'border-border-strong bg-card-active font-semibold text-foreground'
-                              : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',
-                          )}
-                        >
-                          {t(c.labelKey)}
-                        </button>
-                      );
-                    })}
-              </div>
+              <BotSelector
+                mode="filter"
+                variant="list"
+                density="mobile"
+                profiles={botOptions}
+                value={snapshot.profileFilter || 'all'}
+                onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
+                includeAll
+                showCounts
+                allCount={jobs.length}
+                stripTestId="mobile-auto-profile-filter"
+                chipTestIdPrefix="mobile-auto-profile-chip"
+                className="max-h-56 overflow-y-auto rounded-panel border border-border-subtle bg-card"
+              />
             </div>
+          ) : null}
 
-            <Button
-              type="button"
-              density="mobile"
-              data-testid="mobile-auto-filter-done"
-              className="w-full"
-              onClick={() => setFilterSheetOpen(false)}
-            >
-              {t('automation.filtersDone')}
-            </Button>
-          </DialogContent>
-        </Dialog>
+          <div className="flex flex-col gap-2">
+            <span className="text-caption font-medium text-muted-foreground">
+              {activeTab === 'jobs'
+                ? t('automation.filterStatusLabel')
+                : t('automation.filterCategoryLabel')}
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {activeTab === 'jobs'
+                ? STATUS_FILTERS.map((f) => {
+                    const active = statusFilter === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        data-testid={`mobile-auto-status-opt-${f.id}`}
+                        data-active={active ? 'true' : 'false'}
+                        onClick={() => setStatusFilter(f.id)}
+                        className={cn(
+                          'box-border flex min-h-11 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
+                          active
+                            ? 'border-border-strong bg-card-active font-semibold text-foreground'
+                            : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',
+                        )}
+                      >
+                        {t(f.labelKey)}
+                      </button>
+                    );
+                  })
+                : BP_CATEGORIES.map((c) => {
+                    const active = categoryFilter === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        data-testid={`mobile-auto-cat-opt-${c.id}`}
+                        data-active={active ? 'true' : 'false'}
+                        onClick={() => setCategoryFilter(c.id)}
+                        className={cn(
+                          'box-border flex min-h-11 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
+                          active
+                            ? 'border-border-strong bg-card-active font-semibold text-foreground'
+                            : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',
+                        )}
+                      >
+                        {t(c.labelKey)}
+                      </button>
+                    );
+                  })}
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            density="mobile"
+            data-testid="mobile-auto-filter-done"
+            className="w-full"
+            onClick={() => setFilterSheetOpen(false)}
+          >
+            {t('automation.filtersDone')}
+          </Button>
+        </ModalShell>
 
         {/* 主列表（复用同一套 CronJobCard / BlueprintCard，移动端 density="mobile"） */}
         {activeTab === 'jobs' ? (

@@ -854,14 +854,15 @@ test('MarkdownBlock、markdownDomHydrator 与 MobileInspectorScreen SVG raw 切�
         readerItem: { kind: 'files', title: 'v.mp3', filePath: '/repo/v.mp3', content: 'javascript:bad', canDownload: true },
       }),
     );
-    assert.ok(badAudioDlMarkup.includes('m-primary-btn'));
+    assert.ok(badAudioDlMarkup.includes('data-density="mobile"'));
+    assert.ok(badAudioDlMarkup.includes(t('mobile.inspector.downloadFile')));
     const badAudioNoDlMarkup = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
         ...baseMobProps,
         readerItem: { kind: 'files', title: 'v.mp3', filePath: '/repo/v.mp3', content: 'javascript:bad', canDownload: false },
       }),
     );
-    assert.equal(badAudioNoDlMarkup.includes('m-primary-btn'), false);
+    assert.equal(badAudioNoDlMarkup.includes(t('mobile.inspector.downloadFile')), false);
     const inlinedSvgMarkup = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
         ...baseMobProps,

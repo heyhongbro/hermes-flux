@@ -25,7 +25,7 @@ import {
   initialFormState,
   type OAuthLoginCoordinator,
 } from './providerDialogLogic.js';
-import { SegmentedControl } from './SegmentedControl.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
 import { Switch } from '../primitives/Switch.js';
 import type { SettingsActions, SettingsBotRow, SettingsSnapshot } from './settingsModel.js';

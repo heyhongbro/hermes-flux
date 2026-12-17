@@ -11,6 +11,7 @@ import * as React from 'react';
 import { LocateFixed, Search, Sparkles } from 'lucide-react';
 import type { ConstellationNode, ConstellationSkillSummary } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { Input } from '../primitives/Input.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 
 export type SkillListSortMode = 'uses' | 'links' | 'name';
@@ -90,9 +91,10 @@ export function CognitiveSkillList({
         <div className="constellation-skills-controls">
           <div className="constellation-skills-search">
             <Search size={14} className="constellation-skills-search__icon" aria-hidden="true" />
-            <input
+            <Input
               type="search"
-              className="constellation-skills-search__input"
+              variant="ghost"
+              className="constellation-skills-search__input h-auto px-0 text-body"
               data-testid={`${testIdPrefix}-skill-search`}
               value={query}
               placeholder={t('mobile.memory.skillListSearchPlaceholder')}

@@ -56,6 +56,8 @@ test('visual/no-primitive-css-override：拦截对原语内部类名与 data-ato
   assert.equal(runRule('visual/no-primitive-css-override', `.hf-gw-pane .hf-apple-switch { background: red; }`, CSS_MOBILE).length, 1);
   assert.equal(runRule('visual/no-primitive-css-override', `[data-atom="switch"] { opacity: 0.5; }`, CSS_MOBILE).length, 1);
   assert.equal(runRule('visual/no-primitive-css-override', `.m-shell .m-settings-scope-select { height: 32px; }`, CSS_MOBILE).length, 1);
+  assert.equal(runRule('visual/no-primitive-css-override', `.m-sheet-backdrop { opacity: 1; }`, CSS_MOBILE).length, 1);
+  assert.equal(runRule('visual/no-primitive-css-override', `.m-page-sheet-backdrop { opacity: 1; }`, CSS_MOBILE).length, 1);
   assert.equal(runRule('visual/no-primitive-css-override', `button:not([role="switch"]) { cursor: pointer; }`, CSS_MOBILE).length, 0);
 });
 
@@ -83,19 +85,19 @@ test('visual/no-primitive-color-override：拦截颜色覆写与内联颜色 sty
   );
 });
 
-test('visual/no-raw-input：仅拦截新增行的文本/搜索 <input>，豁免 file/checkbox/radio/hidden', () => {
+test('visual/no-raw-input：全局拦截文本/搜索 <input>，豁免含换行箭头的 file/checkbox/radio/hidden', () => {
   const src = [
     '<input type="text" value={a} />',
-    '<input type="file" />',
+    '<input',
+    '  onChange={(e) => handle(e)}',
+    '  type="file"',
+    '/>',
     '<input type="checkbox" className="sr-only" />',
     '<input type="search" value={b} />',
   ].join('\n');
 
-  // 非新增行不报错
-  assert.equal(runRule('visual/no-raw-input', src, TSX_MOBILE, new Set([2, 3])).length, 0);
-  // 新增行中的 text 与 search 必须阻断
-  const hits = runRule('visual/no-raw-input', src, TSX_MOBILE, new Set([1, 2, 3, 4]));
-  assert.deepEqual(hits.map((h) => h.line), [1, 4]);
+  const hits = runRule('visual/no-raw-input', src, TSX_MOBILE);
+  assert.deepEqual(hits.map((h) => h.line), [1, 7]);
 });
 
 test('arch/no-cross-feature-settings-import：拦截非设置域跨模块引用 settings/，允许 mobile 设置桥接但禁止其引用已迁移共享控件', () => {

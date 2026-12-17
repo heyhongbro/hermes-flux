@@ -6,8 +6,8 @@ import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Skeleton } from '../primitives/Skeleton.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { SegmentedControl } from './SegmentedControl.js';
-import { SkillMarkdownView, type SkillMarkdownViewMode } from './SkillMarkdownView.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
+import { SkillMarkdownView, type SkillMarkdownViewMode } from '../patterns/SkillMarkdownView.js';
 import type { SettingsActions } from './settingsModel.js';
 
 /**

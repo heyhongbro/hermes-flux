@@ -98,8 +98,13 @@ const CONSUMPTION = {
       'components-react/automation/MobileAutomationScreen.tsx',
       'components-react/mobile/MobileBotHubScreen.tsx',
       'components-react/mobile/MobileBotSubpage.tsx',
+      'components-react/mobile/MobileInspectorScreen.tsx',
       'components-react/mobile/MobileMenuPrimitives.tsx',
+      'components-react/mobile/MobileMorphingComposer.tsx',
+      'components-react/mobile/MobileNewChatSheet.tsx',
       'components-react/mobile/MobileSettingsPage.tsx',
+      'components-react/mobile/MobileSubagentSheet.tsx',
+      'components-react/mobile/MobileWorkspaceShell.tsx',
     ],
   },
   Input: {
@@ -107,6 +112,7 @@ const CONSUMPTION = {
     consumers: [
       'components-react/RailEntityRow.tsx',
       'components-react/GroupedLeftRail.tsx',
+      'components-react/learning/CognitiveSkillList.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/inspector/ArtifactsPane.tsx',
       'components-react/status/SubagentDetailView.tsx',
@@ -136,7 +142,11 @@ const CONSUMPTION = {
       'components-react/automation/MobileAutomationScreen.tsx',
       'components-react/mobile/MobileBotSubpage.tsx',
       'components-react/mobile/MobileHomeScreen.tsx',
+      'components-react/mobile/MobileInspectorScreen.tsx',
+      'components-react/mobile/MobileMorphingComposer.tsx',
+      'components-react/mobile/MobileNewChatSheet.tsx',
       'components-react/mobile/MobileSettingsPage.tsx',
+      'components-react/mobile/MobileWorkspaceShell.tsx',
     ],
   },
   Select: {
@@ -153,7 +163,7 @@ const CONSUMPTION = {
       'components-react/automation/BlueprintLaunchDialog.tsx',
     ],
   },
-  Textarea: { state: 'consumed', consumers: ['components-react/settings/BotManagerView.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/mobile/MobileBotSubpage.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
+  Textarea: { state: 'consumed', consumers: ['components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/mobile/MobileBotSubpage.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
   Badge: {
     state: 'consumed',
     consumers: [
@@ -189,11 +199,6 @@ const CONSUMPTION = {
       'components-react/patterns/ModalShell.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/settings/SettingsModal.tsx',
-      'components-react/automation/BlueprintLaunchDialog.tsx',
-      'components-react/automation/CronJobCreateDialog.tsx',
-      'components-react/automation/CronJobDetailPanel.tsx',
-      'components-react/automation/MobileAutomationScreen.tsx',
-      'components-react/telemetry/TelemetryConsentModal.tsx',
     ],
   },
   Menu: {

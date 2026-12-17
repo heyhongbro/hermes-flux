@@ -3,7 +3,13 @@ import { X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Button } from '../primitives/Button.js';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  type DialogContentProps,
+} from '../primitives/Dialog.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 
 export type ModalShellSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'sheet-xl';
@@ -52,7 +58,10 @@ export interface ModalShellProps {
   readonly bodyClassName?: string;
   readonly bodyDataAttrs?: Record<string, string>;
   readonly contentClassName?: string;
+  readonly overlayClassName?: string;
   readonly contentDataAttrs?: Record<string, string>;
+  readonly hideHeader?: boolean;
+  readonly onEscapeKeyDown?: DialogContentProps['onEscapeKeyDown'];
   readonly 'data-testid'?: string;
   readonly children: React.ReactNode;
 }
@@ -90,7 +99,10 @@ export function ModalShell({
   bodyClassName,
   bodyDataAttrs,
   contentClassName,
+  overlayClassName,
   contentDataAttrs,
+  hideHeader = false,
+  onEscapeKeyDown,
   'data-testid': dataTestId,
   children,
 }: ModalShellProps): React.ReactElement | null {
@@ -156,6 +168,8 @@ export function ModalShell({
       <DialogContent
         portal={portal}
         mobileSheet={mobileSheet}
+        overlayClassName={overlayClassName}
+        onEscapeKeyDown={onEscapeKeyDown}
         data-testid={dataTestId}
         {...contentDataAttrs}
         className={cn(
@@ -165,49 +179,59 @@ export function ModalShell({
           contentClassName,
         )}
       >
-        <div
-          className={cn(
-            'flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-5',
-            scrollableBody && !hasSubHeader && 'border-b border-border-subtle',
-          )}
-        >
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            {leading ? <div className="shrink-0">{leading}</div> : null}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <DialogTitle className="truncate text-section font-semibold text-foreground">
-                  {title}
-                </DialogTitle>
-                {titleMeta}
+        {hideHeader ? (
+          <>
+            <DialogTitle className="sr-only">{title}</DialogTitle>
+            <DialogDescription className="sr-only">
+              {srDescription ?? (typeof description === 'string' ? description : title)}
+            </DialogDescription>
+          </>
+        ) : (
+          <div
+            className={cn(
+              'flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-5',
+              scrollableBody && !hasSubHeader && 'border-b border-border-subtle',
+            )}
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              {leading ? <div className="shrink-0">{leading}</div> : null}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <DialogTitle className="truncate text-section font-semibold text-foreground">
+                    {title}
+                  </DialogTitle>
+                  {titleMeta}
+                </div>
+                {description !== undefined ? (
+                  <DialogDescription className="mt-1 text-caption leading-relaxed text-muted-foreground">
+                    {description}
+                  </DialogDescription>
+                ) : srDescription ? (
+                  <DialogDescription className="sr-only">{srDescription}</DialogDescription>
+                ) : null}
+                {headerExtra ? <div className="mt-2">{headerExtra}</div> : null}
               </div>
-              {description !== undefined ? (
-                <DialogDescription className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                  {description}
-                </DialogDescription>
-              ) : srDescription ? (
-                <DialogDescription className="sr-only">{srDescription}</DialogDescription>
-              ) : null}
-              {headerExtra ? <div className="mt-2">{headerExtra}</div> : null}
             </div>
-          </div>
 
-          {showClose ? (
-            <Tooltip content={closeLabel} placement="bottom">
-              <span className="inline-flex shrink-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={closeDisabled}
-                  aria-label={closeLabel}
-                  onClick={handleCloseClick}
-                >
-                  <X size={14} aria-hidden="true" />
-                </Button>
-              </span>
-            </Tooltip>
-          ) : null}
-        </div>
+            {showClose ? (
+              <Tooltip content={closeLabel} placement="bottom">
+                <span className="inline-flex shrink-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    density={mobileSheet ? 'mobile' : 'desktop'}
+                    disabled={closeDisabled}
+                    aria-label={closeLabel}
+                    onClick={handleCloseClick}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : null}
+          </div>
+        )}
 
         {hasSubHeader ? (
           <div className="shrink-0 border-b border-border-subtle px-5 py-3">{subHeader}</div>

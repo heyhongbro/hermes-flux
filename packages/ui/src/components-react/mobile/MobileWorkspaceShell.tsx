@@ -29,6 +29,9 @@ import {
   X,
 } from 'lucide-react';
 import { t } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import type {
   MobileActionSheetState,
   MobileActionSheetStep,
@@ -693,54 +696,54 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
       ) : null}
 
       {activeSheet ? (
-        <div
-          className="m-sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('mobile.actionSheet.title')}
-          onClick={actions.onCloseActionSheet}
-        >
-          <div className="m-bottom-sheet m-no-swipe" onClick={(e) => e.stopPropagation()}>
-            <div className="m-sheet-handle" aria-hidden="true" />
-            <div className="m-sheet-header">
-              {sheetStep !== 'menu' && !renameMode ? (
-                <button
-                  type="button"
-                  className="m-icon-btn"
-                  aria-label={t('mobile.settings.backAria')}
-                  onClick={() => {
-                    setSheetStep('menu');
-                    setPendingMoveTarget(null);
-                  }}
-                >
-                  <ChevronLeft size={18} />
-                </button>
-              ) : null}
-              <span className="m-sheet-title">
-                {sheetStep === 'confirm-done'
-                  ? t('mobile.actionSheet.confirmDoneTitle')
-                  : sheetStep === 'move-folder'
-                    ? t('mobile.actionSheet.moveFolderTitle')
-                    : sheetStep === 'new-folder'
-                      ? t('mobile.actionSheet.newFolder')
-                      : sheetStep === 'confirm-delete-folder'
-                        ? t('ctx.confirmDeleteFolderTitle')
-                        : activeSheet.title}
-              </span>
-              <button
+        <ModalShell
+          open
+          onOpenChange={(next) => {
+            if (!next) actions.onCloseActionSheet();
+          }}
+          portal
+          mobileSheet
+          maxHeight="none"
+          leading={
+            sheetStep !== 'menu' && !renameMode ? (
+              <Button
                 type="button"
-                className="m-icon-btn"
-                onClick={actions.onCloseActionSheet}
-                aria-label={t('mobile.common.close')}
+                variant="ghost"
+                size="icon-xs"
+                density="mobile"
+                aria-label={t('mobile.settings.backAria')}
+                onClick={() => {
+                  setSheetStep('menu');
+                  setPendingMoveTarget(null);
+                }}
               >
-                <X size={18} />
-              </button>
-            </div>
-
+                <ChevronLeft size={18} />
+              </Button>
+            ) : undefined
+          }
+          title={
+            sheetStep === 'confirm-done'
+              ? t('mobile.actionSheet.confirmDoneTitle')
+              : sheetStep === 'move-folder'
+                ? t('mobile.actionSheet.moveFolderTitle')
+                : sheetStep === 'new-folder'
+                  ? t('mobile.actionSheet.newFolder')
+                  : sheetStep === 'confirm-delete-folder'
+                    ? t('ctx.confirmDeleteFolderTitle')
+                    : activeSheet.title
+          }
+          srDescription={t('mobile.actionSheet.title')}
+          closeAriaLabel={t('mobile.common.close')}
+          data-testid="mobile-action-sheet"
+          contentClassName="m-bottom-sheet m-no-swipe"
+          bodyClassName="p-0"
+          scrollableBody={false}
+        >
             {renameMode ? (
               <div className="m-action-sheet__rename">
-                <input
+                <Input
                   type="text"
+                  density="mobile"
                   className="m-matte-input"
                   value={renameDraft}
                   placeholder={t('mobile.actionSheet.renamePrompt')}
@@ -833,8 +836,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
               </div>
             ) : sheetStep === 'new-folder' ? (
               <div className="m-action-sheet__rename" data-testid="mobile-action-new-folder">
-                <input
+                <Input
                   type="text"
+                  density="mobile"
                   className="m-matte-input"
                   value={folderNameDraft}
                   placeholder={t('ctx.folderNamePrompt')}
@@ -1111,8 +1115,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                 ) : null}
               </div>
             )}
-          </div>
-        </div>
+        </ModalShell>
       ) : null}
     </div>
   );

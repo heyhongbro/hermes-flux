@@ -705,7 +705,7 @@ export const noPrimitiveCssOverride = {
     ctx.codeLines.forEach((line, i) => {
       const withoutNot = line.replace(/:not\([^)]*\)/g, '');
       const hit =
-        /\.hf-apple-switch(?:__thumb)?\b|\.m-toggle-switch(?:__thumb)?\b|\.m-settings-scope-select\b|\[data-atom\s*=|\[\s*role\s*=\s*["']switch["']\s*\]/.test(
+        /\.hf-apple-switch(?:__thumb)?\b|\.m-toggle-switch(?:__thumb)?\b|\.m-settings-scope-select\b|\.m-(?:page-)?sheet-backdrop\b|\[data-atom\s*=|\[\s*role\s*=\s*["']switch["']\s*\]/.test(
           withoutNot,
         );
       if (!hit) return;
@@ -715,7 +715,7 @@ export const noPrimitiveCssOverride = {
         line: i + 1,
         lineIdx: i,
         ruleId: 'visual/no-primitive-css-override',
-        message: '禁止通过 CSS 覆写原语外观（.hf-apple-switch / .m-toggle-switch / [data-atom] / [role="switch"]）：改用原语自身 variant 或 density',
+        message: '禁止通过 CSS 覆写原语/浮层外观（.hf-apple-switch / .m-toggle-switch / .m-settings-scope-select / .m-sheet-backdrop / [data-atom] / [role="switch"]）：改用原语自身 variant 或 density',
         snippet: (ctx.rawLines[i] ?? '').trim().slice(0, 110),
       });
     });
@@ -903,30 +903,30 @@ export const noPrimitiveColorOverride = {
 export const noRawInput = {
   id: 'visual/no-raw-input',
   gate: 'Gate 4',
-  title: '视觉契约 · 新增代码禁止裸写文本/搜索 <input>（必须使用 primitives/Input）',
+  title: '视觉契约 · 禁止裸写文本/搜索 <input>（必须使用 primitives/Input）',
   check(file, ctx) {
     if (!isVisualSurface(file)) return [];
     if (/\.css$/.test(file)) return [];
     if (file === `${PRIMITIVES_PREFIX}Input.tsx` || file === `${PRIMITIVES_PREFIX}Textarea.tsx`) return [];
-    if (!(ctx.addedLines instanceof Set) || ctx.addedLines.size === 0) return [];
 
     const out = [];
-    const re = /<input\b([^>]*)>/g;
+    const re = /<input\b/g;
     let m;
     while ((m = re.exec(ctx.stripped)) !== null) {
-      const attrs = m[1] ?? '';
-      if (/\btype\s*=\s*(?:"(?:file|checkbox|radio|hidden)"|'(?:file|checkbox|radio|hidden)')/i.test(attrs)) {
+      const attrs = readBalancedTagAttrs(ctx.stripped, m.index + m[0].length);
+      const typeAttr = attrs.find((a) => a.name === 'type');
+      const rawType = (typeAttr?.raw ?? '').replace(/^['"]|['"]$/g, '').trim().toLowerCase();
+      if (rawType === 'file' || rawType === 'checkbox' || rawType === 'radio' || rawType === 'hidden') {
         continue;
       }
       const lineNo = lineAt(ctx.stripped, m.index);
-      if (!ctx.addedLines.has(lineNo)) continue;
       if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
       out.push({
         file,
         line: lineNo,
         lineIdx: lineNo - 1,
         ruleId: 'visual/no-raw-input',
-        message: '新增文本/搜索输入禁止裸写 <input>：统一改用 primitives/Input（无框搜索框传 variant="ghost"）',
+        message: '文本/搜索输入禁止裸写 <input>：统一改用 primitives/Input（无框搜索框传 variant="ghost"）',
         snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
       });
     }

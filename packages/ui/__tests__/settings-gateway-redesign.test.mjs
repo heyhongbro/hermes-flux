@@ -18,7 +18,8 @@ import {
   GatewaySettingsPanel,
   GatewayManageSubpage,
   CloudSettingsPanel,
-  SettingsGatewayScopeBar,
+  GatewaySwitcher,
+  GatewayScopeGuard,
   GeneralSettingsPanel,
   NewChatDialog,
   resolveInitialGatewayId,
@@ -513,21 +514,30 @@ test('SettingsModal flat nav, untranslated literal BOT title in zh/en, unknown s
   assert.ok(findAll(view.tree, (n) => n.props?.['data-settings-anchor'] === 'language').length > 0);
 });
 
-test('SettingsGatewayScopeBar renders single-gw passthrough, multi-gw select, offline/connecting/disabled guards', () => {
+test('GatewaySwitcher + GatewayScopeGuard renders single-gw passthrough, multi-gw select, offline/connecting/disabled guards', () => {
   setLocale('zh-CN');
   const calls = [];
   const driver = createReactHookDriver();
 
-  const single = driver.mount(() =>
+  const renderScope = (p) =>
     React.createElement(
-      SettingsGatewayScopeBar,
-      {
-        gateways: [{ id: 'gw-a', name: 'Alpha', url: 'http://127.0.0.1:18642', enabled: true, status: 'connected' }],
-        selectedGatewayId: 'gw-a',
-        onOpenGatewaySettings: () => calls.push('open-gw'),
-      },
-      React.createElement('div', { 'data-testid': 'scope-child' }, 'ok'),
-    ),
+      React.Fragment,
+      null,
+      React.createElement(GatewaySwitcher, { gateways: p.gateways, selectedGatewayId: p.selectedGatewayId, onSelectGateway: p.onSelectGateway, variant: 'bar' }),
+      React.createElement(
+        GatewayScopeGuard,
+        { gateways: p.gateways, selectedGatewayId: p.selectedGatewayId, fillHeight: p.fillHeight, onConnectGateway: p.onConnectGateway, onToggleGatewayEnabled: p.onToggleGatewayEnabled, onOpenGatewaySettings: p.onOpenGatewaySettings },
+        p.child,
+      ),
+    );
+
+  const single = driver.mount(() =>
+    renderScope({
+      gateways: [{ id: 'gw-a', name: 'Alpha', url: 'http://127.0.0.1:18642', enabled: true, status: 'connected' }],
+      selectedGatewayId: 'gw-a',
+      onOpenGatewaySettings: () => calls.push('open-gw'),
+      child: React.createElement('div', { 'data-testid': 'scope-child' }, 'ok'),
+    }),
   );
   assert.equal(findAll(single.tree, (n) => n.props?.['data-testid'] === 'settings-gateway-scope-bar').length, 0);
   assert.equal(findAll(single.tree, (n) => n.props?.['data-testid'] === 'scope-child').length, 1);
@@ -542,26 +552,16 @@ test('SettingsGatewayScopeBar renders single-gw passthrough, multi-gw select, of
   let fillHeight = true;
 
   const multi = driver.mount(() =>
-    React.createElement(
-      SettingsGatewayScopeBar,
-      {
-        gateways,
-        selectedGatewayId: selectedId,
-        fillHeight,
-        onSelectGateway: (id) => {
-          calls.push(['select', id]);
-          selectedId = id;
-        },
-        onConnectGateway: (id) => {
-          calls.push(['connect', id]);
-        },
-        onToggleGatewayEnabled: (id, en) => {
-          calls.push(['enable', id, en]);
-        },
-        onOpenGatewaySettings: () => calls.push(['open-gw']),
-      },
-      React.createElement('div', { 'data-testid': 'scope-child' }, 'child'),
-    ),
+    renderScope({
+      gateways,
+      selectedGatewayId: selectedId,
+      fillHeight,
+      onSelectGateway: (id) => { calls.push(['select', id]); selectedId = id; },
+      onConnectGateway: (id) => { calls.push(['connect', id]); },
+      onToggleGatewayEnabled: (id, en) => { calls.push(['enable', id, en]); },
+      onOpenGatewaySettings: () => calls.push(['open-gw']),
+      child: React.createElement('div', { 'data-testid': 'scope-child' }, 'child'),
+    }),
   );
 
   const selectNode = multi.findComponents((c) => c.props?.id === 'settings-gateway-scope-select')[0];
@@ -860,7 +860,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   // Open target dropdown
   findAll(sheet.tree, (n) => n.props?.className === 'm-target-pill')[0].props.onClick();
   sheet.rerender();
-  const dropItems = findAll(sheet.tree, (n) => n.props?.className === 'm-target-dropdown__item');
+  const dropItems = findAll(sheet.tree, (n) => n.props?.['data-newchat-target-item'] === 'true');
   assert.equal(dropItems.length, 3, 'all profiles across gateways appear flat in mobile dropdown');
   // Option 1A 排序：gw-a 在前，gw-b 内按显示名字母顺序 Beta 2 在 Beta Bot 之前
   dropItems[2].props.onClick();
@@ -869,13 +869,13 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   mobStep = 'group-members';
   sheet.rerender();
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gateway-select').length, 0);
-  const memberRows = findAll(sheet.tree, (n) => n.props?.className === 'm-member-pick-row');
+  const memberRows = findAll(sheet.tree, (n) => n.props?.['data-newchat-member-row'] === 'true');
   assert.equal(memberRows.length, 3);
   memberRows[2].props.onClick();
   sheet.rerender();
   assert.deepEqual(mobGroupChanges[0], [['beta-bot'], 'gw-b']);
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gw-hint').length, 1);
-  assert.equal(findAll(sheet.tree, (n) => n.props?.className === 'm-member-pick-row')[0].props.disabled, true);
+  assert.equal(findAll(sheet.tree, (n) => n.props?.['data-newchat-member-row'] === 'true')[0].props.disabled, true);
 
   // MobileBotHubScreen multi-gateway roster filter
   const hubHtml = renderToStaticMarkup(
@@ -1025,18 +1025,14 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   );
   assert.equal(findAll(noCrud.tree, (n) => n.props?.['data-testid'] === 'gateway-add-btn').length, 0);
 
-  // SettingsGatewayScopeBar with missing selectedGatewayId -> falls back to gateways[0] & renderValue('missing')
+  // GatewaySwitcher + GatewayScopeGuard with missing selectedGatewayId -> falls back to gateways[0] & renderValue('missing')
   const scopeMissing = driver.mount(() =>
-    React.createElement(
-      SettingsGatewayScopeBar,
-      {
-        gateways: gws,
-        selectedGatewayId: 'non-existent',
-        onSelectGateway: () => {},
-        onOpenGatewaySettings: () => {},
-      },
-      React.createElement('span', null, 'child'),
-    ),
+    React.createElement(GatewaySwitcher, {
+      gateways: gws,
+      selectedGatewayId: 'non-existent',
+      onSelectGateway: () => {},
+      variant: 'bar',
+    }),
   );
   const sel = scopeMissing.findComponents((c) => c.props?.id === 'settings-gateway-scope-select')[0];
   assert.ok(sel.props.renderValue('non-existent'));

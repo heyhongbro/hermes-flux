@@ -1226,7 +1226,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     expression: `(() => {
       const sheet = document.querySelector('[data-testid="mobile-model-picker-sheet"]');
       const track = document.querySelector('.m-shell__track');
-      const box = sheet?.querySelector('.m-bottom-sheet');
+      const box = sheet?.matches('.m-bottom-sheet') ? sheet : sheet?.querySelector('.m-bottom-sheet');
       const rBox = box?.getBoundingClientRect();
       const opts = Array.from(sheet?.querySelectorAll('.m-sheet-option') || []).map((el) => {
         const r = el.getBoundingClientRect();
