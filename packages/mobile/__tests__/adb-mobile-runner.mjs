@@ -723,6 +723,7 @@ async function runRelayWebViewE2E(deviceId) {
 
     // 3. Verify Mobile Settings -> Grouped Devices UI & 409 DEVICE_ID_CONFLICT -> reauthorizeThisDevice recovery
     const gatewayId = `relay_${stack.instanceId}`;
+    console.log('  [3a] returning to mobile home from stage...');
     await cdpClient.evalExpr(`window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }))`);
     await waitForCondition(
       cdpClient,
@@ -737,6 +738,7 @@ async function runRelayWebViewE2E(deviceId) {
       'mobile settings open for devices check',
       10_000,
     );
+    console.log('  [3b] opening gateway settings & grouped devices subpage...');
     await clickSelector(cdpClient, '[data-testid="mobile-settings-row-gateway"]');
     await waitForCondition(
       cdpClient,
@@ -765,6 +767,7 @@ async function runRelayWebViewE2E(deviceId) {
       10_000,
     );
 
+    console.log('  [3c] disconnecting & triggering 409 DEVICE_ID_CONFLICT re-authorization...');
     stack.seedDeviceIdConflict(oldDeviceId);
     const authBeforeConflict = stack.getStats().deviceAuthCalls;
     await clickSelector(cdpClient, `[data-testid="gateway-manage-btn-${gatewayId}"]`);
@@ -775,6 +778,12 @@ async function runRelayWebViewE2E(deviceId) {
       10_000,
     );
     await clickSelector(cdpClient, '[data-testid="gateway-manage-disconnect-btn"]');
+    await waitForCondition(
+      cdpClient,
+      `!document.querySelector('[data-testid="gateway-manage-disconnect-btn"]')`,
+      'gateway manage disconnect button cleared after disconnect',
+      10_000,
+    );
     await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
     await waitForCondition(
       cdpClient,
@@ -798,6 +807,7 @@ async function runRelayWebViewE2E(deviceId) {
       'Android 409 DEVICE_ID_CONFLICT must stop retry loop after 1 attempt',
     );
 
+    console.log('  [3d] clicking re-authorize & verifying rotated deviceId + active relay...');
     await clickSelector(cdpClient, '[data-testid="relay-reauthorize-device-btn"]');
     await waitForCondition(
       cdpClient,
@@ -813,6 +823,7 @@ async function runRelayWebViewE2E(deviceId) {
     assert.equal(rotatedDev.platform, 'android');
     assert.equal(rotatedDev.osMajor, expectedOsMajor);
 
+    console.log('  [3e] closing settings & sending post-reauth chat prompt...');
     await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');
     await waitForCondition(
       cdpClient,
