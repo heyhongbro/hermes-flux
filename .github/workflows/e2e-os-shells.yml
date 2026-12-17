@@ -2,9 +2,9 @@ name: E2E OS Shells (Desktop, Android, iOS)
 
 on:
   push:
-    branches: [main, 'dev/**']
+    branches: [main, 'dev/**', 'feat/relay']
   pull_request:
-    branches: [main, 'dev/**']
+    branches: [main, 'dev/**', 'feat/relay']
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
@@ -87,6 +87,7 @@ jobs:
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-os-locale-e2e.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-crud-e2e.mjs
 
       - name: Run Electron Relay-Only E2E (Windows)
         if: matrix.os == 'windows-latest'
@@ -99,6 +100,10 @@ jobs:
       - name: Run Electron Telemetry Smoke E2E (Windows)
         if: matrix.os == 'windows-latest'
         run: node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
+
+      - name: Run Electron CRUD Smoke E2E (Windows)
+        if: matrix.os == 'windows-latest'
+        run: node scripts/e2e/run-electron-crud-e2e.mjs
 
   electron-macos:
     name: Relay E2E · Electron (macos-latest)
@@ -144,6 +149,7 @@ jobs:
           node scripts/e2e/run-electron-relay-e2e.mjs
           node scripts/e2e/run-electron-os-locale-e2e.mjs
           node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
+          node scripts/e2e/run-electron-crud-e2e.mjs
 
   android-emulator:
     name: Relay E2E · Android Emulator (WebView CDP)

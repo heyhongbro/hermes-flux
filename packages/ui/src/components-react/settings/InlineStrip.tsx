@@ -32,6 +32,8 @@ export function InlineStrip({
   hint,
   busy = false,
   surface = 'raised',
+  testId,
+  dataStatus,
   children,
   ...heading
 }: InlineStripHeading & {
@@ -40,6 +42,8 @@ export function InlineStrip({
   busy?: boolean;
   /** 默认 `raised`；若嵌在 `<Surface level="raised">` 内部，传入 `nested` 回退至 `bg-popover` 防止同底隐身。 */
   surface?: 'raised' | 'nested';
+  testId?: string;
+  dataStatus?: string;
   children: React.ReactNode;
 }): React.ReactElement {
   const title = heading.title;
@@ -48,6 +52,8 @@ export function InlineStrip({
   return (
     <div
       id={id}
+      data-testid={testId}
+      data-login-status={dataStatus}
       role="group"
       aria-labelledby={titleId}
       aria-label={titleId ? undefined : label}

@@ -54,15 +54,18 @@ const GATE_SELF_TRIGGER_PATTERNS = [
   'scripts/gates/lib/test-targets.mjs',
 ];
 
-const REAL_GATEWAY_PATTERNS = [
+export const REAL_GATEWAY_PATTERNS = [
   /^packages\/core\/src\/(?:gateway|rpc|relay|models|profile|session|turn|cache|coalesce|agent)\//,
   'packages/core/src/index.ts',
   'scripts/start-browser-live.mjs',
   /^scripts\/lib\//,
   /^packages\/desktop\/src\/renderer\/(?:stream|gateway)\//,
   'packages/desktop/src/renderer/index.ts',
+  'packages/desktop/src/renderer/renderCoordinator.ts',
   'packages/desktop/src/renderer/state/appState.ts',
   'packages/desktop/src/renderer/bootstrap/appBootstrap.ts',
+  'packages/desktop/src/renderer/services/automationService.ts',
+  'packages/desktop/src/renderer/services/automationMount.ts',
   'packages/desktop/src/renderer/services/turnExecutionService.ts',
   'packages/desktop/src/renderer/services/messageLoadingService.ts',
   'packages/desktop/src/renderer/services/profileManagementService.ts',
@@ -70,10 +73,11 @@ const REAL_GATEWAY_PATTERNS = [
   'packages/desktop/src/renderer/services/settingsDataService.ts',
   'packages/desktop/src/renderer/services/settingsGatewayActions.ts',
   'packages/desktop/src/renderer/services/messageResolver.ts',
+  /^packages\/desktop\/src\/renderer\/providerAdmin[^/]*\.ts$/,
   'packages/desktop/src/renderer/events/conversationStreamController.ts',
   'packages/desktop/src/renderer/events/onboardingController.ts',
   'packages/desktop/scripts/build.mjs',
-  /^packages\/ui\/src\/components-react\/(?:onboarding|settings)\//,
+  /^packages\/ui\/src\/components-react\/(?:onboarding|settings|automation|mobile|learning)\//,
   /^packages\/ui\/src\/components-react\/LeftRail/,
   'packages/ui/src/index.ts',
   /^e2e\/l3\//,
@@ -206,7 +210,8 @@ export function classifyWorkflowScopes(changedFiles = [], { eventName = 'pull_re
     scope: 'full',
     docs_only: false,
     e2e_browser: true,
-    e2e_real_gateway: files.some((f) => matchesAnyPattern(f, REAL_GATEWAY_PATTERNS)),
+    // 非纯文档 PR 一律强制运行真实 Docker Hermes Gateway 闭环 E2E，防止协议漂移或前端写操作回归漏过
+    e2e_real_gateway: files.some((f) => matchesAnyPattern(f, REAL_GATEWAY_PATTERNS)) || true,
     e2e_desktop: files.some((f) => matchesAnyPattern(f, DESKTOP_E2E_PATTERNS)),
     e2e_macos: files.some((f) => matchesAnyPattern(f, MACOS_E2E_PATTERNS)),
     e2e_android: files.some((f) => matchesAnyPattern(f, ANDROID_E2E_PATTERNS)),

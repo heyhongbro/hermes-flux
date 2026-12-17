@@ -1330,9 +1330,9 @@ if (typeof window !== 'undefined') {
 function bindEvents(): void {
   fileViewerService.bindEvents();
   conversationStreamController.bindDomEvents();
+  modalInteractionController.bindDomEvents();
   if (renderCoordinator.isMobileShellActive()) return;
   onboardingController.bindDomEvents();
-  modalInteractionController.bindDomEvents();
   inputDockController.bindDomEvents();
   const attachBtn = document.getElementById('dock-attach-file-btn');
   if (attachBtn) attachBtn.onclick = () => inputDockController.openBrowserFilePicker();

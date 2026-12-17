@@ -54,6 +54,7 @@
     "test:e2e:l3:real": "node e2e/l3/run-l3.mjs --project=real-gateway",
     "test:e2e:relay:browser": "node e2e/l3/run-l3.mjs --project=desktop 09-relay-e2e-clients.spec.mjs",
     "test:e2e:relay:electron": "node scripts/e2e/run-electron-relay-e2e.mjs",
+    "test:e2e:crud:electron": "node scripts/e2e/run-electron-crud-e2e.mjs",
     "test:e2e:relay:android": "node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e",
     "lint": "echo 'Checking monorepo lint...'",
     "typecheck": "tsc --build packages/core/tsconfig.json packages/ui/tsconfig.json && tsc --project packages/desktop/tsconfig.json --noEmit && tsc --project packages/mobile/tsconfig.json --noEmit",

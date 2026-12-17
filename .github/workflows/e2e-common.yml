@@ -2,9 +2,9 @@ name: E2E Common (Browser & Real Gateway)
 
 on:
   push:
-    branches: [main, 'dev/**']
+    branches: [main, 'dev/**', 'feat/relay']
   pull_request:
-    branches: [main, 'dev/**']
+    branches: [main, 'dev/**', 'feat/relay']
   workflow_dispatch:
 
 permissions:
@@ -82,6 +82,9 @@ jobs:
         run: npx playwright install-deps chromium
 
       - name: Run L3 headless UI & Relay browser suite
+        env:
+          FLUX_L3_MIN_PASSED: '25'
+          FLUX_L3_MAX_SKIPPED: '5'
         run: npm run test:e2e:l3
 
       - name: Upload Playwright L3 report & traces
@@ -167,6 +170,9 @@ jobs:
       - name: Build packages & renderer
         run: npm run build
 
+      - name: Build mobile assets
+        run: npm run build:mobile:assets
+
       - id: pw-ver
         name: Resolve Playwright version
         run: node -e "const fs=require('fs');const pkg=JSON.parse(fs.readFileSync('package-lock.json','utf8'));const v=pkg.packages?.['node_modules/@playwright/test']?.version||'1';fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\n');"
@@ -251,6 +257,8 @@ jobs:
           E2E_REAL_GATEWAY_USER: admin
           E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
           E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
+          FLUX_L3_MIN_PASSED: '3'
+          FLUX_L3_MAX_SKIPPED: '0'
         run: npm run test:e2e:l3:real
 
       - name: Run 22-Method Live Gateway RPC Suite against Docker Hermes Gateway (Zero Skip)

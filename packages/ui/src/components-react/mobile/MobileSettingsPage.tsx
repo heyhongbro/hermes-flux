@@ -486,7 +486,7 @@ export function MobileSettingsPage({
   );
 
   const handleRenameProject = async (projectId: string): Promise<void> => {
-    if (!settingsActions.onUpdateProject || projectBusy || snapshot.gateway.status !== 'connected') {
+    if (!settingsActions.onUpdateProject || projectBusy || !isSelectedSettingsGatewayConnected(snapshot)) {
       return;
     }
     const cleanName = editingProjectName.trim();
@@ -512,7 +512,7 @@ export function MobileSettingsPage({
   };
 
   const handleDeleteProject = async (projectId: string): Promise<void> => {
-    if (!settingsActions.onDeleteProject || projectBusy || snapshot.gateway.status !== 'connected') {
+    if (!settingsActions.onDeleteProject || projectBusy || !isSelectedSettingsGatewayConnected(snapshot)) {
       return;
     }
     setProjectBusy(true);

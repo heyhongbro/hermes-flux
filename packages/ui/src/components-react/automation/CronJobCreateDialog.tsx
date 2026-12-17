@@ -29,6 +29,7 @@ export interface CronJobCreateFormProps {
   readonly editingJob?: CronJobItem | null;
   readonly mobile?: boolean;
   readonly onCancel: () => void;
+  readonly onSuccess?: () => void;
   readonly onSubmit: (draft: CronJobCreateDraft) => Promise<AutomationMutationResult>;
   readonly onNotify: (message: string) => void;
 }
@@ -39,6 +40,7 @@ export function CronJobCreateForm({
   editingJob,
   mobile = false,
   onCancel,
+  onSuccess,
   onSubmit,
   onNotify,
 }: CronJobCreateFormProps): React.ReactElement {
@@ -97,7 +99,7 @@ export function CronJobCreateForm({
             name: name.trim(),
           }),
         );
-        onCancel();
+        (onSuccess ?? onCancel)();
       } else {
         setSubmitError(res.message || t('settings.loadFailed'));
       }

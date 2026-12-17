@@ -77,7 +77,7 @@ export async function prefillDesktopAutomationCommand(options: {
 function buildSnapshotFingerprint(snapshot: AutomationDashboardSnapshot): string {
   const jobsSig =
     snapshot.jobsState.status === 'ready'
-      ? `ready:${snapshot.jobsState.data.length}:${snapshot.jobsState.data.map((j) => `${j.jobId}:${j.status}:${j.nextRunAt ?? ''}:${j.lastRunAt ?? ''}`).join('|')}`
+      ? `ready:${snapshot.jobsState.data.length}:${snapshot.jobsState.data.map((j) => `${j.jobId}:${j.name}:${j.schedule}:${j.enabled ? '1' : '0'}:${j.status}:${j.lastError ?? ''}:${j.nextRunAt ?? ''}:${j.lastRunAt ?? ''}`).join('|')}`
       : snapshot.jobsState.status === 'error'
         ? `err:${snapshot.jobsState.message}`
         : snapshot.jobsState.status;
@@ -86,7 +86,7 @@ function buildSnapshotFingerprint(snapshot: AutomationDashboardSnapshot): string
       ? `ready:${snapshot.blueprintsState.data.length}:${snapshot.blueprintsState.warning ?? ''}`
       : snapshot.blueprintsState.status;
   const runSig = Object.entries(snapshot.runStatesByJobId)
-    .map(([id, run]) => `${id}:${run.phase}:${run.updatedAtMs}`)
+    .map(([id, run]) => `${id}:${run.phase}:${run.updatedAtMs}:${run.message ?? ''}`)
     .join(',');
   const profileSig = snapshot.profiles.map((p) => `${p.id}:${p.displayName}:${p.avatar ?? ''}`).join(',');
   const gwSig = (snapshot.gateways ?? [])

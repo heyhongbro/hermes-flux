@@ -968,6 +968,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       if (mobileHost) {
         activeMobile.renderMobileShell(mobileHost);
       }
+      deps.modalInteractionController.updateModals(root);
       if (shouldArmPostRenderPin) {
         armedPostRenderPin = armPostRenderPinAnchor();
       }

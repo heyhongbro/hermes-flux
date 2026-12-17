@@ -200,6 +200,7 @@ export function AddProviderDialog({
   const keyMissing = !isEditing && draft.apiKey.kind !== 'set';
   const noBotsSelected = !isEditing && bots.length > 0 && form.selectedProfiles.length === 0;
   const busy = snapshot.providerAdminBusy;
+  const loginInFlight = Boolean(login && (login.pending || login.status === 'pending'));
   const disabled = busy || form.savePending;
   const saveDisabled =
     disabled
@@ -294,6 +295,7 @@ export function AddProviderDialog({
       portal={false}
       size="xl"
       maxHeight="md"
+      data-testid="provider-add-dialog"
       title={isEditing ? t('settings.editTitle') : t('settings.addTitle')}
       srDescription={headerHint}
       subHeader={
@@ -312,8 +314,8 @@ export function AddProviderDialog({
               }
             }}
             options={[
-              { value: 'subscription', label: t('settings.addTabSubscription'), icon: <User size={14} /> },
-              { value: 'custom', label: t('settings.addTabCustom'), icon: <Server size={14} /> },
+              { value: 'subscription', label: t('settings.addTabSubscription'), icon: <User size={14} />, testId: 'provider-tab-subscription' },
+              { value: 'custom', label: t('settings.addTabCustom'), icon: <Server size={14} />, testId: 'provider-tab-custom' },
             ]}
           />
         )
@@ -349,12 +351,13 @@ export function AddProviderDialog({
       footer={
         tab === 'custom' ? (
           <>
-            <Button variant="ghost" size="sm" type="button" onClick={closeWithCleanup}>
+            <Button variant="ghost" size="sm" type="button" data-testid="provider-cancel-btn" onClick={closeWithCleanup}>
               {t('settings.cancel')}
             </Button>
             <Button
               size="sm"
               type="button"
+              data-testid="provider-save-btn"
               disabled={saveDisabled}
               onClick={() => { void save(); }}
             >
@@ -370,7 +373,12 @@ export function AddProviderDialog({
                 <LoginPanel
                   state={login}
                   onCancel={() => oauthRef.current?.dispose()}
-                  onCopy={(text) => { void actionsRef.current.onCopy(text); }}
+                  onDismiss={() => oauthRef.current?.clear()}
+                  onCopy={(text) => {
+                    void Promise.resolve(actionsRef.current.onCopy(text)).then((ok) => {
+                      if (ok) actionsRef.current.onNotify(t('toast.copied'));
+                    });
+                  }}
                 />
               ) : null}
               <LoadBoundary
@@ -405,7 +413,12 @@ export function AddProviderDialog({
                                   variant="ghost"
                                   size="sm"
                                   type="button"
-                                  onClick={() => { void actionsRef.current.onCopy(row.cliCommand!); }}
+                                  data-testid={`provider-sub-copy-${row.id}`}
+                                  onClick={() => {
+                                    void Promise.resolve(actionsRef.current.onCopy(row.cliCommand!)).then((ok) => {
+                                      if (ok) actionsRef.current.onNotify(t('toast.copied'));
+                                    });
+                                  }}
                                 >
                                   {t('settings.loginCopyCommand')}
                                 </Button>
@@ -415,7 +428,8 @@ export function AddProviderDialog({
                             <Button
                               size="sm"
                               type="button"
-                              disabled={Boolean(login) || busy}
+                              data-testid={`provider-sub-login-${row.id}`}
+                              disabled={loginInFlight || busy}
                               onClick={() => { void oauthRef.current?.start(row.id); }}
                             >
                               {t('settings.providerLogin')}
@@ -497,6 +511,7 @@ export function AddProviderDialog({
                         variant="ghost"
                         size="icon-xs"
                         type="button"
+                        data-testid="provider-toggle-key-btn"
                         aria-label={showKey ? t('settings.customEndpointKeyHide') : t('settings.customEndpointKeyShow')}
                         onClick={() => setShowKey((prev) => !prev)}
                         className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -509,6 +524,7 @@ export function AddProviderDialog({
                     <Button
                       variant="outline"
                       type="button"
+                      data-testid="provider-clear-key-btn"
                       className="shrink-0 whitespace-nowrap"
                       onClick={() => dispatch({ type: 'field', patch: { apiKey: { kind: 'clear' } } })}
                     >
@@ -518,6 +534,7 @@ export function AddProviderDialog({
                   <Button
                     variant="outline"
                     type="button"
+                    data-testid="provider-probe-btn"
                     className="shrink-0 whitespace-nowrap"
                     disabled={disabled || form.probePending || !draft.baseUrl.trim()}
                     onClick={() => { void probe(); }}

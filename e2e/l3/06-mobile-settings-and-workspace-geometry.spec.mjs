@@ -43,11 +43,18 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
     });
     gwB = await createEphemeralGateway({ tag: 'MobB' });
     cloud = await createEphemeralCloudPlane();
+  });
+
+  test.beforeEach(async () => {
     live = await startEphemeralBrowserLive({ controlPlaneUrl: cloud.baseUrl });
   });
 
-  test.afterAll(async () => {
+  test.afterEach(async () => {
     await live?.close();
+    live = null;
+  });
+
+  test.afterAll(async () => {
     await gwA?.close();
     await gwB?.close();
     await cloud?.close();

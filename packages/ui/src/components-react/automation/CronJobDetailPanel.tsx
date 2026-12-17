@@ -230,12 +230,13 @@ export function CronJobDetailPanel({
               ) : null}
               <span className="truncate text-aux text-foreground">{runBannerLabel}</span>
             </div>
-            {isRunningNow && onCancelRun && runState.sessionId && runState.admissionId ? (
+            {isRunningNow && onCancelRun && (runState.sessionId || runState.admissionId) ? (
               <Button
                 type="button"
                 variant="outline"
                 size="xs"
                 density={density}
+                data-testid="cron-detail-cancel-run-btn"
                 onClick={() => {
                   void onCancelRun(job);
                 }}

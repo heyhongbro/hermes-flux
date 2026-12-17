@@ -214,6 +214,7 @@ export interface OAuthLoginCoordinatorDeps<TTimer = ReturnType<typeof setTimeout
 
 export interface OAuthLoginCoordinator {
   start(providerId: string): Promise<void>;
+  clear(): void;
   dispose(): void;
 }
 
@@ -243,6 +244,13 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
   const emit = (next: LoginState | null): void => {
     activeState = next;
     deps.onStateChange(next);
+  };
+
+  const clear = (): void => {
+    epoch += 1;
+    clearTimer();
+    pendingSessionId = '';
+    if (activeState !== null) emit(null);
   };
 
   const dispose = (): void => {
@@ -296,6 +304,15 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
   const start = async (providerId: string): Promise<void> => {
     dispose();
     const runEpoch = epoch;
+    emit({
+      providerId,
+      sessionId: '',
+      userCode: '',
+      verificationUrl: '',
+      status: 'pending',
+      message: '',
+      pending: true,
+    });
     let result: Awaited<ReturnType<SettingsActions['onStartLogin']>>;
     try {
       result = await deps.onStartLogin(providerId);
@@ -345,5 +362,5 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
     void poll(providerId, sid, runEpoch);
   };
 
-  return { start, dispose };
+  return { start, clear, dispose };
 }

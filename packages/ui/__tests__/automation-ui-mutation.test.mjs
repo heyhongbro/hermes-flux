@@ -1161,3 +1161,47 @@ test('MobileWorkspaceShell effects, swipe locks & MobileHomeScreen fallback/hub 
   }
 });
 
+test('CronJobCreateForm invokes onSuccess (not onCancel) on edit submit and avoids blank mobile overlay', async () => {
+  setLocale('zh-CN');
+  const d = createHookDriver({ shallowComponents: [Select] });
+  const cancels = [];
+  const successes = [];
+  const v = d.mount(() =>
+    React.createElement(CronJobCreateForm, {
+      profiles: [{ id: 'default', displayName: 'Default' }],
+      editingJob: makeJob({ jobId: 'm-edit-1', name: 'Old Name', promptFull: 'Original prompt' }),
+      mobile: true,
+      onCancel: () => cancels.push('cancel'),
+      onSuccess: () => successes.push('success'),
+      onSubmit: async () => ({ ok: true }),
+      onNotify: () => {},
+    }),
+  );
+  const form = collect(v.tree, (n) => n.type === 'form')[0];
+  await form.props.onSubmit({ preventDefault: () => {} });
+  assert.deepEqual(successes, ['success']);
+  assert.deepEqual(cancels, []);
+  v.unmount();
+
+  const dMob = createHookDriver({ shallowComponents: [Select, CronJobCreateForm] });
+  const overlayChanges = [];
+  const vMob = dMob.mount(() =>
+    React.createElement(MobileAutomationScreen, {
+      snapshot: makeSnapshot({
+        jobsState: {
+          status: 'ready',
+          data: [makeJob({ jobId: 'job-edit-1', profile: 'default', name: 'Mob Job' })],
+        },
+      }),
+      actions: makeActions({ onUpdateJob: async () => ({ ok: true }) }),
+      overlay: { kind: 'edit', jobKey: 'default::job-edit-1' },
+      onChangeOverlay: (next) => overlayChanges.push(next),
+    }),
+  );
+  const mobForm = collect(vMob.tree, (n) => n.type === CronJobCreateForm)[0];
+  assert.ok(mobForm && typeof mobForm.props?.onSuccess === 'function', 'mobile edit form must wire onSuccess callback');
+  mobForm.props.onSuccess();
+  assert.deepEqual(overlayChanges, [null]);
+  vMob.unmount();
+});
+
