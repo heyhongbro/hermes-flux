@@ -384,7 +384,8 @@ test('createMobileRelayAccountService covers secretStore empty keys, missing cry
       secretStore: createMemorySecretStore(),
       accountClient: createMockAccountClient(),
     });
-    await assert.rejects(() => svcNoCrypto.getStatus(), /WebCrypto getRandomValues is unavailable/);
+    const loginRes = await svcNoCrypto.login({ email: 'a@b.com', password: 'pw' });
+    assert.match(String(loginRes.error || loginRes.status?.error || ''), /WebCrypto getRandomValues is unavailable/);
   } finally {
     if (cryptoDesc) Object.defineProperty(globalThis, 'crypto', cryptoDesc);
   }

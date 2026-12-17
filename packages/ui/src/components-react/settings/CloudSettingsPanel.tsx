@@ -6,6 +6,7 @@ import {
   EyeOff,
   Globe,
   KeyRound,
+  Laptop,
   LogOut,
   Pencil,
   Plus,
@@ -15,6 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
@@ -23,13 +25,14 @@ import { CloudBindGatewaySection } from './CloudBindGatewaySection.js';
 import { SettingField, SettingInset, SettingRow, SettingSection, SettingTwoColumn } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { CloudInstanceRoutesEditor } from './CloudInstanceRoutesEditor.js';
-import type {
-  RelayAccountInstanceView,
-  RelayAccountSnapshot,
-  RelayBindingCodeView,
-  SettingsActions,
-  SettingsGatewayItem,
-  SettingsSnapshot,
+import {
+  groupRelayDevices,
+  type RelayAccountInstanceView,
+  type RelayAccountSnapshot,
+  type RelayBindingCodeView,
+  type SettingsActions,
+  type SettingsGatewayItem,
+  type SettingsSnapshot,
 } from './settingsModel.js';
 
 const OTP_LENGTH = 6;
@@ -841,9 +844,26 @@ export function CloudSettingsPanel({
         ) : null}
 
         {panelError || relay.error ? (
-          <p className="text-caption text-destructive" data-testid="cloud-panel-error">
-            {panelError || relay.error}
-          </p>
+          <div className="flex flex-col gap-2" data-testid="cloud-panel-error">
+            <p className="text-caption text-destructive">{panelError || relay.error}</p>
+            {isRelayDeviceIdentityError(panelError || relay.error) && actions.onRelayReauthorizeDevice ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border-subtle bg-card px-3 py-2">
+                <p className="text-caption text-muted-foreground">
+                  {t('settings.cloudDeviceIdentityConflictDesc')}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={Boolean(relay.busy)}
+                  data-testid="relay-reauthorize-device-btn"
+                  onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                >
+                  {relay.busy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </SettingSection>
 
@@ -1154,19 +1174,30 @@ export function CloudSettingsPanel({
           </p>
         ) : (
           <div className="flex flex-col" data-testid="cloud-device-list">
-            {devices.map((device) => {
+            {(() => {
+              const grouped = groupRelayDevices(devices, relay.instances);
+              return [...grouped.active, ...grouped.revoked];
+            })().map((device) => {
               const isCurrent = Boolean(relay.deviceId && device.deviceId === relay.deviceId);
               const isRevoked = Boolean(device.revokedAtMs);
               const isConfirmingRevoke = confirmRevokeDeviceId === device.deviceId;
               const seenText = formatRelativeSeen(device.lastSeenMs ?? device.createdAtMs, nowMs);
+              const gatewaysText = device.instanceNames.length > 0 ? device.instanceNames.join(', ') : '';
               return (
                 <div
-                  key={`${device.instanceId ?? ''}:${device.deviceId}`}
+                  key={device.deviceId}
                   data-testid={`cloud-device-${device.deviceId}`}
                   className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle py-3"
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      {device.platform === 'ios' || device.platform === 'android' || device.platform === 'mobile' ? (
+                        <Smartphone size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                      ) : device.platform === 'web' ? (
+                        <Globe size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                      ) : (
+                        <Laptop size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                      )}
                       <span className="truncate text-body font-medium text-foreground">{device.label}</span>
                       {isCurrent ? (
                         <Badge variant="secondary">{t('settings.cloudDeviceCurrentBadge')}</Badge>
@@ -1175,8 +1206,8 @@ export function CloudSettingsPanel({
                         <Badge variant="outline">{t('settings.cloudDeviceRevokedBadge')}</Badge>
                       ) : null}
                     </div>
-                    <div className="flex flex-wrap items-center gap-3 font-code text-micro text-muted-foreground">
-                      <span>{device.deviceId}</span>
+                    <div className="flex flex-wrap items-center gap-3 text-micro text-muted-foreground">
+                      {gatewaysText ? <span>{t('settings.cloudDeviceGatewaysLabel', { gateways: gatewaysText })}</span> : null}
                       {seenText ? <span>{t('settings.cloudDeviceLastSeen', { time: seenText })}</span> : null}
                     </div>
                   </div>

@@ -188,6 +188,11 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   relayRevokeDevice?: (input: {
     deviceId: string;
   }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
+  relayReauthorizeDevice?: () => Promise<{
+    ok: boolean;
+    status?: import('../main/relayAccountService.js').RelayAccountStatusView;
+    error?: string;
+  }>;
   relayLogout?: () => Promise<{ ok: boolean }>;
   relayRefreshInstances?: () => Promise<{
     ok: boolean;
@@ -299,6 +304,7 @@ const bridge: HermesDesktopBridge = {
   relayUpsertDirectInstance: (input) => ipcRenderer.invoke('relay:upsert-direct-instance', input),
   relayUnbindInstance: (input) => ipcRenderer.invoke('relay:unbind-instance', input),
   relayRevokeDevice: (input) => ipcRenderer.invoke('relay:revoke-device', input),
+  relayReauthorizeDevice: () => ipcRenderer.invoke('relay:reauthorize-device'),
   relayLogout: () => ipcRenderer.invoke('relay:account-logout'),
   relayRefreshInstances: () => ipcRenderer.invoke('relay:refresh-instances'),
   relayConnectInstance: (input) => ipcRenderer.invoke('relay:connect-instance', input),

@@ -14,7 +14,12 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { classifyConnectionError, convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
+import {
+  classifyConnectionError,
+  convertWsToHttpUrl,
+  detectWebsocketScheme,
+  isRelayDeviceIdentityError,
+} from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
@@ -586,15 +591,28 @@ export function GatewayManageSubpage({
                 {t('settings.gatewayDisconnectBtn')}
               </Button>
             ) : isEnabled && gateway.status === 'auth_error' ? (
-              <Button
-                type="button"
-                variant="default"
-                size="xs"
-                className="hf-press"
-                onClick={onOpenCredentials}
-              >
-                {t('settings.gatewayEnterCredentials')}
-              </Button>
+              isRelayDeviceIdentityError(gateway.error) && actions.onRelayReauthorizeDevice ? (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  className="hf-press"
+                  data-testid="relay-reauthorize-device-btn"
+                  onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                >
+                  {t('settings.cloudDeviceReauthorizeBtn')}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  className="hf-press"
+                  onClick={onOpenCredentials}
+                >
+                  {t('settings.gatewayEnterCredentials')}
+                </Button>
+              )
             ) : isEnabled && gateway.status !== 'connected' && actions.onConnectGatewayInstance ? (
               <Button
                 type="button"

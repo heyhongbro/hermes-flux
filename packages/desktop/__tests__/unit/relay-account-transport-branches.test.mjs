@@ -412,3 +412,88 @@ test('relayAccountService branches: pins, OTP challenge, route updates, upsertDi
   assert.equal((await svc.logout()).ok, true);
   assert.ok(sid4 > 0);
 });
+
+test('relayAccountService per-userId identity isolation, v1 adoption, real device label with OS, and reauthorizeThisDevice', async () => {
+  const store = createMemorySecretStore();
+  const registeredCalls = [];
+  const mockClient = {
+    async login({ email }) {
+      return {
+        sessionToken: `tok-${email}`,
+        expiresAtMs: Date.now() + 3600_000,
+        user: { userId: email === 'alice@b.com' ? 'usr_alice' : 'usr_bob', email, displayName: null, policyId: 'free', disabled: false, createdAtMs: 1 },
+      };
+    },
+    async requestOtp() { return { ok: true, expiresInSec: 300, retryAfterSec: 60 }; },
+    async verifyOtp() { throw new Error('unused'); },
+    async logout() { return { ok: true }; },
+    async getMe({ sessionToken }) {
+      return {
+        user: { userId: sessionToken === 'tok-alice@b.com' ? 'usr_alice' : 'usr_bob', email: 'a@b.com', displayName: null, policyId: 'free', disabled: false, createdAtMs: 1 },
+        instances: [{
+          instanceId: 'inst_1',
+          installId: 'install_1',
+          hostname: 'gw1',
+          displayName: 'GW1',
+          gwPubKeyHex: '11'.repeat(32),
+          keyEpoch: 1,
+          activePopId: 'pop1',
+          activePopRegion: 'cn',
+          activePopHealthy: true,
+          deviceCount: 1,
+          hasRelay: true,
+        }],
+        devices: [],
+      };
+    },
+    async authorizeDevice(input) {
+      registeredCalls.push(input);
+      return { ok: true, device: { deviceId: input.deviceId, userId: 'u', instanceId: input.instanceId, clientPubKeyHex: input.clientPubKeyHex, label: input.label, revokedAtMs: null, revocationEpoch: 0 } };
+    },
+    async assignClientTicket() {
+      return { primaryPop: { popId: 'pop1', regionId: 'cn', wsUrl: 'wss://pop1.example' }, popTicketB64: 'dGs=' };
+    },
+    async createPreAuthKey() { return { preAuthKey: 'k', expiresAtMs: Date.now() + 1000 }; },
+    async renameInstance() { return { ok: true }; },
+    async updateInstanceRoutes() { return { ok: true, endpoints: [], routePolicy: 'auto' }; },
+    async upsertDirectInstance() { return { ok: true }; },
+    async unbindInstance() { return { ok: true }; },
+    async revokeDevice() { return { ok: true, deviceId: 'd', revocationEpoch: 1 }; },
+    async deleteDevice() { return { ok: true }; },
+  };
+  const svc = createDesktopRelayAccountService({
+    relayBridge: {
+      ensureRelayTunnel: async () => {},
+      openRpcSocket: () => 1,
+      disconnectInstance: () => {},
+      disconnectAll: () => {},
+      disposeAll: () => {},
+    },
+    accountClient: mockClient,
+    getSecretStore: () => store,
+    hostname: 'StudioMac',
+    platform: 'darwin',
+  });
+
+  const loginAlice = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'alice@b.com', password: 'pw' });
+  const devAlice1 = loginAlice.status?.deviceId;
+  assert.match(String(devAlice1 || ''), /^[0-9a-f]{24}$/);
+  assert.ok(await store.getSecret('relay:client-identity:v2:usr_alice'));
+
+  // Re-authorize rotates deviceId cleanly
+  assert.equal(typeof svc.reauthorizeThisDevice, 'function');
+  const reauthRes = await svc.reauthorizeThisDevice();
+  assert.equal(reauthRes.ok, true);
+  assert.notEqual(reauthRes.status?.deviceId, devAlice1);
+
+  await svc.logout();
+  const loginBob = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'bob@b.com', password: 'pw' });
+  const devBob = loginBob.status?.deviceId;
+  assert.notEqual(devBob, reauthRes.status?.deviceId);
+  assert.ok(await store.getSecret('relay:client-identity:v2:usr_bob'));
+
+  await svc.connectInstance({ instanceId: 'inst_1' }).catch(() => {});
+  assert.ok(registeredCalls.length >= 1);
+  assert.equal(registeredCalls[0].label, 'StudioMac (macOS)');
+  assert.equal(registeredCalls[0].platform, 'darwin');
+});

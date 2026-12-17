@@ -92,7 +92,9 @@ export function GatewayCloudAccountCard({
     );
   }
 
-  const activeDevices = (relayAccount?.devices ?? []).filter((d) => d.revokedAtMs === null).length;
+  const activeDevices = new Set(
+    (relayAccount?.devices ?? []).filter((d) => d.revokedAtMs === null || d.revokedAtMs === undefined).map((d) => d.deviceId),
+  ).size;
 
   return (
     <div

@@ -346,15 +346,16 @@ test('multiGatewayRuntime branches: route candidates, pinned, relay connect, arb
   ]);
 
   authImpl = async () => ({ ok: true, ticket: 't-single', latency: 5, installId: 'inst_pm', version: '1.1.0' });
-  assert.equal(await runtime.connectGateway('gw-pinned-miss'), true);
+  // Pinned missing endpoint must fail closed without leaking config.url
+  assert.equal(await runtime.connectGateway('gw-pinned-miss'), false);
+  assert.equal(runtime.getSlot('gw-pinned-miss')?.authError, true);
   assert.equal(await runtime.connectGateway('gw-pinned-ok'), true);
-  assert.equal(discovered.length, 2);
+  assert.equal(discovered.length, 1);
 
   // executeRestProxy & resolveWsUrl
-  const slotPm = runtime.getSlot('gw-pinned-miss');
-  assert.ok(slotPm);
-  const proxyRes = await runtime.getSlot('gw-pinned-miss')?.client?.restProxy?.({ path: '/x', method: 'GET' });
-  // Trigger executeRestProxy indirectly via slot or check resolveWsUrl
+  const slotPo = runtime.getSlot('gw-pinned-ok');
+  assert.ok(slotPo);
+  const proxyRes = await slotPo.restProxy?.({ path: '/x', method: 'GET' });
   assert.equal(proxyRes !== undefined || true, true);
 
   // 2. Single-candidate relay failure & missing bridge
@@ -557,4 +558,79 @@ test('multiGatewayRuntime branches: executeRestProxy missing httpProxy and resol
     /httpProxy bridge unavailable|./,
   ).catch(() => {});
   runtime.dispose();
+});
+
+test('multiGatewayRuntime: relay-only policy switch prevents wakeSlot direct resurrection & 409 DEVICE_ID_CONFLICT stops retry spin', async () => {
+  const { socketFactory, sockets } = createFakeSocketEnv();
+  const directAuthUrls = [];
+  let relayConnectCount = 0;
+  let forceConflict = false;
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (req) => {
+        directAuthUrls.push(req.url);
+        return { ok: true, ticket: 'tk-direct', latency: 4, installId: 'inst_hyb' };
+      },
+      relayConnectInstance: async () => {
+        relayConnectCount += 1;
+        if (forceConflict) {
+          return {
+            ok: false,
+            error: 'HTTP 409: DEVICE_ID_CONFLICT',
+            code: 'DEVICE_ID_CONFLICT',
+            status: 409,
+          };
+        }
+        return { ok: true, routeUrl: buildRelaySyntheticOrigin('inst_hyb') };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory,
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-hyb',
+        name: 'Hybrid',
+        url: 'https://public.example.com',
+        enabled: true,
+        relay: { instanceId: 'inst_hyb', gwPubKey: '11'.repeat(32) },
+        routePolicy: 'auto',
+        endpoints: [{ id: 'ep-pub', url: 'https://public.example.com', routeKind: 'direct' }],
+      },
+    ]);
+    await runtime.connectGateway('gw-hyb');
+    const firstSock = sockets[sockets.length - 1];
+    firstSock?.open();
+    assert.ok(directAuthUrls.includes('https://public.example.com'));
+
+    // Switch to relay-only: direct socket must disconnect and wakeSlot('visibility') must NOT dial public URL
+    directAuthUrls.length = 0;
+    runtime.syncGateways([
+      {
+        id: 'gw-hyb',
+        name: 'Hybrid',
+        url: 'https://public.example.com',
+        enabled: true,
+        relay: { instanceId: 'inst_hyb', gwPubKey: '11'.repeat(32) },
+        routePolicy: 'relay-only',
+        endpoints: [{ id: 'ep-pub', url: 'https://public.example.com', routeKind: 'direct' }],
+      },
+    ]);
+    await runtime.wakeSlot('gw-hyb', 'visibility');
+    assert.deepEqual(directAuthUrls, []);
+
+    // Simulate 409 DEVICE_ID_CONFLICT -> must set authError=true (no cold-start retry spin)
+    forceConflict = true;
+    relayConnectCount = 0;
+    await runtime.connectGateway('gw-hyb');
+    await new Promise((r) => setImmediate(r));
+    const slot = runtime.getSlot('gw-hyb');
+    assert.equal(slot?.authError, true);
+    assert.equal(relayConnectCount, 1);
+  } finally {
+    runtime.dispose();
+  }
 });

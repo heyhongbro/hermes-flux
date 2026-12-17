@@ -1357,3 +1357,54 @@ test('GatewayConnectionPool.getPrimarySlot skips disabled slots and prefers conn
     pool.disconnectAll(true);
   }
 });
+
+test('GatewayConnectionPool clears active route & disconnects on routePolicy/endpoints change, and never leaks config.url', async () => {
+  const { socketFactory, sockets } = createMockSocketHarness();
+  let lastProxyBaseUrl = '';
+  const pool = new GatewayConnectionPool({
+    socketFactory,
+    authenticateGateway: async (cfg) => ({
+      ok: true,
+      ticket: 'tk-direct',
+      latency: 5,
+      activeRouteKind: cfg.routePolicy === 'relay-only' ? 'relay' : 'direct',
+      activeEndpointUrl: cfg.routePolicy === 'relay-only' ? 'relay://inst_1.relay.hermes.local' : cfg.url,
+    }),
+    resolveWsUrl: (cfg, tk) => `${cfg.url.replace('https://', 'wss://')}/ws?t=${tk || ''}`,
+    executeRestProxy: async (_gid, _cfg, req) => {
+      lastProxyBaseUrl = req.baseUrl;
+      return { ok: true };
+    },
+  });
+  try {
+    pool.addGateway({
+      id: 'gw-route',
+      name: 'Hybrid',
+      url: 'https://public.example.com',
+      enabled: true,
+      routePolicy: 'auto',
+      endpoints: [{ id: 'ep-pub', url: 'https://public.example.com', routeKind: 'direct' }],
+    });
+    const ok = await pool.connectGateway('gw-route');
+    assert.equal(ok, true);
+    const sock = sockets[sockets.length - 1];
+    sock.triggerOpen();
+    assert.equal(pool.getSlot('gw-route')?.activeRouteKind, 'direct');
+    assert.equal(pool.getSlot('gw-route')?.activeEndpointUrl, 'https://public.example.com');
+
+    // Switching routePolicy must immediately disconnect connected direct socket and clear active route cache
+    pool.updateGatewayConfig('gw-route', { routePolicy: 'relay-only' });
+    assert.equal(pool.getSlot('gw-route')?.connected, false);
+    assert.equal(pool.getSlot('gw-route')?.activeEndpointUrl, undefined);
+    assert.equal(pool.getSlot('gw-route')?.activeRouteKind, undefined);
+
+    // restProxy must NOT leak config.url ('https://public.example.com') under relay-only when activeEndpointUrl is unset
+    await assert.rejects(
+      () => pool.getSlot('gw-route').restProxy({ path: '/test', method: 'GET' }),
+      /forbidden|unavailable|relay-only/i,
+    );
+    assert.notEqual(lastProxyBaseUrl, 'https://public.example.com');
+  } finally {
+    pool.disconnectAll(true);
+  }
+});

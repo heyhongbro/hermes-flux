@@ -68,6 +68,7 @@ export interface SettingsRelayController {
     | 'onRelayUpsertDirectInstance'
     | 'onRelayUnbindInstance'
     | 'onRelayRevokeDevice'
+    | 'onRelayReauthorizeDevice'
   >;
 }
 
@@ -102,6 +103,11 @@ export function createSettingsRelayController(
           deviceId: d.deviceId,
           instanceId: d.instanceId,
           label: d.label,
+          ...(d.platform !== undefined ? { platform: d.platform } : {}),
+          ...(d.appVersion !== undefined ? { appVersion: d.appVersion } : {}),
+          ...(d.osMajor !== undefined ? { osMajor: d.osMajor } : {}),
+          ...(d.lastSeenMs !== undefined ? { lastSeenMs: d.lastSeenMs } : {}),
+          ...(d.createdAtMs !== undefined ? { createdAtMs: d.createdAtMs } : {}),
           revokedAtMs: d.revokedAtMs,
           clientPubKeyHex: d.clientPubKeyHex,
         }))
@@ -787,6 +793,36 @@ export function createSettingsRelayController(
         }
         deps.render();
         return { ok: true };
+      },
+
+      onRelayReauthorizeDevice: async () => {
+        const desktopApi = deps.getDesktopApi();
+        const reauthorizeFn = desktopApi?.relayReauthorizeDevice;
+        if (!reauthorizeFn) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        try {
+          const res = await reauthorizeFn();
+          if (!res.ok || !res.status) {
+            const msg = res.error || deps.t('settings.cloudActionFailed');
+            snapshot = { ...snapshot, busy: false, error: msg };
+            deps.render();
+            return { ok: false, message: msg };
+          }
+          applyStatusView(res.status);
+          if (res.status.loggedIn) {
+            await syncCloudInstancesToGateways(res.status.instances, { autoConnect: true });
+          }
+          deps.render();
+          return { ok: true };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
+        }
       },
 
       onRelayLogout: async () => {

@@ -12,7 +12,7 @@ import {
   Plus,
   Wifi,
 } from 'lucide-react';
-import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
+import { convertWsToHttpUrl, detectWebsocketScheme, isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
@@ -645,6 +645,22 @@ export function GatewaySettingsPanel({
                 const renderRecoveryAction = (compact: boolean): React.ReactNode => {
                   if (!isEnabled) return null;
                   if (item.status === 'auth_error') {
+                    if (isRelayDeviceIdentityError(item.error) && actions.onRelayReauthorizeDevice) {
+                      return (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className={compact ? 'hf-press' : 'hf-press shrink-0'}
+                          disabled={Boolean(relayAccount?.busy)}
+                          onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                          data-testid="relay-reauthorize-device-btn"
+                        >
+                          <KeyRound size={12} aria-hidden="true" />
+                          <span>{t('settings.cloudDeviceReauthorizeBtn')}</span>
+                        </Button>
+                      );
+                    }
                     return (
                       <Button
                         type="button"

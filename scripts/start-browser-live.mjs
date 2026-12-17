@@ -10,6 +10,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -42,7 +43,64 @@ const LOOPBACK_TELEMETRY_ENDPOINT = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{2,5
 
 const cookieByOrigin = new Map();
 const cookieCredHashByOrigin = new Map();
-const secretStore = new Map();
+const RELAY_IDENTITY_PERSIST_PREFIX = 'relay:client-identity:';
+const IS_BROWSER_LIVE_E2E_ENV =
+  Boolean(process.env.CI) ||
+  Boolean(LOOPBACK_TELEMETRY_ENDPOINT) ||
+  Object.keys(process.env).some((k) => k.startsWith('FLUX_E2E_')) ||
+  (process.env.FLUX_NO_OPEN_BROWSER === '1' && process.env.FLUX_BROWSER_LIVE_PERSIST_IDENTITY !== '1');
+const BROWSER_LIVE_IDENTITY_FILE = path.join(os.homedir(), '.hermes-flux', `browser-live-identity-${PORT}.json`);
+
+function createBrowserLiveSecretStore() {
+  const backing = new Map();
+  if (!IS_BROWSER_LIVE_E2E_ENV && fs.existsSync(BROWSER_LIVE_IDENTITY_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(BROWSER_LIVE_IDENTITY_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (k.startsWith(RELAY_IDENTITY_PERSIST_PREFIX) && typeof v === 'string') {
+            backing.set(k, v);
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted browser-live identity file
+    }
+  }
+  const persistIdentities = () => {
+    if (IS_BROWSER_LIVE_E2E_ENV) return;
+    try {
+      const snapshot = {};
+      for (const [k, v] of backing.entries()) {
+        if (k.startsWith(RELAY_IDENTITY_PERSIST_PREFIX)) snapshot[k] = v;
+      }
+      const dir = path.dirname(BROWSER_LIVE_IDENTITY_FILE);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${BROWSER_LIVE_IDENTITY_FILE}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, BROWSER_LIVE_IDENTITY_FILE);
+    } catch {
+      // non-fatal persistence failure in dev runner
+    }
+  };
+  return {
+    has: (k) => backing.has(k),
+    get: (k) => backing.get(k),
+    keys: () => backing.keys(),
+    set(k, v) {
+      backing.set(k, v);
+      if (String(k).startsWith(RELAY_IDENTITY_PERSIST_PREFIX)) persistIdentities();
+      return this;
+    },
+    delete(k) {
+      const res = backing.delete(k);
+      if (res && String(k).startsWith(RELAY_IDENTITY_PERSIST_PREFIX)) persistIdentities();
+      return res;
+    },
+  };
+}
+
+const secretStore = createBrowserLiveSecretStore();
 const SECRET_CSRF_TOKEN = crypto.randomBytes(32).toString('hex');
 const relayLive = createRelayBrowserBridge({ secretStore });
 let lastKnownBaseUrl = '';
@@ -1337,6 +1395,7 @@ async function start() {
           relayUpsertDirectInstance: (input) => relayPost('/__relay/upsert-direct-instance', input),
           relayUnbindInstance: (input) => relayPost('/__relay/unbind-instance', input),
           relayRevokeDevice: (input) => relayPost('/__relay/revoke-device', input),
+          relayReauthorizeDevice: async () => relayPost('/__relay/reauthorize-device', {}),
           relayLogout: async () => relayPost('/__relay/logout', {}),
           relayRefreshInstances: async () => relayPost('/__relay/refresh', {}),
           relayConnectInstance: async (input) => relayPost('/__relay/connect', input),

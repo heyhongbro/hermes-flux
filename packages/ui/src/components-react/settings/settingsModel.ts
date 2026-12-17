@@ -403,10 +403,94 @@ export interface RelayDeviceView {
   readonly deviceId: string;
   readonly instanceId?: string;
   readonly label: string;
+  readonly platform?: string | null;
+  readonly appVersion?: string | null;
+  readonly osMajor?: string | null;
   readonly lastSeenMs?: number | null;
-  readonly createdAtMs?: number;
+  readonly createdAtMs?: number | null;
   readonly revokedAtMs?: number | null;
   readonly clientPubKeyHex?: string;
+}
+
+export interface RelayDeviceGroupView {
+  readonly deviceId: string;
+  readonly label: string;
+  readonly platform?: string | null;
+  readonly appVersion?: string | null;
+  readonly osMajor?: string | null;
+  readonly lastSeenMs?: number | null;
+  readonly createdAtMs?: number | null;
+  readonly revokedAtMs?: number | null;
+  readonly instanceIds: readonly string[];
+  readonly instanceNames: readonly string[];
+}
+
+export function groupRelayDevices(
+  devices: readonly RelayDeviceView[],
+  instances: readonly RelayAccountInstanceView[] = [],
+): { readonly active: readonly RelayDeviceGroupView[]; readonly revoked: readonly RelayDeviceGroupView[] } {
+  const instNameById = new Map<string, string>();
+  for (const inst of instances) {
+    const name = (inst.displayName || inst.hostname || inst.instanceId).trim();
+    if (name) instNameById.set(inst.instanceId, name);
+  }
+  const activeBuckets = new Map<string, RelayDeviceView[]>();
+  const revokedBuckets = new Map<string, RelayDeviceView[]>();
+  for (const dev of devices) {
+    const isRevoked = dev.revokedAtMs !== null && dev.revokedAtMs !== undefined;
+    const map = isRevoked ? revokedBuckets : activeBuckets;
+    const bucket = map.get(dev.deviceId) ?? [];
+    bucket.push(dev);
+    map.set(dev.deviceId, bucket);
+  }
+  const toGroup = (deviceId: string, rows: readonly RelayDeviceView[]): RelayDeviceGroupView => {
+    let label = deviceId;
+    let platform: string | null | undefined;
+    let appVersion: string | null | undefined;
+    let osMajor: string | null | undefined;
+    let lastSeenMs: number | null | undefined;
+    let createdAtMs: number | null | undefined;
+    let revokedAtMs: number | null | undefined;
+    const instanceIds: string[] = [];
+    const instanceNames: string[] = [];
+    for (const row of rows) {
+      if (row.label && (label === deviceId || row.label.trim().length > 0)) label = row.label;
+      if (!platform && row.platform) platform = row.platform;
+      if (!appVersion && row.appVersion) appVersion = row.appVersion;
+      if (!osMajor && row.osMajor) osMajor = row.osMajor;
+      const candidateSeen = row.lastSeenMs ?? row.createdAtMs ?? null;
+      if (typeof candidateSeen === 'number' && (!lastSeenMs || candidateSeen > lastSeenMs)) {
+        lastSeenMs = candidateSeen;
+      }
+      if (typeof row.createdAtMs === 'number' && (!createdAtMs || row.createdAtMs < createdAtMs)) {
+        createdAtMs = row.createdAtMs;
+      }
+      if (row.revokedAtMs !== undefined && row.revokedAtMs !== null) {
+        revokedAtMs = row.revokedAtMs;
+      }
+      if (row.instanceId && !instanceIds.includes(row.instanceId)) {
+        instanceIds.push(row.instanceId);
+        instanceNames.push(instNameById.get(row.instanceId) ?? row.instanceId);
+      }
+    }
+    return {
+      deviceId,
+      label,
+      ...(platform !== undefined ? { platform } : {}),
+      ...(appVersion !== undefined ? { appVersion } : {}),
+      ...(osMajor !== undefined ? { osMajor } : {}),
+      ...(lastSeenMs !== undefined ? { lastSeenMs } : {}),
+      ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+      revokedAtMs: revokedAtMs ?? null,
+      instanceIds,
+      instanceNames,
+    };
+  };
+  const active = Array.from(activeBuckets.entries(), ([id, rows]) => toGroup(id, rows));
+  const revoked = Array.from(revokedBuckets.entries())
+    .filter(([id]) => !activeBuckets.has(id))
+    .map(([id, rows]) => toGroup(id, rows));
+  return { active, revoked };
 }
 
 export interface RelayBindingCodeView {
@@ -880,6 +964,7 @@ export interface SettingsActions {
   }) => Promise<SettingsActionResult & { instanceId?: string }>;
   onRelayUnbindInstance?: (instanceId: string) => Promise<SettingsActionResult>;
   onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
+  onRelayReauthorizeDevice?: () => Promise<SettingsActionResult>;
   onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;
   onReprobeGatewayRoutes?: (gatewayId: string) => Promise<void> | void;
 
