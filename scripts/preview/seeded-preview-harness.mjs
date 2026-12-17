@@ -720,6 +720,83 @@ async function createSeededGatewayNode(opts = {}) {
       });
     }
 
+    if (req.method === 'GET' && p === '/api/learning/graph') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const profile = (urlObj.searchParams.get('profile') || 'default').trim() || 'default';
+      return sendJson(res, 200, {
+        profile,
+        nodes: [
+          {
+            id: 'skill:codebase-inspection',
+            kind: 'skill',
+            label: 'codebase-inspection',
+            fullLabel: 'Codebase Inspection',
+            preview: 'Inspect workspace layout and components',
+            category: 'engineering',
+            date: '2026-12-10',
+            uses: 14,
+            meta: 'engineering · x14',
+            skillName: 'codebase-inspection',
+          },
+          {
+            id: 'skill:ui-audit',
+            kind: 'skill',
+            label: 'ui-audit',
+            fullLabel: 'UI Design Audit',
+            preview: 'Check design system contrast and spacing',
+            category: 'design',
+            date: '2026-12-11',
+            uses: 8,
+            meta: 'design · x8',
+            skillName: 'ui-audit',
+          },
+          {
+            id: `memory:${profile}:1`,
+            kind: 'memory',
+            label: 'Design tokens',
+            fullLabel: 'Use semantic tokens for surfaces and typography',
+            preview: 'Use semantic tokens for surfaces and typography',
+            category: 'design',
+            date: '2026-12-11',
+            uses: 5,
+            meta: 'design · x5',
+          },
+          {
+            id: `memory:${profile}:2`,
+            kind: 'memory',
+            label: 'Layered boundaries',
+            fullLabel: 'Keep React primitives free of business color overrides',
+            preview: 'Keep React primitives free of business color overrides',
+            category: 'architecture',
+            date: '2026-12-12',
+            uses: 3,
+            meta: 'architecture · x3',
+          },
+        ],
+        edges: [
+          { source: 'skill:codebase-inspection', target: 'skill:ui-audit', kind: 'skill-link' },
+          { source: `memory:${profile}:1`, target: 'skill:ui-audit', kind: 'mention' },
+          { source: `memory:${profile}:2`, target: 'skill:codebase-inspection', kind: 'mention' },
+        ],
+      });
+    }
+
+    if (req.method === 'GET' && p === '/api/learning/node') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const profile = (urlObj.searchParams.get('profile') || 'default').trim() || 'default';
+      const id = (urlObj.searchParams.get('id') || 'skill:codebase-inspection').trim();
+      return sendJson(res, 200, {
+        ok: true,
+        node: {
+          id,
+          profile,
+          kind: id.startsWith('memory:') ? 'memory' : 'skill',
+          label: id.replace(/^(?:skill:|memory:[^:]+:)/, ''),
+          content: `# ${id}\n\nSeeded learning note for preview validation.`,
+        },
+      });
+    }
+
     return sendJson(res, 404, { error: 'not found' });
   });
 

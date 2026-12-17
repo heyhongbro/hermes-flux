@@ -99,7 +99,7 @@ export function FilterTabs<T extends string>({
               data-testid={opt.testId}
               onClick={() => onChange(opt.id)}
               className={cn(
-                'box-border inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-0 border-b-2 bg-transparent px-0 text-aux transition-colors cursor-pointer',
+                'box-border inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-0 border-b bg-transparent px-0 text-aux transition-colors cursor-pointer',
                 isMobile ? 'min-h-11 text-body' : 'h-full',
                 active
                   ? 'border-primary font-medium text-foreground'

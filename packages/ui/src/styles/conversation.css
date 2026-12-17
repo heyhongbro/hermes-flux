@@ -2756,12 +2756,13 @@ details[open] > summary > .tool-row__expand {
 }
 
 .reasoning-scrub__stops {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  align-items: center;
+  position: relative;
+  height: 14px;
 }
 
 .reasoning-scrub__stop {
+  position: absolute;
+  top: 0;
   padding: 0;
   border: none;
   background: transparent;
@@ -2769,17 +2770,35 @@ details[open] > summary > .tool-row__expand {
   font-family: var(--font-sans);
   font-size: var(--fs-caption, 11px);
   line-height: 14px;
-  text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 140ms ease;
 }
 
-.reasoning-scrub__stop:first-child {
-  text-align: left;
+/* 5 档文字坐标严格对齐轨道 0% / 25% / 50% / 75% / 100% 刻度，消除 Repeat(5, 1fr) 的 30%/70% 偏移 */
+.reasoning-scrub__stop:nth-child(1) {
+  left: 0;
+  transform: translateX(0);
 }
 
-.reasoning-scrub__stop:last-child {
-  text-align: right;
+.reasoning-scrub__stop:nth-child(2) {
+  left: 25%;
+  transform: translateX(-50%);
+}
+
+.reasoning-scrub__stop:nth-child(3) {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.reasoning-scrub__stop:nth-child(4) {
+  left: 75%;
+  transform: translateX(-50%);
+}
+
+.reasoning-scrub__stop:nth-child(5) {
+  left: 100%;
+  transform: translateX(-100%);
 }
 
 .reasoning-scrub__stop:hover:not(:disabled) {
@@ -4173,14 +4192,14 @@ details[open] > summary > .tool-row__expand {
 
 /*
  * 无官方图标的厂商：首字母方块，尺寸与图标完全一致，保证行内不跳位。
- * 【规则 1】必须有 1px 发丝边框：`--secondary` 与行底几乎同色（浅色 #F1F3F6 vs #FFFFFF，
- * 深色 #16171D vs #1B1C23），只靠底色会让人读成「残缺的图标」而不是「徽标」。
+ * 【规则 1】必须有 1px 发丝边框：`--primary-subtle` 与行底接近时仅靠底色会让人读成「残缺的图标」而不是「徽标」。
  * 【规则 2】边框用 `box-shadow: inset` 而不是 `border`：仓库没有全局 `border-box`，
  * `border` 会把 14px 的内容盒撑成 16px 外径，与同排真图标差 2px，名字起点随之右移。
  */
 .vendor-icon--badge {
   border-radius: var(--radius-inner, 4px);
   background: var(--primary-subtle);
+  box-shadow: inset 0 0 0 1px var(--primary-border);
   color: var(--primary);
   font-size: var(--fs-micro, 10px);
   font-weight: 600;

@@ -46,12 +46,8 @@ export interface OnboardingControllerDeps {
     connectIds?: readonly string[];
   }) => Promise<void>;
   testConnection: (url: string, user: string, pass: string) => Promise<{ ok?: boolean; message?: string; latency?: number }>;
-  switchApproval: (mode: AppState['approvalMode']) => Promise<void>;
   getDesktopApi: () => HermesDesktopBridge | undefined;
   t: (key: I18nKey, params?: Record<string, string | number>) => string;
-  fetchModelOptions?: () => Promise<void>;
-  hideModelCascade?: () => void;
-  resetModelSearchOnOpen?: () => void;
   onOpenCloudSettings?: () => void;
 }
 

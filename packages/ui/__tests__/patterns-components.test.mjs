@@ -26,6 +26,7 @@ import {
 } from '../dist/index.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dist/components-react/primitives/Dialog.js';
+import { ModelSearchBar } from '../dist/components-react/patterns/ModelSelector.js';
 import { Gallery } from '../dist/components-react/gallery/Gallery.js';
 
 const GATEWAYS = [
@@ -392,9 +393,22 @@ test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/
   );
   findByTestId(sheetMount.tree, 'model-sheet-trigger').props.onClick();
   sheetMount.rerender();
-  const searchInput = findAll(sheetMount.tree, (n) => n.props?.type === 'search' || n.type === Input)[0];
-  assert.ok(searchInput);
-  searchInput.props.onChange({ target: { value: 'opus' }, currentTarget: { value: 'opus' } });
+  const searchBar = findAll(sheetMount.tree, (n) => n.type === ModelSearchBar)[0];
+  assert.ok(searchBar);
+  assert.equal(searchBar.props.density, 'mobile');
+  searchBar.props.onChange('opus');
+  const searchHtml = renderToStaticMarkup(
+    React.createElement(ModelSearchBar, {
+      value: 'opus',
+      onChange: () => {},
+      placeholder: 'Search models',
+      ariaLabel: 'Search models',
+      density: 'mobile',
+    }),
+  );
+  assert.match(searchHtml, /data-atom="input"/);
+  assert.match(searchHtml, /type="text"/);
+  assert.match(searchHtml, /min-h-11/);
   sheetMount.rerender();
   const opt = findAll(sheetMount.tree, (n) => n.type === 'button' && n.props?.onClick && n.props['data-testid'] !== 'model-sheet-trigger')
     .find((n) => JSON.stringify(n).includes('claude-opus-4') || JSON.stringify(n).includes('Opus'));

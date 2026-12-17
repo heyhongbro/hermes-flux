@@ -1,5 +1,5 @@
 /**
- * 输入舱静态 HTML 渲染桥（仅供测试、SSR、及 Controller 局部兼容路径使用，禁止被浏览器主入口静态依赖）。
+ * 输入舱静态 HTML 渲染桥（仅供单元测试、SSR 及 standalone controller 兼容路径使用）。
  */
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -59,10 +59,6 @@ export function renderModelSourceRail(props: InputDockProps): string {
 
 export function renderModelPickerTree(props: InputDockProps): string {
   return renderToStaticMarkup(React.createElement(DockModelPickerTree, { props }));
-}
-
-export function renderModelPickerMenu(props: InputDockProps): string {
-  return renderModelPickerTree(props);
 }
 
 export function renderInputDock(props: InputDockProps): string {

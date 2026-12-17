@@ -632,30 +632,13 @@ export function ModelSelector({
   );
 
   const searchBar = (
-    <div className="flex items-center gap-2 rounded-panel surface-inset px-3">
-      <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
-      <Input
-        variant="ghost"
-        size="sm"
-        density={density}
-        value={query}
-        placeholder={t('settings.providerModelSearchPlaceholder')}
-        aria-label={t('settings.providerModelSearchPlaceholder')}
-        onChange={(e) => setQuery(e.target.value)}
-        className="flex-1 px-0"
-      />
-      {query ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={t('rail.clearSearch')}
-          onClick={() => setQuery('')}
-        >
-          <X size={12} aria-hidden="true" />
-        </Button>
-      ) : null}
-    </div>
+    <ModelSearchBar
+      value={query}
+      onChange={setQuery}
+      placeholder={t('settings.providerModelSearchPlaceholder')}
+      ariaLabel={t('settings.providerModelSearchPlaceholder')}
+      density={density}
+    />
   );
 
   if (useSheet) {

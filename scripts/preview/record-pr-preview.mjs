@@ -433,6 +433,48 @@ async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
       await connectDirectInUi(page, liveUrl, harness, { mobile: true });
     }
     await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+    await page
+      .waitForFunction(() => document.querySelectorAll('.conn-pill').length === 0, null, { timeout: 5_000 })
+      .catch((err) => {
+        // gate-degrade: 若胶囊已提前退场或不存在则忽略等待超时
+        if (err && !/Timeout/i.test(String(err.message || err))) {
+          console.warn('[preview] conn-pill detach warning:', err?.message || String(err));
+        }
+      });
+    await waitForStableLayout(page, 'mobile-settings-trigger', 36);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    if (options.outDir && options.locale) {
+      const homeShot = `mobile-home-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, homeShot), fullPage: false });
+      options.extraFiles?.push(homeShot);
+    }
+
+    const nonGroupEntity = page
+      .locator('.m-entity-row[data-kind="session"], .m-entity-row[data-kind="bot"]')
+      .first();
+    const targetEntity = (await nonGroupEntity.count()) > 0 ? nonGroupEntity : page.locator('.m-entity-row').first();
+    await smoothClick(page, targetEntity);
+    await smoothClick(page, page.getByTestId('mobile-stage-open-inspector'));
+    await page.getByTestId('mobile-inspector-back-stage').waitFor({ state: 'visible', timeout: 10_000 });
+    const memoryTab = page.locator('[role="tab"]').filter({ hasText: /记忆|Memory/i }).first();
+    await smoothClick(page, memoryTab);
+    await page
+      .waitForFunction(() => {
+        const panel = document.querySelector('.constellation-panel');
+        if (!panel) return false;
+        const r = panel.getBoundingClientRect();
+        return r.width > 100 && r.left >= -1 && r.right <= window.innerWidth + 1;
+      }, null, { timeout: 15_000 });
+    await waitForStableLayout(page, 'mobile-inspector-back-stage', 36);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    if (options.outDir && options.locale) {
+      const memoryShot = `mobile-memory-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, memoryShot), fullPage: false });
+      options.extraFiles?.push(memoryShot);
+    }
+
+    await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
     await smoothClick(page, page.getByTestId('mobile-settings-trigger'));
     await smoothClick(page, page.getByTestId('mobile-settings-row-gateway'));
     await page.getByTestId('mobile-settings-gateway').waitFor({ state: 'visible', timeout: 10_000 });

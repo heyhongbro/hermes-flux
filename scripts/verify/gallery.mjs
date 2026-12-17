@@ -174,9 +174,9 @@ const CENSUS = String.raw`(() => {
       push(el, 'shadow', shadow);
     }
 
-    // 3. 字号必须是 7 档阶梯之一（只检查直接承载文本的元素）
+    // 3. 字号必须是 7 档阶梯之一（只检查直接承载文本的 HTML 元素，排除 SVG 矢量字号）
     const hasOwnText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
-    if (hasOwnText && !fsWhitelist.has(px(cs.fontSize))) {
+    if (hasOwnText && !(el instanceof SVGElement) && !fsWhitelist.has(px(cs.fontSize))) {
       push(el, 'font-size', cs.fontSize);
     }
 

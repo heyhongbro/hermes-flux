@@ -66,7 +66,7 @@ function GatewayTriggerContent({ gateway }: { gateway: GatewaySwitcherItem }): R
         <Server size={14} />
         <span
           className={cn(
-            'absolute bottom-0 right-0 size-1 rounded-full ring-1 ring-background',
+            'absolute bottom-0 right-0 size-1 rounded-full border border-background box-content',
             meta.dotClass,
             meta.dotPulse && 'hf-gw-status-dot--pulse',
           )}

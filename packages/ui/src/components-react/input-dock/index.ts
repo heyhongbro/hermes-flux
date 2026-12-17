@@ -43,7 +43,6 @@ export {
   renderDockNoticeBar,
   renderInputDock,
   renderMentionPopper,
-  renderModelPickerMenu,
   renderModelPickerTree,
   renderModelSourceRail,
   renderQueueTray,
