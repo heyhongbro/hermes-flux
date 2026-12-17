@@ -14,7 +14,7 @@
 | `prompt.btw` | `session_id` `profile` `text` | `task_id` | `packages/core/src/session/handoffService.ts:58` | ✅ 0.22.5 |
 | `prompt.cancel` | `session_id` `admission_id` | `admission_id` `ref` `sequence` `status` `outcome` `authority_epoch` `execution_generation` | `packages/core/src/session/interactiveService.ts:377` | Skipped: Not verified against a live gateway: cancellation requires a queued admission (which exists only while a turn is in flight); offline probes cannot synthesize that state, and passing a real admission_id would cancel the user's queued message. Guarded by local parameter-construction unit tests and the contract table. |
 | `prompt.steer_queued` | `profile` `session_id` `admission_id` | `admission_id` `ref` `sequence` `status` `outcome` `authority_epoch` `execution_generation` | `packages/core/src/session/interactiveService.ts:403` | Skipped: Not verified against a live gateway: steer_queued requires a real queued admission and an in-flight turn, which offline probes cannot synthesize. Guarded by local parameter-construction unit tests and the contract table. |
-| `prompt.submit` | `session_id` `profile` `text` `display_kind` `interrupted` `queued` `surface` `voice_context` `voice_turn` `title_preview` `truncate_before_user_ordinal` `truncate_before_row_id` `truncate_before_message_id` `confirm_truncate` `confirm_empty_truncate` `confirm_deep_truncate` `rebind_survivor_row_ids` `submission_id` `input_id` `attachments` `finite` `unattended` `turn_author` `api_text` `model_override` `clarify_batch` | `status` `voice_stopped` `user_row_id` `survivor_user_row_ids` `survivor_row_id_map` `turn_isolation` `admission_id` `forwarded` | `packages/core/src/session/interactiveService.ts:110`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:179`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:421`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:1260` | ✅ 0.22.5 |
+| `prompt.submit` | `session_id` `profile` `text` `display_kind` `interrupted` `queued` `surface` `voice_context` `voice_turn` `title_preview` `truncate_before_user_ordinal` `truncate_before_row_id` `truncate_before_message_id` `confirm_truncate` `confirm_empty_truncate` `confirm_deep_truncate` `rebind_survivor_row_ids` `submission_id` `input_id` `attachments` `finite` `unattended` `turn_author` `api_text` `model_override` `clarify_batch` | `status` `voice_stopped` `user_row_id` `survivor_user_row_ids` `survivor_row_id_map` `turn_isolation` `admission_id` `forwarded` | `packages/core/src/session/interactiveService.ts:110`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:182`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:424`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:1260` | ✅ 0.22.5 |
 | `slash.exec` | `session_id` `command` `profile` | `output` `warning` `type` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:292` | Skipped: Slash command execution requires an active session and live command dispatcher (exec/alias/send/prefill/skill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
 
 ## Details
@@ -103,8 +103,8 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
   - `packages/core/src/session/interactiveService.ts:110`
-  - `packages/desktop/src/renderer/events/queueActionHandler.ts:179`
-  - `packages/desktop/src/renderer/events/queueActionHandler.ts:421`
+  - `packages/desktop/src/renderer/events/queueActionHandler.ts:182`
+  - `packages/desktop/src/renderer/events/queueActionHandler.ts:424`
   - `packages/desktop/src/renderer/services/turnExecutionService.ts:1260`
 
 ### `slash.exec`
