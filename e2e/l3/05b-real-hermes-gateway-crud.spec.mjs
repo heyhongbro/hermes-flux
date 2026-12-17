@@ -65,7 +65,6 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
     const providerBaseUrl = MOCK_OPENAI_URL ? `${MOCK_OPENAI_URL}/v1` : `${REAL_GW_URL}/v1`;
     const cronName = `Real GW Cron ${runTag}`;
     const projName = `Real E2E Proj ${runTag}`;
-    const projSlug = `real-e2e-proj-${runTag}`;
     const projPath = `/tmp/real-e2e-proj-${runTag}`;
 
     try {
@@ -107,6 +106,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       // Verify custom endpoint persisted on real Gateway across page reload
       await page.reload();
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 20_000 });
       await page.locator('#rail-open-settings-btn').click();
       await expect(settingsDlg).toBeVisible({ timeout: 10_000 });
       await settingsDlg.locator('[data-settings-section="providers"]').click();
@@ -141,6 +141,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       // Reload & confirm persisted in real Gateway store
       await page.reload();
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 20_000 });
       await page.getByTestId('desktop-automation-rail-btn').click();
       await expect(dashboard).toBeVisible({ timeout: 15_000 });
       const reloadedCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: cronName }).first();
@@ -191,17 +192,20 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await createProjDlg.locator('button[type="submit"]').click();
       await expect(createProjDlg).toHaveCount(0, { timeout: 15_000 });
 
-      const projRow = settingsDlg.locator(`[data-settings-project-id="${projSlug}"]`);
+      const projRow = settingsDlg.locator('[data-settings-project-id]', { hasText: projName }).first();
       await expect(projRow).toBeVisible({ timeout: 15_000 });
-      await settingsDlg.locator(`[data-settings-project-rename="${projSlug}"]`).click();
+      const createdProjId = String((await projRow.getAttribute('data-settings-project-id')) || '').trim();
+      expect(createdProjId).not.toBe('');
+      const exactProjRow = settingsDlg.locator(`[data-settings-project-id="${createdProjId}"]`);
+      await settingsDlg.locator(`[data-settings-project-rename="${createdProjId}"]`).click();
       await page.getByTestId('settings-project-rename-input').fill(`${projName} v2`);
       await page.getByTestId('settings-project-rename-confirm').click();
-      await expect(projRow).toContainText(`${projName} v2`, { timeout: 15_000 });
+      await expect(exactProjRow).toContainText(`${projName} v2`, { timeout: 15_000 });
 
-      await projRow.getByRole('button', { name: /Delete|删除/i }).click();
+      await exactProjRow.getByRole('button', { name: /Delete|删除/i }).click();
       await expect(page.getByTestId('settings-project-delete-confirm')).toBeVisible();
-      await projRow.getByRole('button', { name: /Confirm|确认/i }).click();
-      await expect(projRow).toHaveCount(0, { timeout: 15_000 });
+      await exactProjRow.getByRole('button', { name: /Confirm|确认/i }).click();
+      await expect(exactProjRow).toHaveCount(0, { timeout: 15_000 });
       await closeSettingsDialog(page);
 
       // 4. Left Rail Session Create -> Rename -> Mark Done -> Restore -> Delete
@@ -286,10 +290,17 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.locator('#provider-endpoint-name').fill(mobProvName);
       await page.locator('#provider-endpoint-url').fill(mobProvUrl);
       await page.locator('#provider-endpoint-key').fill('sk-mob-real-key');
+      if (MOCK_OPENAI_URL) {
+        await page.getByTestId('provider-probe-btn').click();
+        await expect(page.getByTestId('provider-add-dialog')).toContainText(/l3-mock-model|Connected|可用/i, {
+          timeout: 15_000,
+        });
+      }
       const makeDefaultSwitch = page.getByTestId('custom-endpoint-make-default-switch');
       if ((await makeDefaultSwitch.getAttribute('aria-checked')) === 'true') {
         await makeDefaultSwitch.click();
       }
+      await expect(page.getByTestId('provider-save-btn')).toBeEnabled({ timeout: 10_000 });
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 15_000 });
 

@@ -411,6 +411,26 @@ test('浏览器直跑 /__gw/auth 凭据透传与失败显式化', { timeout: 400
     });
     closingConn.sock.destroy();
     assert.equal(await closedOnGateway, true, '客户端断开后代理必须同步销毁上游连接防止孤儿句柄泄漏');
+
+    const loginCountBeforeReuse = seen.login.length;
+    const ticketCountBeforeReuse = seen.ticket.length;
+    const reusedAuth = await postJson('/__gw/auth', {
+      url: `http://127.0.0.1:${gwPort}`,
+      username: 'alice',
+      password: 'correct-horse',
+    });
+    assert.equal(reusedAuth.data.ok, true);
+    assert.equal(reusedAuth.data.ticket, 'TICKET-XYZ');
+    assert.equal(seen.login.length, loginCountBeforeReuse, '同凭据重复 /__gw/auth 必须复用既有 Cookie，不得重复触发 /auth/password-login');
+    assert.equal(seen.ticket.length, ticketCountBeforeReuse + 1, '复用 Cookie 时仍须向 /api/auth/ws-ticket 换取最新 ticket');
+
+    const wrongAfterReuse = await postJson('/__gw/auth', {
+      url: `http://127.0.0.1:${gwPort}`,
+      username: 'alice',
+      password: 'wrong-password-changed',
+    });
+    assert.equal(wrongAfterReuse.data.ok, false, '密码变更后绝不能复用旧 Cookie');
+    assert.equal(seen.login.length, loginCountBeforeReuse + 1, '密码变更必须重新打到 /auth/password-login 进行校验');
   });
 
   await t.test('5. 本地工作区文件树列举与文件预览安全边界 (/__fs/list-directory & /__fs/read-file)', async () => {
