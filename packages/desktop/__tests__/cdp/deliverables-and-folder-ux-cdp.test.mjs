@@ -745,6 +745,38 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   );
   assert.equal(mobileLbDismissed, true, 'hermes-mobile-back 必须关闭 Mobile MediaLightbox');
 
+  // 打开检查舱 -> 先核验右上角悬浮按钮绝对定位几何与点击滑入 Inspector 屏
+  const mobileInspectorBtnGeom = await cdp.evalVal(`(() => {
+    const btn = document.querySelector('[data-testid="mobile-stage-open-inspector"]');
+    if (!btn) return null;
+    const rect = btn.getBoundingClientRect();
+    const cs = getComputedStyle(btn);
+    return {
+      position: cs.position,
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    };
+  })()`);
+  assert.ok(mobileInspectorBtnGeom, 'Mobile 舞台右上角检查舱/成果物按钮必须渲染');
+  assert.equal(mobileInspectorBtnGeom.position, 'absolute');
+  assert.ok(
+    mobileInspectorBtnGeom.right >= 360 && mobileInspectorBtnGeom.right <= 385,
+    `Mobile 成果物按钮必须固定贴靠 390px 视口右上角 (right=${mobileInspectorBtnGeom.right})`,
+  );
+  assert.ok(
+    mobileInspectorBtnGeom.top >= 6 && mobileInspectorBtnGeom.top <= 24,
+    `Mobile 成果物按钮 top 必须位于顶部安全区锚点 (top=${mobileInspectorBtnGeom.top})`,
+  );
+  assert.ok(
+    mobileInspectorBtnGeom.width >= 40 && mobileInspectorBtnGeom.width <= 48 &&
+    mobileInspectorBtnGeom.height >= 40 && mobileInspectorBtnGeom.height <= 48,
+    `Mobile 成果物按钮尺寸须保持 44x44 圆形热区 (${mobileInspectorBtnGeom.width}x${mobileInspectorBtnGeom.height})`,
+  );
+
   // 打开检查舱 -> 切换到 Artifacts Tab -> 打开 demo.html 校验亮白画布对比度与 sandbox 隔离
   await cdp.evalVal(`document.querySelector('[data-testid="mobile-stage-open-inspector"]')?.click()`);
   const inspectorReady = await waitFor(

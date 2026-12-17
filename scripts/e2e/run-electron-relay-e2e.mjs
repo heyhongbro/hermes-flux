@@ -214,7 +214,94 @@ async function main() {
         assert.ok(stats.httpRequests >= 2, `Expected >=2 HTTP requests through tunnel, got ${stats.httpRequests}`);
         assert.ok(stats.wsOpens >= 1, `Expected >=1 WS open through tunnel, got ${stats.wsOpens}`);
         assert.ok(stats.wsMessages >= 1, `Expected >=1 WS RPC message through tunnel, got ${stats.wsMessages}`);
-        console.log(`✔ Electron (${process.platform}) relay-only E2E passed:`, stats);
+
+        // 7. Verify real OS device metadata registered with Control Plane & grouped Devices UI
+        const expectedOsLabel = process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux';
+        const expectedLabel = `${os.hostname().trim() || 'hermes-desktop'} (${expectedOsLabel})`;
+        const expectedOsMajor = os.release().split('.')[0];
+        assert.ok(stats.authorizedDevices.length >= 1, 'Expected >=1 authorized device recorded by control plane');
+        const initialDev = stats.authorizedDevices.find((d) => d.instanceId === stack.instanceId) ?? stats.authorizedDevices[0];
+        const oldDeviceId = initialDev.deviceId;
+        assert.match(oldDeviceId, /^[0-9a-f]{24}$/i, `Expected 24-hex per-userId deviceId, got ${oldDeviceId}`);
+        assert.equal(initialDev.label, expectedLabel, `Expected Electron device label "${expectedLabel}", got "${initialDev.label}"`);
+        assert.notEqual(initialDev.label, 'hermes-desktop');
+        assert.equal(initialDev.platform, process.platform);
+        if (expectedOsMajor) {
+          assert.equal(initialDev.osMajor, expectedOsMajor);
+        }
+
+        await page.locator('#rail-open-settings-btn').click();
+        await expect(dialog).toBeVisible({ timeout: 10_000 });
+        await dialog.locator('[data-settings-section="gateway"]').click();
+        await page.getByTestId('gateway-open-devices-btn').click();
+        await expect(page.getByTestId('gateway-devices-subpage')).toBeVisible({ timeout: 10_000 });
+        const devGroupRow = page.getByTestId(`cloud-device-group-${oldDeviceId}`);
+        await expect(devGroupRow).toBeVisible({ timeout: 10_000 });
+        await expect(devGroupRow).toContainText(expectedLabel);
+        await expect(devGroupRow).toContainText(stack.displayName);
+        await page.getByTestId('gateway-subpage-back-btn').click();
+
+        // 8. Simulate 409 DEVICE_ID_CONFLICT, verify no retry spin loop, re-authorize preserves gateway password
+        stack.seedDeviceIdConflict(oldDeviceId);
+        const authBeforeConflict = stack.getStats().deviceAuthCalls;
+        await page.getByTestId(`gateway-row-body-${gatewayId}`).click();
+        await page.getByTestId('gateway-manage-disconnect-btn').click();
+        await page.getByTestId('gateway-subpage-back-btn').click();
+
+        await guard.allowExpectedHttpErrors(
+          { urlPattern: /\/(?:v1\/instances\/.*\/devices|auth\/password-login)/, statuses: [401, 409] },
+          async () => {
+            await page.getByTestId(`gateway-connect-btn-${gatewayId}`).click();
+            const reauthDeviceBtn = page.getByTestId('relay-reauthorize-device-btn').first();
+            await expect(reauthDeviceBtn).toBeVisible({ timeout: 15_000 });
+            await expect(page.getByTestId('gateway-reauth-dialog')).toHaveCount(0);
+            await page.waitForTimeout(1500);
+            assert.equal(
+              stack.getStats().deviceAuthCalls,
+              authBeforeConflict + 1,
+              '409 DEVICE_ID_CONFLICT must stop retry spin after 1 attempt',
+            );
+
+            await reauthDeviceBtn.click();
+            await expect(reauthDeviceBtn).toBeHidden({ timeout: 15_000 });
+          },
+        );
+
+        await waitForVisibleOrReconnect(page.getByTestId(`gateway-active-route-${gatewayId}`));
+        await expect(page.getByTestId(`gateway-active-route-${gatewayId}`)).toContainText(/中继|Relay/i);
+
+        const postReauthStats = stack.getStats();
+        const rotatedDev = postReauthStats.authorizedDevices.find(
+          (d) => d.instanceId === stack.instanceId && d.deviceId !== oldDeviceId,
+        );
+        assert.ok(rotatedDev, 'Expected new rotated deviceId registered after 409 re-authorization');
+        assert.match(rotatedDev.deviceId, /^[0-9a-f]{24}$/i);
+        assert.equal(rotatedDev.label, expectedLabel);
+        assert.equal(rotatedDev.platform, process.platform);
+
+        await closeTelemetryOverlayIfVisible();
+        await page.keyboard.press('Escape');
+        if (await page.getByTestId('settings-dialog').isVisible().catch(() => false)) {
+          await closeTelemetryOverlayIfVisible();
+          await page.keyboard.press('Escape');
+        }
+        await expect(page.getByTestId('settings-dialog')).toHaveCount(0, { timeout: 10_000 });
+
+        const postReauthPrompt = 'Ping Electron After 409 Reauth';
+        await expect(input).toBeEnabled({ timeout: 25_000 });
+        await expect(async () => {
+          await closeTelemetryOverlayIfVisible();
+          if (!(await input.inputValue()).includes(postReauthPrompt)) {
+            await input.fill(postReauthPrompt);
+          }
+          await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
+        }).toPass({ timeout: 25_000 });
+        await sendBtn.click();
+        await expect(page.locator('#conversation-stream')).toContainText(
+          `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
+          { timeout: 30_000 },
+        );
+        console.log(`✔ Electron (${process.platform}) relay-only + device identity + 409 re-auth E2E passed:`, postReauthStats);
       }
 
       guard.assertClean();

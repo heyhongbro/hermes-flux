@@ -72,6 +72,12 @@ test.describe('L3 09 · Browser Live (9120) Relay-Only E2EE Full-Stack Connectio
       expect(stats.httpRequests).toBeGreaterThanOrEqual(2);
       expect(stats.wsOpens).toBeGreaterThanOrEqual(1);
       expect(stats.wsMessages).toBeGreaterThanOrEqual(1);
+      expect(stats.authorizedDevices.length).toBeGreaterThanOrEqual(1);
+      const authDev = stats.authorizedDevices.find((d) => d.instanceId === stack.instanceId) ?? stats.authorizedDevices[0];
+      expect(authDev.deviceId).toMatch(/^[0-9a-f]{24}$/i);
+      expect(authDev.label).toContain('(Web)');
+      expect(authDev.label).not.toBe('hermes-browser-live');
+      expect(authDev.platform).toBe('web');
 
       // 5. Send a real chat prompt through the Relay-Only E2EE tunnel and assert streaming gateway reply
       const input = page.locator('#dock-prompt-input');
@@ -228,6 +234,14 @@ test.describe('L3 09B · Hybrid Route Policy Isolation, 409 DEVICE_ID_CONFLICT R
       const oldDevIdAttr = await groupRows.first().getAttribute('data-testid');
       const oldDeviceId = String(oldDevIdAttr || '').replace('cloud-device-group-', '');
       expect(oldDeviceId).toMatch(/^[0-9a-f]{24}$/i);
+      const oldDevs = multi.getStats().authorizedDevices.filter((d) => d.deviceId === oldDeviceId);
+      expect(oldDevs.length).toBeGreaterThanOrEqual(1);
+      for (const dev of oldDevs) {
+        expect(dev.label).toContain('(Web)');
+        expect(dev.label).not.toBe('hermes-browser-live');
+        expect(dev.platform).toBe('web');
+      }
+      await expect(groupRows.first()).toContainText(oldDevs[0].label);
 
       // Simulate 409 DEVICE_ID_CONFLICT on oldDeviceId and trigger reconnect
       multi.seedDeviceIdConflict(oldDeviceId);
@@ -266,6 +280,15 @@ test.describe('L3 09B · Hybrid Route Policy Isolation, 409 DEVICE_ID_CONFLICT R
       await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [HybridGW]: After Device Reauthorize', {
         timeout: 15_000,
       });
+
+      const rotatedDevs = multi
+        .getStats()
+        .authorizedDevices.filter((d) => d.deviceId !== oldDeviceId && /^[0-9a-f]{24}$/i.test(d.deviceId));
+      expect(rotatedDevs.length).toBeGreaterThanOrEqual(1);
+      for (const dev of rotatedDevs) {
+        expect(dev.label).toContain('(Web)');
+        expect(dev.platform).toBe('web');
+      }
 
       guard.assertClean();
     } finally {
