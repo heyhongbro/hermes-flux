@@ -224,9 +224,11 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
         await d.accept(`Real Session ${runTag}`);
       });
       await ctxMenu.locator('[data-action="rename"]').click();
-      const renamedSession = page.locator('aside [data-entity-row="session"]', {
-        hasText: `Real Session ${runTag}`,
-      });
+      const renamedSession = page
+        .locator('aside [data-entity-row="session"]', {
+          hasText: `Real Session ${runTag}`,
+        })
+        .first();
       await expect(renamedSession).toBeVisible({ timeout: 15_000 });
 
       await renamedSession.click({ button: 'right' });
@@ -244,9 +246,11 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await doneSession.click({ button: 'right' });
       await ctxMenu.locator('[data-action="restore-active"]').click();
       await expect(
-        page.locator('aside [data-section="sessions"] [data-entity-row="session"]', {
-          hasText: `Real Session ${runTag}`,
-        }),
+        page
+          .locator('aside [data-section="sessions"] [data-entity-row="session"]', {
+            hasText: `Real Session ${runTag}`,
+          })
+          .first(),
       ).toBeVisible({ timeout: 15_000 });
 
       await page
@@ -322,7 +326,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(autoScreen).toBeVisible({ timeout: 15_000 });
       await assertNoHorizontalOverflow(page);
 
-      await page.getByRole('button', { name: /New Schedule|新建定时任务/i }).click();
+      await page.getByTestId('mobile-automation-create-trigger').click();
       await expect(page.getByTestId('mobile-automation-overlay')).toBeVisible();
       await page.getByTestId('cron-create-name').fill(mobCronName);
       await page.getByTestId('cron-create-prompt').fill('Mobile real gateway check');
