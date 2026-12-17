@@ -934,9 +934,11 @@ export interface SettingsActions {
   ) => Promise<SettingsActionResult & { confirmRequired?: boolean }>;
 
   /** 发起订阅登录，作用于共享 auth；登录成功后所有 Agent 默认可用。 */
-  onStartLogin: (providerId: string) => Promise<{ ok: boolean; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }>;
+  onStartLogin: (providerId: string) => Promise<{ ok: boolean; flow?: string; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }>;
   /** 轮询一次登录会话。 */
   onPollLogin: (providerId: string, sessionId: string) => Promise<{ status: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }>;
+  /** 提交 PKCE 回调 URL 或授权码。 */
+  onSubmitLoginCallback?: (providerId: string, sessionId: string, code: string) => Promise<{ ok: boolean; status?: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }>;
   /** 取消登录会话。 */
   onCancelLogin: (sessionId: string) => Promise<void>;
   /** 退出订阅登录：作用于共享 auth，退出后所有 Agent 一起失去该订阅。 */

@@ -207,6 +207,7 @@ export interface OAuthLoginCoordinatorDeps<TTimer = ReturnType<typeof setTimeout
   pollIntervalMs?: number;
   onStartLogin: SettingsActions['onStartLogin'];
   onPollLogin: SettingsActions['onPollLogin'];
+  onSubmitLoginCallback?: SettingsActions['onSubmitLoginCallback'];
   onCancelLogin: SettingsActions['onCancelLogin'];
   onReloadProviders: () => void;
   onStateChange: (state: LoginState | null) => void;
@@ -214,6 +215,7 @@ export interface OAuthLoginCoordinatorDeps<TTimer = ReturnType<typeof setTimeout
 
 export interface OAuthLoginCoordinator {
   start(providerId: string): Promise<void>;
+  submitCallback(code: string): Promise<void>;
   clear(): void;
   dispose(): void;
 }
@@ -353,6 +355,7 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
     emit({
       providerId,
       sessionId: sid,
+      flow: result.flow,
       userCode: result.userCode || '',
       verificationUrl: result.verificationUrl || '',
       status: 'pending',
@@ -362,5 +365,68 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
     void poll(providerId, sid, runEpoch);
   };
 
-  return { start, clear, dispose };
+  const submitCallback = async (rawCode: string): Promise<void> => {
+    const code = rawCode.trim();
+    if (!code || !deps.onSubmitLoginCallback || !activeState || !activeState.sessionId || activeState.status !== 'pending') {
+      return;
+    }
+    const runEpoch = epoch;
+    const { providerId, sessionId: sid } = activeState;
+    emit({
+      ...activeState,
+      submittingCallback: true,
+      callbackError: '',
+    });
+    try {
+      const outcome = await deps.onSubmitLoginCallback(providerId, sid, code);
+      if (runEpoch !== epoch) return;
+      if (outcome.status === 'approved' || (outcome.ok && !outcome.status)) {
+        clearTimer();
+        if (pendingSessionId === sid) pendingSessionId = '';
+        if (activeState && activeState.sessionId === sid) {
+          emit({
+            ...activeState,
+            status: 'approved',
+            message: outcome.message || '',
+            submittingCallback: false,
+            callbackError: '',
+          });
+        }
+        deps.onReloadProviders();
+        return;
+      }
+      if (outcome.status === 'cancelled') {
+        clearTimer();
+        if (pendingSessionId === sid) pendingSessionId = '';
+        if (activeState && activeState.sessionId === sid) {
+          emit({
+            ...activeState,
+            status: 'cancelled',
+            message: outcome.message || '',
+            submittingCallback: false,
+            callbackError: '',
+          });
+        }
+        return;
+      }
+      if (activeState && activeState.sessionId === sid) {
+        emit({
+          ...activeState,
+          submittingCallback: false,
+          callbackError: outcome.message || '',
+        });
+      }
+    } catch (error: unknown) {
+      if (runEpoch !== epoch) return;
+      if (activeState && activeState.sessionId === sid) {
+        emit({
+          ...activeState,
+          submittingCallback: false,
+          callbackError: error instanceof Error ? error.message : '',
+        });
+      }
+    }
+  };
+
+  return { start, submitCallback, clear, dispose };
 }

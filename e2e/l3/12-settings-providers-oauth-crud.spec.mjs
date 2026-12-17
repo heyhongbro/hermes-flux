@@ -298,4 +298,65 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await live.close();
     }
   });
+
+  test('12C · logging out active Grok (xai-oauth) subscription removes provider row even when gateway keeps configured-current unauthenticated row', async ({
+    page,
+  }) => {
+    const gw = await createEphemeralGateway({
+      tag: 'PROV-GROK-LOGOUT',
+      initialProvider: 'xai-oauth',
+      initialModel: 'grok-4.20',
+      oauthProviders: [
+        {
+          id: 'xai-oauth',
+          name: 'xAI Grok OAuth (SuperGrok / Premium+)',
+          flow: 'device_code',
+          models: ['grok-4.20', 'grok-3-mini'],
+          status: { logged_in: true, account_tier: 'SuperGrok' },
+        },
+      ],
+    });
+    const live = await startEphemeralBrowserLive();
+    const guard = attachPageErrorGuard(page);
+
+    try {
+      await connectFirstDirectGateway(page, live.baseUrl, gw);
+      await page.locator('#rail-open-settings-btn').click();
+      const settingsDialog = page.getByTestId('settings-dialog');
+      await expect(settingsDialog).toBeVisible();
+      await settingsDialog.locator('[data-settings-section="providers"]').click();
+
+      const grokRow = settingsDialog.locator('[data-provider-key="subscription:xai-oauth"]');
+      await expect(grokRow).toBeVisible({ timeout: 10_000 });
+      await expect(grokRow.locator('[data-agent-state="active"] [data-agent-profile="default"]')).toBeVisible();
+
+      // 退出当前默认使用的 Grok 订阅登录
+      await page.getByTestId('provider-row-logout-xai-oauth').click();
+      const confirmOverlay = page.locator('#flux-confirm-modal-overlay');
+      await expect(confirmOverlay).toBeVisible();
+      await page.locator('#btn-confirm-modal-ok').click();
+      await expect(confirmOverlay).toHaveCount(0);
+
+      // 主列表必须立即移除 xai-oauth（即便网关仍返回 authenticated=false 的 configured-current 骨架行）
+      await expect(grokRow).toHaveCount(0, { timeout: 10_000 });
+
+      // 整页重载后再进设置页，主列表依旧不得复活已退出的 xai-oauth，且在"添加提供方"里可重新登录
+      await page.reload();
+      await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
+      await page.locator('#rail-open-settings-btn').click();
+      await expect(settingsDialog).toBeVisible();
+      await settingsDialog.locator('[data-settings-section="providers"]').click();
+      await expect(page.getByTestId('provider-add-btn')).toBeVisible({ timeout: 10_000 });
+      await expect(grokRow).toHaveCount(0, { timeout: 10_000 });
+
+      await page.getByTestId('provider-add-btn').click();
+      await expect(page.getByTestId('provider-add-dialog')).toBeVisible();
+      await expect(page.getByTestId('provider-sub-login-xai-oauth')).toBeVisible();
+
+      guard.assertClean();
+    } finally {
+      await gw.close();
+      await live.close();
+    }
+  });
 });

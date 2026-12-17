@@ -1058,10 +1058,19 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           const view = state.settingsProviderViews.status === 'ready'
             ? state.settingsProviderViews.data.find((item) => item.id === providerId)
             : undefined;
-          if (view?.manualHint) {
+          const nonDisconnectable = view?.disconnectable === false || Boolean(view?.manualHint);
+          if (nonDisconnectable) {
+            const cmd = view?.disconnectCommand || view?.manualHint;
+            const message = view?.disconnectCommand
+              ? deps.t('settings.logoutManual', { command: view.disconnectCommand })
+              : view?.disconnectHint
+                ? view.disconnectHint
+                : cmd
+                  ? deps.t('settings.logoutManual', { command: cmd })
+                  : deps.t('settings.logoutNotDisconnectable');
             state.confirmModal = {
               title: deps.t('settings.logoutConfirmTitle'),
-              message: deps.t('settings.logoutManual', { command: view.manualHint }),
+              message,
               confirmLabel: deps.t('settings.close'),
               cancelLabel: deps.t('settings.cancel'),
               isDanger: false,
@@ -1071,17 +1080,27 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
             deps.render();
             return;
           }
+          const targetProfiles = view?.logoutProfiles && view.logoutProfiles.length > 0
+            ? view.logoutProfiles
+            : [target.profile];
+          const targetLabel = targetProfiles
+            .map((prof) => botRoster().find((bot) => bot.profile === prof)?.displayName ?? prof)
+            .join('、');
           state.confirmModal = {
             title: deps.t('settings.logoutConfirmTitle'),
-            message: deps.t('settings.logoutConfirmMessage', { bot: target.displayName, name: view?.name || providerId }),
+            message: deps.t('settings.logoutConfirmMessage', { bot: targetLabel || target.displayName, name: view?.name || providerId }),
             confirmLabel: deps.t('settings.providerLogout'),
             cancelLabel: deps.t('settings.cancel'),
             isDanger: true,
             onConfirm: async () => {
-              const result = await controller.logoutOauth(target.profile, providerId);
+              const result = targetProfiles.length === 1
+                ? await controller.logoutOauth(targetProfiles[0], providerId)
+                : await controller.logoutOauthProfiles(targetProfiles, providerId);
               if (result.ok) {
                 deps.showToast(deps.t('settings.logoutDone', { name: view?.name || providerId }));
-                void reloadProviderCatalog();
+                await reloadProviderCatalog();
+              } else if (result.message) {
+                deps.showToast(result.message);
               }
               resolve(result);
             },
@@ -1092,6 +1111,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       onStartLogin: (providerId) => getProviderAdminController().startLogin(subscriptionProfileName(), providerId),
       onPollLogin: (providerId, sessionId) =>
         getProviderAdminController().pollLogin(subscriptionProfileName(), providerId, sessionId),
+      onSubmitLoginCallback: (providerId, sessionId, code) =>
+        getProviderAdminController().submitLoginCallback(subscriptionProfileName(), providerId, sessionId, code),
       onCancelLogin: (sessionId) => getProviderAdminController().cancelLogin(subscriptionProfileName(), sessionId),
       onCopy: async (text) => {
         try {

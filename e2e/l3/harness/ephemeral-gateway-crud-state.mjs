@@ -118,13 +118,43 @@ export function createGatewayCrudController(ctx) {
   }
 
   const oauthProviders = (Array.isArray(opts.oauthProviders) ? opts.oauthProviders : defaultOauthCatalog()).map(
-    (p) => ({
-      ...p,
-      status: { ...(p.status || { logged_in: false }) },
-    }),
+    (p) => {
+      const baseStatus = { ...(p.status || { logged_in: false }) };
+      const statusByProfile = new Map();
+      if (p.statusByProfile && typeof p.statusByProfile === 'object') {
+        for (const [profName, st] of Object.entries(p.statusByProfile)) {
+          statusByProfile.set(profName, { ...st });
+        }
+      }
+      return {
+        ...p,
+        status: baseStatus,
+        statusByProfile,
+      };
+    },
   );
+  function getOauthStatus(prov, profile) {
+    const prof = String(profile || 'default');
+    if (prov.statusByProfile.has(prof)) return prov.statusByProfile.get(prof);
+    return prov.status;
+  }
+  function isOauthLoggedInForProfile(prov, profile) {
+    const st = getOauthStatus(prov, profile);
+    return Boolean(st?.logged_in && st?.auth_verified !== false);
+  }
+  let oauthFailRemaining = opts.failOauthOnce ? profileOrder.length : 0;
   const oauthSessions = new Map();
   const profileModelMap = new Map();
+  if (opts.profileModels && typeof opts.profileModels === 'object') {
+    for (const [profName, entry] of Object.entries(opts.profileModels)) {
+      if (entry && typeof entry === 'object') {
+        profileModelMap.set(profName, {
+          provider: String(entry.provider || getActiveProvider()),
+          model: String(entry.model || getActiveModel()),
+        });
+      }
+    }
+  }
 
   // Stateful Learning / Constellation Graph (per profile)
   const learningNodesByProfile = new Map();
@@ -226,16 +256,20 @@ export function createGatewayCrudController(ctx) {
     const currentModel = pm?.model || getActiveModel();
     const profEndpoints = getEndpointsForProfile(prof);
     const providers = [
-      {
-        slug: 'openai',
-        name: 'OpenAI',
-        authenticated: true,
-        configured: true,
-        is_current: currentProv === 'openai',
-        models: ['gpt-4o-mini', 'gpt-4.1', ...(currentModel.includes('expensive') ? [currentModel] : [])],
-      },
+      ...(opts.omitBuiltinOpenai
+        ? []
+        : [
+            {
+              slug: 'openai',
+              name: 'OpenAI',
+              authenticated: true,
+              configured: true,
+              is_current: currentProv === 'openai',
+              models: ['gpt-4o-mini', 'gpt-4.1', ...(currentModel.includes('expensive') ? [currentModel] : [])],
+            },
+          ]),
       ...oauthProviders
-        .filter((o) => o.status?.logged_in)
+        .filter((o) => isOauthLoggedInForProfile(o, prof))
         .map((o) => ({
           slug: o.id,
           name: o.name,
@@ -243,6 +277,23 @@ export function createGatewayCrudController(ctx) {
           configured: true,
           is_current: currentProv === o.id,
           models: o.models || [`${o.id}-model`],
+          ...(Array.isArray(o.unavailableModels) ? { unavailable_models: o.unavailableModels } : {}),
+          ...(o.freeTierPending ? { free_tier_pending: true } : {}),
+        })),
+      // 真实上游 hermes_cli/inventory.py (`_append_unconfigured_rows(..., current_only=True)`) 行为：
+      // 当前默认 provider 退出认证后，model.options?explicit_only=true 仍保留一条 authenticated=false 的骨架行。
+      ...oauthProviders
+        .filter((o) => !isOauthLoggedInForProfile(o, prof) && currentProv === o.id)
+        .map((o) => ({
+          slug: o.id,
+          name: o.name,
+          authenticated: false,
+          configured: false,
+          is_current: true,
+          is_user_defined: false,
+          source: 'configured-current',
+          models: [currentModel || (o.models && o.models[0]) || `${o.id}-model`],
+          warning: 'Configured provider is not authenticated; run `hermes model` to reactivate.',
         })),
       ...profEndpoints.map((ep) => ({
         slug: ep.id,
@@ -265,6 +316,9 @@ export function createGatewayCrudController(ctx) {
 
     if (req.method === 'POST' && p === '/api/providers/custom-endpoints') {
       const prof = urlObj.searchParams.get('profile') || 'default';
+      if (Array.isArray(opts.failSaveProfiles) && opts.failSaveProfiles.includes(prof)) {
+        return sendJson(res, 500, { detail: `Simulated save failure on profile ${prof}` });
+      }
       const body = await readJsonReqBody(req);
       const list = endpointsByProfile.get(prof) || [];
       if (!endpointsByProfile.has(prof)) endpointsByProfile.set(prof, list);
@@ -420,10 +474,28 @@ export function createGatewayCrudController(ctx) {
 
     // --- Providers: Built-in OAuth Subscription Login ---
     if (req.method === 'GET' && p === '/api/providers/oauth') {
+      const prof = urlObj.searchParams.get('profile') || 'default';
+      if (oauthFailRemaining > 0) {
+        oauthFailRemaining -= 1;
+        return sendJson(res, 500, { detail: 'Temporary OAuth catalog outage' });
+      }
       return sendJson(res, 200, {
         providers: oauthProviders.map((prov) => ({
-          ...prov,
-          status: { ...prov.status },
+          id: prov.id,
+          name: prov.name,
+          flow: prov.flow,
+          ...(prov.cli_command ? { cli_command: prov.cli_command } : {}),
+          ...(prov.docs_url ? { docs_url: prov.docs_url } : {}),
+          ...(typeof prov.disconnectable === 'boolean' ? { disconnectable: prov.disconnectable } : {}),
+          ...(prov.disconnect_hint ? { disconnect_hint: prov.disconnect_hint } : {}),
+          ...(prov.disconnect_command ? { disconnect_command: prov.disconnect_command } : {}),
+          ...(prov.models ? { models: prov.models } : {}),
+          status: {
+            ...getOauthStatus(prov, prof),
+            ...(prov.statusByProfile.size === 0 && prof !== 'default' && prov.status?.logged_in
+              ? { inherited: true }
+              : {}),
+          },
         })),
       });
     }
@@ -431,6 +503,7 @@ export function createGatewayCrudController(ctx) {
     const oauthStartMatch = /^\/api\/providers\/oauth\/([^/]+)\/start$/.exec(p);
     if (req.method === 'POST' && oauthStartMatch) {
       const id = decodeURIComponent(oauthStartMatch[1]);
+      const prof = urlObj.searchParams.get('profile') || 'default';
       if (opts.oauthStartErrors?.[id] || id.includes('fail-start')) {
         return sendJson(res, 500, {
           error: opts.oauthStartErrors?.[id] || `Failed to start OAuth for ${id}`,
@@ -441,14 +514,23 @@ export function createGatewayCrudController(ctx) {
       const seq = Array.isArray(opts.oauthPollSequences?.[id])
         ? [...opts.oauthPollSequences[id]]
         : ['pending', 'approved'];
-      oauthSessions.set(sessionId, { id, pollIdx: 0, seq, cancelled: false });
+      oauthSessions.set(sessionId, { id, profile: prof, pollIdx: 0, seq, cancelled: false });
       const verificationUrl = `https://auth.example.com/device?p=${encodeURIComponent(id)}`;
+      if (prov?.flow === 'pkce') {
+        return sendJson(res, 200, {
+          session_id: sessionId,
+          flow: 'pkce',
+          auth_url: `https://auth.example.com/pkce/authorize?provider=${encodeURIComponent(id)}&session=${sessionId}`,
+          expires_in: 300,
+          poll_interval: 0.2,
+        });
+      }
       return sendJson(res, 200, {
         session_id: sessionId,
-        flow: prov?.flow === 'pkce' ? 'pkce' : 'device_code',
+        flow: 'device_code',
         verification_url: verificationUrl,
         verification_uri: verificationUrl,
-        ...(prov?.flow === 'pkce' ? {} : { user_code: 'FLUX-2026' }),
+        user_code: 'FLUX-2026',
         expires_in: 300,
         poll_interval: 0.2,
       });
@@ -464,21 +546,65 @@ export function createGatewayCrudController(ctx) {
       const idx = Math.min(sess.pollIdx, sess.seq.length - 1);
       const status = sess.seq[idx];
       sess.pollIdx += 1;
+      if (status === '404') {
+        oauthSessions.delete(sessionId);
+        return sendJson(res, 404, { detail: 'OAuth session expired on gateway' });
+      }
       if (status === 'approved') {
         const prov = oauthProviders.find((o) => o.id === id);
         if (prov) {
-          prov.status = { logged_in: true, account_tier: prov.status?.account_tier || 'Pro' };
+          const nextSt = { logged_in: true, account_tier: prov.status?.account_tier || 'Pro', inherited: false };
+          if (prov.statusByProfile.size > 0 || sess.profile !== 'default') {
+            prov.statusByProfile.set(sess.profile, nextSt);
+          } else {
+            prov.status = nextSt;
+          }
         }
         return sendJson(res, 200, { status: 'approved', message: 'Connected successfully' });
       }
-      if (status === 'failed') {
+      if (status === 'failed' || status === 'denied' || status === 'expired' || status === 'error') {
+        const detailMap = {
+          denied: 'Authorization denied by user',
+          expired: 'Device code expired before completion',
+          error: 'Upstream token exchange error',
+          failed: 'Authorization denied by provider',
+        };
         return sendJson(res, 200, {
-          status: 'failed',
-          error: 'Authorization denied by provider',
-          error_message: 'Authorization denied by provider',
+          status,
+          error: detailMap[status],
+          error_message: detailMap[status],
         });
       }
       return sendJson(res, 200, { status: 'pending', message: 'Waiting for browser authorization' });
+    }
+
+    const oauthSubmitMatch = /^\/api\/providers\/oauth\/([^/]+)\/submit$/.exec(p);
+    if (req.method === 'POST' && oauthSubmitMatch) {
+      const id = decodeURIComponent(oauthSubmitMatch[1]);
+      const body = await readJsonReqBody(req);
+      const sessionId = String(body.session_id || '');
+      const code = String(body.code || '').trim();
+      const sess = oauthSessions.get(sessionId);
+      if (!sess || sess.id !== id) {
+        return sendJson(res, 404, { detail: 'Session not found or expired' });
+      }
+      if (!code || code === 'bad-code') {
+        return sendJson(res, 200, {
+          ok: false,
+          status: 'error',
+          error_message: 'Invalid authorization code or callback URL',
+        });
+      }
+      const prov = oauthProviders.find((o) => o.id === id);
+      if (prov) {
+        const nextSt = { logged_in: true, account_tier: 'PKCE Pro', inherited: false };
+        if (prov.statusByProfile.size > 0 || sess.profile !== 'default') {
+          prov.statusByProfile.set(sess.profile, nextSt);
+        } else {
+          prov.status = nextSt;
+        }
+      }
+      return sendJson(res, 200, { ok: true, status: 'approved', message: 'PKCE authorized' });
     }
 
     const oauthSessMatch = /^\/api\/providers\/oauth\/sessions\/([^/]+)$/.exec(p);
@@ -492,9 +618,29 @@ export function createGatewayCrudController(ctx) {
     const oauthDeleteMatch = /^\/api\/providers\/oauth\/([^/]+)$/.exec(p);
     if (req.method === 'DELETE' && oauthDeleteMatch) {
       const id = decodeURIComponent(oauthDeleteMatch[1]);
+      const prof = urlObj.searchParams.get('profile') || 'default';
       const prov = oauthProviders.find((o) => o.id === id);
-      if (!prov) return sendJson(res, 404, { error: `Unknown OAuth provider ${id}` });
-      prov.status = { logged_in: false };
+      if (!prov) return sendJson(res, 404, { detail: `Unknown OAuth provider ${id}` });
+      if (prov.disconnectable === false) {
+        return sendJson(res, 400, { detail: prov.disconnect_hint || 'Cannot disconnect automatically' });
+      }
+      const st = getOauthStatus(prov, prof);
+      if (!st?.logged_in) {
+        return sendJson(res, 409, { detail: `No stored credentials were removed for ${id} on ${prof}` });
+      }
+      if (st?.inherited) {
+        return sendJson(res, 400, { detail: 'Signed in through the default profile; disconnect it there.' });
+      }
+      if (prov.statusByProfile.size > 0) {
+        prov.statusByProfile.set(prof, { logged_in: false });
+        if (prof === 'default') {
+          for (const [otherProf, otherSt] of prov.statusByProfile.entries()) {
+            if (otherSt?.inherited) prov.statusByProfile.set(otherProf, { logged_in: false });
+          }
+        }
+      } else {
+        prov.status = { logged_in: false };
+      }
       return sendJson(res, 200, { ok: true, logged_out: true });
     }
 

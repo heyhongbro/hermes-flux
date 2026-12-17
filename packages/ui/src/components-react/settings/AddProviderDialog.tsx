@@ -135,6 +135,10 @@ export function AddProviderDialog({
       clearTimeout: (id) => window.clearTimeout(id),
       onStartLogin: (providerId) => actionsRef.current.onStartLogin(providerId),
       onPollLogin: (providerId, sessionId) => actionsRef.current.onPollLogin(providerId, sessionId),
+      onSubmitLoginCallback: (providerId, sessionId, code) =>
+        actionsRef.current.onSubmitLoginCallback
+          ? actionsRef.current.onSubmitLoginCallback(providerId, sessionId, code)
+          : Promise.resolve({ ok: false, status: 'failed' }),
       onCancelLogin: (sessionId) => actionsRef.current.onCancelLogin(sessionId),
       onReloadProviders: () => actionsRef.current.onReloadProviders(),
       onStateChange: (next) => setLogin(next),
@@ -374,6 +378,7 @@ export function AddProviderDialog({
                   state={login}
                   onCancel={() => oauthRef.current?.dispose()}
                   onDismiss={() => oauthRef.current?.clear()}
+                  onSubmitCallback={(code) => { void oauthRef.current?.submitCallback(code); }}
                   onCopy={(text) => {
                     void Promise.resolve(actionsRef.current.onCopy(text)).then((ok) => {
                       if (ok) actionsRef.current.onNotify(t('toast.copied'));
@@ -424,7 +429,7 @@ export function AddProviderDialog({
                                 </Button>
                               ) : null}
                             </div>
-                          ) : (
+                          ) : row.flow === 'device_code' || row.flow === 'pkce' ? (
                             <Button
                               size="sm"
                               type="button"
@@ -434,6 +439,30 @@ export function AddProviderDialog({
                             >
                               {t('settings.providerLogin')}
                             </Button>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end sm:gap-1">
+                              <span
+                                className="text-caption text-muted-foreground"
+                                data-testid={`provider-sub-unsupported-${row.id}`}
+                              >
+                                {t('settings.loginUnsupportedFlow')}
+                              </span>
+                              {row.cliCommand ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  type="button"
+                                  data-testid={`provider-sub-copy-${row.id}`}
+                                  onClick={() => {
+                                    void Promise.resolve(actionsRef.current.onCopy(row.cliCommand!)).then((ok) => {
+                                      if (ok) actionsRef.current.onNotify(t('toast.copied'));
+                                    });
+                                  }}
+                                >
+                                  {t('settings.loginCopyCommand')}
+                                </Button>
+                              ) : null}
+                            </div>
                           )}
                         </div>
                       ))}

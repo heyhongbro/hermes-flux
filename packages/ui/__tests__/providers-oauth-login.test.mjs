@@ -793,3 +793,96 @@ test('MobileSettingsPage rename & delete project check selected scoped gateway i
 
   mounted.unmount();
 });
+
+test('PKCE LoginPanel submits callback code & unknown flow renders unsupported notice without login button', async () => {
+  setLocale('zh-CN');
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+  };
+  try {
+    const states = [];
+    let submitCalls = 0;
+    const coord = createOAuthLoginCoordinator({
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (id) => clearTimeout(id),
+      pollIntervalMs: 5000,
+      onStartLogin: async () => ({ ok: true, flow: 'pkce', sessionId: 's-pkce', verificationUrl: 'https://auth.example/pkce' }),
+      onPollLogin: async () => ({ status: 'pending' }),
+      onSubmitLoginCallback: async (_id, _sid, code) => {
+        submitCalls += 1;
+        return code === 'bad'
+          ? { ok: false, status: 'failed', message: 'Invalid code' }
+          : { ok: true, status: 'approved' };
+      },
+      onCancelLogin: noop,
+      onReloadProviders: noop,
+      onStateChange: (s) => states.push(s),
+    });
+    await coord.start('plugin-pkce');
+    assert.equal(states.at(-1)?.flow, 'pkce');
+
+    await coord.submitCallback('bad');
+    assert.equal(states.at(-1)?.status, 'pending');
+    assert.equal(states.at(-1)?.callbackError, 'Invalid code');
+
+    await coord.submitCallback('http://127.0.0.1/cb?code=ok');
+    assert.equal(states.at(-1)?.status, 'approved');
+    assert.equal(submitCalls, 2);
+    coord.dispose();
+
+    const driver = createHookDriver();
+    const snap = makeSettingsSnapshot({
+      subscriptionCatalog: {
+        status: 'ready',
+        data: [
+          { id: 'future-sub', name: 'Future Flow', flow: 'unknown', loggedIn: false, freeTier: false },
+          { id: 'plugin-pkce', name: 'PKCE Plugin', flow: 'pkce', loggedIn: false, freeTier: false },
+        ],
+      },
+    });
+    const dlg = driver.mount(() =>
+      React.createElement(AddProviderDialog, {
+        open: true,
+        onClose: noop,
+        bots: snap.bots,
+        defaultProfile: 'default',
+        snapshot: snap,
+        actions: makeBaseSettingsActions(),
+        editing: null,
+        defaultTab: 'subscription',
+      }),
+    );
+    assert.equal(findAll(dlg.tree, (n) => n.props?.['data-testid'] === 'provider-sub-unsupported-future-sub').length, 1);
+    assert.equal(findAll(dlg.tree, (n) => n.props?.['data-testid'] === 'provider-sub-login-future-sub').length, 0);
+    assert.equal(findAll(dlg.tree, (n) => n.props?.['data-testid'] === 'provider-sub-login-plugin-pkce').length, 1);
+    dlg.unmount();
+
+    const pDriver = createHookDriver();
+    const pTree = pDriver.mount(() =>
+      React.createElement(LoginPanel, {
+        state: {
+          providerId: 'plugin-pkce',
+          sessionId: 's-pkce',
+          flow: 'pkce',
+          userCode: '',
+          verificationUrl: 'https://auth.example/pkce',
+          status: 'pending',
+          message: '',
+          pending: false,
+          callbackError: 'Invalid code',
+        },
+        onCancel: noop,
+        onCopy: noop,
+        onSubmitCallback: noop,
+      }),
+    );
+    assert.equal(findAll(pTree.tree, (n) => n.props?.['data-testid'] === 'provider-login-callback-input').length, 1);
+    assert.equal(findAll(pTree.tree, (n) => n.props?.['data-testid'] === 'provider-login-callback-submit').length, 1);
+    assert.equal(findAll(pTree.tree, (n) => n.props?.['data-testid'] === 'provider-login-callback-error').length, 1);
+    pTree.unmount();
+  } finally {
+    globalThis.window = prevWin;
+  }
+});

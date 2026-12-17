@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   describeScope,
+  collectReplacementModels,
   mergeProviderViews,
   profilesWithProvider,
   summarizeCoverage,
@@ -410,4 +411,174 @@ test('summarizeModelOptions：models 必须是字符串数组，混进对象就�
   }).rows;
   assert.deepEqual(rows[0].models, ['a'], '不能让对象混进模型 id 列表，界面上会出现 [object Object]');
   assert.equal(rows[0].modelCount, 1);
+});
+
+test('summarizeModelOptions + mergeProviderViews：退出当前默认 Grok (xai-oauth) 订阅后，网关仍返回 authenticated=false 的 configured-current 骨架行时，主列表不得继续展示该订阅', () => {
+  const option = summarizeModelOptions('default', 'default', {
+    providers: [
+      { slug: 'openai', authenticated: true, is_current: false, models: ['gpt-4o-mini'] },
+      {
+        slug: 'xai-oauth',
+        name: 'xAI Grok OAuth',
+        is_current: true,
+        is_user_defined: false,
+        source: 'configured-current',
+        authenticated: false,
+        models: ['grok-4.20'],
+        warning: 'Configured provider is not authenticated; run `hermes model` to reactivate.',
+      },
+    ],
+    model: 'grok-4.20',
+  });
+  assert.deepEqual(
+    option.rows.map((r) => r.slug),
+    ['openai'],
+    '未认证的 configured-current 骨架行不得进入 summarizeModelOptions 结果',
+  );
+
+  const views = mergeProviderViews({
+    roster: [{ profile: 'default', displayName: 'default' }],
+    options: [option],
+    subscriptions: [{ id: 'xai-oauth', name: 'xAI Grok OAuth', flow: 'device_code', loggedIn: false }],
+    endpoints: [],
+  });
+  assert.equal(
+    views.some((v) => v.id === 'xai-oauth'),
+    false,
+    '退出 Grok 订阅后，主列表不得继续展示已退出的 xai-oauth 订阅提供方',
+  );
+});
+
+test('mergeProviderViews：anthropic(external+disconnectable=true) 可直接退出，claude-code(disconnectable=false) 透传退出命令而非登录命令', () => {
+  const views = mergeProviderViews({
+    roster: [{ profile: 'default', displayName: 'Default' }],
+    options: [
+      options('default', [
+        row('anthropic', ['claude-sonnet-4'], false, false),
+        row('claude-code', ['claude-opus-4'], false, false),
+      ]),
+    ],
+    subscriptions: [
+      {
+        id: 'anthropic',
+        name: 'Anthropic Account',
+        flow: 'external',
+        cliCommand: 'hermes auth add anthropic',
+        disconnectable: true,
+        loggedIn: true,
+      },
+      {
+        id: 'claude-code',
+        name: 'Claude Code',
+        flow: 'external',
+        cliCommand: 'claude setup-token',
+        disconnectable: false,
+        disconnectCommand: 'rm -f ~/.claude/.credentials.json',
+        disconnectHint: 'Remove CLI credentials file',
+        loggedIn: true,
+      },
+    ],
+    endpoints: [],
+  });
+  const anthropic = views.find((v) => v.id === 'anthropic');
+  assert.equal(anthropic.disconnectable, true);
+  assert.equal(anthropic.manualHint, undefined, 'disconnectable=true 不得被 cliCommand 误拦');
+
+  const cc = views.find((v) => v.id === 'claude-code');
+  assert.equal(cc.disconnectable, false);
+  assert.equal(cc.manualHint, 'rm -f ~/.claude/.credentials.json', '不得把登录命令 cliCommand 当作退出提示');
+});
+
+test('summarizeModelOptions + collectReplacementModels：扣除 Nous unavailable_models（free_tier_pending 放行）', () => {
+  const lockedOpt = summarizeModelOptions('default', 'Default', {
+    providers: [
+      {
+        slug: 'nous',
+        authenticated: true,
+        is_current: false,
+        models: ['nous-1', 'nous-2'],
+        unavailable_models: ['nous-1', 'nous-2'],
+      },
+      {
+        slug: 'nous-partial',
+        authenticated: true,
+        is_current: false,
+        models: ['nous-free', 'nous-pro'],
+        unavailable_models: ['nous-pro'],
+      },
+      {
+        slug: 'nous-pending',
+        authenticated: true,
+        is_current: false,
+        free_tier_pending: true,
+        models: ['nous-beta'],
+        unavailable_models: ['nous-beta'],
+      },
+      {
+        slug: 'openai',
+        authenticated: true,
+        is_current: true,
+        models: ['gpt-4o-mini'],
+      },
+    ],
+    model: 'gpt-4o-mini',
+  });
+  assert.deepEqual(lockedOpt.rows.find((r) => r.slug === 'nous').models, []);
+  assert.deepEqual(lockedOpt.rows.find((r) => r.slug === 'nous-partial').models, ['nous-free']);
+  assert.deepEqual(lockedOpt.rows.find((r) => r.slug === 'nous-pending').models, ['nous-beta']);
+
+  const views = mergeProviderViews({
+    roster: [{ profile: 'default', displayName: 'Default' }],
+    options: [lockedOpt],
+    subscriptions: [
+      { id: 'nous', name: 'Nous', flow: 'device_code', loggedIn: true },
+      { id: 'nous-partial', name: 'Nous Partial', flow: 'device_code', loggedIn: true },
+    ],
+    endpoints: [],
+  });
+  const replacements = collectReplacementModels(views, 'openai', 'default');
+  assert.equal(replacements.some((g) => g.providerId === 'nous'), false, '全锁定 Nous 不得进入切模型候选');
+  assert.deepEqual(replacements.find((g) => g.providerId === 'nous-partial').models, ['nous-free']);
+});
+
+test('mergeProviderViews：subscriptionsByProfile 精准区分副 Bot 独立登录与继承态退出目标', () => {
+  const twoRoster = [
+    { profile: 'default', displayName: 'Default' },
+    { profile: 'researcher', displayName: 'Researcher' },
+  ];
+  const views = mergeProviderViews({
+    roster: twoRoster,
+    options: [
+      options('default', [row('openai', ['gpt-4o-mini'], true)]),
+      options('researcher', [row('openai', ['gpt-4o-mini'], true), row('xai-oauth', ['grok-4'], false, false)]),
+    ],
+    subscriptions: [
+      { id: 'xai-oauth', name: 'xAI', flow: 'device_code', loggedIn: false },
+      { id: 'minimax-oauth', name: 'MiniMax', flow: 'device_code', loggedIn: true, inherited: false },
+    ],
+    subscriptionsByProfile: [
+      {
+        profile: 'default',
+        rows: [
+          { id: 'xai-oauth', name: 'xAI', flow: 'device_code', loggedIn: false },
+          { id: 'minimax-oauth', name: 'MiniMax', flow: 'device_code', loggedIn: true, inherited: false },
+        ],
+      },
+      {
+        profile: 'researcher',
+        rows: [
+          { id: 'xai-oauth', name: 'xAI', flow: 'device_code', loggedIn: true, inherited: false },
+          { id: 'minimax-oauth', name: 'MiniMax', flow: 'device_code', loggedIn: true, inherited: true },
+        ],
+      },
+    ],
+    endpoints: [],
+  });
+  const xai = views.find((v) => v.id === 'xai-oauth');
+  assert.deepEqual(xai.agents.map((a) => [a.profile, a.state]), [['default', 'absent'], ['researcher', 'ready']]);
+  assert.deepEqual(xai.logoutProfiles, ['researcher'], '只在副 Bot 登录时只能 DELETE ?profile=researcher');
+
+  const minimax = views.find((v) => v.id === 'minimax-oauth');
+  assert.deepEqual(minimax.agents.map((a) => [a.profile, a.state]), [['default', 'ready'], ['researcher', 'ready']]);
+  assert.deepEqual(minimax.logoutProfiles, ['default'], '继承态只能断开宿主 default，不得对继承方发 DELETE');
 });

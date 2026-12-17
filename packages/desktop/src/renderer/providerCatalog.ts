@@ -113,12 +113,16 @@ export async function loadProviderCatalog(options: LoadProviderCatalogOptions): 
     }
   });
 
-  // 端点与订阅的读取口径不同：端点按 profile 各自拉（要回答"哪个 Agent 配了它"），
-  // 订阅只需一份目录（每个 profile 的订阅目录相同，重复拉不带来新信息）。
+  // 端点与订阅均按 profile 并发读取：端点要回答"哪个 Agent 配了它"，订阅要回答"谁拥有/继承以及向谁退出"。
   const primaryProfile = endpointProfiles[0] ?? agents[0]?.profile ?? 'default';
-  const endpointSettled = await Promise.allSettled(
-    endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listEndpoints(profile) })),
-  );
+  const [endpointSettled, oauthSettled] = await Promise.all([
+    Promise.allSettled(
+      endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listEndpoints(profile) })),
+    ),
+    Promise.allSettled(
+      endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listOauthProviders(profile) })),
+    ),
+  ]);
 
   // 按端点 id 收敛，记录每个端点出现在哪些 Agent 上。
   // 【规则】key 必须与视图层同口径（`normalizeEndpointId`）：同一端点在某个 Agent 上
@@ -152,21 +156,33 @@ export async function loadProviderCatalog(options: LoadProviderCatalogOptions): 
   });
   const endpoints = [...byId.values()];
 
-  let subscriptions: OauthProviderRow[] = [];
-  let subscriptionsOk = true;
-  let subscriptionsError: string | undefined;
-  try {
-    subscriptions = await rest.listOauthProviders(primaryProfile);
-  } catch (error) {
-    subscriptionsOk = false;
-    subscriptionsError = describeError(error);
-  }
+  const subscriptionsByProfile: Array<{ profile: string; rows: OauthProviderRow[]; error?: string }> = [];
+  let primarySubscriptions: OauthProviderRow[] | undefined;
+  let fallbackSubscriptions: OauthProviderRow[] | undefined;
+  let firstOauthError: string | undefined;
+  oauthSettled.forEach((item, index) => {
+    const profile = endpointProfiles[index];
+    if (item.status === 'fulfilled') {
+      subscriptionsByProfile.push({ profile, rows: item.value.rows });
+      if (profile === primaryProfile) primarySubscriptions = item.value.rows;
+      if (!fallbackSubscriptions) fallbackSubscriptions = item.value.rows;
+    } else {
+      const msg = describeError(item.reason);
+      if (!firstOauthError) firstOauthError = msg;
+      subscriptionsByProfile.push({ profile, rows: [], error: msg });
+    }
+  });
+
+  const subscriptions = primarySubscriptions ?? fallbackSubscriptions ?? [];
+  const subscriptionsOk = Boolean(primarySubscriptions ?? fallbackSubscriptions);
+  const subscriptionsError = subscriptionsOk ? undefined : firstOauthError;
 
   return {
     views: mergeProviderViews({
       roster: agents,
       options: profileOptions,
       subscriptions,
+      subscriptionsByProfile: subscriptionsByProfile.length > 0 ? subscriptionsByProfile : undefined,
       endpoints: endpoints.map((entry) => entry.row),
     }),
     endpoints,

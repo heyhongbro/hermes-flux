@@ -391,7 +391,11 @@ function ProviderRow({
         : t('settings.providerNoModels');
   const enabledCount = view.agents.filter((agent) => agent.state === 'active' || agent.state === 'ready').length;
   const scopeLabel = isSubscription
-    ? t('settings.providerBindingScopeAll')
+    ? (enabledCount === view.agents.length && view.agents.length > 0
+        ? t('settings.providerBindingScopeAll')
+        : view.agents.length > 0
+          ? t('settings.providerBindingScopeCount', { enabled: enabledCount, total: view.agents.length })
+          : t('settings.providerBindingScopeAll'))
     : view.agents.length > 0
       ? t('settings.providerBindingScopeCount', { enabled: enabledCount, total: view.agents.length })
       : '';

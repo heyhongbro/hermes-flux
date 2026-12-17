@@ -55,7 +55,7 @@ function fakeRest({ endpoints = {}, oauth = [], failEndpoints = [], failOauth = 
 
 const describeError = (error) => (error instanceof Error ? error.message : String(error));
 
-test('首屏请求：每个 Agent 各一次 model.options（explicit_only），端点按 profile 拉，订阅只拉一份', async () => {
+test('首屏请求：每个 Agent 各一次 model.options（explicit_only），端点与订阅按 profile 并发拉取', async () => {
   const rpc = fakeRpc({
     default: [{ slug: 'fn', models: ['a'], is_current: true, is_user_defined: true }],
     aura: [{ slug: 'fn', models: ['a'], is_current: true, is_user_defined: true }],
@@ -71,8 +71,34 @@ test('首屏请求：每个 Agent 各一次 model.options（explicit_only），�
     assert.ok(call[1].profile, '必须按 profile 作用域拉取');
   }
   assert.equal(rest.calls.filter((call) => call[0] === 'listEndpoints').length, 2);
-  assert.equal(rest.calls.filter((call) => call[0] === 'listOauthProviders').length, 1, '订阅目录只需一份');
+  assert.equal(rest.calls.filter((call) => call[0] === 'listOauthProviders').length, 2, '每个 Agent 各拉一份订阅状态以区分独立/继承');
   assert.equal(result.views.length, 1);
+});
+
+test('多 Bot 订阅按 profile 区分：仅副 Bot 登录与继承态各自正确归并 logoutProfiles', async () => {
+  const rpc = fakeRpc({ default: [], aura: [] });
+  const rest = {
+    async listEndpoints() { return []; },
+    async listOauthProviders(profile) {
+      if (profile === 'aura') {
+        return [
+          { id: 'xai-oauth', name: 'xAI', flow: 'device_code', loggedIn: true, inherited: false },
+          { id: 'minimax-oauth', name: 'MiniMax', flow: 'device_code', loggedIn: true, inherited: true },
+        ];
+      }
+      return [
+        { id: 'xai-oauth', name: 'xAI', flow: 'device_code', loggedIn: false },
+        { id: 'minimax-oauth', name: 'MiniMax', flow: 'device_code', loggedIn: true, inherited: false },
+      ];
+    },
+  };
+  const result = await loadProviderCatalog({ agents, rest, rpc, describeError });
+  const xai = result.views.find((v) => v.id === 'xai-oauth');
+  assert.deepEqual(xai.agents.map((a) => a.state), ['absent', 'ready']);
+  assert.deepEqual(xai.logoutProfiles, ['aura']);
+  const mm = result.views.find((v) => v.id === 'minimax-oauth');
+  assert.deepEqual(mm.agents.map((a) => a.state), ['ready', 'ready']);
+  assert.deepEqual(mm.logoutProfiles, ['default']);
 });
 
 test('单个 Agent 读取失败：必须进 failed 通道并在该 Agent 上标 error，不能折成未配置', async () => {

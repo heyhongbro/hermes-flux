@@ -62,6 +62,31 @@ function makeDeps(overrides = {}) {
       if (overrides.failOauth?.includes(profile)) throw new Error(`HTTP 500: ${profile} oauth failed`);
       return overrides.oauth?.[profile] ?? [];
     },
+    async startOauthLogin(profile, id) {
+      calls.push(['startOauthLogin', profile, id]);
+      return overrides.startOauth ?? { ok: true, flow: 'pkce', sessionId: 's-1', verificationUrl: 'https://auth.example' };
+    },
+    async pollOauthLogin(profile, id, sessionId) {
+      calls.push(['pollOauthLogin', profile, id, sessionId]);
+      if (overrides.failPollStatus) {
+        const err = new Error(`HTTP ${overrides.failPollStatus}: Session expired`);
+        throw err;
+      }
+      return overrides.pollOauth ?? { status: 'pending' };
+    },
+    async submitOauthCallback(profile, id, sessionId, code) {
+      calls.push(['submitOauthCallback', profile, id, sessionId, code]);
+      return overrides.submitOauth ?? { status: 'approved' };
+    },
+    async cancelOauthLogin(profile, sessionId) {
+      calls.push(['cancelOauthLogin', profile, sessionId]);
+    },
+    async disconnectOauth(profile, id) {
+      calls.push(['disconnectOauth', profile, id]);
+      if (Array.isArray(overrides.failDisconnect) && overrides.failDisconnect.includes(profile)) {
+        throw new Error(`HTTP 400: ${profile} disconnect failed`);
+      }
+    },
   };
   const controller = createProviderAdminController({
     rest,
@@ -390,4 +415,29 @@ test('planDeleteTarget：目标 Bot 在打开弹窗的瞬间锁定，之后切�
   const target = planDeleteTarget('aura', '内容 Bot');
   assert.deepEqual(target, { profile: 'aura', displayName: '内容 Bot' }, '确认期间切换头像条不得改变被删的 Bot');
   assert.deepEqual(planDeleteTarget('default', ''), { profile: 'default', displayName: 'default' }, '缺显示名时回落 profile 名');
+});
+
+test('pollLogin 404/410 收敛为 failed；logoutOauthProfiles 多 Bot 退出与 submitLoginCallback', async () => {
+  const expired = makeDeps({ failPollStatus: 404 });
+  const expiredRes = await expired.controller.pollLogin('default', 'xai-oauth', 's-gone');
+  assert.equal(expiredRes.status, 'failed', '404 会话过期必须立刻停止轮询');
+
+  const multiLogout = makeDeps();
+  const loRes = await multiLogout.controller.logoutOauthProfiles(['default', 'aura', 'default'], 'xai-oauth');
+  assert.equal(loRes.ok, true);
+  assert.deepEqual(
+    multiLogout.calls.filter((c) => c[0] === 'disconnectOauth').map((c) => c[1]),
+    ['default', 'aura'],
+  );
+
+  const partialLogout = makeDeps({ failDisconnect: ['aura'] });
+  const pRes = await partialLogout.controller.logoutOauthProfiles(['default', 'aura'], 'xai-oauth');
+  assert.equal(pRes.ok, false);
+  assert.equal(pRes.failed.length, 1);
+  assert.equal(pRes.failed[0].profile, 'aura');
+
+  const pkce = makeDeps();
+  const subRes = await pkce.controller.submitLoginCallback('default', 'plugin-pkce', 's-1', 'cb-code');
+  assert.equal(subRes.ok, true);
+  assert.equal(subRes.status, 'approved');
 });

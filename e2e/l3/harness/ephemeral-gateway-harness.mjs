@@ -497,6 +497,7 @@ export async function createEphemeralGateway(opts = {}) {
         counts.rpcCalls.push(method);
         counts.rpcDetails.push({ method, params });
         const replyOk = (result) => sendRpc({ jsonrpc: '2.0', id, result });
+        const replyError = (code, message) => sendRpc({ jsonrpc: '2.0', id, error: { code, message } });
 
         switch (method) {
           case 'ping':
@@ -631,9 +632,15 @@ export async function createEphemeralGateway(opts = {}) {
           case 'session.events.since':
             replyOk({ events: [], latest_seq: 0 });
             break;
-          case 'model.options':
-            replyOk(crud.buildModelPayload(typeof params.profile === 'string' ? params.profile : 'default'));
+          case 'model.options': {
+            const prof = typeof params.profile === 'string' && params.profile.trim() ? params.profile.trim() : 'default';
+            if (Array.isArray(opts.failProfileOptions) && opts.failProfileOptions.includes(prof) && params.explicit_only) {
+              replyError(-32000, `Profile options unavailable for ${prof}`);
+              break;
+            }
+            replyOk(crud.buildModelPayload(prof));
             break;
+          }
           case 'config.get':
             replyOk({
               model: emptyModels ? { default: '', provider: '' } : { default: activeModel, provider: activeProvider },

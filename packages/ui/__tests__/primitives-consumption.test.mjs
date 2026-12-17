@@ -126,6 +126,7 @@ const CONSUMPTION = {
       'components-react/settings/BotManagerView.tsx',
       'components-react/settings/McpAddDialog.tsx',
       'components-react/settings/SkillInstallDialog.tsx',
+      'components-react/settings/LoginPanel.tsx',
       'components-react/settings/ProjectDirectoryPicker.tsx',
       'components-react/settings/CreateProjectDialog.tsx',
       'components-react/interactive/CredentialPromptCard.tsx',

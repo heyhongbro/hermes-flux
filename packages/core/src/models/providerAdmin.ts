@@ -429,6 +429,11 @@ export interface OauthProviderRow {
   cliCommand?: string;
   docsUrl?: string;
   error?: string;
+  authVerified?: boolean;
+  inherited?: boolean;
+  disconnectable?: boolean;
+  disconnectHint?: string;
+  disconnectCommand?: string;
 }
 
 function normalizeFlow(value: unknown): OauthFlow {
@@ -452,11 +457,12 @@ export function normalizeOauthProviders(payload: unknown): OauthProviderRow[] {
     const id = asString(row.id);
     if (!id) continue;
     const status = asRecord(row.status) ?? {};
+    const authVerified = typeof status.auth_verified === 'boolean' ? status.auth_verified : undefined;
     rows.push({
       id,
       name: asString(row.name) || id,
       flow: normalizeFlow(row.flow),
-      loggedIn: status.logged_in === true,
+      loggedIn: status.logged_in === true && authVerified !== false,
       accountTier: asString(status.account_tier) || undefined,
       expiresAt: asString(status.expires_at) || undefined,
       lastRefresh: asString(status.last_refresh) || undefined,
@@ -465,6 +471,11 @@ export function normalizeOauthProviders(payload: unknown): OauthProviderRow[] {
       cliCommand: asString(row.cli_command) || undefined,
       docsUrl: asString(row.docs_url) || undefined,
       error: asString(status.error) || undefined,
+      ...(authVerified !== undefined ? { authVerified } : {}),
+      ...(typeof status.inherited === 'boolean' ? { inherited: status.inherited } : {}),
+      ...(typeof row.disconnectable === 'boolean' ? { disconnectable: row.disconnectable } : {}),
+      ...(asString(row.disconnect_hint) ? { disconnectHint: asString(row.disconnect_hint) } : {}),
+      ...(asString(row.disconnect_command) ? { disconnectCommand: asString(row.disconnect_command) } : {}),
     });
   }
   return rows;
