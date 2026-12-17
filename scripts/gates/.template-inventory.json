@@ -18,17 +18,6 @@
     "packages/ui/src/components/Group/GroupRoomView.ts": [
       "renderGroupRoomView"
     ],
-    "packages/ui/src/components/InputDock/InputDock.ts": [
-      "renderAttachmentTray",
-      "renderDockNoticeBar",
-      "renderInputDock",
-      "renderMentionPopper",
-      "renderModelPickerMenu",
-      "renderModelPickerTree",
-      "renderQueueTray",
-      "renderRollbackNoticeBar",
-      "renderSlashPopper"
-    ],
     "packages/ui/src/components/InspectionPod/InspectionPod.ts": [
       "renderInspectionPod"
     ],

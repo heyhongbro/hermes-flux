@@ -60,7 +60,7 @@ export interface OnboardingController {
 }
 
 export function createOnboardingController(deps: OnboardingControllerDeps): OnboardingController {
-  const { getState, render, connect, testConnection, switchApproval, getDesktopApi, t } = deps;
+  const { getState, render, connect, testConnection, getDesktopApi, t } = deps;
 
   function bindDomEvents(doc: Document = document): void {
     if (typeof document === 'undefined') return;
@@ -88,23 +88,7 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
       }
     };
 
-    // 1. 文件附加按钮
-    const attachBtn = doc.getElementById('dock-attach-file-btn');
-    if (attachBtn) {
-      attachBtn.onclick = async () => {
-        if (desktopApi?.openFileDialog) {
-          const paths = await desktopApi.openFileDialog();
-          if (paths && paths.length > 0) {
-            const input = doc.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
-            if (input) {
-              input.value += (input.value ? '\n' : '') + `[file: ${paths.join(', ')}]`;
-            }
-          }
-        }
-      };
-    }
-
-    // 2. Onboarding Live Inputs & Double Binding
+    // Onboarding Live Inputs & Double Binding
     const syncWsWarning = (rawUrl: string): void => {
       const wsWarning = doc.getElementById('onboarding-ws-warning');
       const wsScheme = detectWebsocketScheme(rawUrl);
@@ -273,62 +257,6 @@ export function createOnboardingController(deps: OnboardingControllerDeps): Onbo
           await deps.syncConfiguredGateways({ configs: nextConfigs, connectIds: [entry.id] });
         } else {
           connect();
-        }
-      };
-    }
-
-    // 4. 审批三态：manual / smart / off
-    const approvalBtn = doc.getElementById('dock-approval-toggle-btn');
-    const approvalDropdown = doc.getElementById('dock-approval-dropdown');
-    if (approvalBtn && approvalDropdown) {
-      approvalBtn.onclick = (e) => {
-        e.stopPropagation();
-        const isOpen = approvalDropdown.style.display === 'block';
-        approvalDropdown.style.display = isOpen ? 'none' : 'block';
-        approvalBtn.setAttribute('aria-expanded', isOpen ? 'false' : 'true');
-      };
-      approvalDropdown.querySelectorAll<HTMLElement>('.composer-approval-option').forEach((opt) => {
-        opt.onclick = (e) => {
-          e.stopPropagation();
-          const mode = opt.dataset.mode as AppState['approvalMode'] | undefined;
-          approvalDropdown.style.display = 'none';
-          approvalBtn.setAttribute('aria-expanded', 'false');
-          if (mode) void switchApproval(mode);
-        };
-      });
-    }
-
-    // 5. 模型选择按钮与刷新
-    const modelBtn = doc.getElementById('dock-model-selector-btn');
-    const refreshModelBtn = doc.getElementById('btn-refresh-models');
-
-    if (refreshModelBtn && deps.fetchModelOptions) {
-      refreshModelBtn.onclick = (e) => {
-        e.stopPropagation();
-        void deps.fetchModelOptions?.();
-      };
-    }
-
-    if (modelBtn) {
-      modelBtn.onclick = (e) => {
-        e.stopPropagation();
-        const dropdown = doc.getElementById('dock-model-dropdown');
-        if (!dropdown) return;
-        state.modelMenuOpen = !state.modelMenuOpen;
-        dropdown.style.display = state.modelMenuOpen ? 'block' : 'none';
-        modelBtn.setAttribute('aria-expanded', state.modelMenuOpen ? 'true' : 'false');
-        if (state.modelMenuOpen) {
-          deps.resetModelSearchOnOpen?.();
-          if (state.availableModels.length === 0) {
-            void deps.fetchModelOptions?.();
-          }
-          const search = doc.getElementById('dock-model-search-input') as HTMLInputElement | null;
-          if (search) {
-            search.value = '';
-            search.focus();
-          }
-        } else {
-          deps.hideModelCascade?.();
         }
       };
     }

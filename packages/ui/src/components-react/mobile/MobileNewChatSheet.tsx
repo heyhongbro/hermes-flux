@@ -32,7 +32,7 @@ import {
   sortNewChatProfiles,
   type NewChatGatewayOption,
 } from '../newChatModel.js';
-import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
 import type { MobileNewChatStep } from './mobileShellModel.js';
 import type { MobileModelOption } from './types.js';
 import { MobileMorphingComposer } from './MobileMorphingComposer.js';

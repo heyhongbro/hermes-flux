@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
 import { renderNewTaskModal } from '../../dist/components/TaskModal/NewTaskModal.js';
-import { renderInputDock } from '../../dist/components/InputDock/InputDock.js';
+import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
 import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
 import { BotManagerView } from '../../dist/components-react/settings/BotManagerView.js';
 

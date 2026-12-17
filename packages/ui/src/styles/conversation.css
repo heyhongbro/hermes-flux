@@ -1802,6 +1802,10 @@ details[open] > summary > .tool-row__expand {
   pointer-events: auto;
 }
 
+.input-dock-container > .input-dock__external-slot {
+  pointer-events: none;
+}
+
 /* 运行态活动胶囊：只在回合进行中出现，模型名与活动文案共用一条基线 */
 .agent-activity-pill {
   display: inline-flex;
@@ -5137,7 +5141,8 @@ details[open] > summary > .tool-row__expand {
  *   必须用带父级的选择器压过 `.input-dock-container > *` 的 `pointer-events: auto`。
  * 【层级 (Rules)】z-index 1，低于输入舱内 popper(100) / 审批菜单(210)。
  */
-.input-dock-container > .dock-actionbar {
+.input-dock-container > .dock-actionbar,
+.input-dock-container > .input-dock__external-slot > .dock-actionbar {
   --scroll-end-size: 32px;
   --scroll-end-gap: 8px;
 

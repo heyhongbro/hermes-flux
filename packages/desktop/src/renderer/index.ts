@@ -121,9 +121,11 @@ import { createDropdownKeybindController } from './dropdownKeybindController.js'
 import { createAutomationService } from './services/automationService.js';
 import { createAutomationMountController, prefillDesktopAutomationCommand } from './services/automationMount.js';
 import { createArtifactsMountController } from './services/artifactsMount.js';
+import { createRendererInputDockBridge } from './services/inputDockMount.js';
 import type { HermesDesktopBridge } from '../preload/index.js';
 import {
   LOG_LEVEL_STORAGE_KEY,
+  emitRendererDomReady,
   registerRendererLogSinks,
   resolveInitialLogLevel,
 } from './logBridge.js';
@@ -985,8 +987,18 @@ const modalInteractionController = createModalInteractionController({
 
 const closeConfirmModal = (action: 'ok' | 'cancel') => modalInteractionController.closeConfirmModal(action);
 
+const inputDockBridge = createRendererInputDockBridge({
+  getState: () => state,
+  isStreamingActiveForCurrentSession: () => isStreamingActiveForCurrentSession(),
+  switchReasoning: (level) => switchReasoning(level),
+  onAfterCommit: () => { syncAgentPresenceHost(); syncAgentPresence(); scrollEndController.syncHost(); bindEvents(); },
+});
+const inputDockMount = inputDockBridge.controller;
+const syncInputDockSubtree = inputDockBridge.syncSubtree;
+
 const inputDockController = createInputDockController({
   getState: () => state, commitState: (patch) => { Object.assign(state, patch); }, requestRender: () => render(),
+  getModelFilterState: inputDockBridge.getFilterState, syncInputDock: syncInputDockSubtree,
   routeSend: (text) => routeSend(text), interruptTurn: () => interruptTurn(), handleRollbackCancel: () => handleRollbackCancel(),
   requestSlashCompletion: (prefix) => inputCompletion.requestSlashCompletion(prefix), requestPathCompletion: (query, agentItems) => inputCompletion.requestPathCompletion(query, agentItems),
   isStreamingActiveForCurrentSession: () => isStreamingActiveForCurrentSession(), t: (key, params) => t(key, params),
@@ -1082,7 +1094,7 @@ const renderCoordinator = createRenderCoordinator({
   getLeftRailSnapshot: () => getLeftRailSnapshot(), createLeftRailActions: () => createLeftRailActions(),
   getPromptNavigatorSnapshot: () => getPromptNavigatorSnapshot(), createPromptNavigatorActions: () => createPromptNavigatorActions(),
   setPromptNavigatorUpdateHandler: (handler) => promptNavigatorManager.setUpdateHandler(handler), rebuildPromptEntries: () => rebuildPromptEntries(), syncPromptNavigatorMeta: () => syncPromptNavigatorMeta(),
-  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), syncReactAutomation: () => automationMount.syncDesktopHost(), syncReactArtifacts: () => artifactsMount.syncDesktopHost(), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
+  syncPromptNavigator: () => syncPromptNavigator(), syncReactSettings: () => syncReactSettings(), syncReactOnboarding: () => settingsDataService.syncReactOnboarding(), syncReactAutomation: () => automationMount.syncDesktopHost(), syncReactArtifacts: () => artifactsMount.syncDesktopHost(), syncReactInputDock: (visible, options) => inputDockMount.syncDesktopHost(visible, options), ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   syncAgentPresenceHost: () => syncAgentPresenceHost(), syncInteractiveHosts: () => interactiveWiring?.syncHosts(), syncAgentPresence: () => syncAgentPresence(),
   captureStreamAnchor: () => captureStreamAnchor(), applyStreamAnchor: (anchor, pin) => applyStreamAnchor(anchor, pin), stabilizeStreamAnchor: (anchor) => stabilizeStreamAnchor(anchor),
   isStreamNearBottom: (stream) => isStreamNearBottom(stream), syncStreamBottomInset: () => syncStreamBottomInset(), settleInitialBottom: () => settleInitialBottom(), bindEvents: () => bindEvents(),
@@ -1131,9 +1143,10 @@ function ensureAgentPresenceHost(layout: 'stage' | 'dock'): HTMLElement | null {
       host = document.createElement('div');
       host.id = 'react-conv-presence-host';
     }
+    const slot = dock.querySelector<HTMLElement>('[data-dock-external-slot="true"]') ?? dock;
     host.classList.add('presence-host--dock');
-    if (!host.closest('.dock-actionbar') && (host.parentElement !== dock || dock.firstElementChild !== host)) {
-      dock.insertBefore(host, dock.firstElementChild);
+    if (!host.closest('.dock-actionbar') && (host.parentElement !== slot || slot.firstElementChild !== host)) {
+      slot.insertBefore(host, slot.firstElementChild);
     }
     return host;
   }
@@ -1412,6 +1425,7 @@ const dropdownKeybindController = createDropdownKeybindController({
   modalInteractionController, ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   requestSettingsExit: () => settingsDataService.requestSettingsExit(), getLastInputDockSnapshot: () => renderCoordinator.getLastInputDockSnapshot(),
   setLastInputDockSnapshot: (snapshot) => renderCoordinator.setLastInputDockSnapshot(snapshot),
+  getModelFilterState: inputDockBridge.getFilterState, syncInputDock: syncInputDockSubtree,
   onToggleInspector: () => statusIntegration.onToggleInspector(), onCloseAutomation: () => automationService.closeDashboard(),
 });
 
@@ -1454,11 +1468,7 @@ const appBootstrap = createAppBootstrap({
   onAppPause: foregroundSyncCoordinator.onAppPause,
   onNetworkOffline: () => multiGateway.markNetworkOffline(),
   syncSystemWindow: () => titlebarController.syncSystemWindow(), fontPreferences,
-  logBoot: (info) =>
-    logApp.info(
-      `renderer boot lang=${info.lang} systemLocale=${info.systemLocale}`,
-      { level: getLogLevel(), ...info },
-    ),
+  logBoot: (info) => logApp.info(`renderer boot lang=${info.lang} systemLocale=${info.systemLocale}`, { level: getLogLevel(), ...info }),
   logLayoutShift: (info) => logScroll.debug('layout shift', { ...info, streaming: state.isStreaming }),
 });
 
@@ -1468,28 +1478,16 @@ const refreshProfilesFromServer = () => fetchProfiles({ refresh: true });
 
 async function init(): Promise<void> {
   if (typeof localStorage !== 'undefined') {
-    runStorageMigrations(localStorage, {
-      onBackupSnapshot: (snapshot) => {
-        void desktopApi?.backupStateSnapshot?.(snapshot);
-      },
-    });
+    runStorageMigrations(localStorage, { onBackupSnapshot: (snapshot) => { void desktopApi?.backupStateSnapshot?.(snapshot); } });
   }
   const restoredLeft = clampLeftRailWidth(localStorage.getItem('hermes_flux_rail_w_left') || localStorage.getItem('hermes_aura_rail_w_left'));
   document.documentElement.style.setProperty('--rail-w-left', `${restoredLeft}px`);
   localStorage.setItem('hermes_flux_rail_w_left', String(restoredLeft));
   await appBootstrap.init();
   void telemetryService.init();
-  if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined') (function emitDomReady(attempt = 0): void {
-    requestAnimationFrame(() => {
-      const rootEl = document.getElementById('flux-app-root');
-      const uiSample = ((rootEl?.querySelector('[data-testid="onboard-cloud-entry-btn"], h1, h2, h3, button') as HTMLElement | null)?.textContent || rootEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-      const mounted = Boolean(rootEl && rootEl.childElementCount > 0 && uiSample && !document.querySelector('[data-boot-splash="true"]'));
-      if (!mounted && attempt < 120) { emitDomReady(attempt + 1); return; }
-      console.log('[flux-dom-ready]', JSON.stringify({ lang: state.lang, docLang: document.documentElement.lang, mounted, uiSample }));
-    });
-  })();
+  emitRendererDomReady(() => state.lang);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); telemetryService.dispose(); }, { once: true });
+    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); inputDockMount.dispose(); telemetryService.dispose(); }, { once: true });
   }
 }
 

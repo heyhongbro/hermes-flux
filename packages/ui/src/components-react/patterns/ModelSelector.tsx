@@ -16,18 +16,21 @@ function VendorIconView({
   icon,
   className = 'text-muted-foreground',
   suppressBadge = false,
+  title,
 }: {
   icon: VendorIconDescriptor;
   className?: string;
   suppressBadge?: boolean;
+  title?: string;
 }): React.ReactElement | null {
   const classes = ['vendor-icon', className].filter(Boolean).join(' ');
   const boxStyle: React.CSSProperties = { width: icon.size, height: icon.size };
+  const resolvedTitle = title || undefined;
 
   if (icon.variant === 'badge') {
     if (suppressBadge) return null;
     return (
-      <span className={`${classes} vendor-icon--badge`} style={boxStyle} aria-hidden="true">
+      <span className={`${classes} vendor-icon--badge`} style={boxStyle} title={resolvedTitle} aria-hidden="true">
         {icon.badgeLetter}
       </span>
     );
@@ -49,18 +52,38 @@ function VendorIconView({
   );
 
   if (icon.variant === 'mono') {
-    return <span className={classes} style={boxStyle} aria-hidden="true">{mono}</span>;
+    return <span className={classes} style={boxStyle} title={resolvedTitle} aria-hidden="true">{mono}</span>;
   }
   if (icon.variant === 'color') {
-    return <span className={classes} style={boxStyle} aria-hidden="true">{color}</span>;
+    return <span className={classes} style={boxStyle} title={resolvedTitle} aria-hidden="true">{color}</span>;
   }
   const dualClass = icon.variant === 'dual-inverse' ? 'vendor-icon--dual vendor-icon--dual-inverse' : 'vendor-icon--dual';
   return (
-    <span className={`${classes} ${dualClass}`} style={boxStyle} aria-hidden="true">
+    <span className={`${classes} ${dualClass}`} style={boxStyle} title={resolvedTitle} aria-hidden="true">
       {color}
       {mono}
     </span>
   );
+}
+
+/** 通用厂商图标（按已解析的 vendorId 与兜底首字母标签渲染）。 */
+export function VendorIcon({
+  vendorId,
+  label = '',
+  size = 14,
+  className = 'text-muted-foreground',
+  suppressBadge = false,
+  title,
+}: {
+  vendorId: string;
+  label?: string;
+  size?: number;
+  className?: string;
+  suppressBadge?: boolean;
+  title?: string;
+}): React.ReactElement | null {
+  const icon = describeVendorIcon({ vendorId, label, size });
+  return <VendorIconView icon={icon} className={className} suppressBadge={suppressBadge} title={title} />;
 }
 
 /** 模型厂商图标（跨端统一品牌资产解析）。 */
@@ -69,14 +92,18 @@ export function ModelVendorIcon({
   providerName = '',
   size = 14,
   className = 'text-muted-foreground',
+  suppressBadge = false,
+  title,
 }: {
   modelId: string;
   providerName?: string;
   size?: number;
   className?: string;
-}): React.ReactElement {
+  suppressBadge?: boolean;
+  title?: string;
+}): React.ReactElement | null {
   const icon = describeModelVendorIcon(modelId, providerName, { size });
-  return <VendorIconView icon={icon} className={className} /> as React.ReactElement;
+  return <VendorIconView icon={icon} className={className} suppressBadge={suppressBadge} title={title} />;
 }
 
 /** 提供商/厂商维度图标。 */
@@ -86,12 +113,14 @@ export function ProviderVendorIcon({
   size = 14,
   className = 'text-muted-foreground',
   suppressBadge = false,
+  title,
 }: {
   providerSlug: string;
   providerName?: string;
   size?: number;
   className?: string;
   suppressBadge?: boolean;
+  title?: string;
 }): React.ReactElement | null {
   const vendorId = resolveProviderVendorId(providerSlug, providerName);
   const icon = describeVendorIcon({
@@ -99,7 +128,7 @@ export function ProviderVendorIcon({
     label: providerName || providerSlug,
     size,
   });
-  return <VendorIconView icon={icon} className={className} suppressBadge={suppressBadge} />;
+  return <VendorIconView icon={icon} className={className} suppressBadge={suppressBadge} title={title} />;
 }
 
 /** 一行模型：图标 + 可读名 + 可选副标签 + 选中勾选，供设置/浮层/切换弹窗全端共用。 */

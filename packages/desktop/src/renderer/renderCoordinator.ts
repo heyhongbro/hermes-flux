@@ -959,6 +959,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
     const activeMobile = isMobileShellActive() && mobileShellCoordinator ? mobileShellCoordinator : null;
     if (activeMobile) {
+      deps.syncReactInputDock?.(false);
+      lastInputDockSnapshot = null;
       mountedMobileCoordinator = activeMobile;
       let mobileHost = root.querySelector<HTMLElement>('#react-mobile-root-host');
       if (!mobileHost) {
@@ -1007,36 +1009,38 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
             hasOlderMessages: state.hasOlderMessages,
             isLoadingOlder: state.isLoadingOlder,
             isStreaming: deps.isStreamingActiveForCurrentSession(),
-            dockHtml: preserveShell
-              ? renderInputDock({
-                  selectedModel: state.selectedModel,
-                  models: state.availableModels,
-                  modelDetails: state.modelDetails,
-                  modelCatalog: state.modelCatalog,
-                  currentProvider: state.currentProvider,
-                  favoriteModels: state.favoriteModels,
-                  recentModels: state.recentModels,
-                  modelSearchQuery: state.modelSearchQuery,
-                  collapsedProviders: state.collapsedProviders,
-                  reasoningLevel: state.reasoningLevel,
-                  approvalMode: state.approvalMode,
-                  isStreaming: deps.isStreamingActiveForCurrentSession(),
-                  hasDraft: Boolean(draftText.trim()) || state.attachments.length > 0,
-                  disabled: dockDisabled,
-                  modelMenuOpen: state.modelMenuOpen,
-                  notice: effectiveDockNotice,
-                  attachments: state.attachments,
-                  queuedMessages: queueProj.items,
-                  followUpMode: state.followUpMode,
-                  slashPopperOpen: state.slashPopperOpen,
-                  slashItems: state.slashItems,
-                  mentionPopperOpen: state.mentionPopperOpen,
-                  mentionItems: state.mentionItems,
-                  rollbackBanner: state.rollbackArmed
-                    ? { removedCount: state.rollbackArmed.removedCount, anchorLabel: state.rollbackArmed.anchorLabel }
-                    : null,
-                })
-              : '',
+            dockHtml: deps.syncReactInputDock
+              ? ''
+              : preserveShell
+                ? renderInputDock({
+                    selectedModel: state.selectedModel,
+                    models: state.availableModels,
+                    modelDetails: state.modelDetails,
+                    modelCatalog: state.modelCatalog,
+                    currentProvider: state.currentProvider,
+                    favoriteModels: state.favoriteModels,
+                    recentModels: state.recentModels,
+                    modelSearchQuery: state.modelSearchQuery,
+                    collapsedProviders: state.collapsedProviders,
+                    reasoningLevel: state.reasoningLevel,
+                    approvalMode: state.approvalMode,
+                    isStreaming: deps.isStreamingActiveForCurrentSession(),
+                    hasDraft: Boolean(draftText.trim()) || state.attachments.length > 0,
+                    disabled: dockDisabled,
+                    modelMenuOpen: state.modelMenuOpen,
+                    notice: effectiveDockNotice,
+                    attachments: state.attachments,
+                    queuedMessages: queueProj.items,
+                    followUpMode: state.followUpMode,
+                    slashPopperOpen: state.slashPopperOpen,
+                    slashItems: state.slashItems,
+                    mentionPopperOpen: state.mentionPopperOpen,
+                    mentionItems: state.mentionItems,
+                    rollbackBanner: state.rollbackArmed
+                      ? { removedCount: state.rollbackArmed.removedCount, anchorLabel: state.rollbackArmed.anchorLabel }
+                      : null,
+                  })
+                : '',
           })}
 
           ${renderInspectionPod(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
@@ -1060,6 +1064,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         armedPostRenderPin = armPostRenderPinAnchor();
       }
       mountReactShellComponents();
+      deps.syncReactInputDock?.(preserveShell, { hasDraft: Boolean(draftText.trim()) });
       lastInspectorCollapsed = state.inspectorCollapsed;
       if (!state.inspectorCollapsed) {
         const initInspectEl = root.querySelector('#flux-inspector-pod') as HTMLElement | null;
@@ -1103,45 +1108,56 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
       const existingDock = root.querySelector('.input-dock-container');
       const dockChanged = hasDockSnapshotChanged(lastInputDockSnapshot, currentDockSnapshot);
-      const reasoningOnlyChange = Boolean(
-        existingDock &&
-          preserveShell &&
-          isOnlyReasoningLevelDockChange(lastInputDockSnapshot, currentDockSnapshot),
-      );
-      const shouldBuildDock = preserveShell && (!existingDock || (dockChanged && !reasoningOnlyChange));
-
-      const nextDockHtml = shouldBuildDock
-        ? renderInputDock({
-            selectedModel: state.selectedModel,
-            models: state.availableModels,
-            modelDetails: state.modelDetails,
-            modelCatalog: state.modelCatalog,
-            currentProvider: state.currentProvider,
-            favoriteModels: state.favoriteModels,
-            recentModels: state.recentModels,
-            modelSearchQuery: state.modelSearchQuery,
-            collapsedProviders: state.collapsedProviders,
-            reasoningLevel: state.reasoningLevel,
-            approvalMode: state.approvalMode,
-            isStreaming: isStreamingCurrent,
-            hasDraft: Boolean(draftText.trim()) || state.attachments.length > 0,
-            disabled: dockDisabled,
-            modelMenuOpen: state.modelMenuOpen,
-            notice: effectiveDockNotice,
-            attachments: state.attachments,
-            queuedMessages: queueProj.items,
-            followUpMode: state.followUpMode,
-            slashPopperOpen: state.slashPopperOpen,
-            slashItems: state.slashItems,
-            mentionPopperOpen: state.mentionPopperOpen,
-            mentionItems: state.mentionItems,
-            rollbackBanner: state.rollbackArmed
-              ? { removedCount: state.rollbackArmed.removedCount, anchorLabel: state.rollbackArmed.anchorLabel }
-              : null,
-          })
-        : '';
 
       const applyInputDockUpdate = (): void => {
+        if (deps.syncReactInputDock) {
+          const handled = deps.syncReactInputDock(preserveShell, {
+            hasDraft: Boolean(draftText.trim()),
+            force: dockChanged,
+          });
+          if (handled) {
+            lastInputDockSnapshot = preserveShell ? currentDockSnapshot : null;
+            return;
+          }
+        }
+        const reasoningOnlyChange = Boolean(
+          existingDock &&
+            preserveShell &&
+            isOnlyReasoningLevelDockChange(lastInputDockSnapshot, currentDockSnapshot),
+        );
+        const shouldBuildDock = preserveShell && (!existingDock || (dockChanged && !reasoningOnlyChange));
+
+        const nextDockHtml = shouldBuildDock
+          ? renderInputDock({
+              selectedModel: state.selectedModel,
+              models: state.availableModels,
+              modelDetails: state.modelDetails,
+              modelCatalog: state.modelCatalog,
+              currentProvider: state.currentProvider,
+              favoriteModels: state.favoriteModels,
+              recentModels: state.recentModels,
+              modelSearchQuery: state.modelSearchQuery,
+              collapsedProviders: state.collapsedProviders,
+              reasoningLevel: state.reasoningLevel,
+              approvalMode: state.approvalMode,
+              isStreaming: isStreamingCurrent,
+              hasDraft: Boolean(draftText.trim()) || state.attachments.length > 0,
+              disabled: dockDisabled,
+              modelMenuOpen: state.modelMenuOpen,
+              notice: effectiveDockNotice,
+              attachments: state.attachments,
+              queuedMessages: queueProj.items,
+              followUpMode: state.followUpMode,
+              slashPopperOpen: state.slashPopperOpen,
+              slashItems: state.slashItems,
+              mentionPopperOpen: state.mentionPopperOpen,
+              mentionItems: state.mentionItems,
+              rollbackBanner: state.rollbackArmed
+                ? { removedCount: state.rollbackArmed.removedCount, anchorLabel: state.rollbackArmed.anchorLabel }
+                : null,
+            })
+          : '';
+
         if (existingDock) {
           if (!preserveShell) {
             existingDock.remove();
@@ -1209,7 +1225,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       const newInput = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
       if (newInput) {
         if (draftText && newInput.value !== draftText) newInput.value = draftText;
-        if (inputHadFocus) {
+        if (inputHadFocus && newInput !== existingInput) {
           newInput.focus({ preventScroll: true });
           const max = newInput.value.length;
           newInput.setSelectionRange(Math.min(caretStart, max), Math.min(caretEnd, max));
@@ -1336,6 +1352,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       reactMessageListHost = null;
     }
     desktopLightboxController.dispose();
+    deps.syncReactInputDock?.(false);
     deps.clearDeliverables?.();
     updateReactRightPod = null;
     reactRightPodHost = null;

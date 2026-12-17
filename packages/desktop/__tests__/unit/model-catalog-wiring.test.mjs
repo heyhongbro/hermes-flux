@@ -25,12 +25,14 @@ import path from 'node:path';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const renderCoordPath = path.resolve(__dirname, '../../src/renderer/renderCoordinator.ts');
 const dropdownPath = path.resolve(__dirname, '../../src/renderer/dropdownKeybindController.ts');
+const inputDockMountPath = path.resolve(__dirname, '../../src/renderer/services/inputDockMount.ts');
 const multiGwCoordPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayCoordinator.ts');
 const multiGwHelpersPath = path.resolve(__dirname, '../../src/renderer/gateway/multiGatewayHelpers.ts');
 const rendererSource = [
   readFileSync(path.resolve(__dirname, '../../src/renderer/index.ts'), 'utf8'),
   existsSync(renderCoordPath) ? readFileSync(renderCoordPath, 'utf8') : '',
   existsSync(dropdownPath) ? readFileSync(dropdownPath, 'utf8') : '',
+  existsSync(inputDockMountPath) ? readFileSync(inputDockMountPath, 'utf8') : '',
   existsSync(multiGwCoordPath) ? readFileSync(multiGwCoordPath, 'utf8') : '',
   existsSync(multiGwHelpersPath) ? readFileSync(multiGwHelpersPath, 'utf8') : '',
 ].join('\n');
@@ -58,9 +60,15 @@ test('模型目录接线源码守卫', async (t) => {
 
     const dockBlocks = renderCallBlocks('renderInputDock');
     const treeBlocks = renderCallBlocks('renderModelPickerTree');
+    const inputDockMountSrc = existsSync(inputDockMountPath) ? readFileSync(inputDockMountPath, 'utf8') : '';
 
     assert.ok(dockBlocks.length >= 2, `renderInputDock 至少 2 个调用点，实得 ${dockBlocks.length}`);
     assert.ok(treeBlocks.length >= 1, `renderModelPickerTree 至少 1 个调用点，实得 ${treeBlocks.length}`);
+    assert.ok(
+      inputDockMountSrc.includes('modelCatalog: state.modelCatalog') &&
+        inputDockMountSrc.includes('currentProvider: state.currentProvider'),
+      'inputDockMount buildInputDockProps 必须传递 modelCatalog 与 currentProvider',
+    );
 
     for (const [index, block] of dockBlocks.entries()) {
       assert.ok(block.includes('modelCatalog: state.modelCatalog'), `第 ${index + 1} 个 renderInputDock 调用必须传 modelCatalog`);

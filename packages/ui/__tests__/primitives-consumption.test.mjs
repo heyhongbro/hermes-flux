@@ -105,6 +105,7 @@ const CONSUMPTION = {
       'components-react/mobile/MobileSettingsPage.tsx',
       'components-react/mobile/MobileSubagentSheet.tsx',
       'components-react/mobile/MobileWorkspaceShell.tsx',
+      'components-react/input-dock/InputDock.tsx',
     ],
   },
   Input: {
@@ -147,6 +148,7 @@ const CONSUMPTION = {
       'components-react/mobile/MobileNewChatSheet.tsx',
       'components-react/mobile/MobileSettingsPage.tsx',
       'components-react/mobile/MobileWorkspaceShell.tsx',
+      'components-react/input-dock/InputDock.tsx',
     ],
   },
   Select: {
@@ -209,7 +211,7 @@ const CONSUMPTION = {
       'components-react/settings/BotManagerView.tsx',
     ],
   },
-  ReasoningDepthBar: { state: 'consumed', consumers: ['components-react/mobile/MobileMorphingComposer.tsx'] },
+  ReasoningDepthBar: { state: 'consumed', consumers: ['components-react/mobile/MobileMorphingComposer.tsx', 'components-react/input-dock/InputDock.tsx'] },
   Switch: {
     state: 'consumed',
     consumers: [

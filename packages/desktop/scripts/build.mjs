@@ -422,6 +422,7 @@ async function buildAll() {
       'automationService',
       'automationMount',
       'artifactsMount',
+      'inputDockMount',
       'sessionStatusService',
       'statusIntegration',
       'conversationOrgCoordinator',

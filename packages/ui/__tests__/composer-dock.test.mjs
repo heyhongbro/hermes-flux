@@ -8,7 +8,7 @@ import {
   reasoningLevelLabel,
   renderInputDock,
   resolveComposerPrimaryAction,
-} from '../dist/components/InputDock/InputDock.js';
+} from '../dist/components-react/input-dock/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -257,7 +257,7 @@ test('Composer dock - 渲染产物与状态机', async (t) => {
     const noDraft = renderInputDock({ ...baseProps, isStreaming: true, hasDraft: false });
     assert.ok(noDraft.includes('id="dock-stop-btn"'), '运行态必须有停止按钮');
     assert.ok(
-      /id="dock-queue-btn"[^>]*\shidden[\s>]/.test(noDraft),
+      /id="dock-queue-btn"[^>]*\shidden(?:=""|[\s>])/.test(noDraft),
       '无草稿时入队按钮必须带 hidden，不占位',
     );
 
@@ -266,7 +266,7 @@ test('Composer dock - 渲染产物与状态机', async (t) => {
       withDraft.indexOf('dock-queue-btn') < withDraft.indexOf('dock-stop-btn'),
       '入队按钮必须排在停止按钮之前（上下排列时在上）',
     );
-    assert.ok(!/id="dock-queue-btn"[^>]*\shidden[\s>]/.test(withDraft), '有草稿时入队按钮必须可见');
+    assert.ok(!/id="dock-queue-btn"[^>]*\shidden(?:=""|[\s>])/.test(withDraft), '有草稿时入队按钮必须可见');
   });
 
   await t.test('6. 禁用态与占位文案走 i18n 字典', () => {

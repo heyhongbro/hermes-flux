@@ -317,7 +317,8 @@ export function createScrollEndController(deps: ScrollEndControllerDeps): Scroll
   }
 
   function ensureActionbar(dock: HTMLElement): HTMLElement {
-    const existing = Array.from(dock.children).find(
+    const slot = dock.querySelector<HTMLElement>('[data-dock-external-slot="true"]') ?? dock;
+    const existing = Array.from(slot.children).find(
       (child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains(ACTIONBAR_CLASS),
     );
     if (existing) {
@@ -362,7 +363,7 @@ export function createScrollEndController(deps: ScrollEndControllerDeps): Scroll
 
     inner.appendChild(host);
     actionbar.appendChild(inner);
-    dock.insertBefore(actionbar, dock.firstElementChild);
+    slot.insertBefore(actionbar, slot.firstElementChild);
 
     actionbarEl = actionbar;
     innerEl = inner;

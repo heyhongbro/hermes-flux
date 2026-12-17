@@ -83,7 +83,7 @@ export * from './tokens/leftRailLayout.js';
 export * from './tokens/followUpMode.js';
 export * from './tokens/conversationOrgPrefs.js';
 export * from './lib/safeStorage.js';
-export * from './components/InputDock/InputDock.js';
+export * from './components-react/input-dock/index.js';
 export * from './components/InspectionPod/InspectionPod.js';
 export {
   filterDeliverableRows,

@@ -14,7 +14,7 @@ import type {
   LearningDetailState,
   LearningLoadState,
 } from '@hermes-flux/core';
-import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
 import type { ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import type { LeftRailActiveFocus, LeftRailFolder, LeftRailGroupRoom, LeftRailProfile, LeftRailProject } from '../leftRailModel.js';
 import type { NewChatGatewayOption } from '../newChatModel.js';

@@ -53,6 +53,14 @@ export interface DropdownKeybindControllerDeps {
   requestSettingsExit: () => void;
   getLastInputDockSnapshot: () => RenderInputDockSnapshot | null;
   setLastInputDockSnapshot: (snapshot: RenderInputDockSnapshot | null) => void;
+  getModelFilterState?: () => {
+    modelFilterTab: 'all' | 'fav' | 'recent';
+    modelProviderFilter: string | null;
+  };
+  syncInputDock?: (
+    filterPatch?: { modelFilterTab?: 'all' | 'fav' | 'recent'; modelProviderFilter?: string | null },
+    force?: boolean,
+  ) => boolean;
 }
 
 export interface DropdownKeybindController {
@@ -99,6 +107,11 @@ export function createDropdownKeybindController(
     });
     const dropdown = document.getElementById('dock-model-dropdown');
     const root = document.getElementById('dock-reasoning-scrubber');
+    const reactDockHost = document.getElementById('react-input-dock-host');
+    if (root && reactDockHost?.contains(root)) {
+      disposeReasoningScrubber();
+      return;
+    }
     const isOpen = Boolean(state.modelMenuOpen) && (!dropdown || dropdown.style.display !== 'none');
     if (!isOpen || !root) {
       disposeReasoningScrubber();
@@ -161,12 +174,19 @@ export function createDropdownKeybindController(
     if (railMount) {
       mountHorizontalSourceRailDom(railMount.querySelector('.model-source-rail'));
     }
+    const syncedFilter = deps.getModelFilterState?.();
+    if (syncedFilter) {
+      modelFilterTab = syncedFilter.modelFilterTab;
+      modelProviderFilter = syncedFilter.modelProviderFilter;
+    }
     document.querySelectorAll('.model-dropdown__tab').forEach((tabBtn) => {
       const btn = tabBtn as HTMLElement;
       const tab = btn.getAttribute('data-model-tab');
-      const isActive = tab === modelFilterTab && (tab !== 'all' || !modelProviderFilter);
-      btn.classList.toggle('is-active', isActive);
-      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      if (!deps.syncInputDock) {
+        const isActive = tab === modelFilterTab && (tab !== 'all' || !modelProviderFilter);
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      }
       btn.onclick = (e) => {
         e.stopPropagation();
         if (tab === 'all' || tab === 'fav' || tab === 'recent') {
@@ -321,6 +341,14 @@ export function createDropdownKeybindController(
 
   function updateModelDropdownSubtree(): void {
     if (typeof document === 'undefined') return;
+    if (
+      deps.syncInputDock?.(
+        { modelFilterTab, modelProviderFilter },
+        true,
+      )
+    ) {
+      return;
+    }
     const scrollList = document.getElementById('model-picker-scroll-list');
     if (!scrollList) return;
     const state = deps.getState();

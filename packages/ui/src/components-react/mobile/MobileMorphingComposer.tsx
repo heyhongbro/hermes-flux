@@ -21,7 +21,7 @@
 import * as React from 'react';
 import { ArrowUp, Check, ChevronsUpDown, Cpu, Plus, Search, Shield, Square, Star, X } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
-import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
 import { normalizeReasoningScrubLevel, type ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
 import { Button } from '../primitives/Button.js';
