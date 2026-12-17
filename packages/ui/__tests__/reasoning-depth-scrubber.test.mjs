@@ -942,7 +942,14 @@ test('MobileModelPickerSheet - 48px 思考深度推拉区、>6 模型内陷搜�
     7,
   );
 
-  const getInput = () => findNodes(tree, (n) => n.props?.className === 'm-sheet-search__input')[0];
+  const getInput = () =>
+    findNodes(
+      tree,
+      (n) =>
+        n.type === 'input' &&
+        typeof n.props?.className === 'string' &&
+        n.props.className.split(/\s+/).includes('m-sheet-search__input'),
+    )[0];
   getInput().props.onChange({ target: { value: '  GPT BETA ' } });
   tree = renderSheet(true);
   assert.equal(findNodes(tree, (n) => n.props?.className === 'm-sheet-option').length, 1);

@@ -105,7 +105,7 @@ test('在场指示器宿主接线守卫', async (t) => {
   });
 
   await t.test('7. 旧真值面必须已删除（双真值面是本 PR 要消灭的缺陷）', () => {
-    for (const rel of [RENDERER, 'packages/ui/src/components/InputDock/InputDock.ts']) {
+    for (const rel of [RENDERER, 'packages/ui/src/components-react/input-dock/InputDock.tsx']) {
       const src = read(rel);
       // 注释里允许出现历史说明，故剥注释后断言
       const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*/g, '');
@@ -157,8 +157,9 @@ test('在场指示器宿主接线守卫', async (t) => {
     assert.ok(fnStart >= 0, '必须存在 host 定位函数');
     const body = src.slice(fnStart, src.indexOf('\nfunction ', fnStart + 10));
     assert.ok(
-      body.includes('dock.insertBefore(host, dock.firstElementChild)'),
-      'dock 变体必须把 host 插到 .input-dock-container 首位（否则贴不住输入舱上沿）',
+      body.includes("dock.querySelector<HTMLElement>('[data-dock-external-slot=\"true\"]') ?? dock") &&
+        body.includes('slot.insertBefore(host, slot.firstElementChild)'),
+      'dock 变体必须把 host 插到 .input-dock-container 的 external-slot 首位（否则贴不住输入舱上沿且会与 React Fiber 冲突）',
     );
     assert.ok(body.includes('presence-host--dock'), 'dock 变体必须加 presence-host--dock 类');
     assert.ok(
@@ -180,12 +181,13 @@ test('在场指示器宿主接线守卫', async (t) => {
      */
     const fnStart = src.indexOf('const applyInputDockUpdate = (): void => {');
     assert.ok(fnStart >= 0, '三条输入舱变更路径必须收敛到 applyInputDockUpdate');
-    const rawFnBody = src.slice(fnStart, src.indexOf('\n    };', fnStart));
+    const rawFnBody = src.slice(fnStart, src.indexOf('\n      };', fnStart));
     // 剥注释：注释里也写了这三个调用名，不剥的话「把真实代码删掉只留注释」也能全绿
     const fnBody = rawFnBody.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*/g, '');
-    assert.ok(fnBody.includes('existingDock.remove()'), '断连移除路径必须在同一出口内');
-    assert.ok(fnBody.includes('existingDock.outerHTML = nextDockHtml'), '整块替换路径必须在同一出口内');
-    assert.ok(fnBody.includes('insertAdjacentHTML'), '首次新建路径必须在同一出口内');
+    assert.ok(fnBody.includes('deps.syncReactInputDock('), '持久 React InputDock 挂载路径必须在同一出口内');
+    assert.ok(fnBody.includes('existingDock.remove()'), '断连移除兜底路径必须在同一出口内');
+    assert.ok(fnBody.includes('existingDock.outerHTML = nextDockHtml'), '整块替换兜底路径必须在同一出口内');
+    assert.ok(fnBody.includes('insertAdjacentHTML'), '首次新建兜底路径必须在同一出口内');
 
     // 调用点必须紧跟在出口函数之后，且中间不得插入分支判断
     const callAt = src.indexOf('    applyInputDockUpdate();');

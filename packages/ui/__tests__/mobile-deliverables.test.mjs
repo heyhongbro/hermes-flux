@@ -138,20 +138,24 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
   assert.equal(readerDlCount, 1);
   assert.equal(readerShareCount, 1);
 
-  // 分类芯片筛选：校验四枚芯片文案/计数/class/aria-selected 与切换逻辑
-  const chips0 = findAll(view.tree, (n) => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.includes('m-artifacts-chip'));
+  // 分类芯片筛选：校验四枚标签文案/计数/aria-selected/data-active 与切换逻辑
+  const artifactsTablist = findAll(
+    view.tree,
+    (n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === t('mobile.inspector.tabArtifacts'),
+  )[0];
+  const chips0 = findAll(artifactsTablist, (n) => n.type === 'button' && n.props?.role === 'tab');
   assert.equal(chips0[0].props['aria-selected'], true);
-  assert.equal(chips0[0].props.className, 'm-artifacts-chip is-active');
+  assert.equal(chips0[0].props['data-active'], 'true');
   assert.equal(chips0[1].props['aria-selected'], false);
-  assert.equal(chips0[1].props.className, 'm-artifacts-chip ');
+  assert.equal(chips0[1].props['data-active'], 'false');
   assert.ok(JSON.stringify(chips0[0]).includes(t('inspector.artifactsCatAll')));
   assert.ok(JSON.stringify(chips0[1]).includes(t('inspector.artifactsCatImage')));
   assert.ok(JSON.stringify(chips0[2]).includes(t('inspector.artifactsCatDoc')));
   assert.ok(JSON.stringify(chips0[3]).includes(t('inspector.artifactsCatVideo')));
-  assert.equal(findAll(chips0[0], (n) => n.props?.className === 'm-artifacts-chip__num')[0]?.props?.children, 5);
-  assert.equal(findAll(chips0[1], (n) => n.props?.className === 'm-artifacts-chip__num')[0]?.props?.children, 1);
-  assert.equal(findAll(chips0[2], (n) => n.props?.className === 'm-artifacts-chip__num')[0]?.props?.children, 3);
-  assert.equal(findAll(chips0[3], (n) => n.props?.className === 'm-artifacts-chip__num')[0]?.props?.children, 1);
+  assert.equal(findAll(chips0[0], (n) => n.type === 'span')[1]?.props?.children, 5);
+  assert.equal(findAll(chips0[1], (n) => n.type === 'span')[1]?.props?.children, 1);
+  assert.equal(findAll(chips0[2], (n) => n.type === 'span')[1]?.props?.children, 3);
+  assert.equal(findAll(chips0[3], (n) => n.type === 'span')[1]?.props?.children, 1);
   chips0[1].props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 1);
@@ -184,16 +188,16 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card')[1].props.onClick();
   assert.deepEqual(openedFiles, ['/out/doc.md']);
 
-  // 多选模式：切换按钮 aria-pressed / class / disabled / batch count 文案 / 全选 clearSelection
+  // 多选模式：切换按钮 aria-pressed / data-variant / disabled / batch count 文案 / 全选 clearSelection
   const mobToggle0 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0];
   assert.equal(mobToggle0.props['aria-pressed'], false);
-  assert.equal(mobToggle0.props.className, 'm-artifacts-select-btn ');
+  assert.equal(mobToggle0.props['data-variant'], 'ghost');
   assert.ok(JSON.stringify(mobToggle0).includes(t('conversation.deliverableSelect')));
   mobToggle0.props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-list')[0].props['data-select-mode'], 'true');
   const mobToggle1 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0];
-  assert.equal(mobToggle1.props.className, 'm-artifacts-select-btn is-active');
+  assert.equal(mobToggle1.props['data-variant'], 'secondary');
   assert.ok(JSON.stringify(mobToggle1).includes(t('conversation.deliverableSelectDone')));
   const mobBatchDl0 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-download')[0];
   const mobBatchShare0 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-share')[0];
@@ -366,8 +370,9 @@ test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile �
       onLoadLearningDetail: () => {},
     }),
   );
-  const zeroChips = findAll(minMobView.tree, (n) => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.includes('m-artifacts-chip'));
-  assert.equal(findAll(zeroChips[0], (n) => n.props?.className === 'm-artifacts-chip__num').length, 0);
+  const zeroTablist = findAll(minMobView.tree, (n) => n.props?.role === 'tablist')[0];
+  const zeroChips = findAll(zeroTablist, (n) => n.type === 'button' && n.props?.role === 'tab');
+  assert.equal(findAll(zeroChips[0], (n) => n.type === 'span').length <= 1, true);
   minMobView.unmount();
 
   const cancelView = createReactHookDriver().mount(() =>

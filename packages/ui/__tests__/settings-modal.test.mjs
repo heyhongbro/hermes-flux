@@ -3224,7 +3224,10 @@ test('Phase 2 桌面端纯哑光去框化与全局 4px 栅格锁定守卫', () =
     '分区标题必须是 14px/600：与 13px 行标签靠字重拉开层级，16px 会压过正文',
   );
 
-  const segmentedSrc = readSettingsSource('SegmentedControl.tsx');
+  const segmentedSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components-react/patterns/SegmentedControl.tsx'),
+    'utf8',
+  );
   assert.equal(
     segmentedSrc.includes('border-border-strong'),
     false,

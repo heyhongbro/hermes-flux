@@ -831,12 +831,12 @@ html[data-platform="web"] .titlebar-right {
 .win-cap-btn svg { transform: translateY(1.1px); }
 .win-cap-btn:hover { background: var(--card-hover); }
 .win-cap-close:hover { background: var(--destructive); color: var(--foreground); }
-.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border: 1px solid transparent; border-radius: var(--radius-card); background: transparent; color: var(--secondary-foreground); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease; }
+.flux-titlebar .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 auto; border: 1px solid transparent; border-radius: var(--radius-card); background: transparent; color: var(--secondary-foreground); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease; }
 .titlebar-new-chat-btn { margin-left: auto; }
 #toggle-inspector-btn { position: relative; color: var(--muted-foreground); }
 #toggle-inspector-btn[data-active="true"] { background: var(--card-active); color: var(--foreground); }
 .icon-btn:hover { background: var(--card-hover); color: var(--foreground); }
-.flux-titlebar .icon-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.flux-titlebar .icon-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: none; }
 .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
 /* 自绘 macOS 交通灯样式已随 B-i 裁决删除（系统原生三键由 titleBarStyle 绘制）。
    防范的历史坑(Pitfall)：这些规则一旦残留，随时可能被重新挂上 DOM，导致系统三键与自绘三键
@@ -2124,7 +2124,7 @@ button {
   .titlebar-right {
     gap: 16px;
   }
-  .titlebar-new-chat-btn {
+  .flux-titlebar .titlebar-new-chat-btn {
     display: none;
   }
   .flux-titlebar .icon-btn {

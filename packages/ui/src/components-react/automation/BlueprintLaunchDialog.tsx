@@ -13,13 +13,8 @@ import {
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { BotSelector } from '../patterns/BotSelector.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { Button } from '../primitives/Button.js';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Select } from '../primitives/Select.js';
 import { Switch } from '../primitives/Switch.js';
@@ -366,23 +361,21 @@ export function BlueprintLaunchDialog({
   if (!open) return null;
   const bpText = resolveBlueprintText(blueprint);
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next) onCancel();
       }}
+      showClose={false}
+      size="xl"
+      maxHeight="none"
+      scrollableBody={false}
+      contentClassName="flux-auto-dialog-scroll scrollbar-thin"
+      bodyClassName="pt-0"
+      title={t('automation.launchTitle', { title: bpText.title })}
+      description={bpText.description}
     >
-      <DialogContent className="flux-auto-dialog-scroll max-w-xl scrollbar-thin">
-        <div className="flex flex-col gap-1">
-          <DialogTitle className="text-title font-semibold text-foreground">
-            {t('automation.launchTitle', { title: bpText.title })}
-          </DialogTitle>
-          <DialogDescription className="text-aux text-muted-foreground">
-            {bpText.description}
-          </DialogDescription>
-        </div>
-        <BlueprintLaunchForm blueprint={blueprint} onCancel={onCancel} {...rest} />
-      </DialogContent>
-    </Dialog>
+      <BlueprintLaunchForm blueprint={blueprint} onCancel={onCancel} {...rest} />
+    </ModalShell>
   );
 }

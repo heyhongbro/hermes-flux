@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { renderInputDock } from '../dist/components/InputDock/InputDock.js';
+import { renderInputDock } from '../dist/components-react/input-dock/index.js';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../dist/components-react/groupedLeftRailModel.js';
 

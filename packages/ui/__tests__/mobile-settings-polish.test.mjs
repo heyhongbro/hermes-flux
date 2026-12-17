@@ -10,7 +10,8 @@ import {
   setLocale,
   GeneralSettingsPanel,
   GatewaySettingsPanel,
-  SettingsGatewayScopeBar,
+  GatewaySwitcher,
+  GatewayScopeGuard,
   MobileSettingsPage,
   MobileHomeScreen,
   MobileNewChatSheet,
@@ -152,22 +153,35 @@ test('GeneralSettingsPanel 与 MobileSettingsPage 均暴露工作台展示开关
   mobileMount.unmount();
 });
 
-test('SettingsGatewayScopeBar 紧凑单行渲染与 GatewaySettingsPanel 克制轮廓添加按钮', () => {
+test('GatewaySwitcher + GatewayScopeGuard 紧凑单行渲染与 GatewaySettingsPanel 克制轮廓添加按钮', () => {
   setLocale('zh-CN');
+  const gateways = [
+    { id: 'gw-1', name: 'Gateway-A', url: 'https://a.example', enabled: true, status: 'connected', isDefault: true },
+    { id: 'gw-2', name: 'Gateway-B', url: 'https://b.example', enabled: true, status: 'offline', isDefault: false },
+  ];
   const scopeHtml = renderToStaticMarkup(
-    React.createElement(SettingsGatewayScopeBar, {
-      gateways: [
-        { id: 'gw-1', name: 'Gateway-A', url: 'https://a.example', enabled: true, status: 'connected', isDefault: true },
-        { id: 'gw-2', name: 'Gateway-B', url: 'https://b.example', enabled: true, status: 'offline', isDefault: false },
-      ],
-      selectedGatewayId: 'gw-1',
-      onSelectGateway: () => {},
-      onOpenGatewaySettings: () => {},
-      children: React.createElement('div', null, 'body'),
-    }),
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(GatewaySwitcher, {
+        gateways,
+        selectedGatewayId: 'gw-1',
+        variant: 'bar',
+        selectClassName: 'max-w-56',
+        onSelectGateway: () => {},
+      }),
+      React.createElement(
+        GatewayScopeGuard,
+        {
+          gateways,
+          selectedGatewayId: 'gw-1',
+          onOpenGatewaySettings: () => {},
+        },
+        React.createElement('div', null, 'body'),
+      ),
+    ),
   );
   assert.ok(scopeHtml.includes('m-settings-scope-bar'));
-  assert.ok(scopeHtml.includes('m-settings-scope-select'));
   assert.ok(scopeHtml.includes('Gateway-A'));
 
   const gwHtml = renderToStaticMarkup(

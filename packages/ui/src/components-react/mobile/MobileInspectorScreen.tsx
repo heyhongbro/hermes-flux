@@ -59,6 +59,10 @@ import type { MobileInspectorTab } from './mobileShellModel.js';
 import { MobileConstellationPanel } from './MobileConstellationPanel.js';
 import { MobileFloatingBackBar } from './MobileMenuPrimitives.js';
 import type { OpenFileItem } from '../../lib/inspectorViewHelpers.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
+import { EmptyState } from '../patterns/EmptyState.js';
+import { FilterTabs } from '../patterns/FilterTabs.js';
 import type { MobileInspectorArtifactItem, MobileInspectorReaderItem } from './types.js';
 import { MarkdownBlock } from '../conversation/MarkdownBlock.js';
 import type { MediaLightboxItem } from '../conversation/MediaLightbox.js';
@@ -276,29 +280,37 @@ export function MobileInspectorScreen({
     let treeBody: React.ReactNode = null;
     if (fileTreeState.status === 'loading' || fileTreeState.status === 'idle') {
       treeBody = (
-        <div className="m-inspector__empty" data-testid="mobile-file-tree-loading">
-          {t('inspector.fileTreeLoading')}
-        </div>
+        <EmptyState
+          size="compact"
+          data-testid="mobile-file-tree-loading"
+          title={t('inspector.fileTreeLoading')}
+        />
       );
     } else if (fileTreeState.status === 'error') {
       treeBody = (
-        <div className="m-inspector__tree-state" data-testid="mobile-file-tree-error">
-          <p className="m-inspector__empty">{fileTreeState.message || t('inspector.fileTreeError')}</p>
-          <button
-            type="button"
-            className="m-secondary-btn"
-            onClick={() => onLoadFileTree(true)}
-          >
-            {t('inspector.fileTreeRetry')}
-          </button>
-        </div>
+        <EmptyState
+          size="compact"
+          tone="error"
+          data-testid="mobile-file-tree-error"
+          title={fileTreeState.message || t('inspector.fileTreeError')}
+          actions={
+            <Button
+              type="button"
+              variant="secondary"
+              density="mobile"
+              onClick={() => onLoadFileTree(true)}
+            >
+              {t('inspector.fileTreeRetry')}
+            </Button>
+          }
+        />
       );
     } else if (fileTreeState.nodes.length === 0 && openFiles.length === 0) {
-      treeBody = <div className="m-inspector__empty">{t('inspector.fileTreeEmpty')}</div>;
+      treeBody = <EmptyState size="compact" title={t('inspector.fileTreeEmpty')} />;
     } else if (fileTreeState.nodes.length > 0) {
       const visibleNodes = filterFileTree(fileTreeState.nodes, query);
       if (visibleNodes.length === 0) {
-        treeBody = <div className="m-inspector__empty">{t('inspector.fileTreeNoMatch')}</div>;
+        treeBody = <EmptyState size="compact" title={t('inspector.fileTreeNoMatch')} />;
       } else {
         treeBody = (
           <div className="m-inspector-tree__list" role="tree" aria-label={headerTitle}>
@@ -349,22 +361,26 @@ export function MobileInspectorScreen({
             <Folder size={15} aria-hidden="true" />
             <span className="m-inspector-tree__root-name">{headerTitle}</span>
           </div>
-          <button
+          <Button
             type="button"
-            className="m-icon-btn"
+            variant="ghost"
+            size="icon-xs"
+            density="mobile"
             data-testid="mobile-inspector-files-refresh"
             aria-label={t('inspector.fileTreeRefresh')}
             onClick={() => onLoadFileTree(true)}
           >
             <RotateCw size={15} />
-          </button>
+          </Button>
         </div>
 
         <div className="m-inspector-tree__search m-no-swipe">
           <Search size={14} className="m-inspector-tree__search-icon" aria-hidden="true" />
-          <input
+          <Input
             type="search"
-            className="m-matte-input m-inspector-tree__filter-input"
+            variant="field"
+            density="mobile"
+            className="pl-9"
             data-testid="mobile-inspector-files-filter"
             value={query}
             placeholder={t('inspector.fileTreeFilterPlaceholder')}
@@ -381,7 +397,7 @@ export function MobileInspectorScreen({
   const renderListBody = (): React.ReactElement => {
     if (activeTab === 'artifacts') {
       if (artifacts.length === 0) {
-        return <div className="m-inspector__empty">{t('mobile.inspector.emptyArtifacts')}</div>;
+        return <EmptyState size="compact" title={t('mobile.inspector.emptyArtifacts')} />;
       }
 
       const matchesCat = (art: MobileInspectorArtifactItem): boolean => {
@@ -395,11 +411,14 @@ export function MobileInspectorScreen({
       const imageArtifacts = visibleArtifacts.filter((a) => a.kind === 'image');
       const otherArtifacts = visibleArtifacts.filter((a) => a.kind !== 'image');
 
-      const catChips: Array<{ id: 'all' | 'image' | 'doc' | 'video'; label: string; count: number }> = [
-        { id: 'all', label: t('inspector.artifactsCatAll'), count: artifacts.length },
-        { id: 'image', label: t('inspector.artifactsCatImage'), count: artifacts.filter((a) => a.kind === 'image').length },
-        { id: 'doc', label: t('inspector.artifactsCatDoc'), count: artifacts.filter((a) => a.kind !== 'image' && a.kind !== 'video').length },
-        { id: 'video', label: t('inspector.artifactsCatVideo'), count: artifacts.filter((a) => a.kind === 'video').length },
+      const imageCount = artifacts.filter((a) => a.kind === 'image').length;
+      const videoCount = artifacts.filter((a) => a.kind === 'video').length;
+      const docCount = artifacts.length - imageCount - videoCount;
+      const catChips: Array<{ id: 'all' | 'image' | 'doc' | 'video'; label: string; count?: number }> = [
+        { id: 'all', label: t('inspector.artifactsCatAll'), count: artifacts.length > 0 ? artifacts.length : undefined },
+        { id: 'image', label: t('inspector.artifactsCatImage'), count: imageCount > 0 ? imageCount : undefined },
+        { id: 'doc', label: t('inspector.artifactsCatDoc'), count: docCount > 0 ? docCount : undefined },
+        { id: 'video', label: t('inspector.artifactsCatVideo'), count: videoCount > 0 ? videoCount : undefined },
       ];
 
       const toggleArtifactSelected = (id: string): void => {
@@ -450,42 +469,40 @@ export function MobileInspectorScreen({
       return (
         <div className="m-artifacts-pane" data-testid="mobile-artifacts-list" data-select-mode={artifactSelectMode ? 'true' : 'false'}>
           <div className="m-artifacts-toolbar m-no-swipe">
-            <div className="m-artifacts-chips" role="tablist">
-              {catChips.map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={artifactCategory === chip.id}
-                  className={`m-artifacts-chip ${artifactCategory === chip.id ? 'is-active' : ''}`}
-                  onClick={() => setArtifactCategory(chip.id)}
-                >
-                  <span>{chip.label}</span>
-                  {chip.count > 0 ? <span className="m-artifacts-chip__num">{chip.count}</span> : null}
-                </button>
-              ))}
-            </div>
-            {onDownloadArtifacts || onShareArtifacts ? (
-              <button
-                type="button"
-                className={`m-artifacts-select-btn ${artifactSelectMode ? 'is-active' : ''}`}
-                data-testid="mobile-artifacts-select-toggle"
-                aria-pressed={artifactSelectMode}
-                onClick={() => {
-                  setArtifactSelectMode((prev) => {
-                    if (prev) setSelectedArtifactIds({});
-                    return !prev;
-                  });
-                }}
-              >
-                <ListChecks size={14} aria-hidden="true" />
-                <span>{artifactSelectMode ? t('conversation.deliverableSelectDone') : t('conversation.deliverableSelect')}</span>
-              </button>
-            ) : null}
+            <FilterTabs
+              ariaLabel={t('mobile.inspector.tabArtifacts')}
+              variant="segmented"
+              density="mobile"
+              value={artifactCategory}
+              options={catChips}
+              onChange={setArtifactCategory}
+              className="min-w-0 flex-1"
+              trailing={
+                onDownloadArtifacts || onShareArtifacts ? (
+                  <Button
+                    type="button"
+                    variant={artifactSelectMode ? 'secondary' : 'ghost'}
+                    size="sm"
+                    density="mobile"
+                    data-testid="mobile-artifacts-select-toggle"
+                    aria-pressed={artifactSelectMode}
+                    onClick={() => {
+                      setArtifactSelectMode((prev) => {
+                        if (prev) setSelectedArtifactIds({});
+                        return !prev;
+                      });
+                    }}
+                  >
+                    <ListChecks size={14} aria-hidden="true" />
+                    <span>{artifactSelectMode ? t('conversation.deliverableSelectDone') : t('conversation.deliverableSelect')}</span>
+                  </Button>
+                ) : null
+              }
+            />
           </div>
 
           {visibleArtifacts.length === 0 ? (
-            <div className="m-inspector__empty">{t('inspector.artifactsNoMatch')}</div>
+            <EmptyState size="compact" title={t('inspector.artifactsNoMatch')} />
           ) : (
             <>
               {imageArtifacts.length > 0 ? (
@@ -690,7 +707,7 @@ export function MobileInspectorScreen({
 
     if (activeTab === 'diffs') {
       if (gitDiffs.length === 0) {
-        return <div className="m-inspector__empty">{t('mobile.inspector.emptyDiffs')}</div>;
+        return <EmptyState size="compact" title={t('mobile.inspector.emptyDiffs')} />;
       }
       return (
         <div className="m-inspector__cards">
@@ -730,7 +747,7 @@ export function MobileInspectorScreen({
 
     if (isGroup) {
       if (groupMembers.length === 0) {
-        return <div className="m-inspector__empty">{t('mobile.inspector.emptyMembers')}</div>;
+        return <EmptyState size="compact" title={t('mobile.inspector.emptyMembers')} />;
       }
       return (
         <div className="m-inspector__cards">
@@ -786,14 +803,14 @@ export function MobileInspectorScreen({
             </p>
           ) : null}
           {item.canDownload ? (
-            <button
+            <Button
               type="button"
-              className="m-primary-btn"
+              density="mobile"
               onClick={onDownloadInspectorFile}
             >
               <Download size={16} aria-hidden="true" />
               <span>{t('mobile.inspector.downloadFile')}</span>
-            </button>
+            </Button>
           ) : null}
         </div>
       );
@@ -805,14 +822,14 @@ export function MobileInspectorScreen({
             {item.content || t('mobile.inspector.fileBinaryHint')}
           </p>
           {item.canDownload ? (
-            <button
+            <Button
               type="button"
-              className="m-primary-btn"
+              density="mobile"
               onClick={onDownloadInspectorFile}
             >
               <Download size={16} aria-hidden="true" />
               <span>{t('mobile.inspector.downloadFile')}</span>
-            </button>
+            </Button>
           ) : null}
         </div>
       );
@@ -827,14 +844,14 @@ export function MobileInspectorScreen({
           <div className="m-inspector__reader-loading-title">{t('inspector.unresolvedPreviewTitle')}</div>
           <p className="m-inspector__reader-notice">{t('inspector.unresolvedPreviewSub')}</p>
           {item.canDownload ? (
-            <button
+            <Button
               type="button"
-              className="m-primary-btn"
+              density="mobile"
               onClick={onDownloadInspectorFile}
             >
               <Download size={16} aria-hidden="true" />
               <span>{t('mobile.inspector.downloadFile')}</span>
-            </button>
+            </Button>
           ) : null}
         </div>
       );
@@ -862,14 +879,14 @@ export function MobileInspectorScreen({
               {t('inspector.videoLoadErrorSub')}
             </p>
             {item.canDownload ? (
-              <button
+              <Button
                 type="button"
-                className="m-primary-btn"
+                density="mobile"
                 onClick={onDownloadInspectorFile}
               >
                 <Download size={16} aria-hidden="true" />
                 <span>{t('mobile.inspector.downloadFile')}</span>
-              </button>
+              </Button>
             ) : null}
           </div>
         );
@@ -901,14 +918,14 @@ export function MobileInspectorScreen({
             <div className="m-inspector__reader-loading-title">{t('inspector.audioLoadError')}</div>
             <p className="m-inspector__reader-notice">{t('inspector.audioLoadErrorSub')}</p>
             {item.canDownload ? (
-              <button
+              <Button
                 type="button"
-                className="m-primary-btn"
+                density="mobile"
                 onClick={onDownloadInspectorFile}
               >
                 <Download size={16} aria-hidden="true" />
                 <span>{t('mobile.inspector.downloadFile')}</span>
-              </button>
+              </Button>
             ) : null}
           </div>
         );
@@ -1050,35 +1067,31 @@ export function MobileInspectorScreen({
       aria-label={t('mobile.inspector.tabFiles')}
     >
       <div className="m-inspector__seg-wrap m-no-swipe">
-        <div className="m-inspector__segmented" role="tablist">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
+        <FilterTabs
+          ariaLabel={t('mobile.inspector.tabFiles')}
+          variant="segmented"
+          density="mobile"
+          value={activeTab}
+          options={tabs}
+          onChange={onSelectTab}
+          className="pointer-events-auto min-w-0 flex-1"
+          trailing={
+            onBackToStage ? (
+              <Button
                 type="button"
-                role="tab"
-                aria-selected={active}
-                className="m-inspector__seg-btn"
-                data-active={active ? 'true' : 'false'}
-                onClick={() => onSelectTab(tab.id)}
+                variant="secondary"
+                size="icon"
+                density="mobile"
+                className="shrink-0 rounded-full shadow-card"
+                data-testid="mobile-inspector-back-stage"
+                aria-label={t('mobile.inspector.backToStageAria')}
+                onClick={onBackToStage}
               >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-        {onBackToStage ? (
-          <button
-            type="button"
-            className="m-float-circle-btn m-inspector__back-stage-btn"
-            data-testid="mobile-inspector-back-stage"
-            aria-label={t('mobile.inspector.backToStageAria')}
-            onClick={onBackToStage}
-          >
-            <PanelRightClose size={18} strokeWidth={1.85} />
-          </button>
-        ) : null}
+                <PanelRightClose size={18} strokeWidth={1.85} />
+              </Button>
+            ) : null
+          }
+        />
       </div>
 
       <div className="m-inspector__viewport">
@@ -1094,9 +1107,12 @@ export function MobileInspectorScreen({
               rightAction={
                 <>
                   {canToggleRichMode ? (
-                    <button
+                    <Button
                       type="button"
-                      className="m-float-circle-btn"
+                      variant="secondary"
+                      size="icon"
+                      density="mobile"
+                      className="rounded-full shadow-card"
                       data-testid="mobile-inspector-toggle-view"
                       aria-label={
                         readerViewMode === 'rendered'
@@ -1106,41 +1122,50 @@ export function MobileInspectorScreen({
                       onClick={() => setReaderViewMode((m) => (m === 'rendered' ? 'raw' : 'rendered'))}
                     >
                       {readerViewMode === 'rendered' ? <Code size={16} /> : <Eye size={16} />}
-                    </button>
+                    </Button>
                   ) : null}
                   {readerItem.canDownload ? (
                     <>
                       {onShareInspectorFile ? (
-                        <button
+                        <Button
                           type="button"
-                          className="m-float-circle-btn"
+                          variant="secondary"
+                          size="icon"
+                          density="mobile"
+                          className="rounded-full shadow-card"
                           data-testid="mobile-inspector-share"
                           aria-label={t('mobile.inspector.shareFile')}
                           onClick={onShareInspectorFile}
                         >
                           <Share2 size={16} />
-                        </button>
+                        </Button>
                       ) : null}
-                      <button
+                      <Button
                         type="button"
-                        className="m-float-circle-btn"
+                        variant="secondary"
+                        size="icon"
+                        density="mobile"
+                        className="rounded-full shadow-card"
                         data-testid="mobile-inspector-download"
                         aria-label={t('mobile.inspector.downloadFile')}
                         onClick={onDownloadInspectorFile}
                       >
                         <Download size={16} />
-                      </button>
+                      </Button>
                     </>
                   ) : null}
                   {!readerItem.isLoading && (!readerItem.isImage || isRawSvgText) && !readerItem.isVideo && !isReaderAudio && !readerItem.isBinary && !readerItem.isTooLarge ? (
-                    <button
+                    <Button
                       type="button"
-                      className="m-float-circle-btn"
+                      variant="secondary"
+                      size="icon"
+                      density="mobile"
+                      className="rounded-full shadow-card"
                       aria-label={t('mobile.inspector.copyContent')}
                       onClick={() => onCopyText(readerItem.content)}
                     >
                       <Copy size={16} />
-                    </button>
+                    </Button>
                   ) : null}
                 </>
               }

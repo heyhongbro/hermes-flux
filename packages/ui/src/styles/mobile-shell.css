@@ -12,6 +12,7 @@
 
 :root {
   --keyboard-height: 0px;
+  --m-bottom-inset: max(env(safe-area-inset-bottom, 0px), var(--keyboard-height, 0px));
 }
 
 #react-mobile-root-host {
@@ -21,7 +22,6 @@
 }
 
 .m-shell {
-  --m-bottom-inset: max(env(safe-area-inset-bottom, 0px), var(--keyboard-height, 0px));
   position: relative;
   width: 100vw;
   height: 100%;
@@ -160,7 +160,7 @@
   cursor: not-allowed;
 }
 
-.m-secondary-btn {
+.m-shell .m-secondary-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -287,7 +287,7 @@
   transform: scale(0.94);
 }
 
-.m-float-circle-btn {
+.m-shell .m-float-circle-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -457,7 +457,7 @@
   outline: none;
 }
 
-.m-home__search-cancel {
+.m-shell .m-home__search-cancel {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1558,34 +1558,33 @@
   color: var(--background);
 }
 
-/* ---------------- 即发新建页 Page Sheet ---------------- */
-.m-page-sheet-backdrop,
-.m-sheet-backdrop {
+/* ---------------- 即发新建页 Page Sheet（基于 Radix Dialog + ModalShell 栈） ---------------- */
+[data-slot="dialog-overlay"].m-sheet-overlay--approval {
+  z-index: 1215;
+}
+
+.hf-dialog-sheet[data-sheet-kind="approval"] {
+  z-index: 1220;
+}
+
+[data-slot="dialog-overlay"].m-sheet-overlay--model {
+  z-index: 1235;
+}
+
+.hf-dialog-sheet[data-sheet-kind="model"] {
+  z-index: 1240;
+}
+
+.hf-dialog-sheet.m-page-sheet {
   position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: color-mix(in oklab, var(--backdrop) 80%, transparent);
-}
-
-.m-sheet-backdrop[data-sheet-kind="model"] {
-  z-index: 70;
-}
-
-.m-sheet-backdrop[data-sheet-kind="approval"] {
-  z-index: 65;
-}
-
-.m-page-sheet {
-  position: relative;
   width: 100%;
   height: calc(100% - env(safe-area-inset-top, 0px) - 20px);
+  max-height: none;
   border-radius: var(--radius-window) var(--radius-window) 0 0;
   background: var(--background);
   display: flex;
   flex-direction: column;
+  padding: 8px 0 0;
   overflow: hidden;
   overflow: clip;
 }
@@ -1882,12 +1881,12 @@
 }
 
 /* ---------------- 底部抽屉与操作表 ---------------- */
-.m-bottom-sheet {
+.hf-dialog-sheet.m-bottom-sheet {
   width: 100%;
   max-height: 78%;
   border-radius: var(--radius-window) var(--radius-window) 0 0;
   background: var(--background);
-  padding: 4px 14px calc(var(--m-bottom-inset) + 16px);
+  padding: 12px 14px calc(var(--m-bottom-inset) + 16px);
   display: flex;
   flex-direction: column;
   gap: 8px;

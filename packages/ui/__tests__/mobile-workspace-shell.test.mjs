@@ -1022,8 +1022,8 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
       sessionsSection: { ...snapshot.homeModel.sessionsSection, items: [] },
     };
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-home__search-input')[0]?.props.onChange({ target: { value: 'k' } });
-    findAll(view.tree, (n) => n.props?.className === 'm-home__search-cancel')[0]?.props.onClick();
+    findAll(view.tree, (n) => String(n.props?.className ?? '').includes('m-home__search-input'))[0]?.props.onChange({ target: { value: 'k' } });
+    findAll(view.tree, (n) => String(n.props?.className ?? '').includes('m-home__search-cancel'))[0]?.props.onClick();
     findAll(view.tree, (n) => n.props?.className === 'm-home__offline-banner')[0]?.props.onClick();
 
     // 2. 手势滑动：在主舞台可拖拽切屏，忽略右击与豁免节点
@@ -1056,7 +1056,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     view.rerender();
     findAll(view.tree, (n) => n.props?.className === 'm-target-pill')[0]?.props.onClick();
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-target-dropdown__item')[0]?.props.onClick();
+    findAll(view.tree, (n) => n.props?.['data-newchat-target-item'] === 'true')[0]?.props.onClick();
     findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-newchat-start-group')[0]?.props.onClick();
     assert.ok(log.some(([k]) => k === 'onSetNewChatStep'));
 
@@ -1064,8 +1064,8 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     snapshot.newChatTargetKind = 'group';
     snapshot.newChatGroupMembers = ['default', 'arch'];
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-matte-input')[0]?.props.onChange({ target: { value: '核心群' } });
-    findAll(view.tree, (n) => n.props?.className === 'm-member-pick-row').forEach((r) => r.props.onClick());
+    findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '核心群' } });
+    findAll(view.tree, (n) => n.props?.['data-newchat-member-row'] === 'true').forEach((r) => r.props.onClick());
     findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-confirm-group-members')[0]?.props.onClick();
     findAll(view.tree, (n) => n.props?.className === 'm-back-btn')[0]?.props.onClick();
     snapshot.newChatStep = 'compose';
@@ -1128,7 +1128,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     view.rerender();
     assert.equal(refreshCount, 1);
     const emptyRetry = findAll(view.tree, (n) => n.props?.className === 'm-sheet-empty')
-      .flatMap((box) => findAll(box, (b) => b.type === 'button'))[0];
+      .flatMap((box) => findAll(box, (b) => b.type === 'button' || b.props?.density === 'mobile'))[0];
     emptyRetry?.props.onClick();
     assert.equal(refreshCount, 2);
     // 无 onRefreshModels 时不渲染重试按钮 + unavailable 选项带锁定徽标 + 带 provider 选项关闭按钮
@@ -1142,7 +1142,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
           onSelectModel: () => {},
           onClose: () => {},
         }),
-      ).includes('m-secondary-btn'),
+      ).includes('data-variant="secondary"'),
       false,
     );
     assert.ok(
@@ -1159,7 +1159,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     );
     findAll(
       findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-model-picker-sheet')[0],
-      (n) => n.props?.className === 'm-icon-btn',
+      (n) => typeof n.props?.['aria-label'] === 'string' && n.props.size === 'icon-xs',
     )[0]?.props.onClick();
     view.rerender();
     snapshot.availableModels = savedModels;
@@ -1186,8 +1186,8 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
       ],
     };
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-subagent-sheet m-no-swipe')[0]?.props.onClick({ stopPropagation() {} });
-    findAll(view.tree, (n) => n.props?.className === 'm-danger-btn')[0]?.props.onClick();
+    findAll(view.tree, (n) => n.props?.['data-sheet-kind'] === 'subagent')[0]?.props.onClick?.({ stopPropagation() {} });
+    findAll(view.tree, (n) => n.props?.variant === 'destructive' && n.props?.density === 'mobile')[0]?.props.onClick();
 
     // 6. 检查舱 4 Tab + 源码阅读器
     for (const tab of ['artifacts', 'diffs', 'files', 'memory']) {
@@ -1196,7 +1196,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
       snapshot.inspectorReaderItem = tab === 'files' ? { kind: 'files', title: 'src/main.ts', subtitle: 'ts', content: 'code' } : null;
       view.rerender();
       findAll(view.tree, (n) => n.props?.className === 'm-inspector-card' && n.type === 'button')[0]?.props.onClick();
-      findAll(view.tree, (n) => n.props?.className === 'm-inspector__seg-btn').forEach((b) => b.props.onClick());
+      findAll(view.tree, (n) => n.type === 'button' && n.props?.role === 'tab').forEach((b) => b.props.onClick());
     }
     findAll(view.tree, (n) => n.props?.['aria-label'] === '复制内容')[0]?.props.onClick();
 
@@ -1441,7 +1441,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
           onLoadLearningDetail: () => {},
         }),
       );
-      assert.ok(html.includes('m-inspector__empty') || html.includes('m-constellation__state-text'));
+      assert.ok(html.includes('data-pattern="empty-state"') || html.includes('m-inspector__empty') || html.includes('m-constellation__state-text'));
     }
     const membersHtml = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
@@ -1541,14 +1541,14 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     compDisabled = true;
     cView.rerender();
     findAll(cView.tree, (n) => n.props?.className === 'm-composer__send-btn')[0]?.props.onClick();
-    // 打开非受控模型菜单 -> 点击关闭按钮 -> 再次打开 -> 点击蒙层关闭
+    // 打开非受控模型菜单 -> 点击关闭按钮 -> 再次打开 -> 请求 Dialog 关闭
     findAll(cView.tree, (n) => n.props?.className === 'm-composer__model-pill')[0]?.props.onClick();
     cView.rerender();
-    findAll(cView.tree, (n) => n.props?.className === 'm-icon-btn')[0]?.props.onClick();
+    findAll(cView.tree, (n) => typeof n.props?.['aria-label'] === 'string' && n.props.size === 'icon-xs' && n.props?.density === 'mobile')[0]?.props.onClick();
     cView.rerender();
     findAll(cView.tree, (n) => n.props?.className === 'm-composer__model-pill')[0]?.props.onClick();
     cView.rerender();
-    findAll(cView.tree, (n) => n.props?.className === 'm-sheet-backdrop')[0]?.props.onClick();
+    findAll(cView.tree, (n) => typeof n.props?.onOpenChange === 'function')[0]?.props.onOpenChange(false);
     cView.unmount();
 
     // MobileNewChatSheet: 无 profiles 兜底 + 群聊标题与成员添加 + 首条发送
@@ -1612,7 +1612,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         onRemoveAttachment: () => {},
       }),
     );
-    findAll(nView2.tree, (n) => n.props?.className === 'm-member-pick-row')[1]?.props.onClick();
+    findAll(nView2.tree, (n) => n.props?.['data-newchat-member-row'] === 'true')[1]?.props.onClick();
     nView2.unmount();
 
     // MobileSubagentSheet 非运行流式（全部完成时不显示中断按钮）+ 背景/关闭点击
@@ -1625,9 +1625,9 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         onInterruptTurn: () => {},
       }),
     );
-    assert.equal(findAll(subView.tree, (n) => n.props?.className === 'm-danger-btn').length, 0);
-    findAll(subView.tree, (n) => n.props?.className === 'm-sheet-backdrop')[0]?.props.onClick();
-    findAll(subView.tree, (n) => n.props?.className === 'm-icon-btn')[0]?.props.onClick();
+    assert.equal(findAll(subView.tree, (n) => n.props?.variant === 'destructive').length, 0);
+    findAll(subView.tree, (n) => typeof n.props?.onOpenChange === 'function')[0]?.props.onOpenChange(false);
+    findAll(subView.tree, (n) => typeof n.props?.['aria-label'] === 'string' && n.props?.size === 'icon-xs' && n.props?.density === 'mobile')[0]?.props.onClick();
     subView.unmount();
 
     // MobileWorkspaceShell 剩余边界分支：
@@ -1662,12 +1662,12 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     findSheetOpt('rename')?.props.onClick(); // 进入重命名模式
     s2.rerender();
     const renameBoxEmpty = findAll(s2.tree, (n) => n.props?.className === 'm-action-sheet__rename')[0];
-    findAll(renameBoxEmpty, (n) => n.props?.className === 'm-matte-input')[0]?.props.onChange({ target: { value: '   ' } });
+    findAll(renameBoxEmpty, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '   ' } });
     s2.rerender();
     const renameBoxBlank = findAll(s2.tree, (n) => n.props?.className === 'm-action-sheet__rename')[0];
     findAll(renameBoxBlank, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick(); // 空白名忽略保存
     assert.equal(log.some(([k]) => k === 'onActionRename'), false);
-    findAll(renameBoxBlank, (n) => n.props?.className === 'm-matte-input')[0]?.props.onChange({ target: { value: '新名字' } });
+    findAll(renameBoxBlank, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '新名字' } });
     s2.rerender();
     const renameBoxValid = findAll(s2.tree, (n) => n.props?.className === 'm-action-sheet__rename')[0];
     findAll(renameBoxValid, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick(); // 有效保存
@@ -1681,7 +1681,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
       (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-sheet-option--danger'),
     )[0]?.props.onClick();
     assert.ok(log.some(([k]) => k === 'onActionDisband'));
-    findAll(s2.tree, (n) => n.props?.className === 'm-sheet-backdrop')[0]?.props.onClick();
+    findAll(s2.tree, (n) => typeof n.props?.onOpenChange === 'function')[0]?.props.onOpenChange(false);
 
     // settingsOpen 遮罩开启时忽略底层画布 pointerDown
     snapshot.actionSheet = null;
@@ -1892,7 +1892,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         onRemoveAttachment: () => {},
       }),
     );
-    findAll(nBare2.tree, (n) => n.props?.className === 'm-member-pick-row')[0]?.props.onClick();
+    findAll(nBare2.tree, (n) => n.props?.['data-newchat-member-row'] === 'true')[0]?.props.onClick();
     nBare2.unmount();
 
     // MobileSettingsPage 空 appVersion / 英文 locale / hasStoredPassword=false 与空 profileName 网关连接/测试分支
@@ -3702,13 +3702,14 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     assert.ok(saveBarBlock.includes('z-index: 30;'), '.m-bot-save-bar must keep z-index: 30 below z-50 dialogs');
     const settingsPageBlock = mobileCss.match(/\.m-settings-page,\s*\r?\n\.m-bot-subpage\s*\{[\s\S]*?\}/)?.[0] || '';
     const botSubpageBlock = mobileCss.match(/\}\s*\r?\n\.m-bot-subpage\s*\{([\s\S]*?)\}/)?.[1] || '';
-    const backdropBlock = mobileCss.match(/\.m-page-sheet-backdrop,\s*\r?\n\.m-sheet-backdrop\s*\{[\s\S]*?\}/)?.[0] || '';
+    const tailwindCss = fs.readFileSync(path.resolve(import.meta.dirname, '../src/tailwind-entry.css'), 'utf8');
+    const zMenuMatch = Number(tailwindCss.match(/@utility z-menu\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
     const settingsZ = Number(settingsPageBlock.match(/z-index:\s*(\d+)/)?.[1] ?? 0);
     const botSubZ = Number(botSubpageBlock.match(/z-index:\s*(\d+)/)?.[1] ?? 0);
-    const backdropZ = Number(backdropBlock.match(/z-index:\s*(\d+)/)?.[1] ?? 0);
-    assert.ok(botSubZ > 0 && botSubZ < settingsZ && settingsZ < backdropZ, `Mobile overlay stacking order must obey botSub(${botSubZ}) < settings(${settingsZ}) < backdrop(${backdropZ})`);
-    const modelBackdropZ = Number((mobileCss.match(/\.m-sheet-backdrop\[data-sheet-kind="model"\]\s*\{([\s\S]*?)\}/)?.[1] || '').match(/z-index:\s*(\d+)/)?.[1] ?? 0);
-    assert.ok(modelBackdropZ > backdropZ, `Model picker sheet z-index (${modelBackdropZ}) must exceed page-sheet backdrop (${backdropZ})`);
+    assert.ok(botSubZ > 0 && botSubZ < settingsZ && settingsZ < zMenuMatch, `Mobile overlay stacking order must obey botSub(${botSubZ}) < settings(${settingsZ}) < z-menu(${zMenuMatch})`);
+    const approvalSheetZ = Number((mobileCss.match(/\.hf-dialog-sheet\[data-sheet-kind="approval"\]\s*\{([\s\S]*?)\}/)?.[1] || '').match(/z-index:\s*(\d+)/)?.[1] ?? 0);
+    const modelBackdropZ = Number((mobileCss.match(/\.hf-dialog-sheet\[data-sheet-kind="model"\]\s*\{([\s\S]*?)\}/)?.[1] || '').match(/z-index:\s*(\d+)/)?.[1] ?? 0);
+    assert.ok(approvalSheetZ > zMenuMatch && modelBackdropZ > approvalSheetZ, `Sheet stacking order must obey z-menu(${zMenuMatch}) < approval(${approvalSheetZ}) < model(${modelBackdropZ})`);
     assert.ok(/\.m-shell::-webkit-scrollbar,\s*\r?\n\.m-shell \*::-webkit-scrollbar\s*\{[^}]*display:\s*none/.test(mobileCss), '.m-shell 必须全面剥离占位滚动条以消除展开折叠时的列表横向抖动');
     assert.ok(/\.m-section__body\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(mobileCss), '.m-section__body 必须锁定单列 minmax(0, 1fr)');
   } finally {
@@ -3838,8 +3839,9 @@ test('MessageAttachments、Inspector 文件树、认知星图与 Inspector 滑�
 
   inspProps = { ...inspProps, fileTreeState: { status: 'error', message: 'net err' } };
   inspView.rerender();
-  findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-file-tree-error')[0]
-    && findAll(inspView.tree, (n) => n.props?.className === 'm-secondary-btn')[0]?.props.onClick();
+  findAll(inspView.tree, (n) => n.props?.['data-testid'] === 'mobile-file-tree-error')
+    .flatMap((box) => findAll(box, (b) => b.type === 'button' || b.props?.density === 'mobile'))[0]
+    ?.props.onClick();
 
   // openFiles fallback when nodes=[]
   inspProps = { ...inspProps, fileTreeState: { status: 'ready', nodes: [] } };
@@ -3857,7 +3859,7 @@ test('MessageAttachments、Inspector 文件树、认知星图与 Inspector 滑�
 
   inspProps = { ...inspProps, fileTreeFilterQuery: 'zzz-nomatch' };
   inspView.rerender();
-  assert.ok(findAll(inspView.tree, (n) => n.props?.className === 'm-inspector__empty').length > 0);
+  assert.ok(findAll(inspView.tree, (n) => n.props?.['data-pattern'] === 'empty-state').length > 0);
 
   // readerOpen: image / isImage+isTooLarge -> 下载回落 / isImage+plainText -> 文本阅读器 / isBinary / tooLarge / normal text + download + copy
   inspProps = {
@@ -3889,7 +3891,7 @@ test('MessageAttachments、Inspector 文件树、认知星图与 Inspector 滑�
     readerItem: { kind: 'files', title: 'app.bin', content: '', isBinary: true, canDownload: true },
   };
   inspView.rerender();
-  findAll(inspView.tree, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick();
+  findAll(inspView.tree, (n) => n.type === 'button' && n.props?.['data-density'] === 'mobile' && JSON.stringify(n).includes(t('mobile.inspector.downloadFile')))[0]?.props.onClick();
 
   inspProps = {
     ...inspProps,

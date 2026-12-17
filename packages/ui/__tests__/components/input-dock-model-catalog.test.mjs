@@ -8,7 +8,7 @@ import {
   renderInputDock,
   renderModelPickerTree,
   hasDockSnapshotChanged,
-} from '../../dist/components/InputDock/InputDock.js';
+} from '../../dist/components-react/input-dock/index.js';
 
 /** 造一条目录条目，只填本测试关心的字段。 */
 function entry(overrides) {

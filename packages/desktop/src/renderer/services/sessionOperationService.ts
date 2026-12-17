@@ -1459,7 +1459,12 @@ export class SessionOperationService {
     }
     if (typeof document !== 'undefined') {
       const el = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
-      if (el) el.value = val;
+      if (el) {
+        el.value = val;
+        if (typeof Event !== 'undefined' && typeof el.dispatchEvent === 'function') {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
     }
   }
 

@@ -24,7 +24,7 @@ import {
 } from '../../dist/lib/vendorIcon.js';
 import { VENDOR_ICON_ASSETS } from '../../dist/icons/vendorIconAssets.js';
 import { MODEL_VENDOR_IDS } from '@hermes-flux/core';
-import { renderInputDock, renderModelPickerTree, resolveModelPickerRows } from '../../dist/components/InputDock/InputDock.js';
+import { renderInputDock, renderModelPickerTree, resolveModelPickerRows } from '../../dist/components-react/input-dock/index.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOCAL_ICON_DIR = path.resolve(HERE, '..', '..', 'src', 'icons', 'lobe');

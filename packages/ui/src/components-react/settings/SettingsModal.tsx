@@ -20,7 +20,7 @@ import { Switch } from '../primitives/Switch.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
-import { SegmentedControl } from './SegmentedControl.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingField, SettingInset, SettingRow, SettingSection, SettingTwoColumn } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
@@ -44,7 +44,7 @@ import {
   type SettingsSectionId,
   type SettingsSnapshot,
 } from './settingsModel.js';
-import { SettingsGatewayScopeBar } from './SettingsGatewayScopeBar.js';
+import { GatewayScopeGuard, GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from './GatewaySettingsPanel.js';
 import { createJumpScheduler, type JumpScheduler } from './jumpScheduler.js';
@@ -640,22 +640,35 @@ function renderPanel(
   botFocusAnchor: { anchorId: string; seq: number } | null,
   gatewayFocusRequest: { gatewayId?: string; anchorId: string; seq: number } | null,
 ): React.ReactElement {
-  const wrapGatewayScope = (node: React.ReactNode, fillHeight = false): React.ReactElement => (
-    <SettingsGatewayScopeBar
-      gateways={snapshot.gateways}
-      selectedGatewayId={snapshot.selectedGatewayId}
-      onSelectGateway={actions.onSelectSettingsGateway}
-      onConnectGateway={actions.onConnectGatewayInstance}
-      onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
-      onOpenGatewaySettings={(gatewayId) => {
-        if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
-        actions.onSelectSection('gateway');
-      }}
-      fillHeight={fillHeight}
-    >
-      {node}
-    </SettingsGatewayScopeBar>
-  );
+  const hasMultiGatewayScope = Boolean(snapshot.gateways && snapshot.gateways.length >= 2);
+  const wrapGatewayScope = (node: React.ReactNode, fillHeight = false): React.ReactElement => {
+    if (!hasMultiGatewayScope) return <>{node}</>;
+    return (
+      <div className={fillHeight ? 'flex h-full min-h-0 flex-col' : 'flex flex-col gap-4'}>
+        <GatewaySwitcher
+          gateways={snapshot.gateways}
+          selectedGatewayId={snapshot.selectedGatewayId}
+          onSelectGateway={actions.onSelectSettingsGateway}
+          variant="bar"
+          className={fillHeight ? 'px-6 py-2 shrink-0' : 'py-2'}
+          selectClassName="max-w-56"
+        />
+        <GatewayScopeGuard
+          gateways={snapshot.gateways}
+          selectedGatewayId={snapshot.selectedGatewayId}
+          onConnectGateway={actions.onConnectGatewayInstance}
+          onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
+          onOpenGatewaySettings={(gatewayId) => {
+            if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
+            actions.onSelectSection('gateway');
+          }}
+          fillHeight={fillHeight}
+        >
+          {node}
+        </GatewayScopeGuard>
+      </div>
+    );
+  };
 
   switch (section) {
     case 'general':

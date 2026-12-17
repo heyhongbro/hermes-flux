@@ -93,3 +93,18 @@ export function registerRendererLogSinks(opts: {
     },
   };
 }
+
+/** 渲染宿主首帧 DOM 就绪日志探针（供主进程/E2E 检测挂点可交互性）。 */
+export function emitRendererDomReady(getLang: () => string, attempt = 0): void {
+  if (typeof requestAnimationFrame !== 'function' || typeof document === 'undefined') return;
+  requestAnimationFrame(() => {
+    const rootEl = document.getElementById('flux-app-root');
+    const uiSample = ((rootEl?.querySelector('[data-testid="onboard-cloud-entry-btn"], h1, h2, h3, button') as HTMLElement | null)?.textContent || rootEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const mounted = Boolean(rootEl && rootEl.childElementCount > 0 && uiSample && !document.querySelector('[data-boot-splash="true"]'));
+    if (!mounted && attempt < 120) {
+      emitRendererDomReady(getLang, attempt + 1);
+      return;
+    }
+    console.log('[flux-dom-ready]', JSON.stringify({ lang: getLang(), docLang: document.documentElement.lang, mounted, uiSample }));
+  });
+}

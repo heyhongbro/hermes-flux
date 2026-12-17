@@ -27,6 +27,7 @@ import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { Textarea } from '../primitives/Textarea.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SkillMarkdownView } from '../patterns/SkillMarkdownView.js';
 
@@ -419,8 +420,8 @@ export function ConstellationNodeDetailDialog({
           </div>
         ) : editing ? (
           <div className="flex flex-col gap-3">
-            <textarea
-              className="min-h-60 w-full rounded-panel border border-border-subtle bg-input p-3 font-code text-body text-foreground"
+            <Textarea
+              className="min-h-60 font-code"
               value={editDraft}
               disabled={actionBusy}
               onChange={(e) => setEditDraft(e.target.value)}

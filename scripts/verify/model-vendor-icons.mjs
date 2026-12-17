@@ -20,7 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createDriveSession } from './control-flux.mjs';
-import { renderModelPickerTree } from '../../packages/ui/dist/components/InputDock/InputDock.js';
+import { renderModelPickerTree } from '../../packages/ui/dist/components-react/input-dock/index.js';
 import { normalizeModelCatalog } from '../../packages/core/dist/models/modelCatalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

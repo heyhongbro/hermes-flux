@@ -24,6 +24,20 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
     if (typeof elType === 'symbol') {
       return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
     }
+    if (
+      elType &&
+      typeof elType === 'object' &&
+      (elType.$$typeof === Symbol.for('react.context') || elType.$$typeof === Symbol.for('react.provider'))
+    ) {
+      const ctx = elType._context ?? elType;
+      const prevVal = ctx._currentValue;
+      ctx._currentValue = node.props?.value;
+      try {
+        return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.c`) } };
+      } finally {
+        ctx._currentValue = prevVal;
+      }
+    }
     if (shallowSet.has(elType)) {
       return node;
     }
@@ -39,6 +53,15 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
           : null;
 
     if (compFn) {
+      const compName = compFn.displayName || compFn.name || '';
+      if (compName === 'Presence') {
+        const ch = typeof node.props.children === 'function'
+          ? node.props.children({ present: Boolean(node.props.present) })
+          : node.props.present
+            ? node.props.children
+            : null;
+        return resolve(ch, `${key}.p`);
+      }
       const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
       let slot = slots.get(scopedKey);
       if (!slot) {

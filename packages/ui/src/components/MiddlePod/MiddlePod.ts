@@ -334,8 +334,8 @@ export function renderMiddlePod(props: MiddlePodProps): string {
       <!-- 贴合输入舱上方交互停靠卡 Host（React 岛，常驻 pod 层，绝不弹窗） -->
       <div id="react-interactive-prompt-host" data-flux-island="true"></div>
 
-      <!-- Centered Input Dock mounted strictly inside the conversation pod -->
-      ${props.dockHtml || ''}
+      <!-- Centered Input Dock host mounted strictly inside the conversation pod -->
+      <div id="react-input-dock-host" data-flux-island="true" style="display: contents;">${props.dockHtml || ''}</div>
     </main>
   `;
 }

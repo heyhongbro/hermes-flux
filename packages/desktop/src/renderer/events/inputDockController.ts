@@ -89,6 +89,14 @@ export interface InputDockControllerDeps {
   readonly switchApproval?: (mode: 'manual' | 'smart' | 'off') => Promise<void>;
   readonly switchReasoning?: (level: AppState['reasoningLevel']) => Promise<void>;
   readonly onModelMenuStateChange?: (open: boolean) => void;
+  readonly getModelFilterState?: () => {
+    modelFilterTab: 'all' | 'fav' | 'recent';
+    modelProviderFilter: string | null;
+  };
+  readonly syncInputDock?: (
+    filterPatch?: { modelFilterTab?: 'all' | 'fav' | 'recent'; modelProviderFilter?: string | null },
+    force?: boolean,
+  ) => boolean;
   readonly getGatewayClient?: () => {
     call: <TResult = unknown, TParams = unknown>(method: string, params?: TParams) => Promise<TResult>;
     isSessionAuthority?: () => boolean;
@@ -180,6 +188,9 @@ export class InputDockController {
     const text = this.assembleDraftText(el.value);
     if (!text && state.attachments.length === 0) return;
     el.value = '';
+    if (typeof Event !== 'undefined' && typeof el.dispatchEvent === 'function') {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     this.deps.commitState({ composerBadges: [] });
     this.syncComposerBadges();
     this.syncComposerHeight(el);
@@ -738,6 +749,11 @@ export class InputDockController {
     });
     const dropdown = document.getElementById('dock-model-dropdown');
     const root = document.getElementById('dock-reasoning-scrubber');
+    const reactDockHost = document.getElementById('react-input-dock-host');
+    if (root && reactDockHost?.contains(root)) {
+      this.disposeReasoningScrubber();
+      return;
+    }
     const isOpen = Boolean(state.modelMenuOpen) && (!dropdown || dropdown.style.display !== 'none');
     if (!isOpen || !root) {
       this.disposeReasoningScrubber();
@@ -786,6 +802,7 @@ export class InputDockController {
       if (trigger) trigger.setAttribute('aria-expanded', 'false');
     }
     this.deps.onModelMenuStateChange?.(false);
+    this.deps.syncInputDock?.(undefined, true);
     this.deps.requestRender();
   }
 
@@ -794,6 +811,14 @@ export class InputDockController {
    */
   public updateModelDropdownSubtree(): void {
     if (typeof document === 'undefined') return;
+    if (
+      this.deps.syncInputDock?.(
+        { modelFilterTab: this.modelFilterTab, modelProviderFilter: this.modelProviderFilter },
+        true,
+      )
+    ) {
+      return;
+    }
     const scrollList = document.getElementById('model-picker-scroll-list');
     if (!scrollList) return;
     const state = this.deps.getState();
@@ -865,12 +890,19 @@ export class InputDockController {
     if (railMount) {
       mountHorizontalSourceRailDom(railMount.querySelector('.model-source-rail'));
     }
+    const syncedFilter = this.deps.getModelFilterState?.();
+    if (syncedFilter) {
+      this.modelFilterTab = syncedFilter.modelFilterTab;
+      this.modelProviderFilter = syncedFilter.modelProviderFilter;
+    }
     document.querySelectorAll('.model-dropdown__tab').forEach((tabBtn) => {
       const btn = tabBtn as HTMLElement;
       const tab = btn.getAttribute('data-model-tab');
-      const isActive = tab === this.modelFilterTab && (tab !== 'all' || !this.modelProviderFilter);
-      btn.classList.toggle('is-active', isActive);
-      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      if (!this.deps.syncInputDock) {
+        const isActive = tab === this.modelFilterTab && (tab !== 'all' || !this.modelProviderFilter);
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      }
       btn.onclick = (e) => {
         e.stopPropagation();
         if (tab === 'all' || tab === 'fav' || tab === 'recent') {
@@ -1184,6 +1216,7 @@ export class InputDockController {
           }
         } else {
           this.modelCascadeManager.hide();
+          this.deps.syncInputDock?.(undefined, true);
         }
       };
     }
@@ -1322,6 +1355,7 @@ export class InputDockController {
    */
   public syncComposerPoppers(): void {
     if (typeof document === 'undefined') return;
+    if (this.deps.syncInputDock?.()) return;
     const mount = document.getElementById('composer-popper-mount');
     if (!mount) return;
     const state = this.deps.getState();
@@ -1335,10 +1369,18 @@ export class InputDockController {
    */
   public syncComposerBadges(): void {
     if (typeof document === 'undefined') return;
-    const mount = document.getElementById('dock-badges-mount');
-    const inputEl = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
     const state = this.deps.getState();
     const badges = state.composerBadges || [];
+    if (this.deps.syncInputDock?.()) {
+      const inputEl = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
+      if (inputEl) {
+        const defaultPlaceholder = !state.gatewayConnected ? this.deps.t('dock.placeholderDisabled') : this.deps.t('dock.placeholder');
+        inputEl.placeholder = badges.length > 0 ? '' : defaultPlaceholder;
+      }
+      return;
+    }
+    const mount = document.getElementById('dock-badges-mount');
+    const inputEl = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
     if (mount) {
       mount.innerHTML = renderComposerBadges(badges);
     }

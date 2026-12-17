@@ -47,7 +47,7 @@ test('Titlebar renders window controls, global toggles and no profile switcher',
   assert.match(leftCluster, /toggle-left-rail-btn/, '左簇必须保留 ☰ 折叠键');
   assert.match(leftCluster, /btn-open-settings/, '设置键必须落在左簇');
   assert.match(leftCluster, /id="titlebar-new-chat-btn"/, '左簇右缘必须渲染无边框新建会话加号按钮');
-  assert.match(leftCluster, /class="icon-btn titlebar-new-chat-btn"/);
+  assert.match(leftCluster, /class="[^"]*\bicon-btn\b[^"]*\btitlebar-new-chat-btn\b[^"]*"/);
   assert.match(leftCluster, /data-tooltip="新建会话"/);
   assert.match(leftCluster, /aria-label="新建会话"/);
   assert.match(leftCluster, /M8 3\.2v9\.6M3\.2 8h9\.6/);

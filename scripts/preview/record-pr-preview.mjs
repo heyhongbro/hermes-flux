@@ -38,6 +38,14 @@ const SCENE_CATALOG = {
     isMobile: false,
     locales: ['zh-CN', 'en-US'],
   },
+  inspector: {
+    id: 'inspector',
+    title: 'Right Inspector: Automation, Artifacts & Status (Desktop)',
+    flow: 'inspector',
+    viewport: { width: 1280, height: 800 },
+    isMobile: false,
+    locales: ['zh-CN', 'en-US'],
+  },
   settings: {
     id: 'settings',
     title: 'Settings & Gateway Configuration (Desktop)',
@@ -70,14 +78,24 @@ const SCENE_CATALOG = {
     isMobile: true,
     locales: ['zh-CN', 'en-US'],
   },
+  'mobile-automation': {
+    id: 'mobile-automation',
+    title: 'Mobile Automation & Sheets (390x844)',
+    flow: 'mobile-automation',
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    locales: ['zh-CN', 'en-US'],
+  },
 };
 
-const SCENE_ORDER = ['onboarding', 'chat', 'settings', 'relay', 'i18n', 'mobile'];
+const SCENE_ORDER = ['onboarding', 'chat', 'inspector', 'settings', 'relay', 'i18n', 'mobile', 'mobile-automation'];
 
 const SCENE_PATH_RULES = [
   { id: 'onboarding', re: /(?:^|\/)onboard/i },
+  { id: 'inspector', re: /(?:^|\/)(?:automation|inspector|artifacts|status|right-?inspector)/i },
   { id: 'settings', re: /(?:^|\/)(?:settings|theme|skin|appearance|tokens)/i },
   { id: 'mobile', re: /(?:^|\/)(?:mobile|packages\/mobile)/i },
+  { id: 'mobile-automation', re: /(?:^|\/)mobile\/.*(?:automation|sheet|inspector)|(?:^|\/)mobileautomation/i },
   { id: 'relay', re: /(?:^|\/)(?:relay|noise|yamux|tunnel)/i },
   { id: 'i18n', re: /(?:^|\/)(?:i18n|locale|messages\/)/i },
   { id: 'chat', re: /(?:^|\/)(?:conversation|markdown|inputdock|deliverable|leftrail|rail|inspection|statuspod|statusbar)/i },
@@ -378,7 +396,28 @@ async function applyUiLocale(page, langCode) {
   await page.reload({ waitUntil: 'domcontentloaded' });
 }
 
-async function navigateSceneState(page, scene, liveUrl, harness, { initialConnect = true } = {}) {
+async function waitForStableLayout(page, testId, minWidth = 240) {
+  await page.waitForFunction(
+    ({ id, minW }) => {
+      const el = document.querySelector(`[data-testid="${id}"]`);
+      if (!(el instanceof HTMLElement)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < minW || r.height <= 0) return false;
+      const pod = document.getElementById('flux-inspector-pod');
+      if (pod && pod.classList.contains('inspector-collapsed')) return false;
+      if (typeof pod?.getAnimations === 'function') {
+        const running = pod.getAnimations().some((anim) => anim.playState === 'running');
+        if (running) return false;
+      }
+      return true;
+    },
+    { id: testId, minW: minWidth },
+    { timeout: 15_000, polling: 60 },
+  );
+}
+
+async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
+  const { initialConnect = true } = options;
   if (scene.flow === 'onboarding') {
     if (initialConnect) {
       await page.goto(`${liveUrl}/?reset=1`, { waitUntil: 'domcontentloaded' });
@@ -394,9 +433,121 @@ async function navigateSceneState(page, scene, liveUrl, harness, { initialConnec
       await connectDirectInUi(page, liveUrl, harness, { mobile: true });
     }
     await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+    await page
+      .waitForFunction(() => document.querySelectorAll('.conn-pill').length === 0, null, { timeout: 5_000 })
+      .catch((err) => {
+        // gate-degrade: 若胶囊已提前退场或不存在则忽略等待超时
+        if (err && !/Timeout/i.test(String(err.message || err))) {
+          console.warn('[preview] conn-pill detach warning:', err?.message || String(err));
+        }
+      });
+    await waitForStableLayout(page, 'mobile-settings-trigger', 36);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    if (options.outDir && options.locale) {
+      const homeShot = `mobile-home-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, homeShot), fullPage: false });
+      options.extraFiles?.push(homeShot);
+    }
+
+    const nonGroupEntity = page
+      .locator('.m-entity-row[data-kind="session"], .m-entity-row[data-kind="bot"]')
+      .first();
+    const targetEntity = (await nonGroupEntity.count()) > 0 ? nonGroupEntity : page.locator('.m-entity-row').first();
+    await smoothClick(page, targetEntity);
+    await smoothClick(page, page.getByTestId('mobile-stage-open-inspector'));
+    await page.getByTestId('mobile-inspector-back-stage').waitFor({ state: 'visible', timeout: 10_000 });
+    const memoryTab = page.locator('[role="tab"]').filter({ hasText: /记忆|Memory/i }).first();
+    await smoothClick(page, memoryTab);
+    await page
+      .waitForFunction(() => {
+        const panel = document.querySelector('.constellation-panel');
+        if (!panel) return false;
+        const r = panel.getBoundingClientRect();
+        return r.width > 100 && r.left >= -1 && r.right <= window.innerWidth + 1;
+      }, null, { timeout: 15_000 });
+    await waitForStableLayout(page, 'mobile-inspector-back-stage', 36);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    if (options.outDir && options.locale) {
+      const memoryShot = `mobile-memory-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, memoryShot), fullPage: false });
+      options.extraFiles?.push(memoryShot);
+    }
+
+    await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
     await smoothClick(page, page.getByTestId('mobile-settings-trigger'));
     await smoothClick(page, page.getByTestId('mobile-settings-row-gateway'));
     await page.getByTestId('mobile-settings-gateway').waitFor({ state: 'visible', timeout: 10_000 });
+    return;
+  }
+
+  if (scene.flow === 'mobile-automation') {
+    if (initialConnect) {
+      await connectDirectInUi(page, liveUrl, harness, { mobile: true });
+    }
+    await page.getByTestId('mobile-hub-menu-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+    await smoothClick(page, page.getByTestId('mobile-hub-menu-trigger'));
+    await smoothClick(page, page.getByTestId('mobile-hub-menu-automation'));
+    await page.getByTestId('mobile-automation-screen').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-testid^="mobile-cron-card-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+    // 等待连接同步完成胶囊淡出，避免截图抓拍到瞬态浮层遮挡页签
+    await page
+      .waitForFunction(() => document.querySelectorAll('.conn-pill').length === 0, null, { timeout: 5_000 })
+      .catch((err) => {
+        // gate-degrade: 若胶囊已提前退场或不存在则忽略等待超时
+        if (err && !/Timeout/i.test(String(err.message || err))) {
+          console.warn('[preview] conn-pill detach warning:', err?.message || String(err));
+        }
+      });
+    return;
+  }
+
+  if (scene.flow === 'inspector') {
+    if (initialConnect) {
+      await connectDirectInUi(page, liveUrl, harness);
+    }
+    if (!initialConnect && (await page.locator('.session-item').count()) > 1) {
+      await smoothClick(page, page.locator('.session-item').nth(1));
+    }
+    await openSeededRichSession(page);
+    await page.getByTestId('turn-deliverables').waitFor({ state: 'visible', timeout: 8_000 }).catch((err) => {
+      // gate-degrade: 兜底等待交付物渲染，不阻塞后续多态验收
+      console.warn('[preview] turn-deliverables wait warning:', err?.message || String(err));
+    });
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--rail-w-right', '380px');
+    });
+    const artifactsTab = page.locator('#flux-inspector-rail button[data-tab="artifacts"]');
+    await smoothClick(page, artifactsTab);
+    await page.getByTestId('desktop-artifacts-pane').waitFor({ state: 'visible', timeout: 15_000 });
+    await waitForStableLayout(page, 'desktop-artifacts-pane', 260);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    if (options.outDir && options.locale) {
+      const artShot = `inspector-artifacts-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, artShot), fullPage: false });
+      options.extraFiles?.push(artShot);
+    }
+
+    const statusBtn = page.locator('#toggle-inspector-btn');
+    await smoothClick(page, statusBtn);
+    await page.getByTestId('session-status-panel').waitFor({ state: 'visible', timeout: 15_000 });
+    await waitForStableLayout(page, 'session-status-panel', 240);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    if (options.outDir && options.locale) {
+      const statusShot = `inspector-status-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, statusShot), fullPage: false });
+      options.extraFiles?.push(statusShot);
+    }
+
+    await smoothClick(page, page.getByTestId('desktop-automation-rail-btn'));
+    await page.getByTestId('automation-dashboard').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-testid^="cron-job-card-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+    await waitForStableLayout(page, 'automation-dashboard', 340);
+    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--rail-w-right', '450px');
+    });
+    await waitForStableLayout(page, 'automation-dashboard', 420);
     return;
   }
 
@@ -580,6 +731,223 @@ async function assertSceneLocalization(page, scene, locale, harness) {
     if (!snap.bodyText.includes(expectedTitle) || !snap.bodyText.includes(expectedCloud)) {
       throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
     }
+    return;
+  }
+
+  if (scene.flow === 'mobile-automation') {
+    const expectedTab = isZh ? '定时任务' : 'Scheduled Jobs';
+    const expectedBlueprints = isZh ? '蓝图' : 'Blueprints';
+    if (!snap.bodyText.includes(expectedTab) || !snap.bodyText.includes(expectedBlueprints)) {
+      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
+    }
+    return;
+  }
+
+  if (scene.flow === 'inspector') {
+    const expectedHeading = isZh ? '定时任务与蓝图' : 'Schedules & Blueprints';
+    if (!snap.bodyText.includes(expectedHeading)) {
+      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
+    }
+  }
+}
+
+/**
+ * 评估桌面端右侧栏（双栏头 40px+36px、348px 窄栏不溢出）与移动端 44px 触控热区几何合规性。
+ *
+ * @param {{
+ *   inspectorShells?: Array<{
+ *     testId?: string,
+ *     headerMode?: string,
+ *     scrollWidth: number,
+ *     clientWidth: number,
+ *     right: number,
+ *     headerHeight: number,
+ *     utilityHeight: number | null,
+ *     overflowingHeaderChildren?: Array<{ label: string, right: number }>,
+ *   }>,
+ *   mobileTouchTargets?: Array<{
+ *     label: string,
+ *     effectiveWidth: number,
+ *     effectiveHeight: number,
+ *   }>,
+ * }} metrics
+ * @param {{ isMobile?: boolean, minTouchPx?: number }} [opts]
+ * @returns {{ ok: boolean, violations: string[] }}
+ */
+export function evaluateSceneGeometry(metrics, opts = {}) {
+  const violations = [];
+  const shells = Array.isArray(metrics?.inspectorShells) ? metrics.inspectorShells : [];
+
+  for (const shell of shells) {
+    const label = shell.testId || 'unknown';
+    if (shell.scrollWidth > shell.clientWidth + 1) {
+      violations.push(
+        `RightInspectorShell "${label}" overflows horizontally (scrollWidth=${shell.scrollWidth} > clientWidth=${shell.clientWidth}).`,
+      );
+    }
+    if ((shell.headerMode || 'default') === 'default') {
+      if (shell.headerHeight > 44) {
+        violations.push(
+          `RightInspectorShell "${label}" header height ${Math.round(shell.headerHeight)}px exceeds 40px budget.`,
+        );
+      }
+      if (shell.utilityHeight !== null && shell.utilityHeight !== undefined && shell.utilityHeight > 40) {
+        violations.push(
+          `RightInspectorShell "${label}" utilityBar height ${Math.round(shell.utilityHeight)}px exceeds 36px budget.`,
+        );
+      }
+      const totalChrome = (shell.headerHeight || 0) + (shell.utilityHeight || 0);
+      if (totalChrome > 80) {
+        violations.push(
+          `RightInspectorShell "${label}" combined top chrome ${Math.round(totalChrome)}px exceeds 80px budget.`,
+        );
+      }
+      for (const child of shell.overflowingHeaderChildren || []) {
+        violations.push(
+          `RightInspectorShell "${label}" header child "${child.label}" clips past right edge (${Math.round(child.right)} > ${Math.round(shell.right)}).`,
+        );
+      }
+    }
+  }
+
+  if (opts.isMobile) {
+    const minTouchPx = opts.minTouchPx ?? 44;
+    const controls = Array.isArray(metrics?.mobileTouchTargets) ? metrics.mobileTouchTargets : [];
+    for (const ctrl of controls) {
+      if (ctrl.effectiveWidth < minTouchPx - 0.5 || ctrl.effectiveHeight < minTouchPx - 0.5) {
+        violations.push(
+          `Mobile control "${ctrl.label}" hit target ${Math.round(ctrl.effectiveWidth)}x${Math.round(ctrl.effectiveHeight)}px is below ${minTouchPx}px minimum.`,
+        );
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations };
+}
+
+async function collectSceneGeometryMetrics(page, scene) {
+  return page.evaluate((isMobile) => {
+    const isVisible = (el) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+
+    const inspectorShells = [];
+    for (const shell of document.querySelectorAll('[data-pattern="right-inspector-shell"]')) {
+      if (!isVisible(shell)) continue;
+      const rect = shell.getBoundingClientRect();
+      const headerMode = shell.getAttribute('data-header-mode') || 'default';
+      const headerEl = shell.querySelector(':scope > header');
+      const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 0;
+      const directDivs = [...shell.children].filter((child) => child.tagName === 'DIV');
+      const utilityEl =
+        headerMode === 'default' && directDivs.length >= 2 && directDivs[0].classList.contains('h-9')
+          ? directDivs[0]
+          : null;
+      const utilityHeight = utilityEl ? utilityEl.getBoundingClientRect().height : null;
+
+      const overflowingHeaderChildren = [];
+      if (headerEl) {
+        for (const child of headerEl.querySelectorAll('button, [role="button"], h1, input')) {
+          if (!isVisible(child)) continue;
+          const cr = child.getBoundingClientRect();
+          if (cr.right > rect.right + 2) {
+            overflowingHeaderChildren.push({
+              label: child.getAttribute('data-testid') || child.textContent?.trim() || child.tagName,
+              right: cr.right,
+            });
+          }
+        }
+      }
+
+      inspectorShells.push({
+        testId: shell.getAttribute('data-testid') || '',
+        headerMode,
+        scrollWidth: shell.scrollWidth,
+        clientWidth: shell.clientWidth,
+        right: rect.right,
+        headerHeight,
+        utilityHeight,
+        overflowingHeaderChildren,
+      });
+    }
+
+    const mobileTouchTargets = [];
+    if (isMobile) {
+      const roots = document.querySelectorAll(
+        '[data-testid="mobile-automation-screen"], [data-testid="mobile-inspector-pane"], [data-slot="dialog-content"]',
+      );
+      const seen = new Set();
+      for (const root of roots) {
+        if (!isVisible(root)) continue;
+        const candidates = root.querySelectorAll(
+          'button, [role="switch"], [role="tab"], input:not([type="hidden"])',
+        );
+        for (const el of candidates) {
+          if (seen.has(el) || !isVisible(el)) continue;
+          seen.add(el);
+          const style = window.getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          // 跳过摘要区纯文本内联链接（非 tab、无边框、无垂直内边距且无 aria-label）
+          if (
+            el.tagName === 'BUTTON' &&
+            el.getAttribute('role') !== 'tab' &&
+            !el.getAttribute('aria-label') &&
+            style.borderTopWidth === '0px' &&
+            style.paddingTop === '0px' &&
+            style.paddingBottom === '0px'
+          ) {
+            continue;
+          }
+          // 若是 <input> 包在可见输入容器（如 .h-11）内，测外层交互容器与自身的最大值
+          let effectiveWidth = rect.width;
+          let effectiveHeight = rect.height;
+          if (el.tagName === 'INPUT' && el.parentElement) {
+            const pr = el.parentElement.getBoundingClientRect();
+            effectiveWidth = Math.max(effectiveWidth, pr.width);
+            effectiveHeight = Math.max(effectiveHeight, pr.height);
+          }
+          // 计入 ::after 触控光环（如 Switch density="mobile" 的 after:-inset-4）
+          const afterStyle = window.getComputedStyle(el, '::after');
+          if (
+            afterStyle &&
+            afterStyle.content !== 'none' &&
+            afterStyle.display !== 'none' &&
+            afterStyle.pointerEvents !== 'none' &&
+            afterStyle.position === 'absolute'
+          ) {
+            const aw = Number.parseFloat(afterStyle.width);
+            const ah = Number.parseFloat(afterStyle.height);
+            if (Number.isFinite(aw) && aw > 0) effectiveWidth = Math.max(effectiveWidth, aw);
+            if (Number.isFinite(ah) && ah > 0) effectiveHeight = Math.max(effectiveHeight, ah);
+          }
+          mobileTouchTargets.push({
+            label:
+              el.getAttribute('data-testid') ||
+              el.getAttribute('aria-label') ||
+              el.textContent?.trim() ||
+              el.tagName,
+            effectiveWidth,
+            effectiveHeight,
+          });
+        }
+      }
+    }
+
+    return { inspectorShells, mobileTouchTargets };
+  }, Boolean(scene.isMobile));
+}
+
+async function assertSceneGeometry(page, scene, locale) {
+  const metrics = await collectSceneGeometryMetrics(page, scene);
+  const result = evaluateSceneGeometry(metrics, { isMobile: scene.isMobile });
+  if (!result.ok) {
+    throw new Error(
+      `[preview] DOM geometry assertion failed for scene "${scene.id}" (${locale}):\n- ${result.violations.join('\n- ')}`,
+    );
   }
 }
 
@@ -658,8 +1026,14 @@ async function runCli() {
 
       try {
         try {
-          await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: true });
+          await navigateSceneState(page, scene, live.baseUrl, harness, {
+            initialConnect: true,
+            locale: 'zh-CN',
+            outDir,
+            extraFiles: generatedFiles,
+          });
           await assertSceneLocalization(page, scene, 'zh-CN', harness);
+          await assertSceneGeometry(page, scene, 'zh-CN');
         } catch (err) {
           const diagUrl = page.url();
           let diagBody = '';
@@ -679,8 +1053,37 @@ async function runCli() {
         domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
 
         await applyUiLocale(page, 'en-US');
-        await navigateSceneState(page, scene, live.baseUrl, harness, { initialConnect: false });
-        await assertSceneLocalization(page, scene, 'en-US', harness);
+        try {
+          await navigateSceneState(page, scene, live.baseUrl, harness, {
+            initialConnect: false,
+            locale: 'en-US',
+            outDir,
+            extraFiles: generatedFiles,
+          });
+          await assertSceneLocalization(page, scene, 'en-US', harness);
+          await assertSceneGeometry(page, scene, 'en-US');
+        } catch (err) {
+          const diagUrl = page.url();
+          let diagBody = '';
+          try {
+            diagBody = await page.evaluate(() => {
+              const pod = document.getElementById('flux-inspector-pod');
+              const pane = document.querySelector('[data-testid="desktop-artifacts-pane"]');
+              return JSON.stringify({
+                podClass: pod?.className,
+                podMode: pod?.getAttribute('data-pod-mode'),
+                podTab: pod?.getAttribute('data-inspector-tab'),
+                paneRect: pane ? pane.getBoundingClientRect() : null,
+                text: (document.body?.innerText || '').slice(0, 200),
+              });
+            });
+          // gate-degrade: 诊断信息读取失败时忽略，直接抛出原始定位异常
+          } catch (evalErr) {
+            console.warn('[preview] diagnostic body read warning:', evalErr?.message || String(evalErr));
+          }
+          console.error(`[preview] Scene "${scene.id}" (en-US) failed at url=${diagUrl} diag=${diagBody}`);
+          throw err;
+        }
         const enName = `${scene.id}-en-US.png`;
         await page.screenshot({ path: path.join(outDir, enName), fullPage: false });
         screenshots['en-US'] = enName;

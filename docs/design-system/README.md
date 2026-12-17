@@ -1,6 +1,6 @@
 # Hermes Flux Design System & UI/UE Foundation
 
-> **Status**: Authoritative Architecture & Governance Spec (v1.1)
+> **Status**: Authoritative Architecture & Governance Spec (v1.2)
 > **Scope**: `packages/ui`, `packages/desktop`, `packages/mobile`, `scripts/gates`
 > **Aesthetic North Star**: Linear / macOS / iOS craft — calm tonal surfaces, hairline hierarchy, zero decorative box-in-box clutter, high scanability, and intuitive interaction affordances.
 
@@ -9,7 +9,7 @@
 ## 1. Why This Foundation Exists
 
 Previously, Hermes Flux had **design tokens (`packages/ui/src/tokens/skins.ts`)** and **token-level lints (`scripts/gates/rules/visual.mjs`)**, yet still suffered from two systemic problems:
-1. **Visual & IA Drift ("Everything Looks Like a Settings Page")**: Dense card-inside-card borders, multi-row filter/KPI headers inside narrow 380–410px docked panels, and mixed legacy HTML templates (`InspectionPod.ts`, `InputDock.ts`) alongside React islands.
+1. **Visual & IA Drift ("Everything Looks Like a Settings Page")**: Dense card-inside-card borders, multi-row filter/KPI headers inside narrow 380–410px docked panels, and mixed legacy HTML templates (`InspectionPod.ts`) alongside React islands.
 2. **Widget Duplication Across Surfaces**: The same functional widget had 3–5 incompatible implementations (3 `Switch` styles, 2+ `GatewaySwitcher` styles, 3 `ModelSelector` implementations, 5 `BotSelector` implementations), causing inconsistent colors, heights, focus behavior, and mobile vs. desktop drift.
 
 This document establishes:
@@ -60,7 +60,7 @@ Desktop (mouse + keyboard, Linear/macOS precision) and Mobile (touch + single-ha
 ### 3.2 Explicitly Adapted by Platform (`density` & `presentation`)
 | Dimension | Desktop (`density="desktop"`) | Mobile (`density="mobile"`) |
 | --- | --- | --- |
-| **Min Touch / Click Target** | `>= 28px` (`h-7` / `size-7`) for compact toolbar controls; `32px–36px` for form controls | `>= 44px` (`min-h-11` / `h-11` / `size-11`, or `after:-inset-3` touch halo on compact switches) on all interactive controls & list rows |
+| **Min Touch / Click Target** | `>= 28px` (`h-7` / `size-7`) for compact toolbar controls; `32px–36px` for form controls | `>= 44px` (`min-h-11` / `h-11` / `size-11`, or `after:-inset-4` touch halo on compact switches) on all interactive controls & list rows |
 | **Overlay Presentation** | Centered `Dialog` (`portal={false}` where required) / anchored `Popover` / docked `RightInspectorShell` | Bottom `Sheet` (`mobileSheet` in `DialogContent`, padding-bottom `var(--m-bottom-inset)` clearing `--keyboard-height`) / full-screen subpage with `MobileFloatingBackBar` |
 | **Secondary Actions** | Hover + keyboard focus reveal for idle actions (`isRunningNow` always visible) | Always visible touch target or exposed inside tap-to-open detail sheet (never hover-gated) |
 | **Scroll & Gestures** | Thin scrollbars (`scrollbar-thin`), resize handles | Touch inertia scroll + `data-gesture-ignore="pan-x"` / `.m-no-swipe` on horizontal strips and code/diff viewports |
@@ -84,7 +84,7 @@ Primitives own their geometry, focus ring, disabled/checked states, and token co
 | Component | Canonical Role | Key Variants / Notes |
 | --- | --- | --- |
 | `Button` | All clickable actions (text or icon) | `variant`: `default \| secondary \| outline \| ghost \| destructive`; `size`: `default \| sm \| xs \| lg \| icon \| icon-sm \| icon-xs`; `density`: `desktop \| mobile` (`min-h-11` on mobile) |
-| `Switch` | All boolean on/off toggles | **Single source of truth** (Radix Switch, `data-atom="switch"`). Neutral high-contrast track (`bg-foreground` checked, `bg-card-active` unchecked), `density="desktop" \| "mobile"` (`after:absolute after:-inset-3` `44px` hit halo without stretching `36x20` capsule). |
+| `Switch` | All boolean on/off toggles | **Single source of truth** (Radix Switch, `data-atom="switch"`). Neutral high-contrast track (`bg-foreground` checked, `bg-card-active` unchecked), `density="desktop" \| "mobile"` (`after:absolute after:-inset-4` `66x50` hit halo without stretching `36x20` capsule). |
 | `Select` | Single-value dropdown selection | `variant`: `field` (bordered input trigger) \| `ghost` (borderless inline/toolbar trigger); `size`: `default \| sm \| xs`; `density`: `desktop \| mobile` (`min-h-11` + bottom-sheet `presentation="auto" \| "menu" \| "sheet"`). Portal `z-menu`. |
 | `Input` / `Textarea` | Text & search fields | `variant`: `field \| ghost` (`ghost` for borderless inline search boxes); `density`: `desktop \| mobile` (`min-h-11` on mobile). |
 | `Badge` | Compact status/kind metadata | Semantic tones only; avoid stacking >2 badges in list rows. |
@@ -99,9 +99,9 @@ One problem = one canonical Pattern component used across Desktop & Mobile:
 | `RightInspectorShell` | Divergent shells across Automation, Artifacts, Status, SubagentDetailView | `bg-card`, `rounded-panel` (`8px`), `1px border-border-subtle`, `box-border`. Props: `bordered?: boolean` (`false` when embedded inside `.inspector-floating-window`), `height?: 'full' \| 'auto'` (`auto` for `SessionStatusPanel`), `headerMode?: 'default' \| 'custom' \| 'none'`, locked `40px` (`h-10`) header (`title`, `summary`, `backAction`, `actions`), optional `36px` (`h-9`) `utilityBar` (`overflow-x-auto`), optional `footer` batch bar. |
 | `FilterTabs` | Hand-coded `.inspector-artifact-chip`, `cron-filter-*` pills, `m-auto-seg` | `variant="underline" \| "segmented"`; `density="desktop" \| "mobile"` (`min-h-11` on mobile). Optional `trailing` slot inside the `36px` bar. |
 | `EmptyState` | Scattered empty & error divs across inspector, automation, artifacts | Unified icon frame, title, description, optional `actions` slot (`size="compact" \| "default"`). |
-| `GatewaySwitcher` | `SettingsGatewayScopeBar` ugly `<Select>`, `AutomationDashboard` cross-import, Mobile gateway selectors | `variant="toolbar" \| "bar" \| "sheet"`; `density="desktop" \| "mobile"`. Shows live status dot, compact ghost trigger in toolbars, structured status menu (or bottom sheet on mobile), and shared `GatewayScopeGuard` offline/disabled recovery card. |
+| `GatewaySwitcher` | Replaces deleted `SettingsGatewayScopeBar`, `AutomationDashboard` cross-import, and Mobile gateway selectors | `variant="toolbar" \| "bar" \| "sheet"`; `density="desktop" \| "mobile"`. Shows live status dot, compact ghost trigger in toolbars, structured status menu (or bottom sheet on mobile), and shared `GatewayScopeGuard` offline/disabled recovery card. |
 | `BotSelector` | `flux-auto-profile-chip`, `CronJobCreateDialog` `<Select>`, `BlueprintLaunchDialog` `<Select>`, `MobileAutomationScreen` chips, `MobileBotSubpage` raw `<select>`, `NewChatDialog`/`MobileNewChatSheet` convergence | `mode="filter" \| "single" \| "multi"`; `variant="chips" \| "select" \| "list"`; `density="desktop" \| "mobile"`. Includes Bot avatar, count badge, and `"all"` filter option. |
-| `ModelSelector` | Unifies `ModelVendorIcon`, `ProviderVendorIcon`, `ModelOptionRow`, `settings/ModelPicker` (`GroupedModelSelect`), `MobileMorphingComposer` (`MobileModelPickerSheet`), and `MobileBotSubpage` model selection | `presentation="menu" \| "dialog" \| "sheet"`; `density="desktop" \| "mobile"`. Uses `primitives/Input` (`variant="ghost"`) for search and shared `selectTriggerVariants`. *(Legacy HTML `InputDock.ts` converges upon React dock migration.)* |
+| `ModelSelector` | Unifies `ModelVendorIcon`, `ProviderVendorIcon`, `ModelOptionRow`, `settings/ModelPicker` (`GroupedModelSelect`), `MobileMorphingComposer` (`MobileModelPickerSheet`), and `MobileBotSubpage` model selection | `presentation="menu" \| "sheet"`; `density="desktop" \| "mobile"`. Uses `primitives/Input` (`variant="ghost"`) for search and shared `selectTriggerVariants`. Desktop `InputDock` (persistent React island) consumes `ModelVendorIcon` / `ProviderVendorIcon` / `VendorIcon` and `primitives/Input`. |
 | `ModalShell` | All settings dialogs, confirmation prompts, and mobile bottom sheets (`CreateProjectDialog`, `AddProviderDialog`, `McpAddDialog`, `McpRemoveConfirmDialog`, `SkillInstallDialog`, `SkillDetailDialog`, `SwitchDefaultProviderDialog`, `ModelPickerDialog`, Gateway dialogs, `MobileBotWizardSheet`) | Unified header (`title`, `description`/`srDescription`, `leading`, `titleMeta`, `headerExtra`, `showClose`), optional `subHeader`, scrollable/static body with hairline boundaries, `footerNotice`/`footerLeft`/`footer`, `size` & `maxHeight` tokens, `mobileSheet` |
 | `SegmentedControl` | Moved from `settings/` to `patterns/` | Used cleanly by `learning/`, `mobile/`, and `settings/` without cross-feature violations; supports `density="desktop" \| "mobile"`, `fullWidth`, `roleMode="group" \| "radiogroup"`. |
 
@@ -119,11 +119,10 @@ All gate rules strictly preserve the repo invariant: **never expand `scripts/gat
   1. `visual/no-raw-switch`: Forbids `role="switch"` / `role={'switch'}` in JSX/TSX and `.m-toggle-switch` / `[role="switch"]` selectors outside `:not([role="switch"])` and `primitives/Switch.tsx`.
   2. `visual/no-raw-select`: Forbids `<select` outside `primitives/Select.tsx`.
   3. `visual/no-primitive-css-override`: Forbids CSS rules targeting `.hf-apple-switch*`, `.m-toggle-switch*`, `.m-settings-scope-select`, `[data-atom="..."]`, or `[role="switch"]` (excluding `:not(...)`) outside canonical primitive definitions.
-  4. `visual/no-primitive-color-override`: Forbids passing surface/color utilities (`!?(?:[\w-]+:)*(?:bg|text|border)-...` limited to colors/surfaces — excluding typography/alignment `text-hero|title|section|body|aux|caption|micro|left|center|right|truncate` and structural `border-0|none|t|b|l|r|x|y` — and avoiding nested JSX callbacks like `renderValue`) or inline `style={{ backgroundColor/color/borderColor }}` onto `<Switch>`, `<Select>`, `<Button>`, `<Badge>`, `<Input>`, `<Surface>`.
+  4. `visual/no-primitive-color-override`: Full-scans `Switch`/`Select` globally and gates `Button`/`Badge`/`Input`/`Surface` on `addedLines` against passing surface/color utilities (`!?(?:[\w-]+:)*(?:bg|text|border)-...` limited to colors/surfaces — excluding typography/alignment and structural border-direction classes — and avoiding nested JSX callbacks like `renderValue`) or inline `style={{ backgroundColor/color/borderColor }}`.
   5. `visual/no-arbitrary-value` & `visual/fractional-spacing`: Promoted to **zero-debt blocking rules** on React/TSX class regions (`getClassRegions`, after fixing the sole existing `AddProviderDialog.tsx:560` hit).
-  6. `arch/no-cross-feature-settings-import`: Zero-debt rule forbidding `components-react/{automation,conversation,status,inspector,learning}/` from importing `components-react/settings/` (matched across relative and alias paths), and forbidding `mobile/` from importing `SettingsGatewayScopeBar`, `SegmentedControl`, or `ModelPicker` from `settings/`.
-- **Diff-incremental rule (for legacy `<input>` debt in untouched files)**:
-  - `visual/no-raw-input`: Exempts non-text inputs (`type="file|checkbox|radio|hidden"`), and checks **newly added lines (`addedLinesByFile`)** computed in `scripts/gates/lib/changed.mjs` from `--staged` (`git diff --cached -U0`), `--changed` (`git diff -U0 HEAD` + untracked), OR CI base diff (`GITHUB_BASE_REF` / `PR_BASE_REF` merge-base vs `HEAD`). Thus CI never skips newly introduced `<input>` violations, while untouched legacy files remain non-blocking and `.baseline.json` stays `{}`.
+  6. `arch/no-cross-feature-settings-import`: Zero-debt rule forbidding `components-react/{automation,conversation,status,inspector,learning}/` from importing `components-react/settings/` (matched across relative and alias paths), and forbidding `mobile/` from importing `SettingsGatewayScopeBar`, `SegmentedControl`, `ModelPicker`, or `SkillMarkdownView` from `settings/`.
+  7. `visual/no-raw-input`: Zero-debt rule forbidding raw `<input` elements outside canonical `primitives/Input.tsx` (non-text `<input type="file|checkbox|radio|hidden">` remain exempt; `scripts/gates/.baseline.json` remains `{}`).
 
 ### Layer 3: Living Component Showcase (`Gallery.tsx`)
 `packages/ui/src/components-react/gallery/Gallery.tsx` showcases `primitives/` + `patterns/` across dark/light themes and desktop/mobile densities.

@@ -7,8 +7,9 @@
  */
 
 import * as React from 'react';
-import { Check, Shield, X } from 'lucide-react';
+import { Check, Shield } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 
 export type MobileApprovalMode = 'manual' | 'smart' | 'off';
 
@@ -38,57 +39,49 @@ export function MobileApprovalModeSheet({
   if (!open) return null;
 
   return (
-    <div
-      className="m-sheet-backdrop"
-      data-sheet-kind="approval"
+    <ModalShell
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      portal
+      mobileSheet
+      maxHeight="none"
+      leading={<Shield size={16} className="mt-1 shrink-0 text-muted-foreground" aria-hidden="true" />}
+      title={t('dock.approval')}
+      srDescription={t('dock.approval')}
+      closeAriaLabel={t('mobile.common.close')}
+      overlayClassName="m-sheet-overlay--approval"
+      contentDataAttrs={{ 'data-sheet-kind': 'approval' }}
       data-testid="mobile-approval-picker-sheet"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('dock.approval')}
-      onClick={onClose}
+      contentClassName="m-bottom-sheet m-no-swipe"
+      bodyClassName="p-0"
+      scrollableBody={false}
     >
-      <div className="m-bottom-sheet m-no-swipe" onClick={(e) => e.stopPropagation()}>
-        <div className="m-sheet-handle" aria-hidden="true" />
-        <div className="m-sheet-header">
-          <span className="m-sheet-title inline-flex items-center gap-2">
-            <Shield size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span>{t('dock.approval')}</span>
-          </span>
-          <button
-            type="button"
-            className="m-icon-btn"
-            onClick={onClose}
-            aria-label={t('mobile.common.close')}
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="m-sheet-list">
-          {APPROVAL_OPTIONS.map((opt) => {
-            const active = approvalMode === opt.mode;
-            return (
-              <button
-                key={opt.mode}
-                type="button"
-                className="m-sheet-option"
-                data-approval-mode={opt.mode}
-                data-active={active ? 'true' : 'false'}
-                onClick={() => {
-                  onSelectApprovalMode(opt.mode);
-                  onClose();
-                }}
-              >
-                <span className="m-sheet-option__main">
-                  <span className="m-sheet-option__title">{t(opt.labelKey)}</span>
-                  <span className="m-sheet-option__meta">{t(opt.hintKey)}</span>
-                </span>
-                {active ? <Check size={16} className="m-sheet-option__check" /> : null}
-              </button>
-            );
-          })}
-        </div>
+      <div className="m-sheet-list">
+        {APPROVAL_OPTIONS.map((opt) => {
+          const active = approvalMode === opt.mode;
+          return (
+            <button
+              key={opt.mode}
+              type="button"
+              className="m-sheet-option"
+              data-approval-mode={opt.mode}
+              data-active={active ? 'true' : 'false'}
+              onClick={() => {
+                onSelectApprovalMode(opt.mode);
+                onClose();
+              }}
+            >
+              <span className="m-sheet-option__main">
+                <span className="m-sheet-option__title">{t(opt.labelKey)}</span>
+                <span className="m-sheet-option__meta">{t(opt.hintKey)}</span>
+              </span>
+              {active ? <Check size={16} className="m-sheet-option__check" /> : null}
+            </button>
+          );
+        })}
       </div>
-    </div>
+    </ModalShell>
   );
 }
