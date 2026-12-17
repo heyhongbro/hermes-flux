@@ -21,6 +21,10 @@ async function connectMobileDirect(page, baseUrl, gw) {
 }
 
 async function assertCardButtonsInMobileViewport(page, card) {
+  // Wait for 260ms horizontal .m-shell__track slide transition to finish before measuring viewport geometry
+  await expect
+    .poll(async () => Math.abs((await page.locator('.m-stage').boundingBox())?.x ?? 999), { timeout: 5_000 })
+    .toBeLessThanOrEqual(1);
   await assertNoHorizontalOverflow(page);
   await expect(card).toHaveAttribute('data-surface', 'mobile-dock');
   await expect(card).toHaveAttribute('data-gesture-ignore', 'pan-x');

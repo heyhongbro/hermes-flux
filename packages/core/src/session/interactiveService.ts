@@ -40,6 +40,8 @@ import type {
   CompletionItemsResult,
   SlashExecParams,
   SlashExecResult,
+  SessionCompressParams,
+  SessionCompressResult,
   SessionUsageResult,
   AdmissionStatus,
   CanonicalSteerQueuedParams,
@@ -291,20 +293,20 @@ export class InteractiveService {
     try {
       return await bridge.request<SlashExecResult, SlashExecParams>('slash.exec', params, timeoutMs);
     } catch (err: unknown) {
-      const errObj = err && typeof err === 'object' ? (err as { message?: unknown }) : null;
+      const errObj = err && typeof err === 'object' ? (err as { code?: unknown; message?: unknown }) : null;
       const errMsg =
         err instanceof Error
           ? err.message
           : typeof errObj?.message === 'string'
             ? errObj.message
             : String(err);
-      if (errMsg.includes('use command.dispatch') || errMsg.includes('skill command:')) {
-        const trimmed = command.trim();
-        const match = trimmed.match(/^(\/?[^\s]+)([\s\S]*)$/);
-        const rawName = match ? match[1] : trimmed;
-        const name = rawName.startsWith('/') ? rawName.slice(1) : rawName;
-        const arg = match ? match[2].trim() : '';
+      const trimmed = command.trim();
+      const match = trimmed.match(/^(\/?[^\s]+)([\s\S]*)$/);
+      const rawName = match ? match[1] : trimmed;
+      const name = rawName.startsWith('/') ? rawName.slice(1) : rawName;
+      const arg = match ? match[2].trim() : '';
 
+      if (errMsg.includes('use command.dispatch') || errMsg.includes('skill command:')) {
         const dispatchParams: CommandDispatchParams = {
           session_id: sessionId,
           name,
@@ -312,6 +314,25 @@ export class InteractiveService {
           profile: profile ?? null,
         };
         return await bridge.request<SlashExecResult, CommandDispatchParams>('command.dispatch', dispatchParams, timeoutMs);
+      }
+      if (
+        (name === 'compress' || name === 'compact') &&
+        (errMsg.includes('unsupported_command') || errObj?.code === 4001)
+      ) {
+        const focusTopic = arg && !arg.startsWith('--') ? arg : null;
+        const compRes = await bridge.request<SessionCompressResult, SessionCompressParams>(
+          'session.compress',
+          {
+            session_id: sessionId,
+            profile: profile ?? null,
+            focus_topic: focusTopic,
+          },
+          timeoutMs ?? 120_000,
+        );
+        return {
+          type: 'exec',
+          output: compRes?.message || compRes?.status || '',
+        };
       }
       throw err;
     }

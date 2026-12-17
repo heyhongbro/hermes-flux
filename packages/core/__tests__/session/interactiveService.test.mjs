@@ -319,5 +319,42 @@ test('InteractiveService - 交互区领域服务全量契约测试', async (t) =
     const strRes = await service.execSlash(strErrBridge, 'sess-skill-5', '/raw-skill');
     assert.equal(strRes.message, 'from-string');
     assert.equal(calls[1].method, 'command.dispatch');
+
+    // 10.6 slash.exec 返回 4001/unsupported_command 时 /compress 与 /compact 无缝转接 session.compress
+    calls.length = 0;
+    const compressFallbackBridge = {
+      request: async (method, params, timeoutMs) => {
+        calls.push({ method, params, timeoutMs });
+        if (method === 'slash.exec') {
+          throw { code: 4001, message: 'unsupported_command' };
+        }
+        return { status: 'compressed', message: 'Compressed 4 messages' };
+      },
+    };
+    const comp1 = await service.execSlash(compressFallbackBridge, 'sess-comp-1', '/compress focus auth', 'default');
+    assert.equal(comp1.type, 'exec');
+    assert.equal(comp1.output, 'Compressed 4 messages');
+    assert.equal(calls[1].method, 'session.compress');
+    assert.deepEqual(calls[1].params, {
+      session_id: 'sess-comp-1',
+      profile: 'default',
+      focus_topic: 'focus auth',
+    });
+    assert.equal(calls[1].timeoutMs, 120_000);
+
+    calls.length = 0;
+    const comp2 = await service.execSlash(
+      {
+        request: async (method, params) => {
+          calls.push({ method, params });
+          if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+          return { status: 'ok' };
+        },
+      },
+      'sess-comp-2',
+      '/compact --preview',
+    );
+    assert.equal(comp2.output, 'ok');
+    assert.equal(calls[1].params.focus_topic, null);
   });
 });

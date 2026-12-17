@@ -14,8 +14,8 @@ const MOCK_OPENAI_URL = (process.env.E2E_MOCK_OPENAI_URL || '').trim().replace(/
 // Safe, non-destructive argument fixtures for real Docker Hermes Gateway visible slash commands
 const SLASH_COMMAND_ARGS = {
   '/btw': 'Quick architecture check',
-  '/compress': '--preview',
-  '/compact': '--preview',
+  '/compress': '',
+  '/compact': '',
   '/diff': '--stat',
   '/goal': 'Verify real gateway goal status',
   '/subgoal': 'Check subgoal criterion',
@@ -76,19 +76,33 @@ async function connectMobileRealGateway(page, baseUrl) {
 }
 
 async function createAndBindWorkspaceSessionDesktop(page, tag) {
-  const projName = `Workspace ${tag}`;
+  let resolvedProjName = `Workspace ${tag}`;
   await page.locator('#rail-open-settings-btn').click();
   const settingsDlg = page.getByTestId('settings-dialog');
   await expect(settingsDlg).toBeVisible({ timeout: 10_000 });
   await settingsDlg.locator('[data-settings-section="projects"]').click();
-  await page.getByTestId('settings-project-open-create-btn').click();
-  const createDlg = page.getByTestId('create-project-dialog');
-  await expect(createDlg).toBeVisible();
-  await page.locator('#settings-project-name').fill(projName);
-  await page.locator('#settings-project-path').fill('/opt/data/workspace');
-  await createDlg.locator('button[type="submit"]').click();
-  await expect(createDlg).toHaveCount(0, { timeout: 15_000 });
-  await expect(settingsDlg.locator('[data-settings-project-id]', { hasText: projName }).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('settings-project-open-create-btn')).toBeVisible({ timeout: 10_000 });
+
+  // Reuse existing /opt/data/workspace project if an earlier test in the shared container already registered it
+  const existingWorkspaceCard = settingsDlg
+    .locator('[data-settings-project-id]', { hasText: '/opt/data/workspace' })
+    .first();
+  if ((await existingWorkspaceCard.count()) > 0) {
+    const existingText = ((await existingWorkspaceCard.textContent()) || '').trim();
+    const firstLine = existingText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+    if (firstLine) resolvedProjName = firstLine;
+  } else {
+    await page.getByTestId('settings-project-open-create-btn').click();
+    const createDlg = page.getByTestId('create-project-dialog');
+    await expect(createDlg).toBeVisible();
+    await page.locator('#settings-project-name').fill(resolvedProjName);
+    await page.locator('#settings-project-path').fill('/opt/data/workspace');
+    await createDlg.locator('button[type="submit"]').click();
+    await expect(createDlg).toHaveCount(0, { timeout: 15_000 });
+    await expect(settingsDlg.locator('[data-settings-project-id]', { hasText: resolvedProjName }).first()).toBeVisible({
+      timeout: 15_000,
+    });
+  }
   await closeSettingsDialog(page);
 
   await page.getByTestId('rail-new-chat-btn').click();
@@ -97,7 +111,8 @@ async function createAndBindWorkspaceSessionDesktop(page, tag) {
   const projectTrigger = newChatDlg.locator('#new-chat-project-select');
   await expect(projectTrigger).toBeVisible({ timeout: 10_000 });
   await projectTrigger.click();
-  const projOption = page.locator('[role="option"]', { hasText: projName }).first();
+  // primitives/Select renders Radix MenuRadioItem (role="menuitemradio") on desktop
+  const projOption = page.locator('[role="menuitemradio"]', { hasText: resolvedProjName }).first();
   await expect(projOption).toBeVisible({ timeout: 10_000 });
   await projOption.click();
   await newChatDlg.locator('[data-new-chat-bot="default"]').first().click();
@@ -114,7 +129,11 @@ function attachSlashRpcTracker(page) {
       if (typeof payload !== 'string') return;
       try {
         const msg = JSON.parse(payload);
-        if (msg && msg.id !== undefined && (msg.method === 'slash.exec' || msg.method === 'command.dispatch')) {
+        if (
+          msg &&
+          msg.id !== undefined &&
+          (msg.method === 'slash.exec' || msg.method === 'command.dispatch' || msg.method === 'session.compress')
+        ) {
           inflight.set(String(msg.id), msg.method);
         }
       } catch {}
@@ -239,8 +258,9 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
       await cmdBadge.locator('[data-action="remove-badge"]').click();
       await expect(cmdBadge).toHaveCount(0);
 
-      // Execute EVERY visible slash command against the REAL Docker Hermes Gateway
+      // Execute EVERY visible slash command against the REAL Docker Hermes Gateway (collect full matrix before asserting)
       const ordered = await orderSlashCommands(visibleCommands);
+      const desktopFailures = [];
       for (const cmd of ordered) {
         const closeBtn = page.locator('#dock-notice-close');
         if (await closeBtn.isVisible().catch(() => false)) {
@@ -255,7 +275,7 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
         await input.fill(fullCmd);
         await page.locator('#dock-send-btn').click();
 
-        // Wait until real WS slash.exec RPC response arrives AND executing/streaming completes (zero stale-notice false green)
+        // Wait until real WS slash/compress RPC response arrives AND executing/streaming completes
         await expect
           .poll(
             async () => {
@@ -276,11 +296,12 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
           )
           .not.toMatch(/^(?:rpc-inflight|executing|streaming)$/);
 
-        expect(rpcTracker.getLastSlashError(), `Real gateway RPC error for "${fullCmd}"`).toBeNull();
+        const rpcErr = rpcTracker.getLastSlashError();
         const settledNotice = ((await page.locator('#dock-notice').textContent().catch(() => '')) || '').trim();
-        expect(settledNotice, `Real gateway slash command "${fullCmd}" failed with notice: ${settledNotice}`).not.toMatch(
-          HARD_ERROR_RE,
-        );
+        console.log(`[TC-REAL-01] ${fullCmd} => rpcErr=${rpcErr ?? 'null'} notice=${JSON.stringify(settledNotice.slice(0, 120))}`);
+        if (rpcErr || HARD_ERROR_RE.test(settledNotice)) {
+          desktopFailures.push({ cmd: fullCmd, rpcErr, settledNotice });
+        }
 
         // If prefilled, assert send button is unlocked then clear input for next command
         const curVal = await input.inputValue();
@@ -290,9 +311,10 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
         }
         await waitTurnIdleDesktop(page);
       }
+      expect(desktopFailures, `Desktop real-gateway slash failures: ${JSON.stringify(desktopFailures, null, 2)}`).toEqual([]);
 
-      // Verify /compact alias normalization AND non-preview /compress execution
-      for (const compressCmd of ['/compact --preview', '/compress']) {
+      // Verify /compact alias normalization AND direct /compress execution
+      for (const compressCmd of ['/compact', '/compress']) {
         const closeBtn = page.locator('#dock-notice-close');
         if (await closeBtn.isVisible().catch(() => false)) {
           await closeBtn.click();
@@ -586,8 +608,9 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
       await page.locator('.composer-badge-command [data-action="remove-badge"]').click();
       await expect(page.locator('.composer-badge-command')).toHaveCount(0);
 
-      // Execute EVERY visible slash command on Mobile against REAL Docker Hermes Gateway
+      // Execute EVERY visible slash command on Mobile against REAL Docker Hermes Gateway (collect full matrix before asserting)
       const ordered = await orderSlashCommands(visibleCommands);
+      const mobileFailures = [];
       for (const cmd of ordered) {
         const beforeStats = await fetchMockStats();
         const beforeSlashResps = rpcTracker.getSlashResponseCount();
@@ -620,9 +643,12 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
           )
           .not.toMatch(/^(?:rpc-inflight|executing|streaming)$/);
 
-        expect(rpcTracker.getLastSlashError(), `Mobile real gateway RPC error for "${fullCmd}"`).toBeNull();
+        const rpcErr = rpcTracker.getLastSlashError();
         const settledNotice = ((await page.locator('.m-stage__notice').textContent().catch(() => '')) || '').trim();
-        expect(settledNotice, `Mobile real gateway slash "${fullCmd}" failed: ${settledNotice}`).not.toMatch(HARD_ERROR_RE);
+        console.log(`[TC-REAL-04] ${fullCmd} => rpcErr=${rpcErr ?? 'null'} notice=${JSON.stringify(settledNotice.slice(0, 120))}`);
+        if (rpcErr || HARD_ERROR_RE.test(settledNotice)) {
+          mobileFailures.push({ cmd: fullCmd, rpcErr, settledNotice });
+        }
 
         const curVal = await input.inputValue();
         if (curVal.trim().length > 0) {
@@ -630,9 +656,10 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
         }
         await waitTurnIdleMobile(page);
       }
+      expect(mobileFailures, `Mobile real-gateway slash failures: ${JSON.stringify(mobileFailures, null, 2)}`).toEqual([]);
 
-      // Verify /compact --preview alias AND non-preview /compress on Mobile
-      for (const compressCmd of ['/compact --preview', '/compress']) {
+      // Verify /compact alias AND direct /compress on Mobile
+      for (const compressCmd of ['/compact', '/compress']) {
         const beforeResps = rpcTracker.getSlashResponseCount();
         rpcTracker.resetLastError();
         await input.click();

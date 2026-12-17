@@ -5,17 +5,17 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `command.dispatch` | `name` `arg` `session_id` `profile` | `type` `output` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:314`<br>`packages/core/src/session/interactiveService.ts:344`<br>`packages/desktop/src/renderer/services/learningService.ts:318`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:234` | Skipped: Command dispatch requires an active session and live command dispatcher (exec/send/skill/prefill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
-| `complete.path` | `profile` `word` `cwd` `session_id` | `items` | `packages/core/src/session/interactiveService.ts:251` | Skipped: File path completion requires an active session cwd and live workspace filesystem traversal; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios. |
-| `complete.slash` | `text` `session_id` `profile` | `items` `replace_from` | `packages/core/src/session/interactiveService.ts:231`<br>`packages/desktop/src/renderer/services/learningService.ts:141`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:537` | Skipped: Live slash completion requires binding to an active session's profile and project skills context; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios. |
+| `command.dispatch` | `name` `arg` `session_id` `profile` | `type` `output` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:316`<br>`packages/core/src/session/interactiveService.ts:365`<br>`packages/desktop/src/renderer/services/learningService.ts:318`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:234` | Skipped: Command dispatch requires an active session and live command dispatcher (exec/send/skill/prefill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
+| `complete.path` | `profile` `word` `cwd` `session_id` | `items` | `packages/core/src/session/interactiveService.ts:253` | Skipped: File path completion requires an active session cwd and live workspace filesystem traversal; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios. |
+| `complete.slash` | `text` `session_id` `profile` | `items` `replace_from` | `packages/core/src/session/interactiveService.ts:233`<br>`packages/desktop/src/renderer/services/learningService.ts:141`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:537` | Skipped: Live slash completion requires binding to an active session's profile and project skills context; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios. |
 | `file.attach` | `session_id` `profile` `path` `data_url` `name` `staged_upload` | `attached` `name` `path` `ref_path` `ref_text` `uploaded` | `packages/desktop/src/renderer/services/turnAttachmentUploader.ts:143` | Skipped: File attachment upload channel requires an active session staging area and live model context; explicitly skipped in offline probes and guarded by the contract table and send unit tests. |
 | `image.attach_bytes` | `session_id` `profile` `content_base64` `data` `filename` `ext` | `name` `width` `height` `token_estimate` `attached` `path` `count` `remainder` `text` `bytes` `message` | `packages/desktop/src/renderer/services/turnAttachmentUploader.ts:107` | Skipped: Binary image attachment channel requires an active session channel and vision-capable model; explicitly skipped in offline probes and guarded by the contract table and CDP tests. |
 | `prompt.background` | `session_id` `profile` `text` | `task_id` | `packages/desktop/src/renderer/services/turnSideAgentHelper.ts:140` | Skipped: Background subagent side-call requires an active session and cross-profile compute host with async event responses; explicitly skipped in offline probes and guarded by the contract table and routing unit tests. |
 | `prompt.btw` | `session_id` `profile` `text` | `task_id` | `packages/core/src/session/handoffService.ts:58` | ✅ 0.22.5 |
-| `prompt.cancel` | `session_id` `admission_id` | `admission_id` `ref` `sequence` `status` `outcome` `authority_epoch` `execution_generation` | `packages/core/src/session/interactiveService.ts:383` | Skipped: Not verified against a live gateway: cancellation requires a queued admission (which exists only while a turn is in flight); offline probes cannot synthesize that state, and passing a real admission_id would cancel the user's queued message. Guarded by local parameter-construction unit tests and the contract table. |
-| `prompt.steer_queued` | `profile` `session_id` `admission_id` | `admission_id` `ref` `sequence` `status` `outcome` `authority_epoch` `execution_generation` | `packages/core/src/session/interactiveService.ts:409` | Skipped: Not verified against a live gateway: steer_queued requires a real queued admission and an in-flight turn, which offline probes cannot synthesize. Guarded by local parameter-construction unit tests and the contract table. |
-| `prompt.submit` | `session_id` `profile` `text` `display_kind` `interrupted` `queued` `surface` `voice_context` `voice_turn` `title_preview` `truncate_before_user_ordinal` `truncate_before_row_id` `truncate_before_message_id` `confirm_truncate` `confirm_empty_truncate` `confirm_deep_truncate` `rebind_survivor_row_ids` `submission_id` `input_id` `attachments` `finite` `unattended` `turn_author` `api_text` `model_override` `clarify_batch` | `status` `voice_stopped` `user_row_id` `survivor_user_row_ids` `survivor_row_id_map` `turn_isolation` `admission_id` `forwarded` | `packages/core/src/session/interactiveService.ts:110`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:182`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:424`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:1260` | ✅ 0.22.5 |
-| `slash.exec` | `session_id` `command` `profile` | `output` `warning` `type` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:292` | Skipped: Slash command execution requires an active session and live command dispatcher (exec/alias/send/prefill/skill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
+| `prompt.cancel` | `session_id` `admission_id` | `admission_id` `ref` `sequence` `status` `outcome` `authority_epoch` `execution_generation` | `packages/core/src/session/interactiveService.ts:404` | Skipped: Not verified against a live gateway: cancellation requires a queued admission (which exists only while a turn is in flight); offline probes cannot synthesize that state, and passing a real admission_id would cancel the user's queued message. Guarded by local parameter-construction unit tests and the contract table. |
+| `prompt.steer_queued` | `profile` `session_id` `admission_id` | `admission_id` `ref` `sequence` `status` `outcome` `authority_epoch` `execution_generation` | `packages/core/src/session/interactiveService.ts:430` | Skipped: Not verified against a live gateway: steer_queued requires a real queued admission and an in-flight turn, which offline probes cannot synthesize. Guarded by local parameter-construction unit tests and the contract table. |
+| `prompt.submit` | `session_id` `profile` `text` `display_kind` `interrupted` `queued` `surface` `voice_context` `voice_turn` `title_preview` `truncate_before_user_ordinal` `truncate_before_row_id` `truncate_before_message_id` `confirm_truncate` `confirm_empty_truncate` `confirm_deep_truncate` `rebind_survivor_row_ids` `submission_id` `input_id` `attachments` `finite` `unattended` `turn_author` `api_text` `model_override` `clarify_batch` | `status` `voice_stopped` `user_row_id` `survivor_user_row_ids` `survivor_row_id_map` `turn_isolation` `admission_id` `forwarded` | `packages/core/src/session/interactiveService.ts:112`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:182`<br>`packages/desktop/src/renderer/events/queueActionHandler.ts:424`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:1260` | ✅ 0.22.5 |
+| `slash.exec` | `session_id` `command` `profile` | `output` `warning` `type` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:294` | Skipped: Slash command execution requires an active session and live command dispatcher (exec/alias/send/prefill/skill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
 
 ## Details
 
@@ -25,8 +25,8 @@
 - Result type: `CommandDispatchResult`
 - Live probe: Skipped — Command dispatch requires an active session and live command dispatcher (exec/send/skill/prefill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:314`
-  - `packages/core/src/session/interactiveService.ts:344`
+  - `packages/core/src/session/interactiveService.ts:316`
+  - `packages/core/src/session/interactiveService.ts:365`
   - `packages/desktop/src/renderer/services/learningService.ts:318`
   - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:234`
 
@@ -36,7 +36,7 @@
 - Result type: `CompletionItemsResult`
 - Live probe: Skipped — File path completion requires an active session cwd and live workspace filesystem traversal; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:251`
+  - `packages/core/src/session/interactiveService.ts:253`
 
 ### `complete.slash`
 
@@ -44,7 +44,7 @@
 - Result type: `CompleteSlashResult`
 - Live probe: Skipped — Live slash completion requires binding to an active session's profile and project skills context; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:231`
+  - `packages/core/src/session/interactiveService.ts:233`
   - `packages/desktop/src/renderer/services/learningService.ts:141`
   - `packages/desktop/src/renderer/services/settingsDataService.ts:537`
 
@@ -86,7 +86,7 @@
 - Result type: `AdmissionStatus`
 - Live probe: Skipped — Not verified against a live gateway: cancellation requires a queued admission (which exists only while a turn is in flight); offline probes cannot synthesize that state, and passing a real admission_id would cancel the user's queued message. Guarded by local parameter-construction unit tests and the contract table.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:383`
+  - `packages/core/src/session/interactiveService.ts:404`
 
 ### `prompt.steer_queued`
 
@@ -94,7 +94,7 @@
 - Result type: `AdmissionStatus`
 - Live probe: Skipped — Not verified against a live gateway: steer_queued requires a real queued admission and an in-flight turn, which offline probes cannot synthesize. Guarded by local parameter-construction unit tests and the contract table.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:409`
+  - `packages/core/src/session/interactiveService.ts:430`
 
 ### `prompt.submit`
 
@@ -102,7 +102,7 @@
 - Result type: `PromptSubmitResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:110`
+  - `packages/core/src/session/interactiveService.ts:112`
   - `packages/desktop/src/renderer/events/queueActionHandler.ts:182`
   - `packages/desktop/src/renderer/events/queueActionHandler.ts:424`
   - `packages/desktop/src/renderer/services/turnExecutionService.ts:1260`
@@ -113,5 +113,5 @@
 - Result type: `SlashExecResult`
 - Live probe: Skipped — Slash command execution requires an active session and live command dispatcher (exec/alias/send/prefill/skill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:292`
+  - `packages/core/src/session/interactiveService.ts:294`
 

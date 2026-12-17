@@ -143,6 +143,7 @@ test.describe('L3 16b · Mobile 390x844 Composer: Slash Commands, Slash Skills &
       });
 
       // prefill must refill #mobile-stage-prompt-input and unlock mobile send button!
+      const resumeBeforePrefillTurn = gw.getRequestCounts().rpcCalls.filter((m) => m === 'session.resume').length;
       await input.click();
       await input.fill('/goal draft');
       await sendBtn.click();
@@ -152,8 +153,11 @@ test.describe('L3 16b · Mobile 390x844 Composer: Slash Commands, Slash Skills &
       await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [CMP-M1]: Mobile prefilled goal draft', {
         timeout: 10_000,
       });
-      // Wait for turn streaming & post-turn reload to finish so dockNotice from next slash command is not cleared
+      // Wait for turn streaming AND post-turn session.resume reload to finish so dockNotice & resume counts are deterministic
       await expect(page.locator('.m-composer__send-btn--stop')).toHaveCount(0, { timeout: 10_000 });
+      await expect
+        .poll(() => gw.getRequestCounts().rpcCalls.filter((m) => m === 'session.resume').length, { timeout: 10_000 })
+        .toBeGreaterThan(resumeBeforePrefillTurn);
       const prevSlashCount = slashCalls.length;
 
       // alias
