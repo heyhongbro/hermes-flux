@@ -1022,8 +1022,8 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
       sessionsSection: { ...snapshot.homeModel.sessionsSection, items: [] },
     };
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-home__search-input')[0]?.props.onChange({ target: { value: 'k' } });
-    findAll(view.tree, (n) => n.props?.className === 'm-home__search-cancel')[0]?.props.onClick();
+    findAll(view.tree, (n) => String(n.props?.className ?? '').includes('m-home__search-input'))[0]?.props.onChange({ target: { value: 'k' } });
+    findAll(view.tree, (n) => String(n.props?.className ?? '').includes('m-home__search-cancel'))[0]?.props.onClick();
     findAll(view.tree, (n) => n.props?.className === 'm-home__offline-banner')[0]?.props.onClick();
 
     // 2. 手势滑动：在主舞台可拖拽切屏，忽略右击与豁免节点

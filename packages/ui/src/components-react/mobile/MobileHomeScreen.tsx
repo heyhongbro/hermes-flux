@@ -22,6 +22,7 @@ import { Bot, CalendarClock, ChevronRight, Plus, Search, Settings } from 'lucide
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
+import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { buildEntityGatewayBadge, type LeftRailProfile } from '../leftRailModel.js';
 import { hasPendingAppUpdate, type SettingsActions, type SettingsSnapshot } from '../settings/settingsModel.js';
@@ -390,15 +391,18 @@ export function MobileHomeScreen({
           backTestId="mobile-bots-back-btn"
           onBack={() => onSelectHomeTab('chats')}
           rightAction={
-            <button
+            <Button
               type="button"
-              className="m-float-circle-btn"
+              variant="ghost"
+              size="icon"
+              density="mobile"
+              className="m-float-circle-btn rounded-full"
               data-testid="mobile-bot-create-trigger"
               aria-label={t('mobile.home.createBotAria')}
               onClick={() => settingsActions.onOpenBotWizard('blank')}
             >
               <Plus size={20} strokeWidth={1.95} />
-            </button>
+            </Button>
           }
         />
       ) : homeTab === 'automation' ? (
@@ -408,15 +412,18 @@ export function MobileHomeScreen({
           backTestId="mobile-automation-back-btn"
           onBack={() => onSelectHomeTab('chats')}
           rightAction={
-            <button
+            <Button
               type="button"
-              className="m-float-circle-btn"
+              variant="ghost"
+              size="icon"
+              density="mobile"
+              className="m-float-circle-btn rounded-full"
               data-testid="mobile-automation-create-trigger"
               aria-label={t('automation.newJobBtn')}
               onClick={() => setEffectiveOverlay({ kind: 'create' })}
             >
               <Plus size={20} strokeWidth={1.95} />
-            </button>
+            </Button>
           }
         />
       ) : (
@@ -434,19 +441,25 @@ export function MobileHomeScreen({
                 placeholder={t('mobile.home.searchPlaceholder')}
                 onChange={(e) => onSearchChange(e.target.value)}
               />
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
+                density="mobile"
                 className="m-home__search-cancel"
                 onClick={onCloseSearch}
               >
                 {t('mobile.home.cancelSearch')}
-              </button>
+              </Button>
             </div>
           ) : (
             <>
-              <button
+              <Button
                 type="button"
-                className="m-float-circle-btn m-no-swipe"
+                variant="ghost"
+                size="icon"
+                density="mobile"
+                className="m-float-circle-btn m-no-swipe rounded-full"
                 data-testid="mobile-hub-menu-trigger"
                 data-active={effectiveHubMenuOpen ? 'true' : 'false'}
                 aria-label={t('automation.hubMenuAria')}
@@ -455,12 +468,15 @@ export function MobileHomeScreen({
                 onClick={() => setEffectiveHubMenuOpen(!effectiveHubMenuOpen)}
               >
                 <BotHubDotsIcon />
-              </button>
+              </Button>
 
               <div className="m-float-topbar__right m-no-swipe">
-                <button
+                <Button
                   type="button"
-                  className="m-float-circle-btn"
+                  variant="ghost"
+                  size="icon"
+                  density="mobile"
+                  className="m-float-circle-btn rounded-full"
                   data-testid="mobile-search-trigger"
                   aria-label={t('mobile.home.searchAria')}
                   onClick={() => {
@@ -469,10 +485,13 @@ export function MobileHomeScreen({
                   }}
                 >
                   <Search size={18} strokeWidth={1.85} />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="m-float-circle-btn"
+                  variant="ghost"
+                  size="icon"
+                  density="mobile"
+                  className="m-float-circle-btn rounded-full"
                   data-testid="mobile-new-chat-trigger"
                   aria-label={t('mobile.home.newChatAria')}
                   onClick={() => {
@@ -481,10 +500,13 @@ export function MobileHomeScreen({
                   }}
                 >
                   <Plus size={20} strokeWidth={1.95} />
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="m-float-circle-btn"
+                  variant="ghost"
+                  size="icon"
+                  density="mobile"
+                  className="m-float-circle-btn rounded-full"
                   data-testid="mobile-settings-trigger"
                   aria-label={hasAppUpdate ? t('mobile.home.settingsUpdateAria') : t('mobile.home.settingsAria')}
                   onClick={() => {
@@ -500,7 +522,7 @@ export function MobileHomeScreen({
                       aria-hidden="true"
                     />
                   ) : null}
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -802,14 +824,17 @@ export function MobileHomeScreen({
                   <div className="m-bot-banner m-bot-banner--error m-done-banner" role="alert">
                     <span className="m-bot-banner__text">{doneSection.error}</span>
                     {onRetryDoneSection ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
+                        density="mobile"
                         className="m-secondary-btn"
                         data-testid="mobile-done-retry"
                         onClick={onRetryDoneSection}
                       >
                         {t('rail.doneRetry')}
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                 ) : doneSection.items.length === 0 ? (
