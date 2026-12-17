@@ -129,7 +129,7 @@ test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
       '/code-review',
     ]);
 
-    // 在群聊模式下：compress、plan（群聊黑名单）及全部技能均被彻底过滤
+    // 在群聊模式下：compress、plan（群聊黑名单）及全部技能均被彻底过滤（兼容 group_room 与 group 两种语义值）
     const groupOut = filterDesktopCommands({
       items,
       desktopMarks: marks,
@@ -137,6 +137,8 @@ test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
       sessionKind: 'group_room',
     });
     assert.deepEqual(groupOut, [], '群聊模式下所有单会话指令与技能全部被过滤');
+    assert.equal(isDesktopVisible('human-writing', null, { sessionKind: 'group', isSkill: true }), false);
+    assert.equal(isDesktopVisible('compress', null, { sessionKind: 'group' }), false);
   });
 
   await t.test('别名集合剔除主名自身，并归一前导斜杠与尾随空格', () => {

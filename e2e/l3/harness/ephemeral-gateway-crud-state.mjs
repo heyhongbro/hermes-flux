@@ -79,6 +79,11 @@ export function createGatewayCrudController(ctx) {
     getActiveProvider,
     setActiveProvider,
     getEmptyModels,
+    getCompleteSlashHook,
+    getSlashExecHook,
+    getApprovalRespondHook,
+    clearPendingApprovalById,
+    groupPendingActions,
   } = ctx;
 
   // Stateful Providers & Env Secrets
@@ -697,7 +702,7 @@ export function createGatewayCrudController(ctx) {
     return false;
   }
 
-  function handleRpc(method, params, replyOk) {
+  function handleRpc(method, params, replyOk, replyError = (code, message) => replyOk({ error: { code, message } })) {
     switch (method) {
       case 'projects.create': {
         const id = normalizeId(params.slug || params.name, `proj-${customProjects.length + 1}`);
@@ -861,14 +866,68 @@ export function createGatewayCrudController(ctx) {
       case 'skills.reload':
         replyOk({ ok: true });
         return true;
+      case 'commands.catalog': {
+        const skillKey = `${gatewayTag.toLowerCase()}-skill`;
+        replyOk({
+          pairs: [
+            ['/btw', 'Ask a side question'],
+            ['/compress', 'Compress conversation context'],
+            ['/diff', 'Show git changes'],
+            ['/goal', 'Set a standing goal'],
+            ['/plan', 'Write implementation plan'],
+            ['/usage', 'Show token usage'],
+            ['/handoff', 'Hand off session to platform'],
+            ['/mouse', 'Toggle TUI mouse mode'],
+            ['/compact', 'Alias for compress'],
+          ],
+          canon: {
+            compact: 'compress',
+            's ': 'steer',
+          },
+          commands: {
+            btw: { desktop: null },
+            compress: { desktop: null },
+            diff: { desktop: null },
+            goal: { desktop: null },
+            plan: { desktop: null },
+            usage: { desktop: null },
+            handoff: { desktop: null },
+            mouse: { desktop: 'terminal' },
+            compact: { desktop: null },
+          },
+          skills: {
+            [skillKey]: {},
+            'catalog-only-skill': {},
+          },
+          skill_count: 2,
+        });
+        return true;
+      }
       case 'slash.exec': {
+        const hook = getSlashExecHook?.();
+        if (hook) {
+          Promise.resolve(hook(params, replyOk, replyError)).catch((err) =>
+            replyError(-32000, String(err?.message || err)),
+          );
+          return true;
+        }
         const cmd = String(params.command || '').trim();
+        const skillPrefix = `/${gatewayTag.toLowerCase()}-skill`;
+        if (cmd === skillPrefix || cmd.startsWith(`${skillPrefix} `) || cmd === '/catalog-only-skill' || cmd.startsWith('/catalog-only-skill ')) {
+          replyError(4018, `skill command: use command.dispatch for ${cmd.split(/\s+/)[0]}`);
+          return true;
+        }
         replyOk({ type: 'exec', output: `Executed ${cmd}` });
         return true;
       }
       case 'command.dispatch': {
         const name = String(params.name || '').trim();
-        replyOk({ type: 'skill', message: `Skill /${name} ready` });
+        const arg = params.arg ? String(params.arg).trim() : '';
+        replyOk({
+          type: 'skill',
+          message: arg ? `Skill /${name} executed with: ${arg}` : `Skill /${name} executed (no-arg)`,
+          display: `Skill /${name}`,
+        });
         return true;
       }
       case 'mcp.catalog':
@@ -1049,7 +1108,25 @@ export function createGatewayCrudController(ctx) {
       case 'groups.state': {
         const roomId = String(params.room_id || '');
         const room = groupRooms.find((r) => r.room_id === roomId) || null;
-        replyOk({ room, driver_status: { pending_actions: [] } });
+        const pending = groupPendingActions?.get(roomId) || [];
+        replyOk({ room, driver_status: { pending_actions: pending } });
+        return true;
+      }
+      case 'groups.approve':
+      case 'groups.retry':
+      case 'groups.discard': {
+        const roomId = String(params.room_id || '');
+        const taskId = String(params.task_id || '');
+        const list = groupPendingActions?.get(roomId) || [];
+        if (groupPendingActions) {
+          groupPendingActions.set(
+            roomId,
+            list.filter((a) => String(a.task_id || '') !== taskId),
+          );
+        }
+        interactionResponses.push({ method, params });
+        counts.interactionResponses = interactionResponses;
+        replyOk({ ok: true, resolved: true, status: 'settled' });
         return true;
       }
       case 'groups.disband': {
@@ -1095,9 +1172,23 @@ export function createGatewayCrudController(ctx) {
         return true;
       }
       case 'complete.slash': {
+        const hook = getCompleteSlashHook?.();
+        if (hook) {
+          Promise.resolve(hook(params, replyOk, replyError)).catch((err) =>
+            replyError(-32000, String(err?.message || err)),
+          );
+          return true;
+        }
         const q = String(params.text || '').toLowerCase();
         const items = [
           { kind: 'command', text: '/btw', meta: 'Send quick side question' },
+          { kind: 'command', text: '/compress', meta: 'Compress conversation context' },
+          { kind: 'command', text: '/diff', meta: 'Show git changes' },
+          { kind: 'command', text: '/goal', meta: 'Set a standing goal' },
+          { kind: 'command', text: '/plan', meta: 'Write implementation plan' },
+          { kind: 'command', text: '/usage', meta: 'Show token usage' },
+          { kind: 'command', text: '/handoff', meta: 'Hand off session' },
+          { kind: 'command', text: '/mouse', meta: 'TUI mouse tracking' },
           { kind: 'command', text: '/cron', meta: 'Manage scheduled automations' },
           { kind: 'skill', text: `/${gatewayTag.toLowerCase()}-skill`, meta: 'Gateway builtin skill' },
         ].filter((item) => !q || item.text.toLowerCase().startsWith(q));
@@ -1108,7 +1199,23 @@ export function createGatewayCrudController(ctx) {
         replyOk({ task_id: `btw_${Date.now()}`, answer: `Side answer [${gatewayTag}]: ${String(params.text || '')}` });
         return true;
       }
-      case 'approval.respond':
+      case 'approval.respond': {
+        const hook = getApprovalRespondHook?.();
+        if (hook) {
+          const handled = hook(params, replyOk, replyError);
+          if (handled) return true;
+        }
+        clearPendingApprovalById?.(params.prompt_id || params.request_id || '');
+        interactionResponses.push({ method, params });
+        counts.interactionResponses = interactionResponses;
+        replyOk({
+          resolved: true,
+          status: 'settled',
+          settled: true,
+          prompt_id: params.prompt_id || params.request_id || '',
+        });
+        return true;
+      }
       case 'clarify.respond':
       case 'connection.respond': {
         interactionResponses.push({ method, params });

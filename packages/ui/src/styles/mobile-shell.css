@@ -1362,12 +1362,54 @@
 
 /* ---------------- 变形输入舱 ---------------- */
 .m-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 6px 8px;
   border-radius: var(--radius-window);
   background: var(--card);
+}
+
+.m-composer__popper-wrap {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-width: 100%;
+}
+
+.m-composer__popper-wrap .composer-popper {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  max-height: 240px;
+  box-sizing: border-box;
+}
+
+.m-composer__popper-wrap .composer-popper__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 196px;
+}
+
+.m-composer__popper-wrap .composer-popper__row {
+  min-height: 44px;
+}
+
+.m-composer__popper-wrap .composer-popper__foot {
+  display: none;
+}
+
+.m-composer__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 0;
 }
 
 .m-composer[data-expanded="false"] {

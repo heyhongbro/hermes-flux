@@ -291,7 +291,13 @@ export class InteractiveService {
     try {
       return await bridge.request<SlashExecResult, SlashExecParams>('slash.exec', params, timeoutMs);
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
+      const errObj = err && typeof err === 'object' ? (err as { message?: unknown }) : null;
+      const errMsg =
+        err instanceof Error
+          ? err.message
+          : typeof errObj?.message === 'string'
+            ? errObj.message
+            : String(err);
       if (errMsg.includes('use command.dispatch') || errMsg.includes('skill command:')) {
         const trimmed = command.trim();
         const match = trimmed.match(/^(\/?[^\s]+)([\s\S]*)$/);

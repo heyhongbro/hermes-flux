@@ -275,5 +275,49 @@ test('InteractiveService - 交互区领域服务全量契约测试', async (t) =
       },
       timeoutMs: undefined,
     });
+
+    // 10.3 真实 JSON-RPC 普通对象错误（非 Error 实例）同样必须触发 command.dispatch 降级
+    calls.length = 0;
+    const plainObjBridge = {
+      request: async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'slash.exec') {
+          throw { code: 4018, message: 'skill command: use command.dispatch for /e2e-echo' };
+        }
+        return { type: 'skill', name: params.name, message: `Loaded ${params.name}` };
+      },
+    };
+    const plainRes = await service.execSlash(plainObjBridge, 'sess-skill-3', '/e2e-echo hello');
+    assert.equal(plainRes.type, 'skill');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].method, 'command.dispatch');
+    assert.equal(calls[1].params.name, 'e2e-echo');
+    assert.equal(calls[1].params.arg, 'hello');
+
+    // 10.4 非 skill 业务错（普通对象）必须原样抛出，不得误降级
+    const otherErrBridge = {
+      request: async () => {
+        throw { code: -32000, message: 'gateway internal error' };
+      },
+    };
+    await assert.rejects(
+      async () => service.execSlash(otherErrBridge, 'sess-skill-4', '/usage'),
+      (e) => e && e.code === -32000,
+    );
+
+    // 10.5 非对象原始错误字符串同样正确提取并降级
+    calls.length = 0;
+    const strErrBridge = {
+      request: async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'slash.exec') {
+          throw 'skill command: raw string error';
+        }
+        return { type: 'skill', name: params.name, message: 'from-string' };
+      },
+    };
+    const strRes = await service.execSlash(strErrBridge, 'sess-skill-5', '/raw-skill');
+    assert.equal(strRes.message, 'from-string');
+    assert.equal(calls[1].method, 'command.dispatch');
   });
 });

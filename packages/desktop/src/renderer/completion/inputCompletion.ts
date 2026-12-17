@@ -252,9 +252,11 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
             aliases: activeCatalog.slashAliasSet,
             sessionKind: currentSessionKind,
           })
-        : activeCatalog.slashCatalogSnapshot.filter((c) => {
-            if (isGroup && c.isSkill) return false;
-            return c.name.toLowerCase().includes(query.toLowerCase());
+        : filterDesktopCommands({
+            items: activeCatalog.slashCatalogSnapshot.filter((c) => c.name.toLowerCase().includes(query.toLowerCase())),
+            desktopMarks: activeCatalog.slashDesktopMarks,
+            aliases: activeCatalog.slashAliasSet,
+            sessionKind: currentSessionKind,
           });
       // 补充匹配的技能项（若 gateway 返回的列表未包含该技能；群聊模式严禁补充技能）
       if (!isGroup && resolved !== null && activeCatalog.slashCatalogSnapshot.length > 0) {
@@ -309,18 +311,26 @@ export function createInputCompletion(host: InputCompletionHost, interactiveServ
     }, COMPLETION_DEBOUNCE_MS);
   }
 
-  /** 销毁：清掉两个防抖句柄，避免窗口销毁后仍回调宿主 */
-  function dispose(): void {
+  /** 取消所有挂起的防抖与在途补全，防止发送或主动关闭浮层后迟到响应重新弹出 */
+  function cancelPendingCompletions(): void {
     if (slashDebounce) clearTimeout(slashDebounce);
     if (pathDebounce) clearTimeout(pathDebounce);
     slashDebounce = undefined;
     pathDebounce = undefined;
+    slashSeq += 1;
+    pathSeq += 1;
+  }
+
+  /** 销毁：清掉两个防抖句柄，避免窗口销毁后仍回调宿主 */
+  function dispose(): void {
+    cancelPendingCompletions();
   }
 
   return {
     prefetchSlashCatalog,
     requestSlashCompletion,
     requestPathCompletion,
+    cancelPendingCompletions,
     getSlashCanon: () => readActiveCatalog().slashCanon,
     dispose,
     /** 供测试与诊断读取，不参与业务判定 */

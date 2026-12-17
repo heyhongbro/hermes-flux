@@ -241,7 +241,7 @@ export function isDesktopVisible(
   options?: { sessionKind?: string | null; isSkill?: boolean }
 ): boolean {
   const excluded = getEffectiveExcludedCommands(options);
-  if (options?.sessionKind === 'group_room' && options?.isSkill) {
+  if ((options?.sessionKind === 'group_room' || options?.sessionKind === 'group') && options?.isSkill) {
     return false;
   }
   if (maybeDesktopMark !== undefined) {

@@ -342,3 +342,44 @@ test('completion · 多网关按 gatewayId 隔离斜杠目录快照与异步竞�
   assert.deepEqual(seen.slashItems, [], '跨网关迟到 slash 补全结果不得污染新网关视图');
   domain.dispose();
 });
+
+test('completion · 离线降级遵守 sessionKind 黑名单，且 cancelPendingCompletions 阻止迟到防抖弹出', async () => {
+  let currentKind = 'bot_forever_chat';
+  const { host, seen } = makeHost({
+    sessionKind: () => currentKind,
+  });
+  const service = makeService({
+    getCommandsCatalog: async () => ({
+      pairs: [['handoff', 'h'], ['compress', 'c'], ['usage', 'u']],
+      commands: {},
+      skills: { 'my-skill': {} },
+      canon: {},
+    }),
+    getSlashCompletions: async () => { throw new Error('offline'); },
+  });
+  const domain = createInputCompletion(host, service);
+  await domain.prefetchSlashCatalog();
+
+  domain.requestSlashCompletion('');
+  await tick();
+  const botNames = seen.slashItems.map((i) => i.name);
+  assert.equal(botNames.includes('/handoff'), false, 'Bot 离线降级必须隐藏 handoff');
+  assert.equal(botNames.includes('/compress'), true);
+
+  currentKind = 'group_room';
+  domain.requestSlashCompletion('');
+  await tick();
+  const groupNames = seen.slashItems.map((i) => i.name);
+  assert.equal(groupNames.includes('/compress'), false, '群聊离线降级必须隐藏 compress');
+  assert.equal(groupNames.includes('/my-skill'), false, '群聊离线降级必须隐藏所有技能');
+
+  seen.slashPopperOpen = false;
+  seen.slashItems = [];
+  currentKind = 'scratchpad';
+  domain.requestSlashCompletion('us');
+  domain.cancelPendingCompletions();
+  await tick();
+  assert.equal(seen.slashPopperOpen, false, 'cancelPendingCompletions 后防抖回调不得再弹出浮层');
+  assert.deepEqual(seen.slashItems, []);
+  domain.dispose();
+});
