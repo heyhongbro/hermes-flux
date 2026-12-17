@@ -88,3 +88,58 @@ test('deleteSession discovers live id via session.active_list on 4023 and retrie
   assert.equal(calls.some(([method, params]) => method === 'session.close' && params.session_id === 'live-post-reload'), true);
   assert.deepEqual(outcome, { status: 'deleted', pruneIds: ['stored-1'], hiddenProfiles: [], failedProfiles: [] });
 });
+
+test('deleteSession falls back to fenced mutation-snapshot DELETE when WS session.delete returns -32601 and bare REST returns 409', async () => {
+  const restCalls = [];
+  const service = new SessionLifecycleService({
+    rpc: {
+      call: async (method) => {
+        if (method === 'session.delete') {
+          throw Object.assign(new Error('unknown method: session.delete'), { code: -32601 });
+        }
+        return {};
+      },
+    },
+    platformBridge: {
+      httpProxy: async ({ method, path }) => {
+        restCalls.push([method, path]);
+        if (method === 'GET' && path === '/api/sessions/stored-1/mutation-snapshot?profile=default') {
+          return { session_id: 'stored-1', exists: true, runtime_revision: 7, runtime_generation: 2 };
+        }
+        if (method === 'DELETE' && path.includes('request_id=') && path.includes('expected_revision=7') && path.includes('expected_generation=2')) {
+          return { ok: true, deleted_ids: ['stored-1'] };
+        }
+        throw new Error('HTTP 409: client_upgrade_required');
+      },
+    },
+  });
+  const outcome = await service.deleteSession('stored-1', ['default']);
+  assert.deepEqual(restCalls.map(([method]) => method), ['DELETE', 'GET', 'DELETE']);
+  assert.deepEqual(outcome, { status: 'deleted', pruneIds: ['stored-1'], hiddenProfiles: [], failedProfiles: [] });
+});
+
+test('deleteSession treats mutation-snapshot exists=false as idempotent delete success', async () => {
+  const restCalls = [];
+  const service = new SessionLifecycleService({
+    rpc: {
+      call: async (method) => {
+        if (method === 'session.delete') {
+          throw Object.assign(new Error('unknown method: session.delete'), { code: -32601 });
+        }
+        return {};
+      },
+    },
+    platformBridge: {
+      httpProxy: async ({ method, path }) => {
+        restCalls.push([method, path]);
+        if (method === 'GET' && path === '/api/sessions/stored-1/mutation-snapshot?profile=default') {
+          return { session_id: 'stored-1', exists: false, runtime_revision: 0, runtime_generation: null };
+        }
+        throw new Error('HTTP 409: client_upgrade_required');
+      },
+    },
+  });
+  const outcome = await service.deleteSession('stored-1', ['default']);
+  assert.deepEqual(restCalls.map(([method]) => method), ['DELETE', 'GET']);
+  assert.deepEqual(outcome, { status: 'deleted', pruneIds: ['stored-1'], hiddenProfiles: [], failedProfiles: [] });
+});

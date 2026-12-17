@@ -66,9 +66,67 @@ function extractActiveLiveIds(payload: unknown, storedId: string): string[] {
   return liveIds;
 }
 
+function isFencedMutationError(error: unknown): boolean {
+  return /\b409\b|client_upgrade_required|mutation_identity_required|expected_revision|stale_revision|revision_mismatch|session_busy/i.test(
+    describeDeleteError(error),
+  );
+}
+
+function generateMutationRequestId(): string {
+  return globalThis.crypto?.randomUUID?.() || `flux-del-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function parseMutationSnapshot(payload: unknown): { exists: boolean; revision: number; generation: number | null } {
+  if (!payload || typeof payload !== 'object') {
+    return { exists: true, revision: 0, generation: null };
+  }
+  const rec = payload as {
+    exists?: unknown;
+    runtime_revision?: unknown;
+    runtime_generation?: unknown;
+  };
+  const exists = rec.exists !== false;
+  const revision = typeof rec.runtime_revision === 'number' && Number.isFinite(rec.runtime_revision) ? rec.runtime_revision : 0;
+  const generation = typeof rec.runtime_generation === 'number' && Number.isFinite(rec.runtime_generation) ? rec.runtime_generation : null;
+  return { exists, revision, generation };
+}
+
 /** 删除编排只负责远端操作与结构化结果，界面清理由调用方消费 outcome。 */
 export class SessionLifecycleService {
   constructor(private readonly options: SessionLifecycleOptions) {}
+
+  private hasRestTransport(): boolean {
+    return Boolean(this.options.platformBridge?.httpProxy || this.options.restFallback);
+  }
+
+  private async callRest(path: string, method: 'GET' | 'DELETE'): Promise<unknown> {
+    if (this.options.platformBridge?.httpProxy) {
+      return await this.options.platformBridge.httpProxy({
+        baseUrl: this.options.baseUrl?.() ?? '',
+        path,
+        method,
+        ticket: this.options.ticket?.(),
+      });
+    }
+    if (this.options.restFallback) {
+      return await this.options.restFallback(path, { method });
+    }
+    return undefined;
+  }
+
+  private async closeActiveHandlesForProfile(sessionId: string, profile: string): Promise<string[]> {
+    let activeLiveIds: string[] = [];
+    try {
+      const activeRes = await this.options.rpc.call('session.active_list', { profile });
+      activeLiveIds = extractActiveLiveIds(activeRes, sessionId);
+    } catch (activeErr: unknown) {
+      log.debug('Session active_list failed during deletion', { sessionId, profile, error: activeErr });
+    }
+    for (const liveId of activeLiveIds) {
+      await this.closeAndInterruptTarget(liveId, profile);
+    }
+    return activeLiveIds;
+  }
 
   private async closeAndInterruptTarget(targetId: string, profile?: string): Promise<void> {
     const params = profile ? { session_id: targetId, profile } : { session_id: targetId };
@@ -109,16 +167,7 @@ export class SessionLifecycleService {
       } catch (deleteErr: unknown) {
         profileErrorDetail = describeDeleteError(deleteErr);
         if (rpcCode(deleteErr) === RpcErrorCode.ActiveSession) {
-          let activeLiveIds: string[] = [];
-          try {
-            const activeRes = await this.options.rpc.call('session.active_list', { profile });
-            activeLiveIds = extractActiveLiveIds(activeRes, sessionId);
-          } catch (activeErr: unknown) {
-            log.debug('Session active_list failed during deletion', { sessionId, profile, error: activeErr });
-          }
-          for (const liveId of activeLiveIds) {
-            await this.closeAndInterruptTarget(liveId, profile);
-          }
+          const activeLiveIds = await this.closeActiveHandlesForProfile(sessionId, profile);
           if (activeLiveIds.length > 0) {
             try {
               await this.options.rpc.call('session.delete', { session_id: sessionId, profile });
@@ -138,24 +187,52 @@ export class SessionLifecycleService {
           }
         }
       }
-      const request = {
-        baseUrl: this.options.baseUrl?.() ?? '',
-        path: `/api/sessions/${encodeURIComponent(sessionId)}?profile=${encodeURIComponent(profile)}`,
-        method: 'DELETE',
-        ticket: this.options.ticket?.(),
-      };
-      try {
-        if (this.options.platformBridge?.httpProxy) {
-          await this.options.platformBridge.httpProxy(request);
+      if (this.hasRestTransport()) {
+        const encodedId = encodeURIComponent(sessionId);
+        const encodedProfile = encodeURIComponent(profile);
+        try {
+          await this.callRest(`/api/sessions/${encodedId}?profile=${encodedProfile}`, 'DELETE');
           profileDeleted = true;
-        } else if (this.options.restFallback) {
-          await this.options.restFallback(request.path, { method: 'DELETE' });
-          profileDeleted = true;
-        }
-      } catch (restErr: unknown) {
-        log.warn('REST session deletion failed', { sessionId, profile, error: restErr });
-        if (!profileDeleted && !profileErrorDetail) {
-          profileErrorDetail = describeDeleteError(restErr);
+        } catch (restErr: unknown) {
+          let lastRestErr: unknown = restErr;
+          if (!profileDeleted && isFencedMutationError(lastRestErr)) {
+            for (let attempt = 0; attempt < 2 && !profileDeleted; attempt += 1) {
+              if (/session_busy/i.test(describeDeleteError(lastRestErr))) {
+                await this.closeActiveHandlesForProfile(sessionId, profile);
+              }
+              try {
+                const snapRaw = await this.callRest(
+                  `/api/sessions/${encodedId}/mutation-snapshot?profile=${encodedProfile}`,
+                  'GET',
+                );
+                const snap = parseMutationSnapshot(snapRaw);
+                if (!snap.exists) {
+                  profileDeleted = true;
+                  break;
+                }
+                const queryParts = [
+                  `profile=${encodedProfile}`,
+                  `request_id=${encodeURIComponent(generateMutationRequestId())}`,
+                  `expected_revision=${encodeURIComponent(String(snap.revision))}`,
+                ];
+                if (snap.generation !== null) {
+                  queryParts.push(`expected_generation=${encodeURIComponent(String(snap.generation))}`);
+                }
+                await this.callRest(`/api/sessions/${encodedId}?${queryParts.join('&')}`, 'DELETE');
+                profileDeleted = true;
+              } catch (fencedErr: unknown) {
+                lastRestErr = fencedErr;
+                if (!isFencedMutationError(fencedErr)) break;
+              }
+            }
+          }
+          if (!profileDeleted) {
+            log.warn('REST session deletion failed', { sessionId, profile, error: lastRestErr });
+            const restDetail = describeDeleteError(lastRestErr);
+            if (restDetail) {
+              profileErrorDetail = profileErrorDetail ? `${profileErrorDetail}; REST: ${restDetail}` : restDetail;
+            }
+          }
         }
       }
       if (!profileDeleted) {
