@@ -315,6 +315,8 @@ export function MobileAutomationScreen({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  density="mobile"
+                  data-testid="mobile-auto-refresh-btn"
                   aria-label={t('automation.refreshBtn')}
                   onClick={actions.onRefresh}
                 >
@@ -331,7 +333,7 @@ export function MobileAutomationScreen({
 
         {/* 次行：紧凑搜索框 + 合并筛选抽屉触发器 */}
         <div className="flex shrink-0 items-center gap-2">
-          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-card border border-border-subtle bg-input px-3 focus-within:border-border-strong">
+          <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-card border border-border-subtle bg-input px-3 focus-within:border-border-strong">
             <Search size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />
             <Input
               type="search"
@@ -360,7 +362,7 @@ export function MobileAutomationScreen({
             aria-label={t('automation.filtersBtn')}
             onClick={() => setFilterSheetOpen(true)}
             className={cn(
-              'box-border inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-card border px-3 text-aux transition-colors',
+              'box-border inline-flex h-11 shrink-0 cursor-pointer items-center gap-1 rounded-card border px-3 text-aux transition-colors',
               activeFilterCount > 0
                 ? 'border-border-strong bg-card-active font-medium text-foreground'
                 : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',
@@ -433,6 +435,7 @@ export function MobileAutomationScreen({
                   type="button"
                   variant="ghost"
                   size="xs"
+                  density="mobile"
                   data-testid="mobile-auto-filter-reset"
                   onClick={resetFilters}
                 >
@@ -482,7 +485,7 @@ export function MobileAutomationScreen({
                           data-active={active ? 'true' : 'false'}
                           onClick={() => setStatusFilter(f.id)}
                           className={cn(
-                            'box-border flex min-h-10 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
+                            'box-border flex min-h-11 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
                             active
                               ? 'border-border-strong bg-card-active font-semibold text-foreground'
                               : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',
@@ -502,7 +505,7 @@ export function MobileAutomationScreen({
                           data-active={active ? 'true' : 'false'}
                           onClick={() => setCategoryFilter(c.id)}
                           className={cn(
-                            'box-border flex min-h-10 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
+                            'box-border flex min-h-11 cursor-pointer items-center justify-center rounded-card border px-3 text-aux transition-colors',
                             active
                               ? 'border-border-strong bg-card-active font-semibold text-foreground'
                               : 'border-border-subtle bg-card text-foreground hover:bg-card-hover',

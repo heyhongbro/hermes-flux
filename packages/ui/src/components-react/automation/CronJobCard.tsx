@@ -118,7 +118,7 @@ export function CronJobCard({
         </div>
 
         <div
-          className="flex shrink-0 items-center gap-2"
+          className={cn('flex shrink-0 items-center', isMobile ? 'gap-4' : 'gap-2')}
           onClick={(event) => event.stopPropagation()}
         >
           <Tooltip content={t('automation.runNowBtn')} placement="top">

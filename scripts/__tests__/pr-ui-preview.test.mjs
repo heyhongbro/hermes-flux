@@ -5,7 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
-import { selectPreviewScenes, scanTextForSecrets } from '../preview/record-pr-preview.mjs';
+import {
+  evaluateSceneGeometry,
+  selectPreviewScenes,
+  scanTextForSecrets,
+} from '../preview/record-pr-preview.mjs';
 import {
   STICKY_MARKER_BEGIN,
   STICKY_MARKER_END,
@@ -43,6 +47,73 @@ test('selectPreviewScenes maps onboarding/settings/mobile/relay/i18n, deduplicat
   const mobileScene = routed.find((s) => s.id === 'mobile');
   assert.deepEqual(mobileScene.viewport, { width: 390, height: 844 });
   assert.equal(mobileScene.isMobile, true);
+
+  const inspectorRouted = selectPreviewScenes([
+    'packages/ui/src/components-react/automation/MobileAutomationScreen.tsx',
+    'packages/ui/src/components-react/inspector/ArtifactsPane.tsx',
+  ]);
+  assert.deepEqual(
+    inspectorRouted.map((s) => s.id),
+    ['inspector', 'mobile', 'mobile-automation'],
+  );
+});
+
+test('evaluateSceneGeometry enforces 2-bar header, 348px non-overflow, and mobile 44px touch targets', () => {
+  const cleanDesktop = evaluateSceneGeometry({
+    inspectorShells: [
+      {
+        testId: 'automation-dashboard',
+        headerMode: 'default',
+        scrollWidth: 348,
+        clientWidth: 348,
+        right: 1240,
+        headerHeight: 40,
+        utilityHeight: 36,
+        overflowingHeaderChildren: [],
+      },
+    ],
+  });
+  assert.equal(cleanDesktop.ok, true);
+  assert.deepEqual(cleanDesktop.violations, []);
+
+  const brokenDesktop = evaluateSceneGeometry({
+    inspectorShells: [
+      {
+        testId: 'automation-dashboard',
+        headerMode: 'default',
+        scrollWidth: 412,
+        clientWidth: 348,
+        right: 1240,
+        headerHeight: 56,
+        utilityHeight: 44,
+        overflowingHeaderChildren: [{ label: 'new-job', right: 1268 }],
+      },
+    ],
+  });
+  assert.equal(brokenDesktop.ok, false);
+  assert.equal(brokenDesktop.violations.length, 5);
+
+  const mobileWithSwitchHalo = evaluateSceneGeometry(
+    {
+      mobileTouchTargets: [
+        { label: 'cron-toggle-job1', effectiveWidth: 60, effectiveHeight: 44 },
+        { label: 'mobile-auto-filter-btn', effectiveWidth: 84, effectiveHeight: 44 },
+      ],
+    },
+    { isMobile: true },
+  );
+  assert.equal(mobileWithSwitchHalo.ok, true);
+
+  const undersizedMobile = evaluateSceneGeometry(
+    {
+      mobileTouchTargets: [
+        { label: 'mobile-auto-filter-btn', effectiveWidth: 72, effectiveHeight: 40 },
+      ],
+    },
+    { isMobile: true },
+  );
+  assert.equal(undersizedMobile.ok, false);
+  assert.match(undersizedMobile.violations[0], /below 44px minimum/);
 });
 
 test('scanTextForSecrets catches realistic secret patterns and allows normal bilingual UI copy', () => {

@@ -60,7 +60,7 @@ Desktop (mouse + keyboard, Linear/macOS precision) and Mobile (touch + single-ha
 ### 3.2 Explicitly Adapted by Platform (`density` & `presentation`)
 | Dimension | Desktop (`density="desktop"`) | Mobile (`density="mobile"`) |
 | --- | --- | --- |
-| **Min Touch / Click Target** | `>= 28px` (`h-7` / `size-7`) for compact toolbar controls; `32px–36px` for form controls | `>= 44px` (`min-h-11` / `h-11` / `size-11`, or `after:-inset-3` touch halo on compact switches) on all interactive controls & list rows |
+| **Min Touch / Click Target** | `>= 28px` (`h-7` / `size-7`) for compact toolbar controls; `32px–36px` for form controls | `>= 44px` (`min-h-11` / `h-11` / `size-11`, or `after:-inset-4` touch halo on compact switches) on all interactive controls & list rows |
 | **Overlay Presentation** | Centered `Dialog` (`portal={false}` where required) / anchored `Popover` / docked `RightInspectorShell` | Bottom `Sheet` (`mobileSheet` in `DialogContent`, padding-bottom `var(--m-bottom-inset)` clearing `--keyboard-height`) / full-screen subpage with `MobileFloatingBackBar` |
 | **Secondary Actions** | Hover + keyboard focus reveal for idle actions (`isRunningNow` always visible) | Always visible touch target or exposed inside tap-to-open detail sheet (never hover-gated) |
 | **Scroll & Gestures** | Thin scrollbars (`scrollbar-thin`), resize handles | Touch inertia scroll + `data-gesture-ignore="pan-x"` / `.m-no-swipe` on horizontal strips and code/diff viewports |
@@ -84,7 +84,7 @@ Primitives own their geometry, focus ring, disabled/checked states, and token co
 | Component | Canonical Role | Key Variants / Notes |
 | --- | --- | --- |
 | `Button` | All clickable actions (text or icon) | `variant`: `default \| secondary \| outline \| ghost \| destructive`; `size`: `default \| sm \| xs \| lg \| icon \| icon-sm \| icon-xs`; `density`: `desktop \| mobile` (`min-h-11` on mobile) |
-| `Switch` | All boolean on/off toggles | **Single source of truth** (Radix Switch, `data-atom="switch"`). Neutral high-contrast track (`bg-foreground` checked, `bg-card-active` unchecked), `density="desktop" \| "mobile"` (`after:absolute after:-inset-3` `44px` hit halo without stretching `36x20` capsule). |
+| `Switch` | All boolean on/off toggles | **Single source of truth** (Radix Switch, `data-atom="switch"`). Neutral high-contrast track (`bg-foreground` checked, `bg-card-active` unchecked), `density="desktop" \| "mobile"` (`after:absolute after:-inset-4` `64x48` hit halo without stretching `36x20` capsule). |
 | `Select` | Single-value dropdown selection | `variant`: `field` (bordered input trigger) \| `ghost` (borderless inline/toolbar trigger); `size`: `default \| sm \| xs`; `density`: `desktop \| mobile` (`min-h-11` + bottom-sheet `presentation="auto" \| "menu" \| "sheet"`). Portal `z-menu`. |
 | `Input` / `Textarea` | Text & search fields | `variant`: `field \| ghost` (`ghost` for borderless inline search boxes); `density`: `desktop \| mobile` (`min-h-11` on mobile). |
 | `Badge` | Compact status/kind metadata | Semantic tones only; avoid stacking >2 badges in list rows. |

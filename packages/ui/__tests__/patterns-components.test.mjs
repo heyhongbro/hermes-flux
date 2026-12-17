@@ -481,7 +481,7 @@ test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/
   // Mobile density primitives
   const switchMobile = renderToStaticMarkup(React.createElement(Switch, { density: 'mobile', checked: true, 'aria-label': 'S' }));
   assert.match(switchMobile, /data-density="mobile"/);
-  assert.match(switchMobile, /after:-inset-3/);
+  assert.match(switchMobile, /after:-inset-4/);
 
   const btnMobile = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', variant: 'ghost' }, 'Tap'));
   assert.match(btnMobile, /min-h-11/);

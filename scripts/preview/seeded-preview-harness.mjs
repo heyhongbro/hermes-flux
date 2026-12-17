@@ -400,7 +400,91 @@ function buildSeededFixtureData(tag, baseTsSec) {
     ],
   ]);
 
-  return { sessions, archivedSessions, messagesBySession };
+  const cronJobs = [
+    {
+      job_id: `${tag}-cron-digest`,
+      name: '每日架构健康巡检',
+      profile: 'default',
+      schedule: '0 9 * * 1-5',
+      prompt: 'Run quality gates and summarize any newly introduced debt or failing invariants.',
+      enabled: true,
+      state: 'active',
+      model: 'gpt-4o-mini',
+      provider: 'openai',
+      next_run_at: new Date(Date.now() + 18 * 60_000).toISOString(),
+      last_run_at: new Date(Date.now() - 24 * 3600_000).toISOString(),
+      last_status: 'ok',
+    },
+    {
+      job_id: `${tag}-cron-paused`,
+      name: 'Weekly Dependency Audit',
+      profile: 'default',
+      schedule: '0 10 * * 1',
+      prompt: 'Check workspace lockfile and outdated dependencies.',
+      enabled: false,
+      state: 'paused',
+      paused_at: new Date((baseTsSec - 3600) * 1000).toISOString(),
+      paused_reason: 'Paused during release freeze',
+      model: 'gpt-4.1',
+      provider: 'openai',
+    },
+    {
+      job_id: `${tag}-cron-relay-alert`,
+      name: 'Relay POP Latency Probe',
+      profile: 'architect',
+      schedule: 'every 15m',
+      prompt: 'Probe regional POP RTT and report handshake regressions.',
+      enabled: true,
+      state: 'error',
+      last_status: 'error',
+      last_error: 'POP ap-east-1 handshake timeout (408)',
+      next_run_at: new Date(Date.now() + 12 * 60_000).toISOString(),
+      model: 'claude-sonnet-4-5',
+      provider: 'anthropic',
+    },
+  ];
+
+  const cronBlueprints = [
+    {
+      id: 'bp-preview-gate-watch',
+      title: 'Gate Health Digest',
+      title_zh: '门禁健康日报',
+      description: 'Audit quality gates and coverage trends on main.',
+      description_zh: '巡检质量门禁与覆盖率波动并生成简报。',
+      category: 'engineering',
+      default_schedule: '0 9 * * 1-5',
+      prompt: 'Run npm run gates and summarize findings.',
+      profile: 'default',
+    },
+    {
+      id: 'bp-preview-relay-monitor',
+      title: 'Relay Route Monitor',
+      title_zh: '中继路由监控',
+      description: 'Track LAN, Tailscale, and Cloud Relay route jitter.',
+      description_zh: '定期追踪 LAN、Tailscale 与 Cloud Relay 路由抖动。',
+      category: 'monitoring',
+      default_schedule: 'every 30m',
+      prompt: 'Measure active route latency across registered gateways.',
+      profile: 'architect',
+    },
+  ];
+
+  const projects = [
+    {
+      id: `${tag}-proj-flux`,
+      name: 'hermes-flux',
+      primary_path: '/workspace/hermes-flux',
+      path: '/workspace/hermes-flux',
+    },
+    {
+      id: `${tag}-proj-cloud`,
+      name: 'flux-cloud-platform',
+      primary_path: '/workspace/flux-cloud-platform',
+      path: '/workspace/flux-cloud-platform',
+    },
+  ];
+
+  return { sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects };
 }
 
 async function createSeededGatewayNode(opts = {}) {
@@ -417,7 +501,8 @@ async function createSeededGatewayNode(opts = {}) {
   const activeTickets = new Map();
   const wsSockets = new Set();
   const activeTurnTimers = new Map();
-  const { sessions, archivedSessions, messagesBySession } = buildSeededFixtureData(tag, fixedNowSec);
+  const { sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
+    buildSeededFixtureData(tag, fixedNowSec);
 
   function hasValidCookie(req) {
     const raw = String(req.headers.cookie || '');
@@ -558,6 +643,27 @@ async function createSeededGatewayNode(opts = {}) {
           },
         ],
       });
+    }
+
+    if (req.method === 'GET' && p === '/api/cron/jobs') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const profileFilter = (urlObj.searchParams.get('profile') || '').trim().toLowerCase();
+      const filtered = profileFilter
+        ? cronJobs.filter((job) => String(job.profile || 'default').toLowerCase() === profileFilter)
+        : cronJobs;
+      return sendJson(res, 200, { jobs: filtered, running: true });
+    }
+
+    if (req.method === 'GET' && (p === '/api/cron/blueprints' || p === '/api/blueprints')) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendJson(res, 200, { blueprints: cronBlueprints });
+    }
+
+    const cronRunMatch = /^\/api\/cron\/jobs\/([^/]+)\/run$/.exec(p);
+    if (req.method === 'POST' && cronRunMatch) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const jobId = decodeURIComponent(cronRunMatch[1]);
+      return sendJson(res, 200, { ok: true, job_id: jobId, status: 'completed', message: 'Preview run completed' });
     }
 
     if ((req.method === 'GET' || req.method === 'HEAD') && (p === '/api/fs/download' || p === '/api/files/download')) {
@@ -769,8 +875,75 @@ async function createSeededGatewayNode(opts = {}) {
             replyOk({ ok: true });
             break;
           case 'projects.list':
-            replyOk({ projects: [], active_id: null });
+            replyOk({ projects, active_id: projects[0]?.id ?? null });
             break;
+          case 'cron.status':
+            replyOk({ status: 'completed', message: 'Preview run completed' });
+            break;
+          case 'cron.submit':
+            replyOk({
+              ok: true,
+              status: 'completed',
+              job_id: String(params.name || params.job_id || cronJobs[0]?.job_id || ''),
+              session_id: `${tag}-sess-cron`,
+              admission_id: `${tag}-adm-cron`,
+              message: 'Preview run completed',
+            });
+            break;
+          case 'cron.cancel':
+            replyOk({ ok: true, status: 'cancelled' });
+            break;
+          case 'cron.manage': {
+            const action = String(params.action || 'list').toLowerCase();
+            const targetId = String(params.name || params.job_id || '');
+            if (action === 'list') {
+              const profileFilter = String(params.profile || '').trim().toLowerCase();
+              const filtered = profileFilter
+                ? cronJobs.filter((j) => String(j.profile || 'default').toLowerCase() === profileFilter)
+                : cronJobs;
+              replyOk({ success: true, jobs: filtered, gateway_running: true });
+              break;
+            }
+            if (action === 'pause' || action === 'resume') {
+              const target = cronJobs.find((j) => j.job_id === targetId || j.name === targetId);
+              if (target) {
+                target.enabled = action === 'resume';
+                target.state = target.enabled ? 'active' : 'paused';
+                if (!target.enabled) {
+                  target.paused_at = new Date().toISOString();
+                  target.paused_reason = 'Paused in preview';
+                } else {
+                  delete target.paused_at;
+                  delete target.paused_reason;
+                }
+              }
+              replyOk({ success: true, job: target ?? null });
+              break;
+            }
+            if (action === 'remove') {
+              const idx = cronJobs.findIndex((j) => j.job_id === targetId || j.name === targetId);
+              if (idx >= 0) cronJobs.splice(idx, 1);
+              replyOk({ success: true });
+              break;
+            }
+            if (action === 'add') {
+              const created = {
+                job_id: `${tag}-cron-${cronJobs.length + 1}`,
+                name: String(params.name || 'Preview Scheduled Job'),
+                profile: String(params.profile || 'default'),
+                schedule: String(params.schedule || 'every 1h'),
+                prompt: String(params.prompt || ''),
+                enabled: true,
+                state: 'active',
+                next_run_at: new Date(Date.now() + 3600_000).toISOString(),
+              };
+              cronJobs.unshift(created);
+              replyOk({ success: true, job: created });
+              break;
+            }
+            replyOk({ success: true });
+            break;
+          }
           case 'groups.list':
             replyOk({ rooms: [], next_offset: 0 });
             break;

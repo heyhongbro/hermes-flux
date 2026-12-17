@@ -70,6 +70,7 @@ export function RightInspectorShell({
       data-testid={dataTestId}
       data-layout-mode={mode}
       data-shell-height={height}
+      data-header-mode={headerMode}
       aria-label={ariaLabel}
       className={cn(
         'box-border flex min-w-0 w-full flex-col overflow-hidden bg-card text-foreground',
