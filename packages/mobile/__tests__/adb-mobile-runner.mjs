@@ -260,7 +260,7 @@ async function clickSelector(cdpClient, selector, timeoutMs = 15_000) {
   );
   await cdpClient.evalExpr(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     el.click();
   })()`);
 }
@@ -280,6 +280,7 @@ async function fillInputSelector(cdpClient, selector, value, isTextarea = false)
     setter.call(el, ${JSON.stringify(value)});
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.blur();
   })()`);
 }
 
@@ -724,7 +725,8 @@ async function runRelayWebViewE2E(deviceId) {
     // 3. Verify Mobile Settings -> Grouped Devices UI & 409 DEVICE_ID_CONFLICT -> reauthorizeThisDevice recovery
     const gatewayId = `relay_${stack.instanceId}`;
     console.log('  [3a] returning to mobile home from stage...');
-    await cdpClient.evalExpr(`window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }))`);
+    await cdpClient.evalExpr(`document.activeElement?.blur?.(); window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }));`);
+    console.log('  [3a-1] waiting for home pane & mobile-settings-trigger...');
     await waitForCondition(
       cdpClient,
       `document.querySelector('[data-testid="mobile-workspace-shell"]')?.getAttribute('data-active-pane') === 'home' && Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`,
@@ -732,7 +734,9 @@ async function runRelayWebViewE2E(deviceId) {
       10_000,
     );
     await sleep(300);
+    console.log('  [3a-2] clicking mobile-settings-trigger...');
     await clickSelector(cdpClient, '[data-testid="mobile-settings-trigger"]');
+    console.log('  [3a-3] waiting for mobile settings open...');
     await waitForCondition(
       cdpClient,
       `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`,
@@ -897,6 +901,10 @@ async function main() {
   console.log('2. Waiting for Android OS boot to complete (sys.boot_completed = 1)...');
   await waitForBootCompleted(deviceId);
   console.log('  ✔ Android OS boot completed successfully.');
+  try {
+    runAdb(['shell', 'settings', 'put', 'secure', 'show_ime_with_hard_keyboard', '0'], { deviceId });
+  // gate-degrade: best-effort disable soft IME popup in headless emulator to prevent WebView resize churn
+  } catch {}
 
   console.log(`3. Installing ${path.basename(apkPath)} into emulator...`);
   const installOut = runAdb(['install', '-r', apkPath], { deviceId, timeout: 120_000 });
