@@ -731,6 +731,7 @@ async function runRelayWebViewE2E(deviceId) {
       'return to mobile home from stage',
       10_000,
     );
+    await sleep(300);
     await clickSelector(cdpClient, '[data-testid="mobile-settings-trigger"]');
     await waitForCondition(
       cdpClient,
@@ -738,6 +739,7 @@ async function runRelayWebViewE2E(deviceId) {
       'mobile settings open for devices check',
       10_000,
     );
+    await sleep(300);
     console.log('  [3b] opening gateway settings & grouped devices subpage...');
     await clickSelector(cdpClient, '[data-testid="mobile-settings-row-gateway"]');
     await waitForCondition(

@@ -209,6 +209,8 @@ jobs:
           arch: x86_64
           profile: pixel_3a
           cores: 4
+          ram-size: 3072M
+          heap-size: 512M
           avd-name: test
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none
           disable-animations: true
