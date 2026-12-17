@@ -21,7 +21,7 @@ export function SegmentedControl<T extends string>({
   className = '',
 }: {
   value: T;
-  options: Array<{ value: T; label: string; icon?: React.ReactNode }>;
+  options: Array<{ value: T; label: string; icon?: React.ReactNode; testId?: string }>;
   onChange: (value: T) => void;
   ariaLabel: string;
   variant?: 'compact' | 'tabs';
@@ -78,6 +78,7 @@ export function SegmentedControl<T extends string>({
               role="tab"
               aria-selected={active}
               data-segmented-value={option.value}
+              data-testid={option.testId}
               onClick={() => onChange(option.value)}
               className={cn(
                 'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors',
@@ -135,6 +136,7 @@ export function SegmentedControl<T extends string>({
             aria-checked={roleMode === 'radiogroup' ? active : undefined}
             aria-pressed={roleMode === 'group' ? active : undefined}
             data-segmented-value={option.value}
+            data-testid={option.testId}
             onClick={() => onChange(option.value)}
             className={cn(
               'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 transition-colors',

@@ -134,14 +134,21 @@ export interface ProviderAdminController {
   startLogin(
     profile: string,
     id: string,
-  ): Promise<{ ok: boolean; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }>;
+  ): Promise<{ ok: boolean; flow?: string; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }>;
   pollLogin(
     profile: string,
     id: string,
     sessionId: string,
   ): Promise<{ status: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }>;
+  submitLoginCallback(
+    profile: string,
+    id: string,
+    sessionId: string,
+    code: string,
+  ): Promise<{ ok: boolean; status: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }>;
   cancelLogin(profile: string, sessionId: string): Promise<void>;
   logoutOauth(profile: string, id: string): Promise<{ ok: boolean; message?: string }>;
+  logoutOauthProfiles(profiles: readonly string[], id: string): Promise<{ ok: boolean; message?: string; failed: FanOutResult[] }>;
 }
 
 interface VersionedLoad {
@@ -436,12 +443,13 @@ export function createProviderAdminController(deps: ProviderAdminControllerDeps)
   async function startLogin(
     profile: string,
     id: string,
-  ): Promise<{ ok: boolean; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }> {
+  ): Promise<{ ok: boolean; flow?: string; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }> {
     try {
       const session = await deps.rest.startOauthLogin(profile, id);
-      if (!session.ok) return { ok: false, message: session.message || session.cliCommand || '' };
+      if (!session.ok) return { ok: false, flow: session.flow, message: session.message || session.cliCommand || '' };
       return {
         ok: true,
+        flow: session.flow,
         sessionId: session.sessionId,
         userCode: session.userCode,
         verificationUrl: session.verificationUrl,
@@ -460,9 +468,30 @@ export function createProviderAdminController(deps: ProviderAdminControllerDeps)
       const poll = await deps.rest.pollOauthLogin(profile, id, sessionId);
       return { status: poll.status, message: poll.message };
     } catch (error) {
-      // 轮询失败不等于登录失败：网络抖动时下一轮会再问一次。
-      // 但也不能静默——把原因带给界面，由它决定是否继续等。
+      const { status } = describeProviderAdminError(error);
+      // 404 / 410 说明会话已过期或被网关回收，立即终态停止轮询；其余网络抖动保留 pending。
+      if (status === 404 || status === 410) {
+        return { status: 'failed', message: deps.describeError(error) };
+      }
       return { status: 'pending', message: deps.describeError(error) };
+    }
+  }
+
+  async function submitLoginCallback(
+    profile: string,
+    id: string,
+    sessionId: string,
+    code: string,
+  ): Promise<{ ok: boolean; status: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }> {
+    try {
+      const result = await deps.rest.submitOauthCallback(profile, id, sessionId, code);
+      return {
+        ok: result.status === 'approved',
+        status: result.status,
+        message: result.message,
+      };
+    } catch (error) {
+      return { ok: false, status: 'failed', message: deps.describeError(error) };
     }
   }
 
@@ -488,6 +517,36 @@ export function createProviderAdminController(deps: ProviderAdminControllerDeps)
     });
   }
 
+  /** 跨所有实际持有独立认证的 profile 退出同一订阅。 */
+  async function logoutOauthProfiles(
+    profiles: readonly string[],
+    id: string,
+  ): Promise<{ ok: boolean; message?: string; failed: FanOutResult[] }> {
+    const targets = [...new Set(profiles.map((p) => p.trim()).filter(Boolean))];
+    if (targets.length === 0) return { ok: false, message: 'noTargets', failed: [] };
+    return runBusy(async () => {
+      const failed: FanOutResult[] = [];
+      let succeeded = 0;
+      for (const profile of targets) {
+        try {
+          await deps.rest.disconnectOauth(profile, id);
+          succeeded += 1;
+        } catch (error) {
+          const { status } = describeProviderAdminError(error);
+          // 共享凭据池的老网关上，前一个 profile 删除后同池其余 profile 会返回 409；
+          // 只有在至少一个 profile 已成功断开时，才把后续 409 视为"已被连带清除"。
+          if (succeeded > 0 && status === 409) continue;
+          failed.push({ profile, displayName: profile, ok: false, message: deps.describeError(error) });
+        }
+      }
+      deps.onCatalogChanged();
+      await loadOauth(targets[0]);
+      if (failed.length === 0) return { ok: true, failed: [] };
+      const first = failed[0];
+      return { ok: false, message: `${first.displayName}: ${first.message}`, failed };
+    });
+  }
+
   return {
     load,
     probe,
@@ -498,8 +557,10 @@ export function createProviderAdminController(deps: ProviderAdminControllerDeps)
     loadOauth,
     startLogin,
     pollLogin,
+    submitLoginCallback,
     cancelLogin,
     logoutOauth,
+    logoutOauthProfiles,
   };
 }
 

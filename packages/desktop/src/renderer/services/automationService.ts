@@ -136,6 +136,8 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
   let requestCounter = 0;
   let cronChangedTimer: ReturnType<typeof setTimeout> | null = null;
   const pollTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const pollErrorCounts = new Map<string, number>();
+  let lastLoadedProfilesKey = '';
 
   const debounceMs = deps.debounceMs ?? 250;
   const pollIntervalMs = deps.pollIntervalMs ?? 1500;
@@ -233,7 +235,21 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     attempt: number,
   ): void => {
     clearPollTimer(jobId);
-    if (disposed || (!sessionId && !admissionId) || attempt >= maxStatusPolls) {
+    if (disposed || (!sessionId && !admissionId)) {
+      return;
+    }
+    if (attempt >= maxStatusPolls) {
+      pollErrorCounts.delete(jobId);
+      const current = deps.getState().automationRunStates[jobId];
+      if (current && !isTerminalRunPhase(current.phase)) {
+        setRunState(jobId, {
+          ...current,
+          phase: 'failed',
+          updatedAtMs: now(),
+          message: deps.t('automation.runFailedLabel'),
+        });
+        void loadJobs({ force: true, silent: true });
+      }
       return;
     }
     const timer = setTimeout(() => {
@@ -263,6 +279,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
         ...(admissionId ? { admission_id: admissionId } : {}),
       });
       if (disposed) return;
+      pollErrorCounts.delete(jobId);
       const nextPhase = mapSubmitOrStatusPhase(res.status);
       const msg = typeof res.message === 'string' && res.message.trim() ? res.message.trim() : undefined;
       setRunState(jobId, {
@@ -276,9 +293,21 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       } else {
         scheduleRunStatusPoll(jobId, gatewayId, sessionId, admissionId, attempt + 1);
       }
-    // gate-degrade: 轮询单次失败时不覆盖已有运行态，避免短时抖动造成误报
-    } catch {
-      return;
+    } catch (err) {
+      if (disposed) return;
+      const errCount = (pollErrorCounts.get(jobId) ?? 0) + 1;
+      pollErrorCounts.set(jobId, errCount);
+      if (errCount >= 3) {
+        pollErrorCounts.delete(jobId);
+        setRunState(jobId, {
+          ...current,
+          phase: 'failed',
+          updatedAtMs: now(),
+          message: deps.describeRpcError(err),
+        });
+        return;
+      }
+      scheduleRunStatusPoll(jobId, gatewayId, sessionId, admissionId, attempt + 1);
     }
   };
 
@@ -309,6 +338,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
 
     if (!connected || (!client && !restClient)) {
       jobsGeneration += 1;
+      lastLoadedProfilesKey = '';
       if (state.automationJobsState.status !== 'ready' || options?.force) {
         state.automationJobsState = { status: 'idle' };
         state.automationGatewayRunning = undefined;
@@ -317,7 +347,9 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       return;
     }
 
-    if (!options?.force && state.automationJobsState.status === 'ready') {
+    const targetProfiles = resolveTargetProfiles(state, targetGw);
+    const profilesKey = `${targetGw || ''}::${targetProfiles.join(',')}`;
+    if (!options?.force && state.automationJobsState.status === 'ready' && profilesKey === lastLoadedProfilesKey) {
       return;
     }
 
@@ -326,8 +358,6 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       state.automationJobsState = { status: 'loading' };
       deps.render();
     }
-
-    const targetProfiles = resolveTargetProfiles(state, targetGw);
 
     try {
       let normalized: { jobs: CronJobItem[]; gatewayRunning?: boolean };
@@ -410,6 +440,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       }
 
       if (disposed || gen !== jobsGeneration) return;
+      lastLoadedProfilesKey = profilesKey;
       state.automationJobsState = { status: 'ready', data: normalized.jobs };
       state.automationGatewayRunning = normalized.gatewayRunning;
       deps.render();
@@ -661,6 +692,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     const requestId = nextRequestId();
     const startedAtMs = now();
     clearPollTimer(job.jobId);
+    pollErrorCounts.delete(job.jobId);
     setRunState(job.jobId, {
       jobId: job.jobId,
       phase: 'submitting',
@@ -673,11 +705,13 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     try {
       if (client) {
         try {
-          const res = await client.call<CronSubmitResult>('cron.submit', {
+          const res = await client.call<CronSubmitResult & { status?: string; message?: string }>('cron.submit', {
             job_id: job.jobId,
             request_id: requestId,
           });
-          const phase: CronRunPhase = 'queued';
+          const rawStatus = typeof res.status === 'string' ? res.status : undefined;
+          const phase = mapSubmitOrStatusPhase(rawStatus);
+          const msg = typeof res.message === 'string' && res.message.trim() ? res.message.trim() : undefined;
           setRunState(job.jobId, {
             jobId: job.jobId,
             phase,
@@ -686,10 +720,13 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
             ...(res.admission_id ? { admissionId: res.admission_id } : {}),
             startedAtMs,
             updatedAtMs: now(),
+            ...(msg ? { message: msg } : {}),
           });
           const okMsg = deps.t('automation.jobSubmittedNotice');
           deps.showToast(okMsg);
-          if (res.session_id || res.admission_id) {
+          if (isTerminalRunPhase(phase)) {
+            void loadJobs({ force: true, silent: true });
+          } else if (res.session_id || res.admission_id) {
             scheduleRunStatusPoll(job.jobId, targetGw, res.session_id, res.admission_id, 0);
           }
           return { ok: true, message: okMsg };
@@ -798,6 +835,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     }
     if (options?.gatewayId !== undefined && options.gatewayId !== state.automationGatewayId) {
       state.automationGatewayId = options.gatewayId;
+      lastLoadedProfilesKey = '';
       state.automationJobsState = { status: 'idle' };
       state.automationBlueprintsState = { status: 'idle' };
     }
@@ -842,6 +880,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     const state = deps.getState();
     if (state.automationGatewayId === gatewayId) return;
     state.automationGatewayId = gatewayId;
+    lastLoadedProfilesKey = '';
     state.automationProfileFilter = 'all';
     state.automationJobsState = { status: 'idle' };
     state.automationBlueprintsState = { status: 'idle' };
@@ -862,6 +901,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       clearTimeout(timer);
     }
     pollTimers.clear();
+    pollErrorCounts.clear();
   }
 
   return {

@@ -253,14 +253,14 @@ test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI �
     },
   );
 
-  // Desktop main secretStore 改动 -> 触发 desktop + macos
+  // Desktop main secretStore 改动 -> 非纯文档 PR 一律触发 browser + real_gateway + desktop + macos
   assert.deepEqual(
     classifyWorkflowScopes(['packages/desktop/src/main/secretStore.ts'], { eventName: 'pull_request' }),
     {
       scope: 'full',
       docs_only: false,
       e2e_browser: true,
-      e2e_real_gateway: false,
+      e2e_real_gateway: true,
       e2e_desktop: true,
       e2e_macos: true,
       e2e_android: false,
@@ -285,14 +285,14 @@ test('detect-ci-scope · classifyWorkflowScopes 精确分流全部 E2E 与 UI �
     },
   );
 
-  // iOS 原生工程改动 -> 触发 android + ios
+  // iOS 原生工程改动 -> 触发 real_gateway + android + ios
   assert.deepEqual(
     classifyWorkflowScopes(['packages/mobile/ios/App/App/Info.plist'], { eventName: 'pull_request' }),
     {
       scope: 'full',
       docs_only: false,
       e2e_browser: true,
-      e2e_real_gateway: false,
+      e2e_real_gateway: true,
       e2e_desktop: false,
       e2e_macos: false,
       e2e_android: true,

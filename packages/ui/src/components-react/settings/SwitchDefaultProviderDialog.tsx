@@ -184,6 +184,7 @@ export function SwitchDefaultProviderDialog({
       portal={false}
       size="lg"
       maxHeight="lg"
+      data-testid="switch-default-dialog"
       contentClassName="max-h-modal-lg"
       title={t('settings.providerSwitchTitle')}
       srDescription={bodyMessage}
@@ -205,12 +206,13 @@ export function SwitchDefaultProviderDialog({
       }
       footer={
         <>
-          <Button variant="ghost" size="sm" type="button" disabled={pending} onClick={onClose}>
+          <Button variant="ghost" size="sm" type="button" data-testid="switch-default-cancel-btn" disabled={pending} onClick={onClose}>
             {t('settings.cancel')}
           </Button>
           <Button
             size="sm"
             type="button"
+            data-testid="switch-default-confirm-btn"
             disabled={!selected || groups.length === 0 || pending || busy}
             onClick={() => { void confirm(Boolean(warning)); }}
           >

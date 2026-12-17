@@ -856,3 +856,45 @@ test('AutomationDashboard & MobileAutomationScreen verify KPI, profile/status fi
   assert.deepEqual(mobCtrlTabs, ['blueprints']);
   vmCtrl.unmount();
 });
+
+test('CronJobCreateDialog edit mode sanitizes non-numeric gateway repeat strings and preserves fraction total', async () => {
+  setLocale('en');
+  const d = createHookDriver();
+  const submittedDrafts = [];
+  const baseEditJob = makeJob({
+    jobId: 'job-edit-repeat',
+    name: 'Real GW Job',
+    schedule: '0 9 * * *',
+    promptFull: 'Check status',
+  });
+
+  const checkEditRepeat = async (rawRepeat, expectedRepeatInput, expectedSubmitRepeat) => {
+    const view = d.mount(() =>
+      React.createElement(CronJobCreateDialog, {
+        open: true,
+        editingJob: { ...baseEditJob, repeat: rawRepeat },
+        profiles: [{ id: 'default', displayName: 'Default' }],
+        onCancel: () => {},
+        onSubmit: async (draft) => {
+          submittedDrafts.push(draft);
+          return { ok: true };
+        },
+        onNotify: () => {},
+      }),
+    );
+    const repeatInput = collect(view.tree, (n) => n.props?.['data-testid'] === 'cron-create-repeat')[0];
+    assert.equal(repeatInput.props.value, expectedRepeatInput);
+    const form = collect(view.tree, (n) => n.type === 'form')[0];
+    await form.props.onSubmit(fakeEvent());
+    await new Promise((r) => setTimeout(r, 0));
+    view.rerender();
+    assert.equal(textOf(view.tree).includes('positive integer'), false);
+    assert.equal(submittedDrafts.at(-1)?.repeat, expectedSubmitRepeat);
+    view.unmount();
+  };
+
+  await checkEditRepeat('forever', '', undefined);
+  await checkEditRepeat('0', '', undefined);
+  await checkEditRepeat('1/5', '5', '5');
+  assert.equal(submittedDrafts.length, 3);
+});

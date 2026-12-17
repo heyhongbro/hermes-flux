@@ -166,3 +166,30 @@ test('所有方法在 proxy 抛错时统一转成 ProviderAdminError，禁止裸
     (error) => error instanceof ProviderAdminError && error.status === 403,
   );
 });
+
+test('startOauthLogin + poll + submitOauthCallback：覆盖 denied/expired/error 终态、PKCE auth_url 与 /submit', async () => {
+  const { rest: startRest } = makeRest(() => ({
+    session_id: 'sid-pkce',
+    flow: 'pkce',
+    auth_url: 'https://auth.example.com/authorize?state=xyz',
+  }));
+  const session = await startRest.startOauthLogin('default', 'plugin-pkce');
+  assert.equal(session.ok, true);
+  assert.equal(session.flow, 'pkce');
+  assert.equal(session.verificationUrl, 'https://auth.example.com/authorize?state=xyz');
+
+  for (const terminalStatus of ['denied', 'expired', 'error']) {
+    const { rest: pollRest } = makeRest(() => ({ status: terminalStatus, detail: `upstream ${terminalStatus}` }));
+    const polled = await pollRest.pollOauthLogin('default', 'xai-oauth', 'sid-1');
+    assert.equal(polled.status, 'failed', `${terminalStatus} 必须收敛成 failed 以终止轮询`);
+    assert.equal(polled.message, `upstream ${terminalStatus}`);
+  }
+
+  const { rest: submitRest, calls: submitCalls } = makeRest(() => ({ ok: true, status: 'approved' }));
+  const submitted = await submitRest.submitOauthCallback('researcher', 'plugin-pkce', 'sid-pkce', 'http://127.0.0.1/cb?code=abc');
+  assert.equal(submitCalls[0].path, '/api/providers/oauth/plugin-pkce/submit');
+  assert.equal(submitCalls[0].method, 'POST');
+  assert.deepEqual(submitCalls[0].params, { profile: 'researcher' });
+  assert.deepEqual(submitCalls[0].body, { session_id: 'sid-pkce', code: 'http://127.0.0.1/cb?code=abc' });
+  assert.equal(submitted.status, 'approved');
+});

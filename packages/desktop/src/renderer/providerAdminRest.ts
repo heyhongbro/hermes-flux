@@ -79,6 +79,7 @@ export interface ProviderAdminRest {
   listOauthProviders(profile: string): Promise<OauthProviderRow[]>;
   startOauthLogin(profile: string, id: string): Promise<OauthLoginSession>;
   pollOauthLogin(profile: string, id: string, sessionId: string): Promise<OauthLoginPoll>;
+  submitOauthCallback(profile: string, id: string, sessionId: string, code: string): Promise<OauthLoginPoll>;
   cancelOauthLogin(profile: string, sessionId: string): Promise<void>;
   disconnectOauth(profile: string, id: string): Promise<void>;
 }
@@ -244,6 +245,31 @@ export function createProviderAdminRest(deps: ProviderAdminRestDeps): ProviderAd
       return normalizeOauthLoginPoll(response);
     },
 
+    /** 提交 PKCE 回调 URL 或授权码。用于远程/容器网关完成授权码交换。 */
+    async submitOauthCallback(profile: string, id: string, sessionId: string, code: string): Promise<OauthLoginPoll> {
+      const response = await call(
+        `/api/providers/oauth/${encodeURIComponent(id)}/submit`,
+        {
+          method: 'POST',
+          params: { profile },
+          body: { session_id: sessionId, code },
+        },
+      );
+      const rawStatus = readStringField(response, 'status').trim().toLowerCase();
+      if (rawStatus) return normalizeOauthLoginPoll(response);
+      const ok = readBooleanField(response, 'ok');
+      return {
+        status: ok ? 'approved' : 'failed',
+        message:
+          readStringField(response, 'error_message')
+          || readStringField(response, 'error')
+          || readStringField(response, 'detail')
+          || undefined,
+        accountEmail: readStringField(response, 'account_email') || undefined,
+        model: readStringField(response, 'model') || undefined,
+      };
+    },
+
     /** 取消登录会话。幂等：会话已过期时网关回 404，这里视为已取消。 */
     async cancelOauthLogin(profile: string, sessionId: string): Promise<void> {
       try {
@@ -297,7 +323,11 @@ export interface OauthLoginPoll {
 function normalizeOauthLoginSession(payload: unknown): OauthLoginSession {
   const sessionId = readStringField(payload, 'session_id');
   const userCode = readStringField(payload, 'user_code');
-  const verificationUrl = readStringField(payload, 'verification_url');
+  const verificationUrl =
+    readStringField(payload, 'verification_url')
+    || readStringField(payload, 'verification_uri')
+    || readStringField(payload, 'authorize_url')
+    || readStringField(payload, 'auth_url');
   const flow = readStringField(payload, 'flow');
   const expiresIn = readNumberField(payload, 'expires_in');
   const pollInterval = readNumberField(payload, 'poll_interval');
@@ -324,12 +354,28 @@ function normalizeOauthLoginSession(payload: unknown): OauthLoginSession {
 }
 
 function normalizeOauthLoginPoll(payload: unknown): OauthLoginPoll {
-  const raw = readStringField(payload, 'status');
-  const status =
-    raw === 'approved' || raw === 'failed' || raw === 'cancelled' ? raw : 'pending';
+  const raw = readStringField(payload, 'status').trim().toLowerCase();
+  const status: OauthLoginPoll['status'] =
+    raw === 'approved'
+      ? 'approved'
+      : raw === 'cancelled' || raw === 'canceled'
+        ? 'cancelled'
+        : raw === 'failed' || raw === 'denied' || raw === 'expired' || raw === 'error'
+          ? 'failed'
+          : 'pending';
+  const fallbackReason =
+    raw === 'denied'
+      ? 'Authorization denied'
+      : raw === 'expired'
+        ? 'Authorization expired'
+        : undefined;
   return {
     status,
-    message: readStringField(payload, 'error_message') || undefined,
+    message:
+      readStringField(payload, 'error_message')
+      || readStringField(payload, 'error')
+      || readStringField(payload, 'detail')
+      || fallbackReason,
     accountEmail: readStringField(payload, 'account_email') || undefined,
     model: readStringField(payload, 'model') || undefined,
   };

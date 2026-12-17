@@ -5,20 +5,21 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `config.set` | `profile` `key` `value` `session_id` `scope` `confirm_expensive_model` | `key` `value` `warning` `confirm_required` `confirm_message` `scope` `deferred` `tool_progress` `cwd` `branch` `history_reset` `info` | `packages/desktop/src/renderer/services/sessionOperationService.ts:1033`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1065`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1173`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1207`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1239` | ✅ 0.22.5 |
-| `session.archive` | `session_id` `session_key` `archived` `profile` | `archived` `session_key` | `packages/desktop/src/renderer/services/sessionOperationService.ts:676`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:679` | ✅ 0.22.5 |
+| `config.set` | `profile` `key` `value` `session_id` `scope` `confirm_expensive_model` | `key` `value` `warning` `confirm_required` `confirm_message` `scope` `deferred` `tool_progress` `cwd` `branch` `history_reset` `info` | `packages/desktop/src/renderer/services/sessionOperationService.ts:1029`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1061`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1169`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1203`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:1235` | ✅ 0.22.5 |
+| `session.active_list` | `profile` `current_session_id` | `sessions` | `packages/core/src/session/SessionLifecycleService.ts:120` | Skipped: Enumerating active live session handles requires an in-memory live session on an online gateway before delete; explicitly skipped in offline probes and guarded by SessionLifecycleService unit tests and live Docker gateway E2E. |
+| `session.archive` | `session_id` `session_key` `archived` `profile` | `archived` `session_key` | `packages/desktop/src/renderer/services/sessionOperationService.ts:672`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:675` | ✅ 0.22.5 |
 | `session.branch_whole` | `session_id` `profile` `name` `idempotency_key` | `session_id` `stored_session_id` `title` `parent` `message_count` `messages_omitted` `info` | `packages/core/src/session/handoffService.ts:91` | ✅ 0.22.5 |
-| `session.close` | `session_id` `profile` | `closed` `messages` | `packages/core/src/session/SessionLifecycleService.ts:40` | ✅ 0.22.5 |
+| `session.close` | `session_id` `profile` | `closed` `messages` | `packages/core/src/session/SessionLifecycleService.ts:171` | ✅ 0.22.5 |
 | `session.compress` | `session_id` `profile` `focus_topic` | `status` `removed` `before_messages` `after_messages` `before_tokens` `after_tokens` `summary` `usage` `info` `messages` `compressed` `lock_held` `message` `turn_isolation` `host_ack` | `packages/core/src/rpc/client.ts:1304` | Skipped: Context compression persistently rewrites session history and compaction nodes; explicitly skipped in offline probes and guarded by idle-guard unit tests and the contract allowlist. |
 | `session.context_breakdown` | `session_id` `profile` | `categories` `context_max` `context_percent` `context_used` `estimated_total` `context_estimated` `context_source` `model` `context_files` | `packages/core/src/rpc/client.ts:1293` | Skipped: Context breakdown requires session state with an active model; explicitly skipped in offline probes and guarded by the contract allowlist, Core parser, and status-bar component unit tests. |
 | `session.create` | `profile` `cols` `source` `cwd` `cwd_explicit` `messages` `parent_session_id` `title` `model` `provider` `reasoning_effort` `fast` `service_tier` `close_on_disconnect` `hidden` `room_plumbing` `follow_profile_config` `idempotency_key` `request_id` `row_cwd` `base_url` `api_key` `toolsets` `reasoning` `max_turns` `ignore_rules` `yolo` `safe_mode` `ignore_user_config` `skills` `checkpoints` `accept_hooks` `pass_session_id` `editor` `run_budget` `verbose` `client_env` `client` | `session_id` `stored_session_id` `message_count` `messages` `info` | `packages/core/src/profile/profileService.ts:415`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:57`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:62`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:69` | ✅ 0.22.5 |
-| `session.delete` | `session_id` `profile` | `deleted` | `packages/core/src/session/SessionLifecycleService.ts:52` | ✅ 0.22.5 |
+| `session.delete` | `session_id` `profile` | `deleted` | `packages/core/src/session/SessionLifecycleService.ts:203`<br>`packages/core/src/session/SessionLifecycleService.ts:213` | ✅ 0.22.5 |
 | `session.events.since` | `session_id` `profile` `last_seen` `replay_epoch` `last_sequence` | `events` `latest_seq` `truncated` `count` `epoch` `open_requests` | `packages/core/src/rpc/client.ts:1144` | Skipped: 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护 |
-| `session.interrupt` | `session_id` `profile` `expected_hosted_task_id` `execution_generation` | `status` `interrupted` `turn_isolation` | `packages/core/src/session/SessionLifecycleService.ts:45`<br>`packages/core/src/session/interactiveService.ts:196`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:948` | ✅ 0.22.5 |
+| `session.interrupt` | `session_id` `profile` `expected_hosted_task_id` `execution_generation` | `status` `interrupted` `turn_isolation` | `packages/core/src/session/SessionLifecycleService.ts:176`<br>`packages/core/src/session/interactiveService.ts:196`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:948` | ✅ 0.22.5 |
 | `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` | `sessions` | `packages/core/src/profile/profileService.ts:379`<br>`packages/core/src/rpc/clientChannelHelpers.ts:137` | ✅ 0.22.5 |
 | `session.resume` | `session_id` `profile` `cols` `source` `lazy` `defer_history` `omit_messages` `eager_build` `close_on_disconnect` `inline_images` `title` `latest` `workspace` `editor` `api_key` `display_projection` | `session_id` `message_count` `messages` `info` `stored_session_id` `resumed` `session_key` `messages_omitted` `hydrating` `running` `turn_started_at` `started_at` `status` `inflight` `queued` `pending_approval` `open_requests` `pending_connection` `todo_state` `auto_continue` | `packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:450`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:459`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:466`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:936`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:942`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:487`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:367`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:377`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:385` | ✅ 0.22.5 |
-| `session.set_hidden` | `session_id` `hidden` `profile` | `hidden` `session_key` | `packages/core/src/profile/profileService.ts:431`<br>`packages/core/src/session/SessionLifecycleService.ts:57` | ✅ 0.22.5 |
-| `session.title` | `session_id` `profile` `title` | `title` `session_key` `pending` | `packages/desktop/src/renderer/services/sessionOperationService.ts:552` | ✅ 0.22.5 |
+| `session.set_hidden` | `session_id` `hidden` `profile` | `hidden` `session_key` | `packages/core/src/profile/profileService.ts:431`<br>`packages/core/src/session/SessionLifecycleService.ts:221` | ✅ 0.22.5 |
+| `session.title` | `session_id` `profile` `title` | `title` `session_key` `pending` | `packages/desktop/src/renderer/services/sessionOperationService.ts:548` | ✅ 0.22.5 |
 
 ## Details
 
@@ -28,11 +29,19 @@
 - Result type: `ConfigSetResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1033`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1065`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1173`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1207`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1239`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1029`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1061`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1169`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1203`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:1235`
+
+### `session.active_list`
+
+- Params type: `SessionActiveListParams`
+- Result type: `SessionActiveListResult`
+- Live probe: Skipped — Enumerating active live session handles requires an in-memory live session on an online gateway before delete; explicitly skipped in offline probes and guarded by SessionLifecycleService unit tests and live Docker gateway E2E.
+- Call sites:
+  - `packages/core/src/session/SessionLifecycleService.ts:120`
 
 ### `session.archive`
 
@@ -40,8 +49,8 @@
 - Result type: `SessionArchiveResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:676`
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:679`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:672`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:675`
 
 ### `session.branch_whole`
 
@@ -58,7 +67,7 @@
 - Result type: `SessionCloseResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/session/SessionLifecycleService.ts:40`
+  - `packages/core/src/session/SessionLifecycleService.ts:171`
 
 ### `session.compress`
 
@@ -94,7 +103,8 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Expected guard branch exercised: error code `4023` (expected behavior, not a failure)
 - Call sites:
-  - `packages/core/src/session/SessionLifecycleService.ts:52`
+  - `packages/core/src/session/SessionLifecycleService.ts:203`
+  - `packages/core/src/session/SessionLifecycleService.ts:213`
 
 ### `session.events.since`
 
@@ -110,7 +120,7 @@
 - Result type: `SessionInterruptResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/session/SessionLifecycleService.ts:45`
+  - `packages/core/src/session/SessionLifecycleService.ts:176`
   - `packages/core/src/session/interactiveService.ts:196`
   - `packages/desktop/src/renderer/services/turnExecutionService.ts:948`
 
@@ -146,7 +156,7 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
   - `packages/core/src/profile/profileService.ts:431`
-  - `packages/core/src/session/SessionLifecycleService.ts:57`
+  - `packages/core/src/session/SessionLifecycleService.ts:221`
 
 ### `session.title`
 
@@ -154,5 +164,5 @@
 - Result type: `SessionTitleResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/desktop/src/renderer/services/sessionOperationService.ts:552`
+  - `packages/desktop/src/renderer/services/sessionOperationService.ts:548`
 

@@ -297,6 +297,13 @@
             "closed",
             "messages"
           ]
+        },
+        {
+          "module": "sessions",
+          "method": "session.active_list",
+          "ok": false,
+          "skipped": true,
+          "reason": "Enumerating active live session handles requires an in-memory live session on an online gateway before delete; explicitly skipped in offline probes and guarded by SessionLifecycleService unit tests and live Docker gateway E2E."
         }
       ]
     },
@@ -1028,6 +1035,13 @@
         "closed",
         "messages"
       ]
+    },
+    {
+      "module": "sessions",
+      "method": "session.active_list",
+      "ok": false,
+      "skipped": true,
+      "reason": "Enumerating active live session handles requires an in-memory live session on an online gateway before delete; explicitly skipped in offline probes and guarded by SessionLifecycleService unit tests and live Docker gateway E2E."
     },
     {
       "module": "groups",

@@ -88,6 +88,14 @@ export interface ProviderView {
   manualHint?: string;
   /** 订阅专用：登录 token 是否快过期，供界面提示重新登录。 */
   expiresAt?: string;
+  /** 订阅专用：是否支持直接调用 DELETE 断开连接。 */
+  disconnectable?: boolean;
+  /** 订阅专用：不可自动断开时网关给出的原因/手动说明。 */
+  disconnectHint?: string;
+  /** 订阅专用：不可自动断开时网关给出的手动退出命令。 */
+  disconnectCommand?: string;
+  /** 订阅专用：实际持有独立认证且可直接断开的 profile 列表。 */
+  logoutProfiles?: string[];
 }
 
 /** 一个 Agent 的身份，来自 `profiles.list`。 */
@@ -158,9 +166,16 @@ export function summarizeModelOptions(
   for (const item of raw) {
     const row = asRecord(item);
     if (!row) continue;
+    // 上游 explicit_only=true 会为刚退出认证的当前默认提供方保留 authenticated=false / configured-current 骨架行；
+    // 设置页提供方主列表只归并真实已认证来源，避免退出订阅（如 xai-oauth）后仍残留在主列表。
+    if (row.authenticated === false) continue;
+    if (asString(row.source) === 'configured-current' && row.authenticated !== true) continue;
     const slug = asString(row.slug);
     if (!slug) continue;
-    const models = asStringArray(row.models);
+    const rawModels = asStringArray(row.models);
+    const locked = new Set(asStringArray(row.unavailable_models));
+    const freeTierPending = row.free_tier_pending === true;
+    const models = locked.size > 0 && !freeTierPending ? rawModels.filter((m) => !locked.has(m)) : rawModels;
     rows.push({
       slug,
       modelCount: models.length,
@@ -186,6 +201,12 @@ export interface ProviderSourceInput {
   options: readonly ProfileModelOption[];
   /** 订阅目录（含未登录项），来自 `/api/providers/oauth`。 */
   subscriptions: readonly OauthProviderRowLike[];
+  /** 可选：按 profile 拉取到的订阅目录，用于准确区分各 Bot 拥有/继承与退出目标。 */
+  subscriptionsByProfile?: ReadonlyArray<{
+    profile: string;
+    rows: readonly OauthProviderRowLike[];
+    error?: string;
+  }>;
   /** 自定义端点列表，来自 `/api/providers/custom-endpoints`（已归一化）。 */
   endpoints: readonly CustomEndpointRowLike[];
 }
@@ -201,6 +222,11 @@ export interface OauthProviderRowLike {
   sourceLabel?: string;
   cliCommand?: string;
   error?: string;
+  authVerified?: boolean;
+  inherited?: boolean;
+  disconnectable?: boolean;
+  disconnectHint?: string;
+  disconnectCommand?: string;
 }
 
 export interface CustomEndpointRowLike {
@@ -243,10 +269,67 @@ function stateForProfile(option: ProfileModelOption | undefined, slug: string): 
  *
  * 【规则】读取失败绝不能被渲染成“未配置”（Failure Is Not Empty）。
  */
-function subscriptionStateForProfile(option: ProfileModelOption | undefined, slug: string): AgentBindingState {
-  if (!option || option.error) return 'error';
-  const hit = option.rows.find((row) => normalizeEndpointId(row.slug) === normalizeEndpointId(slug));
-  return hit?.isCurrent ? 'active' : 'ready';
+function resolveSubscriptionDisconnect(sub: OauthProviderRowLike): {
+  disconnectable: boolean;
+  disconnectHint?: string;
+  disconnectCommand?: string;
+  manualHint?: string;
+} {
+  if (sub.disconnectable === true) {
+    return {
+      disconnectable: true,
+      disconnectHint: undefined,
+      disconnectCommand: undefined,
+      manualHint: undefined,
+    };
+  }
+  if (sub.disconnectable === false) {
+    return {
+      disconnectable: false,
+      disconnectHint: sub.disconnectHint,
+      disconnectCommand: sub.disconnectCommand,
+      manualHint: sub.disconnectCommand || sub.disconnectHint || undefined,
+    };
+  }
+  if (sub.disconnectCommand || sub.disconnectHint) {
+    return {
+      disconnectable: false,
+      disconnectHint: sub.disconnectHint,
+      disconnectCommand: sub.disconnectCommand,
+      manualHint: sub.disconnectCommand || sub.disconnectHint,
+    };
+  }
+  if (sub.flow === 'external') {
+    return {
+      disconnectable: false,
+      disconnectHint: undefined,
+      disconnectCommand: undefined,
+      manualHint: sub.cliCommand,
+    };
+  }
+  return {
+    disconnectable: true,
+    disconnectHint: undefined,
+    disconnectCommand: undefined,
+    manualHint: undefined,
+  };
+}
+
+function subscriptionStateForProfile(
+  option: ProfileModelOption | undefined,
+  slug: string,
+  profSub?: { rowsById: Map<string, OauthProviderRowLike>; error?: string },
+): AgentBindingState {
+  if (!option || option.error || profSub?.error) return 'error';
+  const normSlug = normalizeEndpointId(slug);
+  const hit = option.rows.find((row) => normalizeEndpointId(row.slug) === normSlug);
+  if (hit?.isCurrent) return 'active';
+  if (profSub) {
+    const subRow = profSub.rowsById.get(normSlug);
+    if (subRow?.loggedIn || hit) return 'ready';
+    return 'absent';
+  }
+  return 'ready';
 }
 
 /**
@@ -289,10 +372,31 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
   }
 
   const subscriptionById = new Map<string, OauthProviderRowLike>();
+  const pickPreferredSub = (prev: OauthProviderRowLike | undefined, candidate: OauthProviderRowLike): OauthProviderRowLike => {
+    if (!prev) return candidate;
+    if (candidate.loggedIn && !candidate.inherited && (!prev.loggedIn || prev.inherited)) return candidate;
+    if (candidate.loggedIn && !prev.loggedIn) return candidate;
+    return prev;
+  };
   for (const sub of subscriptions) {
     if (!sub.id) continue;
     const id = normalizeEndpointId(sub.id);
-    if (!subscriptionById.has(id)) subscriptionById.set(id, { ...sub, id });
+    subscriptionById.set(id, pickPreferredSub(subscriptionById.get(id), { ...sub, id }));
+  }
+
+  const subByProfile = new Map<string, { rowsById: Map<string, OauthProviderRowLike>; error?: string }>();
+  if (input.subscriptionsByProfile) {
+    for (const entry of input.subscriptionsByProfile) {
+      const rowsById = new Map<string, OauthProviderRowLike>();
+      for (const sub of entry.rows) {
+        if (!sub.id) continue;
+        const id = normalizeEndpointId(sub.id);
+        const normalized = { ...sub, id };
+        rowsById.set(id, normalized);
+        subscriptionById.set(id, pickPreferredSub(subscriptionById.get(id), normalized));
+      }
+      subByProfile.set(entry.profile, { rowsById, error: entry.error });
+    }
   }
 
   // 基座：每个在用 provider 的归一化 id → 见过的最全信息。
@@ -340,11 +444,14 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
     const seeded = seed.get(id);
     const kind: ProviderKind = sub ? 'subscription' : 'custom';
 
-    // 订阅默认对所有 Agent 生效；自定义端点只对配置过它的 Agent 存在。
+    // 订阅按 profile 独立核对（有 subscriptionsByProfile 时精准区分拥有/继承/未登录；无则沿用默认全员生效）。
     const agents = roster.map((ref) => {
       const option = byProfile.get(ref.profile);
+      const profSub = kind === 'subscription' && input.subscriptionsByProfile
+        ? subByProfile.get(ref.profile)
+        : undefined;
       const state = kind === 'subscription'
-        ? subscriptionStateForProfile(option, id)
+        ? subscriptionStateForProfile(option, id, profSub)
         : stateForProfile(option, id);
       // `active` 的 detail 必须是正在使用的模型：模型选择器靠它标「当前模型」。
       // 缺失时用户只能看到"使用中"却不知道是哪个模型，等于把主模型信息丢了。
@@ -360,6 +467,22 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
     });
 
     if (kind === 'subscription') {
+      const logoutProfiles = input.subscriptionsByProfile
+        ? roster
+            .filter((ref) => {
+              const row = subByProfile.get(ref.profile)?.rowsById.get(id);
+              return Boolean(row && row.loggedIn && row.inherited !== true && row.disconnectable !== false);
+            })
+            .map((ref) => ref.profile)
+        : undefined;
+      const disconnect = logoutProfiles && logoutProfiles.length > 0
+        ? {
+            disconnectable: true,
+            disconnectHint: undefined,
+            disconnectCommand: undefined,
+            manualHint: undefined,
+          }
+        : resolveSubscriptionDisconnect(sub!);
       views.push({
         key: `subscription:${id}`,
         kind,
@@ -370,7 +493,11 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
         detail: subscriptionDetail(sub!),
         availability: resolveAvailability(agents, true),
         agents,
-        manualHint: sub?.flow === 'external' ? sub.cliCommand : undefined,
+        manualHint: disconnect.manualHint,
+        disconnectable: disconnect.disconnectable,
+        disconnectHint: disconnect.disconnectHint,
+        disconnectCommand: disconnect.disconnectCommand,
+        ...(logoutProfiles !== undefined ? { logoutProfiles } : {}),
         expiresAt: sub?.expiresAt,
       });
       continue;
@@ -626,9 +753,13 @@ export function planBindingToggle(
   if (agent.state === 'ready') {
     // 订阅的"取消绑定"就是断开该 Agent 的 OAuth 登录；
     // 走 `DELETE custom-endpoints/{id}` 必然 404，因为订阅根本不在端点清单里。
-    return view.kind === 'subscription'
-      ? { kind: 'logout-subscription', profile }
-      : { kind: 'detach', profile };
+    if (view.kind === 'subscription') {
+      if (view.disconnectable === false) {
+        return { kind: 'blocked-error', profile, message: view.manualHint || view.disconnectHint || '' };
+      }
+      return { kind: 'logout-subscription', profile };
+    }
+    return { kind: 'detach', profile };
   }
   return { kind: 'noop', profile };
 }

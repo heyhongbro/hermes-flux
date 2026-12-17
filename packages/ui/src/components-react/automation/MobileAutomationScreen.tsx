@@ -227,6 +227,7 @@ export function MobileAutomationScreen({
             profiles={snapshot.profiles}
             mobile
             onCancel={() => onChangeOverlay({ kind: 'detail', jobKey: overlay.jobKey })}
+            onSuccess={() => onChangeOverlay(null)}
             onSubmit={async (draft) =>
               actions.onUpdateJob
                 ? actions.onUpdateJob(activeDetailJob, draft)

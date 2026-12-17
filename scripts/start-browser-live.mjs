@@ -41,6 +41,7 @@ const LOOPBACK_TELEMETRY_ENDPOINT = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{2,5
   : '';
 
 const cookieByOrigin = new Map();
+const cookieCredHashByOrigin = new Map();
 const secretStore = new Map();
 const SECRET_CSRF_TOKEN = crypto.randomBytes(32).toString('hex');
 const relayLive = createRelayBrowserBridge({ secretStore });
@@ -54,21 +55,39 @@ function getUrlOrigin(rawUrl) {
   }
 }
 
+function computeCredHash(username, password) {
+  return crypto.createHash('sha256').update(`${username || ''}\0${password || ''}`).digest('hex');
+}
+
 function getOriginCookie(targetUrl) {
   const origin = getUrlOrigin(targetUrl);
   return origin ? (cookieByOrigin.get(origin) || '') : '';
 }
 
-function setOriginCookie(targetUrl, cookie) {
+function getOriginCredHash(targetUrl) {
+  const origin = getUrlOrigin(targetUrl);
+  return origin ? (cookieCredHashByOrigin.get(origin) || '') : '';
+}
+
+function setOriginCookie(targetUrl, cookie, credHash = '') {
   const origin = getUrlOrigin(targetUrl);
   if (!origin) return;
-  if (cookie) cookieByOrigin.set(origin, cookie);
-  else cookieByOrigin.delete(origin);
+  if (cookie) {
+    cookieByOrigin.set(origin, cookie);
+    if (credHash) cookieCredHashByOrigin.set(origin, credHash);
+    else cookieCredHashByOrigin.delete(origin);
+  } else {
+    cookieByOrigin.delete(origin);
+    cookieCredHashByOrigin.delete(origin);
+  }
 }
 
 function clearOriginCookie(targetUrl) {
   const origin = getUrlOrigin(targetUrl);
-  if (origin) cookieByOrigin.delete(origin);
+  if (origin) {
+    cookieByOrigin.delete(origin);
+    cookieCredHashByOrigin.delete(origin);
+  }
 }
 
 process.on('uncaughtException', (err) => {
@@ -143,9 +162,14 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
     return { ticket: null, version, installId };
   }
 
-  // 仅按目标网关 Origin 检索会话 Cookie 换取 ticket（刷新后密码为空但 cookie 仍有效时直接复用）
+  // 按目标网关 Origin + 凭据摘要复用会话 Cookie 换取 ticket，避免页面 reload 或重连重复登录触发网关 429 限流
   const existingCookie = getOriginCookie(base);
-  if (existingCookie && !password) {
+  const existingCredHash = getOriginCredHash(base);
+  const currentCredHash = password ? computeCredHash(username, password) : '';
+  const canReuseCookie = Boolean(
+    existingCookie && (!password || (existingCredHash && existingCredHash === currentCredHash)),
+  );
+  if (canReuseCookie) {
     try {
       const ticketRes = await relayLive.fetchImpl(`${base}/api/auth/ws-ticket`, {
         method: 'POST',
@@ -158,7 +182,7 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
         clearOriginCookie(base);
       }
     } catch {
-      // 网络异常保留既有 cookie，继续走下方的缺密码提示
+      // 网络异常保留既有 cookie，继续走下方的凭据或登录流程
     }
   }
 
@@ -194,7 +218,7 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
     throw new Error('登录成功但网关未下发会话 Cookie，无法换取 WS ticket');
   }
   if (nextCookie) {
-    setOriginCookie(base, nextCookie);
+    setOriginCookie(base, nextCookie, currentCredHash);
   }
 
   const ticketRes = await relayLive.fetchImpl(`${base}/api/auth/ws-ticket`, {
@@ -213,6 +237,7 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
   }
   const ticketData = await ticketRes.json().catch(() => ({}));
   if (typeof ticketData.ticket !== 'string' || !ticketData.ticket) {
+    clearOriginCookie(base);
     throw new Error('网关未返回有效的 WebSocket ticket');
   }
   return { ticket: ticketData.ticket, version, installId };

@@ -82,6 +82,25 @@ test('normalizeCronJobRow derives status, profile, prompt preview and error fiel
   assert.equal(completedJob?.profile, 'custom-bot');
   assert.deepEqual(completedJob?.skills, []);
   assert.equal(completedJob?.lastFireError, null);
+
+  const foreverJob = normalizeCronJobRow({ job_id: 'r-forever', schedule: '0 9 * * *', repeat: 'forever' });
+  assert.equal(foreverJob?.repeat, null);
+  const unlimitedJob = normalizeCronJobRow({ job_id: 'r-unlim', schedule: '0 9 * * *', repeat: 'unlimited' });
+  assert.equal(unlimitedJob?.repeat, null);
+  const zeroStrJob = normalizeCronJobRow({ job_id: 'r-zero-s', schedule: '0 9 * * *', repeat: '0' });
+  assert.equal(zeroStrJob?.repeat, null);
+  const zeroNumJob = normalizeCronJobRow({ job_id: 'r-zero-n', schedule: '0 9 * * *', repeat: 0 });
+  assert.equal(zeroNumJob?.repeat, null);
+  const onceJob = normalizeCronJobRow({ job_id: 'r-once', schedule: '0 9 * * *', repeat: 'once' });
+  assert.equal(onceJob?.repeat, 1);
+  const strFiveJob = normalizeCronJobRow({ job_id: 'r-five', schedule: '0 9 * * *', repeat: '5' });
+  assert.equal(strFiveJob?.repeat, 5);
+  const objNullJob = normalizeCronJobRow({ job_id: 'r-obj-null', schedule: '0 9 * * *', repeat: { times: null, completed: 0 } });
+  assert.equal(objNullJob?.repeat, null);
+  const objFourJob = normalizeCronJobRow({ job_id: 'r-obj-four', schedule: '0 9 * * *', repeat: { times: 4, completed: 1 } });
+  assert.equal(objFourJob?.repeat, 4);
+  const fracJob = normalizeCronJobRow({ job_id: 'r-frac', schedule: '0 9 * * *', repeat: '1/5' });
+  assert.equal(fracJob?.repeat, '1/5');
 });
 
 test('normalizeCronListResult deduplicates by profile+jobId and preserves gatewayRunning/warning', () => {

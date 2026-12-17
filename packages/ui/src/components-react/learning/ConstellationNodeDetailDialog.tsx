@@ -92,6 +92,15 @@ export function ConstellationNodeDetailDialog({
   const latestActiveIdRef = React.useRef<string | undefined>(undefined);
   latestActiveIdRef.current = node?.id;
   const inspectSeqRef = React.useRef(0);
+  const onInspectSkillRef = React.useRef(onInspectSkill);
+  onInspectSkillRef.current = onInspectSkill;
+  const nodeFallbackDescRef = React.useRef('');
+  nodeFallbackDescRef.current = node?.description || node?.fullLabel || '';
+
+  const inspectNodeId = node?.id ?? '';
+  const inspectNodeKind = node?.kind ?? '';
+  const inspectSkillName = (node?.skillName || inspectNodeId.replace(/^skill:/i, '')).trim();
+  const hasInspectSkill = Boolean(onInspectSkill);
 
   React.useEffect(() => {
     setEditing(false);
@@ -102,22 +111,21 @@ export function ConstellationNodeDetailDialog({
 
   React.useEffect(() => {
     const seq = ++inspectSeqRef.current;
-    if (!open || !node || node.kind !== 'skill' || !onInspectSkill) {
+    if (!open || !inspectNodeId || inspectNodeKind !== 'skill' || !hasInspectSkill) {
       setSkillInspectState({ loading: false });
       return;
     }
-    const skillName = (node.skillName || node.id.replace(/^skill:/i, '')).trim();
-    if (!skillName) {
+    if (!inspectSkillName) {
       setSkillInspectState({ loading: false });
       return;
     }
     setSkillInspectState({ loading: true });
     void (async () => {
       try {
-        const res = await onInspectSkill(
+        const res = await onInspectSkillRef.current?.(
           targetProfile,
-          skillName,
-          node.description || node.fullLabel,
+          inspectSkillName,
+          nodeFallbackDescRef.current,
         );
         if (seq !== inspectSeqRef.current) return;
         if (res?.ok && res.data) {
@@ -132,7 +140,7 @@ export function ConstellationNodeDetailDialog({
         }
       }
     })();
-  }, [open, node, targetProfile, onInspectSkill]);
+  }, [open, inspectNodeId, inspectNodeKind, inspectSkillName, targetProfile, hasInspectSkill]);
 
   if (!open || !node) return null;
 
@@ -189,6 +197,8 @@ export function ConstellationNodeDetailDialog({
       const res = await onSaveEdit(targetId, editDraft, targetProfile);
       if (latestActiveIdRef.current !== targetId) return;
       if (res.ok) {
+        inspectSeqRef.current += 1;
+        setSkillInspectState({ loading: false });
         setEditing(false);
       } else {
         setActionError(res.message || t('settings.loadFailed'));

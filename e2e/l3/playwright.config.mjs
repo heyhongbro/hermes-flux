@@ -3,6 +3,15 @@ import { defineConfig } from './harness/pw.mjs';
 
 const HERE = import.meta.dirname;
 
+const jsonReportPath = (process.env.FLUX_L3_JSON_REPORT || '').trim();
+const reporters = [
+  ['list'],
+  ['html', { open: 'never', outputFolder: path.join(HERE, '.report') }],
+];
+if (jsonReportPath) {
+  reporters.push(['json', { outputFile: jsonReportPath }]);
+}
+
 export default defineConfig({
   testDir: '.',
   testMatch: /.*\.spec\.mjs$/,
@@ -13,10 +22,7 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
   },
-  reporter: [
-    ['list'],
-    ['html', { open: 'never', outputFolder: path.join(HERE, '.report') }],
-  ],
+  reporter: reporters,
   outputDir: path.join(HERE, 'test-results'),
   use: {
     headless: true,
@@ -27,14 +33,14 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
-      testIgnore: [/mobile/, /05-real-hermes-gateway/, /06-mobile-settings/],
+      testIgnore: [/mobile/, /05[a-z]?-real-hermes-gateway/, /06-mobile-settings/, /15-mobile-crud/],
       use: {
         viewport: { width: 1280, height: 800 },
       },
     },
     {
       name: 'mobile',
-      testMatch: /(01-onboarding-and-ui|06-mobile-settings-and-workspace-geometry|08-telemetry-privacy)\.spec\.mjs$/,
+      testMatch: /(01-onboarding-and-ui|06-mobile-settings-and-workspace-geometry|08-telemetry-privacy|15-mobile-crud-and-operations)\.spec\.mjs$/,
       use: {
         viewport: { width: 390, height: 844 },
         isMobile: true,
@@ -42,7 +48,7 @@ export default defineConfig({
     },
     {
       name: 'real-gateway',
-      testMatch: /05-real-hermes-gateway\.spec\.mjs$/,
+      testMatch: /05[a-z]?-real-hermes-gateway.*\.spec\.mjs$/,
       timeout: 120_000,
       expect: {
         timeout: 30_000,

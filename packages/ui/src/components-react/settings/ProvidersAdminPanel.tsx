@@ -294,6 +294,7 @@ export function AgentBindingGrid({
               <Input
                 type="password"
                 autoComplete="off"
+                data-testid="provider-attach-key-input"
                 aria-label={t('settings.customEndpointKey')}
                 value={keyForm.draftKey}
                 disabled={attachBusy}
@@ -304,6 +305,7 @@ export function AgentBindingGrid({
               <Button
                 size="xs"
                 type="button"
+                data-testid="provider-attach-save-btn"
                 disabled={!keyForm.draftKey.trim() || busy || attachBusy}
                 onClick={onRetryAttachKey}
               >
@@ -313,6 +315,7 @@ export function AgentBindingGrid({
                 variant="ghost"
                 size="xs"
                 type="button"
+                data-testid="provider-attach-cancel-btn"
                 onClick={onCancelAttach}
               >
                 {/* 提交中只作废本地令牌，网关写入照常完成，因此文案是「收起」而非「取消」。 */}
@@ -388,7 +391,11 @@ function ProviderRow({
         : t('settings.providerNoModels');
   const enabledCount = view.agents.filter((agent) => agent.state === 'active' || agent.state === 'ready').length;
   const scopeLabel = isSubscription
-    ? t('settings.providerBindingScopeAll')
+    ? (enabledCount === view.agents.length && view.agents.length > 0
+        ? t('settings.providerBindingScopeAll')
+        : view.agents.length > 0
+          ? t('settings.providerBindingScopeCount', { enabled: enabledCount, total: view.agents.length })
+          : t('settings.providerBindingScopeAll'))
     : view.agents.length > 0
       ? t('settings.providerBindingScopeCount', { enabled: enabledCount, total: view.agents.length })
       : '';
@@ -440,6 +447,7 @@ function ProviderRow({
                 variant="ghost"
                 size="xs"
                 type="button"
+                data-testid={`provider-row-models-${view.id}`}
                 aria-haspopup="dialog"
                 disabled={busy || pending || view.models.length === 0}
                 onClick={() => setModelsOpen(true)}
@@ -449,12 +457,26 @@ function ProviderRow({
             </span>
           </Tooltip>
           {isSubscription ? (
-            <Button variant="ghost" size="xs" type="button" className="text-muted-foreground hover:text-foreground" disabled={busy || pending} onClick={onLogout}>
+            <Button
+              variant="ghost"
+              size="xs"
+              type="button"
+              data-testid={`provider-row-logout-${view.id}`}
+              disabled={busy || pending}
+              onClick={onLogout}
+            >
               {t('settings.providerLogout')}
             </Button>
           ) : (
             <>
-              <Button variant="ghost" size="xs" type="button" disabled={busy || pending} onClick={onEdit}>
+              <Button
+                variant="ghost"
+                size="xs"
+                type="button"
+                data-testid={`provider-row-edit-${view.id}`}
+                disabled={busy || pending}
+                onClick={onEdit}
+              >
                 {t('settings.providerEdit')}
               </Button>
               <Tooltip content={t('settings.providerDeleteBlockedShort')} placement="bottom" disabled={!hasActive}>
@@ -463,7 +485,7 @@ function ProviderRow({
                     variant="ghost"
                     size="xs"
                     type="button"
-                    className="text-muted-foreground hover:text-foreground"
+                    data-testid={`provider-row-delete-${view.id}`}
                     disabled={busy || pending || hasActive}
                     onClick={onDelete}
                   >
@@ -750,7 +772,7 @@ export function ProvidersAdminPanel({
         <SettingsSectionHeading
           title={t('settings.providersTitle')}
           action={
-            <Button variant="outline" size="xs" type="button" onClick={openAdd}>
+            <Button variant="outline" size="xs" type="button" data-testid="provider-add-btn" onClick={openAdd}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.providerAdd')}
             </Button>

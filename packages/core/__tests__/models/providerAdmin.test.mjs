@@ -335,3 +335,36 @@ test('draftForBindingAttach：声明模型仍可用时尊重它，没人授权�
     'group/deepseek-v4.1-flash',
   );
 });
+
+test('normalizeOauthProviders：外部 CLI auth_verified=false 时强制判为未登录，且保留 disconnect* 与 inherited', () => {
+  const rows = normalizeOauthProviders({
+    providers: [
+      {
+        id: 'claude-code',
+        name: 'Claude Code',
+        flow: 'external',
+        cli_command: 'claude setup-token',
+        disconnectable: false,
+        disconnect_command: 'rm -f ~/.claude/.credentials.json',
+        disconnect_hint: 'Remove local Claude CLI credentials manually.',
+        status: { logged_in: true, auth_verified: false },
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic Account',
+        flow: 'external',
+        cli_command: 'hermes auth add anthropic',
+        disconnectable: true,
+        status: { logged_in: true, inherited: true },
+      },
+    ],
+  });
+  assert.equal(rows[0].loggedIn, false, '外部 CLI auth_verified=false 代表仅装了 CLI 但未登录');
+  assert.equal(rows[0].authVerified, false);
+  assert.equal(rows[0].disconnectable, false);
+  assert.equal(rows[0].disconnectCommand, 'rm -f ~/.claude/.credentials.json');
+  assert.equal(rows[0].disconnectHint, 'Remove local Claude CLI credentials manually.');
+  assert.equal(rows[1].loggedIn, true);
+  assert.equal(rows[1].disconnectable, true);
+  assert.equal(rows[1].inherited, true);
+});

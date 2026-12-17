@@ -4,6 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createGatewayCrudController } from './ephemeral-gateway-crud-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -161,9 +162,8 @@ export async function createEphemeralGateway(opts = {}) {
   const extraProfiles = Array.isArray(opts.extraProfiles) ? opts.extraProfiles : [];
   const profileDetails = opts.profileDetails && typeof opts.profileDetails === 'object' ? opts.profileDetails : {};
   const customProjects = Array.isArray(opts.projects) ? opts.projects.map((p) => ({ ...p })) : [];
-  const customEndpoints = Array.isArray(opts.customEndpoints) ? opts.customEndpoints.map((e) => ({ ...e })) : null;
-  const customOauthProviders = Array.isArray(opts.oauthProviders) ? opts.oauthProviders.map((o) => ({ ...o })) : null;
   const cronJobs = Array.isArray(opts.cronJobs) ? opts.cronJobs.map((j) => ({ ...j })) : [];
+  let cronJobSeq = cronJobs.length + 1;
   const blueprints = Array.isArray(opts.blueprints) ? opts.blueprints.map((b) => ({ ...b })) : [];
   const { dirs: workspaceDirs, contents: workspaceFileContents } = indexWorkspaceFiles(
     opts.workspaceFiles,
@@ -177,6 +177,9 @@ export async function createEphemeralGateway(opts = {}) {
   const validCookies = new Set();
   const activeTickets = new Map(); // ticket -> { used: boolean }
   const wsSockets = new Set();
+  const wsSenders = new Set();
+  const pendingServerRequests = new Map();
+  let serverReqSeq = 1;
   const counts = {
     status: 0,
     login: 0,
@@ -224,26 +227,6 @@ export async function createEphemeralGateway(opts = {}) {
   ]);
   const activeTurnTimers = new Map();
 
-  function buildModelPayload() {
-    if (emptyModels) {
-      return { providers: [], model: '', provider: '' };
-    }
-    return {
-      providers: [
-        {
-          slug: activeProvider,
-          name: 'OpenAI',
-          authenticated: true,
-          configured: true,
-          is_current: true,
-          models: [activeModel, 'gpt-4.1'],
-        },
-      ],
-      model: activeModel,
-      provider: activeProvider,
-    };
-  }
-
   function sendJson(res, status, data, extraHeaders = {}) {
     const body = Buffer.from(JSON.stringify(data), 'utf8');
     res.writeHead(status, {
@@ -253,6 +236,36 @@ export async function createEphemeralGateway(opts = {}) {
     });
     res.end(body);
   }
+
+  const crud = createGatewayCrudController({
+    opts,
+    gatewayTag,
+    installId,
+    sendJson,
+    readJsonReqBody,
+    counts,
+    extraProfiles,
+    profileDetails,
+    customProjects,
+    cronJobs,
+    activeSessions,
+    archivedSessions,
+    messagesBySession,
+    getActiveModel: () => activeModel,
+    setActiveModel: (m) => {
+      activeModel = String(m);
+    },
+    getActiveProvider: () => activeProvider,
+    setActiveProvider: (p) => {
+      activeProvider = String(p);
+    },
+    getEmptyModels: () => emptyModels,
+  });
+
+  function buildModelPayload() {
+    return crud.buildModelPayload(urlModelProfile);
+  }
+  let urlModelProfile = 'default';
 
   function hasValidCookie(req) {
     const raw = String(req.headers.cookie || '');
@@ -323,7 +336,7 @@ export async function createEphemeralGateway(opts = {}) {
 
     if (req.method === 'GET' && p === '/api/model/options') {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
-      return sendJson(res, 200, buildModelPayload());
+      return sendJson(res, 200, crud.buildModelPayload(urlObj.searchParams.get('profile') || 'default'));
     }
 
     if (req.method === 'GET' && p === '/api/config') {
@@ -334,52 +347,16 @@ export async function createEphemeralGateway(opts = {}) {
       });
     }
 
-    if (req.method === 'GET' && p === '/api/providers/custom-endpoints') {
+    if (
+      p.startsWith('/api/providers/') ||
+      p === '/api/model/set' ||
+      p === '/api/env/reveal' ||
+      p.startsWith('/api/learning/') ||
+      /^\/api\/cron\/jobs\/[^/]+\/run$/.test(p)
+    ) {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
-      return sendJson(res, 200, {
-        endpoints: customEndpoints ?? [
-          {
-            id: 'fn',
-            name: 'fn',
-            base_url: 'https://fn.example.com/v1',
-            model: 'fn-chat',
-            models: ['fn-chat', 'fn-reasoner', 'fn-fast', 'fn-code', 'fn-vision', 'fn-lite', 'fn-pro', 'fn-mini', 'fn-max', 'fn-embed'],
-            api_mode: 'chat_completions',
-            discover_models: true,
-            has_api_key: true,
-            is_current: false,
-            source: 'providers',
-          },
-        ],
-      });
-    }
-
-    if (req.method === 'GET' && p === '/api/providers/oauth') {
-      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
-      return sendJson(res, 200, {
-        providers: customOauthProviders ?? [
-          {
-            id: 'xai-oauth',
-            name: 'xAI Grok OAuth (SuperGrok / Premium+)',
-            flow: 'device_code',
-            status: { logged_in: true, account_tier: 'SuperGrok' },
-          },
-          {
-            id: 'qwen-cli',
-            name: 'Qwen (via Qwen CLI)',
-            flow: 'external',
-            cli_command: 'hermes auth login qwen',
-            status: { logged_in: false },
-          },
-          {
-            id: 'anthropic-oauth',
-            name: 'Anthropic OAuth: Required Extra Usage Credits to Use Subscription',
-            flow: 'external',
-            cli_command: 'claude setup-token --scope user:inference',
-            status: { logged_in: false },
-          },
-        ],
-      });
+      const handled = await crud.handleHttp(req, res, urlObj, p);
+      if (handled !== false) return;
     }
 
     if (req.method === 'GET' && p === '/api/fs/default-cwd') {
@@ -477,6 +454,7 @@ export async function createEphemeralGateway(opts = {}) {
     const sendRpc = (obj) => {
       if (!socket.destroyed) socket.write(encodeWsTextFrame(JSON.stringify(obj)));
     };
+    wsSenders.add(sendRpc);
     const sendNotification = (method, params) => sendRpc({ jsonrpc: '2.0', method, params });
 
     sendNotification('gateway.ready', {
@@ -507,10 +485,19 @@ export async function createEphemeralGateway(opts = {}) {
         } catch {
           continue;
         }
+        if (typeof rpc.method !== 'string' || !rpc.method) {
+          if (rpc.id !== undefined && pendingServerRequests.has(String(rpc.id))) {
+            const waiter = pendingServerRequests.get(String(rpc.id));
+            pendingServerRequests.delete(String(rpc.id));
+            waiter.resolve({ id: rpc.id, result: rpc.result, error: rpc.error });
+          }
+          continue;
+        }
         const { id, method, params = {} } = rpc;
         counts.rpcCalls.push(method);
         counts.rpcDetails.push({ method, params });
         const replyOk = (result) => sendRpc({ jsonrpc: '2.0', id, result });
+        const replyError = (code, message) => sendRpc({ jsonrpc: '2.0', id, error: { code, message } });
 
         switch (method) {
           case 'ping':
@@ -563,8 +550,8 @@ export async function createEphemeralGateway(opts = {}) {
               description: detailOverride.description || extraMatch?.description || `${gatewayTag} ${profName} description`,
               soul: detailOverride.soul || `# ${gatewayTag} SOUL (${profName})\nSpecialized instructions for ${gatewayTag}.`,
               model: {
-                provider: activeProvider,
-                default: emptyModels ? '' : (extraMatch?.model || activeModel),
+                provider: detailOverride.provider || activeProvider,
+                default: emptyModels ? '' : (detailOverride.model || extraMatch?.model || activeModel),
               },
               skills: detailOverride.skills || [
                 { name: `${gatewayTag.toLowerCase()}-skill`, enabled: true },
@@ -576,15 +563,6 @@ export async function createEphemeralGateway(opts = {}) {
                 { name: `${gatewayTag.toLowerCase()}-mcp`, enabled: true, transport: 'stdio', tool_count: 1 },
               ],
             });
-            break;
-          }
-          case 'skills.manage': {
-            const profName = String(params.profile || 'default');
-            const detailOverride = profileDetails[profName] || {};
-            const skillNames = Array.isArray(detailOverride.skills)
-              ? detailOverride.skills.map((s) => s.name)
-              : [`${gatewayTag.toLowerCase()}-skill`];
-            replyOk({ skills: { builtin: skillNames } });
             break;
           }
           case 'mcp.servers.status': {
@@ -601,9 +579,6 @@ export async function createEphemeralGateway(opts = {}) {
             replyOk({ servers });
             break;
           }
-          case 'complete.slash':
-            replyOk({ items: [] });
-            break;
           case 'complete.path': {
             const dir = normTreePath(String(params.cwd || defaultWorkspaceCwd || ''));
             const entries = workspaceDirs.get(dir) || [];
@@ -640,11 +615,15 @@ export async function createEphemeralGateway(opts = {}) {
           case 'session.resume': {
             const sid = String(params.session_id || activeSessions[0].id);
             const msgs = messagesBySession.get(sid) || [];
+            const pendingApr = Array.from(pendingServerRequests.values()).find(
+              (entry) => entry.method === 'approval' && entry.params?.session_id === sid,
+            );
             replyOk({
               session_id: sid,
               stored_session_id: sid,
               resumed: true,
-              running: false,
+              running: Boolean(pendingApr),
+              ...(pendingApr ? { pending_approval: pendingApr.params } : {}),
               message_count: msgs.length,
               messages: params.omit_messages ? [] : msgs,
             });
@@ -653,9 +632,15 @@ export async function createEphemeralGateway(opts = {}) {
           case 'session.events.since':
             replyOk({ events: [], latest_seq: 0 });
             break;
-          case 'model.options':
-            replyOk(buildModelPayload());
+          case 'model.options': {
+            const prof = typeof params.profile === 'string' && params.profile.trim() ? params.profile.trim() : 'default';
+            if (Array.isArray(opts.failProfileOptions) && opts.failProfileOptions.includes(prof) && params.explicit_only) {
+              replyError(-32000, `Profile options unavailable for ${prof}`);
+              break;
+            }
+            replyOk(crud.buildModelPayload(prof));
             break;
+          }
           case 'config.get':
             replyOk({
               model: emptyModels ? { default: '', provider: '' } : { default: activeModel, provider: activeProvider },
@@ -694,7 +679,7 @@ export async function createEphemeralGateway(opts = {}) {
               break;
             }
             if (action === 'add') {
-              const jobId = `${gatewayTag}-cron-${cronJobs.length + 1}`;
+              const jobId = `${gatewayTag}-cron-${cronJobSeq++}`;
               const createdJob = {
                 job_id: jobId,
                 name: String(params.name || jobId),
@@ -735,23 +720,6 @@ export async function createEphemeralGateway(opts = {}) {
             replyOk({ success: true });
             break;
           }
-          case 'cron.submit':
-            replyOk({
-              ok: true,
-              status: 'completed',
-              session_id: activeSessions[0]?.id || `${gatewayTag}-sess-1`,
-              admission_id: `adm_${Date.now()}`,
-            });
-            break;
-          case 'cron.status':
-            replyOk({ status: 'completed' });
-            break;
-          case 'cron.cancel':
-            replyOk({ ok: true });
-            break;
-          case 'groups.list':
-            replyOk({ rooms: [], next_offset: 0 });
-            break;
           case 'prompt.submit': {
             const sid = String(params.session_id || activeSessions[0].id);
             const promptText = String(params.text || '');
@@ -821,13 +789,17 @@ export async function createEphemeralGateway(opts = {}) {
             break;
           }
           default:
+            if (crud.handleRpc(method, params, replyOk)) break;
             replyOk({});
             break;
         }
       }
     });
 
-    socket.on('close', () => wsSockets.delete(socket));
+    socket.on('close', () => {
+      wsSockets.delete(socket);
+      wsSenders.delete(sendRpc);
+    });
   });
 
   server.on('connection', (sock) => {
@@ -874,7 +846,40 @@ export async function createEphemeralGateway(opts = {}) {
         } catch {}
       }
       wsSockets.clear();
+      wsSenders.clear();
     },
+    sendServerRequest: (method, params = {}) => {
+      const sender = Array.from(wsSenders).pop();
+      if (!sender) {
+        return Promise.reject(new Error('No active WS client connected'));
+      }
+      const reqId = `srv_req_${serverReqSeq++}`;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingServerRequests.delete(reqId);
+          reject(new Error(`Server request timeout waiting for client response: ${method}`));
+        }, 15_000);
+        pendingServerRequests.set(reqId, {
+          method,
+          params,
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+        });
+        sender({ jsonrpc: '2.0', id: reqId, method, params });
+      });
+    },
+    sendEvent: (sessionId, type, payload = {}) => {
+      for (const sender of wsSenders) {
+        sender({
+          jsonrpc: '2.0',
+          method: 'event',
+          params: { session_id: sessionId, type, payload },
+        });
+      }
+    },
+    getCrudState: () => crud.getState(),
     close: async () => {
       for (const p of activeTurnTimers.values()) clearTimeout(p.timer);
       activeTurnTimers.clear();
