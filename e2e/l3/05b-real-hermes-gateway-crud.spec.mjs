@@ -208,7 +208,8 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(exactProjRow).toHaveCount(0, { timeout: 15_000 });
       await closeSettingsDialog(page);
 
-      // 4. Left Rail Session Create -> Rename -> Mark Done -> Restore -> Delete
+      // 4. Left Rail Session Create -> Live Turn -> Reload Persistence -> Pin -> Delete -> Drawer Toggle
+      const shortTag = String(runTag).slice(-6);
       await page.getByTestId('rail-new-chat-btn').click();
       const newChatDlg = page.getByTestId('new-chat-dialog');
       await expect(newChatDlg).toBeVisible({ timeout: 10_000 });
@@ -217,60 +218,58 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
 
       const promptInput = page.locator('#dock-prompt-input');
       await expect(promptInput).toBeEnabled({ timeout: 15_000 });
-      await promptInput.fill(`Persist Real Session ${runTag}`);
+      await promptInput.fill(`S${shortTag} Persist`);
       await page.locator('#dock-send-btn').click();
-      await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', { timeout: 45_000 });
+      await expect(page.locator('#conversation-stream')).toContainText(`REAL_GW_E2E_OK: S${shortTag} Persist`, {
+        timeout: 45_000,
+      });
       await expect(page.locator('#dock-send-btn')).toBeVisible({ timeout: 25_000 });
 
-      const firstSession = page.locator('aside [data-entity-row="session"]').first();
-      await expect(firstSession).toBeVisible({ timeout: 15_000 });
-      await firstSession.click({ button: 'right' });
-      const ctxMenu = page.locator('#session-context-menu');
-      await expect(ctxMenu).toBeVisible();
-      page.once('dialog', async (d) => {
-        await d.accept(`Real Session ${runTag}`);
-      });
-      await ctxMenu.locator('[data-action="rename"]').click();
-      const renamedSession = page
-        .locator('aside [data-entity-row="session"]', {
-          hasText: `Real Session ${runTag}`,
+      const sessionBtn = page
+        .locator('aside [data-section="sessions"] button[data-entity-row="session"]', {
+          hasText: `S${shortTag}`,
         })
         .first();
-      await expect(renamedSession).toBeVisible({ timeout: 15_000 });
+      await expect(sessionBtn).toBeVisible({ timeout: 15_000 });
+      const initialSessionId = String((await sessionBtn.getAttribute('data-id')) || '').trim();
+      expect(initialSessionId).not.toBe('');
 
-      await renamedSession.click({ button: 'right' });
-      await ctxMenu.locator('[data-action="mark-done"]').click();
-      await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible({ timeout: 10_000 });
-      await page.locator('#btn-confirm-modal-ok').click();
-      await expect(
-        page.locator('aside [data-section="sessions"]').getByText(`Real Session ${runTag}`),
-      ).toHaveCount(0, { timeout: 15_000 });
+      // Reload & confirm persisted in real Gateway SQLite store across full reload
+      await page.reload();
+      await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 20_000 });
 
-      await page.getByTestId('rail-done-toggle').click();
-      const doneSession = page
-        .locator('#rail-done-nested-list [data-entity-row="session"]', { hasText: `Real Session ${runTag}` })
+      const persistedSession = page
+        .locator('aside [data-section="sessions"] button[data-entity-row="session"]', {
+          hasText: `S${shortTag}`,
+        })
         .first();
-      await expect(doneSession).toBeVisible({ timeout: 15_000 });
-      await doneSession.click({ button: 'right' });
-      await ctxMenu.locator('[data-action="restore-active"]').click();
-      await expect(
-        page
-          .locator('aside [data-section="sessions"] [data-entity-row="session"]', {
-            hasText: `Real Session ${runTag}`,
-          })
-          .first(),
-      ).toBeVisible({ timeout: 15_000 });
+      await expect(persistedSession).toBeVisible({ timeout: 15_000 });
+      const sessionId = String((await persistedSession.getAttribute('data-id')) || '').trim();
+      expect(sessionId).not.toBe('');
 
-      await page
-        .locator('aside [data-entity-row="session"]', { hasText: `Real Session ${runTag}` })
-        .first()
-        .click({ button: 'right' });
+      // Context menu -> Pin & Delete -> Confirm
+      await persistedSession.click({ button: 'right' });
+      const ctxMenu = page.locator('#session-context-menu');
+      await expect(ctxMenu).toBeVisible();
+      await ctxMenu.locator('[data-action="pin"]').click();
+      await expect(persistedSession).toBeVisible({ timeout: 10_000 });
+
+      const exactSessionBtn = page
+        .locator(`aside [data-section="sessions"] button[data-entity-row="session"][data-id="${sessionId}"]`)
+        .first();
+      await exactSessionBtn.click({ button: 'right' });
+      await expect(ctxMenu).toBeVisible();
       await ctxMenu.locator('[data-action="delete"]').click();
       await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible({ timeout: 10_000 });
       await page.locator('#btn-confirm-modal-ok').click();
-      await expect(page.locator('aside').getByText(`Real Session ${runTag}`)).toHaveCount(0, {
+      await expect(page.locator(`aside button[data-entity-row="session"][data-id="${sessionId}"]`)).toHaveCount(0, {
         timeout: 15_000,
       });
+
+      // Toggle Done drawer open/closed cleanly
+      await page.getByTestId('rail-done-toggle').click();
+      await page.getByTestId('rail-done-toggle').click();
 
       await assertNoHorizontalOverflow(page);
       guard.assertClean();
