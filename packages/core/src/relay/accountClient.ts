@@ -18,8 +18,14 @@ export interface RelayAccountDevice {
   readonly instanceId: string;
   readonly clientPubKeyHex: string;
   readonly label: string;
+  readonly platform?: string | null;
+  readonly appVersion?: string | null;
+  readonly osMajor?: string | null;
   readonly revokedAtMs: number | null;
   readonly revocationEpoch: number;
+  readonly revokedReason?: string | null;
+  readonly lastSeenMs?: number | null;
+  readonly createdAtMs?: number | null;
 }
 
 export interface RelayUsageSummary {
@@ -318,6 +324,9 @@ export interface RelayAccountClient {
     clientPubKeyHex: string;
     label: string;
     deviceId?: string;
+    platform?: string;
+    appVersion?: string;
+    osMajor?: string;
   }): Promise<{ ok: boolean; device: RelayAccountDevice }>;
   revokeDevice(input: {
     controlPlaneUrl?: string;
@@ -611,6 +620,9 @@ export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): R
           ...(input.deviceId ? { device_id: input.deviceId } : {}),
           client_pub_key_hex: input.clientPubKeyHex,
           label: input.label,
+          ...(input.platform ? { platform: input.platform } : {}),
+          ...(input.appVersion ? { app_version: input.appVersion } : {}),
+          ...(input.osMajor ? { os_major: input.osMajor } : {}),
         },
       });
     },

@@ -41,8 +41,24 @@ const RELAY_TRANSIENT_AUTH_PATTERN =
 const AUTH_ERROR_PATTERN =
   /\b40[13]\b|\bDEVICE_REVOKED\b|unauthorized|forbidden|invalid credentials|invalid password|missing (?:username|password|credentials)|auth(?:entication)? failed|authentication|认证失败|鉴权失败|密码错误|用户名或密码|用户名与密码|缺少用户名|缺少密码|必须输入用户名|安全拦截|未下发\s*WebSocket\s*凭证|未下发会话\s*Cookie/i;
 
+const RELAY_DEVICE_IDENTITY_ERROR_PATTERN =
+  /\b(?:DEVICE_ID_CONFLICT|PUBKEY_REVOKED|SESSION_DEVICE_MISMATCH|DEVICE_NOT_AUTHORIZED|DEVICE_PUBKEY_MISMATCH|DEVICE_REVOKED|RELAY_NOT_ENROLLED)\b|gwPubKey mismatch/i;
+
 const CONFIG_ERROR_PATTERN =
   /invalid url|请先填写网关地址|未配置网关地址|网关地址无效|地址格式|url 格式/i;
+
+/**
+ * 判定是否为中继设备身份/密钥/授权类不可自动恢复错误（应停止退避重试循环并引导“重新授权本设备”）。
+ */
+export function isRelayDeviceIdentityError(
+  message?: string,
+  statusCode?: number,
+): boolean {
+  if (statusCode === 409) return true;
+  const text = typeof message === 'string' ? message.trim() : '';
+  if (!text) return false;
+  return /\b409\b/.test(text) || RELAY_DEVICE_IDENTITY_ERROR_PATTERN.test(text);
+}
 
 /**
  * 判定是否为单活设备被挤下线（`4009 SESSION_DISPLACED`）：应停用自动重连但不擦除已钉住的网关公钥或凭据。
@@ -64,7 +80,13 @@ export function classifyConnectionError(
   if (text && RELAY_TRANSIENT_AUTH_PATTERN.test(text)) {
     return 'transient';
   }
-  if (statusCode === 401 || statusCode === 403 || statusCode === 4003 || isRelaySessionDisplacedError(text, statusCode)) {
+  if (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    statusCode === 4003 ||
+    isRelaySessionDisplacedError(text, statusCode) ||
+    isRelayDeviceIdentityError(text, statusCode)
+  ) {
     return 'auth';
   }
   if (!text) {

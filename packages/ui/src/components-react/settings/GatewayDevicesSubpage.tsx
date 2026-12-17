@@ -1,10 +1,14 @@
 import * as React from 'react';
-import { ChevronDown, ChevronLeft, Laptop, RefreshCw, Smartphone } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Globe, Laptop, RefreshCw, Smartphone } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import type { RelayAccountSnapshot, RelayDeviceView } from './settingsModel.js';
+import {
+  groupRelayDevices,
+  type RelayAccountSnapshot,
+  type RelayDeviceGroupView,
+} from './settingsModel.js';
 
 export interface GatewayDevicesSubpageProps {
   relayAccount: RelayAccountSnapshot;
@@ -53,14 +57,16 @@ export function GatewayDevicesSubpage({
   onRefreshDevices,
   onRevokeDevice,
 }: GatewayDevicesSubpageProps): React.ReactElement {
-  const [confirmDevice, setConfirmDevice] = React.useState<RelayDeviceView | null>(null);
+  const [confirmDevice, setConfirmDevice] = React.useState<RelayDeviceGroupView | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [revokedExpanded, setRevokedExpanded] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const devices = relayAccount.devices ?? [];
-  const activeDevices = devices.filter((d) => d.revokedAtMs === null || d.revokedAtMs === undefined);
-  const revokedDevices = devices.filter((d) => d.revokedAtMs !== null && d.revokedAtMs !== undefined);
+  const { active: activeDevices, revoked: revokedDevices } = React.useMemo(
+    () => groupRelayDevices(devices, relayAccount.instances ?? []),
+    [devices, relayAccount.instances],
+  );
 
   const handleConfirmRevoke = async (): Promise<void> => {
     if (!confirmDevice || busy) return;
@@ -88,20 +94,26 @@ export function GatewayDevicesSubpage({
     }
   };
 
-  const renderDeviceRow = (dev: RelayDeviceView, isRevoked: boolean): React.ReactElement => {
+  const renderDeviceRow = (dev: RelayDeviceGroupView, isRevoked: boolean): React.ReactElement => {
     const isCurrent = dev.deviceId === relayAccount.deviceId;
     const labelStr = dev.label || dev.deviceId;
-    const isMobileDev = MOBILE_LABEL_REGEX.test(labelStr);
+    const plat = (dev.platform || '').trim().toLowerCase();
+    const isMobileDev = plat ? plat === 'ios' || plat === 'android' || plat === 'mobile' : MOBILE_LABEL_REGEX.test(labelStr);
+    const isWebDev = plat === 'web';
     const lastSeenText = formatLastSeen(dev.lastSeenMs);
+    const gatewaysText = dev.instanceNames.length > 0 ? dev.instanceNames.join(', ') : '';
     return (
       <div
-        key={`${dev.instanceId ?? 'acct'}:${dev.deviceId}`}
+        key={dev.deviceId}
+        data-testid={`cloud-device-group-${dev.deviceId}`}
         className={`flex items-start justify-between gap-4 py-3${isRevoked ? ' opacity-70' : ''}`}
       >
         <div className="min-w-0 flex flex-col gap-1">
           <span className="inline-flex flex-wrap items-center gap-2 text-body text-foreground">
             {isMobileDev ? (
               <Smartphone size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            ) : isWebDev ? (
+              <Globe size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
             ) : (
               <Laptop size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
             )}
@@ -110,10 +122,10 @@ export function GatewayDevicesSubpage({
             {isRevoked ? <Badge variant="destructive">{t('settings.cloudDeviceRevokedBadge')}</Badge> : null}
           </span>
           <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-            {dev.instanceId ? <span className="font-code">{dev.instanceId}</span> : null}
+            {gatewaysText ? <span>{t('settings.cloudDeviceGatewaysLabel', { gateways: gatewaysText })}</span> : null}
             {lastSeenText ? (
               <span className="tabular-nums">
-                {dev.instanceId ? '· ' : ''}
+                {gatewaysText ? '· ' : ''}
                 {t('settings.cloudDeviceLastSeen', { time: lastSeenText })}
               </span>
             ) : null}

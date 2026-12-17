@@ -172,11 +172,12 @@ test('DesktopRelayAccountService persists client identity & session in SecretSto
 
   const initial = await svc.getStatus();
   assert.equal(initial.loggedIn, false);
-  assert.equal(initial.clientPubKeyHex.length, 64);
+  assert.equal(initial.deviceId, '');
 
   const loginRes = await svc.login({ email: 'u@test.com', password: 'pw' });
   assert.equal(loginRes.ok, true);
   assert.equal(loginRes.status.loggedIn, true);
+  assert.match(loginRes.status.deviceId, /^[0-9a-f]{24}$/);
   assert.equal(loginRes.status.instances.length, 1);
 
   const conn = await svc.connectInstance({ instanceId: 'inst_demo' });

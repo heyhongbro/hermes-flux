@@ -447,11 +447,11 @@ test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP
     relayTransportFactory,
   });
 
-  // 1. Initial status is logged out with generated device identity persisted in isolated relay-secrets.json
+  // 1. Initial status is logged out with empty device identity before sign-in
   const initStatus = await bridge.relayGetAccountStatus();
   assert.equal(initStatus.loggedIn, false);
-  assert.match(initStatus.deviceId, /^dev_[0-9a-f]{12}$/);
-  assert.ok(filesystem.files.has('relay-secrets.json'));
+  assert.equal(initStatus.deviceId, '');
+  assert.equal(initStatus.clientPubKeyHex, '');
   assert.equal(filesystem.files.has('gateway-secrets.json'), false);
 
   // 2. Public secret APIs refuse relay:* keys and filter them from listing
@@ -760,8 +760,8 @@ test('Mobile Relay runtime prefers NativeSecureStoragePlugin over sandbox file a
   });
   assert.equal(runtimeWithNative.secretStorageBackend, 'native_secure');
   const st = await runtimeWithNative.accountService.getStatus();
-  assert.ok(st.deviceId.startsWith('dev_'));
-  assert.ok(nativeStoreMap.has('relay:client-identity:v1'));
+  assert.equal(st.loggedIn, false);
+  assert.equal(st.deviceId, '');
   assert.equal(filesystem.files.has('DATA:relay-secrets.json'), false);
 
   const runtimeFallback = createMobileRelayRuntime({

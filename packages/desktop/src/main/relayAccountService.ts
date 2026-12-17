@@ -36,8 +36,28 @@ import type { DesktopRelayHostBridge } from './relayHostBridge.js';
 import type { SecretStore } from './secretStore.js';
 
 const RELAY_IDENTITY_SECRET_KEY = 'relay:client-identity:v1';
+const RELAY_IDENTITY_V2_PREFIX = 'relay:client-identity:v2:';
 const RELAY_SESSION_SECRET_KEY = 'relay:account-session:v1';
 const RELAY_PINNED_GW_KEYS_SECRET_KEY = 'relay:pinned-gw-keys:v1';
+
+const EMPTY_LOGGED_OUT_IDENTITY: StoredClientIdentity = {
+  deviceId: '',
+  privKeyHex: '',
+  pubKeyHex: '',
+};
+
+function resolveDesktopOsLabel(platform: string): string {
+  switch (platform) {
+    case 'darwin':
+      return 'macOS';
+    case 'win32':
+      return 'Windows';
+    case 'web':
+      return 'Web';
+    default:
+      return 'Linux';
+  }
+}
 
 function resolveDefaultControlPlaneUrl(): string {
   const override = (process.env.FLUX_RELAY_CONTROL_PLANE_URL || '').trim();
@@ -55,6 +75,8 @@ export interface RelayConnectResult {
   readonly popId?: string;
   readonly regionId?: string;
   readonly error?: string;
+  readonly code?: string;
+  readonly status?: number;
 }
 
 export interface RelayRpcEventPayload {
@@ -121,6 +143,7 @@ export interface DesktopRelayAccountService {
   revokeDevice(input: {
     deviceId: string;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  reauthorizeThisDevice(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   logout(): Promise<{ ok: boolean }>;
   refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   connectInstance(input: {
@@ -165,41 +188,82 @@ export function createDesktopRelayAccountService(deps: {
   accountClient?: RelayAccountClient;
   transportFactory?: BinaryWsTransportFactory;
   hostname?: string;
+  platform?: string;
+  labelSuffix?: string;
   appVersion?: string;
   solveOtpChallenge?: OtpChallengeSolver;
 }): DesktopRelayAccountService {
   const accountClient = deps.accountClient ?? createRelayAccountClient();
   const transportFactory = deps.transportFactory ?? createNodeBinaryWsTransport;
-  const deviceLabel = (deps.hostname ?? os.hostname()) || 'hermes-desktop';
+  const effectivePlatform = deps.platform?.trim() || process.platform;
+  const osLabel = deps.labelSuffix?.trim() || resolveDesktopOsLabel(effectivePlatform);
+  const hostBase = (deps.hostname ?? os.hostname())?.trim() || 'hermes-desktop';
+  const deviceLabel = `${hostBase} (${osLabel})`;
+  const osMajor = os.release().split('.')[0] || undefined;
   const rpcSockets = new Map<number, IRpcSocket>();
   const rpcSocketInstances = new Map<number, string>();
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
   let nextSocketId = 1;
 
-  async function ensureClientIdentity(): Promise<StoredClientIdentity> {
-    const store = deps.getSecretStore();
-    const existing = parseJsonSafe<StoredClientIdentity>(
-      await store.getSecret(RELAY_IDENTITY_SECRET_KEY),
+  function isValidStoredIdentity(candidate: StoredClientIdentity | null): candidate is StoredClientIdentity {
+    return Boolean(
+      candidate &&
+        typeof candidate.deviceId === 'string' &&
+        candidate.deviceId.trim().length > 0 &&
+        typeof candidate.privKeyHex === 'string' &&
+        candidate.privKeyHex.length === 64 &&
+        typeof candidate.pubKeyHex === 'string' &&
+        candidate.pubKeyHex.length === 64,
     );
-    if (
-      existing &&
-      typeof existing.deviceId === 'string' &&
-      typeof existing.privKeyHex === 'string' &&
-      existing.privKeyHex.length === 64 &&
-      typeof existing.pubKeyHex === 'string' &&
-      existing.pubKeyHex.length === 64
-    ) {
-      return existing;
-    }
+  }
+
+  async function generateFreshIdentity(): Promise<StoredClientIdentity> {
     const kp = await generateX25519KeyPairRaw();
-    const created: StoredClientIdentity = {
-      deviceId: `dev_${crypto.randomBytes(6).toString('hex')}`,
+    return {
+      deviceId: crypto.randomBytes(12).toString('hex'),
       privKeyHex: bytesToHex(kp.privateKeyRaw),
       pubKeyHex: bytesToHex(kp.publicKeyRaw),
     };
-    await store.setSecret(RELAY_IDENTITY_SECRET_KEY, JSON.stringify(created));
+  }
+
+  async function ensureClientIdentityForUser(
+    userId: string,
+    overview?: { devices?: readonly { deviceId: string; clientPubKeyHex: string; revokedAtMs: number | null }[] },
+  ): Promise<StoredClientIdentity> {
+    const store = deps.getSecretStore();
+    const v2Key = `${RELAY_IDENTITY_V2_PREFIX}${userId}`;
+    const existingV2 = parseJsonSafe<StoredClientIdentity>(await store.getSecret(v2Key));
+    if (isValidStoredIdentity(existingV2)) {
+      return existingV2;
+    }
+    if (overview && Array.isArray(overview.devices)) {
+      const legacyV1 = parseJsonSafe<StoredClientIdentity>(await store.getSecret(RELAY_IDENTITY_SECRET_KEY));
+      if (isValidStoredIdentity(legacyV1)) {
+        const legacyPub = legacyV1.pubKeyHex.trim().toLowerCase();
+        const ownsLegacyActive = overview.devices.some(
+          (d) =>
+            d.revokedAtMs === null &&
+            (d.deviceId === legacyV1.deviceId || d.clientPubKeyHex.trim().toLowerCase() === legacyPub),
+        );
+        if (ownsLegacyActive) {
+          await store.setSecret(v2Key, JSON.stringify(legacyV1));
+          return legacyV1;
+        }
+      }
+    }
+    const created = await generateFreshIdentity();
+    await store.setSecret(v2Key, JSON.stringify(created));
     return created;
+  }
+
+  async function readIdentityIfPresentForUser(userId?: string): Promise<StoredClientIdentity> {
+    if (!userId) return EMPTY_LOGGED_OUT_IDENTITY;
+    const store = deps.getSecretStore();
+    const existingV2 = parseJsonSafe<StoredClientIdentity>(
+      await store.getSecret(`${RELAY_IDENTITY_V2_PREFIX}${userId}`),
+    );
+    return isValidStoredIdentity(existingV2) ? existingV2 : EMPTY_LOGGED_OUT_IDENTITY;
   }
 
   async function readStoredSession(): Promise<StoredAccountSession | null> {
@@ -334,12 +398,11 @@ export function createDesktopRelayAccountService(deps: {
 
   async function buildStatusFromSession(
     session: StoredAccountSession | null,
-    identity: StoredClientIdentity,
   ): Promise<RelayAccountStatusView> {
     if (!session) {
       return buildCachedRelayAccountStatus({
         session: null,
-        identity,
+        identity: EMPTY_LOGGED_OUT_IDENTITY,
         cache: null,
         defaultControlPlaneUrl: resolveDefaultControlPlaneUrl(),
       });
@@ -349,6 +412,7 @@ export function createDesktopRelayAccountService(deps: {
         controlPlaneUrl: session.controlPlaneUrl,
         sessionToken: session.sessionToken,
       });
+      const identity = await ensureClientIdentityForUser(session.userId, me);
       const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
         identity,
@@ -361,13 +425,16 @@ export function createDesktopRelayAccountService(deps: {
         await clearStoredSession();
         return buildCachedRelayAccountStatus({
           session: null,
-          identity,
+          identity: EMPTY_LOGGED_OUT_IDENTITY,
           cache: null,
           defaultControlPlaneUrl: session.controlPlaneUrl,
         });
       }
       const msg = err instanceof Error ? err.message : String(err);
-      const cache = await readStoredAccountCache();
+      const [cache, identity] = await Promise.all([
+        readStoredAccountCache(),
+        readIdentityIfPresentForUser(session.userId),
+      ]);
       return buildOfflineRelayAccountStatus({
         session,
         identity,
@@ -398,12 +465,11 @@ export function createDesktopRelayAccountService(deps: {
     rawControlPlaneUrl: string | undefined,
     authenticate: (controlPlaneUrl: string) => Promise<RelayLoginResult>,
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
-    const identity = await ensureClientIdentity();
     try {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl ?? resolveDefaultControlPlaneUrl());
       const loginRes = await authenticate(controlPlaneUrl);
       const session = await saveAccountSession(controlPlaneUrl, loginRes);
-      const status = await buildStatusFromSession(session, identity);
+      const status = await buildStatusFromSession(session);
       return { ok: true, status };
     } catch (err) {
       return {
@@ -426,16 +492,13 @@ export function createDesktopRelayAccountService(deps: {
   async function runAuthenticatedStatusMutation(
     mutate: (session: StoredAccountSession) => Promise<void>,
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
-    const [identity, session] = await Promise.all([
-      ensureClientIdentity(),
-      readStoredSession(),
-    ]);
+    const session = await readStoredSession();
     if (!session) {
       return { ok: false, error: 'Relay account not logged in' };
     }
     try {
       await mutate(session);
-      const status = await buildStatusFromSession(session, identity);
+      const status = await buildStatusFromSession(session);
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     } catch (err) {
       return handleAuthMutationError(err);
@@ -451,11 +514,11 @@ export function createDesktopRelayAccountService(deps: {
 
   return {
     async getCachedStatus() {
-      const [identity, session, cache] = await Promise.all([
-        ensureClientIdentity(),
+      const [session, cache] = await Promise.all([
         readStoredSession(),
         readStoredAccountCache(),
       ]);
+      const identity = await readIdentityIfPresentForUser(session?.userId);
       return buildCachedRelayAccountStatus({
         session,
         identity,
@@ -465,11 +528,8 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     async getStatus() {
-      const [identity, session] = await Promise.all([
-        ensureClientIdentity(),
-        readStoredSession(),
-      ]);
-      return buildStatusFromSession(session, identity);
+      const session = await readStoredSession();
+      return buildStatusFromSession(session);
     },
 
     async login(input) {
@@ -606,8 +666,7 @@ export function createDesktopRelayAccountService(deps: {
           endpoints: input.endpoints,
           routePolicy: input.routePolicy,
         });
-        const identity = await ensureClientIdentity();
-        const status = await buildStatusFromSession(session, identity);
+        const status = await buildStatusFromSession(session);
         return { ok: true, instanceId: upserted.instanceId, status };
       } catch (err) {
         return handleAuthMutationError(err);
@@ -658,20 +717,65 @@ export function createDesktopRelayAccountService(deps: {
       return { ok: true };
     },
 
+    async reauthorizeThisDevice() {
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in' };
+      }
+      for (const sock of rpcSockets.values()) {
+        try {
+          sock.close(1000, 'reauthorize');
+        // gate-degrade: 关闭重授权前旧 RPC socket 的清理异常不阻断重新授权
+        } catch {
+          // ignore close error
+        }
+      }
+      rpcSockets.clear();
+      rpcSocketInstances.clear();
+      activePopMeta.clear();
+      connectingByInstance.clear();
+      deps.relayBridge.disposeAll();
+      try {
+        const fresh = await generateFreshIdentity();
+        await deps.getSecretStore().setSecret(
+          `${RELAY_IDENTITY_V2_PREFIX}${session.userId}`,
+          JSON.stringify(fresh),
+        );
+        const me = await accountClient.getMe({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+        });
+        for (const inst of me.instances) {
+          if (inst.hasRelay === false) continue;
+          await accountClient
+            .authorizeDevice({
+              controlPlaneUrl: session.controlPlaneUrl,
+              sessionToken: session.sessionToken,
+              instanceId: inst.instanceId,
+              deviceId: fresh.deviceId,
+              clientPubKeyHex: fresh.pubKeyHex,
+              label: deviceLabel,
+              platform: effectivePlatform,
+              ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+              ...(osMajor ? { osMajor } : {}),
+            })
+            .catch(() => {});
+        }
+        const status = await buildStatusFromSession(session);
+        return { ok: true, status };
+      } catch (err) {
+        return handleAuthMutationError(err);
+      }
+    },
+
     async refreshInstances() {
-      const [identity, session] = await Promise.all([
-        ensureClientIdentity(),
-        readStoredSession(),
-      ]);
-      const status = await buildStatusFromSession(session, identity);
+      const session = await readStoredSession();
+      const status = await buildStatusFromSession(session);
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     },
 
     async connectInstance(input) {
-      const [identity, session] = await Promise.all([
-        ensureClientIdentity(),
-        readStoredSession(),
-      ]);
+      const session = await readStoredSession();
       if (!session) {
         return { ok: false, error: 'Relay account not logged in' };
       }
@@ -698,19 +802,24 @@ export function createDesktopRelayAccountService(deps: {
 
       const task = (async (): Promise<RelayConnectResult> => {
         try {
+          let meOverview: Awaited<ReturnType<RelayAccountClient['getMe']>> | undefined;
+          let identity = await readIdentityIfPresentForUser(session.userId);
           let gwPubKeyHex = input.gwPubKeyHex?.trim() || '';
           let remoteKeyEpoch = input.keyEpoch;
-          if (!gwPubKeyHex) {
-            const me = await accountClient.getMe({
+          if (!gwPubKeyHex || !identity.deviceId) {
+            meOverview = await accountClient.getMe({
               controlPlaneUrl: session.controlPlaneUrl,
               sessionToken: session.sessionToken,
             });
-            const found = me.instances.find((i) => i.instanceId.trim().toLowerCase() === normId);
-            if (!found) {
-              return { ok: false, error: `Gateway instance not found: ${input.instanceId}` };
+            identity = await ensureClientIdentityForUser(session.userId, meOverview);
+            if (!gwPubKeyHex) {
+              const found = meOverview.instances.find((i) => i.instanceId.trim().toLowerCase() === normId);
+              if (!found) {
+                return { ok: false, error: `Gateway instance not found: ${input.instanceId}`, code: 'RELAY_NOT_ENROLLED' };
+              }
+              gwPubKeyHex = found.gwPubKeyHex;
+              if (remoteKeyEpoch === undefined) remoteKeyEpoch = found.keyEpoch ?? 1;
             }
-            gwPubKeyHex = found.gwPubKeyHex;
-            if (remoteKeyEpoch === undefined) remoteKeyEpoch = found.keyEpoch ?? 1;
           }
 
           const normGwHex = gwPubKeyHex.trim().toLowerCase();
@@ -747,6 +856,9 @@ export function createDesktopRelayAccountService(deps: {
             deviceId: identity.deviceId,
             clientPubKeyHex: identity.pubKeyHex,
             label: input.label?.trim() || deviceLabel,
+            platform: effectivePlatform,
+            ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+            ...(osMajor ? { osMajor } : {}),
           });
 
           const assign = await accountClient.assignClientTicket({
@@ -796,9 +908,13 @@ export function createDesktopRelayAccountService(deps: {
           if (isUnauthorizedRelayError(err)) {
             await clearStoredSession();
           }
+          const code = err instanceof RelayAccountError ? err.code : undefined;
+          const status = err instanceof RelayAccountError ? err.status : undefined;
           return {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
+            ...(code ? { code } : {}),
+            ...(typeof status === 'number' ? { status } : {}),
           };
         }
       })().finally(() => {

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { isRelaySyntheticUrl, parseRelaySyntheticOrigin } from '@hermes-flux/core';
 
 const WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -112,7 +113,9 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
         const svc = createDesktopRelayAccountService({
           relayBridge,
           getSecretStore: () => storeAdapter,
-          hostname: 'hermes-browser-live',
+          hostname: os.hostname() || 'hermes-browser-live',
+          platform: 'web',
+          labelSuffix: 'Web',
         });
         return { relayBridge, svc };
       })();
@@ -181,6 +184,9 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
           return true;
         case '/__relay/revoke-device':
           sendJson(await svc.revokeDevice(body || {}));
+          return true;
+        case '/__relay/reauthorize-device':
+          sendJson(await svc.reauthorizeThisDevice());
           return true;
         case '/__relay/logout':
           sendJson(await svc.logout());

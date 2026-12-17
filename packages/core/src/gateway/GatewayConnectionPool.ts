@@ -23,6 +23,7 @@
 import { GroupRoomStore } from '../group/groupService.js';
 import type { GroupLogPollerManager } from '../group/groupLogPollerManager.js';
 import { createLogger } from '../log/logger.js';
+import { isRelaySyntheticUrl } from '../relay/origin.js';
 import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
@@ -230,7 +231,7 @@ export class GatewayConnectionPool {
       }
       return this.options.executeRestProxy(targetSlot.gatewayId, targetSlot.config, {
         ...request,
-        baseUrl: targetSlot.activeEndpointUrl || targetSlot.config.url,
+        baseUrl: this.resolveAllowedRestBaseUrl(targetSlot),
         ticket: request.ticket ?? targetSlot.ticket,
       });
     };
@@ -288,21 +289,29 @@ export class GatewayConnectionPool {
   ): boolean {
     const record = this.slots.get(gatewayId);
     if (!record) return false;
-    const prevOrigin = normalizeGatewayOriginUrl(record.slot.config.url);
-    const wasEnabled = record.slot.config.enabled !== false;
-    record.slot.config = { ...record.slot.config, ...patch };
+    const prevConfig = record.slot.config;
+    const prevOrigin = normalizeGatewayOriginUrl(prevConfig.url);
+    const prevPolicy = prevConfig.routePolicy ?? 'auto';
+    const prevEndpointsJson = JSON.stringify(prevConfig.endpoints ?? []);
+    const wasEnabled = prevConfig.enabled !== false;
+    record.slot.config = { ...prevConfig, ...patch };
     if (patch.installId !== undefined) {
       record.slot.installId = patch.installId;
     }
     const nextOrigin = normalizeGatewayOriginUrl(record.slot.config.url);
+    const nextPolicy = record.slot.config.routePolicy ?? 'auto';
+    const nextEndpointsJson = JSON.stringify(record.slot.config.endpoints ?? []);
     const urlChanged = patch.url !== undefined && nextOrigin !== prevOrigin;
+    const routeChanged =
+      (patch.routePolicy !== undefined && nextPolicy !== prevPolicy) ||
+      (patch.endpoints !== undefined && nextEndpointsJson !== prevEndpointsJson);
     const disabledNow = patch.enabled === false && (wasEnabled || record.slot.connected || record.coldStartTimer !== null);
-    if (urlChanged || disabledNow) {
+    if (urlChanged || routeChanged || disabledNow) {
       this.clearColdStartTimer(record);
       record.coldStartAttempt = 0;
       record.inFlightAuthStartedAt = 0;
       record.slot.ticket = undefined;
-      if (urlChanged) {
+      if (urlChanged || routeChanged) {
         record.slot.activeRouteKind = undefined;
         record.slot.activeEndpointUrl = undefined;
       }
@@ -410,9 +419,7 @@ export class GatewayConnectionPool {
         if (auth.activeRouteKind) slot.activeRouteKind = auth.activeRouteKind;
         if (auth.activeEndpointUrl !== undefined) slot.activeEndpointUrl = auth.activeEndpointUrl;
       }
-      wsUrl = this.options.resolveWsUrl
-        ? this.options.resolveWsUrl(slot.config, slot.ticket)
-        : buildSlotDefaultWsUrl(slot.config.url, slot.ticket);
+      wsUrl = this.resolveSlotWsUrl(slot);
     }
 
     if (!wsUrl) {
@@ -755,9 +762,7 @@ export class GatewayConnectionPool {
           slot.client.updateTimeouts(resolvedTimeouts);
         }
       }
-      const nextUrl = this.options.resolveWsUrl
-        ? this.options.resolveWsUrl(slot.config, slot.ticket)
-        : buildSlotDefaultWsUrl(slot.config.url, slot.ticket);
+      const nextUrl = this.resolveSlotWsUrl(slot);
       return nextUrl || null;
     };
     const currentSlot = this.slots.get(gatewayId)?.slot;
@@ -806,8 +811,9 @@ export class GatewayConnectionPool {
       const restProxyFn = this.options.executeRestProxy;
       client.setRestFallbackHandler(async (path: string, opts?: RestFallbackOptions) => {
         const slot = this.slots.get(gatewayId)?.slot;
+        const resolvedBaseUrl = slot ? this.resolveAllowedRestBaseUrl(slot) : config.url;
         return restProxyFn(gatewayId, slot ? slot.config : config, {
-          baseUrl: slot?.activeEndpointUrl || (slot ? slot.config.url : config.url),
+          baseUrl: resolvedBaseUrl,
           path,
           method: opts?.method,
           ticket: slot?.ticket,
@@ -817,6 +823,37 @@ export class GatewayConnectionPool {
       });
     }
     return client;
+  }
+
+  private resolveSlotWsUrl(slot: GatewayRuntimeSlot): string {
+    if (this.options.resolveWsUrl) {
+      return this.options.resolveWsUrl(slot.config, slot.ticket) || '';
+    }
+    const candidate = slot.activeEndpointUrl || slot.config.url;
+    const policy = slot.config.routePolicy ?? 'auto';
+    if (policy === 'relay-only' && !isRelaySyntheticUrl(candidate)) {
+      return '';
+    }
+    if (policy === 'direct-only' && isRelaySyntheticUrl(candidate)) {
+      return '';
+    }
+    return buildSlotDefaultWsUrl(candidate, slot.ticket);
+  }
+
+  private resolveAllowedRestBaseUrl(slot: GatewayRuntimeSlot): string {
+    const policy = slot.config.routePolicy ?? 'auto';
+    const candidate = slot.activeEndpointUrl || slot.config.url;
+    if (policy === 'relay-only' && !isRelaySyntheticUrl(candidate)) {
+      throw new Error(
+        `REST proxy forbidden for gateway "${slot.gatewayId}" under relay-only policy without active relay route`,
+      );
+    }
+    if (policy === 'direct-only' && isRelaySyntheticUrl(candidate)) {
+      throw new Error(
+        `REST proxy forbidden for gateway "${slot.gatewayId}" under direct-only policy on relay URL`,
+      );
+    }
+    return candidate;
   }
 
   private rebindSlotClient(

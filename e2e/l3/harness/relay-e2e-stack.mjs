@@ -558,9 +558,10 @@ export async function startMultiRelayE2EStack(opts = {}) {
 
   const pops = await Promise.all(instanceSpecs.map((spec) => startRelayInstancePop(spec)));
   const byInstanceId = new Map(pops.map((p) => [p.instanceId.toLowerCase(), p]));
-  const cpStats = { logins: 0, otpRequests: [] };
+  const cpStats = { logins: 0, deviceAuthCalls: 0, otpRequests: [] };
   const userId = 'usr_relay_e2e';
   const sessions = new Set();
+  let forcedConflictDeviceIds = new Set();
 
   const cpServer = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
@@ -690,18 +691,35 @@ export async function startMultiRelayE2EStack(opts = {}) {
 
     const authDevMatch = /^\/v1\/instances\/([^/]+)\/devices$/.exec(p);
     if (req.method === 'POST' && authDevMatch) {
+      cpStats.deviceAuthCalls += 1;
       const targetId = decodeURIComponent(authDevMatch[1]).toLowerCase();
       const target = byInstanceId.get(targetId) ?? pops[0];
       const body = await readJsonReqBody(req);
       const pubHex = String(body.client_pub_key_hex || '').trim().toLowerCase();
+      const reqDevId = String(body.device_id || `dev_${crypto.randomBytes(6).toString('hex')}`);
+      if (forcedConflictDeviceIds.has(reqDevId)) {
+        return send(409, { error: 'DEVICE_ID_CONFLICT', code: 'DEVICE_ID_CONFLICT' });
+      }
+      const existingById = [...target.authorizedClients.values()].find(
+        (d) => d.deviceId === reqDevId && d.revokedAtMs === null,
+      );
+      if (existingById && existingById.clientPubKeyHex !== pubHex) {
+        return send(409, { error: 'DEVICE_ID_CONFLICT', code: 'DEVICE_ID_CONFLICT' });
+      }
       const dev = {
-        deviceId: String(body.device_id || `dev_${crypto.randomBytes(6).toString('hex')}`),
+        deviceId: reqDevId,
         userId,
         instanceId: target.instanceId,
         clientPubKeyHex: pubHex,
         label: String(body.label || 'e2e-client'),
+        ...(typeof body.platform === 'string' && body.platform.trim() ? { platform: body.platform.trim() } : {}),
+        ...(typeof body.app_version === 'string' && body.app_version.trim()
+          ? { appVersion: body.app_version.trim() }
+          : {}),
+        ...(typeof body.os_major === 'string' && body.os_major.trim() ? { osMajor: body.os_major.trim() } : {}),
         revokedAtMs: null,
         revocationEpoch: 0,
+        lastSeenMs: Date.now(),
       };
       target.authorizedClients.set(pubHex, dev);
       return send(200, { ok: true, device: dev });
@@ -790,6 +808,7 @@ export async function startMultiRelayE2EStack(opts = {}) {
       }
       return {
         logins: cpStats.logins,
+        deviceAuthCalls: cpStats.deviceAuthCalls,
         assigns,
         noiseHandshakes,
         httpRequests,
@@ -798,6 +817,12 @@ export async function startMultiRelayE2EStack(opts = {}) {
         otpRequests: [...cpStats.otpRequests],
         byInstance,
       };
+    },
+    seedDeviceIdConflict: (deviceId) => {
+      if (deviceId) forcedConflictDeviceIds.add(String(deviceId));
+    },
+    clearDeviceIdConflicts: () => {
+      forcedConflictDeviceIds.clear();
     },
     close: async () => {
       cpServer.closeAllConnections?.();
