@@ -15,7 +15,7 @@
  */
 
 /** 网关 `desktop` 字段中，桌面端不应出现在补全列表的取值。 */
-const HIDDEN_DESKTOP_MARKS = new Set(['hidden', 'terminal']);
+const HIDDEN_DESKTOP_MARKS = new Set(['hidden', 'terminal', 'messaging']);
 
 /**
  * 桌面端不适用的 TUI 专属/冗余命令黑名单。
@@ -128,9 +128,18 @@ export const UNIVERSAL_DESKTOP_EXCLUDED = new Set<string>([
   'reset',
   'undo',
   'rollback',
+  'rewind',
+  'retry',
   'fork',
   'branch',
   'branch_whole',
+  'handoff',
+  'backup',
+  'prompt',
+  'compose',
+  'agents',
+  'tasks',
+  'mcp',
   // 帮助与状态（/help 产生 1.3 万字符终端文本塞进 5 秒微型通知条导致截断溢出；/status 已有顶栏及 ContextGauge）
   'help',
   'status',

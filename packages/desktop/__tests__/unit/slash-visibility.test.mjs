@@ -14,9 +14,11 @@ import {
 } from '../../dist/renderer/slashVisibility.mjs';
 
 test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
-  await t.test('terminal 与 hidden 在桌面端不展示', () => {
+  await t.test('terminal、hidden 与 messaging 在桌面端不展示', () => {
     assert.equal(isDesktopVisible('terminal'), false);
     assert.equal(isDesktopVisible('hidden'), false);
+    assert.equal(isDesktopVisible('messaging'), false);
+    assert.equal(isDesktopVisible('start', 'messaging'), false);
   });
 
   await t.test('桌面端通用黑名单（Tier 1）包含终端专属控制命令与 GUI 冗余/失效命令', () => {
@@ -86,9 +88,13 @@ test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
     const scratchpadSet = getEffectiveExcludedCommands({ sessionKind: 'scratchpad' });
     assert.ok(scratchpadSet.has('mouse'));
     assert.ok(scratchpadSet.has('new'));
+    assert.ok(scratchpadSet.has('handoff'), 'CLI-only /handoff 已被通用黑名单屏蔽');
+    assert.ok(scratchpadSet.has('backup'), 'CLI-only /backup 已被通用黑名单屏蔽');
+    assert.ok(scratchpadSet.has('agents'), 'GUI 已有 Agents 面板，/agents 已被屏蔽');
+    assert.ok(scratchpadSet.has('tasks'));
+    assert.ok(scratchpadSet.has('retry'));
     assert.ok(!scratchpadSet.has('compress'));
     assert.ok(!scratchpadSet.has('plan'));
-    assert.ok(!scratchpadSet.has('handoff'));
 
     // 2. Bot 终身主工位：Universal ∪ BOT_SESSION_EXCLUDED
     const botSet = getEffectiveExcludedCommands({ sessionKind: 'bot_forever_chat' });

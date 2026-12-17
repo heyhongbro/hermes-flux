@@ -42,6 +42,12 @@ import type {
   SlashExecResult,
   SessionCompressParams,
   SessionCompressResult,
+  SessionMutateParams,
+  SessionMutateResult,
+  SessionResumeParams,
+  CanonicalSnapshot,
+  SideAgentParams,
+  TaskIdResult,
   SessionUsageResult,
   AdmissionStatus,
   CanonicalSteerQueuedParams,
@@ -206,10 +212,9 @@ export class InteractiveService {
     sessionId?: string,
     profile?: string
   ): Promise<CommandsCatalogResult> {
-    const params: CommandsCatalogParams = {
-      session_id: sessionId ?? null,
-      profile: profile ?? null,
-    };
+    const params: CommandsCatalogParams = {};
+    if (sessionId) params.session_id = sessionId;
+    if (profile) params.profile = profile;
 
     return bridge.request<CommandsCatalogResult, CommandsCatalogParams>('commands.catalog', params);
   }
@@ -225,11 +230,9 @@ export class InteractiveService {
     sessionId?: string,
     profile?: string
   ): Promise<CompleteSlashResult> {
-    const params: CompleteSlashParams = {
-      text,
-      session_id: sessionId ?? null,
-      profile: profile ?? null,
-    };
+    const params: CompleteSlashParams = { text };
+    if (sessionId) params.session_id = sessionId;
+    if (profile) params.profile = profile;
     return bridge.request<CompleteSlashResult, CompleteSlashParams>('complete.slash', params);
   }
 
@@ -244,12 +247,10 @@ export class InteractiveService {
     sessionId?: string,
     profile?: string
   ): Promise<CompletionItemsResult> {
-    const params: CompletePathParams = {
-      word,
-      cwd: cwd ?? null,
-      session_id: sessionId ?? null,
-      profile: profile ?? null,
-    };
+    const params: CompletePathParams = { word };
+    if (cwd) params.cwd = cwd;
+    if (sessionId) params.session_id = sessionId;
+    if (profile) params.profile = profile;
     return bridge.request<CompletionItemsResult, CompletePathParams>('complete.path', params);
   }
 
@@ -293,13 +294,7 @@ export class InteractiveService {
     try {
       return await bridge.request<SlashExecResult, SlashExecParams>('slash.exec', params, timeoutMs);
     } catch (err: unknown) {
-      const errObj = err && typeof err === 'object' ? (err as { code?: unknown; message?: unknown }) : null;
-      const errMsg =
-        err instanceof Error
-          ? err.message
-          : typeof errObj?.message === 'string'
-            ? errObj.message
-            : String(err);
+      const { code: errCode, message: errMsg } = extractRpcErrorInfo(err);
       const trimmed = command.trim();
       const match = trimmed.match(/^(\/?[^\s]+)([\s\S]*)$/);
       const rawName = match ? match[1] : trimmed;
@@ -315,26 +310,101 @@ export class InteractiveService {
         };
         return await bridge.request<SlashExecResult, CommandDispatchParams>('command.dispatch', dispatchParams, timeoutMs);
       }
-      if (
-        (name === 'compress' || name === 'compact') &&
-        (errMsg.includes('unsupported_command') || errObj?.code === 4001)
-      ) {
-        const focusTopic = arg && !arg.startsWith('--') ? arg : null;
-        const compRes = await bridge.request<SessionCompressResult, SessionCompressParams>(
-          'session.compress',
-          {
-            session_id: sessionId,
-            profile: profile ?? null,
-            focus_topic: focusTopic,
-          },
-          timeoutMs ?? 120_000,
-        );
-        return {
-          type: 'exec',
-          output: compRes?.message || compRes?.status || '',
-        };
+      const isUnsupported = errMsg.includes('unsupported_command') || errCode === 4001;
+      if ((name === 'compress' || name === 'compact') && isUnsupported) {
+        return await this.execCompressFallback(bridge, sessionId, arg, profile, timeoutMs);
+      }
+      if (name === 'btw' && isUnsupported) {
+        return await this.execBtwFallback(bridge, sessionId, arg, profile, timeoutMs);
       }
       throw err;
+    }
+  }
+
+  private async execCompressFallback(
+    bridge: IRpcCaller,
+    sessionId: string,
+    arg: string,
+    profile?: string,
+    timeoutMs?: number
+  ): Promise<SlashExecResult> {
+    const effectiveTimeout = timeoutMs ?? 120_000;
+    const focusTopic = arg && !arg.startsWith('--') ? arg : null;
+    try {
+      const compRes = await bridge.request<SessionCompressResult, SessionCompressParams>(
+        'session.compress',
+        {
+          session_id: sessionId,
+          profile: profile ?? null,
+          focus_topic: focusTopic,
+        },
+        effectiveTimeout,
+      );
+      return {
+        type: 'exec',
+        output: compRes?.message || compRes?.status || '',
+      };
+    } catch (compErr: unknown) {
+      if (!isUnknownMethodError(compErr)) {
+        throw compErr;
+      }
+      const resumeParams: SessionResumeParams = {
+        session_id: sessionId,
+        lazy: true,
+        omit_messages: true,
+      };
+      if (profile) resumeParams.profile = profile;
+      const snap = await bridge.request<CanonicalSnapshot, SessionResumeParams>('session.resume', resumeParams);
+      const mutateParams: SessionMutateParams = {
+        session_id: sessionId,
+        request_id: `compress-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        expected_revision: typeof snap?.revision === 'number' ? snap.revision : 0,
+        expected_generation: typeof snap?.execution_generation === 'number' ? snap.execution_generation : null,
+        operation: 'compress',
+        payload: arg ? { focus: arg } : {},
+      };
+      const mutateRes = await bridge.request<SessionMutateResult, SessionMutateParams>(
+        'session.mutate',
+        mutateParams,
+        effectiveTimeout,
+      );
+      return {
+        type: 'exec',
+        output: formatCompressMutationOutput(mutateRes),
+      };
+    }
+  }
+
+  private async execBtwFallback(
+    bridge: IRpcCaller,
+    sessionId: string,
+    arg: string,
+    profile?: string,
+    timeoutMs?: number
+  ): Promise<SlashExecResult> {
+    if (!arg) {
+      return { type: 'prefill', target: '/btw ', display: '/btw ' };
+    }
+    const btwParams: SideAgentParams = {
+      session_id: sessionId,
+      text: arg,
+      profile: profile ?? null,
+    };
+    try {
+      const btwRes = await bridge.request<TaskIdResult, SideAgentParams>('prompt.btw', btwParams, timeoutMs);
+      return {
+        type: 'exec',
+        output: btwRes?.task_id ? `BTW task started (${btwRes.task_id})` : 'BTW task started',
+      };
+    } catch (btwErr: unknown) {
+      if (!isUnknownMethodError(btwErr)) {
+        throw btwErr;
+      }
+      return {
+        type: 'send',
+        display: `/btw ${arg}`,
+        message: `[Side question — answer concisely without changing the main task]\n${arg}`,
+      };
     }
   }
 
@@ -429,6 +499,41 @@ export class InteractiveService {
     };
     return bridge.request<AdmissionStatus, CanonicalSteerQueuedParams>('prompt.steer_queued', params);
   }
+}
+
+function extractRpcErrorInfo(err: unknown): { code: unknown; message: string } {
+  const errObj = err && typeof err === 'object' ? (err as { code?: unknown; message?: unknown }) : null;
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof errObj?.message === 'string'
+        ? errObj.message
+        : String(err);
+  return { code: errObj?.code, message };
+}
+
+function isUnknownMethodError(err: unknown): boolean {
+  const { code, message } = extractRpcErrorInfo(err);
+  return code === -32601 || /unknown method/i.test(message);
+}
+
+function formatCompressMutationOutput(res: SessionMutateResult | null | undefined): string {
+  if (!res || typeof res !== 'object') return '';
+  const rawLines = res.lines;
+  if (Array.isArray(rawLines) && rawLines.length > 0) {
+    return rawLines.map((line) => String(line)).join('\n');
+  }
+  const summary = res.summary;
+  if (typeof summary === 'string' && summary.trim()) return summary.trim();
+  if (summary && typeof summary === 'object') {
+    const s = summary as { lines?: unknown; message?: unknown; headline?: unknown };
+    if (Array.isArray(s.lines) && s.lines.length > 0) return s.lines.map((l) => String(l)).join('\n');
+    if (typeof s.message === 'string' && s.message.trim()) return s.message.trim();
+    if (typeof s.headline === 'string' && s.headline.trim()) return s.headline.trim();
+  }
+  if (typeof res.message === 'string' && res.message.trim()) return res.message.trim();
+  if (typeof res.status === 'string' && res.status.trim()) return res.status.trim();
+  return '';
 }
 
 export const interactiveService = new InteractiveService();

@@ -5,10 +5,11 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `commands.catalog` | `session_id` `profile` | `pairs` `sub` `canon` `commands` `categories` `skills` `skill_count` `warning` `plugin_discovery_error` `plugin_commands` | `packages/core/src/session/interactiveService.ts:214` | Skipped: Dynamic command catalog is generated per profile by an online gateway at runtime; explicitly skipped in offline probes and guarded by the contract table. |
+| `commands.catalog` | `session_id` `profile` | `pairs` `sub` `canon` `commands` `categories` `skills` `skill_count` `warning` `plugin_discovery_error` `plugin_commands` | `packages/core/src/session/interactiveService.ts:219` | Skipped: Dynamic command catalog is generated per profile by an online gateway at runtime; explicitly skipped in offline probes and guarded by the contract table. |
 | `config.get` | `profile` `key` `cwd` `session_id` | `value` `display` `tool_progress` `model` `provider` `providers` `home` `cwd` `branch` `config` `prompt` `mtime` `mcp_rev` | `packages/core/src/rpc/clientChannelHelpers.ts:357` | Skipped: config.get was not recorded against a live gateway in the offline baseline; guarded by the contract allowlist and status-bar threshold unit tests; run probe:gateway against a live gateway to record. |
 | `model.options` | `profile` `session_id` `explicit_only` `include_unconfigured` `refresh` | `providers` `model` `provider` | `packages/core/src/rpc/clientChannelHelpers.ts:249`<br>`packages/desktop/src/renderer/providerCatalog.ts:95` | ✅ 0.22.5 |
 | `ping` | — | — | `packages/core/src/rpc/client.ts:573`<br>`packages/core/src/rpc/client.ts:675`<br>`packages/core/src/rpc/client.ts:833` | ✅ 0.22.5 |
+| `session.mutate` | `session_id` `request_id` `expected_revision` `operation` `payload` `expected_generation` | `session_id` `operation` `revision` | `packages/core/src/session/interactiveService.ts:366` | Uncovered |
 | `shell.exec` | `command` `profile` `session_id` | `stdout` `stderr` `code` | `packages/desktop/src/renderer/services/projectDirectoryActions.ts:56` | ✅ 0.22.5 |
 
 ## Details
@@ -19,7 +20,7 @@
 - Result type: `CommandsCatalogResult`
 - Live probe: Skipped — Dynamic command catalog is generated per profile by an online gateway at runtime; explicitly skipped in offline probes and guarded by the contract table.
 - Call sites:
-  - `packages/core/src/session/interactiveService.ts:214`
+  - `packages/core/src/session/interactiveService.ts:219`
 
 ### `config.get`
 
@@ -47,6 +48,14 @@
   - `packages/core/src/rpc/client.ts:573`
   - `packages/core/src/rpc/client.ts:675`
   - `packages/core/src/rpc/client.ts:833`
+
+### `session.mutate`
+
+- Params type: `SessionMutateParams`
+- Result type: `SessionMutateResult`
+- Live probe: **Uncovered** (add a probe case)
+- Call sites:
+  - `packages/core/src/session/interactiveService.ts:366`
 
 ### `shell.exec`
 

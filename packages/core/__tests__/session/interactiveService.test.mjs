@@ -131,6 +131,27 @@ test('InteractiveService - 交互区领域服务全量契约测试', async (t) =
     const usage = await service.getSessionUsage(mockBridge, 'sess-100');
     assert.equal(usage.context_used, 42000);
     assert.equal(usage.context_max, 128000);
+
+    // 6b. Optional string params must be omitted (not null) for canonical gateway strict string validation
+    const discoveryCalls = [];
+    const discoveryBridge = {
+      async request(method, params) {
+        discoveryCalls.push({ method, params });
+        return { items: [], commands: {}, skills: {} };
+      },
+    };
+    await service.getCommandsCatalog(discoveryBridge);
+    assert.deepEqual(discoveryCalls.at(-1).params, {});
+    await service.getCommandsCatalog(discoveryBridge, 'sess-1', 'default');
+    assert.deepEqual(discoveryCalls.at(-1).params, { session_id: 'sess-1', profile: 'default' });
+    await service.getSlashCompletions(discoveryBridge, '/us');
+    assert.deepEqual(discoveryCalls.at(-1).params, { text: '/us' });
+    await service.getSlashCompletions(discoveryBridge, '/us', 'sess-1', 'default');
+    assert.deepEqual(discoveryCalls.at(-1).params, { text: '/us', session_id: 'sess-1', profile: 'default' });
+    await service.getPathCompletions(discoveryBridge, 'src/');
+    assert.deepEqual(discoveryCalls.at(-1).params, { word: 'src/' });
+    await service.getPathCompletions(discoveryBridge, 'src/', '/ws', 'sess-1', 'default');
+    assert.deepEqual(discoveryCalls.at(-1).params, { word: 'src/', cwd: '/ws', session_id: 'sess-1', profile: 'default' });
   });
 
   await t.test('7. truncateAndSubmit: 服务端签发字符串锚点窄通道（rowId 缺席时）', async () => {
@@ -356,5 +377,141 @@ test('InteractiveService - 交互区领域服务全量契约测试', async (t) =
     );
     assert.equal(comp2.output, 'ok');
     assert.equal(calls[1].params.focus_topic, null);
+
+    // 10.7 canonical gateway: session.compress returns -32601 -> fallback to session.resume + session.mutate(compress)
+    calls.length = 0;
+    const mutateCompBridge = {
+      request: async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+        if (method === 'session.compress') throw { code: -32601, message: 'unknown method: session.compress' };
+        if (method === 'session.resume') return { revision: 7, execution_generation: 3 };
+        if (method === 'session.mutate') {
+          return { session_id: params.session_id, operation: 'compress', lines: ['Compressed: 10 -> 4', 'Saved 60%'] };
+        }
+        return {};
+      },
+    };
+    const compMut = await service.execSlash(mutateCompBridge, 'sess-mut-1', '/compress --preview', 'default');
+    assert.equal(compMut.type, 'exec');
+    assert.equal(compMut.output, 'Compressed: 10 -> 4\nSaved 60%');
+    assert.equal(calls[2].method, 'session.resume');
+    assert.deepEqual(calls[2].params, { session_id: 'sess-mut-1', lazy: true, omit_messages: true, profile: 'default' });
+    assert.equal(calls[3].method, 'session.mutate');
+    assert.equal(calls[3].params.operation, 'compress');
+    assert.equal(calls[3].params.expected_revision, 7);
+    assert.equal(calls[3].params.expected_generation, 3);
+    assert.deepEqual(calls[3].params.payload, { focus: '--preview' });
+
+    // 10.7b formatCompressMutationOutput variants (summary string/object/message/status/empty) + non-32601 rethrow
+    for (const [mutateReturn, expectedOut] of [
+      [{ summary: 'No changes from compression' }, 'No changes from compression'],
+      [{ summary: { lines: ['line-a', 'line-b'] } }, 'line-a\nline-b'],
+      [{ summary: { message: 'sum-msg' } }, 'sum-msg'],
+      [{ summary: { headline: 'sum-head' } }, 'sum-head'],
+      [{ message: 'top-msg' }, 'top-msg'],
+      [{ status: 'noop' }, 'noop'],
+      [null, ''],
+      [{}, ''],
+    ]) {
+      const r = await service.execSlash(
+        {
+          request: async (method) => {
+            if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+            if (method === 'session.compress') throw { code: -32601, message: 'unknown method' };
+            if (method === 'session.resume') return {};
+            return mutateReturn;
+          },
+        },
+        'sess-mut-v',
+        '/compress',
+      );
+      assert.equal(r.output, expectedOut);
+    }
+    await assert.rejects(
+      async () =>
+        service.execSlash(
+          {
+            request: async (method) => {
+              if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+              throw { code: 4009, message: 'session_busy' };
+            },
+          },
+          'sess-mut-err',
+          '/compress',
+        ),
+      (e) => e && e.code === 4009,
+    );
+
+    // 10.8 /btw 4001 fallback: empty arg -> prefill, prompt.btw success, prompt.btw -32601 -> send, other error -> rethrow
+    const btwEmpty = await service.execSlash(
+      {
+        request: async () => {
+          throw { code: 4001, message: 'unsupported_command' };
+        },
+      },
+      'sess-btw-1',
+      '/btw',
+    );
+    assert.equal(btwEmpty.type, 'prefill');
+    assert.equal(btwEmpty.target, '/btw ');
+
+    calls.length = 0;
+    const btwOk = await service.execSlash(
+      {
+        request: async (method, params) => {
+          calls.push({ method, params });
+          if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+          return { task_id: 'btw-42' };
+        },
+      },
+      'sess-btw-2',
+      '/btw Quick check',
+      'default',
+    );
+    assert.equal(btwOk.type, 'exec');
+    assert.match(btwOk.output, /btw-42/);
+    assert.equal(calls[1].method, 'prompt.btw');
+
+    const btwNoTaskId = await service.execSlash(
+      {
+        request: async (method) => {
+          if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+          return {};
+        },
+      },
+      'sess-btw-2b',
+      '/btw Quick check',
+    );
+    assert.equal(btwNoTaskId.output, 'BTW task started');
+
+    const btwSendFallback = await service.execSlash(
+      {
+        request: async (method) => {
+          if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+          throw { code: -32601, message: 'unknown method: prompt.btw' };
+        },
+      },
+      'sess-btw-3',
+      '/btw Architecture note',
+    );
+    assert.equal(btwSendFallback.type, 'send');
+    assert.equal(btwSendFallback.display, '/btw Architecture note');
+    assert.match(btwSendFallback.message, /Architecture note/);
+
+    await assert.rejects(
+      async () =>
+        service.execSlash(
+          {
+            request: async (method) => {
+              if (method === 'slash.exec') throw { code: 4001, message: 'unsupported_command' };
+              throw { code: 5000, message: 'btw internal error' };
+            },
+          },
+          'sess-btw-4',
+          '/btw fail',
+        ),
+      (e) => e && e.code === 5000,
+    );
   });
 });

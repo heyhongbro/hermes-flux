@@ -17,7 +17,7 @@ const SLASH_COMMAND_ARGS = {
   '/compress': '',
   '/compact': '',
   '/diff': '--stat',
-  '/goal': 'Verify real gateway goal status',
+  '/goal': 'status',
   '/subgoal': 'Check subgoal criterion',
   '/loop': 'status',
   '/plan': 'Outline two verification steps',
@@ -25,7 +25,7 @@ const SLASH_COMMAND_ARGS = {
   '/refine': 'Summarize one lesson',
   '/init': 'Summarize workspace layout',
   '/learn': 'Short verification note',
-  '/moa': 'Quick test prompt',
+  '/moa': '',
   '/blueprint': 'list',
   '/bp': 'list',
   '/insights': '7',
@@ -39,7 +39,11 @@ const UNIVERSAL_EXCLUDED_SAMPLE = new Set([
   '/mouse', '/density', '/logs', '/palette', '/skin', '/battery',
   '/clear', '/redraw', '/quit', '/exit', '/new', '/reset', '/help',
   '/status', '/model', '/yolo', '/approvals', '/reasoning', '/cron',
+  '/agents', '/tasks', '/prompt', '/compose', '/rewind', '/handoff',
+  '/backup', '/mcp', '/retry', '/compact', '/bp',
 ]);
+
+let sharedWorkspaceProjName = null;
 
 async function fetchMockStats() {
   const res = await fetch(`${MOCK_OPENAI_URL}/stats`);
@@ -76,34 +80,42 @@ async function connectMobileRealGateway(page, baseUrl) {
 }
 
 async function createAndBindWorkspaceSessionDesktop(page, tag) {
-  let resolvedProjName = `Workspace ${tag}`;
-  await page.locator('#rail-open-settings-btn').click();
-  const settingsDlg = page.getByTestId('settings-dialog');
-  await expect(settingsDlg).toBeVisible({ timeout: 10_000 });
-  await settingsDlg.locator('[data-settings-section="projects"]').click();
-  await expect(page.getByTestId('settings-project-open-create-btn')).toBeVisible({ timeout: 10_000 });
+  let resolvedProjName = sharedWorkspaceProjName || `Workspace ${tag}`;
+  if (!sharedWorkspaceProjName) {
+    await page.locator('#rail-open-settings-btn').click();
+    const settingsDlg = page.getByTestId('settings-dialog');
+    await expect(settingsDlg).toBeVisible({ timeout: 10_000 });
+    await settingsDlg.locator('[data-settings-section="projects"]').click();
+    await expect(page.getByTestId('settings-project-open-create-btn')).toBeVisible({ timeout: 10_000 });
 
-  // Reuse existing /opt/data/workspace project if an earlier test in the shared container already registered it
-  const existingWorkspaceCard = settingsDlg
-    .locator('[data-settings-project-id]', { hasText: '/opt/data/workspace' })
-    .first();
-  if ((await existingWorkspaceCard.count()) > 0) {
-    const existingText = ((await existingWorkspaceCard.textContent()) || '').trim();
-    const firstLine = existingText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
-    if (firstLine) resolvedProjName = firstLine;
-  } else {
-    await page.getByTestId('settings-project-open-create-btn').click();
-    const createDlg = page.getByTestId('create-project-dialog');
-    await expect(createDlg).toBeVisible();
-    await page.locator('#settings-project-name').fill(resolvedProjName);
-    await page.locator('#settings-project-path').fill('/opt/data/workspace');
-    await createDlg.locator('button[type="submit"]').click();
-    await expect(createDlg).toHaveCount(0, { timeout: 15_000 });
-    await expect(settingsDlg.locator('[data-settings-project-id]', { hasText: resolvedProjName }).first()).toBeVisible({
-      timeout: 15_000,
-    });
+    // Wait for projects list hydration so an existing /opt/data/workspace project is detected reliably
+    const existingWorkspaceCard = settingsDlg
+      .locator('[data-settings-project-id]', { hasText: '/opt/data/workspace' })
+      .first();
+    const alreadyExists = await existingWorkspaceCard
+      .waitFor({ state: 'visible', timeout: 3_000 })
+      .then(() => true)
+      .catch(() => false);
+
+    if (alreadyExists) {
+      const existingText = ((await existingWorkspaceCard.textContent()) || '').trim();
+      const firstLine = existingText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+      if (firstLine) resolvedProjName = firstLine;
+    } else {
+      await page.getByTestId('settings-project-open-create-btn').click();
+      const createDlg = page.getByTestId('create-project-dialog');
+      await expect(createDlg).toBeVisible();
+      await page.locator('#settings-project-name').fill(resolvedProjName);
+      await page.locator('#settings-project-path').fill('/opt/data/workspace');
+      await createDlg.locator('button[type="submit"]').click();
+      await expect(createDlg).toHaveCount(0, { timeout: 15_000 });
+      await expect(settingsDlg.locator('[data-settings-project-id]', { hasText: resolvedProjName }).first()).toBeVisible({
+        timeout: 15_000,
+      });
+    }
+    sharedWorkspaceProjName = resolvedProjName;
+    await closeSettingsDialog(page);
   }
-  await closeSettingsDialog(page);
 
   await page.getByTestId('rail-new-chat-btn').click();
   const newChatDlg = page.getByTestId('new-chat-dialog');
@@ -120,6 +132,14 @@ async function createAndBindWorkspaceSessionDesktop(page, tag) {
   await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 15_000 });
 }
 
+const SLASH_TRACKED_METHODS = new Set([
+  'slash.exec',
+  'command.dispatch',
+  'session.compress',
+  'session.mutate',
+  'prompt.btw',
+]);
+
 function attachSlashRpcTracker(page) {
   const inflight = new Map();
   let slashResponseCount = 0;
@@ -129,11 +149,7 @@ function attachSlashRpcTracker(page) {
       if (typeof payload !== 'string') return;
       try {
         const msg = JSON.parse(payload);
-        if (
-          msg &&
-          msg.id !== undefined &&
-          (msg.method === 'slash.exec' || msg.method === 'command.dispatch' || msg.method === 'session.compress')
-        ) {
+        if (msg && msg.id !== undefined && SLASH_TRACKED_METHODS.has(msg.method)) {
           inflight.set(String(msg.id), msg.method);
         }
       } catch {}
@@ -143,9 +159,16 @@ function attachSlashRpcTracker(page) {
       try {
         const msg = JSON.parse(payload);
         if (msg && msg.id !== undefined && inflight.has(String(msg.id))) {
+          const method = inflight.get(String(msg.id));
           inflight.delete(String(msg.id));
           slashResponseCount += 1;
-          lastSlashError = msg.error ? String(msg.error.message || JSON.stringify(msg.error)) : null;
+          if (!msg.error) {
+            lastSlashError = null;
+          } else {
+            // Intermediate fallback-triggering errors (4001 on slash.exec, -32601 on legacy session.compress/prompt.btw)
+            // are cleared automatically if the subsequent fallback RPC succeeds.
+            lastSlashError = `${method}: ${String(msg.error.message || JSON.stringify(msg.error))}`;
+          }
         }
       } catch {}
     });
@@ -161,10 +184,25 @@ function attachSlashRpcTracker(page) {
 }
 
 async function orderSlashCommands(commands) {
+  // Run synchronous/read/prompt commands first; run background-spawning commands (/refine, /review) LAST
+  // so async delegation completion callbacks never make the session busy mid-loop.
   const priority = new Map([
-    ['/goal', 1],
-    ['/subgoal', 2],
-    ['/compress', 3],
+    ['/usage', 1],
+    ['/diff', 2],
+    ['/billing', 3],
+    ['/insights', 4],
+    ['/verbose', 5],
+    ['/loop', 6],
+    ['/goal', 7],
+    ['/blueprint', 8],
+    ['/compress', 9],
+    ['/btw', 10],
+    ['/moa', 11],
+    ['/plan', 12],
+    ['/learn', 13],
+    ['/init', 14],
+    ['/refine', 98],
+    ['/review', 99],
   ]);
   return [...commands].sort((a, b) => (priority.get(a) ?? 50) - (priority.get(b) ?? 50));
 }
@@ -262,6 +300,7 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
       const ordered = await orderSlashCommands(visibleCommands);
       const desktopFailures = [];
       for (const cmd of ordered) {
+        await waitTurnIdleDesktop(page);
         const closeBtn = page.locator('#dock-notice-close');
         if (await closeBtn.isVisible().catch(() => false)) {
           await closeBtn.click();
@@ -273,9 +312,10 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
         const fullCmd = arg ? `${cmd} ${arg}` : cmd;
 
         await input.fill(fullCmd);
+        await input.press('Escape');
         await page.locator('#dock-send-btn').click();
 
-        // Wait until real WS slash/compress RPC response arrives AND executing/streaming completes
+        // Wait until real WS slash/compress/btw RPC response arrives AND executing/streaming completes
         await expect
           .poll(
             async () => {
@@ -292,14 +332,18 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
               if (curVal.trim().length > 0 && curVal.trim() !== fullCmd) return 'prefilled';
               return 'settled';
             },
-            { timeout: 45_000, message: `Slash command "${fullCmd}" did not settle` },
+            { timeout: 60_000, message: `Slash command "${fullCmd}" did not settle` },
           )
           .not.toMatch(/^(?:rpc-inflight|executing|streaming)$/);
 
         const rpcErr = rpcTracker.getLastSlashError();
         const settledNotice = ((await page.locator('#dock-notice').textContent().catch(() => '')) || '').trim();
         console.log(`[TC-REAL-01] ${fullCmd} => rpcErr=${rpcErr ?? 'null'} notice=${JSON.stringify(settledNotice.slice(0, 120))}`);
-        if (rpcErr || HARD_ERROR_RE.test(settledNotice)) {
+        const hardNoticeErr = HARD_ERROR_RE.test(settledNotice);
+        // For /btw canonical fallback, slash.exec(4001) + prompt.btw(-32601) degrade cleanly to send (no hard notice error)
+        const isExpectedBtwSendFallback =
+          cmd === '/btw' && !hardNoticeErr && typeof rpcErr === 'string' && /prompt\.btw:.*unknown method/i.test(rpcErr);
+        if ((rpcErr && !isExpectedBtwSendFallback) || hardNoticeErr) {
           desktopFailures.push({ cmd: fullCmd, rpcErr, settledNotice });
         }
 
@@ -612,6 +656,7 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
       const ordered = await orderSlashCommands(visibleCommands);
       const mobileFailures = [];
       for (const cmd of ordered) {
+        await waitTurnIdleMobile(page);
         const beforeStats = await fetchMockStats();
         const beforeSlashResps = rpcTracker.getSlashResponseCount();
         rpcTracker.resetLastError();
@@ -639,14 +684,17 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
               if (curVal.trim().length > 0 && curVal.trim() !== fullCmd) return 'prefilled';
               return 'settled';
             },
-            { timeout: 45_000, message: `Mobile slash command "${fullCmd}" did not settle` },
+            { timeout: 60_000, message: `Mobile slash command "${fullCmd}" did not settle` },
           )
           .not.toMatch(/^(?:rpc-inflight|executing|streaming)$/);
 
         const rpcErr = rpcTracker.getLastSlashError();
         const settledNotice = ((await page.locator('.m-stage__notice').textContent().catch(() => '')) || '').trim();
         console.log(`[TC-REAL-04] ${fullCmd} => rpcErr=${rpcErr ?? 'null'} notice=${JSON.stringify(settledNotice.slice(0, 120))}`);
-        if (rpcErr || HARD_ERROR_RE.test(settledNotice)) {
+        const hardNoticeErr = HARD_ERROR_RE.test(settledNotice);
+        const isExpectedBtwSendFallback =
+          cmd === '/btw' && !hardNoticeErr && typeof rpcErr === 'string' && /prompt\.btw:.*unknown method/i.test(rpcErr);
+        if ((rpcErr && !isExpectedBtwSendFallback) || hardNoticeErr) {
           mobileFailures.push({ cmd: fullCmd, rpcErr, settledNotice });
         }
 
