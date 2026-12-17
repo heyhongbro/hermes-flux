@@ -44,6 +44,9 @@ function concatBytes(...parts: readonly Uint8Array[]): Uint8Array {
 }
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+    return bytes.buffer;
+  }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy.buffer;
@@ -140,14 +143,18 @@ async function hkdf2(ck: Uint8Array, ikm: Uint8Array): Promise<[Uint8Array, Uint
   return [out1, out2];
 }
 
-async function aesGcmEncryptRaw(
-  keyBytes: Uint8Array,
+async function importAesGcmKey(keyBytes: Uint8Array, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
+  const subtle = requireSubtle();
+  return subtle.importKey('raw', toArrayBuffer(keyBytes), { name: 'AES-GCM' }, false, [usage]);
+}
+
+async function aesGcmEncryptWithKey(
+  key: CryptoKey,
   nonceBytes: Uint8Array,
   ad: Uint8Array,
   pt: Uint8Array,
 ): Promise<Uint8Array> {
   const subtle = requireSubtle();
-  const key = await subtle.importKey('raw', toArrayBuffer(keyBytes), { name: 'AES-GCM' }, false, ['encrypt']);
   const out = await subtle.encrypt(
     { name: 'AES-GCM', iv: toArrayBuffer(nonceBytes), additionalData: toArrayBuffer(ad) },
     key,
@@ -156,20 +163,39 @@ async function aesGcmEncryptRaw(
   return new Uint8Array(out);
 }
 
-async function aesGcmDecryptRaw(
-  keyBytes: Uint8Array,
+async function aesGcmDecryptWithKey(
+  key: CryptoKey,
   nonceBytes: Uint8Array,
   ad: Uint8Array,
   ct: Uint8Array,
 ): Promise<Uint8Array> {
   const subtle = requireSubtle();
-  const key = await subtle.importKey('raw', toArrayBuffer(keyBytes), { name: 'AES-GCM' }, false, ['decrypt']);
   const out = await subtle.decrypt(
     { name: 'AES-GCM', iv: toArrayBuffer(nonceBytes), additionalData: toArrayBuffer(ad) },
     key,
     toArrayBuffer(ct),
   );
   return new Uint8Array(out);
+}
+
+async function aesGcmEncryptRaw(
+  keyBytes: Uint8Array,
+  nonceBytes: Uint8Array,
+  ad: Uint8Array,
+  pt: Uint8Array,
+): Promise<Uint8Array> {
+  const key = await importAesGcmKey(keyBytes, 'encrypt');
+  return aesGcmEncryptWithKey(key, nonceBytes, ad, pt);
+}
+
+async function aesGcmDecryptRaw(
+  keyBytes: Uint8Array,
+  nonceBytes: Uint8Array,
+  ad: Uint8Array,
+  ct: Uint8Array,
+): Promise<Uint8Array> {
+  const key = await importAesGcmKey(keyBytes, 'decrypt');
+  return aesGcmDecryptWithKey(key, nonceBytes, ad, ct);
 }
 
 export async function rekeyAesGcm256(keyBytes: Uint8Array): Promise<Uint8Array> {
@@ -366,6 +392,8 @@ export async function generateX25519KeyPairRaw(): Promise<{
 
 export class NoiseCipherState {
   private key: Uint8Array;
+  private cachedEncryptKey: CryptoKey | null = null;
+  private cachedDecryptKey: CryptoKey | null = null;
   private nonce = 0n;
   private framesSinceRekey = 0;
   private bytesSinceRekey = 0;
@@ -376,6 +404,25 @@ export class NoiseCipherState {
       throw new Error('CipherState key must be 32 bytes');
     }
     this.key = Uint8Array.from(key);
+  }
+
+  private invalidateCachedKeys(): void {
+    this.cachedEncryptKey = null;
+    this.cachedDecryptKey = null;
+  }
+
+  private async getEncryptKey(): Promise<CryptoKey> {
+    if (!this.cachedEncryptKey) {
+      this.cachedEncryptKey = await importAesGcmKey(this.key, 'encrypt');
+    }
+    return this.cachedEncryptKey;
+  }
+
+  private async getDecryptKey(): Promise<CryptoKey> {
+    if (!this.cachedDecryptKey) {
+      this.cachedDecryptKey = await importAesGcmKey(this.key, 'decrypt');
+    }
+    return this.cachedDecryptKey;
   }
 
   public getKeySnapshot(): Uint8Array {
@@ -393,6 +440,7 @@ export class NoiseCipherState {
   public async rekey(): Promise<void> {
     await this.queue(async () => {
       this.key = await rekeyAesGcm256(this.key);
+      this.invalidateCachedKeys();
       this.framesSinceRekey = 0;
       this.bytesSinceRekey = 0;
     });
@@ -405,11 +453,13 @@ export class NoiseCipherState {
     return this.queue(async () => {
       if (this.framesSinceRekey >= REKEY_FRAME_LIMIT || this.bytesSinceRekey >= REKEY_BYTE_LIMIT) {
         this.key = await rekeyAesGcm256(this.key);
+        this.invalidateCachedKeys();
         this.framesSinceRekey = 0;
         this.bytesSinceRekey = 0;
       }
       const nonceBytes = encodeNoiseNonce(this.nonce);
-      const ct = await aesGcmEncryptRaw(this.key, nonceBytes, ad, pt);
+      const cryptoKey = await this.getEncryptKey();
+      const ct = await aesGcmEncryptWithKey(cryptoKey, nonceBytes, ad, pt);
       this.nonce += 1n;
       this.framesSinceRekey += 1;
       this.bytesSinceRekey += pt.length;
@@ -424,11 +474,13 @@ export class NoiseCipherState {
     return this.queue(async () => {
       if (this.framesSinceRekey >= REKEY_FRAME_LIMIT || this.bytesSinceRekey >= REKEY_BYTE_LIMIT) {
         this.key = await rekeyAesGcm256(this.key);
+        this.invalidateCachedKeys();
         this.framesSinceRekey = 0;
         this.bytesSinceRekey = 0;
       }
       const nonceBytes = encodeNoiseNonce(this.nonce);
-      const pt = await aesGcmDecryptRaw(this.key, nonceBytes, ad, ct);
+      const cryptoKey = await this.getDecryptKey();
+      const pt = await aesGcmDecryptWithKey(cryptoKey, nonceBytes, ad, ct);
       this.nonce += 1n;
       this.framesSinceRekey += 1;
       this.bytesSinceRekey += pt.length;

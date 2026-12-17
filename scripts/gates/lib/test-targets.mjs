@@ -96,6 +96,7 @@ export const SUITES = {
       'packages/desktop/__tests__/unit/relay-account-resilience.test.mjs',
       'packages/desktop/__tests__/unit/relay-account-service.test.mjs',
       'packages/desktop/__tests__/unit/relay-host-bridge.test.mjs',
+      'packages/desktop/__tests__/unit/relay-wave3-runtime-resilience.test.mjs',
       'packages/desktop/__tests__/unit/window-control.test.mjs',
       'packages/desktop/__tests__/unit/window-state-broadcast.test.mjs',
       'packages/desktop/__tests__/unit/ws-reconnect-ticket-wiring.test.mjs',

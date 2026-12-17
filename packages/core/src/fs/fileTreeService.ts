@@ -578,7 +578,7 @@ export async function resolveWorkspaceDirectory(
     }
   }
 
-  // Tier 2: Gateway REST (/api/files 优先，超界或 SSH 专职配置自动回退 /api/fs/list)
+  // Tier 2: Gateway REST (/api/fs/list 优先，兼容老版本网关自动回退 /api/files)
   if (options.platformBridge?.httpProxy && options.gatewayUrl) {
     const profileDefaultCwd = !normDir && options.profile
       ? await resolveGatewayProfileDefaultCwd(
@@ -590,8 +590,8 @@ export async function resolveWorkspaceDirectory(
     const effectiveDir = normDir || profileDefaultCwd;
     const profileSuffix = options.profile ? `&profile=${encodeURIComponent(options.profile)}` : '';
     const endpoints = [
-      effectiveDir ? `/api/files?path=${encodeURIComponent(effectiveDir)}` : '/api/files',
       `/api/fs/list?path=${encodeURIComponent(effectiveDir || '.')}${profileSuffix}`,
+      effectiveDir ? `/api/files?path=${encodeURIComponent(effectiveDir)}` : '/api/files',
     ];
     for (const endpoint of endpoints) {
       try {

@@ -571,6 +571,17 @@ function buildDataUrlSuccessResult(
   };
 }
 
+function extractGatewayHttpStatus(err: unknown): number | null {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const m = /\bHTTP\s+(\d{3})\b/i.exec(msg) ?? /^(\d{3})(?:\s|:|$)/.exec(msg.trim());
+  return m ? Number(m[1]) : null;
+}
+
+function isFallbackEligibleGatewayError(err: unknown): boolean {
+  const status = extractGatewayHttpStatus(err);
+  return status === 404 || status === 405 || status === 501;
+}
+
 /**
  * 统一拉取 HTML/CSS/SVG/Markdown 预览所需的相对子资源（不受 BINARY_EXTENSIONS 误拦截）。
  */
@@ -734,9 +745,9 @@ export async function resolvePreviewAsset(
       }
     } else {
       const endpoints = [
+        `/api/fs/download?${fsQuery}`,
         `/api/fs/read-data-url?${fsQuery}`,
         `/api/files/read?path=${encTarget}`,
-        `/api/fs/download?${fsQuery}`,
         `/api/files/download?path=${encTarget}`,
       ];
       for (const endpoint of endpoints) {
@@ -745,6 +756,7 @@ export async function resolvePreviewAsset(
             baseUrl: options.gatewayUrl,
             path: endpoint,
             method: 'GET',
+            maxInlineBytes: maxBytes,
           });
           const rec = res && typeof res === 'object' ? (res as Record<string, unknown>) : null;
           const candidate =
@@ -772,6 +784,13 @@ export async function resolvePreviewAsset(
           }
         } catch (err) {
           console.warn('[previewResourceResolver] binary endpoint failed:', endpoint, err);
+          const status = extractGatewayHttpStatus(err);
+          if (status === 413) {
+            return buildErrorResult(cleanTarget, detectedMime, false, 'asset_too_large');
+          }
+          if (!isFallbackEligibleGatewayError(err)) {
+            break;
+          }
         }
       }
     }

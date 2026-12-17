@@ -71,10 +71,103 @@ export function createNodeBinaryWsTransport(rawUrl: string): IBinaryWsTransport 
   let opened = false;
   let closed = false;
   let closeSent = false;
-  let recvBuf: Buffer = Buffer.alloc(0);
+  let recvChunks: Buffer[] = [];
+  let recvHeadIdx = 0;
+  let recvHeadOffset = 0;
+  let recvBuffered = 0;
   let fragOpcode = 0;
   let fragChunks: Buffer[] = [];
   const pendingFrames: Buffer[] = [];
+
+  const compactRecv = (): void => {
+    if (recvBuffered === 0) {
+      recvChunks.length = 0;
+      recvHeadIdx = 0;
+      recvHeadOffset = 0;
+      return;
+    }
+    if (recvHeadIdx > 64 && recvHeadIdx * 2 >= recvChunks.length) {
+      recvChunks = recvChunks.slice(recvHeadIdx);
+      recvHeadIdx = 0;
+    }
+  };
+
+  const appendRecv = (chunk: Buffer): void => {
+    if (chunk.length === 0) return;
+    recvChunks.push(chunk);
+    recvBuffered += chunk.length;
+  };
+
+  const peekRecv = (n: number): Buffer => {
+    const first = recvChunks[recvHeadIdx];
+    if (first && first.length - recvHeadOffset >= n) {
+      return first.subarray(recvHeadOffset, recvHeadOffset + n);
+    }
+    const out = Buffer.allocUnsafe(n);
+    let copied = 0;
+    let idx = recvHeadIdx;
+    let off = recvHeadOffset;
+    while (copied < n && idx < recvChunks.length) {
+      const c = recvChunks[idx]!;
+      const take = Math.min(c.length - off, n - copied);
+      c.copy(out, copied, off, off + take);
+      copied += take;
+      idx += 1;
+      off = 0;
+    }
+    return out;
+  };
+
+  const skipRecv = (n: number): void => {
+    let rem = Math.min(n, recvBuffered);
+    recvBuffered -= rem;
+    while (rem > 0 && recvHeadIdx < recvChunks.length) {
+      const first = recvChunks[recvHeadIdx]!;
+      const avail = first.length - recvHeadOffset;
+      if (rem < avail) {
+        recvHeadOffset += rem;
+        return;
+      }
+      rem -= avail;
+      recvHeadIdx += 1;
+      recvHeadOffset = 0;
+    }
+    compactRecv();
+  };
+
+  const readRecv = (n: number): Buffer => {
+    if (n <= 0) return Buffer.alloc(0);
+    const first = recvChunks[recvHeadIdx];
+    if (first && first.length - recvHeadOffset >= n) {
+      const out = Buffer.from(first.subarray(recvHeadOffset, recvHeadOffset + n));
+      recvHeadOffset += n;
+      recvBuffered -= n;
+      if (recvHeadOffset >= first.length) {
+        recvHeadIdx += 1;
+        recvHeadOffset = 0;
+        compactRecv();
+      }
+      return out;
+    }
+    const out = Buffer.allocUnsafe(n);
+    let copied = 0;
+    while (copied < n && recvHeadIdx < recvChunks.length) {
+      const c = recvChunks[recvHeadIdx]!;
+      const avail = c.length - recvHeadOffset;
+      const take = Math.min(avail, n - copied);
+      c.copy(out, copied, recvHeadOffset, recvHeadOffset + take);
+      copied += take;
+      recvBuffered -= take;
+      if (take < avail) {
+        recvHeadOffset += take;
+      } else {
+        recvHeadIdx += 1;
+        recvHeadOffset = 0;
+      }
+    }
+    compactRecv();
+    return out;
+  };
 
   const emitError = (err: Error): void => {
     for (const fn of errorHandlers) fn(err);
@@ -125,9 +218,10 @@ export function createNodeBinaryWsTransport(rawUrl: string): IBinaryWsTransport 
   };
 
   const drainFrames = (): void => {
-    while (recvBuf.length >= 2 && !closed) {
-      const b0 = recvBuf[0];
-      const b1 = recvBuf[1];
+    while (recvBuffered >= 2 && !closed) {
+      const hdr2 = peekRecv(2);
+      const b0 = hdr2[0]!;
+      const b1 = hdr2[1]!;
       const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
@@ -135,28 +229,26 @@ export function createNodeBinaryWsTransport(rawUrl: string): IBinaryWsTransport 
       let off = 2;
 
       if (len === 126) {
-        if (recvBuf.length < 4) break;
-        len = recvBuf.readUInt16BE(2);
+        if (recvBuffered < 4) break;
+        len = peekRecv(4).readUInt16BE(2);
         off = 4;
       } else if (len === 127) {
-        if (recvBuf.length < 10) break;
-        len = Number(recvBuf.readBigUInt64BE(2));
+        if (recvBuffered < 10) break;
+        len = Number(peekRecv(10).readBigUInt64BE(2));
         off = 10;
       }
 
       const maskBytes = masked ? 4 : 0;
-      if (recvBuf.length < off + maskBytes + len) break;
+      if (recvBuffered < off + maskBytes + len) break;
 
-      let payload: Buffer = Buffer.from(
-        recvBuf.subarray(off + maskBytes, off + maskBytes + len),
-      );
-      if (masked) {
-        const mask = recvBuf.subarray(off, off + 4);
+      skipRecv(off);
+      const mask = masked ? readRecv(4) : null;
+      const payload = readRecv(len);
+      if (mask) {
         for (let i = 0; i < payload.length; i += 1) {
-          payload[i] ^= mask[i & 3];
+          payload[i] ^= mask[i & 3]!;
         }
       }
-      recvBuf = Buffer.from(recvBuf.subarray(off + maskBytes + len));
 
       // Control frames (0x8..0xF) may be interleaved inside fragmented messages
       if ((opcode & 0x08) !== 0) {
@@ -217,12 +309,12 @@ export function createNodeBinaryWsTransport(rawUrl: string): IBinaryWsTransport 
     for (const fn of openHandlers) fn();
 
     if (head.length > 0) {
-      recvBuf = Buffer.concat([recvBuf, head]);
+      appendRecv(head);
       drainFrames();
     }
 
     sock.on('data', (chunk: Buffer) => {
-      recvBuf = Buffer.concat([recvBuf, chunk]);
+      appendRecv(chunk);
       drainFrames();
     });
     sock.on('error', (err) => {

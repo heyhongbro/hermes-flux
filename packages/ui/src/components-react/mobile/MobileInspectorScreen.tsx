@@ -44,6 +44,7 @@ import {
   filterFileTree,
   formatFileSize,
   isImageExtension,
+  isRelaySyntheticUrl,
   isVideoExtension,
   normalizeWorkspacePath,
   splitSkillMarkdownFrontmatter,
@@ -113,6 +114,12 @@ export interface MobileInspectorScreenProps {
   onNotify?: SettingsActions['onNotify'];
 }
 
+const DIRECT_MOBILE_MEDIA_URL_RE = /^(?:data:image\/|https?:\/\/|blob:)/i;
+
+function isDirectMobileMediaUrl(url?: string): boolean {
+  return Boolean(url && DIRECT_MOBILE_MEDIA_URL_RE.test(url) && !isRelaySyntheticUrl(url));
+}
+
 export function MobileInspectorScreen({
   activeFocus,
   activeTab,
@@ -180,7 +187,7 @@ export function MobileInspectorScreen({
         a.kind === 'image' &&
         Boolean(a.path) &&
         !artifactThumbUrls[a.path!] &&
-        !(a.previewUrl && /^(?:data:image\/|https?:\/\/|blob:)/i.test(a.previewUrl)),
+        !isDirectMobileMediaUrl(a.previewUrl),
     );
     if (pendingImages.length === 0) return;
     let cancelled = false;
@@ -188,7 +195,7 @@ export function MobileInspectorScreen({
       const targetPath = imgArt.path!;
       void resolveMediaUrl(targetPath)
         .then((resolved) => {
-          if (cancelled || !resolved || !/^(?:data:image\/|https?:\/\/|blob:)/i.test(resolved)) return;
+          if (cancelled || !resolved || !isDirectMobileMediaUrl(resolved)) return;
           setArtifactThumbUrls((prev) => (prev[targetPath] === resolved ? prev : { ...prev, [targetPath]: resolved }));
         })
         .catch(() => {
@@ -516,7 +523,7 @@ export function MobileInspectorScreen({
                       const displayName = resolveDeliverableDisplayName(art.path || art.name, art.name);
                       const thumbSrc =
                         (art.path && artifactThumbUrls[art.path]) ||
-                        (art.previewUrl && /^(?:data:image\/|https?:\/\/|blob:)/i.test(art.previewUrl) ? art.previewUrl : '');
+                        (isDirectMobileMediaUrl(art.previewUrl) ? art.previewUrl! : '');
                       const isSelected = Boolean(selectedArtifactIds[art.id]);
                       return (
                         <button
@@ -863,13 +870,15 @@ export function MobileInspectorScreen({
     const targetMime = detectPreviewAssetMime(targetRef);
     const isAudioFile = !item.isDiff && Boolean(targetMime && targetMime.startsWith('audio/'));
 
+    const isNotRelaySynthetic = !isRelaySyntheticUrl(item.content);
     const isSafeVideoSrc =
-      lowerContent.startsWith('data:video/') ||
-      lowerContent.startsWith('https://') ||
-      lowerContent.startsWith('http://') ||
-      lowerContent.startsWith('blob:') ||
-      lowerContent.startsWith('hermes-media://') ||
-      lowerContent.startsWith('hermes-preview://');
+      isNotRelaySynthetic &&
+      (lowerContent.startsWith('data:video/') ||
+        lowerContent.startsWith('https://') ||
+        lowerContent.startsWith('http://') ||
+        lowerContent.startsWith('blob:') ||
+        lowerContent.startsWith('hermes-media://') ||
+        lowerContent.startsWith('hermes-preview://'));
     if (item.isVideo || isVideoExtension(targetRef) || lowerContent.startsWith('data:video/')) {
       if (!isSafeVideoSrc) {
         return (
@@ -905,12 +914,13 @@ export function MobileInspectorScreen({
     }
 
     const isSafeAudioSrc =
-      lowerContent.startsWith('data:audio/') ||
-      lowerContent.startsWith('https://') ||
-      lowerContent.startsWith('http://') ||
-      lowerContent.startsWith('blob:') ||
-      lowerContent.startsWith('hermes-media://') ||
-      lowerContent.startsWith('hermes-preview://');
+      isNotRelaySynthetic &&
+      (lowerContent.startsWith('data:audio/') ||
+        lowerContent.startsWith('https://') ||
+        lowerContent.startsWith('http://') ||
+        lowerContent.startsWith('blob:') ||
+        lowerContent.startsWith('hermes-media://') ||
+        lowerContent.startsWith('hermes-preview://'));
     if (isAudioFile || lowerContent.startsWith('data:audio/')) {
       if (!isSafeAudioSrc) {
         return (
@@ -938,17 +948,22 @@ export function MobileInspectorScreen({
     }
 
     const isSafeImageSrc =
-      lowerContent.startsWith('data:image/') ||
-      lowerContent.startsWith('https://') ||
-      lowerContent.startsWith('http://') ||
-      lowerContent.startsWith('blob:') ||
-      lowerContent.startsWith('hermes-preview://');
+      isNotRelaySynthetic &&
+      (lowerContent.startsWith('data:image/') ||
+        lowerContent.startsWith('https://') ||
+        lowerContent.startsWith('http://') ||
+        lowerContent.startsWith('blob:') ||
+        lowerContent.startsWith('hermes-preview://'));
     const rawSvgDataUrl =
       ext === 'svg' && !isSafeImageSrc && item.content.includes('<svg')
         ? `data:image/svg+xml;base64,${encodeUtf8ToBase64(item.content)}`
         : '';
+    const safeInlinedPreview =
+      item.preview?.inlinedImageUrl && !isRelaySyntheticUrl(item.preview.inlinedImageUrl)
+        ? item.preview.inlinedImageUrl
+        : '';
     const resolvedReaderImageSrc =
-      item.preview?.inlinedImageUrl || (isSafeImageSrc ? item.content : rawSvgDataUrl);
+      safeInlinedPreview || (isSafeImageSrc ? item.content : rawSvgDataUrl);
     const showRawSvgSource =
       ext === 'svg' && readerViewMode === 'raw' && !lowerContent.startsWith('data:');
     if (((item.isImage && Boolean(resolvedReaderImageSrc)) || lowerContent.startsWith('data:image/')) && !showRawSvgSource) {

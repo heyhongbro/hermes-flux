@@ -329,6 +329,14 @@ export function registerIpcHandlers(
   ipcMain.handle('relay:disconnect-instance', (_event, instanceId: string) =>
     relayAccountService.disconnectInstance(instanceId),
   );
+  ipcMain.removeHandler('relay:is-tunnel-connected');
+  ipcMain.handle('relay:is-tunnel-connected', (_event, instanceId: string) =>
+    relayAccountService.isTunnelConnected(instanceId),
+  );
+  ipcMain.removeHandler('relay:ping-tunnel');
+  ipcMain.handle('relay:ping-tunnel', (_event, instanceId: string, timeoutMs?: number) =>
+    relayAccountService.pingTunnel(instanceId, timeoutMs),
+  );
   ipcMain.removeHandler('relay:rpc-open');
   ipcMain.handle('relay:rpc-open', (_event, wsUrl: string) =>
     relayAccountService.openRpcSocket(wsUrl, (ev) => {
@@ -613,24 +621,24 @@ export function registerIpcHandlers(
       }
 
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : 10_000);
-      const deadline = Date.now() + effectiveTimeoutMs;
       const parsedRelay = parseRelaySyntheticOrigin(baseUrl);
       if (parsedRelay && !relayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+        const relayConnectTimeoutMs = Math.max(effectiveTimeoutMs, 10_000);
         let connectTimer: ReturnType<typeof setTimeout> | null = null;
         try {
           const relayRes = await Promise.race([
             relayAccountService.connectInstance({ instanceId: parsedRelay.instanceId }),
             new Promise<{ ok: false; error: string }>((resolve) => {
               connectTimer = setTimeout(() => {
-                resolve({ ok: false, error: `Relay connect timed out after ${effectiveTimeoutMs}ms` });
-              }, effectiveTimeoutMs);
+                resolve({ ok: false, error: `Relay connect timed out after ${relayConnectTimeoutMs}ms` });
+              }, relayConnectTimeoutMs);
             }),
           ]);
           if (!relayRes.ok) {
             return {
               ok: false,
               message: relayRes.error || 'Relay 隧道连接失败',
-              latency: effectiveTimeoutMs,
+              latency: relayConnectTimeoutMs,
             };
           }
         } finally {
@@ -638,7 +646,7 @@ export function registerIpcHandlers(
         }
       }
       const start = Date.now();
-      const remainingFetchMs = Math.max(1, deadline - start);
+      const remainingFetchMs = Math.max(1, effectiveTimeoutMs);
       try {
         // Dashboard flow: GET /api/status (keep fetch + body read under same deadline)
         const statusAc = new AbortController();
@@ -787,6 +795,25 @@ export function registerIpcHandlers(
   // 主进程作为受信任的 Node.js 宿主，不受浏览器 Cookie 策略约束。
   // 【防范的陷阱 (Pitfall)】
   // 必须把登录提取的 activeGatewayCookies 持久化并自动注入请求头，否则网关会返回 401 Unauthorized (reason: no_cookie)。
+  const ensureRelayConnectedForUrl = async (
+    rawUrl: string,
+    opts?: { forceRefreshPop?: boolean },
+  ): Promise<void> => {
+    const res = await relayAccountService.ensureConnected(rawUrl, opts);
+    if (!res.ok) {
+      throw new Error(res.error || 'Relay tunnel connect failed');
+    }
+  };
+
+  const isRecoverableRelayTransportError = (err: unknown): { recoverable: boolean; forceRefreshPop: boolean } => {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    const forceRefreshPop = /\b4012\b|GATEWAY_MIGRATED|POP_DRAINING/i.test(msg);
+    const recoverable =
+      forceRefreshPop ||
+      /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected)|Relay closed \(401[12]\)/i.test(msg);
+    return { recoverable, forceRefreshPop };
+  };
+
   ipcMain.handle('gateway:http-proxy', async (_event, options: {
     baseUrl: string;
     path: string;
@@ -795,12 +822,15 @@ export function registerIpcHandlers(
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    maxInlineBytes?: number;
   }) => {
     const { baseUrl: base, fullUrl } = validateGatewayProxyTarget({
       baseUrl: options.baseUrl,
       path: options.path,
       params: options.params,
     });
+
+    await ensureRelayConnectedForUrl(fullUrl);
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
@@ -830,7 +860,22 @@ export function registerIpcHandlers(
       fetchOptions.body = JSON.stringify(options.body);
     }
 
-    const res = await relayBridge.fetchImpl(fullUrl, fetchOptions);
+    let res: Response;
+    try {
+      res = await relayBridge.fetchImpl(fullUrl, fetchOptions);
+    } catch (fetchErr) {
+      const recovery = parseRelaySyntheticOrigin(fullUrl)
+        ? isRecoverableRelayTransportError(fetchErr)
+        : { recoverable: false, forceRefreshPop: false };
+      if (!recovery.recoverable) {
+        throw fetchErr;
+      }
+      await ensureRelayConnectedForUrl(fullUrl, { forceRefreshPop: recovery.forceRefreshPop });
+      res = await relayBridge.fetchImpl(fullUrl, {
+        ...fetchOptions,
+        signal: AbortSignal.timeout(30_000),
+      });
+    }
     if (res.status >= 300 && res.status < 400) {
       await cancelResponseBody(res);
       assertNoProxyRedirect(fullUrl, res);
@@ -869,8 +914,20 @@ export function registerIpcHandlers(
       detectPreviewBinaryMimeFromRequestPath(options.path) ??
       detectMediaMimeFromRequestPath(options.path);
     if (isMediaContentType || (detectedExtMime !== null && !rawMime.includes('text/html'))) {
+      const maxInlineLimit =
+        typeof options.maxInlineBytes === 'number' &&
+        Number.isFinite(options.maxInlineBytes) &&
+        options.maxInlineBytes > 0
+          ? Math.min(options.maxInlineBytes, 50 * 1024 * 1024)
+          : 50 * 1024 * 1024;
+      const contentLengthHeader = res.headers.get('content-length');
+      const declaredLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+      if (Number.isFinite(declaredLength) && declaredLength > maxInlineLimit) {
+        await cancelResponseBody(res);
+        throw new Error('HTTP 413: Media file exceeds maximum 50MB inline preview limit');
+      }
       const arrayBuffer = await res.arrayBuffer();
-      if (arrayBuffer.byteLength > 50 * 1024 * 1024) {
+      if (arrayBuffer.byteLength > maxInlineLimit) {
         throw new Error('HTTP 413: Media file exceeds maximum 50MB inline preview limit');
       }
       const base64 = Buffer.from(arrayBuffer).toString('base64');
@@ -1149,11 +1206,28 @@ export function registerIpcHandlers(
         fetchHeaders['Cookie'] = scopedSaveCookies;
       }
       const fetchSaveTarget = async (url: string): Promise<Response> => {
-        const resp = await relayBridge.fetchImpl(url, {
-          headers: fetchHeaders,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(60_000),
-        });
+        await ensureRelayConnectedForUrl(url);
+        let resp: Response;
+        try {
+          resp = await relayBridge.fetchImpl(url, {
+            headers: fetchHeaders,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(60_000),
+          });
+        } catch (fetchErr) {
+          const recovery = parseRelaySyntheticOrigin(url)
+            ? isRecoverableRelayTransportError(fetchErr)
+            : { recoverable: false, forceRefreshPop: false };
+          if (!recovery.recoverable) {
+            throw fetchErr;
+          }
+          await ensureRelayConnectedForUrl(url, { forceRefreshPop: recovery.forceRefreshPop });
+          resp = await relayBridge.fetchImpl(url, {
+            headers: fetchHeaders,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(60_000),
+          });
+        }
         if (resp.status >= 300 && resp.status < 400) {
           await cancelResponseBody(resp);
           assertNoProxyRedirect(url, resp);

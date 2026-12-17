@@ -231,6 +231,11 @@ export interface MobileRelayRuntime {
       label?: string;
     }): Promise<RelayConnectResult>;
     relayDisconnectInstance(instanceId: string): Promise<boolean>;
+    relayIsTunnelConnected(instanceId: string): boolean;
+    relayPingTunnel(
+      instanceId: string,
+      timeoutMs?: number,
+    ): Promise<{ ok: boolean; connected: boolean; rttMs?: number; lastInboundActivityAt?: number }>;
     relayRpcOpen(wsUrl: string): Promise<number>;
     relayRpcSend(socketId: number, data: string): Promise<boolean>;
     relayRpcClose(socketId: number, code?: number, reason?: string): Promise<void>;
@@ -1445,6 +1450,30 @@ export function createMobileRelayRuntime(deps: {
       relayRefreshInstances: () => activeService.refreshInstances(),
       relayConnectInstance: (input) => activeService.connectInstance(input),
       relayDisconnectInstance: async (instanceId) => activeService.disconnectInstance(instanceId),
+      relayIsTunnelConnected: (instanceId) =>
+        Boolean(mobileRelayBridge.manager.getClient(instanceId.trim().toLowerCase())?.isConnected()),
+      relayPingTunnel: async (instanceId, timeoutMs = 5_000) => {
+        const client = mobileRelayBridge.manager.getClient(instanceId.trim().toLowerCase());
+        if (!client || !client.isConnected()) {
+          return { ok: false, connected: false };
+        }
+        try {
+          const rttMs = await client.ping(timeoutMs);
+          return {
+            ok: true,
+            connected: client.isConnected(),
+            rttMs,
+            lastInboundActivityAt: client.getLastInboundActivityAt(),
+          };
+        // gate-degrade: 移动端 Yamux ping 超时返回活性失败供上层看门狗判定
+        } catch {
+          return {
+            ok: false,
+            connected: client.isConnected(),
+            lastInboundActivityAt: client.getLastInboundActivityAt(),
+          };
+        }
+      },
       relayRpcOpen: (wsUrl) => activeService.openRpcSocket(wsUrl, emitRpcEvent),
       relayRpcSend: async (socketId, data) => activeService.sendRpcSocket(socketId, data),
       relayRpcClose: async (socketId, code, reason) => activeService.closeRpcSocket(socketId, code, reason),

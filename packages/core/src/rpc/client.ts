@@ -139,6 +139,18 @@ export class ContractViolationError extends Error {
   }
 }
 
+export interface RpcSocketCloseInfo {
+  readonly code?: number;
+  readonly reason?: string;
+}
+
+export interface TunnelActivityCheckResult {
+  readonly connected: boolean;
+  readonly lastInboundActivityAt?: number;
+  readonly pingOk?: boolean;
+  readonly rttMs?: number;
+}
+
 export interface RpcClientOptions {
   url: string;
   /** 可选传输工厂；省略时默认走浏览器/宿主原生 WebSocket（阶段二可注入 E2EE 环回传输） */
@@ -166,6 +178,8 @@ export interface RpcClientOptions {
   onPingLatency?: (latencyMs: number) => void;
   /** 心跳或主动探活 `ping` 失败/超时时回调 */
   onPingFailure?: (reason: string) => void;
+  /** 可选底层隧道活跃探测（如 Relay YAMUX_TYPE_PING），用于 JSON-RPC ping 看门狗有界延迟（最多 2 次 / <=30s） */
+  checkTunnelActivity?: () => Promise<TunnelActivityCheckResult> | TunnelActivityCheckResult;
   /** 是否监听移动端/浏览器前后台可见性与网络状态实现即刻唤醒自愈（默认开启） */
   enableLifecycleWake?: boolean;
   /** 建连握手阶段声明的客户端反向请求能力，配置后在 HANDSHAKING 阶段自动协商 `client.capabilities` */
@@ -201,7 +215,7 @@ export class HermesGatewayClient {
   private gatewayReadyState: GatewayReadyState = { ...DEFAULT_GATEWAY_READY_STATE };
   private gatewayInstallId: string | undefined = undefined;
   private serverRequestListeners = new Set<ServerRequestHandler>();
-  private socketClosedListeners = new Set<(closedGeneration: number) => void>();
+  private socketClosedListeners = new Set<(closedGeneration: number, closeInfo?: RpcSocketCloseInfo) => void>();
   private socketGeneration = 0;
   private clientCapabilities?: ClientCapabilitiesParams;
   private negotiatedCapabilities: ClientCapabilitiesResult | null = null;
@@ -219,8 +233,12 @@ export class HermesGatewayClient {
   private staleConnectingMs: number;
   private onPingLatency?: (latencyMs: number) => void;
   private onPingFailure?: (reason: string) => void;
+  private checkTunnelActivity?: () => Promise<TunnelActivityCheckResult> | TunnelActivityCheckResult;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatDeferralCount = 0;
+  private heartbeatFirstDeferralAt = 0;
+  private lastInboundMessageAt = 0;
   private activeBulkTransfers = 0;
 
   // 移动端/跨端前后台生命周期唤醒
@@ -243,6 +261,7 @@ export class HermesGatewayClient {
     this.staleConnectingMs = options.staleConnectingMs ?? 5000;
     this.onPingLatency = options.onPingLatency;
     this.onPingFailure = options.onPingFailure;
+    this.checkTunnelActivity = options.checkTunnelActivity;
     this.enableLifecycleWake = options.enableLifecycleWake ?? true;
     this.clientCapabilities = options.clientCapabilities;
 
@@ -359,7 +378,7 @@ export class HermesGatewayClient {
     };
   }
 
-  public onSocketClosed(handler: (closedGeneration: number) => void): () => void {
+  public onSocketClosed(handler: (closedGeneration: number, closeInfo?: RpcSocketCloseInfo) => void): () => void {
     this.socketClosedListeners.add(handler);
     return () => {
       this.socketClosedListeners.delete(handler);
@@ -399,11 +418,11 @@ export class HermesGatewayClient {
     }
   }
 
-  private bumpSocketGeneration(): void {
+  private bumpSocketGeneration(closeInfo?: RpcSocketCloseInfo): void {
     const closingGen = this.socketGeneration;
     this.socketGeneration += 1;
     this.negotiatedCapabilities = null;
-    this.socketClosedListeners.forEach((fn) => fn(closingGen));
+    this.socketClosedListeners.forEach((fn) => fn(closingGen, closeInfo));
   }
 
   public getReconnectAttempt(): number {
@@ -650,7 +669,7 @@ export class HermesGatewayClient {
       }
 
       let pingSettled = false;
-      this.heartbeatTimeoutHandle = setTimeout(() => {
+      const triggerWatchdogTeardown = (): void => {
         if (this.intentionalClose) return;
         log.warn('heartbeat watchdog timeout, terminating half-open connection', {
           heartbeatTimeoutMs: this.heartbeatTimeoutMs,
@@ -669,12 +688,71 @@ export class HermesGatewayClient {
           pingSettled = true;
           this.onPingFailure?.('heartbeat_timeout');
         }
+      };
+
+      const maybeDeferOrTeardown = async (): Promise<void> => {
+        if (this.intentionalClose) return;
+        const nowMs = Date.now();
+        const maxDeferrals = 2;
+        const maxDeferralWindowMs = 30_000;
+        const withinCount = this.heartbeatDeferralCount < maxDeferrals;
+        const withinWindow =
+          this.heartbeatFirstDeferralAt === 0 || nowMs - this.heartbeatFirstDeferralAt < maxDeferralWindowMs;
+
+        if (withinCount && withinWindow) {
+          const halfWindow = Math.max(1, Math.floor(this.heartbeatTimeoutMs / 2));
+          let recentAlive = this.lastInboundMessageAt > 0 && nowMs - this.lastInboundMessageAt <= halfWindow;
+          let activityRttMs: number | undefined;
+          if (!recentAlive && this.checkTunnelActivity) {
+            try {
+              const status = await this.checkTunnelActivity();
+              if (this.intentionalClose) return;
+              if (
+                status.connected &&
+                (status.pingOk === true ||
+                  (typeof status.lastInboundActivityAt === 'number' &&
+                    nowMs - status.lastInboundActivityAt <= halfWindow))
+              ) {
+                recentAlive = true;
+                if (typeof status.rttMs === 'number' && status.rttMs >= 0) {
+                  activityRttMs = status.rttMs;
+                }
+              }
+            // gate-degrade: 底层隧道活性探测失败按无活性处理，进入看门狗销毁分支
+            } catch {
+              recentAlive = false;
+            }
+          }
+          if (recentAlive) {
+            this.heartbeatDeferralCount += 1;
+            if (this.heartbeatFirstDeferralAt === 0) {
+              this.heartbeatFirstDeferralAt = nowMs;
+            }
+            if (activityRttMs !== undefined && !pingSettled) {
+              pingSettled = true;
+              this.onPingLatency?.(Math.max(1, activityRttMs));
+            }
+            log.debug('heartbeat watchdog deferred due to live tunnel activity', {
+              deferralCount: this.heartbeatDeferralCount,
+              maxDeferrals,
+            });
+            return;
+          }
+        }
+        triggerWatchdogTeardown();
+      };
+
+      this.heartbeatTimeoutHandle = setTimeout(() => {
+        this.heartbeatTimeoutHandle = null;
+        void maybeDeferOrTeardown();
       }, this.heartbeatTimeoutMs);
 
       const pingStartedAt = Date.now();
       this.call('ping', {}, this.heartbeatTimeoutMs)
         .then(() => {
           this.clearHeartbeatTimeout();
+          this.heartbeatDeferralCount = 0;
+          this.heartbeatFirstDeferralAt = 0;
           if (this.intentionalClose) return;
           if (!pingSettled) {
             pingSettled = true;
@@ -688,13 +766,16 @@ export class HermesGatewayClient {
           // 传输层超时/断开则保留看门狗，交给它关闭死连接。
           if (typeof code === 'number') {
             this.clearHeartbeatTimeout();
+            this.heartbeatDeferralCount = 0;
+            this.heartbeatFirstDeferralAt = 0;
             if (!pingSettled) {
               pingSettled = true;
               this.onPingLatency?.(Math.max(1, Date.now() - pingStartedAt));
             }
             return;
           }
-          if (!pingSettled) {
+          // When watchdog deferred or hasn't fired yet, only emit heartbeat_error if no tunnel activity check is configured
+          if (!pingSettled && !this.checkTunnelActivity) {
             pingSettled = true;
             this.onPingFailure?.('heartbeat_error');
           }
@@ -711,6 +792,8 @@ export class HermesGatewayClient {
   }
 
   private stopHeartbeat(): void {
+    this.heartbeatDeferralCount = 0;
+    this.heartbeatFirstDeferralAt = 0;
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -861,6 +944,7 @@ export class HermesGatewayClient {
 
       socket.onmessage = (event: RpcSocketMessageEvent) => {
         if (this.intentionalClose || this.ws !== socket) return;
+        this.lastInboundMessageAt = Date.now();
         this.handleMessage(event.data);
       };
 
@@ -873,9 +957,16 @@ export class HermesGatewayClient {
         if (this.ws !== socket) return;
         this.stopHeartbeat();
         this.ws = null;
-        this.bumpSocketGeneration();
-        this.clearPendingRequests('WebSocket closed');
         const closeEvent = ev as { code?: number; reason?: string } | undefined;
+        const closeInfo: RpcSocketCloseInfo | undefined =
+          closeEvent && (closeEvent.code !== undefined || closeEvent.reason !== undefined)
+            ? {
+                ...(closeEvent.code !== undefined ? { code: closeEvent.code } : {}),
+                ...(closeEvent.reason !== undefined ? { reason: closeEvent.reason } : {}),
+              }
+            : undefined;
+        this.bumpSocketGeneration(closeInfo);
+        this.clearPendingRequests('WebSocket closed');
         const terminalRelayClose =
           !this.intentionalClose &&
           (isRelaySessionDisplacedError(closeEvent?.reason, closeEvent?.code) || closeEvent?.code === 4003);

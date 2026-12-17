@@ -202,15 +202,18 @@ export function createInteractiveWiring(
   let topPillHostEl: HTMLElement | null = null;
   let updateTopPill: (() => void) | null = null;
   let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastWakeCompletedAt = -Infinity;
 
   const scheduleConnectionWake = (): void => {
     if (!deps.getState().gatewayConnected) return;
+    if (Date.now() - lastWakeCompletedAt < 500) return;
     if (wakeTimer !== null) {
       clearTimeout(wakeTimer);
     }
     wakeTimer = setTimeout(() => {
       wakeTimer = null;
       if (deps.getState().gatewayConnected) {
+        lastWakeCompletedAt = Date.now();
         void deps.service.wakeActiveConnections();
       }
     }, 600);
@@ -220,14 +223,23 @@ export function createInteractiveWiring(
   };
 
   const handleVisibilityWake = (): void => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      scheduleConnectionWake();
+    if (typeof document !== 'undefined') {
+      if (document.visibilityState === 'visible') {
+        scheduleConnectionWake();
+      } else {
+        lastWakeCompletedAt = -Infinity;
+      }
     }
+  };
+
+  const handleMobilePause = (): void => {
+    lastWakeCompletedAt = -Infinity;
   };
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('focus', scheduleConnectionWake);
     window.addEventListener('hermes-mobile-resume', scheduleConnectionWake);
+    window.addEventListener('hermes-mobile-pause', handleMobilePause);
     window.addEventListener('hermes-mobile-browser-finished', scheduleConnectionWake);
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -242,6 +254,7 @@ export function createInteractiveWiring(
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('focus', scheduleConnectionWake);
       window.removeEventListener('hermes-mobile-resume', scheduleConnectionWake);
+      window.removeEventListener('hermes-mobile-pause', handleMobilePause);
       window.removeEventListener('hermes-mobile-browser-finished', scheduleConnectionWake);
     }
     if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {

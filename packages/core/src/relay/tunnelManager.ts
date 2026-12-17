@@ -137,19 +137,25 @@ export class RelayTunnelClient {
   private ws: IBinaryWsTransport | null = null;
   private txPair: NoiseTransportPair | null = null;
   private mux: PrioritizedYamuxMux | null = null;
-  private readonly parser = new YamuxParser();
+  private parser = new YamuxParser();
   private quotaState: ClampedQuotaState | null = null;
   private displaced = false;
   private revoked = false;
   private lastCloseCode: number | undefined;
   private lastCloseReason = '';
   private connectPromise: Promise<void> | null = null;
+  private abortInFlightConnect: ((err: Error) => void) | null = null;
   private consumedSinceCredit = 0;
+  private creditFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly creditWindowBytes = 65_536;
+  private readonly creditTailFlushMs = 35;
   private sendCreditTrackingActive = false;
   private sendCreditBytes = 0;
   private uplinkHandshakeBytes = 0;
   private sendCreditWaiters: Array<() => void> = [];
+  private lastInboundActivityAt = 0;
+  private lastPingRttMs: number | null = null;
+  private lastPingAt = 0;
   private readonly pinnedGwPubKeyHex: string;
 
   constructor(private readonly config: RelayClientSessionConfig) {
@@ -179,6 +185,47 @@ export class RelayTunnelClient {
     return this.ws !== null && this.txPair !== null && this.mux !== null && !this.displaced && !this.revoked;
   }
 
+  public getLastInboundActivityAt(): number {
+    return this.lastInboundActivityAt;
+  }
+
+  public getLastPingStats(): { rttMs: number | null; at: number } {
+    return { rttMs: this.lastPingRttMs, at: this.lastPingAt };
+  }
+
+  public async ping(timeoutMs = 5_000): Promise<number> {
+    if (!this.isConnected() || !this.mux) {
+      throw new Error('Relay tunnel is not connected');
+    }
+    const rttMs = await this.mux.sendPing(timeoutMs);
+    this.lastPingRttMs = rttMs;
+    this.lastPingAt = Date.now();
+    this.lastInboundActivityAt = this.lastPingAt;
+    return rttMs;
+  }
+
+  private clearCreditFlushTimer(): void {
+    if (this.creditFlushTimer !== null) {
+      clearTimeout(this.creditFlushTimer);
+      this.creditFlushTimer = null;
+    }
+  }
+
+  private flushSessionCredit(ws: IBinaryWsTransport): void {
+    this.clearCreditFlushTimer();
+    if (this.ws !== ws || this.consumedSinceCredit <= 0) return;
+    const delta = this.consumedSinceCredit;
+    this.consumedSinceCredit = 0;
+    ws.sendBinary(
+      encodeTunnelFrame({
+        version: 1,
+        clientId: '',
+        transportEpoch: 0,
+        body: { kind: 'sessionCredit', value: { creditBytes: delta } },
+      }),
+    );
+  }
+
   public async connect(): Promise<void> {
     if (this.isConnected()) return;
     if (this.displaced) {
@@ -204,6 +251,8 @@ export class RelayTunnelClient {
   }
 
   private async performConnect(): Promise<void> {
+    this.clearCreditFlushTimer();
+    this.parser = new YamuxParser();
     this.lastCloseCode = undefined;
     this.lastCloseReason = '';
     this.consumedSinceCredit = 0;
@@ -247,6 +296,10 @@ export class RelayTunnelClient {
         if (aborted) return;
         aborted = true;
         cleanupListeners();
+        this.clearCreditFlushTimer();
+        if (this.abortInFlightConnect === abortTunnel) {
+          this.abortInFlightConnect = null;
+        }
         const msg = err.message || 'TUNNEL_PROTOCOL_ERROR';
         if (this.ws === ws) {
           this.mux?.closeAllStreams(msg);
@@ -271,6 +324,10 @@ export class RelayTunnelClient {
         if (settled) return;
         settled = true;
         cleanupListeners();
+        this.clearCreditFlushTimer();
+        if (this.abortInFlightConnect === abortTunnel) {
+          this.abortInFlightConnect = null;
+        }
         if (this.ws === ws) {
           this.ws = null;
           this.txPair = null;
@@ -280,12 +337,18 @@ export class RelayTunnelClient {
         reject(err);
       };
 
+      this.abortInFlightConnect = abortTunnel;
+
       disposers.push(ws.onError((err) => abortTunnel(err)));
       disposers.push(ws.onClose((code, reason) => {
         if (aborted) return;
         this.lastCloseCode = code;
         this.lastCloseReason = reason || '';
         cleanupListeners();
+        this.clearCreditFlushTimer();
+        if (this.abortInFlightConnect === abortTunnel) {
+          this.abortInFlightConnect = null;
+        }
         if (code === WS_CLOSE_SESSION_DISPLACED) {
           this.displaced = true;
           this.config.onDisplaced?.();
@@ -426,6 +489,10 @@ export class RelayTunnelClient {
               }
               this.mux = mux;
               handshakeDone = true;
+              this.lastInboundActivityAt = Date.now();
+              if (this.abortInFlightConnect === abortTunnel) {
+                this.abortInFlightConnect = null;
+              }
               if (!settled) {
                 settled = true;
                 resolve();
@@ -435,24 +502,24 @@ export class RelayTunnelClient {
 
             if (handshakeDone && frame.body.kind === 'noiseData' && this.txPair && this.mux) {
               const ct = frame.body.value.ciphertext;
-              this.consumedSinceCredit += ct.length;
-              const activeCreditThreshold = this.quotaState?.throttled ? 4_096 : 16_384;
-              if (this.consumedSinceCredit >= activeCreditThreshold) {
-                const delta = this.consumedSinceCredit;
-                this.consumedSinceCredit = 0;
-                ws.sendBinary(
-                  encodeTunnelFrame({
-                    version: 1,
-                    clientId: '',
-                    transportEpoch: 0,
-                    body: { kind: 'sessionCredit', value: { creditBytes: delta } },
-                  }),
-                );
-              }
               const pt = await this.txPair.recv.decrypt(ct);
+              this.lastInboundActivityAt = Date.now();
               const yframes = this.parser.push(pt);
               for (const yf of yframes) {
                 this.mux.handleInboundYamuxFrame(yf);
+              }
+              if (this.ws !== ws) return;
+              this.consumedSinceCredit += ct.length;
+              const activeWindow = this.quotaState?.recommendedWindowBytes ?? this.creditWindowBytes;
+              const activeCreditThreshold = Math.max(4_096, Math.min(32_768, Math.floor(activeWindow / 4)));
+              if (this.consumedSinceCredit >= activeCreditThreshold) {
+                this.flushSessionCredit(ws);
+              } else if (this.consumedSinceCredit > 0 && this.creditFlushTimer === null) {
+                this.creditFlushTimer = setTimeout(() => {
+                  this.creditFlushTimer = null;
+                  this.flushSessionCredit(ws);
+                }, this.creditTailFlushMs);
+                this.creditFlushTimer.unref?.();
               }
             }
           })
@@ -539,9 +606,14 @@ export class RelayTunnelClient {
           streamController = controller;
         },
         cancel() {
+          if (closed) return;
           closed = true;
           cleanupAbort();
-          mux.closeStream(streamId);
+          if (typeof mux.abortStream === 'function') {
+            mux.abortStream(streamId);
+          } else {
+            mux.closeStream(streamId);
+          }
         },
       });
 
@@ -550,7 +622,6 @@ export class RelayTunnelClient {
           if (!sf.payload) return;
           if (sf.payload.kind === 'httpResHead') {
             if (!headResolved) {
-              headResolved = true;
               const resHeaders = new Headers();
               const rawSetCookies: string[] = [];
               for (const h of sf.payload.value.headers) {
@@ -564,13 +635,20 @@ export class RelayTunnelClient {
                   // skip invalid header
                 }
               }
-              const response = new Response(readable, {
-                status: sf.payload.value.status,
+              const status = sf.payload.value.status;
+              const isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+              const response = new Response(isNullBodyStatus ? null : readable, {
+                status,
                 headers: resHeaders,
               });
+              if (isNullBodyStatus) {
+                closed = true;
+                cleanupAbort();
+              }
               if (rawSetCookies.length > 0) {
                 relayRawSetCookies.set(response, rawSetCookies);
               }
+              headResolved = true;
               resolveHead(response);
             }
           } else if (sf.payload.kind === 'httpBodyChunk') {
@@ -611,8 +689,14 @@ export class RelayTunnelClient {
       if (signal) {
         onAbortListener = () => {
           cleanupAbort();
-          closed = true;
-          mux.closeStream(streamId);
+          if (!closed) {
+            closed = true;
+            if (typeof mux.abortStream === 'function') {
+              mux.abortStream(streamId);
+            } else {
+              mux.closeStream(streamId);
+            }
+          }
           const err = new Error('Relay fetch aborted');
           if (!headResolved) {
             headResolved = true;
@@ -793,11 +877,24 @@ export class RelayTunnelClient {
   }
 
   public dispose(): void {
-    this.ws?.close(1000, 'dispose');
+    this.clearCreditFlushTimer();
+    this.mux?.closeAllStreams?.('Relay tunnel disconnected (dispose)');
+    const abortConnect = this.abortInFlightConnect;
+    this.abortInFlightConnect = null;
+    const ws = this.ws;
     this.ws = null;
     this.txPair = null;
     this.mux = null;
     this.wakeSendCreditWaiters();
+    if (abortConnect) {
+      abortConnect(new Error('Relay closed (1000): dispose'));
+    }
+    try {
+      ws?.close(1000, 'dispose');
+    // gate-degrade: dispose 阶段关闭底层 WebSocket 抛错时安全忽略
+    } catch {
+      // ignore
+    }
   }
 }
 

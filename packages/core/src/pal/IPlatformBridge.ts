@@ -135,6 +135,7 @@ export interface IPlatformBridge {
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    maxInlineBytes?: number;
   }): Promise<unknown>;
 
   // Native Shell & Dialogs

@@ -1,5 +1,7 @@
+import type { SaveFileItemOptions } from '@hermes-flux/core';
+
 /**
- * 移动端 Capacitor 桥纯函数工具（软键盘高度计算与导出文件名清理）。
+ * 移动端 Capacitor 桥纯函数工具（软键盘高度计算、文件下载解析与导出文件名清理）。
  */
 
 /**
@@ -110,4 +112,100 @@ export function dedupeBatchFileNames(rawNames: readonly string[]): string[] {
     used.add(candidate.toLowerCase());
     return candidate;
   });
+}
+
+export interface MobileFileWriteResolveDeps {
+  readonly isRelayUrl: (rawUrl?: string) => boolean;
+  readonly ensureRelayConnected: (urlOrOrigin: string) => Promise<{ ok: boolean; error?: string }>;
+  readonly fetchWithTimeout: (url: string, init: RequestInit, timeoutMs: number) => Promise<Response>;
+  readonly readLocalFileBase64: (path: string) => Promise<string>;
+  readonly openExternal: (url: string) => Promise<void>;
+  readonly describeError: (err: unknown, fallback: string) => string;
+}
+
+/**
+ * 解析移动端文件保存/分享的数据源（支持 Relay 隧道鉴权下载、本地文件、blob:/data: URL），
+ * 严禁在 Relay 虚拟域名失败时回退外跳系统浏览器。
+ */
+export async function resolveMobileFileWriteDataHelper(
+  options: SaveFileItemOptions,
+  allowExternalFallback: boolean,
+  deps: MobileFileWriteResolveDeps,
+): Promise<{ writeData: string; isRawBase64: boolean; externalRedirect?: string; error?: string }> {
+  let writeData = options.content || '';
+  let isRawBase64 = Boolean(options.isBase64);
+
+  if (options.remoteUrl) {
+    let isSafeHttp = false;
+    try {
+      const parsedUrl = new URL(options.remoteUrl);
+      isSafeHttp = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+    // gate-degrade: 非法 URL 语法按不安全协议直接拒绝
+    } catch {
+      isSafeHttp = false;
+    }
+    if (!isSafeHttp) {
+      return { writeData: '', isRawBase64: false, error: 'Unsupported download URL protocol' };
+    }
+    const isRelayRemote = deps.isRelayUrl(options.remoteUrl);
+    try {
+      if (isRelayRemote) {
+        const relayCheck = await deps.ensureRelayConnected(options.remoteUrl);
+        if (!relayCheck.ok) {
+          throw new Error(relayCheck.error || 'Relay tunnel connect failed');
+        }
+      }
+      const fetchDownloadTarget = (targetUrl: string): Promise<Response> =>
+        deps.isRelayUrl(targetUrl) ? deps.fetchWithTimeout(targetUrl, {}, 60_000) : fetch(targetUrl);
+      let resp = await fetchDownloadTarget(options.remoteUrl);
+      if (resp.status === 404) {
+        const parsedUrl = new URL(options.remoteUrl);
+        if (parsedUrl.pathname.endsWith('/api/fs/download')) {
+          const pathParam = parsedUrl.searchParams.get('path') || '';
+          const fallbackUrl = `${parsedUrl.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
+          resp = await fetchDownloadTarget(fallbackUrl);
+        }
+      }
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let i = 0; i < buf.length; i += chunkSize) {
+        binary += String.fromCharCode(...buf.subarray(i, i + chunkSize));
+      }
+      writeData = btoa(binary);
+      isRawBase64 = true;
+    } catch (fetchErr) {
+      if (allowExternalFallback && !isRelayRemote) {
+        // gate-degrade: 远端二进制拉取受鉴权/跨域阻断时回落外部浏览器下载页（严禁外跳 *.relay.hermes.internal）
+        console.warn('[Mobile PAL] 远端下载流读取失败，转交外部浏览器下载:', deps.describeError(fetchErr, 'unknown'));
+        await deps.openExternal(options.remoteUrl);
+        return { writeData: '', isRawBase64: false, externalRedirect: options.remoteUrl };
+      }
+      return { writeData: '', isRawBase64: false, error: deps.describeError(fetchErr, 'Download failed') };
+    }
+  } else if (!writeData && options.sourcePath) {
+    writeData = await deps.readLocalFileBase64(options.sourcePath);
+    isRawBase64 = true;
+  } else if (writeData.startsWith('blob:')) {
+    const resp = await fetch(writeData);
+    const blob = await resp.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    const commaIdx = dataUrl.indexOf(',');
+    writeData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    isRawBase64 = true;
+  } else if (writeData.startsWith('data:')) {
+    const commaIdx = writeData.indexOf(',');
+    writeData = commaIdx >= 0 ? writeData.slice(commaIdx + 1) : writeData;
+    isRawBase64 = true;
+  }
+
+  return { writeData, isRawBase64 };
 }

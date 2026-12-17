@@ -736,26 +736,125 @@ export function encodeLengthPrefixedSubstream(frame: SubstreamFrameWire): Uint8A
   return out;
 }
 
+export class ByteQueue {
+  private chunks: Uint8Array[] = [];
+  private headIdx = 0;
+  private headOffset = 0;
+  private bufferedBytes = 0;
+
+  get length(): number {
+    return this.bufferedBytes;
+  }
+
+  push(chunk: Uint8Array): void {
+    if (chunk.length === 0) return;
+    this.chunks.push(chunk);
+    this.bufferedBytes += chunk.length;
+  }
+
+  peek(n: number): Uint8Array {
+    if (n <= 0) return new Uint8Array(0);
+    const first = this.chunks[this.headIdx];
+    if (first && first.length - this.headOffset >= n) {
+      return first.subarray(this.headOffset, this.headOffset + n);
+    }
+    const out = new Uint8Array(n);
+    let copied = 0;
+    let idx = this.headIdx;
+    let off = this.headOffset;
+    while (copied < n && idx < this.chunks.length) {
+      const c = this.chunks[idx]!;
+      const avail = c.length - off;
+      const take = Math.min(avail, n - copied);
+      out.set(c.subarray(off, off + take), copied);
+      copied += take;
+      idx += 1;
+      off = 0;
+    }
+    return out;
+  }
+
+  skip(n: number): void {
+    let rem = Math.min(n, this.bufferedBytes);
+    this.bufferedBytes -= rem;
+    while (rem > 0 && this.headIdx < this.chunks.length) {
+      const first = this.chunks[this.headIdx]!;
+      const avail = first.length - this.headOffset;
+      if (rem < avail) {
+        this.headOffset += rem;
+        return;
+      }
+      rem -= avail;
+      this.headIdx += 1;
+      this.headOffset = 0;
+    }
+    this.compact();
+  }
+
+  read(n: number): Uint8Array {
+    if (n <= 0) return new Uint8Array(0);
+    const first = this.chunks[this.headIdx];
+    if (first && first.length - this.headOffset >= n) {
+      const out = first.slice(this.headOffset, this.headOffset + n);
+      this.headOffset += n;
+      this.bufferedBytes -= n;
+      if (this.headOffset >= first.length) {
+        this.headIdx += 1;
+        this.headOffset = 0;
+        this.compact();
+      }
+      return out;
+    }
+    const out = new Uint8Array(n);
+    let copied = 0;
+    while (copied < n && this.headIdx < this.chunks.length) {
+      const c = this.chunks[this.headIdx]!;
+      const avail = c.length - this.headOffset;
+      const take = Math.min(avail, n - copied);
+      out.set(c.subarray(this.headOffset, this.headOffset + take), copied);
+      copied += take;
+      this.bufferedBytes -= take;
+      if (take < avail) {
+        this.headOffset += take;
+      } else {
+        this.headIdx += 1;
+        this.headOffset = 0;
+      }
+    }
+    this.compact();
+    return out;
+  }
+
+  private compact(): void {
+    if (this.bufferedBytes === 0) {
+      this.chunks.length = 0;
+      this.headIdx = 0;
+      this.headOffset = 0;
+      return;
+    }
+    if (this.headIdx > 64 && this.headIdx * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.headIdx);
+      this.headIdx = 0;
+    }
+  }
+}
+
 export class SubstreamFrameAccumulator {
-  private buf = new Uint8Array(0);
+  private readonly queue = new ByteQueue();
 
   push(chunk: Uint8Array): SubstreamFrameWire[] {
-    if (chunk.length > 0) {
-      const merged = new Uint8Array(this.buf.length + chunk.length);
-      merged.set(this.buf, 0);
-      merged.set(chunk, this.buf.length);
-      this.buf = merged;
-    }
+    this.queue.push(chunk);
     const frames: SubstreamFrameWire[] = [];
-    while (this.buf.length >= 4) {
-      const len = new DataView(this.buf.buffer, this.buf.byteOffset, 4).getUint32(0, false);
+    while (this.queue.length >= 4) {
+      const hdr = this.queue.peek(4);
+      const len = new DataView(hdr.buffer, hdr.byteOffset, 4).getUint32(0, false);
       if (len > MAX_SUBSTREAM_FRAME_LEN) {
         throw new Error(`Substream frame exceeds ${MAX_SUBSTREAM_FRAME_LEN}B limit`);
       }
-      if (this.buf.length < 4 + len) break;
-      const body = this.buf.subarray(4, 4 + len);
+      if (this.queue.length < 4 + len) break;
+      this.queue.skip(4);
+      const body = this.queue.read(len);
       frames.push(decodeSubstreamFrame(body));
-      this.buf = this.buf.slice(4 + len);
     }
     return frames;
   }

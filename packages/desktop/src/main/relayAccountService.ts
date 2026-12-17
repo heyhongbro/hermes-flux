@@ -153,6 +153,12 @@ export interface DesktopRelayAccountService {
     label?: string;
     forceRefreshPop?: boolean;
   }): Promise<RelayConnectResult>;
+  ensureConnected(urlOrOrigin: string, opts?: { forceRefreshPop?: boolean }): Promise<{ ok: boolean; error?: string }>;
+  isTunnelConnected(instanceId: string): boolean;
+  pingTunnel(
+    instanceId: string,
+    timeoutMs?: number,
+  ): Promise<{ ok: boolean; connected: boolean; rttMs?: number; lastInboundActivityAt?: number }>;
   disconnectInstance(instanceId: string): boolean;
   openRpcSocket(wsUrl: string, emitEvent: (ev: RelayRpcEventPayload) => void): number;
   sendRpcSocket(socketId: number, data: string): boolean;
@@ -512,7 +518,7 @@ export function createDesktopRelayAccountService(deps: {
     return deps.relayBridge.manager.disposeSession(instanceId);
   }
 
-  return {
+  const service: DesktopRelayAccountService = {
     async getCachedStatus() {
       const [session, cache] = await Promise.all([
         readStoredSession(),
@@ -927,6 +933,48 @@ export function createDesktopRelayAccountService(deps: {
       return task;
     },
 
+    async ensureConnected(urlOrOrigin, opts) {
+      const parsed = parseRelaySyntheticOrigin(urlOrOrigin);
+      if (!parsed) return { ok: true };
+      if (!opts?.forceRefreshPop && deps.relayBridge.manager.getClient?.(parsed.instanceId)?.isConnected()) {
+        return { ok: true };
+      }
+      const res = await service.connectInstance({
+        instanceId: parsed.instanceId,
+        ...(opts?.forceRefreshPop ? { forceRefreshPop: true } : {}),
+      });
+      return res.ok ? { ok: true } : { ok: false, error: res.error };
+    },
+
+    isTunnelConnected(instanceId) {
+      const normId = instanceId.trim().toLowerCase();
+      return Boolean(deps.relayBridge.manager.getClient?.(normId)?.isConnected());
+    },
+
+    async pingTunnel(instanceId, timeoutMs = 5_000) {
+      const normId = instanceId.trim().toLowerCase();
+      const client = deps.relayBridge.manager.getClient?.(normId);
+      if (!client || !client.isConnected()) {
+        return { ok: false, connected: false };
+      }
+      try {
+        const rttMs = await client.ping(timeoutMs);
+        return {
+          ok: true,
+          connected: client.isConnected(),
+          rttMs,
+          lastInboundActivityAt: client.getLastInboundActivityAt(),
+        };
+      // gate-degrade: Yamux ping 超时或中断时返回隧道活性探测失败，交由上层看门狗裁决
+      } catch {
+        return {
+          ok: false,
+          connected: client.isConnected(),
+          lastInboundActivityAt: client.getLastInboundActivityAt(),
+        };
+      }
+    },
+
     disconnectInstance(instanceId) {
       return disconnectInstanceState(instanceId);
     },
@@ -934,35 +982,106 @@ export function createDesktopRelayAccountService(deps: {
     openRpcSocket(wsUrl, emitEvent) {
       const socketId = nextSocketId;
       nextSocketId += 1;
-      const sock = deps.relayBridge.manager.openRpcSocketForUrl(wsUrl);
-      rpcSockets.set(socketId, sock);
-      const normInst = parseRelaySyntheticOrigin(wsUrl)?.instanceId.trim().toLowerCase() ?? '';
+      const parsed = parseRelaySyntheticOrigin(wsUrl);
+      const normInst = parsed?.instanceId.trim().toLowerCase() ?? '';
       if (normInst) {
         rpcSocketInstances.set(socketId, normInst);
       }
 
-      sock.onopen = () => {
-        emitEvent({ socketId, kind: 'open' });
+      const wireSocket = (sock: IRpcSocket): void => {
+        rpcSockets.set(socketId, sock);
+        sock.onopen = () => {
+          emitEvent({ socketId, kind: 'open' });
+        };
+        sock.onmessage = (ev) => {
+          const msg: { data?: unknown } = ev;
+          const data = typeof msg.data === 'string' ? msg.data : String(msg.data ?? '');
+          emitEvent({ socketId, kind: 'message', data });
+        };
+        sock.onerror = () => {
+          emitEvent({ socketId, kind: 'error', message: 'Relay RPC socket error' });
+        };
+        sock.onclose = (ev?: unknown) => {
+          const closeEv = ev as { code?: number; reason?: string } | undefined;
+          rpcSockets.delete(socketId);
+          rpcSocketInstances.delete(socketId);
+          emitEvent({
+            socketId,
+            kind: 'close',
+            ...(closeEv?.code !== undefined ? { code: closeEv.code } : {}),
+            ...(closeEv?.reason ? { reason: closeEv.reason } : {}),
+          });
+        };
       };
-      sock.onmessage = (ev) => {
-        const msg: { data?: unknown } = ev;
-        const data = typeof msg.data === 'string' ? msg.data : String(msg.data ?? '');
-        emitEvent({ socketId, kind: 'message', data });
+
+      if (!parsed || deps.relayBridge.manager.getClient?.(parsed.instanceId)?.isConnected()) {
+        const sock = deps.relayBridge.manager.openRpcSocketForUrl(wsUrl);
+        wireSocket(sock);
+        return socketId;
+      }
+
+      // Tunnel expired or not yet connected: transparently refresh ticket / reconnect before opening RPC substream
+      let closedEarly = false;
+      const queuedSends: string[] = [];
+      const pendingAdapter: IRpcSocket = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data: string): void {
+          if (!closedEarly) {
+            queuedSends.push(data);
+          }
+        },
+        close(code = 1000, reason = ''): void {
+          if (closedEarly) return;
+          closedEarly = true;
+          rpcSockets.delete(socketId);
+          rpcSocketInstances.delete(socketId);
+          emitEvent({ socketId, kind: 'close', code, reason });
+        },
       };
-      sock.onerror = () => {
-        emitEvent({ socketId, kind: 'error', message: 'Relay RPC socket error' });
-      };
-      sock.onclose = (ev?: unknown) => {
-        const closeEv = ev as { code?: number; reason?: string } | undefined;
-        rpcSockets.delete(socketId);
-        rpcSocketInstances.delete(socketId);
-        emitEvent({
-          socketId,
-          kind: 'close',
-          ...(closeEv?.code !== undefined ? { code: closeEv.code } : {}),
-          ...(closeEv?.reason ? { reason: closeEv.reason } : {}),
+      rpcSockets.set(socketId, pendingAdapter);
+
+      void service
+        .connectInstance({ instanceId: parsed.instanceId })
+        .then((res) => {
+          if (closedEarly) return;
+          if (!res.ok) {
+            rpcSockets.delete(socketId);
+            rpcSocketInstances.delete(socketId);
+            emitEvent({ socketId, kind: 'error', message: res.error || 'Relay tunnel connect failed' });
+            emitEvent({ socketId, kind: 'close', code: 1006, reason: res.error || 'Relay tunnel connect failed' });
+            return;
+          }
+          const sock = deps.relayBridge.manager.openRpcSocketForUrl(wsUrl);
+          wireSocket(sock);
+          const origOnOpen = sock.onopen;
+          sock.onopen = (ev) => {
+            while (queuedSends.length > 0) {
+              const item = queuedSends.shift();
+              if (item !== undefined) {
+                try {
+                  sock.send(item);
+                // gate-degrade: 排队发送失败由 socket 自身错误/关闭链路收敛
+                } catch {
+                  break;
+                }
+              }
+            }
+            origOnOpen?.(ev);
+          };
+        })
+        .catch((err: unknown) => {
+          if (closedEarly) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          rpcSockets.delete(socketId);
+          rpcSocketInstances.delete(socketId);
+          emitEvent({ socketId, kind: 'error', message: msg });
+          emitEvent({ socketId, kind: 'close', code: 1006, reason: msg });
         });
-      };
+
       return socketId;
     },
 
@@ -988,4 +1107,6 @@ export function createDesktopRelayAccountService(deps: {
       deps.relayBridge.disposeAll();
     },
   };
+
+  return service;
 }

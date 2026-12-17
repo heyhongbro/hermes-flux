@@ -34,6 +34,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    maxInlineBytes?: number;
   }) => Promise<unknown>;
   /**
    * 宿主提供的 WebSocket 地址重写钩子。
@@ -207,6 +208,11 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     forceRefreshPop?: boolean;
   }) => Promise<import('../main/relayAccountService.js').RelayConnectResult>;
   relayDisconnectInstance?: (instanceId: string) => Promise<boolean>;
+  relayIsTunnelConnected?: (instanceId: string) => Promise<boolean> | boolean;
+  relayPingTunnel?: (
+    instanceId: string,
+    timeoutMs?: number,
+  ) => Promise<{ ok: boolean; connected: boolean; rttMs?: number; lastInboundActivityAt?: number }>;
   relayRpcOpen?: (wsUrl: string) => Promise<number>;
   relayRpcSend?: (socketId: number, data: string) => Promise<boolean>;
   relayRpcClose?: (socketId: number, code?: number, reason?: string) => Promise<void>;
@@ -310,6 +316,10 @@ const bridge: HermesDesktopBridge = {
   relayConnectInstance: (input) => ipcRenderer.invoke('relay:connect-instance', input),
   relayDisconnectInstance: (instanceId: string) =>
     ipcRenderer.invoke('relay:disconnect-instance', instanceId),
+  relayIsTunnelConnected: (instanceId: string) =>
+    ipcRenderer.invoke('relay:is-tunnel-connected', instanceId),
+  relayPingTunnel: (instanceId: string, timeoutMs?: number) =>
+    ipcRenderer.invoke('relay:ping-tunnel', instanceId, timeoutMs),
   relayRpcOpen: (wsUrl: string) => ipcRenderer.invoke('relay:rpc-open', wsUrl),
   relayRpcSend: (socketId: number, data: string) =>
     ipcRenderer.invoke('relay:rpc-send', socketId, data),

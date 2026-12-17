@@ -25,6 +25,7 @@ import {
   detectPreviewAssetMime,
   encodeUtf8ToBase64,
   extractSessionDeliverables,
+  isRelaySyntheticUrl,
   joinWorkspacePath,
   matchUniqueKnownAbsolutePath,
   normalizeDeliverableKey,
@@ -112,6 +113,28 @@ function resolveHttpUrlOrigin(rawUrl: string): string {
 export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
   const cache = new Map<string, string>();
   const inflight = new Map<string, Promise<string | null>>();
+  let activeRelayLoads = 0;
+  const relayWaiters: Array<() => void> = [];
+
+  const withRelayConcurrencyLimit = async <T>(
+    isMobile: boolean,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    const cap = isMobile ? 2 : 3;
+    if (activeRelayLoads >= cap) {
+      await new Promise<void>((resolve) => {
+        relayWaiters.push(resolve);
+      });
+    }
+    activeRelayLoads += 1;
+    try {
+      return await fn();
+    } finally {
+      activeRelayLoads -= 1;
+      const next = relayWaiters.shift();
+      if (next) next();
+    }
+  };
 
   async function resolveMediaUrl(pathOrUrl: string, scope?: MediaScopeContext): Promise<string | null> {
     const clean = normalizeMediaTarget(pathOrUrl);
@@ -130,10 +153,12 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
     ).trim();
     const gwOrigin = resolveGatewayHttpOrigin(targetGatewayUrl);
     const isHttp = /^https?:\/\//i.test(clean);
+    const isRelayClean = isRelaySyntheticUrl(clean);
     if (isHttp) {
       const cleanOrigin = resolveHttpUrlOrigin(clean);
       if (!gwOrigin || !cleanOrigin || cleanOrigin !== gwOrigin) {
-        return clean;
+        // NEVER leak raw *.relay.hermes.internal URL into <img src> on origin mismatch
+        return isRelayClean ? null : clean;
       }
     }
 
@@ -154,92 +179,118 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
     const existingPromise = inflight.get(cacheKey);
     if (existingPromise) return existingPromise;
 
-    const task = (async (): Promise<string | null> => {
-      try {
-        const cleanNoQuery = clean.split(/[?#]/)[0].toLowerCase();
-        const detectedMime = detectPreviewAssetMime(cleanNoQuery);
-        const workspaceCwd = resolveActiveWorkspaceCwd(state) || undefined;
+    const isRelayGateway = isRelayClean || isRelaySyntheticUrl(targetGatewayUrl);
+    const isMobilePlatform = state.platform === 'ios' || state.platform === 'android';
 
-        let matchedKnownPath = '';
-        if (isRelativeMediaPath(clean)) {
-          const messages = state.messages ?? [];
-          const touched = collectTouchedFiles(messages.flatMap((m) => m.toolCalls ?? []));
-          const delivered = extractSessionDeliverables(toDeliverableInputs(messages)).map((d) => d.path);
-          const artifactPaths = (state.artifacts ?? []).map((a) => a.name).filter(Boolean);
-          const extraKnown = deps.getKnownFiles?.() ?? [];
-          const knownMatch = matchUniqueKnownAbsolutePath(clean, [
-            ...extraKnown,
-            ...delivered,
-            ...touched,
-            ...artifactPaths,
-          ]);
-          if (knownMatch.kind === 'unique') {
-            matchedKnownPath = knownMatch.path;
-          }
+    const executeResolve = async (): Promise<string | null> => {
+      const cleanNoQuery = clean.split(/[?#]/)[0].toLowerCase();
+      // Pass full `clean` so `?path=...` query parameters are inspected for filename/MIME
+      const detectedMime = detectPreviewAssetMime(clean);
+      const isSvgTarget = detectedMime === 'image/svg+xml' || cleanNoQuery.endsWith('.svg');
+      const workspaceCwd = resolveActiveWorkspaceCwd(state) || undefined;
+
+      let matchedKnownPath = '';
+      if (isRelativeMediaPath(clean)) {
+        const messages = state.messages ?? [];
+        const touched = collectTouchedFiles(messages.flatMap((m) => m.toolCalls ?? []));
+        const delivered = extractSessionDeliverables(toDeliverableInputs(messages)).map((d) => d.path);
+        const artifactPaths = (state.artifacts ?? []).map((a) => a.name).filter(Boolean);
+        const extraKnown = deps.getKnownFiles?.() ?? [];
+        const knownMatch = matchUniqueKnownAbsolutePath(clean, [
+          ...extraKnown,
+          ...delivered,
+          ...touched,
+          ...artifactPaths,
+        ]);
+        if (knownMatch.kind === 'unique') {
+          matchedKnownPath = knownMatch.path;
         }
-        const primaryTarget = matchedKnownPath || clean;
+      }
+      const primaryTarget = matchedKnownPath || clean;
 
-        let out = '';
-        if (detectedMime && (detectedMime.startsWith('audio/') || detectedMime.startsWith('image/'))) {
-          const previewRes = await resolvePreviewAsset(primaryTarget, {
-            platformBridge: deps.getDesktopApi() ?? null,
-            gatewayUrl: targetGatewayUrl,
-            profile: effectiveProfile,
-            sessionId: targetSessionId,
-            workspaceRoot: workspaceCwd,
-            messages: state.messages,
-          });
-          out = (previewRes.dataUrl || '').trim();
-          if (!out && !matchedKnownPath && workspaceCwd && isRelativeMediaPath(clean)) {
-            const joined = joinWorkspacePath(workspaceCwd, clean);
-            if (joined && joined !== clean) {
-              const joinedRes = await resolvePreviewAsset(joined, {
-                platformBridge: deps.getDesktopApi() ?? null,
-                gatewayUrl: targetGatewayUrl,
-                profile: effectiveProfile,
-                sessionId: targetSessionId,
-                workspaceRoot: workspaceCwd,
-                messages: state.messages,
-              });
-              out = (joinedRes.dataUrl || '').trim();
-            }
-          }
-        } else {
-          const resolveNonAudio = async (targetPath: string): Promise<string> => {
-            const resolved = await resolveFileContent(targetPath, {
+      let out = '';
+      if (!isHttp && detectedMime && (detectedMime.startsWith('audio/') || detectedMime.startsWith('image/'))) {
+        const previewRes = await resolvePreviewAsset(primaryTarget, {
+          platformBridge: deps.getDesktopApi() ?? null,
+          gatewayUrl: targetGatewayUrl,
+          profile: effectiveProfile,
+          sessionId: targetSessionId,
+          workspaceRoot: workspaceCwd,
+          messages: state.messages,
+        });
+        out = (previewRes.dataUrl || '').trim();
+        if (!out && !matchedKnownPath && workspaceCwd && isRelativeMediaPath(clean)) {
+          const joined = joinWorkspacePath(workspaceCwd, clean);
+          if (joined && joined !== clean) {
+            const joinedRes = await resolvePreviewAsset(joined, {
               platformBridge: deps.getDesktopApi() ?? null,
-              gatewayClient: deps.getClientForGateway
-                ? deps.getClientForGateway(targetGatewayId)
-                : deps.getGatewayClient(),
               gatewayUrl: targetGatewayUrl,
               profile: effectiveProfile,
               sessionId: targetSessionId,
+              workspaceRoot: workspaceCwd,
               messages: state.messages,
             });
-            if (resolved.isTooLarge || resolved.isDirectory || resolved.source === 'fallback') {
-              return '';
-            }
-            let content = resolved.content.trim();
-            if (cleanNoQuery.endsWith('.svg') && content && !content.startsWith('data:') && content.includes('<svg')) {
-              content = `data:image/svg+xml;base64,${encodeUtf8ToBase64(content)}`;
-            }
-            return content;
-          };
-          out = await resolveNonAudio(primaryTarget);
-          if (!SAFE_RESULT_RE.test(out) && !matchedKnownPath && workspaceCwd && isRelativeMediaPath(clean)) {
-            const joined = joinWorkspacePath(workspaceCwd, clean);
-            if (joined && joined !== clean) {
-              out = await resolveNonAudio(joined);
-            }
+            out = (joinedRes.dataUrl || '').trim();
           }
         }
-        if (!SAFE_RESULT_RE.test(out)) return null;
-        if (cache.size >= MAX_CACHE_ENTRIES) {
-          const oldest = cache.keys().next().value;
-          if (oldest) cache.delete(oldest);
+      } else {
+        const resolveNonAudio = async (targetPath: string): Promise<string> => {
+          const resolved = await resolveFileContent(targetPath, {
+            platformBridge: deps.getDesktopApi() ?? null,
+            gatewayClient: deps.getClientForGateway
+              ? deps.getClientForGateway(targetGatewayId)
+              : deps.getGatewayClient(),
+            gatewayUrl: targetGatewayUrl,
+            profile: effectiveProfile,
+            sessionId: targetSessionId,
+            messages: state.messages,
+          });
+          if (resolved.isTooLarge || resolved.isDirectory || resolved.source === 'fallback') {
+            return '';
+          }
+          let content = resolved.content.trim();
+          if (isSvgTarget && content && !content.startsWith('data:') && content.includes('<svg')) {
+            content = `data:image/svg+xml;base64,${encodeUtf8ToBase64(content)}`;
+          }
+          return content;
+        };
+        out = await resolveNonAudio(primaryTarget);
+        if (isHttp && !SAFE_RESULT_RE.test(out) && isSvgTarget && deps.getDesktopApi()?.httpProxy) {
+          try {
+            const parsed = new URL(clean);
+            const rawRes = await deps.getDesktopApi()!.httpProxy({
+              baseUrl: targetGatewayUrl,
+              path: `${parsed.pathname}${parsed.search}`,
+              method: 'GET',
+            });
+            const rawSvg = typeof rawRes === 'string' ? rawRes.trim() : '';
+            if (rawSvg.includes('<svg')) {
+              out = `data:image/svg+xml;base64,${encodeUtf8ToBase64(rawSvg)}`;
+            }
+          // gate-degrade: 同源 SVG 直拉失败回落空结果
+          } catch {}
         }
-        cache.set(cacheKey, out);
-        return out;
+        if (!SAFE_RESULT_RE.test(out) && !matchedKnownPath && workspaceCwd && isRelativeMediaPath(clean)) {
+          const joined = joinWorkspacePath(workspaceCwd, clean);
+          if (joined && joined !== clean) {
+            out = await resolveNonAudio(joined);
+          }
+        }
+      }
+      if (!SAFE_RESULT_RE.test(out) || isRelaySyntheticUrl(out)) return null;
+      if (cache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = cache.keys().next().value;
+        if (oldest) cache.delete(oldest);
+      }
+      cache.set(cacheKey, out);
+      return out;
+    };
+
+    const task = (async (): Promise<string | null> => {
+      try {
+        return isRelayGateway
+          ? await withRelayConcurrencyLimit(isMobilePlatform, executeResolve)
+          : await executeResolve();
       } catch (err) {
         console.warn('[mediaResolver] resolveMediaUrl failed:', clean, err);
         return null;

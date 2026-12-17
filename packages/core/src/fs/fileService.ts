@@ -14,6 +14,7 @@
  */
 
 import type { IPlatformBridge } from '../pal/IPlatformBridge.js';
+import { isRelaySyntheticUrl } from '../relay/origin.js';
 import type { HermesGatewayClient } from '../rpc/client.js';
 
 export interface ToolCallRecord {
@@ -865,6 +866,16 @@ export async function resolveFileContent(
         source: 'fallback',
       };
     }
+    if (isRelaySyntheticUrl(cleanTarget)) {
+      return {
+        content: '',
+        isImage,
+        ...(isVideo ? { isVideo: true } : {}),
+        isHtml: false,
+        fromCache: false,
+        source: 'fallback',
+      };
+    }
     return {
       content: cleanTarget,
       isImage,
@@ -925,11 +936,12 @@ export async function resolveFileContent(
     const encTarget = encodeURIComponent(cleanTarget);
 
     if (isImage || isVideo) {
+      const mediaMaxBytes = isImage ? MAX_PREVIEW_IMAGE_BYTES : MAX_PREVIEW_VIDEO_BYTES;
       const mediaEndpoints = isImage
         ? [
+            `/api/fs/download?${fsQuery}`,
             `/api/fs/read-data-url?${fsQuery}`,
             `/api/files/read?path=${encTarget}`,
-            `/api/fs/download?${fsQuery}`,
             `/api/files/download?path=${encTarget}`,
           ]
         : [
@@ -943,6 +955,7 @@ export async function resolveFileContent(
             baseUrl: options.gatewayUrl,
             path: endpoint,
             method: 'GET',
+            maxInlineBytes: mediaMaxBytes,
           });
           const rec = res && typeof res === 'object' ? (res as Record<string, unknown>) : null;
           const rawSvgText =
@@ -972,6 +985,23 @@ export async function resolveFileContent(
           }
         } catch (err) {
           console.warn('[fileService] gateway media endpoint failed:', endpoint, err);
+          const msg = err instanceof Error ? err.message : String(err || '');
+          const st = /\bHTTP\s+(\d{3})\b/i.exec(msg) ?? /^(\d{3})(?:\s|:|$)/.exec(msg.trim());
+          const code = st ? Number(st[1]) : null;
+          if (code === 413) {
+            return {
+              content: '',
+              isImage,
+              ...(isVideo ? { isVideo: true } : {}),
+              isHtml: false,
+              isTooLarge: true,
+              fromCache: false,
+              source: 'gateway_api',
+            };
+          }
+          if (code !== 404 && code !== 405 && code !== 501) {
+            break;
+          }
         }
       }
     } else {

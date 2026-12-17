@@ -51,6 +51,7 @@ import {
   type RouteCandidate,
   type RouteKind,
   type RouteQualityMetrics,
+  type RpcSocketCloseInfo,
   type RpcSocketFactory,
   type ServerRequestFrame,
 } from '@hermes-flux/core';
@@ -235,6 +236,15 @@ function resolveRouteTimeouts(routeKind: GatewayRouteKind): {
     probeTimeoutMs: 2_500,
     staleConnectingMs: 5_000,
   };
+}
+
+function isTunnelOrPopFailureClose(closeInfo?: RpcSocketCloseInfo): boolean {
+  if (!closeInfo) return false;
+  if (closeInfo.code === 4012 || closeInfo.code === 4011 || closeInfo.code === 1011) {
+    return true;
+  }
+  const reason = closeInfo.reason || '';
+  return /\b4012\b|\b4011\b|POP_DRAINING|pop_gone|GATEWAY_MIGRATED|GATEWAY_OFFLINE/i.test(reason);
 }
 
 const DIRECT_FAILURE_COOLDOWN_MS = 120_000;
@@ -525,19 +535,42 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           sampleCount: ROUTE_PROBE_DEFAULTS.sampleCount,
           singleProbeTimeoutMs: ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs,
           routeTotalTimeoutMs: ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs,
+          prepareTimeoutMs: ROUTE_PROBE_DEFAULTS.prepareTimeoutMs,
           warmup: true,
+          prepareCandidate: async (cand, signal, prepTimeoutMs) => {
+            if (cand.kind !== 'relay' || !config.relay?.instanceId) {
+              return { ok: true };
+            }
+            const prepStartedAt = now();
+            const relayConn = await connectRelayRoute();
+            if (signal.aborted) {
+              return { ok: false, error: 'Probe aborted' };
+            }
+            const prepElapsed = Math.max(0, now() - prepStartedAt);
+            if (prepElapsed >= prepTimeoutMs) {
+              return { ok: false, error: `Relay connect timed out (${prepElapsed}ms >= ${prepTimeoutMs}ms)` };
+            }
+            if (!relayConn.ok || !relayConn.url) {
+              const msg = relayConn.error || 'Relay tunnel connect failed';
+              if (
+                isRelayDeviceIdentityError(msg, relayConn.status) ||
+                classifyConnectionError(msg, relayConn.status) !== 'transient'
+              ) {
+                sawAuthRejection = true;
+                lastAuthMessage = msg;
+              }
+              return { ok: false, error: msg };
+            }
+            return { ok: true };
+          },
           probe: async (cand, signal, timeoutMs) => {
             if (signal.aborted) {
               return { ok: false, latencyMs: 0, error: 'Probe aborted' };
             }
             const totalBudgetMs = timeoutMs ?? ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs;
-            let remainingBudgetMs = totalBudgetMs;
             let targetUrl = cand.target;
             if (cand.kind === 'relay' && config.relay?.instanceId) {
-              const relayStart = now();
               const relayConn = await connectRelayRoute();
-              const relayElapsed = Math.max(0, now() - relayStart);
-              remainingBudgetMs = totalBudgetMs - relayElapsed;
               if (signal.aborted) {
                 return { ok: false, latencyMs: 0, error: 'Probe aborted' };
               }
@@ -556,10 +589,6 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
                   error: msg,
                 };
               }
-              if (remainingBudgetMs <= 0) {
-                cachedRelayTargetUrl = null;
-                return { ok: false, latencyMs: 0, error: 'Probe timeout after relay connect' };
-              }
               targetUrl = relayConn.url;
             }
             const probeStartedAt = now();
@@ -569,7 +598,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
               url: normalizedTargetUrl,
               username: config.username || '',
               probeOnly: true,
-              timeoutMs: Math.max(1, remainingBudgetMs),
+              timeoutMs: Math.max(1, totalBudgetMs),
             });
             if (signal.aborted) {
               return { ok: false, latencyMs: now() - probeStartedAt, error: 'Probe aborted' };
@@ -792,6 +821,25 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       }
       void reprobeGateway(gatewayId);
     },
+    checkSlotTunnelActivity: async (gatewayId, config) => {
+      const activeRoute = activeRouteByGatewayId.get(gatewayId);
+      if (activeRoute?.routeKind !== 'relay' || !config.relay?.instanceId) {
+        return { connected: false };
+      }
+      const desktopApi = deps.getDesktopApi();
+      if (!desktopApi?.relayPingTunnel) {
+        return { connected: false };
+      }
+      const pingRes = await desktopApi.relayPingTunnel(config.relay.instanceId, 4_000);
+      return {
+        connected: pingRes.connected,
+        pingOk: pingRes.ok,
+        ...(pingRes.rttMs !== undefined ? { rttMs: pingRes.rttMs } : {}),
+        ...(pingRes.lastInboundActivityAt !== undefined
+          ? { lastInboundActivityAt: pingRes.lastInboundActivityAt }
+          : {}),
+      };
+    },
   });
 
   let syncingGateways = false;
@@ -813,7 +861,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   const unsubInteractiveReq = deps.onSlotInteractiveRequest
     ? pool.onSlotInteractiveRequest(deps.onSlotInteractiveRequest)
     : () => {};
-  const unsubSocketClosed = pool.onSlotSocketClosed((gatewayId, closedGeneration) => {
+  const unsubSocketClosed = pool.onSlotSocketClosed((gatewayId, closedGeneration, closeInfo) => {
     const slot = pool.getSlot(gatewayId);
     const activeRoute = activeRouteByGatewayId.get(gatewayId);
     if (slot && !slot.manualDisconnected && activeRoute) {
@@ -822,7 +870,27 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       if (activeRoute.routeKind !== 'relay' && now() - selectedAt < 15_000) {
         markDirectCooldown(gatewayId, activeRoute.url);
       } else if (activeRoute.routeKind === 'relay') {
-        forcePopRefreshOnceByGatewayId.add(gatewayId);
+        const instanceId = slot.config.relay?.instanceId;
+        const desktopApi = deps.getDesktopApi();
+        if (isTunnelOrPopFailureClose(closeInfo)) {
+          forcePopRefreshOnceByGatewayId.add(gatewayId);
+        } else if (instanceId && desktopApi?.relayIsTunnelConnected) {
+          const connCheck = desktopApi.relayIsTunnelConnected(instanceId);
+          if (typeof connCheck === 'boolean') {
+            if (!connCheck) {
+              forcePopRefreshOnceByGatewayId.add(gatewayId);
+            }
+          } else {
+            void Promise.resolve(connCheck)
+              .then((isConn) => {
+                if (!disposed && !isConn) {
+                  forcePopRefreshOnceByGatewayId.add(gatewayId);
+                }
+              })
+              // gate-degrade: 查询隧道状态异常时不强行封禁当前 POP
+              .catch(() => {});
+          }
+        }
       }
     }
     deps.onSlotSocketClosed?.(gatewayId, closedGeneration);
@@ -1029,19 +1097,34 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         sampleCount: ROUTE_PROBE_DEFAULTS.sampleCount,
         singleProbeTimeoutMs: ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs,
         routeTotalTimeoutMs: ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs,
+        prepareTimeoutMs: ROUTE_PROBE_DEFAULTS.prepareTimeoutMs,
         warmup: true,
+        prepareCandidate: async (cand, signal, prepTimeoutMs) => {
+          if (cand.kind !== 'relay' || !slot.config.relay?.instanceId) {
+            return { ok: true };
+          }
+          const prepStartedAt = now();
+          const relayConn = await connectRelayRoute();
+          if (signal.aborted) {
+            return { ok: false, error: 'Probe aborted' };
+          }
+          const prepElapsed = Math.max(0, now() - prepStartedAt);
+          if (prepElapsed >= prepTimeoutMs) {
+            return { ok: false, error: `Relay connect timed out (${prepElapsed}ms >= ${prepTimeoutMs}ms)` };
+          }
+          if (!relayConn.ok || !relayConn.url) {
+            return { ok: false, error: relayConn.error || 'Relay tunnel connect failed' };
+          }
+          return { ok: true };
+        },
         probe: async (cand, signal, timeoutMs) => {
           if (signal.aborted) {
             return { ok: false, latencyMs: 0, error: 'Probe aborted' };
           }
           const totalBudgetMs = timeoutMs ?? ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs;
-          let remainingBudgetMs = totalBudgetMs;
           let targetUrl = cand.target;
           if (cand.kind === 'relay' && slot.config.relay?.instanceId) {
-            const relayStart = now();
             const relayConn = await connectRelayRoute();
-            const relayElapsed = Math.max(0, now() - relayStart);
-            remainingBudgetMs = totalBudgetMs - relayElapsed;
             if (signal.aborted) {
               return { ok: false, latencyMs: 0, error: 'Probe aborted' };
             }
@@ -1052,10 +1135,6 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
                 error: relayConn.error || 'Relay tunnel connect failed',
               };
             }
-            if (remainingBudgetMs <= 0) {
-              cachedRelayTargetUrl = null;
-              return { ok: false, latencyMs: 0, error: 'Probe timeout after relay connect' };
-            }
             targetUrl = relayConn.url;
           }
           const probeStartedAt = now();
@@ -1065,7 +1144,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             url: normalizedTargetUrl,
             username: slot.config.username || '',
             probeOnly: true,
-            timeoutMs: Math.max(1, remainingBudgetMs),
+            timeoutMs: Math.max(1, totalBudgetMs),
           });
           if (signal.aborted) {
             return { ok: false, latencyMs: now() - probeStartedAt, error: 'Probe aborted' };
@@ -1179,8 +1258,14 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     connectAll: () => pool.connectAll(),
     connectGateway: (gatewayId, wsUrlOverride) => pool.connectGateway(gatewayId, wsUrlOverride),
     reconnectGateway: (gatewayId) => {
+      const slot = pool.getSlot(gatewayId);
+      const instanceId = slot?.config.relay?.instanceId;
+      const desktopApi = deps.getDesktopApi();
       if (activeRouteByGatewayId.get(gatewayId)?.routeKind === 'relay') {
-        forcePopRefreshOnceByGatewayId.add(gatewayId);
+        const liveCheck = instanceId ? desktopApi?.relayIsTunnelConnected?.(instanceId) : undefined;
+        if (liveCheck !== true) {
+          forcePopRefreshOnceByGatewayId.add(gatewayId);
+        }
       }
       return pool.reconnectGateway(gatewayId);
     },

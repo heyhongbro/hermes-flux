@@ -495,8 +495,13 @@ test('createMediaResolver: 图片路径必须走预览通道而不是通用读�
   });
   assert.equal(await resolver.resolveMediaUrl('/out/photo.png?v=1#frag'), `${DATA_PREFIX}PREVIEW`);
   assert.ok(
-    proxyPaths.some((p) => p.includes('read-data-url')),
+    proxyPaths.some((p) => p.includes('/api/fs/download') || p.includes('read-data-url')),
     '带 query/大小写扩展名的图片必须走预览通道（detectPreviewAssetMime 前必须剥离 query 并小写）',
+  );
+  assert.equal(
+    proxyPaths.some((p) => p.includes('read-text')),
+    false,
+    '图片路径不得回落到通用文本读文件通道 /api/fs/read-text',
   );
 });
 

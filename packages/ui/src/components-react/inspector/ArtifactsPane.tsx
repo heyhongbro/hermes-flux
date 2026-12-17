@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  isRelaySyntheticUrl,
   normalizeWorkspacePath,
   type DeliverableItem,
   type DeliverableKind,
@@ -84,7 +85,7 @@ function renderArtifactKindIcon(kind: DeliverableKind, size = 15): React.ReactEl
 
 function isDirectMediaUrl(url?: string): boolean {
   if (!url) return false;
-  return /^(https?:|data:|blob:|asset:)/i.test(url);
+  return /^(https?:|data:|blob:|asset:)/i.test(url) && !isRelaySyntheticUrl(url);
 }
 
 /**
@@ -121,7 +122,7 @@ export function ArtifactsPane({
         pending.slice(0, 24).map(async (item) => {
           try {
             const url = await actions.resolveMediaUrl?.(item.path, item.gatewayId);
-            if (url && !cancelled) {
+            if (url && isDirectMediaUrl(url) && !cancelled) {
               updates[item.path] = url;
             }
           // gate-degrade: 单张缩略图加载失败回退图标占位
