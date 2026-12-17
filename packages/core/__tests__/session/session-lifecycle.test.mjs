@@ -114,7 +114,7 @@ test('deleteSession falls back to fenced mutation-snapshot DELETE when WS sessio
     },
   });
   const outcome = await service.deleteSession('stored-1', ['default']);
-  assert.deepEqual(restCalls.map(([method]) => method), ['DELETE', 'GET', 'DELETE']);
+  assert.deepEqual(restCalls.map(([method]) => method), ['GET', 'DELETE']);
   assert.deepEqual(outcome, { status: 'deleted', pruneIds: ['stored-1'], hiddenProfiles: [], failedProfiles: [] });
 });
 
@@ -140,6 +140,35 @@ test('deleteSession treats mutation-snapshot exists=false as idempotent delete s
     },
   });
   const outcome = await service.deleteSession('stored-1', ['default']);
-  assert.deepEqual(restCalls.map(([method]) => method), ['DELETE', 'GET']);
+  assert.deepEqual(restCalls.map(([method]) => method), ['GET']);
+  assert.deepEqual(outcome, { status: 'deleted', pruneIds: ['stored-1'], hiddenProfiles: [], failedProfiles: [] });
+});
+
+test('deleteSession falls back from bare DELETE 409 to fenced mutation-snapshot DELETE on non--32601 RPC error', async () => {
+  const restCalls = [];
+  const service = new SessionLifecycleService({
+    rpc: {
+      call: async (method) => {
+        if (method === 'session.delete') {
+          throw Object.assign(new Error('unexpected failure'), { code: 5000 });
+        }
+        return {};
+      },
+    },
+    platformBridge: {
+      httpProxy: async ({ method, path }) => {
+        restCalls.push([method, path]);
+        if (method === 'GET' && path === '/api/sessions/stored-1/mutation-snapshot?profile=default') {
+          return { session_id: 'stored-1', exists: true, runtime_revision: 3, runtime_generation: 1 };
+        }
+        if (method === 'DELETE' && path.includes('request_id=') && path.includes('expected_revision=3')) {
+          return { ok: true, deleted_ids: ['stored-1'] };
+        }
+        throw new Error('HTTP 409: client_upgrade_required');
+      },
+    },
+  });
+  const outcome = await service.deleteSession('stored-1', ['default']);
+  assert.deepEqual(restCalls.map(([method]) => method), ['DELETE', 'GET', 'DELETE']);
   assert.deepEqual(outcome, { status: 'deleted', pruneIds: ['stored-1'], hiddenProfiles: [], failedProfiles: [] });
 });

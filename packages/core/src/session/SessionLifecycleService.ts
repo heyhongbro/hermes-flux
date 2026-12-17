@@ -128,6 +128,43 @@ export class SessionLifecycleService {
     return activeLiveIds;
   }
 
+  private async deleteViaFencedRest(
+    encodedId: string,
+    encodedProfile: string,
+    sessionId: string,
+    profile: string,
+    initialErr?: unknown,
+  ): Promise<boolean> {
+    let lastErr: unknown = initialErr;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (lastErr && /session_busy/i.test(describeDeleteError(lastErr))) {
+        await this.closeActiveHandlesForProfile(sessionId, profile);
+      }
+      try {
+        const snapRaw = await this.callRest(
+          `/api/sessions/${encodedId}/mutation-snapshot?profile=${encodedProfile}`,
+          'GET',
+        );
+        const snap = parseMutationSnapshot(snapRaw);
+        if (!snap.exists) return true;
+        const queryParts = [
+          `profile=${encodedProfile}`,
+          `request_id=${encodeURIComponent(generateMutationRequestId())}`,
+          `expected_revision=${encodeURIComponent(String(snap.revision))}`,
+        ];
+        if (snap.generation !== null) {
+          queryParts.push(`expected_generation=${encodeURIComponent(String(snap.generation))}`);
+        }
+        await this.callRest(`/api/sessions/${encodedId}?${queryParts.join('&')}`, 'DELETE');
+        return true;
+      } catch (err: unknown) {
+        lastErr = err;
+        if (attempt === 1 || !isFencedMutationError(err)) throw err;
+      }
+    }
+    throw lastErr;
+  }
+
   private async closeAndInterruptTarget(targetId: string, profile?: string): Promise<void> {
     const params = profile ? { session_id: targetId, profile } : { session_id: targetId };
     try {
@@ -161,12 +198,15 @@ export class SessionLifecycleService {
     for (const profile of uniqueProfiles) {
       let profileDeleted = false;
       let profileErrorDetail = '';
+      let wsDeleteUnsupported = false;
       try {
         await this.options.rpc.call('session.delete', { session_id: sessionId, profile });
         profileDeleted = true;
       } catch (deleteErr: unknown) {
+        const deleteCode = rpcCode(deleteErr);
+        wsDeleteUnsupported = deleteCode === -32601;
         profileErrorDetail = describeDeleteError(deleteErr);
-        if (rpcCode(deleteErr) === RpcErrorCode.ActiveSession) {
+        if (deleteCode === RpcErrorCode.ActiveSession) {
           const activeLiveIds = await this.closeActiveHandlesForProfile(sessionId, profile);
           if (activeLiveIds.length > 0) {
             try {
@@ -190,40 +230,28 @@ export class SessionLifecycleService {
       if (this.hasRestTransport()) {
         const encodedId = encodeURIComponent(sessionId);
         const encodedProfile = encodeURIComponent(profile);
+        let lastRestErr: unknown;
         try {
-          await this.callRest(`/api/sessions/${encodedId}?profile=${encodedProfile}`, 'DELETE');
-          profileDeleted = true;
+          if (wsDeleteUnsupported && !profileDeleted) {
+            profileDeleted = await this.deleteViaFencedRest(encodedId, encodedProfile, sessionId, profile);
+          } else {
+            await this.callRest(`/api/sessions/${encodedId}?profile=${encodedProfile}`, 'DELETE');
+            profileDeleted = true;
+          }
         } catch (restErr: unknown) {
-          let lastRestErr: unknown = restErr;
-          if (!profileDeleted && isFencedMutationError(lastRestErr)) {
-            for (let attempt = 0; attempt < 2 && !profileDeleted; attempt += 1) {
-              if (/session_busy/i.test(describeDeleteError(lastRestErr))) {
-                await this.closeActiveHandlesForProfile(sessionId, profile);
-              }
-              try {
-                const snapRaw = await this.callRest(
-                  `/api/sessions/${encodedId}/mutation-snapshot?profile=${encodedProfile}`,
-                  'GET',
-                );
-                const snap = parseMutationSnapshot(snapRaw);
-                if (!snap.exists) {
-                  profileDeleted = true;
-                  break;
-                }
-                const queryParts = [
-                  `profile=${encodedProfile}`,
-                  `request_id=${encodeURIComponent(generateMutationRequestId())}`,
-                  `expected_revision=${encodeURIComponent(String(snap.revision))}`,
-                ];
-                if (snap.generation !== null) {
-                  queryParts.push(`expected_generation=${encodeURIComponent(String(snap.generation))}`);
-                }
-                await this.callRest(`/api/sessions/${encodedId}?${queryParts.join('&')}`, 'DELETE');
-                profileDeleted = true;
-              } catch (fencedErr: unknown) {
-                lastRestErr = fencedErr;
-                if (!isFencedMutationError(fencedErr)) break;
-              }
+          lastRestErr = restErr;
+          if (!profileDeleted && wsDeleteUnsupported && /\b404\b|\b405\b|method_not_allowed/i.test(describeDeleteError(restErr))) {
+            try {
+              await this.callRest(`/api/sessions/${encodedId}?profile=${encodedProfile}`, 'DELETE');
+              profileDeleted = true;
+            } catch (fallbackErr: unknown) {
+              lastRestErr = fallbackErr;
+            }
+          } else if (!profileDeleted && !wsDeleteUnsupported && isFencedMutationError(restErr)) {
+            try {
+              profileDeleted = await this.deleteViaFencedRest(encodedId, encodedProfile, sessionId, profile, restErr);
+            } catch (fencedErr: unknown) {
+              lastRestErr = fencedErr;
             }
           }
           if (!profileDeleted) {
