@@ -847,7 +847,7 @@
   background: linear-gradient(180deg, var(--background) 32%, transparent 100%);
 }
 
-.m-stage__inspector-btn {
+.m-shell .m-stage__inspector-btn {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 10px);
   right: 14px;

@@ -29,6 +29,7 @@ import {
   createMobileRelayBridge,
   parseChallengeDeepLink,
   parseDeepLinkCallback,
+  resolveMobileDeviceMeta,
 } from '../../dist/capacitor-bridge.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -328,6 +329,7 @@ test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP
   const gwPubKeyHex = bytesToHex(gwKp.publicKeyRaw);
   const instanceId = 'inst_mob_e2e';
   let authorizedLabel = '';
+  let authorizedOsMajor = '';
   let authorizedClientPubKey = null;
   const seenRequests = [];
 
@@ -386,6 +388,7 @@ test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP
       if (u.includes('/devices')) {
         const body = JSON.parse(String(init?.body || '{}'));
         authorizedLabel = body.label || '';
+        authorizedOsMajor = body.os_major || '';
         if (typeof body.client_pub_key_hex === 'string') {
           authorizedClientPubKey = Uint8Array.from(Buffer.from(body.client_pub_key_hex, 'hex'));
         }
@@ -441,6 +444,7 @@ test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP
 
   const bridge = createCapacitorPlatformBridge({
     platform: 'android',
+    userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) HermesDevice/Xiaomi%2014/15',
     isPluginAvailable: () => false,
     filesystem,
     relayAccountClient: accountClient,
@@ -474,7 +478,8 @@ test('CapacitorPlatformBridge supports full Relay login, TOFU pinning, E2EE HTTP
   // 4. Connect Relay instance (real Noise_IK handshake + TOFU pin write)
   const connRes = await bridge.relayConnectInstance({ instanceId });
   assert.equal(connRes.ok, true);
-  assert.equal(authorizedLabel, 'hermes-android');
+  assert.equal(authorizedLabel, 'Xiaomi 14 (Android 15)');
+  assert.equal(authorizedOsMajor, 'Android 15');
   assert.equal(connRes.gatewayUrl, buildRelaySyntheticOrigin(instanceId));
 
   // 5. Authenticate gateway over synthetic relay origin with cookie capture across 3 hops
@@ -1451,4 +1456,42 @@ test('MobileRelayAccountService.getCachedStatus restores cached account & instan
   const afterLogout = await svc.getCachedStatus();
   assert.equal(afterLogout.loggedIn, false);
   assert.equal(afterLogout.instances.length, 0);
+});
+
+test('resolveMobileDeviceMeta extracts native HermesDevice meta and falls back cleanly to WebView UA', () => {
+  assert.deepEqual(
+    resolveMobileDeviceMeta({
+      currentPlatform: 'android',
+      rawUserAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) HermesDevice/Find%20X8%20Pro/15 HermesWsProxy/9999',
+    }),
+    { deviceLabel: 'Find X8 Pro (Android 15)', osMajor: 'Android 15' },
+  );
+  assert.deepEqual(
+    resolveMobileDeviceMeta({
+      currentPlatform: 'android',
+      rawUserAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A) AppleWebKit/537.36 Mobile Safari/537.36',
+    }),
+    { deviceLabel: 'Pixel 8 (Android 14)', osMajor: 'Android 14' },
+  );
+  assert.deepEqual(
+    resolveMobileDeviceMeta({
+      currentPlatform: 'android',
+      rawUserAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+    }),
+    { deviceLabel: 'Android 10', osMajor: 'Android 10' },
+  );
+  assert.deepEqual(
+    resolveMobileDeviceMeta({
+      currentPlatform: 'ios',
+      rawUserAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15',
+    }),
+    { deviceLabel: 'iPhone (iOS 18.2)', osMajor: 'iOS 18.2' },
+  );
+  assert.deepEqual(
+    resolveMobileDeviceMeta({
+      currentPlatform: 'android',
+      rawUserAgent: '',
+    }),
+    { deviceLabel: 'Android Device', osMajor: 'Android' },
+  );
 });

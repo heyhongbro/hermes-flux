@@ -288,6 +288,9 @@ export interface CapacitorBridgePluginOverrides {
   relayNativeSecureStorage?: NativeSecureStoragePlugin;
 }
 
+import { resolveMobileDeviceMeta } from './mobileDeviceMeta.js';
+export { resolveMobileDeviceMeta };
+
 export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginOverrides): HermesMobileBridge {
   const capApp = overrides?.app ?? App;
   const capBrowser = overrides?.browser ?? Browser;
@@ -301,17 +304,20 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const shareApi = overrides?.share ?? Share;
   const checkPlugin = overrides?.isPluginAvailable ?? ((name: string) => Capacitor.isPluginAvailable(name));
   const currentPlatform = overrides?.platform ?? Capacitor.getPlatform(); // 'android' | 'ios' | 'web'
-  const ua = (overrides?.userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')).toLowerCase();
+  const rawUa = overrides?.userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  const ua = rawUa.toLowerCase();
   const isAndroid = currentPlatform === 'android' || (currentPlatform === 'web' && ua.includes('android'));
   const isIos = currentPlatform === 'ios' || (currentPlatform === 'web' && /iphone|ipad|ipod/.test(ua));
+  const deviceMeta = resolveMobileDeviceMeta({ currentPlatform, rawUserAgent: rawUa });
   const wsProxyMatch = /hermeswsproxy\/(\d+)(?:\/([a-f0-9]+))?/i.exec(ua);
   const wsProxyPort = wsProxyMatch ? Number(wsProxyMatch[1]) : 0;
   const wsProxyNonce = wsProxyMatch?.[2] || '';
   const relayRuntime = createMobileRelayRuntime({
     filesystemApi,
-    deviceLabel: isAndroid ? 'hermes-android' : isIos ? 'hermes-ios' : 'hermes-mobile',
+    deviceLabel: deviceMeta.deviceLabel,
     platform: isAndroid ? 'android' : isIos ? 'ios' : 'web',
     appVersion: BUILD_FALLBACK_APP_VERSION,
+    ...(deviceMeta.osMajor ? { osMajor: deviceMeta.osMajor } : {}),
     solveOtpChallenge: createMobileOtpChallengeSolver({
       browser: capBrowser,
       app: capApp,

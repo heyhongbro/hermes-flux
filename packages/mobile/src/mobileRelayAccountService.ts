@@ -478,6 +478,7 @@ export function createMobileRelayAccountService(deps: {
   deviceLabel?: string;
   platform?: string;
   appVersion?: string;
+  osMajor?: string;
   solveOtpChallenge?: MobileOtpChallengeSolver;
   onDisconnectInstance?: (normInstanceId: string) => void;
   onLogout?: () => void;
@@ -1029,6 +1030,7 @@ export function createMobileRelayAccountService(deps: {
               label: deviceLabel,
               platform: deps.platform || 'mobile',
               ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+              ...(deps.osMajor ? { osMajor: deps.osMajor } : {}),
             })
             .catch(() => {});
         }
@@ -1129,6 +1131,7 @@ export function createMobileRelayAccountService(deps: {
             label: input.label?.trim() || deviceLabel,
             platform: deps.platform || 'mobile',
             ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
+            ...(deps.osMajor ? { osMajor: deps.osMajor } : {}),
           });
 
           const assign = await accountClient.assignClientTicket({
@@ -1297,6 +1300,7 @@ export function createMobileRelayRuntime(deps: {
   deviceLabel: string;
   platform?: string;
   appVersion?: string;
+  osMajor?: string;
   solveOtpChallenge?: MobileOtpChallengeSolver;
   accountClient?: RelayAccountClient;
   transportFactory?: BinaryWsTransportFactory;
@@ -1367,6 +1371,7 @@ export function createMobileRelayRuntime(deps: {
     deviceLabel: deps.deviceLabel,
     platform: deps.platform,
     appVersion: deps.appVersion,
+    osMajor: deps.osMajor,
     solveOtpChallenge: deps.solveOtpChallenge,
     onDisconnectInstance: (normId) => {
       cookieJar.delete(normId);
