@@ -2,7 +2,7 @@ import * as React from 'react';
 import { ChevronDown, Cloud, Copy, Terminal } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
-import { SegmentedControl } from './SegmentedControl.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingRow, SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import type { RelayBindingCodeView } from './settingsModel.js';

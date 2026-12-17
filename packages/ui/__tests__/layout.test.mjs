@@ -223,7 +223,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('InputDock must strictly conform to 740px golden width constraint', async () => {
-    const { renderInputDock } = await import('../dist/components/InputDock/InputDock.js');
+    const { renderInputDock } = await import('../dist/components-react/input-dock/index.js');
     const html = renderInputDock({
       selectedModel: 'deepseek-v4.1',
       models: ['deepseek-v4.1', 'claude-3-7'],

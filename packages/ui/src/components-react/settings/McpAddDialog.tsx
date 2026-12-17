@@ -14,7 +14,7 @@ import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { SegmentedControl } from './SegmentedControl.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingField } from './SettingRow.js';
 import type { SettingsActionResult } from './settingsModel.js';
 

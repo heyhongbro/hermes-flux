@@ -21,12 +21,7 @@ import { cn } from '../../lib/utils.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../primitives/Dialog.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { Switch } from '../primitives/Switch.js';
 import { formatCompactTimestamp, formatScheduleHuman } from './scheduleLabels.js';
 import type { AutomationMutationResult, AutomationProfileOption } from './types.js';
@@ -434,15 +429,17 @@ export function CronJobDetailPanel({
       </div>
 
       {/* 删除二次确认对话框 */}
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="max-w-md">
-          <DialogTitle className="text-section font-semibold text-foreground">
-            {t('automation.deleteConfirmTitle')}
-          </DialogTitle>
-          <DialogDescription className="text-aux text-muted-foreground">
-            {t('automation.deleteConfirmBody', { name: job.name })}
-          </DialogDescription>
-          <div className="flex items-center justify-end gap-2 pt-2">
+      <ModalShell
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        showClose={false}
+        size="md"
+        maxHeight="none"
+        scrollableBody={false}
+        title={t('automation.deleteConfirmTitle')}
+        description={t('automation.deleteConfirmBody', { name: job.name })}
+        footer={
+          <>
             <Button
               type="button"
               variant="ghost"
@@ -466,9 +463,11 @@ export function CronJobDetailPanel({
             >
               {t('automation.confirmDeleteBtn')}
             </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        {null}
+      </ModalShell>
     </div>
   );
 }

@@ -24,10 +24,13 @@ const DROPDOWN_DOMAIN = path.resolve(__dirname, '../../src/renderer/dropdownKeyb
 const dropdownSource = existsSync(DROPDOWN_DOMAIN) ? readFileSync(DROPDOWN_DOMAIN, 'utf8') : '';
 const RENDER_DOMAIN = path.resolve(__dirname, '../../src/renderer/renderCoordinator.ts');
 const renderCoordSource = existsSync(RENDER_DOMAIN) ? readFileSync(RENDER_DOMAIN, 'utf8') : '';
+const INPUT_DOCK_MOUNT = path.resolve(__dirname, '../../src/renderer/services/inputDockMount.ts');
+const inputDockMountSource = existsSync(INPUT_DOCK_MOUNT) ? readFileSync(INPUT_DOCK_MOUNT, 'utf8') : '';
 const rendererSource = [
   dropdownSource,
   renderCoordSource,
   cascadeSource,
+  inputDockMountSource,
   readFileSync(path.resolve(__dirname, '../../src/renderer/index.ts'), 'utf8'),
 ].join('\n');
 
@@ -65,6 +68,10 @@ test('模型选择器交互接线守卫', async (t) => {
     ]) {
       const blocks = callBlocks(marker);
       assert.ok(blocks.length >= 1, `${label} 至少一个调用点`);
+      assert.ok(
+        inputDockMountSource.includes('collapsedProviders: state.collapsedProviders'),
+        'inputDockMount 必须传 collapsedProviders',
+      );
       blocks.forEach((block, index) => {
         assert.ok(
           block.includes('collapsedProviders: state.collapsedProviders'),

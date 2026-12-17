@@ -20,7 +20,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ConversationMessageList } from '../../dist/components-react/conversation/index.js';
 import { renderToolCapsuleSlot, renderConversationCanvas } from '../../dist/components/MiddlePod/MiddlePod.js';
-import { renderInputDock } from '../../dist/components/InputDock/InputDock.js';
+import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
 import { applyFontPreferences, loadFontPreferences } from '../../dist/tokens/fontPreferences.js';
 import { generateSynthetic5000Messages } from '../../../../scripts/gates/synthetic-messages.mjs';
 

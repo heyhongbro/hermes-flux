@@ -21,6 +21,7 @@ import {
   type LearningLoadState,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
 import {
   CognitiveSkillList,
 } from './CognitiveSkillList.js';
@@ -143,6 +144,8 @@ export function CognitiveStarMapPanel({
     );
   }
 
+  const buttonDensity = variant === 'mobile' ? 'mobile' : 'desktop';
+
   if (effectiveState.status === 'error') {
     return (
       <div
@@ -155,14 +158,17 @@ export function CognitiveStarMapPanel({
           <p className="constellation-state__text m-constellation__state-text">
             {effectiveState.message || t('mobile.memory.loadError')}
           </p>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="xs"
+            density={buttonDensity}
             className="constellation-chip"
             data-testid={`${testIdPrefix}-retry`}
             onClick={() => onRefresh(normalizedProfile)}
           >
             {t('bot.retry')}
-          </button>
+          </Button>
         </div>
         {footerHint ? <p className="constellation-footer-hint">{footerHint}</p> : null}
       </div>
@@ -180,13 +186,16 @@ export function CognitiveStarMapPanel({
       >
         <div className="constellation-card constellation-card--state">
           <p className="constellation-state__text m-constellation__state-text">{t('mobile.inspector.emptyMemory')}</p>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="xs"
+            density={buttonDensity}
             className="constellation-chip"
             onClick={() => onRefresh(normalizedProfile)}
           >
             {t('mobile.memory.refreshAria')}
-          </button>
+          </Button>
         </div>
         {footerHint ? <p className="constellation-footer-hint">{footerHint}</p> : null}
       </div>
@@ -267,15 +276,18 @@ export function CognitiveStarMapPanel({
                 uses: totalUses,
               })}
             </span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size={variant === 'mobile' ? 'icon' : 'icon-sm'}
+              density={buttonDensity}
               className="constellation-icon-btn"
               data-testid={`${testIdPrefix}-refresh`}
               aria-label={t('mobile.memory.refreshAria')}
               onClick={() => onRefresh(normalizedProfile)}
             >
               <RotateCw size={15} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         </div>
 

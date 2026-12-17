@@ -17,6 +17,10 @@ import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import type { LeftRailProfile, LeftRailProject } from '../leftRailModel.js';
 import { EntityGatewayBadgePill } from '../RailEntityRow.js';
+import { Button } from '../primitives/Button.js';
+import { Input } from '../primitives/Input.js';
+import { BotSelector, type BotSelectorOption } from '../patterns/BotSelector.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import {
   filterProfilesForGateway,
   filterProjectsForGateway,
@@ -28,7 +32,7 @@ import {
   sortNewChatProfiles,
   type NewChatGatewayOption,
 } from '../newChatModel.js';
-import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
 import type { MobileNewChatStep } from './mobileShellModel.js';
 import type { MobileModelOption } from './types.js';
 import { MobileMorphingComposer } from './MobileMorphingComposer.js';
@@ -220,21 +224,82 @@ export function MobileNewChatSheet({
     onSetGroupMembers(next, next.length === 0 ? '' : lockedGroupGatewayId);
   };
 
-  return (
-    <div
-      className="m-page-sheet-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('mobile.newChat.sheetTitle')}
-      onClick={onClose}
-    >
-      <div
-        className="m-page-sheet m-no-swipe"
-        data-step={step}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="m-sheet-handle" aria-hidden="true" />
+  const botDropdownOptions: BotSelectorOption[] = sortedProfiles.map((profile) => {
+    const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+    const selected =
+      !isGroupMode &&
+      profile.name === activeProfile.name &&
+      (!isMultiGateway || (meta.gatewayId || '') === (activeProfile.gatewayId || ''));
+    return {
+      key: makeNewChatProfileKey(profile),
+      id: profile.name,
+      displayName: profile.displayName || profile.name,
+      avatar: profile.avatar,
+      disabled: !meta.connected,
+      selected,
+      dataAttributes: {
+        'data-gateway-id': meta.gatewayId,
+        'data-newchat-target-item': 'true',
+      },
+      trailing:
+        isMultiGateway && meta.gatewayLabel ? (
+          <EntityGatewayBadgePill
+            badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
+            className="max-w-28"
+          />
+        ) : undefined,
+    };
+  });
 
+  const groupMemberOptions: BotSelectorOption[] = sortedProfiles.map((profile) => {
+    const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
+    const rowGw = meta.gatewayId || '';
+    const picked =
+      groupMembers.includes(profile.name) &&
+      (!isMultiGateway || !lockedGroupGatewayId || rowGw === lockedGroupGatewayId);
+    const lockedOut = isMultiGateway && Boolean(lockedGroupGatewayId) && rowGw !== lockedGroupGatewayId;
+    return {
+      key: makeNewChatProfileKey(profile),
+      id: profile.name,
+      displayName: profile.displayName || profile.name,
+      avatar: profile.avatar,
+      subtitle: profile.description || undefined,
+      disabled: !meta.connected || lockedOut,
+      selected: picked,
+      dataAttributes: {
+        'data-picked': picked ? 'true' : 'false',
+        'data-gateway-id': meta.gatewayId,
+        'data-locked': lockedOut ? 'true' : undefined,
+        'data-newchat-member-row': 'true',
+      },
+      trailing:
+        isMultiGateway && meta.gatewayLabel ? (
+          <EntityGatewayBadgePill
+            badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
+            className="max-w-28"
+          />
+        ) : undefined,
+    };
+  });
+
+  return (
+    <ModalShell
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      portal
+      mobileSheet
+      hideHeader
+      scrollableBody={false}
+      maxHeight="none"
+      title={t('mobile.newChat.sheetTitle')}
+      srDescription={t('mobile.newChat.sheetTitle')}
+      data-testid="mobile-new-chat-sheet"
+      contentClassName="m-page-sheet m-no-swipe"
+      contentDataAttrs={{ 'data-step': step }}
+      bodyClassName="flex min-h-0 flex-1 flex-col p-0"
+    >
         <div className="m-newchat__track" data-step={step}>
           {/* Step 1: 选定对象 + 中央人物舞台 + 底部即发输入框 */}
           <div className="m-newchat__step" data-active={step === 'compose' ? 'true' : 'false'}>
@@ -260,59 +325,46 @@ export function MobileNewChatSheet({
                 <ChevronDown size={14} className="m-target-pill__caret" aria-hidden="true" />
               </button>
 
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
+                density="mobile"
                 className="m-icon-btn"
                 aria-label={t('mobile.newChat.closeAria')}
                 onClick={onClose}
               >
                 <X size={20} strokeWidth={1.8} />
-              </button>
+              </Button>
             </header>
 
             {pickerOpen ? (
               <div className="m-target-dropdown" role="menu">
                 <div className="m-target-dropdown__title">{t('mobile.newChat.switchTarget')}</div>
-                <div className="m-target-dropdown__list">
-                  {sortedProfiles.map((profile) => {
-                    const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
-                    const selected =
-                      !isGroupMode &&
-                      profile.name === activeProfile.name &&
-                      (!isMultiGateway || (meta.gatewayId || '') === (activeProfile.gatewayId || ''));
-                    return (
-                      <button
-                        key={makeNewChatProfileKey(profile)}
-                        type="button"
-                        role="menuitem"
-                        className="m-target-dropdown__item"
-                        data-selected={selected ? 'true' : 'false'}
-                        data-gateway-id={meta.gatewayId}
-                        disabled={!meta.connected}
-                        onClick={() => {
-                          onSelectBot(profile.name, meta.gatewayId);
-                          setPickerOpen(false);
-                        }}
-                      >
-                        <span
-                          className="m-target-dropdown__avatar"
-                          aria-hidden="true"
-                          dangerouslySetInnerHTML={{
-                            __html: renderBotAvatar(profile.name, profile.displayName, profile.avatar, 28, 'circle'),
-                          }}
-                        />
-                        <span className="m-target-dropdown__name">{profile.displayName || profile.name}</span>
-                        {isMultiGateway && meta.gatewayLabel ? (
-                          <EntityGatewayBadgePill
-                            badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                            className="max-w-28"
-                          />
-                        ) : null}
-                        {selected ? <Check size={15} className="m-sheet-option__check" /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
+                <BotSelector
+                  variant="list"
+                  listStyle="cards"
+                  listRole="group"
+                  mode="single"
+                  density="mobile"
+                  avatarSize={28}
+                  includeAll={false}
+                  value={activeProfile.name}
+                  ariaLabel={t('mobile.newChat.switchTarget')}
+                  stripTestId="mobile-newchat-target-list"
+                  chipTestIdPrefix="mobile-newchat-bot"
+                  className="m-target-dropdown__list"
+                  profiles={botDropdownOptions}
+                  onChange={() => {}}
+                  onSelectOption={(opt) => {
+                    const pickedProfile = sortedProfiles.find((p) => makeNewChatProfileKey(p) === opt.key);
+                    const meta = pickedProfile
+                      ? resolveNewChatProfileGatewayMeta(pickedProfile, gateways, gatewayConnected)
+                      : undefined;
+                    onSelectBot(opt.id, meta?.gatewayId);
+                    setPickerOpen(false);
+                  }}
+                />
                 <button
                   type="button"
                   className="m-target-dropdown__group-btn"
@@ -387,69 +439,62 @@ export function MobileNewChatSheet({
               ) : null}
             </div>
 
-            {isProjectPickerOpen && activeProjects.length > 0 ? (
-              <div
-                className="m-sheet-backdrop"
-                role="dialog"
-                aria-modal="true"
-                aria-label={t('mobile.newChat.projectPickerTitle')}
-                onClick={() => setProjectPickerOpen(false)}
-              >
-                <div className="m-bottom-sheet m-no-swipe" onClick={(e) => e.stopPropagation()}>
-                  <div className="m-sheet-handle" aria-hidden="true" />
-                  <div className="m-sheet-header">
-                    <span className="m-sheet-title">{t('mobile.newChat.projectPickerTitle')}</span>
+            <ModalShell
+              open={isProjectPickerOpen && activeProjects.length > 0}
+              onOpenChange={setProjectPickerOpen}
+              portal
+              mobileSheet
+              maxHeight="none"
+              title={t('mobile.newChat.projectPickerTitle')}
+              srDescription={t('mobile.newChat.projectPickerTitle')}
+              closeAriaLabel={t('mobile.common.close')}
+              overlayClassName="m-sheet-overlay--model"
+              contentDataAttrs={{ 'data-sheet-kind': 'model' }}
+              data-testid="mobile-newchat-project-picker"
+              contentClassName="m-bottom-sheet m-no-swipe"
+              bodyClassName="p-0"
+              scrollableBody={false}
+            >
+              <div className="m-sheet-list">
+                <button
+                  type="button"
+                  className="m-sheet-option"
+                  data-active={!selectedProject ? 'true' : 'false'}
+                  data-newchat-project-opt=""
+                  onClick={() => {
+                    onSelectProject?.(undefined);
+                    setProjectPickerOpen(false);
+                  }}
+                >
+                  <Folder size={16} aria-hidden="true" />
+                  <span className="m-sheet-option__title">{t('mobile.newChat.projectChipDefault')}</span>
+                  {!selectedProject ? <Check size={16} className="m-sheet-option__check" /> : null}
+                </button>
+                {activeProjects.map((proj) => {
+                  const picked = proj.id === selectedProject?.id;
+                  return (
                     <button
-                      type="button"
-                      className="m-icon-btn"
-                      aria-label={t('mobile.common.close')}
-                      onClick={() => setProjectPickerOpen(false)}
-                    >
-                      <X size={18} />
-                    </button>
-                  </div>
-                  <div className="m-sheet-list">
-                    <button
+                      key={proj.id}
                       type="button"
                       className="m-sheet-option"
-                      data-active={!selectedProject ? 'true' : 'false'}
-                      data-newchat-project-opt=""
+                      data-active={picked ? 'true' : 'false'}
+                      data-newchat-project-opt={proj.id}
                       onClick={() => {
-                        onSelectProject?.(undefined);
+                        onSelectProject?.(proj.id);
                         setProjectPickerOpen(false);
                       }}
                     >
                       <Folder size={16} aria-hidden="true" />
-                      <span className="m-sheet-option__title">{t('mobile.newChat.projectChipDefault')}</span>
-                      {!selectedProject ? <Check size={16} className="m-sheet-option__check" /> : null}
+                      <span className="m-sheet-option__main">
+                        <span className="m-sheet-option__title">{proj.name}</span>
+                        {proj.path ? <span className="m-sheet-option__meta">{proj.path}</span> : null}
+                      </span>
+                      {picked ? <Check size={16} className="m-sheet-option__check" /> : null}
                     </button>
-                    {activeProjects.map((proj) => {
-                      const picked = proj.id === selectedProject?.id;
-                      return (
-                        <button
-                          key={proj.id}
-                          type="button"
-                          className="m-sheet-option"
-                          data-active={picked ? 'true' : 'false'}
-                          data-newchat-project-opt={proj.id}
-                          onClick={() => {
-                            onSelectProject?.(proj.id);
-                            setProjectPickerOpen(false);
-                          }}
-                        >
-                          <Folder size={16} aria-hidden="true" />
-                          <span className="m-sheet-option__main">
-                            <span className="m-sheet-option__title">{proj.name}</span>
-                            {proj.path ? <span className="m-sheet-option__meta">{proj.path}</span> : null}
-                          </span>
-                          {picked ? <Check size={16} className="m-sheet-option__check" /> : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                  );
+                })}
               </div>
-            ) : null}
+            </ModalShell>
 
             {dockNotice ? <div className="m-stage__notice" role="status">{dockNotice}</div> : null}
 
@@ -492,8 +537,9 @@ export function MobileNewChatSheet({
             </header>
 
             <div className="m-newchat__group-body">
-              <input
+              <Input
                 type="text"
+                density="mobile"
                 className="m-matte-input"
                 value={groupName}
                 placeholder={t('mobile.newChat.groupNamePlaceholder')}
@@ -505,69 +551,43 @@ export function MobileNewChatSheet({
                   : t('mobile.newChat.pickMembersHint')}
               </p>
 
-              <div className="m-newchat__member-list">
-                {sortedProfiles.map((profile) => {
-                  const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
-                  const rowGw = meta.gatewayId || '';
-                  const picked =
-                    groupMembers.includes(profile.name) &&
-                    (!isMultiGateway || !lockedGroupGatewayId || rowGw === lockedGroupGatewayId);
-                  const lockedOut = isMultiGateway && Boolean(lockedGroupGatewayId) && rowGw !== lockedGroupGatewayId;
-                  return (
-                    <button
-                      key={makeNewChatProfileKey(profile)}
-                      type="button"
-                      className="m-member-pick-row"
-                      data-picked={picked ? 'true' : 'false'}
-                      data-gateway-id={meta.gatewayId}
-                      data-locked={lockedOut ? 'true' : undefined}
-                      disabled={!meta.connected || lockedOut}
-                      onClick={() => toggleMember(profile)}
-                    >
-                      <span
-                        className="m-entity-row__avatar"
-                        aria-hidden="true"
-                        dangerouslySetInnerHTML={{
-                          __html: renderBotAvatar(profile.name, profile.displayName, profile.avatar, 36, 'circle'),
-                        }}
-                      />
-                      <span className="m-member-pick-row__info">
-                        <span className="m-member-pick-row__name-line">
-                          <span className="m-member-pick-row__name">{profile.displayName || profile.name}</span>
-                          {isMultiGateway && meta.gatewayLabel ? (
-                            <EntityGatewayBadgePill
-                              badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                              className="max-w-28"
-                            />
-                          ) : null}
-                        </span>
-                        {profile.description ? (
-                          <span className="m-member-pick-row__desc">{profile.description}</span>
-                        ) : null}
-                      </span>
-                      <span className="m-member-pick-row__check" data-picked={picked ? 'true' : 'false'}>
-                        {picked ? <Check size={14} strokeWidth={2.5} /> : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <BotSelector
+                variant="list"
+                listStyle="cards"
+                listRole="group"
+                mode="multi"
+                density="mobile"
+                avatarSize={36}
+                includeAll={false}
+                value=""
+                selectedValues={groupMembers}
+                ariaLabel={t('mobile.newChat.pickMembersTitle')}
+                stripTestId="mobile-newchat-member-list"
+                chipTestIdPrefix="mobile-newchat-member"
+                className="m-newchat__member-list"
+                profiles={groupMemberOptions}
+                onChange={() => {}}
+                onSelectOption={(opt) => {
+                  const pickedProfile = sortedProfiles.find((p) => makeNewChatProfileKey(p) === opt.key);
+                  if (pickedProfile) toggleMember(pickedProfile);
+                }}
+              />
             </div>
 
             <div className="m-newchat__group-footer">
-              <button
+              <Button
                 type="button"
-                className="m-primary-btn"
+                density="mobile"
+                className="w-full"
                 data-testid="mobile-confirm-group-members"
                 disabled={groupMembers.length < 2}
                 onClick={() => onSetStep('compose')}
               >
                 {t('mobile.newChat.confirmGroup', { count: groupMembers.length })}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

@@ -23,7 +23,7 @@ import type {
 } from '@hermes-flux/core';
 import { PanelRight } from 'lucide-react';
 import { t } from '../../i18n/index.js';
-import type { InputAttachmentItem } from '../../components/InputDock/InputDock.js';
+import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
 import type { LeftRailActiveFocus } from '../leftRailModel.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
 import { InteractivePromptHost } from '../interactive/InteractivePromptHost.js';

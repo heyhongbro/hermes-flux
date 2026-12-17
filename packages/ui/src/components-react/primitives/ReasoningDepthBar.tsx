@@ -18,6 +18,8 @@ const LEVEL_LABEL_KEY: Readonly<Record<ReasoningScrubLevel, I18nKey>> = {
 };
 
 export interface ReasoningDepthBarProps {
+  id?: string;
+  active?: boolean;
   level?: string;
   supported?: boolean;
   canDisable?: boolean;
@@ -29,6 +31,8 @@ export interface ReasoningDepthBarProps {
  * 极简思考深度推拉条（React 壳，与桌面端 InputDock 共用同一物理弹簧与 Apple Intelligence 极光棱镜环引擎）。
  */
 export function ReasoningDepthBar({
+  id,
+  active = true,
   level,
   supported = true,
   canDisable = true,
@@ -46,6 +50,7 @@ export function ReasoningDepthBar({
       : normalizeReasoningScrubLevel(level)
     : 'none';
   const activeIdx = reasoningLevelToIndex(activeLevel);
+  const activePct = supported ? Math.max(0, Math.min(4, activeIdx)) * 25 : 0;
   const hint = !supported
     ? t('dock.reasoningUnsupported')
     : !canDisable
@@ -54,7 +59,7 @@ export function ReasoningDepthBar({
 
   React.useEffect(() => {
     const el = rootRef.current;
-    if (!el) return undefined;
+    if (!el || !active) return undefined;
     const handle = mountReasoningDepthScrubber(el, {
       initialLevel: activeLevel,
       supported,
@@ -66,7 +71,7 @@ export function ReasoningDepthBar({
       handle.dispose();
       handleRef.current = null;
     };
-  }, []);
+  }, [active]);
 
   React.useEffect(() => {
     handleRef.current?.setCapability({ supported, canDisable });
@@ -76,6 +81,7 @@ export function ReasoningDepthBar({
   return (
     <div
       ref={rootRef}
+      id={id}
       className={[
         'reasoning-scrub',
         !supported ? 'is-unsupported' : '',
@@ -128,7 +134,7 @@ export function ReasoningDepthBar({
           </div>
           <div className="reasoning-scrub__hairline-wrap">
             <div className="reasoning-scrub__hairline">
-              <div className="reasoning-scrub__fill" />
+              <div className="reasoning-scrub__fill" style={{ width: `${activePct}%` }} />
               {REASONING_SCRUB_STOPS.map((stop) => (
                 <span
                   key={stop.level}
@@ -137,7 +143,7 @@ export function ReasoningDepthBar({
                   style={{ left: `${stop.index * 25}%` }}
                 />
               ))}
-              <div className="reasoning-scrub__needle" />
+              <div className="reasoning-scrub__needle" style={{ left: `${activePct}%` }} />
             </div>
           </div>
         </div>

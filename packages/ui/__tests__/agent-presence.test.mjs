@@ -427,7 +427,10 @@ test('在场指示器 · 14 条表现层契约', async (t) => {
 
     // 【新结构 (Rules)】dock 宿主嵌套在 `.dock-actionbar` 内：操作带承担上沿定位，
     //   宿主改为 static；让位值必须由 32 + 8 推导，且隐藏态归零。
-    const actionbarBlock = /\.input-dock-container > \.dock-actionbar \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    const actionbarBlock =
+      /\.input-dock-container > \.dock-actionbar(?:,\s*\.input-dock-container > \.input-dock__external-slot > \.dock-actionbar)? \{([\s\S]*?)\n\}/.exec(
+        css,
+      )?.[1] ?? '';
     assert.ok(actionbarBlock, '必须存在 dock 操作带定位规则');
     assert.ok(
       /bottom:\s*calc\(100%(?: \+ var\(--flux-interactive-prompt-h, 0px\))? \+ 8px\)/.test(actionbarBlock),

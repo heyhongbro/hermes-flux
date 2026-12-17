@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Titlebar } from '../../dist/components-react/Titlebar.js';
 import { renderLeftRailHtml } from '../../dist/components-react/leftRailStaticRender.js';
 import { renderMiddlePod } from '../../dist/components/MiddlePod/MiddlePod.js';
-import { renderInputDock } from '../../dist/components/InputDock/InputDock.js';
+import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
 import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';

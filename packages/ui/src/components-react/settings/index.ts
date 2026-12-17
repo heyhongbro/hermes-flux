@@ -1,6 +1,5 @@
 export { SettingsModal } from './SettingsModal.js';
 export { UpdatePanel, type UpdatePanelProps } from './UpdatePanel.js';
-export { SettingsGatewayScopeBar, type SettingsGatewayScopeBarProps } from './SettingsGatewayScopeBar.js';
 export { GeneralSettingsPanel } from './GeneralSettingsPanel.js';
 export { GatewaySettingsPanel, type GatewayFormBinding } from './GatewaySettingsPanel.js';
 export {

@@ -20,7 +20,7 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { SegmentedControl } from './SegmentedControl.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
 import {
   endpointKindLabelKey,

@@ -7,7 +7,7 @@ import {
   renderSlashPopper,
   renderMentionPopper,
   renderModelPickerTree,
-} from '../../dist/components/InputDock/InputDock.js';
+} from '../../dist/components-react/input-dock/index.js';
 
 test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Popper测试', async (t) => {
   await t.test('1. 待发送队列托盘 (renderQueueTray)：多条排队与三动作', () => {
@@ -118,8 +118,8 @@ test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Po
     assert.ok(html.includes('200K'), '上下文长度必须按 K/M 量级呈现，不混中文单位');
 
     // 验证手风琴折叠状态
-    assert.ok(html.includes('display: none;'), '折叠的厂商 items 容器必须为 display: none');
-    assert.ok(html.includes('display: block;'), '未折叠的厂商 items 容器必须为 display: block');
+    assert.ok(/display:\s*none\b/.test(html), '折叠的厂商 items 容器必须为 display: none');
+    assert.ok(/display:\s*block\b/.test(html), '未折叠的厂商 items 容器必须为 display: block');
   });
 
   await t.test('6. renderInputDock 宿主装配：集成队列抽屉、附件暂存托盘与黄金限宽', () => {

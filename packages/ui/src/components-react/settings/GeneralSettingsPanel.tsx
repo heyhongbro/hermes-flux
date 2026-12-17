@@ -3,7 +3,7 @@ import { t } from '../../i18n/index.js';
 import { DEFAULT_CONVERSATION_ORG_PREFS } from '../../tokens/conversationOrgPrefs.js';
 import { DEFAULT_FOLLOW_UP_MODE } from '../../tokens/followUpMode.js';
 import { Switch } from '../primitives/Switch.js';
-import { SegmentedControl } from './SegmentedControl.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingInset, SettingRow, SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { PrivacyDiagnosticsPanel } from './PrivacyDiagnosticsPanel.js';

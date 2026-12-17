@@ -130,6 +130,9 @@ export async function executeEnqueueDraft(deps: QueueActionHandlerDeps): Promise
       if (el) {
         el.value = '';
         el.style.height = '';
+        if (typeof Event !== 'undefined' && typeof el.dispatchEvent === 'function') {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
       }
       notify('');
       deps.onSteerAccepted?.({ sessionId, gatewayId, text: draft.text });

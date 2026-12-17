@@ -10,13 +10,8 @@ import {
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { BotSelector } from '../patterns/BotSelector.js';
+import { ModalShell } from '../patterns/ModalShell.js';
 import { Button } from '../primitives/Button.js';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
@@ -316,23 +311,21 @@ export function CronJobCreateDialog({
 }: CronJobCreateDialogProps): React.ReactElement | null {
   if (!open) return null;
   return (
-    <Dialog
+    <ModalShell
       open
       onOpenChange={(next) => {
         if (!next) onCancel();
       }}
+      showClose={false}
+      size="xl"
+      maxHeight="none"
+      scrollableBody={false}
+      contentClassName="flux-auto-dialog-scroll scrollbar-thin"
+      bodyClassName="pt-0"
+      title={t(editingJob ? 'automation.editTitle' : 'automation.createTitle')}
+      description={t(editingJob ? 'automation.editSubtitle' : 'automation.createSubtitle')}
     >
-      <DialogContent className="flux-auto-dialog-scroll max-w-xl scrollbar-thin">
-        <div className="flex flex-col gap-1">
-          <DialogTitle className="text-title font-semibold text-foreground">
-            {t(editingJob ? 'automation.editTitle' : 'automation.createTitle')}
-          </DialogTitle>
-          <DialogDescription className="text-aux text-muted-foreground">
-            {t(editingJob ? 'automation.editSubtitle' : 'automation.createSubtitle')}
-          </DialogDescription>
-        </div>
-        <CronJobCreateForm onCancel={onCancel} editingJob={editingJob} {...rest} />
-      </DialogContent>
-    </Dialog>
+      <CronJobCreateForm onCancel={onCancel} editingJob={editingJob} {...rest} />
+    </ModalShell>
   );
 }

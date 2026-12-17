@@ -11,6 +11,7 @@ import {
   SettingsGlyph,
   StatusPanelGlyph,
 } from '../icons/titlebarGlyphs.js';
+import { Button } from './primitives/Button.js';
 import { Tooltip } from './primitives/Tooltip.js';
 import type { TitlebarGatewayHealthItem } from './GatewayHealthPopover.js';
 
@@ -72,27 +73,31 @@ export function Titlebar({ platform, isMaximized, gatewayConnected, leftRailColl
     <div className="titlebar-left">
       {/* macOS 交通灯由系统原生绘制（titleBarStyle: 'hiddenInset'），此处严禁再画一套。
           历史上系统三键与本组件自绘的三键同时存在，屏幕上出现 6 个圆点错位重叠。 */}
-      <button id="toggle-left-rail-btn" className="icon-btn" title={t('titlebar.toggleLeftRail')} type="button" onClick={onToggleLeftRail}><PanelLeftGlyph /></button>
-      <button id="btn-open-settings" className="icon-btn" title={t('titlebar.settings')} type="button" onClick={onOpenSettings}><SettingsGlyph /></button>
+      <Button id="toggle-left-rail-btn" variant="ghost" size="icon-xs" className="icon-btn" title={t('titlebar.toggleLeftRail')} type="button" onClick={onToggleLeftRail}><PanelLeftGlyph /></Button>
+      <Button id="btn-open-settings" variant="ghost" size="icon-xs" className="icon-btn" title={t('titlebar.settings')} type="button" onClick={onOpenSettings}><SettingsGlyph /></Button>
       {onNewChat && !leftRailCollapsed ? (
         <Tooltip content={t('rail.newChat')} placement="bottom">
-          <button
+          <Button
             id="titlebar-new-chat-btn"
             data-testid="rail-new-chat-btn"
+            variant="ghost"
+            size="icon-xs"
             className="icon-btn titlebar-new-chat-btn"
             type="button"
             aria-label={t('rail.newChat')}
             onClick={onNewChat}
           >
             <PlusGlyph />
-          </button>
+          </Button>
         </Tooltip>
       ) : null}
     </div>
     <div className="titlebar-center" />
     <div className="titlebar-right">
-      <button
+      <Button
         id="toggle-inspector-btn"
+        variant="ghost"
+        size="icon-xs"
         className="icon-btn relative"
         data-testid="toggle-status-bar-btn"
         data-active={effectivePodMode === 'status' || effectivePodMode === 'subagent' ? 'true' : undefined}
@@ -103,7 +108,7 @@ export function Titlebar({ platform, isMaximized, gatewayConnected, leftRailColl
       >
         <StatusPanelGlyph />
         {gatewayConnected && runningSubagentCount > 0 ? <span className="titlebar-status-dot" aria-hidden="true" /> : null}
-      </button>
+      </Button>
       {isWindows && <div className="win-caption-controls">
         <button className="win-cap-btn" id="win-min-btn" title={t('titlebar.minimize')} type="button" onClick={onMinimize}><MinimizeGlyph /></button>
         <button className="win-cap-btn" id="win-max-btn" title={isMaximized ? t('titlebar.restore') : t('titlebar.maximize')} type="button" onClick={onMaximize}>{isMaximized ? <RestoreGlyph /> : <MaximizeGlyph />}</button>

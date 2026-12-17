@@ -80,10 +80,14 @@ test('提供商行与网关行：flat 档 Surface + 悬停高亮，无 elevated 
 });
 
 test('网关作用域条与 BOT 面板：静态条不带卡片语言，名单列与内容区同底色', () => {
-  const scope = readSettings('SettingsGatewayScopeBar.tsx');
-  assert.equal(scope.includes('surface-raised'), false, '网关作用域条不得再有派生底色');
-  assert.ok(scope.includes("fillHeight ? 'px-6 py-2 shrink-0' : 'py-2'"), '作用域条只保留紧凑留白');
-  assert.equal(scope.includes('border-b border-border-subtle'), false, '作用域条不得再画底部切割线');
+  const switcher = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../src/components-react/patterns/GatewaySwitcher.tsx'),
+    'utf8',
+  );
+  const modal = readSettings('SettingsModal.tsx');
+  assert.equal(switcher.includes('surface-raised'), false, '网关作用域条不得再有派生底色');
+  assert.ok(modal.includes("fillHeight ? 'px-6 py-2 shrink-0' : 'py-2'"), '作用域条只保留紧凑留白');
+  assert.equal(modal.includes('border-b border-border-subtle'), false, '作用域条不得再画底部切割线');
 
   const bot = readSettings('BotManagerView.tsx');
   assert.equal(bot.includes('bg-sidebar'), false, 'BOT 名单列不得再与内容区异色');

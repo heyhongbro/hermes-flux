@@ -436,7 +436,7 @@ const layoutRules = {
     // 输入舱必须锁定 740px 黄金限宽——这是硬性可静态断言的常量。
     // 重设计后几何归口 conversation.css，因此要取 `.input-card-box.composer-dock` 那一个规则块，
     // 而不是全文 includes：整个样式表里有 4 处 740px，删掉外壳那条仍然会绿。
-    if (file.endsWith('InputDock/InputDock.ts')) {
+    if (file.endsWith('input-dock/InputDock.tsx')) {
       const dockCssPath = path.join(REPO_ROOT, 'packages/ui/src/styles/conversation.css');
       const dockCss = fs.existsSync(dockCssPath) ? fs.readFileSync(dockCssPath, 'utf8') : '';
       const shellRule = /\.input-card-box\.composer-dock\s*\{([\s\S]*?)\}/.exec(dockCss);

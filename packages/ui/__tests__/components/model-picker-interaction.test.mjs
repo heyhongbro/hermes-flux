@@ -18,7 +18,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-import { renderInputDock, renderModelPickerTree } from '../../dist/components/InputDock/InputDock.js';
+import { renderInputDock, renderModelPickerTree } from '../../dist/components-react/input-dock/index.js';
 
 const CATALOG = [
   {
@@ -87,10 +87,10 @@ test('provider 分组折叠 - DOM 必须携带可驱动的状态', async (t) => 
     const html = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG, collapsedProviders: ['cpa'] });
     assert.ok(html.includes('data-collapsed="true"'));
     assert.ok(html.includes('aria-expanded="false"'));
-    assert.ok(html.includes('display: none;'), '折叠组的模型容器必须隐藏');
+    assert.ok(/display:\s*none\b/.test(html), '折叠组的模型容器必须隐藏');
     // 未折叠的组不受影响
     const xaiSection = html.slice(html.indexOf('data-provider="xai-oauth"'));
-    assert.ok(xaiSection.includes('display: block;'), '其它分组不得被连带折叠');
+    assert.ok(/display:\s*block\b/.test(xaiSection), '其它分组不得被连带折叠');
   });
 });
 
@@ -103,7 +103,7 @@ test('搜索必须无视折叠状态', async (t) => {
       modelSearchQuery: 'deepseek',
     });
     assert.ok(collapsed.includes('DeepSeek V4.1 Flash'), '命中的模型必须出现');
-    assert.ok(collapsed.includes('display: block;'), '搜索期间不得保留折叠隐藏');
+    assert.ok(/display:\s*block\b/.test(collapsed), '搜索期间不得保留折叠隐藏');
     assert.ok(!collapsed.includes('data-collapsed="true"'), '搜索期间折叠状态被临时忽略');
   });
 
@@ -288,10 +288,10 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
 
     const dockAll = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: 'max' });
     assert.match(dockAll, /class="model-dropdown__tab is-active"[^>]*data-model-tab="all"[^>]*aria-selected="true"/);
-    assert.ok(dockAll.includes('class="reasoning-scrub__fill" style="width: 100%;"'));
-    assert.ok(dockAll.includes('class="reasoning-scrub__needle" style="left: 100%;"'));
+    assert.match(dockAll, /class="reasoning-scrub__fill"\s+style="width:\s*100%;?"/);
+    assert.match(dockAll, /class="reasoning-scrub__needle"\s+style="left:\s*100%;?"/);
     for (let i = 0; i <= 4; i += 1) {
-      assert.ok(dockAll.includes(`data-tick="${i}" style="left: ${i * 25}%;"`));
+      assert.match(dockAll, new RegExp(`data-tick="${i}"[^>]*style="left:\\s*${i * 25}%;?"`));
     }
     assert.match(dockAll, /class="reasoning-scrub__stop is-active"[^>]*data-level="max"[^>]*aria-pressed="true"/);
     assert.match(dockAll, /class="reasoning-scrub__stop"[^>]*data-level="none"[^>]*aria-pressed="false"/);
