@@ -46,12 +46,14 @@ export interface RelatedSkillChip {
 export interface ConstellationNodeDetailDialogProps {
   open: boolean;
   variant?: 'desktop' | 'mobile';
+  presentation?: 'dialog' | 'page';
   node: ConstellationNode | null;
   targetProfile: string;
   learningDetail: LearningDetailState;
   relatedSkills: readonly RelatedSkillChip[];
   testIdPrefix: string;
   onClose: () => void;
+  onBusyChange?: (busy: boolean) => void;
   onSelectRelatedNode: (nodeId: string) => void;
   onSelectNodeDetail: (id: string, profile?: string) => void;
   onInspectSkill?: SkillInspectHandler;
@@ -64,12 +66,14 @@ export interface ConstellationNodeDetailDialogProps {
 export function ConstellationNodeDetailDialog({
   open,
   variant = 'desktop',
+  presentation = 'dialog',
   node,
   targetProfile,
   learningDetail,
   relatedSkills,
   testIdPrefix,
   onClose,
+  onBusyChange,
   onSelectRelatedNode,
   onSelectNodeDetail,
   onInspectSkill,
@@ -78,6 +82,7 @@ export function ConstellationNodeDetailDialog({
   onCopyText,
   onNotify,
 }: ConstellationNodeDetailDialogProps): React.ReactElement | null {
+  const isPage = presentation === 'page';
   const [viewMode, setViewMode] = React.useState<'rendered' | 'raw'>('rendered');
   const [editing, setEditing] = React.useState(false);
   const [editDraft, setEditDraft] = React.useState('');
@@ -94,6 +99,14 @@ export function ConstellationNodeDetailDialog({
   const inspectSeqRef = React.useRef(0);
   const onInspectSkillRef = React.useRef(onInspectSkill);
   onInspectSkillRef.current = onInspectSkill;
+  const onBusyChangeRef = React.useRef(onBusyChange);
+  onBusyChangeRef.current = onBusyChange;
+  const busyRef = React.useRef(false);
+  const notifyBusy = React.useCallback((next: boolean): void => {
+    if (busyRef.current === next) return;
+    busyRef.current = next;
+    onBusyChangeRef.current?.(next);
+  }, []);
   const nodeFallbackDescRef = React.useRef('');
   nodeFallbackDescRef.current = node?.description || node?.fullLabel || '';
 
@@ -107,7 +120,15 @@ export function ConstellationNodeDetailDialog({
     setConfirmDelete(false);
     setActionError('');
     setViewMode('rendered');
+    if (!open) {
+      setActionBusy(false);
+      notifyBusy(false);
+    }
   }, [node?.id, targetProfile, open]);
+
+  React.useEffect(() => () => {
+    notifyBusy(false);
+  }, []);
 
   React.useEffect(() => {
     const seq = ++inspectSeqRef.current;
@@ -191,7 +212,15 @@ export function ConstellationNodeDetailDialog({
   const handleSave = async (): Promise<void> => {
     if (!onSaveEdit || actionBusy) return;
     const targetId = node.id;
+    let releasedBusy = false;
+    const releaseBusy = (): void => {
+      if (releasedBusy) return;
+      releasedBusy = true;
+      setActionBusy(false);
+      notifyBusy(false);
+    };
     setActionBusy(true);
+    notifyBusy(true);
     setActionError('');
     try {
       const res = await onSaveEdit(targetId, editDraft, targetProfile);
@@ -203,28 +232,45 @@ export function ConstellationNodeDetailDialog({
       } else {
         setActionError(res.message || t('settings.loadFailed'));
       }
+    } catch (err) {
+      if (latestActiveIdRef.current === targetId) {
+        setActionError(err instanceof Error && err.message ? err.message : t('settings.loadFailed'));
+      }
     } finally {
-      setActionBusy(false);
+      releaseBusy();
     }
   };
 
   const handleDelete = async (): Promise<void> => {
     if (!onDeleteNode || actionBusy) return;
     const targetId = node.id;
+    let releasedBusy = false;
+    const releaseBusy = (): void => {
+      if (releasedBusy) return;
+      releasedBusy = true;
+      setActionBusy(false);
+      notifyBusy(false);
+    };
     setActionBusy(true);
+    notifyBusy(true);
     setActionError('');
     try {
       const res = await onDeleteNode(targetId, targetProfile);
       if (res.ok) {
         if (!latestActiveIdRef.current || latestActiveIdRef.current === targetId) {
+          releaseBusy();
           setConfirmDelete(false);
           onClose();
         }
       } else if (latestActiveIdRef.current === targetId) {
         setActionError(res.message || t('settings.loadFailed'));
       }
+    } catch (err) {
+      if (latestActiveIdRef.current === targetId) {
+        setActionError(err instanceof Error && err.message ? err.message : t('settings.loadFailed'));
+      }
     } finally {
-      setActionBusy(false);
+      releaseBusy();
     }
   };
 
@@ -234,31 +280,33 @@ export function ConstellationNodeDetailDialog({
   };
 
   const hasDom = typeof document !== 'undefined';
-  const HeaderTitle = hasDom ? DialogTitle : 'h2';
-  const HeaderDesc = hasDom ? DialogDescription : 'p';
+  const HeaderTitle = !isPage && hasDom ? DialogTitle : 'h2';
+  const HeaderDesc = !isPage && hasDom ? DialogDescription : 'p';
 
   const bodyContent = (
     <div
       data-testid={`${testIdPrefix}-detail`}
       data-flux-island=""
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      className={isPage ? 'flex flex-col gap-1' : 'flex min-h-0 flex-1 flex-col overflow-hidden'}
     >
-      <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-5">
+      <div className={isPage ? 'flex shrink-0 items-start justify-between gap-3 px-1 pb-3 pt-1' : 'flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-5'}>
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <button
-            type="button"
-            className="constellation-icon-btn shrink-0"
-            data-testid={`${testIdPrefix}-detail-back`}
-            aria-label={t('mobile.inspector.backToList')}
-            disabled={actionBusy}
-            onClick={() => {
-              setEditing(false);
-              setConfirmDelete(false);
-              onClose();
-            }}
-          >
-            <ArrowLeft size={18} aria-hidden="true" />
-          </button>
+          {!isPage ? (
+            <button
+              type="button"
+              className="constellation-icon-btn shrink-0"
+              data-testid={`${testIdPrefix}-detail-back`}
+              aria-label={t('mobile.inspector.backToList')}
+              disabled={actionBusy}
+              onClick={() => {
+                setEditing(false);
+                setConfirmDelete(false);
+                onClose();
+              }}
+            >
+              <ArrowLeft size={18} aria-hidden="true" />
+            </button>
+          ) : null}
           <span
             aria-hidden="true"
             className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-card surface-raised text-primary"
@@ -296,6 +344,7 @@ export function ConstellationNodeDetailDialog({
               type="button"
               className="constellation-icon-btn"
               aria-label={t('mobile.inspector.copyContent')}
+              disabled={actionBusy}
               onClick={() => handleCopy(onCopyText)}
             >
               <Copy size={16} aria-hidden="true" />
@@ -329,9 +378,11 @@ export function ConstellationNodeDetailDialog({
       </div>
 
       {!editing && !isLoadingBody && !showDetailError && detailContent.trim() ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pb-2">
+        <div className={isPage ? 'flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 pb-2' : 'flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pb-2'}>
           <SegmentedControl
             value={viewMode}
+            density={variant === 'mobile' ? 'mobile' : 'desktop'}
+            disabled={actionBusy}
             variant={variant === 'mobile' ? 'tabs' : 'compact'}
             options={[
               { value: 'rendered', label: t('mobile.memory.viewRendered') },
@@ -345,7 +396,7 @@ export function ConstellationNodeDetailDialog({
       ) : null}
 
       {relatedSkills.length > 0 ? (
-        <div className="px-5 pb-2">
+        <div className={isPage ? 'px-1 pb-2' : 'px-5 pb-2'}>
           <div className="constellation-detail-relations">
             <span className="text-caption text-muted-foreground">
               {t('mobile.memory.relatedSkillsTitle')}
@@ -356,6 +407,7 @@ export function ConstellationNodeDetailDialog({
                 type="button"
                 variant="outline"
                 size={compactBtnSize}
+                density={variant === 'mobile' ? 'mobile' : 'desktop'}
                 data-testid={`${testIdPrefix}-related-${rel.id}`}
                 disabled={actionBusy}
                 onClick={() => onSelectRelatedNode(rel.id)}
@@ -368,7 +420,7 @@ export function ConstellationNodeDetailDialog({
         </div>
       ) : null}
 
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-2">
+      <div className={isPage ? 'px-1 pb-6 pt-2' : 'scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-2'}>
         {actionError ? (
           <div className="mb-3 rounded-panel border border-border-subtle bg-card px-4 py-3 text-caption text-destructive" role="alert">
             <span>{actionError}</span>
@@ -383,6 +435,7 @@ export function ConstellationNodeDetailDialog({
                 type="button"
                 variant="outline"
                 size={compactBtnSize}
+                density={variant === 'mobile' ? 'mobile' : 'desktop'}
                 disabled={actionBusy}
                 onClick={() => setConfirmDelete(false)}
               >
@@ -392,6 +445,7 @@ export function ConstellationNodeDetailDialog({
                 type="button"
                 variant="destructive"
                 size={compactBtnSize}
+                density={variant === 'mobile' ? 'mobile' : 'desktop'}
                 data-testid={`${testIdPrefix}-delete-confirm`}
                 disabled={actionBusy}
                 onClick={() => void handleDelete()}
@@ -411,7 +465,9 @@ export function ConstellationNodeDetailDialog({
               type="button"
               variant="outline"
               size={compactBtnSize}
+              density={variant === 'mobile' ? 'mobile' : 'desktop'}
               data-testid={`${testIdPrefix}-detail-retry`}
+              disabled={actionBusy}
               onClick={() => onSelectNodeDetail(node.id, targetProfile)}
             >
               <RotateCw size={12} aria-hidden="true" />
@@ -431,6 +487,7 @@ export function ConstellationNodeDetailDialog({
                 type="button"
                 variant="outline"
                 size={actionBtnSize}
+                density={variant === 'mobile' ? 'mobile' : 'desktop'}
                 disabled={actionBusy}
                 onClick={() => setEditing(false)}
               >
@@ -439,6 +496,7 @@ export function ConstellationNodeDetailDialog({
               <Button
                 type="button"
                 size={actionBtnSize}
+                density={variant === 'mobile' ? 'mobile' : 'desktop'}
                 data-testid={`${testIdPrefix}-save`}
                 disabled={actionBusy}
                 onClick={() => void handleSave()}
@@ -458,6 +516,20 @@ export function ConstellationNodeDetailDialog({
       </div>
     </div>
   );
+
+  if (isPage) {
+    return (
+      <div
+        className="hf-nav-push flex flex-col gap-3"
+        data-flux-island=""
+        data-variant={variant}
+        data-constellation-detail-dialog="true"
+        data-presentation="page"
+      >
+        {bodyContent}
+      </div>
+    );
+  }
 
   if (!hasDom) {
     return (

@@ -16,4 +16,5 @@
 | 领域 | 文档 | 覆盖范围（Desktop + Mobile） | 关联 CI 工作流 |
 | :--- | :--- | :--- | :--- |
 | 提示词输入框与审批弹框 | [composer-and-approvals.md](./composer-and-approvals.md) | 桌面/移动提示词输入框（斜杠命令全量、斜杠技能、`@` 文件与智能体引用）、审批策略切换器、审批停靠弹框（`approval` / `group_action` / `rpc_confirm` / 后台提醒胶囊 / 真实 Docker Gateway 危险命令拦截） | `e2e-common.yml` (`playwright-l3`, `real-hermes-gateway-l3`) |
+| 移动端 Bot 配置子页 & 提供商页全屏化 | [mobile-bot-and-provider-pages.md](./mobile-bot-and-provider-pages.md) | 移动端「模型提供商」切换默认提供商全屏子页（含 PR #51 已有 3 页回归）；移动端 Bot 配置子页（`McpAddDialog`、`McpRemoveConfirmDialog`、`SkillInstallDialog`、`SkillDetailDialog`、`ConstellationNodeDetailDialog`）及新建 Bot 向导（`MobileBotWizardSheet`）全屏化与返回栈 | `ci-gates-and-unit.yml`, `e2e-common.yml` (`playwright-l3`, `blink-cdp-ui-suite`, `real-hermes-gateway-l3`) |
 | 全量客户端按钮 CRUD 巡检清单 | [`../testing/client-e2e-crud-checklist.md`](../testing/client-e2e-crud-checklist.md) | 入职引导、设置 10 大分区、提供商 OAuth/自定义端点、定时任务与蓝图、左轨会话/文件夹/群聊 CRUD | `e2e-common.yml`, `e2e-os-shells.yml` |

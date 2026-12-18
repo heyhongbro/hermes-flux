@@ -28,6 +28,7 @@ export interface MobileConstellationPanelProps {
   onCopyText?: (text: string) => void;
   onNotify?: (message: string) => void;
   footerHint?: string;
+  mobileShell?: CognitiveStarMapPanelProps['mobileShell'];
 }
 
 export function MobileConstellationPanel({
@@ -44,6 +45,7 @@ export function MobileConstellationPanel({
   onCopyText,
   onNotify,
   footerHint,
+  mobileShell,
 }: MobileConstellationPanelProps): React.ReactElement {
   const sharedProps: CognitiveStarMapPanelProps = {
     targetProfile,
@@ -61,6 +63,7 @@ export function MobileConstellationPanel({
     onCopyText,
     onNotify,
     footerHint,
+    mobileShell,
   };
   return <CognitiveStarMapPanel {...sharedProps} />;
 }

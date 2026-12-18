@@ -3861,7 +3861,7 @@
   max-height: calc(100% - env(safe-area-inset-top, 0px) - var(--m-bottom-inset) - 24px);
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye),
+.m-settings-embedded-panel button:not([role="switch"]):not([data-density="mobile"]):not([role="radio"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye),
 .m-dir-picker--mobile button:not([role="switch"]),
 .m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye),
 .m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye) {
@@ -3870,7 +3870,7 @@
   min-width: 32px;
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::before,
+.m-settings-embedded-panel button:not([role="switch"]):not([data-density="mobile"]):not([role="radio"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::before,
 .m-dir-picker--mobile button:not([role="switch"])::before,
 .m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::before,
 .m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::before {

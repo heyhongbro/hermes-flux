@@ -425,6 +425,7 @@ export function HorizontalSourceRail({
               key={item.id}
               type="button"
               data-provider-filter={item.dataFilter}
+              data-density={density}
               aria-pressed={active}
               onClick={() => {
                 if (dragRef.current.moved) {

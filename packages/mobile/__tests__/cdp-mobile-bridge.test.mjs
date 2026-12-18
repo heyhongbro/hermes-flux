@@ -696,44 +696,73 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.equal(botHubCheck.result.value.hasEmpty && botHubCheck.result.value.hasOfflineBanner, true, 'Offline Bots tab with 0 profiles must show explicit empty & offline state');
   assert.ok(botHubCheck.result.value.scrollWidth <= botHubCheck.result.value.innerWidth + 2, 'Bot Hub must have zero horizontal overflow');
 
+  const pollCdpValue = async (expression, predicate, failureMsg, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    let lastValue;
+    while (Date.now() < deadline) {
+      const res = await send('Runtime.evaluate', { expression, returnByValue: true });
+      lastValue = res.result?.value;
+      if (predicate(lastValue)) return lastValue;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.fail(`${failureMsg}; last observed=${JSON.stringify(lastValue)}`);
+  };
+
   await send('Runtime.evaluate', {
     expression: `document.querySelector('[data-testid="mobile-bot-create-trigger"]')?.click()`,
   });
-  await new Promise((r) => setTimeout(r, 140));
-  const wizardCheck = await send('Runtime.evaluate', {
-    expression: `(() => {
-      const sheet = document.querySelector('[data-testid="mobile-bot-wizard-sheet"], .m-bottom-sheet');
-      const input = sheet?.querySelector('input');
+  const wizardCheck = await pollCdpValue(
+    `(() => {
+      const wizard = document.querySelector('[data-testid="mobile-bot-wizard-sheet"]');
+      const card = wizard?.querySelector('.m-settings-card');
+      const input = card?.querySelector('input');
+      const backBtn = document.querySelector('[data-testid="mobile-bot-wizard-back"]');
+      const leakedDialogs = (wizard ? wizard.querySelectorAll('[role="dialog"]').length : 0)
+        + document.querySelectorAll('.m-bottom-sheet, body > [role="dialog"]:not(.m-settings-page):not(.m-bot-subpage)').length;
       return {
-        hasSheet: Boolean(sheet),
-        sheetBg: sheet ? window.getComputedStyle(sheet).backgroundColor : null,
+        theme: document.documentElement.getAttribute('data-theme'),
+        hasWizard: Boolean(wizard),
+        presentation: wizard?.getAttribute('data-presentation') || null,
+        role: wizard?.getAttribute('role') || null,
+        hasBackButton: Boolean(backBtn),
+        leakedDialogs,
+        pageBg: wizard ? window.getComputedStyle(wizard).backgroundColor : null,
+        cardBg: card ? window.getComputedStyle(card).backgroundColor : null,
         inputBg: input ? window.getComputedStyle(input).backgroundColor : null,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
       };
     })()`,
-    returnByValue: true,
-  });
-  assert.equal(wizardCheck.result.value.hasSheet, true, 'Clicking create Bot button must open MobileBotWizardSheet');
-  assert.ok(
-    Boolean(wizardCheck.result.value.sheetBg && wizardCheck.result.value.inputBg && wizardCheck.result.value.sheetBg !== wizardCheck.result.value.inputBg),
-    `Bottom sheet (${wizardCheck.result.value.sheetBg}) and inputs (${wizardCheck.result.value.inputBg}) must have distinct surface colors`,
+    (v) => Boolean(v?.hasWizard && v.presentation === 'page' && v.cardBg && v.inputBg),
+    'Clicking create Bot button must open full-page MobileBotWizardSheet with form card',
   );
-  assert.ok(wizardCheck.result.value.scrollWidth <= wizardCheck.result.value.innerWidth + 2, 'MobileBotWizardSheet must have zero horizontal overflow');
+  assert.equal(wizardCheck.theme, 'jade-white', 'Wizard contrast check must run under jade-white skin');
+  assert.equal(wizardCheck.presentation, 'page', 'MobileBotWizardSheet must use data-presentation="page"');
+  assert.equal(wizardCheck.role, 'region', 'MobileBotWizardSheet root must have role="region" instead of role="dialog"');
+  assert.equal(wizardCheck.hasBackButton, true, 'MobileBotWizardSheet must render mobile-bot-wizard-back header button');
+  assert.equal(wizardCheck.leakedDialogs, 0, 'MobileBotWizardSheet must render zero nested/portal dialogs or .m-bottom-sheet');
+  assert.equal(wizardCheck.pageBg, 'rgb(248, 249, 250)', 'jade-white fullpage background must use --background (#F8F9FA)');
+  assert.equal(wizardCheck.cardBg, 'rgb(255, 255, 255)', 'jade-white form card must use --card (#FFFFFF)');
+  assert.equal(wizardCheck.inputBg, 'rgb(248, 249, 250)', 'jade-white input must use --input (#F8F9FA)');
+  assert.ok(
+    wizardCheck.pageBg !== wizardCheck.cardBg && wizardCheck.cardBg !== wizardCheck.inputBg,
+    `3-layer jade-white contrast failed: page=${wizardCheck.pageBg}, card=${wizardCheck.cardBg}, input=${wizardCheck.inputBg}`,
+  );
+  assert.ok(wizardCheck.scrollWidth <= wizardCheck.innerWidth + 2, 'MobileBotWizardSheet must have zero horizontal overflow');
 
-  // 连按两次硬件返回（逐帧等待状态提交）：第一次关 Bot 向导，第二次从 Bots tab 切回 Chats tab
+  // 连按两次硬件返回（轮询等待状态提交）：第一次关 Bot 向导，第二次从 Bots tab 切回 Chats tab
   await send('Runtime.evaluate', {
     expression: `window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }))`,
   });
-  await new Promise((r) => setTimeout(r, 120));
-  const wizardClosedCheck = await send('Runtime.evaluate', {
-    expression: `({
+  const wizardClosedCheck = await pollCdpValue(
+    `({
       sheetGone: !document.querySelector('[data-testid="mobile-bot-wizard-sheet"], .m-bottom-sheet'),
       stillOnHub: Boolean(document.querySelector('[data-testid="mobile-bot-hub"]')),
     })`,
-    returnByValue: true,
-  });
-  assert.equal(wizardClosedCheck.result.value.sheetGone && wizardClosedCheck.result.value.stillOnHub, true, 'First back must close Bot wizard while remaining on Bot Hub');
+    (v) => Boolean(v?.sheetGone && v?.stillOnHub),
+    'First back must close Bot wizard while remaining on Bot Hub',
+  );
+  assert.equal(wizardClosedCheck.sheetGone && wizardClosedCheck.stillOnHub, true, 'First back must close Bot wizard while remaining on Bot Hub');
 
   await send('Runtime.evaluate', {
     expression: `window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }))`,

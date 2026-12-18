@@ -18,6 +18,8 @@ import { ModalShell } from '../patterns/ModalShell.js';
 export interface McpRemoveConfirmDialogProps {
   /** 待移除的 MCP 名称；为 null 时不渲染。 */
   serverName: string | null;
+  /** 呈现形态：桌面弹窗或移动端全屏子页。 */
+  presentation?: 'dialog' | 'page';
   /** 删除请求是否在途。 */
   busy: boolean;
   /** 取消或关闭回调。 */
@@ -28,11 +30,48 @@ export interface McpRemoveConfirmDialogProps {
 
 export function McpRemoveConfirmDialog({
   serverName,
+  presentation = 'dialog',
   busy,
   onCancel,
   onConfirm,
 }: McpRemoveConfirmDialogProps): React.ReactElement | null {
   if (!serverName) return null;
+
+  if (presentation === 'page') {
+    return (
+      <div
+        className="hf-nav-push flex flex-col gap-4 pb-6"
+        data-mcp-remove-dialog="true"
+        data-presentation="page"
+      >
+        <p className="rounded-panel surface-raised px-4 py-3 text-body text-foreground">
+          {t('bot.mcpRemoveConfirmBody', { name: serverName })}
+        </p>
+        <div className="flex flex-col-reverse gap-2 pt-2">
+          <Button
+            variant="outline"
+            density="mobile"
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="w-full"
+          >
+            {t('settings.cancel')}
+          </Button>
+          <Button
+            variant="destructive"
+            density="mobile"
+            type="button"
+            disabled={busy}
+            onClick={onConfirm}
+            className="w-full"
+          >
+            {busy ? t('bot.mcpRemoving') : t('bot.mcpRemoveBtn')}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <ModalShell

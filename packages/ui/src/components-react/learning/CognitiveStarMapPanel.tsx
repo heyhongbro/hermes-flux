@@ -48,6 +48,11 @@ export interface CognitiveStarMapPanelProps {
   onCopyText?: (text: string) => void;
   onNotify?: (message: string) => void;
   footerHint?: string;
+  mobileShell?: {
+    onNestedNavChange: (
+      nav: { title: string; onBack: () => void; backDisabled?: boolean } | null,
+    ) => void;
+  };
 }
 
 export function CognitiveStarMapPanel({
@@ -66,13 +71,18 @@ export function CognitiveStarMapPanel({
   onCopyText,
   onNotify,
   footerHint,
+  mobileShell,
 }: CognitiveStarMapPanelProps): React.ReactElement {
   const normalizedProfile = normalizeLearningProfile(targetProfile);
   const [filter, setFilter] = React.useState<LearningFilterKind>('all');
   const [selectedId, setSelectedId] = React.useState<string | undefined>(undefined);
   const [detailNodeId, setDetailNodeId] = React.useState<string | null>(null);
+  const [detailBusy, setDetailBusy] = React.useState(false);
   const [focusRequest, setFocusRequest] = React.useState<StarMapFocusRequest | null>(null);
   const focusSeqRef = React.useRef(0);
+  const detailBusyRef = React.useRef(false);
+  const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
+  nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
 
   const loadedProfile =
     learningState.status !== 'idle' && learningState.profile
@@ -81,9 +91,21 @@ export function CognitiveStarMapPanel({
   const isProfileMismatch =
     Boolean(loadedProfile && loadedProfile !== normalizedProfile);
 
+  const handleDetailBusyChange = React.useCallback((busy: boolean): void => {
+    detailBusyRef.current = busy;
+    setDetailBusy(busy);
+  }, []);
+
+  const closeDetail = React.useCallback((): void => {
+    if (detailBusyRef.current) return;
+    setDetailNodeId(null);
+  }, []);
+
   React.useEffect(() => {
     setSelectedId(undefined);
     setDetailNodeId(null);
+    detailBusyRef.current = false;
+    setDetailBusy(false);
     setFilter('all');
   }, [normalizedProfile]);
 
@@ -118,6 +140,38 @@ export function CognitiveStarMapPanel({
       }
     }
   }, [detailNodeId, effectiveState]);
+
+  const detailNode =
+    effectiveState.status === 'ready' && detailNodeId
+      ? effectiveState.graph.nodes.find((n) => n.id === detailNodeId) ?? null
+      : null;
+
+  React.useEffect(() => {
+    if (!detailNode) {
+      detailBusyRef.current = false;
+      setDetailBusy(false);
+    }
+  }, [detailNode]);
+
+  const isMobileShell = Boolean(mobileShell);
+  React.useEffect(() => {
+    const notify = nestedNavCallbackRef.current;
+    if (!notify) return;
+    if (isMobileShell && detailNode) {
+      notify({
+        title: detailNode.label,
+        onBack: closeDetail,
+        backDisabled: detailBusy,
+      });
+      return;
+    }
+    notify(null);
+  }, [isMobileShell, detailNode, detailBusy, closeDetail]);
+
+  React.useEffect(() => () => {
+    detailBusyRef.current = false;
+    nestedNavCallbackRef.current?.(null);
+  }, []);
 
   const botBadgeLabel = targetBotLabel && targetBotLabel !== normalizedProfile
     ? `${targetBotLabel} (${normalizedProfile})`
@@ -203,10 +257,6 @@ export function CognitiveStarMapPanel({
   }
 
   const resolvedLayout = layout!;
-  const detailNode = detailNodeId
-    ? graph.nodes.find((n) => n.id === detailNodeId) ?? null
-    : null;
-
   const relatedSkillChips: RelatedSkillChip[] = [];
   if (detailNode) {
     const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -247,6 +297,30 @@ export function CognitiveStarMapPanel({
       ? graph.totalSkillLinks
       : resolvedLayout.skillLinkCount;
   const totalUses = skillList.reduce((acc, item) => acc + item.uses, 0);
+
+  if (isMobileShell && detailNode) {
+    return (
+      <ConstellationNodeDetailDialog
+        open
+        variant={variant}
+        presentation="page"
+        node={detailNode}
+        targetProfile={normalizedProfile}
+        learningDetail={learningDetail}
+        relatedSkills={relatedSkillChips}
+        testIdPrefix={testIdPrefix}
+        onClose={closeDetail}
+        onBusyChange={handleDetailBusyChange}
+        onSelectRelatedNode={openDetailForNode}
+        onSelectNodeDetail={onSelectNodeDetail}
+        onInspectSkill={onInspectSkill}
+        onSaveEdit={onSaveEdit}
+        onDeleteNode={onDeleteNode}
+        onCopyText={onCopyText}
+        onNotify={onNotify}
+      />
+    );
+  }
 
   return (
     <div

@@ -698,9 +698,9 @@
   min-height: 44px;
 }
 
-[data-constellation-detail-dialog="true"][data-variant="mobile"],
-.m-shell [data-constellation-detail-dialog="true"],
-.m-shell [data-skill-detail-dialog="true"] {
+[data-constellation-detail-dialog="true"][data-variant="mobile"]:not([data-presentation="page"]),
+.m-shell [data-constellation-detail-dialog="true"]:not([data-presentation="page"]),
+.m-shell [data-skill-detail-dialog="true"]:not([data-presentation="page"]) {
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   --tw-translate-x: -50%;
   --tw-translate-y: 0px;
