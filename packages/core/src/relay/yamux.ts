@@ -108,7 +108,10 @@ export class PrioritizedYamuxMux {
     }
   >();
 
-  constructor(private readonly sendCipherChunk: (plainBytes: Uint8Array) => Promise<void>) {}
+  constructor(
+    private readonly sendCipherChunk: (plainBytes: Uint8Array) => Promise<void>,
+    private readonly awaitWireBudget?: (minWireBytes: number, desiredWireBytes: number) => Promise<number>,
+  ) {}
 
   public setThrottledProfile(throttled: boolean, recChunk?: number, recWindow?: number): void {
     if (throttled) {
@@ -232,15 +235,60 @@ export class PrioritizedYamuxMux {
     return undefined;
   }
 
+  private dequeueNextWithQueue(): { frame: YamuxFrame; isHigh: boolean } | undefined {
+    if (this.highQueue.length > 0) {
+      const frame = this.highQueue.shift();
+      return frame ? { frame, isHigh: true } : undefined;
+    }
+    if (this.lowQueue.length > 0) {
+      const frame = this.lowQueue.shift();
+      return frame ? { frame, isHigh: false } : undefined;
+    }
+    return undefined;
+  }
+
   private scheduleDrain(): void {
     if (this.draining) return;
     this.draining = true;
     void (async () => {
       try {
         while (true) {
-          const next = this.dequeueNextFrame();
-          if (!next) break;
-          await this.sendCipherChunk(encodeYamuxFrame(next));
+          const item = this.dequeueNextWithQueue();
+          if (!item) break;
+          let { frame } = item;
+          const isSplittableData = frame.frameType === YAMUX_TYPE_DATA && frame.data.length > 0;
+          const desiredWire = 12 + (isSplittableData ? frame.data.length : 0) + 16;
+          if (this.awaitWireBudget) {
+            const minWire = isSplittableData ? 12 + 1 + 16 : 12 + 16;
+            const allowedWire = await this.awaitWireBudget(minWire, desiredWire);
+            if (isSplittableData && desiredWire > allowedWire) {
+              const takeLen = Math.max(1, allowedWire - 12 - 16);
+              if (takeLen < frame.data.length) {
+                const remainder: YamuxFrame = {
+                  frameType: YAMUX_TYPE_DATA,
+                  flags: frame.flags & ~YAMUX_FLAG_SYN,
+                  streamId: frame.streamId,
+                  length: frame.data.length - takeLen,
+                  data: frame.data.subarray(takeLen),
+                };
+                frame = {
+                  frameType: YAMUX_TYPE_DATA,
+                  flags: frame.flags & ~YAMUX_FLAG_FIN,
+                  streamId: frame.streamId,
+                  length: takeLen,
+                  data: frame.data.subarray(0, takeLen),
+                };
+                if (this.streams.has(frame.streamId)) {
+                  if (item.isHigh) {
+                    this.highQueue.unshift(remainder);
+                  } else {
+                    this.lowQueue.unshift(remainder);
+                  }
+                }
+              }
+            }
+          }
+          await this.sendCipherChunk(encodeYamuxFrame(frame));
         }
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);

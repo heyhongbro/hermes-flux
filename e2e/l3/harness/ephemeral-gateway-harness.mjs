@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createGatewayCrudController } from './ephemeral-gateway-crud-state.mjs';
+import { createValidDeliverablePng } from './wan-shaper-proxy.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -107,6 +108,7 @@ function normTreePath(rawPath) {
 function indexWorkspaceFiles(workspaceFiles, defaultCwd) {
   const dirs = new Map();
   const contents = new Map();
+  const binaries = new Map();
 
   function addEntry(dirPath, item) {
     const normDir = normTreePath(dirPath);
@@ -115,8 +117,14 @@ function indexWorkspaceFiles(workspaceFiles, defaultCwd) {
     if (!name) return;
     const itemPath = item.path ? normTreePath(item.path) : `${normDir === '/' ? '' : normDir}/${name}`;
     const isDirectory = Boolean(item.isDirectory || item.is_directory || item.type === 'directory');
+    const binaryBuf = Buffer.isBuffer(item.binary) ? item.binary : null;
     const contentStr = typeof item.content === 'string' ? item.content : `Content of ${itemPath}`;
-    const size = typeof item.size === 'number' ? item.size : Buffer.byteLength(contentStr, 'utf8');
+    const size =
+      typeof item.size === 'number'
+        ? item.size
+        : binaryBuf
+          ? binaryBuf.length
+          : Buffer.byteLength(contentStr, 'utf8');
     dirs.get(normDir).push({ name, path: itemPath, isDirectory, size });
     if (isDirectory) {
       if (!dirs.has(itemPath)) dirs.set(itemPath, []);
@@ -125,6 +133,8 @@ function indexWorkspaceFiles(workspaceFiles, defaultCwd) {
           addEntry(itemPath, child);
         }
       }
+    } else if (binaryBuf) {
+      binaries.set(itemPath, binaryBuf);
     } else {
       contents.set(itemPath, contentStr);
     }
@@ -145,8 +155,21 @@ function indexWorkspaceFiles(workspaceFiles, defaultCwd) {
       isDirectory: false,
       content: `# Workspace (${normDefault})`,
     });
+    const pngBuf = createValidDeliverablePng(524_288);
+    addEntry(normDefault, {
+      name: 'deliverables',
+      isDirectory: true,
+      children: [
+        {
+          name: 'e2e-deliverable-512k.png',
+          isDirectory: false,
+          binary: pngBuf,
+          size: pngBuf.length,
+        },
+      ],
+    });
   }
-  return { dirs, contents };
+  return { dirs, contents, binaries };
 }
 
 /**
@@ -165,7 +188,11 @@ export async function createEphemeralGateway(opts = {}) {
   const cronJobs = Array.isArray(opts.cronJobs) ? opts.cronJobs.map((j) => ({ ...j })) : [];
   let cronJobSeq = cronJobs.length + 1;
   const blueprints = Array.isArray(opts.blueprints) ? opts.blueprints.map((b) => ({ ...b })) : [];
-  const { dirs: workspaceDirs, contents: workspaceFileContents } = indexWorkspaceFiles(
+  const {
+    dirs: workspaceDirs,
+    contents: workspaceFileContents,
+    binaries: workspaceBinaryFiles,
+  } = indexWorkspaceFiles(
     opts.workspaceFiles,
     defaultWorkspaceCwd,
   );
@@ -403,6 +430,40 @@ export async function createEphemeralGateway(opts = {}) {
         data_url: `data:text/plain;base64,${Buffer.from(text, 'utf8').toString('base64')}`,
         size: Buffer.byteLength(text, 'utf8'),
       });
+    }
+
+    if (req.method === 'GET' && (p === '/api/fs/download' || p === '/api/files/download')) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const rawPath = normTreePath(urlObj.searchParams.get('path') || '');
+      let binPayload = workspaceBinaryFiles.get(rawPath);
+      if (!binPayload && workspaceFileContents.has(rawPath)) {
+        binPayload = Buffer.from(workspaceFileContents.get(rawPath) || '', 'utf8');
+      }
+      if (!binPayload) {
+        return sendJson(res, 404, { error: `File not found: ${rawPath}` });
+      }
+      const ext = path.posix.extname(rawPath).toLowerCase();
+      const mime = ext === '.png' ? 'image/png' : 'application/octet-stream';
+      const rangeHeader = String(req.headers.range || '');
+      const m = /^bytes=(\d+)-(\d*)$/i.exec(rangeHeader);
+      if (m) {
+        const start = Math.min(binPayload.length, Number(m[1]));
+        const end = m[2] ? Math.min(binPayload.length - 1, Number(m[2])) : binPayload.length - 1;
+        const slice = end >= start ? binPayload.subarray(start, end + 1) : Buffer.alloc(0);
+        res.writeHead(206, {
+          'Content-Type': mime,
+          'Content-Length': slice.length,
+          'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${start}-${start + slice.length - 1}/${binPayload.length}`,
+        });
+        return res.end(slice);
+      }
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': binPayload.length,
+        'Accept-Ranges': 'bytes',
+      });
+      return res.end(binPayload);
     }
 
     if (req.method === 'GET' && p === '/api/cron/blueprints') {
@@ -818,6 +879,7 @@ export async function createEphemeralGateway(opts = {}) {
     installId,
     username,
     password,
+    defaultWorkspaceCwd,
     getRequestCounts: () => ({
       ...counts,
       rpcCalls: [...counts.rpcCalls],

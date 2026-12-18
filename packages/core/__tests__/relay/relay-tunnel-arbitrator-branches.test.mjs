@@ -455,26 +455,26 @@ test('RelayTunnelClient covers sendCredit backpressure waiters, fetch headers/st
   tCredit.emitOpen();
   await pConnCredit;
 
-  // Send sessionCredit equal to msg1 length (96) so r1 succeeds and drains sendCreditBytes < 0 for pReq2
+  // Send sessionCredit equal to msg1 length (96) -> leaves 0 credit, so pReq1 blocks in sendCreditWaiters until replenished
   tCredit.emitRaw({ body: { kind: 'sessionCredit', value: { creditBytes: 96 } } });
 
   const adapter = mgr.createFetchAdapter(async () => new Response('fallback', { status: 200 }));
   // Non-relay fallback
   assert.equal(await (await adapter('https://direct.example/ok')).text(), 'fallback');
 
-  // Request 1 drains credit below 0
-  const r1 = await adapter('https://inst_credit.relay.hermes.internal/one', {
+  // Request 1 blocks in sendCreditWaiters until replenished (strict pre-reservation never sends with 0 credit)
+  const pReq1 = adapter('https://inst_credit.relay.hermes.internal/one', {
     headers: new Headers({ 'X-Hdr': '1' }),
-  });
-  assert.equal(await r1.text(), 'AB');
-
-  // Request 2 blocks in sendCreditWaiters until replenished
-  const pReq2 = adapter('https://inst_credit.relay.hermes.internal/two', {
-    headers: [['X-Arr', '2']],
   });
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
   tCredit.emitRaw({ body: { kind: 'sessionCredit', value: { creditBytes: 65536 } } });
-  const r2 = await pReq2;
+  const r1 = await pReq1;
+  assert.equal(await r1.text(), 'AB');
+
+  // Request 2 succeeds using the replenished sessionCredit
+  const r2 = await adapter('https://inst_credit.relay.hermes.internal/two', {
+    headers: [['X-Arr', '2']],
+  });
   assert.equal(await r2.text(), 'AB');
 
   // Request 3 blocks in sendCreditWaiters, then client.dispose() wakes waiter -> throws 'Relay tunnel disconnected'

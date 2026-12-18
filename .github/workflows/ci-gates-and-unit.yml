@@ -131,6 +131,9 @@ jobs:
       - name: Gate 2 · Single-pass unit census + LCOV
         run: node scripts/gates/census-check.mjs unit --lcov-out=${{ runner.temp }}/unit.lcov
 
+      - name: Gate 2r · PR review risk & Part B compatibility regression tests
+        run: node --test packages/core/__tests__/relay/relay-review-risks-red.test.mjs packages/core/__tests__/relay/relay-transport-profile-compat.test.mjs packages/desktop/__tests__/unit/relay-review-risks-desktop-red.test.mjs packages/mobile/__tests__/unit/relay-review-risks-mobile-red.test.mjs
+
       - name: Gate 2h · PR >=90% incremental coverage (reuse LCOV)
         if: github.event_name == 'pull_request'
         run: node scripts/verify/new-code-coverage.mjs --lcov-file=${{ runner.temp }}/unit.lcov
@@ -204,6 +207,9 @@ jobs:
 
       - name: Gate 2 · Windows OS-sensitive test census
         run: node scripts/gates/census-check.mjs windowsOs
+
+      - name: Gate 2r · PR review risk & Part B compatibility regression tests
+        run: node --test packages/core/__tests__/relay/relay-review-risks-red.test.mjs packages/core/__tests__/relay/relay-transport-profile-compat.test.mjs packages/desktop/__tests__/unit/relay-review-risks-desktop-red.test.mjs packages/mobile/__tests__/unit/relay-review-risks-mobile-red.test.mjs
 
       - name: Gate 2e · Gate self-proof suite
         run: npm run gates:self-proof

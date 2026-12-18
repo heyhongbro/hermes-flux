@@ -21,6 +21,7 @@ import {
   YamuxParser,
 } from '@hermes-flux/core';
 import { createEphemeralGateway } from './ephemeral-gateway-harness.mjs';
+import { createWanShaperProxy } from './wan-shaper-proxy.mjs';
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -145,7 +146,9 @@ async function startRelayInstancePop(spec) {
   const gwTag = spec.gatewayTag ?? spec.gatewayOptions?.tag ?? 'RelayE2E';
   const installId = spec.installId ?? spec.gatewayOptions?.installId ?? `install_${instanceId}`;
 
+  const defaultWorkspaceCwd = spec.gatewayOptions?.defaultWorkspaceCwd ?? `/workspace/${gwTag}`;
   const gw = await createEphemeralGateway({
+    defaultWorkspaceCwd,
     ...(spec.gatewayOptions || {}),
     tag: gwTag,
     installId,
@@ -264,11 +267,16 @@ async function startRelayInstancePop(spec) {
         hasBody ? 0 : YAMUX_FLAG_FIN,
       );
       if (hasBody) {
-        await sendSubstream(
-          streamId,
-          { payload: { kind: 'httpBodyChunk', value: { data: resBytes, eof: true } } },
-          YAMUX_FLAG_FIN,
-        );
+        const chunkLen = 16_384;
+        for (let off = 0; off < resBytes.length; off += chunkLen) {
+          const slice = resBytes.subarray(off, Math.min(resBytes.length, off + chunkLen));
+          const isLast = off + slice.length >= resBytes.length;
+          await sendSubstream(
+            streamId,
+            { payload: { kind: 'httpBodyChunk', value: { data: slice, eof: isLast } } },
+            isLast ? YAMUX_FLAG_FIN : 0,
+          );
+        }
       }
     };
 
@@ -334,7 +342,18 @@ async function startRelayInstancePop(spec) {
             attachmentWarnBytes: 25_000_000,
           },
         });
-        sendTunnelFrame({ kind: 'authAck', value: { ok: true, popId: `pop-${instanceId}`, errorCode: '' } });
+        const peerProfile = Number(tf.body.value.transportProfile || 0);
+        const negotiatedProfile = Math.max(1, Math.min(2, peerProfile > 0 ? peerProfile : 1));
+        sendTunnelFrame({
+          kind: 'authAck',
+          value: {
+            ok: true,
+            popId: `pop-${instanceId}`,
+            errorCode: '',
+            transportProfile: negotiatedProfile,
+            agentVersion: 'relay-e2e-stack/2',
+          },
+        });
         return;
       }
       if (tf.body?.kind === 'connectReq') {
@@ -505,8 +524,16 @@ async function startRelayInstancePop(spec) {
   });
 
   await new Promise((resolve) => popServer.listen(0, '127.0.0.1', resolve));
-  const popPort = popServer.address().port;
+  const rawPopPort = popServer.address().port;
+  const wanMbps = Number(spec.wanMbps ?? process.env.E2E_WAN_MBPS ?? 0);
+  const wanRttMs = Number(spec.wanRttMs ?? process.env.E2E_WAN_RTT_MS ?? 0);
+  const shaper =
+    wanMbps > 0 || wanRttMs > 0
+      ? await createWanShaperProxy(rawPopPort, { mbps: wanMbps > 0 ? wanMbps : 100, rttMs: wanRttMs > 0 ? wanRttMs : 0 })
+      : null;
+  const popPort = shaper ? shaper.port : rawPopPort;
   const popWsUrl = `ws://127.0.0.1:${popPort}/v1/tunnel/client`;
+  const deliverablePath = `${defaultWorkspaceCwd}/deliverables/e2e-deliverable-512k.png`;
 
   return {
     instanceId,
@@ -518,6 +545,7 @@ async function startRelayInstancePop(spec) {
     gwPubKeyHex,
     popPort,
     popWsUrl,
+    deliverablePath,
     authorizedClients,
     stats,
     getRoutePolicy: () => currentRoutePolicy,
@@ -528,6 +556,9 @@ async function startRelayInstancePop(spec) {
     setDisplayName: (name) => { currentDisplayName = name; },
     getStats: () => ({ ...stats }),
     close: async () => {
+      if (shaper) {
+        await shaper.close();
+      }
       for (const s of popSockets) {
         // gate-degrade: ignore socket destroy errors during POP shutdown
         try { s.destroy(); } catch {}
@@ -784,6 +815,7 @@ export async function startMultiRelayE2EStack(opts = {}) {
       displayName: inst.displayName,
       popPort: inst.popPort,
       popWsUrl: inst.popWsUrl,
+      deliverablePath: inst.deliverablePath,
       gateway: inst.gateway,
       gatewayUsername: inst.gatewayUsername,
       gatewayPassword: inst.gatewayPassword,
@@ -854,6 +886,8 @@ export async function startRelayE2EStack(opts = {}) {
         gatewayUsername: opts.gatewayUsername ?? 'admin',
         gatewayPassword: opts.gatewayPassword ?? 'relay-e2e-gw-pass',
         routePolicy: opts.routePolicy ?? 'relay-only',
+        wanMbps: opts.wanMbps,
+        wanRttMs: opts.wanRttMs,
         gatewayOptions: opts.gatewayOptions,
       },
     ],
@@ -864,6 +898,7 @@ export async function startRelayE2EStack(opts = {}) {
     controlPlanePort: multi.controlPlanePort,
     popPort: inst.popPort,
     popWsUrl: inst.popWsUrl,
+    deliverablePath: inst.deliverablePath,
     email: multi.email,
     password: multi.password,
     instanceId: inst.instanceId,

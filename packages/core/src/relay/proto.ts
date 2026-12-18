@@ -2,6 +2,43 @@
  * 零外部依赖 Proto3 线缆编解码器（严格对齐 `protocol/proto/tunnel_frame.proto` 与 `control_commands.proto` 字段编号）。
  */
 
+export const TRANSPORT_PROFILE_V1 = 1;
+export const TRANSPORT_PROFILE_V2 = 2;
+export const MAX_AGENT_VERSION_LEN = 64;
+
+const utf8EncoderProto = new TextEncoder();
+const utf8DecoderProto = new TextDecoder();
+
+/**
+ * Clamp and sanitize an advertised agent version string to <= 64 UTF-8 bytes without ASCII control chars.
+ */
+export function clampAgentVersion(raw: string): string {
+  const clean = (raw || '').replace(/[\u0000-\u001f\u007f]/g, '');
+  let bytes = utf8EncoderProto.encode(clean);
+  if (bytes.length <= MAX_AGENT_VERSION_LEN) {
+    return clean;
+  }
+  let end = MAX_AGENT_VERSION_LEN;
+  // Walk back from any UTF-8 continuation byte (10xxxxxx) so we never split a multi-byte scalar.
+  while (end > 0 && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  bytes = bytes.subarray(0, end);
+  return utf8DecoderProto.decode(bytes);
+}
+
+/**
+ * Hop-by-hop monotonic profile negotiation: omitted/0 peer profile defaults to V1 (1).
+ */
+export function negotiateTransportProfile(localMax: number, peerAdvertised: number): number {
+  const local = Math.max(TRANSPORT_PROFILE_V1, Math.trunc(localMax || TRANSPORT_PROFILE_V1));
+  const peer =
+    typeof peerAdvertised === 'number' && Number.isFinite(peerAdvertised) && peerAdvertised > 0
+      ? Math.trunc(peerAdvertised)
+      : TRANSPORT_PROFILE_V1;
+  return Math.max(TRANSPORT_PROFILE_V1, Math.min(local, peer));
+}
+
 export interface SignedEnvelopeWire {
   keyId: string;
   payloadBytes: Uint8Array;
@@ -10,12 +47,16 @@ export interface SignedEnvelopeWire {
 
 export interface AuthHelloWire {
   popTicket: Uint8Array;
+  transportProfile?: number;
+  agentVersion?: string;
 }
 
 export interface AuthAckWire {
   ok: boolean;
   popId: string;
   errorCode: string;
+  transportProfile?: number;
+  agentVersion?: string;
 }
 
 export interface ConnectReqWire {
@@ -224,6 +265,9 @@ class ProtoReader {
       result |= BigInt(byte & 0x7f) << shift;
       if ((byte & 0x80) === 0) return result;
       shift += 7n;
+      if (shift > 63n) {
+        throw new Error('Varint overflow in protobuf frame');
+      }
     }
     throw new Error('Truncated varint in protobuf frame');
   }
@@ -250,11 +294,20 @@ class ProtoReader {
     if (wireType === 0) {
       this.readVarintBig();
     } else if (wireType === 1) {
+      if (this.pos + 8 > this.buf.length) {
+        throw new Error('Truncated 64-bit field in protobuf frame');
+      }
       this.pos += 8;
     } else if (wireType === 2) {
       const len = this.readVarintNum();
+      if (!Number.isSafeInteger(len) || len < 0 || this.pos + len > this.buf.length) {
+        throw new Error('Truncated length-delimited field in protobuf frame');
+      }
       this.pos += len;
     } else if (wireType === 5) {
+      if (this.pos + 4 > this.buf.length) {
+        throw new Error('Truncated 32-bit field in protobuf frame');
+      }
       this.pos += 4;
     } else {
       throw new Error(`Unsupported protobuf wireType: ${wireType}`);
@@ -293,15 +346,31 @@ export function encodeTunnelFrame(frame: TunnelFrameWire): Uint8Array {
 
   if (frame.body) {
     switch (frame.body.kind) {
-      case 'authHello':
-        w.writeSubmessage(10, (s) => s.writeBytes(1, frame.body!.kind === 'authHello' ? frame.body!.value.popTicket : new Uint8Array(0)));
+      case 'authHello': {
+        const v = frame.body.value;
+        w.writeSubmessage(10, (s) => {
+          s.writeBytes(1, v.popTicket);
+          if (v.transportProfile !== undefined && v.transportProfile > 0) {
+            s.writeUint(2, v.transportProfile);
+          }
+          if (v.agentVersion !== undefined && v.agentVersion.length > 0) {
+            s.writeString(3, clampAgentVersion(v.agentVersion));
+          }
+        });
         break;
+      }
       case 'authAck': {
         const v = frame.body.value;
         w.writeSubmessage(11, (s) => {
           s.writeBool(1, v.ok);
           s.writeString(2, v.popId);
           s.writeString(3, v.errorCode);
+          if (v.transportProfile !== undefined && v.transportProfile > 0) {
+            s.writeUint(4, v.transportProfile);
+          }
+          if (v.agentVersion !== undefined && v.agentVersion.length > 0) {
+            s.writeString(5, clampAgentVersion(v.agentVersion));
+          }
         });
         break;
       }
@@ -381,17 +450,32 @@ export function decodeTunnelFrame(bytes: Uint8Array): TunnelFrameWire {
     else if (fn === 10 && wt === 2) {
       const sr = new ProtoReader(r.readBytes());
       let popTicket: Uint8Array = new Uint8Array(0);
+      let transportProfile: number | undefined;
+      let agentVersion: string | undefined;
       while (!sr.eof()) {
         const st = sr.readVarintNum();
-        if ((st >>> 3) === 1 && (st & 7) === 2) popTicket = sr.readBytes();
-        else sr.skipField(st & 7);
+        const sfn = st >>> 3;
+        const swt = st & 7;
+        if (sfn === 1 && swt === 2) popTicket = sr.readBytes();
+        else if (sfn === 2 && swt === 0) transportProfile = sr.readVarintNum();
+        else if (sfn === 3 && swt === 2) agentVersion = clampAgentVersion(sr.readString());
+        else sr.skipField(swt);
       }
-      body = { kind: 'authHello', value: { popTicket } };
+      body = {
+        kind: 'authHello',
+        value: {
+          popTicket,
+          ...(transportProfile !== undefined ? { transportProfile } : {}),
+          ...(agentVersion !== undefined ? { agentVersion } : {}),
+        },
+      };
     } else if (fn === 11 && wt === 2) {
       const sr = new ProtoReader(r.readBytes());
       let ok = false;
       let popId = '';
       let errorCode = '';
+      let transportProfile: number | undefined;
+      let agentVersion: string | undefined;
       while (!sr.eof()) {
         const st = sr.readVarintNum();
         const sfn = st >>> 3;
@@ -399,9 +483,20 @@ export function decodeTunnelFrame(bytes: Uint8Array): TunnelFrameWire {
         if (sfn === 1 && swt === 0) ok = sr.readVarintNum() !== 0;
         else if (sfn === 2 && swt === 2) popId = sr.readString();
         else if (sfn === 3 && swt === 2) errorCode = sr.readString();
+        else if (sfn === 4 && swt === 0) transportProfile = sr.readVarintNum();
+        else if (sfn === 5 && swt === 2) agentVersion = clampAgentVersion(sr.readString());
         else sr.skipField(swt);
       }
-      body = { kind: 'authAck', value: { ok, popId, errorCode } };
+      body = {
+        kind: 'authAck',
+        value: {
+          ok,
+          popId,
+          errorCode,
+          ...(transportProfile !== undefined ? { transportProfile } : {}),
+          ...(agentVersion !== undefined ? { agentVersion } : {}),
+        },
+      };
     } else if (fn === 12 && wt === 2) {
       const sr = new ProtoReader(r.readBytes());
       let instanceId = '';

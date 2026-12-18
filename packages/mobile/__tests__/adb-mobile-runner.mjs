@@ -50,6 +50,7 @@ const adbBin = resolveAdbBinary();
 const apkPath = resolveDebugApk();
 const screencapPath = path.join(REPO_ROOT, 'packages/mobile/release/mobile-emulator-screen.png');
 const enableRelayE2E = process.argv.includes('--relay-e2e') || process.env.RELAY_E2E === '1';
+const isRealDevice = process.argv.includes('--real-device') || process.env.E2E_REAL_DEVICE === '1';
 
 function runAdb(args, { deviceId = '', encoding = 'utf8', timeout = 30_000 } = {}) {
   const fullArgs = deviceId ? ['-s', deviceId, ...args] : args;
@@ -323,18 +324,63 @@ function assertVisibleMobileLocaleCopy(info, expectedDocLang) {
 }
 
 async function runRelayWebViewE2E(deviceId) {
-  console.log('8. Running Android WebView OS-Locale & Real-UI Relay E2EE CDP E2E...');
-  const { startRelayE2EStack } = await import('../../../e2e/l3/harness/relay-e2e-stack.mjs');
-  const stack = await startRelayE2EStack({
-    instanceId: `inst_relay_e2e_${Date.now().toString(36)}`,
-  });
+  const realControlPlaneUrl = (process.env.E2E_REAL_CONTROL_PLANE_URL || '').trim().replace(/\/+$/, '');
+  const useRealBackend = Boolean(realControlPlaneUrl);
+  const wanMbps = Number(process.env.E2E_WAN_MBPS || 0);
+  const wanRttMs = Number(process.env.E2E_WAN_RTT_MS || 0);
+  console.log(
+    `8. Running Android WebView Real-UI Relay E2EE CDP E2E (mode=${useRealBackend ? 'real-5party' : 'local-stack'}, realDevice=${isRealDevice}, wanMbps=${wanMbps || 'unlimited'}, wanRttMs=${wanRttMs || 0})...`,
+  );
+
+  let stack;
+  const reversedPorts = [];
+  if (useRealBackend) {
+    const cpUrlObj = new URL(realControlPlaneUrl);
+    const cpPort = Number(cpUrlObj.port || (cpUrlObj.protocol === 'https:' ? 443 : 80));
+    const popPorts = (process.env.E2E_REAL_POP_PORTS || '')
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    stack = {
+      controlPlaneUrl: realControlPlaneUrl,
+      controlPlanePort: cpPort,
+      popPorts,
+      popPort: popPorts[0] || 0,
+      email: process.env.E2E_REAL_EMAIL || '',
+      password: process.env.E2E_REAL_PASSWORD || '',
+      instanceId: process.env.E2E_REAL_INSTANCE_ID || '',
+      displayName: process.env.E2E_REAL_INSTANCE_ID || 'RelayE2E',
+      gatewayUsername: process.env.E2E_REAL_GW_USER || 'admin',
+      gatewayPassword: process.env.E2E_REAL_GW_PASSWORD || '',
+      mockOpenAiUrl: (process.env.E2E_MOCK_OPENAI_URL || '').trim().replace(/\/+$/, ''),
+      deliverablePath: (process.env.E2E_DELIVERABLE_PATH || '/opt/data/deliverables/e2e-deliverable-512k.png').trim(),
+      getStats: () => null,
+      close: async () => {},
+    };
+    if (!stack.email || !stack.password || !stack.instanceId) {
+      throw new Error('E2E_REAL_EMAIL, E2E_REAL_PASSWORD, and E2E_REAL_INSTANCE_ID are required with E2E_REAL_CONTROL_PLANE_URL');
+    }
+  } else {
+    const { startRelayE2EStack } = await import('../../../e2e/l3/harness/relay-e2e-stack.mjs');
+    stack = await startRelayE2EStack({
+      instanceId: `inst_relay_e2e_${Date.now().toString(36)}`,
+      ...(wanMbps > 0 ? { wanMbps } : {}),
+      ...(wanRttMs > 0 ? { wanRttMs } : {}),
+    });
+    stack.popPorts = [stack.popPort];
+  }
   const cdpPort = 9229;
   let socketName = '';
   let cdpClient = null;
 
   try {
-    runAdb(['reverse', `tcp:${stack.controlPlanePort}`, `tcp:${stack.controlPlanePort}`], { deviceId });
-    runAdb(['reverse', `tcp:${stack.popPort}`, `tcp:${stack.popPort}`], { deviceId });
+    if (!isRealDevice) {
+      const portsToReverse = new Set([stack.controlPlanePort, ...(stack.popPorts || [])].filter((p) => p > 0));
+      for (const p of portsToReverse) {
+        runAdb(['reverse', `tcp:${p}`, `tcp:${p}`], { deviceId });
+        reversedPorts.push(p);
+      }
+    }
 
     const triggerOtpViaMobileUi = async (email, expectedDocLang) => {
       await clickSelector(cdpClient, '[data-testid="onboard-cloud-entry-btn"]');
@@ -419,75 +465,80 @@ async function runRelayWebViewE2E(deviceId) {
       }
     };
 
-    // 0a. Clear app data for clean cold-start Android OS-locale auto-detection + UI OTP check
+    // 0a. Clear app data for clean cold-start Android OS-locale auto-detection + UI check
     runAdb(['shell', 'pm', 'clear', 'com.hermesflux.app'], { deviceId });
-    const osLocaleBoot = await inspectBootLocale({ localeCmd: null, email: 'android-en@example.com' });
+    const osLocaleBoot = await inspectBootLocale({
+      localeCmd: null,
+      email: useRealBackend ? '' : 'android-en@example.com',
+    });
     const expectedAndroidDefault = /^zh(?:$|[-_])/i.test(osLocaleBoot.navLang) ? 'zh-CN' : 'en-US';
     assert.equal(osLocaleBoot.docLang, expectedAndroidDefault);
     assert.equal(osLocaleBoot.storedLang, null, 'Android cold start must not persist hermes_flux_lang');
 
-    // 0a2. Switch Android OS/app locale to zh-CN & reopen WITHOUT pm clear
-    const zhSwitchBoot = await inspectBootLocale({ localeCmd: 'zh-CN', email: 'android-os-zh@example.com' });
-    assert.match(zhSwitchBoot.navLang, /^zh(?:$|[-_])/i, `Expected Android WebView navigator.language zh*, got ${zhSwitchBoot.navLang}`);
-    assert.equal(zhSwitchBoot.docLang, 'zh-CN');
-    assert.equal(zhSwitchBoot.storedLang, null);
+    if (!useRealBackend) {
+      // 0a2. Switch Android OS/app locale to zh-CN & reopen WITHOUT pm clear
+      const zhSwitchBoot = await inspectBootLocale({ localeCmd: 'zh-CN', email: 'android-os-zh@example.com' });
+      assert.match(zhSwitchBoot.navLang, /^zh(?:$|[-_])/i, `Expected Android WebView navigator.language zh*, got ${zhSwitchBoot.navLang}`);
+      assert.equal(zhSwitchBoot.docLang, 'zh-CN');
+      assert.equal(zhSwitchBoot.storedLang, null);
 
-    // 0a3. Switch Android OS/app locale to unsupported ja-JP & reopen WITHOUT pm clear -> English fallback
-    const jaSwitchBoot = await inspectBootLocale({ localeCmd: 'ja-JP', email: 'android-os-ja@example.com' });
-    assert.match(jaSwitchBoot.navLang, /^ja(?:$|[-_])/i, `Expected Android WebView navigator.language ja*, got ${jaSwitchBoot.navLang}`);
-    assert.equal(jaSwitchBoot.docLang, 'en-US');
-    assert.equal(jaSwitchBoot.storedLang, null);
+      // 0a3. Switch Android OS/app locale to unsupported ja-JP & reopen WITHOUT pm clear -> English fallback
+      const jaSwitchBoot = await inspectBootLocale({ localeCmd: 'ja-JP', email: 'android-os-ja@example.com' });
+      assert.match(jaSwitchBoot.navLang, /^ja(?:$|[-_])/i, `Expected Android WebView navigator.language ja*, got ${jaSwitchBoot.navLang}`);
+      assert.equal(jaSwitchBoot.docLang, 'en-US');
+      assert.equal(jaSwitchBoot.storedLang, null);
 
-    // 0b. Switch language manually via Mobile Settings UI -> General -> Language & persist across Activity restart under en-US
-    await clickSelector(cdpClient, '[data-testid="mobile-onboarding-settings-btn"]');
-    await waitForCondition(
-      cdpClient,
-      `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`,
-      'mobile settings open',
-      10_000,
-    );
-    await clickSelector(cdpClient, '[data-testid="mobile-settings-row-general"]');
-    await waitForCondition(
-      cdpClient,
-      `document.querySelectorAll('.m-settings-lang-pills button').length >= 2`,
-      'mobile language pills',
-      10_000,
-    );
-    await cdpClient.evalExpr(`(() => {
-      const btns = Array.from(document.querySelectorAll('.m-settings-lang-pills button'));
-      const zhBtn = btns.find((b) => /中文/.test(b.innerText)) || btns[0];
-      zhBtn.click();
-    })()`);
-    await waitForCondition(
-      cdpClient,
-      `document.documentElement.lang === 'zh-CN' && /语言/.test(document.querySelector('.m-settings-page')?.innerText || '')`,
-      'mobile settings Chinese copy after UI switch',
-      10_000,
-    );
-    cdpClient.assertCleanExceptions('mobile settings language switch');
+      // 0b. Switch language manually via Mobile Settings UI -> General -> Language & persist across Activity restart under en-US
+      await clickSelector(cdpClient, '[data-testid="mobile-onboarding-settings-btn"]');
+      await waitForCondition(
+        cdpClient,
+        `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`,
+        'mobile settings open',
+        10_000,
+      );
+      await clickSelector(cdpClient, '[data-testid="mobile-settings-row-general"]');
+      await waitForCondition(
+        cdpClient,
+        `document.querySelectorAll('.m-settings-lang-pills button').length >= 2`,
+        'mobile language pills',
+        10_000,
+      );
+      await cdpClient.evalExpr(`(() => {
+        const btns = Array.from(document.querySelectorAll('.m-settings-lang-pills button'));
+        const zhBtn = btns.find((b) => /中文/.test(b.innerText)) || btns[0];
+        zhBtn.click();
+      })()`);
+      await waitForCondition(
+        cdpClient,
+        `document.documentElement.lang === 'zh-CN' && /语言/.test(document.querySelector('.m-settings-page')?.innerText || '')`,
+        'mobile settings Chinese copy after UI switch',
+        10_000,
+      );
+      cdpClient.assertCleanExceptions('mobile settings language switch');
 
-    runAdb(['shell', 'input', 'keyevent', 'KEYCODE_HOME'], { deviceId });
-    await sleep(1500);
-    const zhOverrideCheck = await inspectBootLocale({ localeCmd: 'en-US', email: 'android-zh@example.com' });
-    assert.equal(zhOverrideCheck.docLang, 'zh-CN', 'Android WebView manual UI zh preference must persist over OS locale');
-    assert.equal(zhOverrideCheck.storedLang, 'zh');
+      runAdb(['shell', 'input', 'keyevent', 'KEYCODE_HOME'], { deviceId });
+      await sleep(1500);
+      const zhOverrideCheck = await inspectBootLocale({ localeCmd: 'en-US', email: 'android-zh@example.com' });
+      assert.equal(zhOverrideCheck.docLang, 'zh-CN', 'Android WebView manual UI zh preference must persist over OS locale');
+      assert.equal(zhOverrideCheck.storedLang, 'zh');
 
-    const otpStats = stack.getStats().otpRequests;
-    assert.equal(otpStats.length, 4, `Expected 4 Android UI OTP requests, got ${otpStats.length}`);
-    assert.deepEqual(
-      otpStats.map((r) => ({ locale: r.locale, acceptLanguage: r.acceptLanguage, resolvedLocale: r.resolvedLocale })),
-      [expectedAndroidDefault, 'zh-CN', 'en-US', 'zh-CN'].map((loc) => ({
-        locale: loc,
-        acceptLanguage: loc,
-        resolvedLocale: loc,
-      })),
-    );
-    console.log('  ✔ Android WebView OS-locale switch & real-UI OTP localization E2E PASSED:', {
-      coldStart: `${osLocaleBoot.navLang}->${osLocaleBoot.docLang}`,
-      zhSwitch: `${zhSwitchBoot.navLang}->${zhSwitchBoot.docLang}`,
-      jaSwitch: `${jaSwitchBoot.navLang}->${jaSwitchBoot.docLang}`,
-      override: `${zhOverrideCheck.navLang}->${zhOverrideCheck.docLang}`,
-    });
+      const otpStats = stack.getStats().otpRequests;
+      assert.equal(otpStats.length, 4, `Expected 4 Android UI OTP requests, got ${otpStats.length}`);
+      assert.deepEqual(
+        otpStats.map((r) => ({ locale: r.locale, acceptLanguage: r.acceptLanguage, resolvedLocale: r.resolvedLocale })),
+        [expectedAndroidDefault, 'zh-CN', 'en-US', 'zh-CN'].map((loc) => ({
+          locale: loc,
+          acceptLanguage: loc,
+          resolvedLocale: loc,
+        })),
+      );
+      console.log('  ✔ Android WebView OS-locale switch & real-UI OTP localization E2E PASSED:', {
+        coldStart: `${osLocaleBoot.navLang}->${osLocaleBoot.docLang}`,
+        zhSwitch: `${zhSwitchBoot.navLang}->${zhSwitchBoot.docLang}`,
+        jaSwitch: `${jaSwitchBoot.navLang}->${jaSwitchBoot.docLang}`,
+        override: `${zhOverrideCheck.navLang}->${zhOverrideCheck.docLang}`,
+      });
+    }
 
     // 1. Verify synthetic relay WS URLs bypass GatewayWsProxyServer rewrite
     const proxiedSynthetic = await cdpClient.evalExpr(
@@ -596,40 +647,52 @@ async function runRelayWebViewE2E(deviceId) {
       );
     }
 
-    // Enter a real session row on Mobile Home screen and send a real chat prompt
+    // Enter a real session/bot row on Mobile Home screen (or create a fresh chat on empty real gateway)
     await waitForCondition(
       cdpClient,
-      `Boolean(document.querySelector('button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]'))`,
-      'mobile home session/bot row',
-      20_000,
+      `Boolean(document.querySelector('button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"], [data-testid="mobile-new-chat-trigger"]'))`,
+      'mobile home session/bot row or new-chat trigger',
+      25_000,
     );
-    await clickSelector(cdpClient, 'button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]');
+    const hasEntityRow = await cdpClient.evalExpr(
+      `Boolean(document.querySelector('button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]'))`,
+    );
+    if (hasEntityRow) {
+      await clickSelector(cdpClient, 'button.m-entity-row[data-kind="session"], button.m-entity-row[data-kind="bot"]');
+    } else {
+      await clickSelector(cdpClient, '[data-testid="mobile-new-chat-trigger"]');
+    }
 
     await waitForCondition(
       cdpClient,
       `(() => { const el = document.querySelector('#mobile-stage-prompt-input'); return el && !el.disabled; })()`,
       'enabled #mobile-stage-prompt-input',
-      20_000,
+      25_000,
     );
-    // 2.5 Verify MainActivity.java HermesDevice/<name>/<release> UA & control-plane Android device metadata
-    const ua = await cdpClient.evalExpr('navigator.userAgent');
-    const uaMatch = /HermesDevice\/([^/\s]+)\/([^/\s]+)/.exec(String(ua || ''));
-    assert.ok(uaMatch, `Expected MainActivity.java HermesDevice/<name>/<release> in Android WebView UA, got: ${ua}`);
-    const decodedDeviceName = decodeURIComponent(uaMatch[1]);
-    const decodedAndroidRelease = decodeURIComponent(uaMatch[2]);
-    assert.ok(decodedDeviceName.length > 0 && decodedDeviceName !== 'hermes-android', `Expected real Android device name, got: ${decodedDeviceName}`);
-    const expectedLabel = `${decodedDeviceName} (Android ${decodedAndroidRelease})`;
-    const expectedOsMajor = `Android ${decodedAndroidRelease}`;
+    let oldDeviceId = '';
+    let expectedLabel = '';
+    let expectedOsMajor = '';
+    if (!useRealBackend) {
+      // 2.5 Verify MainActivity.java HermesDevice/<name>/<release> UA & control-plane Android device metadata
+      const ua = await cdpClient.evalExpr('navigator.userAgent');
+      const uaMatch = /HermesDevice\/([^/\s]+)\/([^/\s]+)/.exec(String(ua || ''));
+      assert.ok(uaMatch, `Expected MainActivity.java HermesDevice/<name>/<release> in Android WebView UA, got: ${ua}`);
+      const decodedDeviceName = decodeURIComponent(uaMatch[1]);
+      const decodedAndroidRelease = decodeURIComponent(uaMatch[2]);
+      assert.ok(decodedDeviceName.length > 0 && decodedDeviceName !== 'hermes-android', `Expected real Android device name, got: ${decodedDeviceName}`);
+      expectedLabel = `${decodedDeviceName} (Android ${decodedAndroidRelease})`;
+      expectedOsMajor = `Android ${decodedAndroidRelease}`;
 
-    const initialDevices = stack.getStats().authorizedDevices;
-    assert.ok(initialDevices.length >= 1, 'Expected >=1 authorized Android device recorded by control plane');
-    const androidDev = initialDevices.find((d) => d.instanceId === stack.instanceId) ?? initialDevices[0];
-    const oldDeviceId = androidDev.deviceId;
-    assert.match(oldDeviceId, /^[0-9a-f]{24}$/i, `Expected 24-hex per-userId deviceId, got ${oldDeviceId}`);
-    assert.equal(androidDev.label, expectedLabel, `Expected Android label "${expectedLabel}", got "${androidDev.label}"`);
-    assert.notEqual(androidDev.label, 'hermes-android');
-    assert.equal(androidDev.platform, 'android');
-    assert.equal(androidDev.osMajor, expectedOsMajor);
+      const initialDevices = stack.getStats().authorizedDevices;
+      assert.ok(initialDevices.length >= 1, 'Expected >=1 authorized Android device recorded by control plane');
+      const androidDev = initialDevices.find((d) => d.instanceId === stack.instanceId) ?? initialDevices[0];
+      oldDeviceId = androidDev.deviceId;
+      assert.match(oldDeviceId, /^[0-9a-f]{24}$/i, `Expected 24-hex per-userId deviceId, got ${oldDeviceId}`);
+      assert.equal(androidDev.label, expectedLabel, `Expected Android label "${expectedLabel}", got "${androidDev.label}"`);
+      assert.notEqual(androidDev.label, 'hermes-android');
+      assert.equal(androidDev.platform, 'android');
+      assert.equal(androidDev.osMajor, expectedOsMajor);
+    }
 
     // 2.6 Verify conversation stage deliverables/inspector button stays pinned top-right & opens/closes cleanly
     await waitForCondition(
@@ -700,17 +763,108 @@ async function runRelayWebViewE2E(deviceId) {
       10_000,
     );
 
-    const probePrompt = 'Ping Android WebView Relay UI E2E';
+    const probePrompt = useRealBackend
+      ? 'Ping Android Real Fullstack Relay E2E'
+      : 'Ping Android WebView Relay UI E2E';
+    const expectedReply = useRealBackend
+      ? (stack.mockOpenAiUrl ? 'REAL_GW_E2E_OK' : '')
+      : `L3 Echo [RelayE2E]: ${probePrompt}`;
+
+    // 2.7 Concurrent Deliverable PNG (>=500 KiB) + File Tree (/api/fs/list) + Live Chat under WAN Relay
+    const relayBaseUrl = `https://${stack.instanceId}.relay.hermes.internal`;
+    const candidateDeliverables = [
+      stack.deliverablePath,
+      '/opt/data/deliverables/e2e-deliverable-512k.png',
+      '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
+    ].filter(Boolean);
+
+    const mediaTransferPromise = cdpClient.evalExpr(`(async () => {
+      const api = window.hermesDesktop;
+      const baseUrl = ${JSON.stringify(relayBaseUrl)};
+      let cwd = '/opt/data';
+      try {
+        const dc = await api.httpProxy({ baseUrl, path: '/api/fs/default-cwd' });
+        if (dc && typeof dc.cwd === 'string' && dc.cwd.trim()) cwd = dc.cwd.trim();
+      // gate-degrade: fallback to default deliverables dir if gateway omits default-cwd
+      } catch {}
+
+      let tree = null;
+      for (const treePath of ['/api/files', '/api/fs/list']) {
+        try {
+          const res = await api.httpProxy({ baseUrl, path: treePath, params: { path: cwd } });
+          if (res && Array.isArray(res.entries)) { tree = res; break; }
+        // gate-degrade: try alternate file list route supported by gateway version
+        } catch {}
+      }
+
+      const candidates = ${JSON.stringify(candidateDeliverables)};
+      if (cwd) candidates.push(cwd.replace(/\\/+$/, '') + '/deliverables/e2e-deliverable-512k.png');
+      let dataUrl = '';
+      let usedPath = '';
+      let lastErr = '';
+      for (const p of candidates) {
+        try {
+          const out = await api.httpProxy({ baseUrl, path: '/api/fs/download', params: { path: p } });
+          if (typeof out === 'string' && out.startsWith('data:image/png;base64,')) {
+            dataUrl = out;
+            usedPath = p;
+            break;
+          }
+        } catch (err) {
+          lastErr = err && err.message ? err.message : String(err);
+        }
+      }
+      if (!dataUrl) {
+        throw new Error('Deliverable PNG download failed across candidates: ' + lastErr);
+      }
+
+      const imgDims = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => reject(new Error('WebView <img> decode failed for deliverable PNG'));
+        img.src = dataUrl;
+      });
+
+      const b64Len = dataUrl.split(',')[1]?.length || 0;
+      const approxBytes = Math.floor((b64Len * 3) / 4);
+      return {
+        cwd,
+        treeCount: tree ? tree.entries.length : -1,
+        usedPath,
+        approxBytes,
+        imgDims,
+      };
+    })()`, 45_000);
+
     await fillInputSelector(cdpClient, '#mobile-stage-prompt-input', probePrompt, true);
     await clickSelector(cdpClient, '.m-composer__send-btn[data-ready="true"]', 10_000);
 
+    const [mediaRes] = await Promise.all([
+      mediaTransferPromise,
+      expectedReply
+        ? waitForCondition(
+            cdpClient,
+            `String(document.querySelector('#conversation-stream')?.innerText || '').includes(${JSON.stringify(expectedReply)})`,
+            'streaming echo in Android WebView #conversation-stream',
+            45_000,
+          )
+        : sleep(1000),
+    ]);
+    assert.ok(mediaRes.treeCount >= 0, `Expected valid file tree response from /api/files or /api/fs/list, got ${JSON.stringify(mediaRes)}`);
+    assert.ok(mediaRes.approxBytes >= 500_000, `Expected >= 500KB PNG deliverable, got ${mediaRes.approxBytes}B`);
+    assert.ok(mediaRes.imgDims.w > 0 && mediaRes.imgDims.h > 0, `Expected decoded PNG dimensions > 0, got ${JSON.stringify(mediaRes.imgDims)}`);
     await waitForCondition(
       cdpClient,
-      `String(document.querySelector('#conversation-stream')?.innerText || '').includes('L3 Echo [RelayE2E]: Ping Android WebView Relay UI E2E')`,
-      'streaming echo in Android WebView #conversation-stream',
-      30_000,
+      `!/正在同步中|\\bSyncing\\b/i.test(document.querySelector('.m-stage__presence-scrim')?.innerText || '')`,
+      'Android UI not stuck on syncing indicator after transfer',
+      15_000,
     );
-    cdpClient.assertCleanExceptions('Android WebView Relay UI chat E2E');
+    cdpClient.assertCleanExceptions('Android WebView Relay UI chat + deliverable E2E');
+    console.log('  ✔ Android WebView Concurrent 512KiB Deliverable PNG + File Tree + Chat PASSED:', mediaRes);
+
+    if (useRealBackend) {
+      return;
+    }
 
     const stats = stack.getStats();
     assert.ok(stats.logins >= 1, `Expected >=1 Cloud login, got ${stats.logins}`);
@@ -874,8 +1028,10 @@ async function runRelayWebViewE2E(deviceId) {
     } catch {}
     try { runAdb(['shell', 'cmd', 'locale', 'set-app-locales', 'com.hermesflux.app', '--user', 'current', '--locales', ''], { deviceId }); } catch {}
     try { runAdb(['forward', '--remove', `tcp:${cdpPort}`], { deviceId }); } catch {}
-    try { runAdb(['reverse', '--remove', `tcp:${stack.controlPlanePort}`], { deviceId }); } catch {}
-    try { runAdb(['reverse', '--remove', `tcp:${stack.popPort}`], { deviceId }); } catch {}
+    for (const p of reversedPorts) {
+      // gate-degrade: best-effort reverse port cleanup on exit
+      try { runAdb(['reverse', '--remove', `tcp:${p}`], { deviceId }); } catch {}
+    }
     await stack.close();
   }
 }

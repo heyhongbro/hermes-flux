@@ -165,7 +165,7 @@ export interface MobileRelayRuntime {
   readonly secretStorageBackend: 'native_secure' | 'sandbox_file';
   isRelayUrl(rawUrl?: string): boolean;
   fetchRelay(url: string, init: RequestInit, signal: AbortSignal): Promise<Response>;
-  ensureRelayConnected(urlOrOrigin: string): Promise<{ ok: boolean; error?: string }>;
+  ensureRelayConnected(urlOrOrigin: string, opts?: { forceRefreshPop?: boolean }): Promise<{ ok: boolean; error?: string }>;
   readonly bridgeMethods: {
     clearGatewayCookie(originOrUrl: string): Promise<boolean>;
     relayGetCachedAccountStatus(): Promise<RelayAccountStatusView>;
@@ -1421,12 +1421,18 @@ export function createMobileRelayRuntime(deps: {
       captureCookies(url, res);
       return res;
     },
-    async ensureRelayConnected(urlOrOrigin) {
+    async ensureRelayConnected(urlOrOrigin, opts) {
       const parsedRelay = parseRelaySyntheticOrigin(urlOrOrigin);
-      if (!parsedRelay || mobileRelayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+      if (!parsedRelay) {
         return { ok: true };
       }
-      const res = await activeService.connectInstance({ instanceId: parsedRelay.instanceId });
+      if (!opts?.forceRefreshPop && mobileRelayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+        return { ok: true };
+      }
+      const res = await activeService.connectInstance({
+        instanceId: parsedRelay.instanceId,
+        ...(opts?.forceRefreshPop ? { forceRefreshPop: true } : {}),
+      });
       return res.ok ? { ok: true } : { ok: false, error: res.error };
     },
     bridgeMethods: {

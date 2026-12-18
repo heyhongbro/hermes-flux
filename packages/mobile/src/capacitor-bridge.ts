@@ -223,6 +223,7 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    maxInlineBytes?: number;
   }): Promise<unknown>;
   proxyWebSocketUrl?(wsUrl: string): string;
   openExternal(url: string, content?: string): Promise<void>;
@@ -682,7 +683,26 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const effectiveTimeoutMs =
         overrides?.httpProxyTimeoutMs ??
         (requestedMediaMime?.startsWith('video/') ? 120_000 : httpProxyTimeoutMs);
-      const res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
+      let res: Response;
+      try {
+        res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
+      } catch (fetchErr) {
+        const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr || '');
+        const forceRefreshPop = /\b4012\b|GATEWAY_MIGRATED|POP_DRAINING/i.test(msg);
+        const recoverable =
+          forceRefreshPop ||
+          /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected)|Relay closed \(401[12]\)/i.test(
+            msg,
+          );
+        if (!relayRuntime.isRelayUrl(fullUrl) || !recoverable) {
+          throw fetchErr;
+        }
+        const recheck = await relayRuntime.ensureRelayConnected(base, { forceRefreshPop });
+        if (!recheck.ok) {
+          throw new Error(recheck.error || 'Relay tunnel connect failed');
+        }
+        res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
+      }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }
@@ -710,15 +730,19 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           options.maxInlineBytes > 0
             ? Math.min(options.maxInlineBytes, 50 * 1024 * 1024)
             : 50 * 1024 * 1024;
+        const limitLabel =
+          maxInlineLimit >= 1024 * 1024
+            ? `${Number((maxInlineLimit / (1024 * 1024)).toFixed(2))}MB`
+            : `${Math.max(1, Math.round(maxInlineLimit / 1024))}KB`;
         const contentLengthHeader = res.headers.get('content-length');
         const declaredLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
         if (Number.isFinite(declaredLength) && declaredLength > maxInlineLimit) {
           await (res as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {});
-          throw new Error('HTTP 413: Media file exceeds maximum 50MB inline preview limit');
+          throw new Error(`HTTP 413: Media file exceeds maximum ${limitLabel} inline preview limit`);
         }
         const blob = await res.blob();
         if (blob.size > maxInlineLimit) {
-          throw new Error('HTTP 413: Media file exceeds maximum 50MB inline preview limit');
+          throw new Error(`HTTP 413: Media file exceeds maximum ${limitLabel} inline preview limit`);
         }
         const resolvedMime = isMediaType ? rawMime : detectedExtMime!;
         const blobType = (blob.type || '').toLowerCase();

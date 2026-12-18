@@ -114,29 +114,65 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
   const cache = new Map<string, string>();
   const inflight = new Map<string, Promise<string | null>>();
   let activeRelayLoads = 0;
-  const relayWaiters: Array<() => void> = [];
+  const relayWaiters: Array<{ wake: (acquired: boolean) => void; aborted: boolean }> = [];
 
-  const withRelayConcurrencyLimit = async <T>(
+  const withRelayConcurrencyLimit = async (
     isMobile: boolean,
-    fn: () => Promise<T>,
-  ): Promise<T> => {
+    fn: () => Promise<string | null>,
+    signal?: AbortSignal,
+  ): Promise<string | null> => {
+    if (signal?.aborted) {
+      return null;
+    }
     const cap = isMobile ? 2 : 3;
     if (activeRelayLoads >= cap) {
-      await new Promise<void>((resolve) => {
-        relayWaiters.push(resolve);
+      const acquired = await new Promise<boolean>((resolve) => {
+        let onAbort: (() => void) | null = null;
+        const entry = {
+          aborted: false,
+          wake: (ok: boolean) => {
+            if (signal && onAbort) {
+              signal.removeEventListener('abort', onAbort);
+              onAbort = null;
+            }
+            resolve(ok);
+          },
+        };
+        if (signal) {
+          onAbort = () => {
+            if (entry.aborted) return;
+            entry.aborted = true;
+            const idx = relayWaiters.indexOf(entry);
+            if (idx >= 0) {
+              relayWaiters.splice(idx, 1);
+            }
+            entry.wake(false);
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+        relayWaiters.push(entry);
       });
+      if (!acquired || signal?.aborted) {
+        return null;
+      }
     }
     activeRelayLoads += 1;
     try {
       return await fn();
     } finally {
       activeRelayLoads -= 1;
-      const next = relayWaiters.shift();
-      if (next) next();
+      while (relayWaiters.length > 0) {
+        const next = relayWaiters.shift();
+        if (next && !next.aborted) {
+          next.wake(true);
+          break;
+        }
+      }
     }
   };
 
   async function resolveMediaUrl(pathOrUrl: string, scope?: MediaScopeContext): Promise<string | null> {
+    if (scope?.signal?.aborted) return null;
     const clean = normalizeMediaTarget(pathOrUrl);
     if (!clean) return null;
     if (DIRECT_RENDERABLE_RE.test(clean)) return clean;
@@ -176,7 +212,8 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
       return hit;
     }
 
-    const existingPromise = inflight.get(cacheKey);
+    const useInflightCache = !scope?.signal;
+    const existingPromise = useInflightCache ? inflight.get(cacheKey) : undefined;
     if (existingPromise) return existingPromise;
 
     const isRelayGateway = isRelayClean || isRelaySyntheticUrl(targetGatewayUrl);
@@ -289,17 +326,21 @@ export function createMediaResolver(deps: MediaResolverDeps): MediaResolver {
     const task = (async (): Promise<string | null> => {
       try {
         return isRelayGateway
-          ? await withRelayConcurrencyLimit(isMobilePlatform, executeResolve)
+          ? await withRelayConcurrencyLimit(isMobilePlatform, executeResolve, scope?.signal)
           : await executeResolve();
       } catch (err) {
         console.warn('[mediaResolver] resolveMediaUrl failed:', clean, err);
         return null;
       } finally {
-        inflight.delete(cacheKey);
+        if (useInflightCache) {
+          inflight.delete(cacheKey);
+        }
       }
     })();
 
-    inflight.set(cacheKey, task);
+    if (useInflightCache) {
+      inflight.set(cacheKey, task);
+    }
     return task;
   }
 

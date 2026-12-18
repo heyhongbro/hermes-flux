@@ -12,8 +12,11 @@ import {
 } from './noise.js';
 import { parseRelaySyntheticOrigin } from './origin.js';
 import {
+  clampAgentVersion,
   decodeTunnelFrame,
   encodeTunnelFrame,
+  negotiateTransportProfile,
+  TRANSPORT_PROFILE_V2,
   type HttpHeaderWire,
   type QuotaStateWire,
   type SubstreamFrameWire,
@@ -100,6 +103,8 @@ export interface RelayClientSessionConfig {
   readonly clientPubKey: Uint8Array;
   readonly gwPubKey: Uint8Array;
   readonly tunnelKind?: 'client_admin';
+  readonly maxTransportProfile?: number;
+  readonly agentVersion?: string;
   readonly transportFactory?: BinaryWsTransportFactory;
   readonly onQuotaState?: (state: QuotaStateWire) => void;
   readonly onDisplaced?: () => void;
@@ -156,6 +161,8 @@ export class RelayTunnelClient {
   private lastInboundActivityAt = 0;
   private lastPingRttMs: number | null = null;
   private lastPingAt = 0;
+  private negotiatedTransportProfile: number | null = null;
+  private popAgentVersion = '';
   private readonly pinnedGwPubKeyHex: string;
 
   constructor(private readonly config: RelayClientSessionConfig) {
@@ -191,6 +198,14 @@ export class RelayTunnelClient {
 
   public getLastPingStats(): { rttMs: number | null; at: number } {
     return { rttMs: this.lastPingRttMs, at: this.lastPingAt };
+  }
+
+  public getNegotiatedTransportProfile(): number | null {
+    return this.negotiatedTransportProfile;
+  }
+
+  public getPopAgentVersion(): string {
+    return this.popAgentVersion;
   }
 
   public async ping(timeoutMs = 5_000): Promise<number> {
@@ -306,6 +321,8 @@ export class RelayTunnelClient {
           this.ws = null;
           this.txPair = null;
           this.mux = null;
+          this.negotiatedTransportProfile = null;
+          this.popAgentVersion = '';
           this.wakeSendCreditWaiters();
         }
         try {
@@ -332,6 +349,8 @@ export class RelayTunnelClient {
           this.ws = null;
           this.txPair = null;
           this.mux = null;
+          this.negotiatedTransportProfile = null;
+          this.popAgentVersion = '';
           this.wakeSendCreditWaiters();
         }
         reject(err);
@@ -364,6 +383,8 @@ export class RelayTunnelClient {
           this.ws = null;
           this.txPair = null;
           this.mux = null;
+          this.negotiatedTransportProfile = null;
+          this.popAgentVersion = '';
           this.wakeSendCreditWaiters();
         }
         if (!settled) {
@@ -372,11 +393,22 @@ export class RelayTunnelClient {
       }));
 
       disposers.push(ws.onOpen(() => {
+        const localMax = this.config.maxTransportProfile ?? TRANSPORT_PROFILE_V2;
+        const advertisedAgentVersion = clampAgentVersion(
+          this.config.agentVersion ?? 'hermes-flux-client/0.1',
+        );
         const hello = encodeTunnelFrame({
           version: 1,
           clientId: '',
           transportEpoch: 0,
-          body: { kind: 'authHello', value: { popTicket: this.config.popTicket } },
+          body: {
+            kind: 'authHello',
+            value: {
+              popTicket: this.config.popTicket,
+              transportProfile: localMax,
+              agentVersion: advertisedAgentVersion,
+            },
+          },
         });
         ws.sendBinary(hello);
       }));
@@ -415,6 +447,12 @@ export class RelayTunnelClient {
                 fail(new Error(`AUTH_FAILED: ${frame.body.value.errorCode}`));
                 return;
               }
+              const localMax = this.config.maxTransportProfile ?? TRANSPORT_PROFILE_V2;
+              this.negotiatedTransportProfile = negotiateTransportProfile(
+                localMax,
+                frame.body.value.transportProfile ?? 0,
+              );
+              this.popAgentVersion = clampAgentVersion(frame.body.value.agentVersion ?? '');
               authenticated = true;
               ws.sendBinary(
                 encodeTunnelFrame({
@@ -458,28 +496,39 @@ export class RelayTunnelClient {
             if (!handshakeDone && frame.body.kind === 'noiseData') {
               const pair = await hs.readMsg2(frame.body.value.ciphertext);
               this.txPair = pair;
-              const mux = new PrioritizedYamuxMux(async (plainBytes) => {
-                while (this.sendCreditTrackingActive && this.sendCreditBytes < 0 && this.ws === ws) {
-                  await new Promise<void>((wake) => {
-                    this.sendCreditWaiters.push(wake);
-                  });
-                }
-                if (this.ws !== ws) {
-                  throw new Error('Relay tunnel disconnected');
-                }
-                const ct = await pair.send.encrypt(plainBytes);
-                if (this.sendCreditTrackingActive) {
-                  this.sendCreditBytes -= ct.length;
-                }
-                ws.sendBinary(
-                  encodeTunnelFrame({
-                    version: 1,
-                    clientId: '',
-                    transportEpoch: 0,
-                    body: { kind: 'noiseData', value: { ciphertext: ct } },
-                  }),
-                );
-              });
+              const mux = new PrioritizedYamuxMux(
+                async (plainBytes) => {
+                  if (this.ws !== ws) {
+                    throw new Error('Relay tunnel disconnected');
+                  }
+                  const ct = await pair.send.encrypt(plainBytes);
+                  if (this.sendCreditTrackingActive) {
+                    this.sendCreditBytes -= ct.length;
+                  }
+                  ws.sendBinary(
+                    encodeTunnelFrame({
+                      version: 1,
+                      clientId: '',
+                      transportEpoch: 0,
+                      body: { kind: 'noiseData', value: { ciphertext: ct } },
+                    }),
+                  );
+                },
+                async (minWireBytes, desiredWireBytes) => {
+                  if (!this.sendCreditTrackingActive) {
+                    return desiredWireBytes;
+                  }
+                  while (this.sendCreditTrackingActive && this.sendCreditBytes < minWireBytes && this.ws === ws) {
+                    await new Promise<void>((wake) => {
+                      this.sendCreditWaiters.push(wake);
+                    });
+                  }
+                  if (this.ws !== ws) {
+                    throw new Error('Relay tunnel disconnected');
+                  }
+                  return Math.min(desiredWireBytes, Math.floor(this.sendCreditBytes));
+                },
+              );
               if (this.quotaState) {
                 mux.setThrottledProfile(
                   this.quotaState.throttled,

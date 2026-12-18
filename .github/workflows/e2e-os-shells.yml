@@ -84,13 +84,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
+          E2E_WAN_MBPS=4 E2E_WAN_RTT_MS=150 xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-relay-e2e.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-os-locale-e2e.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" node scripts/e2e/run-electron-crud-e2e.mjs
 
       - name: Run Electron Relay-Only E2E (Windows)
         if: matrix.os == 'windows-latest'
+        env:
+          E2E_WAN_MBPS: '4'
+          E2E_WAN_RTT_MS: '150'
         run: node scripts/e2e/run-electron-relay-e2e.mjs
 
       - name: Run Electron OS-Locale E2E (Windows)
@@ -146,7 +149,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/e2e/run-electron-relay-e2e.mjs
+          E2E_WAN_MBPS=4 E2E_WAN_RTT_MS=150 node scripts/e2e/run-electron-relay-e2e.mjs
           node scripts/e2e/run-electron-os-locale-e2e.mjs
           node packages/desktop/__tests__/e2e/electron-telemetry-smoke.mjs
           node scripts/e2e/run-electron-crud-e2e.mjs
@@ -214,7 +217,7 @@ jobs:
           avd-name: test
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none
           disable-animations: true
-          script: timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && HERMES_ANDROID_AVD=test FLUX_ANDROID_SKIP_REINSTALL=1 timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
+          script: E2E_WAN_MBPS=4 E2E_WAN_RTT_MS=150 timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && HERMES_ANDROID_AVD=test FLUX_ANDROID_SKIP_REINSTALL=1 timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
 
       - name: Upload Android emulator screenshot
         if: always()
@@ -274,3 +277,10 @@ jobs:
       - name: Build & verify iOS Simulator app (launch + OS locale auto-detection)
         shell: bash
         run: node scripts/e2e/run-ios-sim-locale-e2e.mjs
+
+      - name: Run iOS Simulator Real Login + Relay + WAN Deliverable E2E
+        env:
+          E2E_WAN_MBPS: '4'
+          E2E_WAN_RTT_MS: '150'
+        shell: bash
+        run: node scripts/e2e/run-ios-sim-relay-e2e.mjs
