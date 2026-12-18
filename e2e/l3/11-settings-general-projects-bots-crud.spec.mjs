@@ -146,6 +146,8 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
 
       // === Bots Manager CRUD ===
       await dialog.locator('[data-settings-section="agents"]').click();
+      await expect(dialog.locator('[data-bot-view="gallery"]')).toBeVisible({ timeout: 10_000 });
+      await dialog.locator('[data-bot-view="gallery"] [data-bot-card]').first().click();
       await expect(dialog.locator('#bot-description')).toBeVisible({ timeout: 10_000 });
 
       // Edit description -> dirty save dock floats + dirty-guard exit prompt test
@@ -177,11 +179,13 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
         .poll(() => gw.getRequestCounts().rpcCalls.filter((m) => m === 'profiles.configure').length)
         .toBeGreaterThanOrEqual(2);
 
-      // Skills tab: inspect + install from hub
+      // Skills tab: inspect secondary subpage + install from hub
       await dialog.locator('[data-bot-tab="skills"]').click();
       await dialog.locator('[data-bot-tabpanel="skills"] [data-bot-capability-row="set-bot-skill"] button').first().click();
-      await expect(dialog.getByRole('dialog').last()).toContainText('set-bot-skill');
-      await dialog.getByRole('dialog').last().getByRole('button', { name: /Close|关闭/i }).first().click();
+      const skillSubpage = dialog.locator('[data-bot-subpage="skill"]');
+      await expect(skillSubpage).toBeVisible({ timeout: 10_000 });
+      await expect(skillSubpage).toContainText('set-bot-skill');
+      await skillSubpage.locator('[data-bot-subpage-back="true"]').click();
 
       await dialog.locator('[data-bot-install-skill="true"]').click();
       const skillHubDlg = dialog.locator('[data-skill-install-dialog="true"]');
@@ -210,25 +214,17 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await mcpRmDlg.getByRole('button', { name: /Remove|移除|Delete|删除/i }).last().click();
       await expect(dialog.locator('[data-mcp-remove="github"]')).toHaveCount(0, { timeout: 10_000 });
 
-      // Constellation tab: load, inspect node, edit & save, delete node
+      // Memory tab: load star map, switch to list view, inspect read-only subpage & return
       await dialog.locator('[data-bot-tab="constellation"]').click();
-      await expect(page.getByTestId('desktop-constellation-panel')).toBeVisible({ timeout: 10_000 });
+      await expect(dialog.locator('[data-bot-memory-panel="true"]')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('desktop-constellation-node-skill:deploy-check')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('desktop-constellation-skill-item-skill:deploy-check').click();
-      await expect(page.getByTestId('desktop-constellation-detail')).toBeVisible({ timeout: 10_000 });
-
-      await page.getByTestId('desktop-constellation-edit').click();
-      await page.getByTestId('desktop-constellation-detail').locator('textarea').fill('# Deploy Check Updated');
-      await page.getByTestId('desktop-constellation-save').click();
-      await expect(page.getByTestId('desktop-constellation-detail')).toContainText('Deploy Check Updated', {
-        timeout: 10_000,
-      });
-
-      await page.getByTestId('desktop-constellation-delete').click();
-      await page.getByTestId('desktop-constellation-delete-confirm').click();
-      await expect(page.getByTestId('desktop-constellation-skill-item-skill:deploy-check')).toHaveCount(0, {
-        timeout: 10_000,
-      });
+      await dialog.locator('[data-memory-view="list"]').click();
+      await dialog.locator('[data-memory-list-row="skill:deploy-check"]').click();
+      const memorySubpage = dialog.locator('[data-bot-subpage="memory"]');
+      await expect(memorySubpage).toBeVisible({ timeout: 10_000 });
+      await expect(memorySubpage.locator('textarea, input')).toHaveCount(0);
+      await memorySubpage.locator('[data-bot-subpage-back="true"]').click();
+      await expect(dialog.locator('[data-bot-memory-panel="true"]')).toBeVisible({ timeout: 10_000 });
 
       guard.assertClean();
     } finally {

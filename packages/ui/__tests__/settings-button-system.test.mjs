@@ -453,7 +453,11 @@ test('Settings dialogs (AddProvider, McpAdd, SkillInstall, ModelPicker): outline
 test('BotManagerView: sm primary install/add CTAs and sm save dock buttons', () => {
   setLocale('zh-CN');
   const botHtml = renderToStaticMarkup(
-    React.createElement(BotManagerView, { snapshot: makeSnapshot({ section: 'agents' }), actions: noopActions }),
+    React.createElement(BotManagerView, {
+      snapshot: makeSnapshot({ section: 'agents' }),
+      actions: noopActions,
+      focusAnchor: { anchorId: 'bot-skills', seq: 1 },
+    }),
   );
   const skillBtn = botHtml.match(/<button[^>]*data-bot-install-skill="true"[^>]*>/i)?.[0] ?? '';
   assert.ok(skillBtn.includes('data-variant="default"'), '安装技能按钮应为 default');

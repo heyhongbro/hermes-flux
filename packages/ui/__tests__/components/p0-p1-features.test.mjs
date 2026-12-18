@@ -385,11 +385,14 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
       },
     };
     const actions = new Proxy({}, { get: () => () => {} });
-    const html = renderToStaticMarkup(React.createElement(BotManagerView, { snapshot, actions }));
+    const galleryHtml = renderToStaticMarkup(React.createElement(BotManagerView, { snapshot, actions }));
+    assert.ok(galleryHtml.includes('data-bot-view="gallery"'), '默认必须渲染 BOT 画廊总览');
+    assert.equal((galleryHtml.match(/data-bot-card=/g) || []).length, 2, '成员卡数应与花名册一致（N=2）');
 
-    assert.ok(html.includes('data-bot-carousel="true"'), '必须渲染 BOT 成员选择栏');
-    assert.equal((html.match(/data-bot-slot=/g) || []).length, 2, '成员数应与花名册一致（N=2）');
-    assert.ok(html.includes('id="bot-id"'), '必须包含只读 ID');
+    const html = renderToStaticMarkup(
+      React.createElement(BotManagerView, { snapshot, actions, focusAnchor: { anchorId: 'bot-name', seq: 1 } }),
+    );
+    assert.ok(html.includes('data-bot-copy-id="true"'), '必须包含图标化复制 Bot ID 按钮');
     assert.ok(html.includes('value="赫尔墨斯"'), '必须包含当前显示名称');
     assert.ok(html.includes('id="bot-description"'), '必须包含职能描述文本域');
     assert.equal(html.includes('恢复默认头像'), false, '无自定义头像时不得冗余显示恢复默认头像按钮');
@@ -403,6 +406,7 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           },
         },
         actions,
+        focusAnchor: { anchorId: 'bot-name', seq: 1 },
       }),
     );
     assert.ok(htmlWithAvatar.includes('恢复默认头像'), '存在自定义头像时必须包含恢复默认头像入口');
