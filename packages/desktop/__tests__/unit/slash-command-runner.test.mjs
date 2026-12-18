@@ -142,3 +142,59 @@ test('slashCommandRunner：无活跃会话时优雅拦截', async () => {
   assert.equal(notices.length, 1);
   assert.equal(notices[0].msg, '[chat.forkNoLive]');
 });
+
+test('slashCommandRunner：prefill 优先回调 prefillComposer，缺失时回退桌面输入框并派发 input 事件', async () => {
+  const prefilled = [];
+  const custom = createMockDeps({
+    interactiveService: {
+      async execSlash() {
+        return { type: 'prefill', target: 'Filled by callback', display: 'Prefilled' };
+      },
+    },
+    prefillComposer: (text) => prefilled.push(text),
+  });
+  await dispatchSlashCommand('/goal', custom.deps);
+  assert.deepEqual(prefilled, ['Filled by callback']);
+  assert.equal(custom.notices.at(-1)?.msg, 'Prefilled');
+
+  const prevDoc = globalThis.document;
+  const dispatched = [];
+  const fakeEl = {
+    value: '',
+    dispatchEvent: (ev) => {
+      dispatched.push(ev.type);
+      return true;
+    },
+  };
+  globalThis.document = {
+    getElementById: (id) => (id === 'dock-prompt-input' ? fakeEl : null),
+  };
+  try {
+    const fallback = createMockDeps({
+      interactiveService: {
+        async execSlash() {
+          return { type: 'prefill', message: 'Fallback prefill text' };
+        },
+      },
+    });
+    await dispatchSlashCommand('/goal', fallback.deps);
+    assert.equal(fakeEl.value, 'Fallback prefill text');
+    assert.deepEqual(dispatched, ['input']);
+
+    // Empty prefill target/message and undefined document branches
+    const emptyPrefill = createMockDeps({
+      interactiveService: {
+        async execSlash() {
+          return { type: 'prefill' };
+        },
+      },
+    });
+    await dispatchSlashCommand('/goal', emptyPrefill.deps);
+    assert.equal(fakeEl.value, '');
+
+    globalThis.document = undefined;
+    await dispatchSlashCommand('/goal', emptyPrefill.deps);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

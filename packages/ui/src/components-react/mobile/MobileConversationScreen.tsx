@@ -23,7 +23,12 @@ import type {
 } from '@hermes-flux/core';
 import { PanelRight } from 'lucide-react';
 import { t } from '../../i18n/index.js';
-import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
+import type {
+  ComposerBadgeItem,
+  InputAttachmentItem,
+  MentionReferenceOption,
+  SlashCommandOption,
+} from '../input-dock/inputDockModel.js';
 import type { LeftRailActiveFocus } from '../leftRailModel.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
 import { InteractivePromptHost } from '../interactive/InteractivePromptHost.js';
@@ -87,6 +92,16 @@ export interface MobileConversationScreenProps {
   rollbackBanner?: { removedCount: number; anchorLabel: string } | null;
   onCancelRollback?: () => void;
   composerDraftOverride?: { text: string; version: number } | null;
+  slashItems?: SlashCommandOption[];
+  slashPopperOpen?: boolean;
+  mentionItems?: MentionReferenceOption[];
+  mentionPopperOpen?: boolean;
+  composerBadges?: ComposerBadgeItem[];
+  onComposerDraftChange?: (text: string, caret: number) => void;
+  onSelectComposerSlashItem?: (cmd: SlashCommandOption) => void;
+  onSelectComposerMentionItem?: (item: MentionReferenceOption) => void;
+  onRemoveComposerBadge?: (badgeId: string) => void;
+  onDismissComposerPoppers?: () => void;
 }
 
 export function MobileConversationScreen({
@@ -136,6 +151,16 @@ export function MobileConversationScreen({
   rollbackBanner,
   onCancelRollback,
   composerDraftOverride,
+  slashItems,
+  slashPopperOpen,
+  mentionItems,
+  mentionPopperOpen,
+  composerBadges,
+  onComposerDraftChange,
+  onSelectComposerSlashItem,
+  onSelectComposerMentionItem,
+  onRemoveComposerBadge,
+  onDismissComposerPoppers,
 }: MobileConversationScreenProps): React.ReactElement {
   const [compactPresence, setCompactPresence] = React.useState(false);
   const [pillMounted, setPillMounted] = React.useState(false);
@@ -289,7 +314,11 @@ export function MobileConversationScreen({
       </div>
 
       <div ref={composerDockRef} className="m-stage__composer-dock">
-        {effectiveDockNotice ? <div className="m-stage__notice">{effectiveDockNotice}</div> : null}
+        {effectiveDockNotice ? (
+          <div className="m-stage__notice" data-testid="mobile-stage-notice" role="status">
+            {effectiveDockNotice}
+          </div>
+        ) : null}
         {interactivePrompts.length > 0 && onReplyInteractive ? (
           <InteractivePromptHost
             surface="mobile-dock"
@@ -346,6 +375,16 @@ export function MobileConversationScreen({
           onModelPickerOpenChange={onModelPickerOpenChange}
           externalModelPicker={externalModelPicker}
           draftOverride={composerDraftOverride}
+          slashItems={slashItems}
+          slashPopperOpen={slashPopperOpen}
+          mentionItems={mentionItems}
+          mentionPopperOpen={mentionPopperOpen}
+          badges={composerBadges}
+          onDraftChange={onComposerDraftChange}
+          onSelectSlashItem={onSelectComposerSlashItem}
+          onSelectMentionItem={onSelectComposerMentionItem}
+          onRemoveBadge={onRemoveComposerBadge}
+          onDismissPoppers={onDismissComposerPoppers}
         />
       </div>
     </section>

@@ -386,6 +386,7 @@ async function buildAll() {
 
     // 移动端表现壳薄协调适配器与 Capacitor 原生桥独立产物
     nodeModuleTask('src/renderer/mobile/mobileShellCoordinator.ts', 'dist/renderer/mobile/mobileShellCoordinator.mjs'),
+    nodeModuleTask('src/renderer/mobile/mobileComposerCompletion.ts', 'dist/renderer/mobile/mobileComposerCompletion.mjs'),
     {
       entryPoints: [path.join(repoDir, 'packages/mobile/src/capacitor-bridge.ts')],
       outfile: path.join(repoDir, 'packages/mobile/dist/capacitor-bridge.mjs'),

@@ -734,8 +734,13 @@ test('MessageLoadingService 变异消杀全边界：构造代际/列表全字段
     assert.ok(rendered.length > before, `字段变化必须触发 render: ${JSON.stringify(nextRow)}`);
   };
   await mutateAndCheckRender({ id: 'a1-new', role: 'assistant', content: 'ans', thought: 'th', tool_calls: [{ id: 'tc1', name: 'bash', status: 'completed' }] });
+  // Silent refresh with changed messages must preserve active slash notices, while clearing stale load-history errors
+  state.dockNotice = 'Slash command notice must survive silent reload';
   await mutateAndCheckRender({ id: 'a1-new', role: 'user', content: 'ans', thought: 'th', tool_calls: [{ id: 'tc1', name: 'bash', status: 'completed' }] });
+  assert.equal(state.dockNotice, 'Slash command notice must survive silent reload');
+  state.dockNotice = 'Load session history failed: timeout';
   await mutateAndCheckRender({ id: 'a1-new', role: 'user', content: 'ans', thought: 'th-diff', tool_calls: [{ id: 'tc1', name: 'bash', status: 'completed' }] });
+  assert.equal(state.dockNotice, '');
   await mutateAndCheckRender({ id: 'a1-new', row_id: 9, role: 'user', content: 'ans', thought: 'th-diff', tool_calls: [{ id: 'tc1', name: 'bash', status: 'completed' }] });
   await mutateAndCheckRender({ id: 'a1-new', row_id: 9, role: 'user', content: 'ans', thought: 'th-diff', tool_calls: [{ id: 'tc1', name: 'bash', status: 'completed' }, { id: 'tc2', name: 'read', status: 'completed' }] });
   // tool_calls 从有变无 & 双方均无 toolCalls 时也必须正常工作

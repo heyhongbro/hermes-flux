@@ -14,9 +14,11 @@ import {
 } from '../../dist/renderer/slashVisibility.mjs';
 
 test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
-  await t.test('terminal 与 hidden 在桌面端不展示', () => {
+  await t.test('terminal、hidden 与 messaging 在桌面端不展示', () => {
     assert.equal(isDesktopVisible('terminal'), false);
     assert.equal(isDesktopVisible('hidden'), false);
+    assert.equal(isDesktopVisible('messaging'), false);
+    assert.equal(isDesktopVisible('start', 'messaging'), false);
   });
 
   await t.test('桌面端通用黑名单（Tier 1）包含终端专属控制命令与 GUI 冗余/失效命令', () => {
@@ -86,9 +88,13 @@ test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
     const scratchpadSet = getEffectiveExcludedCommands({ sessionKind: 'scratchpad' });
     assert.ok(scratchpadSet.has('mouse'));
     assert.ok(scratchpadSet.has('new'));
+    assert.ok(scratchpadSet.has('handoff'), 'CLI-only /handoff 已被通用黑名单屏蔽');
+    assert.ok(scratchpadSet.has('backup'), 'CLI-only /backup 已被通用黑名单屏蔽');
+    assert.ok(scratchpadSet.has('agents'), 'GUI 已有 Agents 面板，/agents 已被屏蔽');
+    assert.ok(scratchpadSet.has('tasks'));
+    assert.ok(scratchpadSet.has('retry'));
     assert.ok(!scratchpadSet.has('compress'));
     assert.ok(!scratchpadSet.has('plan'));
-    assert.ok(!scratchpadSet.has('handoff'));
 
     // 2. Bot 终身主工位：Universal ∪ BOT_SESSION_EXCLUDED
     const botSet = getEffectiveExcludedCommands({ sessionKind: 'bot_forever_chat' });
@@ -129,7 +135,7 @@ test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
       '/code-review',
     ]);
 
-    // 在群聊模式下：compress、plan（群聊黑名单）及全部技能均被彻底过滤
+    // 在群聊模式下：compress、plan（群聊黑名单）及全部技能均被彻底过滤（兼容 group_room 与 group 两种语义值）
     const groupOut = filterDesktopCommands({
       items,
       desktopMarks: marks,
@@ -137,6 +143,8 @@ test('斜杠可见性：三层黑名单分层与并集模型', async (t) => {
       sessionKind: 'group_room',
     });
     assert.deepEqual(groupOut, [], '群聊模式下所有单会话指令与技能全部被过滤');
+    assert.equal(isDesktopVisible('human-writing', null, { sessionKind: 'group', isSkill: true }), false);
+    assert.equal(isDesktopVisible('compress', null, { sessionKind: 'group' }), false);
   });
 
   await t.test('别名集合剔除主名自身，并归一前导斜杠与尾随空格', () => {

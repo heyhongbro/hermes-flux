@@ -21,7 +21,17 @@
 import * as React from 'react';
 import { ArrowUp, Check, ChevronsUpDown, Cpu, Plus, Search, Shield, Square, Star, X } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
-import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
+import type {
+  ComposerBadgeItem,
+  InputAttachmentItem,
+  MentionReferenceOption,
+  SlashCommandOption,
+} from '../input-dock/inputDockModel.js';
+import {
+  DockComposerBadges,
+  DockMentionPopper,
+  DockSlashPopper,
+} from '../input-dock/InputDock.js';
 import { normalizeReasoningScrubLevel, type ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
 import { Button } from '../primitives/Button.js';
@@ -359,6 +369,16 @@ export interface MobileMorphingComposerProps {
   externalModelPicker?: boolean;
   autoFocus?: boolean;
   draftOverride?: { text: string; version: number } | null;
+  slashItems?: SlashCommandOption[];
+  slashPopperOpen?: boolean;
+  mentionItems?: MentionReferenceOption[];
+  mentionPopperOpen?: boolean;
+  badges?: ComposerBadgeItem[];
+  onDraftChange?: (text: string, caret: number) => void;
+  onSelectSlashItem?: (cmd: SlashCommandOption) => void;
+  onSelectMentionItem?: (item: MentionReferenceOption) => void;
+  onRemoveBadge?: (badgeId: string) => void;
+  onDismissPoppers?: () => void;
 }
 
 export function MobileMorphingComposer({
@@ -387,10 +407,21 @@ export function MobileMorphingComposer({
   externalModelPicker = false,
   autoFocus = false,
   draftOverride = null,
+  slashItems,
+  slashPopperOpen = false,
+  mentionItems,
+  mentionPopperOpen = false,
+  badges,
+  onDraftChange,
+  onSelectSlashItem,
+  onSelectMentionItem,
+  onRemoveBadge,
+  onDismissPoppers,
 }: MobileMorphingComposerProps): React.ReactElement {
   const [text, setText] = React.useState('');
   const [focused, setFocused] = React.useState(false);
   const [localModelOpen, setLocalModelOpen] = React.useState(false);
+  const composerRef = React.useRef<HTMLDivElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const blurTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAppliedDraftVersionRef = React.useRef(0);
@@ -413,8 +444,22 @@ export function MobileMorphingComposer({
     [onModelPickerOpenChange],
   );
 
-  const isExpanded = focused || modelPickerOpen || text.trim().length > 0 || attachments.length > 0;
-  const canSend = (text.trim().length > 0 || attachments.length > 0) && !disabled;
+  const activeBadges = badges ?? [];
+  const hasBadges = activeBadges.length > 0;
+  const anyPopperOpen = Boolean((slashPopperOpen && slashItems && slashItems.length > 0) || (mentionPopperOpen && mentionItems && mentionItems.length > 0));
+  const isExpanded = focused || modelPickerOpen || anyPopperOpen || text.trim().length > 0 || attachments.length > 0 || hasBadges;
+  const canSend = (text.trim().length > 0 || attachments.length > 0 || hasBadges) && !disabled;
+
+  React.useEffect(() => {
+    if (!anyPopperOpen || !onDismissPoppers || typeof document === 'undefined') return undefined;
+    const handleOutside = (event: Event): void => {
+      const target = event.target as Node | null;
+      if (!target || composerRef.current?.contains(target)) return;
+      onDismissPoppers();
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [anyPopperOpen, onDismissPoppers]);
 
   const syncTextareaHeight = React.useCallback((el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -447,11 +492,44 @@ export function MobileMorphingComposer({
     }
   }, [draftOverride]);
 
+  const stripTokenBeforeCaret = React.useCallback((pattern: RegExp): void => {
+    const el = textareaRef.current;
+    const caret = el?.selectionStart ?? text.length;
+    const before = text.slice(0, caret);
+    const after = text.slice(caret);
+    const match = pattern.exec(before);
+    if (!match) return;
+    const tokenStart = match.index + (match[0].startsWith('/') || match[0].startsWith('@') ? 0 : 1);
+    const remBefore = text.slice(0, tokenStart).trimEnd();
+    const remAfter = after.trimStart();
+    const nextText = remBefore + (remBefore && remAfter ? ' ' : '') + remAfter;
+    const nextCaret = remBefore ? remBefore.length + (remAfter ? 1 : 0) : 0;
+    setText(nextText);
+    if (el) {
+      el.focus();
+      requestAnimationFrame(() => {
+        el.setSelectionRange?.(nextCaret, nextCaret);
+      });
+    }
+  }, [text]);
+
+  const assembleWithBadges = React.useCallback((rawInput: string): string => {
+    const commandBadge = activeBadges.find((b) => b.type === 'command');
+    const otherBadges = activeBadges.filter((b) => b.type !== 'command');
+    const parts: string[] = [];
+    if (commandBadge) parts.push(commandBadge.rawText);
+    for (const b of otherBadges) parts.push(b.rawText);
+    const trimmed = rawInput.trim();
+    if (trimmed) parts.push(trimmed);
+    return parts.join(' ').trim();
+  }, [activeBadges]);
+
   const handleSubmit = (): void => {
-    const trimmed = text.trim();
-    if (!trimmed && attachments.length === 0) return;
+    const assembled = assembleWithBadges(text);
+    if (!assembled && attachments.length === 0) return;
     if (disabled) return;
-    onSend(trimmed);
+    onDismissPoppers?.();
+    onSend(assembled);
     setText('');
     setFocused(false);
     if (textareaRef.current) {
@@ -459,7 +537,63 @@ export function MobileMorphingComposer({
     }
   };
 
+  const handlePopperClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const target = event.target as HTMLElement;
+    const slashRow = target.closest<HTMLElement>('.slash-item-option');
+    if (slashRow && onSelectSlashItem) {
+      const cmd = slashRow.getAttribute('data-command') || '';
+      const isSkill = slashRow.getAttribute('data-is-skill') === 'true';
+      if (cmd) {
+        const matched = slashItems?.find((it) => it.name === cmd) ?? { name: cmd, description: '', isSkill };
+        stripTokenBeforeCaret(/(?:^|\s)\/([a-zA-Z0-9_-]*)$/);
+        onSelectSlashItem(matched);
+      }
+      return;
+    }
+    const mentionRow = target.closest<HTMLElement>('.mention-item-option');
+    if (mentionRow && onSelectMentionItem) {
+      const mention = mentionRow.getAttribute('data-mention') || '';
+      const mtype = mentionRow.getAttribute('data-type') === 'file' ? 'file' : 'agent';
+      if (mention) {
+        const matched = mentionItems?.find((it) => it.name === mention && it.type === mtype) ?? {
+          type: mtype,
+          name: mention,
+          detail: '',
+        };
+        stripTokenBeforeCaret(/(?:^|\s)@([^\s]*)$/);
+        onSelectMentionItem(matched);
+      }
+    }
+  };
+
+  const handleBadgesClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const removeBtn = (event.target as HTMLElement).closest<HTMLElement>('[data-action="remove-badge"]');
+    if (!removeBtn || !onRemoveBadge) return;
+    const badgeId = removeBtn.getAttribute('data-badge-id');
+    if (badgeId) {
+      onRemoveBadge(badgeId);
+      textareaRef.current?.focus();
+    }
+  };
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key === 'Escape' && anyPopperOpen) {
+      event.preventDefault();
+      onDismissPoppers?.();
+      return;
+    }
+    if (
+      event.key === 'Backspace' &&
+      hasBadges &&
+      onRemoveBadge &&
+      textareaRef.current &&
+      textareaRef.current.selectionStart === 0 &&
+      textareaRef.current.selectionEnd === 0
+    ) {
+      event.preventDefault();
+      onRemoveBadge(activeBadges[activeBadges.length - 1].id);
+      return;
+    }
     // 移动端系统软键盘回车默认用于换行，仅外接硬件键盘 Ctrl/Cmd+Enter 触发发送
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       // IME 输入法组合态禁止误发送
@@ -501,10 +635,23 @@ export function MobileMorphingComposer({
   return (
     <>
       <div
+        ref={composerRef}
         className="m-composer m-no-swipe"
         data-expanded={isExpanded ? 'true' : 'false'}
         data-disabled={disabled ? 'true' : 'false'}
       >
+        {anyPopperOpen ? (
+          <div
+            className="m-composer__popper-wrap m-no-swipe"
+            data-gesture-ignore="pan-x"
+            onMouseDown={keepToolbarAlive}
+            onClick={handlePopperClick}
+          >
+            <DockSlashPopper items={slashItems} open={slashPopperOpen} />
+            <DockMentionPopper items={mentionItems} open={mentionPopperOpen} />
+          </div>
+        ) : null}
+
         {attachments.length > 0 ? (
           <div className="m-composer__attachments">
             <MessageAttachments
@@ -512,6 +659,17 @@ export function MobileMorphingComposer({
               variant="composer"
               onRemove={onRemoveAttachment}
             />
+          </div>
+        ) : null}
+
+        {hasBadges ? (
+          <div
+            className="m-composer__badges"
+            onMouseDown={keepToolbarAlive}
+            onPointerDown={keepToolbarAlive}
+            onClick={handleBadgesClick}
+          >
+            <DockComposerBadges badges={activeBadges} />
           </div>
         ) : null}
 
@@ -535,7 +693,7 @@ export function MobileMorphingComposer({
             enterKeyHint="enter"
             className="m-composer__textarea"
             value={text}
-            placeholder={placeholder}
+            placeholder={hasBadges ? '' : placeholder}
             disabled={disabled}
             onFocus={() => {
               clearBlurTimer();
@@ -551,7 +709,11 @@ export function MobileMorphingComposer({
                 }
               }, 120);
             }}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setText(nextVal);
+              onDraftChange?.(nextVal, e.target.selectionStart ?? nextVal.length);
+            }}
             onKeyDown={handleKeyDown}
           />
 

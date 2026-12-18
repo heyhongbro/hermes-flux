@@ -132,10 +132,18 @@ function indexWorkspaceFiles(workspaceFiles, defaultCwd) {
 
   if (workspaceFiles && typeof workspaceFiles === 'object') {
     for (const [dirKey, items] of Object.entries(workspaceFiles)) {
-      const normDir = normTreePath(dirKey);
-      if (!dirs.has(normDir)) dirs.set(normDir, []);
+      const normKey = normTreePath(dirKey);
+      if (typeof items === 'string') {
+        const idx = normKey.lastIndexOf('/');
+        const parentDir = idx > 0 ? normKey.slice(0, idx) : '/';
+        const fileName = idx >= 0 ? normKey.slice(idx + 1) : normKey;
+        if (!dirs.has(parentDir)) dirs.set(parentDir, []);
+        addEntry(parentDir, { name: fileName, isDirectory: false, content: items });
+        continue;
+      }
+      if (!dirs.has(normKey)) dirs.set(normKey, []);
       if (Array.isArray(items)) {
-        for (const item of items) addEntry(normDir, item);
+        for (const item of items) addEntry(normKey, item);
       }
     }
   } else if (defaultCwd) {
@@ -226,6 +234,12 @@ export async function createEphemeralGateway(opts = {}) {
     ],
   ]);
   const activeTurnTimers = new Map();
+  let completePathHook = null;
+  let configSetHook = null;
+  let completeSlashHook = null;
+  let slashExecHook = null;
+  let approvalRespondHook = null;
+  const groupPendingActions = new Map();
 
   function sendJson(res, status, data, extraHeaders = {}) {
     const body = Buffer.from(JSON.stringify(data), 'utf8');
@@ -260,6 +274,21 @@ export async function createEphemeralGateway(opts = {}) {
       activeProvider = String(p);
     },
     getEmptyModels: () => emptyModels,
+    getCompleteSlashHook: () => completeSlashHook,
+    getSlashExecHook: () => slashExecHook,
+    getApprovalRespondHook: () => approvalRespondHook,
+    clearPendingApprovalById: (promptId) => {
+      const target = String(promptId || '');
+      for (const [reqId, entry] of pendingServerRequests.entries()) {
+        if (entry.method !== 'approval') continue;
+        const pid = String(entry.params?.prompt_id || entry.params?.request_id || '');
+        if (!target || pid === target || reqId === target) {
+          if (entry.timer) clearTimeout(entry.timer);
+          pendingServerRequests.delete(reqId);
+        }
+      }
+    },
+    groupPendingActions,
   });
 
   function buildModelPayload() {
@@ -580,9 +609,24 @@ export async function createEphemeralGateway(opts = {}) {
             break;
           }
           case 'complete.path': {
+            if (completePathHook) {
+              Promise.resolve(completePathHook(params, replyOk, replyError)).catch((err) =>
+                replyError(-32000, String(err?.message || err)),
+              );
+              break;
+            }
             const dir = normTreePath(String(params.cwd || defaultWorkspaceCwd || ''));
-            const entries = workspaceDirs.get(dir) || [];
-            replyOk({ items: entries.map((e) => ({ text: e.path })) });
+            const word = String(params.word || '').trim().toLowerCase();
+            const prefix = dir ? `${dir}/` : '';
+            const allFilePaths = Array.from(workspaceFileContents.keys())
+              .filter((fp) => !dir || fp.startsWith(prefix))
+              .map((fp) => (prefix && fp.startsWith(prefix) ? fp.slice(prefix.length) : fp));
+            const fallbackPaths = (workspaceDirs.get(dir) || []).map((e) => e.path);
+            const candidates = allFilePaths.length > 0 ? allFilePaths : fallbackPaths;
+            const filtered = word
+              ? candidates.filter((p) => p.toLowerCase().includes(word))
+              : candidates;
+            replyOk({ items: filtered.map((p) => ({ text: p, meta: dir || '' })) });
             break;
           }
           case 'session.list': {
@@ -615,14 +659,26 @@ export async function createEphemeralGateway(opts = {}) {
           case 'session.resume': {
             const sid = String(params.session_id || activeSessions[0].id);
             const msgs = messagesBySession.get(sid) || [];
-            const pendingApr = Array.from(pendingServerRequests.values()).find(
+            const pendingAprs = Array.from(pendingServerRequests.values()).filter(
               (entry) => entry.method === 'approval' && entry.params?.session_id === sid,
             );
+            const pendingApr = pendingAprs[pendingAprs.length - 1];
             replyOk({
               session_id: sid,
               stored_session_id: sid,
               resumed: true,
               running: Boolean(pendingApr),
+              info: { desktop_protocol: 'hermes-gateway-v1' },
+              prompts: pendingAprs.map((entry) => ({
+                prompt_id: String(entry.params?.prompt_id || entry.params?.request_id || ''),
+                kind: 'approval',
+                command: String(entry.params?.command || ''),
+                description: String(entry.params?.description || ''),
+                choices: Array.isArray(entry.params?.choices)
+                  ? entry.params.choices
+                  : ['once', 'session', 'always', 'deny'],
+                execution_generation: Number(entry.params?.execution_generation ?? 1),
+              })),
               ...(pendingApr ? { pending_approval: pendingApr.params } : {}),
               message_count: msgs.length,
               messages: params.omit_messages ? [] : msgs,
@@ -648,8 +704,16 @@ export async function createEphemeralGateway(opts = {}) {
             });
             break;
           case 'config.set':
+            if (configSetHook) {
+              const handled = configSetHook(params, replyOk, replyError, {
+                setActiveModel: (m) => { activeModel = String(m); },
+                setActiveProvider: (p) => { activeProvider = String(p); },
+              });
+              if (handled) break;
+            }
             if (params.model) activeModel = String(params.model);
             if (params.provider) activeProvider = String(params.provider);
+            if (params.key === 'model' && params.value) activeModel = String(params.value);
             replyOk({ ok: true });
             break;
           case 'projects.list':
@@ -789,7 +853,7 @@ export async function createEphemeralGateway(opts = {}) {
             break;
           }
           default:
-            if (crud.handleRpc(method, params, replyOk)) break;
+            if (crud.handleRpc(method, params, replyOk, replyError)) break;
             replyOk({});
             break;
         }
@@ -839,6 +903,47 @@ export async function createEphemeralGateway(opts = {}) {
     setSlowStreamDelayMs: (ms) => {
       slowStreamDelayMs = ms;
     },
+    setCompleteSlashHook: (fn) => {
+      completeSlashHook = fn || null;
+    },
+    setCompletePathHook: (fn) => {
+      completePathHook = fn || null;
+    },
+    setSlashExecHook: (fn) => {
+      slashExecHook = fn || null;
+    },
+    setApprovalRespondHook: (fn) => {
+      approvalRespondHook = fn || null;
+    },
+    setConfigSetHook: (fn) => {
+      configSetHook = fn || null;
+    },
+    setGroupPendingActions: (roomId, actions) => {
+      groupPendingActions.set(String(roomId), Array.isArray(actions) ? actions.map((a) => ({ ...a })) : []);
+    },
+    sendServerRequestWithId: (reqId, method, params = {}) => {
+      const sender = Array.from(wsSenders).pop();
+      if (!sender) {
+        return Promise.reject(new Error('No active WS client connected'));
+      }
+      const id = String(reqId);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingServerRequests.delete(id);
+          reject(new Error(`Server request timeout waiting for client response: ${method}`));
+        }, 15_000);
+        pendingServerRequests.set(id, {
+          method,
+          params,
+          timer,
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+        });
+        sender({ jsonrpc: '2.0', id, method, params });
+      });
+    },
     dropAllSockets: () => {
       for (const s of wsSockets) {
         try {
@@ -862,6 +967,7 @@ export async function createEphemeralGateway(opts = {}) {
         pendingServerRequests.set(reqId, {
           method,
           params,
+          timer,
           resolve: (val) => {
             clearTimeout(timer);
             resolve(val);
@@ -871,6 +977,29 @@ export async function createEphemeralGateway(opts = {}) {
       });
     },
     sendEvent: (sessionId, type, payload = {}) => {
+      if (type === 'turn.cancelled') {
+        for (const [k, entry] of pendingServerRequests.entries()) {
+          if (entry.params?.session_id === sessionId) {
+            if (entry.timer) clearTimeout(entry.timer);
+            pendingServerRequests.delete(k);
+          }
+        }
+      } else if (type === 'approval.cancelled') {
+        const reqIds = Array.isArray(payload?.request_ids) ? new Set(payload.request_ids.map(String)) : null;
+        for (const [k, entry] of pendingServerRequests.entries()) {
+          if (entry.method !== 'approval') continue;
+          const pid = String(entry.params?.prompt_id || entry.params?.request_id || '');
+          if (entry.params?.session_id === sessionId && (!reqIds || reqIds.has(pid) || reqIds.has(k))) {
+            if (entry.timer) clearTimeout(entry.timer);
+            pendingServerRequests.delete(k);
+          }
+        }
+      } else if (type === 'request.cancel' && payload?.id !== undefined) {
+        const key = String(payload.id);
+        const entry = pendingServerRequests.get(key);
+        if (entry?.timer) clearTimeout(entry.timer);
+        pendingServerRequests.delete(key);
+      }
       for (const sender of wsSenders) {
         sender({
           jsonrpc: '2.0',
@@ -883,6 +1012,10 @@ export async function createEphemeralGateway(opts = {}) {
     close: async () => {
       for (const p of activeTurnTimers.values()) clearTimeout(p.timer);
       activeTurnTimers.clear();
+      for (const entry of pendingServerRequests.values()) {
+        if (entry.timer) clearTimeout(entry.timer);
+      }
+      pendingServerRequests.clear();
       for (const s of wsSockets) {
         try {
           s.destroy();

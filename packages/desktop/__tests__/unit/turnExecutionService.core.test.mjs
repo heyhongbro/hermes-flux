@@ -87,6 +87,25 @@ test('D5: turnExecutionService - routeSend 群聊模式零逃逸：严格走 sen
   service.getGroupPollerManager().stopAll();
 });
 
+test('D5: turnExecutionService - routeSend 群聊斜杠命令必须交给 runSlashCommand 拦截，绝不透传 groups.send', async () => {
+  const slashRan = [];
+  const { deps, groupRoomStore } = createMockTurnDeps({
+    state: {
+      activeFocus: { type: 'group', roomId: 'room-slash' },
+      activeSessionId: '',
+    },
+  });
+  deps.runSlashCommand = async (cmd) => {
+    slashRan.push(cmd);
+  };
+  const service = createTurnExecutionService(deps);
+  await service.routeSend('/compress');
+  await service.routeSend('/compress @Default Bot');
+  assert.deepEqual(slashRan, ['/compress', '/compress @Default Bot']);
+  assert.equal(groupRoomStore.sent.length, 0, '群聊中的斜杠命令（含混合 @成员）严禁走 groups.send');
+  service.getGroupPollerManager().stopAll();
+});
+
 test('D5: turnExecutionService - routeSend 群聊焦点丢失显式失败，绝不回退至普通单聊', async () => {
   let promptSubmitCalled = false;
   let createSessionCalled = false;

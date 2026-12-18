@@ -451,4 +451,52 @@ test('DropdownKeybindController - 模型下拉与全局热键领域纯行为测�
       globalThis.document = prevDoc;
     }
   });
+
+  await t.test('12. Escape 与外部点击关闭 #dock-approval-dropdown 并重置 aria-expanded="false"', () => {
+    const prevDoc = globalThis.document;
+    const { state, controller, bindGlobalKeyHandler } = createHarness();
+    state.modelMenuOpen = false;
+    state.isSettingsOpen = false;
+    const attrs = { 'aria-expanded': 'true' };
+    const approvalDropdown = { style: { display: 'block' }, contains: () => false };
+    const approvalBtn = {
+      contains: () => false,
+      setAttribute: (k, v) => { attrs[k] = v; },
+    };
+    const docListeners = new Map();
+    globalThis.document = {
+      getElementById: (id) => {
+        if (id === 'dock-approval-dropdown') return approvalDropdown;
+        if (id === 'dock-approval-toggle-btn') return approvalBtn;
+        return null;
+      },
+      addEventListener: (type, fn) => docListeners.set(type, fn),
+      removeEventListener: (type) => docListeners.delete(type),
+    };
+    try {
+      const keyHandler = bindGlobalKeyHandler();
+      let prevented = false;
+      keyHandler({ key: 'Escape', preventDefault: () => { prevented = true; } });
+      assert.equal(approvalDropdown.style.display, 'none');
+      assert.equal(attrs['aria-expanded'], 'false');
+      assert.equal(prevented, true);
+
+      // Pressing Escape again when dropdown is already hidden must not preventDefault
+      prevented = false;
+      keyHandler({ key: 'Escape', preventDefault: () => { prevented = true; } });
+      assert.equal(prevented, false);
+
+      // Re-open and test outside mousedown
+      approvalDropdown.style.display = 'block';
+      attrs['aria-expanded'] = 'true';
+      const cleanupOutside = controller.setupOutsideClickHandlers();
+      const mousedownHandler = docListeners.get('mousedown');
+      mousedownHandler?.({ target: {} });
+      assert.equal(approvalDropdown.style.display, 'none');
+      assert.equal(attrs['aria-expanded'], 'false');
+      cleanupOutside();
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

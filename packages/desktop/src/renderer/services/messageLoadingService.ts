@@ -814,7 +814,9 @@ export class MessageLoadingService {
         state.hasOlderMessages = merged.length > serverKnownCount
           ? true
           : computeHasOlderMessages(merged, serverKnownCount, INITIAL_WINDOW_PAGE_SIZE, this.hasRemainingParentLineage(sessionId, targetGw));
-        if (!silent || messagesChanged) {
+        if (!silent) {
+          state.dockNotice = '';
+        } else if (messagesChanged && state.dockNotice.startsWith('Load session history failed:')) {
           state.dockNotice = '';
         }
         this.deps.onSessionMessagesLoaded?.(sessionId, targetGw);
