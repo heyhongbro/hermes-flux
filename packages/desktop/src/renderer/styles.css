@@ -918,6 +918,14 @@ html[data-maximized="true"] #flux-app-root {
   overflow: hidden;
 }
 
+html[data-desktop-onboarding="true"] #react-titlebar-host,
+html[data-desktop-onboarding="true"] #react-titlebar-host *,
+html[data-desktop-onboarding="true"] .flux-body-container,
+html[data-desktop-onboarding="true"] .flux-body-container * {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* 右主块容器：包裹对话舱与检查舱，使检查舱全屏（position:absolute; inset:0）
    只作用于本层，不再覆盖左栏。
    设计意图(Why)：用户裁决检查舱全屏只覆盖右主块，左栏必须保留可见可交互。

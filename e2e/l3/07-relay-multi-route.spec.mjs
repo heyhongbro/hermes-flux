@@ -60,7 +60,7 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
         await expect(mobilePage.getByTestId('gateway-onboarding-flow')).toBeVisible();
         await mobilePage.getByTestId('onboard-mobile-tab-direct').click();
         await expect(mobilePage.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
-        await mobilePage.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+        await mobilePage.getByTestId('onboard-direct-host').fill(gw.baseUrl);
         await mobilePage.getByTestId('onboard-direct-user').fill(gw.username);
         await mobilePage.getByTestId('onboard-direct-pass').fill(gw.password);
         await mobilePage.getByTestId('onboard-connect-btn').click();

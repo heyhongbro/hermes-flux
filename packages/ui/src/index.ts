@@ -229,11 +229,21 @@ export {
 } from './components-react/ConnectionStatusPill.js';
 export * from './components-react/settings/index.js';
 export {
+  DesktopOnboardingScreen,
+  type DesktopOnboardingScreenProps,
+  type DesktopOnboardingChromeSnapshot,
+  type DesktopOnboardingPlatform,
+} from './components-react/onboarding/FullscreenOnboardingScreen.js';
+export {
   GatewayOnboardingFlow,
   type GatewayOnboardingFlowProps,
   type OnboardingScreenId,
 } from './components-react/onboarding/GatewayOnboardingFlow.js';
-export { mountGatewayOnboarding } from './components-react/onboarding/mount.js';
+export {
+  mountGatewayOnboarding,
+  type MountGatewayOnboardingOptions,
+  type GatewayOnboardingMountHandle,
+} from './components-react/onboarding/mount.js';
 export * from './components-react/learning/index.js';
 export * from './components-react/automation/index.js';
 export { getStatusBarSnapshot, getTitlebarSnapshot } from './components-react/mount-shell-components.js';

@@ -1,16 +1,45 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { setLocale } from '../dist/i18n/index.js';
-import {
+import { setLocale, t } from '../dist/i18n/index.js';
+import * as uiExports from '../dist/index.js';
+const {
   DEFAULT_MOBILE_SECTIONS_COLLAPSED,
   GatewayOnboardingFlow,
   MobileHomeScreen,
   MobileOnboardingScreen,
   buildMobileHomeModel,
   renderMiddlePod,
-} from '../dist/index.js';
+} = uiExports;
+
+function findAllNodes(node, predicate, acc = []) {
+  if (!node || typeof node !== 'object') return acc;
+  if (Array.isArray(node)) {
+    for (const item of node) findAllNodes(item, predicate, acc);
+    return acc;
+  }
+  if (predicate(node)) acc.push(node);
+  if (node.props?.children !== undefined) findAllNodes(node.props.children, predicate, acc);
+  return acc;
+}
+
+function collectAllText(node, acc = []) {
+  if (node == null || typeof node === 'boolean') return acc;
+  if (typeof node === 'string' || typeof node === 'number') {
+    acc.push(String(node));
+    return acc;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectAllText(item, acc);
+    return acc;
+  }
+  if (typeof node === 'object' && node.props?.children !== undefined) {
+    collectAllText(node.props.children, acc);
+  }
+  return acc;
+}
 
 function createReactHookDriver() {
   const slots = new Map();
@@ -333,8 +362,10 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   );
   assert.ok(desktopHtml.includes('hf-onboard-split-card'));
   assert.ok(desktopHtml.includes('onboard-cloud-entry-btn'));
-  assert.ok(desktopHtml.includes('onboard-direct-proto'));
-  assert.ok(!desktopHtml.includes('<select'), 'URL 协议应使用 Radix Select 原语而非原生 <select>');
+  assert.ok(!desktopHtml.includes('onboard-direct-proto'), '不应再渲染 http/https 协议下拉按钮');
+  assert.ok(!desktopHtml.includes('data-atom="select"'), '直连表单不应渲染任何 Select 原语');
+  assert.ok(!desktopHtml.includes('<select'), '不应渲染原生 <select>');
+  assert.ok(!desktopHtml.includes('role="combobox"'), '不应渲染 combobox 下拉');
 
   const mobileHtml = renderToStaticMarkup(
     React.createElement(GatewayOnboardingFlow, {
@@ -407,6 +438,109 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   assert.ok(!homeHtml.includes('gateway-onboarding-flow'));
 });
 
+test('DesktopOnboardingScreen renders fullscreen shell, top-right Settings button, and Windows-only caption controls', () => {
+  setLocale('zh-CN');
+  const DesktopOnboardingScreen = uiExports.DesktopOnboardingScreen;
+  assert.equal(typeof DesktopOnboardingScreen, 'function', 'packages/ui 必须导出 DesktopOnboardingScreen');
+
+  const actions = {
+    onNotify: () => {},
+    onCopy: async () => true,
+    onTestGateway: () => {},
+    onConnectGateway: () => {},
+  };
+
+  // visible=false returns empty markup
+  const hiddenHtml = renderToStaticMarkup(
+    React.createElement(DesktopOnboardingScreen, {
+      visible: false,
+      platform: 'windows',
+      isMaximized: false,
+      snapshot: createBaseSnapshot(),
+      actions,
+    }),
+  );
+  assert.equal(hiddenHtml, '');
+
+  // visible=true on macOS / linux / web hides Windows caption controls
+  for (const plat of ['macos', 'linux', 'web']) {
+    const html = renderToStaticMarkup(
+      React.createElement(DesktopOnboardingScreen, {
+        visible: true,
+        platform: plat,
+        isMaximized: false,
+        snapshot: createBaseSnapshot(),
+        actions,
+        onOpenSettings: () => {},
+      }),
+    );
+    assert.ok(html.includes('data-testid="desktop-onboarding-page"'));
+    assert.ok(html.includes('data-testid="desktop-onboarding-chrome"'));
+    assert.ok(html.includes('data-testid="desktop-onboarding-settings-btn"'));
+    assert.ok(html.includes('data-testid="gateway-onboarding-flow"'));
+    assert.ok(!html.includes('data-testid="desktop-onboarding-win-controls"'), `${plat} 不应渲染 Windows 窗控三键`);
+  }
+
+  // Windows platform renders caption controls & wires callbacks + isMaximized state
+  let settingsOpened = 0;
+  let minClicks = 0;
+  let maxClicks = 0;
+  let closeClicks = 0;
+  let maximized = false;
+  const driver = createReactHookDriver();
+  const ctrl = driver.mount(() =>
+    React.createElement(DesktopOnboardingScreen, {
+      visible: true,
+      platform: 'windows',
+      isMaximized: maximized,
+      snapshot: createBaseSnapshot(),
+      actions,
+      onOpenSettings: () => {
+        settingsOpened += 1;
+      },
+      onMinimize: () => {
+        minClicks += 1;
+      },
+      onMaximize: () => {
+        maxClicks += 1;
+      },
+      onClose: () => {
+        closeClicks += 1;
+      },
+    }),
+  );
+  try {
+    const pageEl = findByTestId(ctrl.getTree(), 'desktop-onboarding-page');
+    assert.ok(pageEl);
+    assert.equal(pageEl.props['data-platform'], 'windows');
+
+    const settingsBtn = findByTestId(ctrl.getTree(), 'desktop-onboarding-settings-btn');
+    assert.ok(settingsBtn);
+    assert.equal(settingsBtn.props['data-variant'], 'ghost');
+    settingsBtn.props.onClick();
+    assert.equal(settingsOpened, 1);
+
+    const winControls = findByTestId(ctrl.getTree(), 'desktop-onboarding-win-controls');
+    assert.ok(winControls);
+    const buttons = findAllNodes(winControls, (n) => n.type === 'button');
+    assert.equal(buttons.length, 3);
+    assert.equal(buttons[1].props.title, t('titlebar.maximize'));
+    buttons[0].props.onClick();
+    buttons[1].props.onClick();
+    buttons[2].props.onClick();
+    assert.equal(minClicks, 1);
+    assert.equal(maxClicks, 1);
+    assert.equal(closeClicks, 1);
+
+    maximized = true;
+    ctrl.rerender();
+    const maxBtnRestored = findAllNodes(findByTestId(ctrl.getTree(), 'desktop-onboarding-win-controls'), (n) => n.type === 'button')[1];
+    assert.equal(maxBtnRestored.props.title, t('titlebar.restore'));
+  } finally {
+    ctrl.unmount();
+  }
+});
+
 test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-Tab switcher', () => {
   setLocale('zh-CN');
   const actions = {
@@ -435,6 +569,12 @@ test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-T
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'));
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-direct-host'));
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'), null);
+    // Verify all mobile direct form interactive nodes enforce density="mobile"
+    for (const id of ['onboard-direct-host', 'onboard-direct-user', 'onboard-direct-pass', 'onboard-direct-name', 'onboard-connect-btn']) {
+      const node = findByTestId(ctrl.getTree(), id);
+      assert.ok(node, `Mobile direct form missing ${id}`);
+      assert.match(String(node.props.className || ''), /\bmin-h-11\b/, `Mobile ${id} must enforce >= 44px min-h-11`);
+    }
     findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props.onClick();
     ctrl.rerender();
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], true);
@@ -445,23 +585,39 @@ test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-T
   }
 });
 
-test('GatewayOnboardingDirectForm handles ws:// conversion and direct add+connect without test button', async () => {
+test('GatewayOnboardingDirectForm enforces full http/https URL, rejects missing/malformed scheme, handles ws conversion & submits cleanly', async () => {
   setLocale('zh-CN');
   const addedDrafts = [];
   const connectedIds = [];
-  const snapshot = createBaseSnapshot();
+  const connectDirectCalls = [];
+  let pendingAdd = null;
+  let snapshot = createBaseSnapshot();
   const actions = {
     onNotify: () => {},
     onCopy: async () => true,
     onTestGateway: () => {},
-    onConnectGateway: () => {},
+    onConnectGateway: (d) => connectDirectCalls.push(d),
     onAddGateway: async (draft) => {
       addedDrafts.push(draft);
+      if (pendingAdd) {
+        await pendingAdd;
+      }
       return { ok: true, gatewayId: 'gw_direct_lab' };
     },
     onConnectGatewayInstance: async (id) => {
       connectedIds.push(id);
     },
+  };
+
+  const findForm = (n) => {
+    if (!n || typeof n !== 'object') return null;
+    if (n.type === 'form') return n;
+    const ch = Array.isArray(n.props?.children) ? n.props.children : [n.props?.children];
+    for (const c of ch) {
+      const r = findForm(c);
+      if (r) return r;
+    }
+    return null;
   };
 
   const driver = createReactHookDriver();
@@ -470,14 +626,74 @@ test('GatewayOnboardingDirectForm handles ws:// conversion and direct add+connec
   );
   try {
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-test-btn'), null, '引导页直连表单不应展示连通性测试按钮');
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-proto'), null, '引导页直连表单不应有 http/https 下拉');
+    assert.equal(
+      findAllNodes(ctrl.getTree(), (n) => n.type === 'select' || n.props?.['data-atom'] === 'select' || n.props?.role === 'combobox').length,
+      0,
+    );
+
+    const initialHost = findByTestId(ctrl.getTree(), 'onboard-direct-host');
+    assert.equal(initialHost.props.value, '', '未配置时输入框初始值应为空以露完整 URL 提示');
+    assert.ok(initialHost.props.placeholder.includes('http://') && initialHost.props.placeholder.includes('https://'));
+
+    // Empty & whitespace submit -> urlRequired, 0 network calls
+    for (const emptyVal of ['', '   ']) {
+      findByTestId(ctrl.getTree(), 'onboard-direct-host').props.onChange({ target: { value: emptyVal } });
+      ctrl.rerender();
+      await findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+      ctrl.rerender();
+      const fb = findByTestId(ctrl.getTree(), 'onboard-direct-feedback');
+      assert.ok(fb, `空白输入 "${emptyVal}" 必须报错`);
+      assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-host').props['aria-invalid'], 'true');
+      assert.equal(addedDrafts.length, 0);
+      assert.equal(connectDirectCalls.length, 0);
+    }
+
+    // Missing scheme or malformed scheme-prefixed URLs -> scheme error, 0 calls
+    const invalidUrls = [
+      '192.168.1.99:9119',
+      'gateway.example.com',
+      'ftp://192.168.1.99:9119',
+      'http://',
+      'https://',
+      'http:///path',
+      'http://:9119',
+      'http://user:pass@',
+      'http://foo bar:9119',
+      'http://[invalid',
+      'http://127.0.0.1:99999',
+    ];
+    for (const badUrl of invalidUrls) {
+      findByTestId(ctrl.getTree(), 'onboard-direct-host').props.onChange({ target: { value: badUrl } });
+      ctrl.rerender();
+      await findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+      ctrl.rerender();
+      const fb = findByTestId(ctrl.getTree(), 'onboard-direct-feedback');
+      assert.ok(fb, `非法地址 "${badUrl}" 必须展示报错`);
+      const errText = collectAllText(fb).join('');
+      assert.ok(errText.includes('http://') && errText.includes('https://'), `报错 "${errText}" 必须提示 http:// 或 https://`);
+      assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-host').props['aria-invalid'], 'true');
+      assert.equal(addedDrafts.length, 0);
+    }
+
+    // Live locale change re-translates active validation error
+    setLocale('en-US');
+    ctrl.rerender();
+    const enErr = collectAllText(findByTestId(ctrl.getTree(), 'onboard-direct-feedback')).join('');
+    assert.ok(enErr.includes('http://') && enErr.includes('https://') && /start with/i.test(enErr));
+    setLocale('zh-CN');
+    ctrl.rerender();
+
+    // Typing clears stale validation error
     findByTestId(ctrl.getTree(), 'onboard-direct-host').props.onChange({
       target: { value: 'ws://192.168.1.99:9119' },
     });
     ctrl.rerender();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-feedback'), null, '修改输入后应清除旧错');
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-ws-warning'));
     findByTestId(ctrl.getTree(), 'onboard-convert-ws-btn').props.onClick();
     ctrl.rerender();
-    assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-host').props.value, '192.168.1.99:9119');
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-host').props.value, 'http://192.168.1.99:9119');
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-ws-warning'), null);
 
     const directNameEl = findByTestId(ctrl.getTree(), 'onboard-direct-name');
@@ -488,29 +704,64 @@ test('GatewayOnboardingDirectForm handles ws:// conversion and direct add+connec
     directNameEl.props.onChange({ target: { value: 'Office' } });
     ctrl.rerender();
 
-    const form = findByTestId(ctrl.getTree(), 'gateway-onboarding-flow').props.children[0];
-    assert.ok(form);
     const submitBtn = findByTestId(ctrl.getTree(), 'onboard-connect-btn');
     assert.equal(submitBtn.props.type, 'submit');
-    // Trigger form submit directly
-    const directForm = findByTestId(ctrl.getTree(), 'onboard-direct-host');
-    assert.ok(directForm);
-    // Find enclosing form
-    const findForm = (n) => {
-      if (!n || typeof n !== 'object') return null;
-      if (n.type === 'form') return n;
-      const ch = Array.isArray(n.props?.children) ? n.props.children : [n.props?.children];
-      for (const c of ch) {
-        const r = findForm(c);
-        if (r) return r;
-      }
-      return null;
+
+    // In-flight busy lock prevents double submit
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
     };
-    await findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+    let releaseAdd;
+    pendingAdd = new Promise((r) => {
+      releaseAdd = r;
+    });
+    findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+    ctrl.rerender();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-connect-btn').props.disabled, true);
+    findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+    assert.equal(addedDrafts.length, 1);
+    releaseAdd();
+    await flushMicrotasks();
+    pendingAdd = null;
+    ctrl.rerender();
+    assert.equal(findByTestId(ctrl.getTree(), 'onboard-connect-btn').props.disabled, false);
+
     assert.equal(addedDrafts.length, 1);
     assert.equal(addedDrafts[0].name, 'Office');
     assert.equal(addedDrafts[0].url, 'http://192.168.1.99:9119');
     assert.deepEqual(connectedIds, [], 'onAddGateway 成功后不得再触发二次 onConnectGatewayInstance');
+
+    // Valid uppercase HTTP://[::1]:9119 and trimmed HTTPS domain submit cleanly
+    for (const [raw, expected] of [
+      ['HTTP://[::1]:9119', 'HTTP://[::1]:9119'],
+      ['  https://gw.example.com  ', 'https://gw.example.com'],
+    ]) {
+      findByTestId(ctrl.getTree(), 'onboard-direct-host').props.onChange({ target: { value: raw } });
+      ctrl.rerender();
+      findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+      await flushMicrotasks();
+      ctrl.rerender();
+      assert.equal(addedDrafts.at(-1).url, expected);
+    }
+
+    // Server/auth error must not mark URL input aria-invalid and clears when editing password/username/customName
+    const origAdd = actions.onAddGateway;
+    actions.onAddGateway = async () => ({ ok: false, message: 'Bad credentials' });
+    ctrl.rerender();
+    for (const fieldId of ['onboard-direct-pass', 'onboard-direct-user', 'onboard-direct-name']) {
+      findForm(ctrl.getTree()).props.onSubmit({ preventDefault() {} });
+      await flushMicrotasks();
+      ctrl.rerender();
+      assert.ok(collectAllText(findByTestId(ctrl.getTree(), 'onboard-direct-feedback')).join('').includes('Bad credentials'));
+      assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-host').props['aria-invalid'], undefined);
+      findByTestId(ctrl.getTree(), fieldId).props.onChange({ target: { value: `${fieldId}-v2` } });
+      ctrl.rerender();
+      assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-feedback'), null);
+      // Edit again when serverError is already null -> covers false branch
+      findByTestId(ctrl.getTree(), fieldId).props.onChange({ target: { value: `${fieldId}-v3` } });
+      ctrl.rerender();
+    }
+    actions.onAddGateway = origAdd;
   } finally {
     ctrl.unmount();
   }
@@ -579,6 +830,7 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       ctrl.rerender();
       assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-auth'));
       const cloudAuthHtml = renderToStaticMarkup(ctrl.getTree());
+      assert.ok(cloudAuthHtml.includes('hf-onboard-center-stage'), 'Desktop Screen 2 必须由 .hf-onboard-center-stage 居中包装');
       assert.ok(!cloudAuthHtml.includes('高级：自定义控制面地址'), '不应再渲染自定义控制面地址折叠项');
       assert.ok(cloudAuthHtml.includes('端到端加密'), '应使用端到端加密中文徽标');
 
@@ -620,6 +872,7 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       assert.ok(findByTestId(ctrl.getTree(), 'cloud-bind-agent-code-card'));
       assert.ok(findByTestId(ctrl.getTree(), 'cloud-copy-agent-prompt-btn'));
       const wizardHtml = renderToStaticMarkup(ctrl.getTree());
+      assert.ok(wizardHtml.includes('hf-onboard-center-stage'), 'Desktop Screen 3 必须由 .hf-onboard-center-stage 居中包装');
       assert.ok(!wizardHtml.includes('上方列表'), 'Screen 3 不应再出现指向不存在列表的文案');
       assert.ok(wizardHtml.includes('下方自动弹出登录入口'));
       assert.equal(calls.codeCreate, 1);
@@ -685,3 +938,126 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
     mock.timers.reset();
   }
 });
+
+test('mountGatewayOnboarding mounts DesktopOnboardingScreen with default and custom chrome options, supports unmount & blocks post-unmount update', () => {
+  const actions = { onNotify: () => {}, onCopy: async () => true, onTestGateway: () => {}, onConnectGateway: () => {} };
+  assert.throws(
+    () => uiExports.mountGatewayOnboarding({ isConnected: false }, () => createBaseSnapshot(), actions),
+    /must be connected/,
+  );
+
+  const host = { isConnected: true };
+  const renderedDefault = [];
+  let defaultUnmounted = 0;
+  const updateDefault = uiExports.mountGatewayOnboarding(
+    host,
+    () => createBaseSnapshot(),
+    actions,
+    {
+      createRoot: () => ({
+        render(el) {
+          renderedDefault.push(el);
+        },
+        unmount() {
+          defaultUnmounted += 1;
+        },
+      }),
+    },
+  );
+  assert.equal(renderedDefault.length, 1);
+  assert.equal(renderedDefault[0].props.visible, true);
+  assert.equal(renderedDefault[0].props.platform, 'web');
+  assert.equal(renderedDefault[0].props.isMaximized, false);
+  updateDefault();
+  assert.equal(renderedDefault.length, 2);
+  updateDefault.unmount?.();
+  updateDefault.unmount?.();
+  updateDefault();
+  assert.equal(defaultUnmounted, 1);
+  assert.equal(renderedDefault.length, 2);
+
+  let chromeState = { visible: true, platform: 'windows', isMaximized: false };
+  let opens = 0;
+  let dismisses = 0;
+  let mins = 0;
+  let maxs = 0;
+  let closes = 0;
+  const renderedCustom = [];
+  const updateCustom = uiExports.mountGatewayOnboarding(
+    host,
+    () => createBaseSnapshot(),
+    actions,
+    {
+      getChrome: () => chromeState,
+      onOpenSettings: () => { opens += 1; },
+      onDismissOnboarding: () => { dismisses += 1; },
+      onMinimize: () => { mins += 1; },
+      onMaximize: () => { maxs += 1; },
+      onClose: () => { closes += 1; },
+      createRoot: () => ({
+        render(el) {
+          renderedCustom.push(el);
+        },
+      }),
+    },
+  );
+  assert.equal(renderedCustom.length, 1);
+  assert.equal(renderedCustom[0].props.platform, 'windows');
+  assert.equal(renderedCustom[0].props.isMaximized, false);
+  renderedCustom[0].props.onOpenSettings();
+  renderedCustom[0].props.onDismissOnboarding();
+  renderedCustom[0].props.onMinimize();
+  renderedCustom[0].props.onMaximize();
+  renderedCustom[0].props.onClose();
+  assert.deepEqual([opens, dismisses, mins, maxs, closes], [1, 1, 1, 1, 1]);
+
+  chromeState = { visible: false, platform: 'windows', isMaximized: true };
+  updateCustom();
+  assert.equal(renderedCustom.length, 2);
+  assert.equal(renderedCustom[1].props.visible, false);
+  assert.equal(renderedCustom[1].props.isMaximized, true);
+  updateCustom.unmount?.();
+});
+
+test('Cloud onboarding CTA buttons follow native btn-tint-primary without gradient/glow CSS overrides', () => {
+  const conversationCss = fs.readFileSync(new URL('../src/styles/conversation.css', import.meta.url), 'utf8');
+  assert.equal(
+    /\.hf-onboard-cloud-cta\[data-variant\]/.test(conversationCss),
+    false,
+    '方案 A 必须移除 .hf-onboard-cloud-cta[data-variant] 的蓝紫渐变与外发光覆写规则',
+  );
+  assert.match(
+    conversationCss,
+    /\.hf-onboard-cloud-cta:hover:not\(:disabled\)\s+\.hf-onboard-cta-arrow\s*\{[^}]*transform:\s*translateX\(3px\)/,
+    '须保留 Cloud 主 CTA 右侧箭头 hover 微移 3px 交互',
+  );
+
+  const cloudStepsSrc = fs.readFileSync(
+    new URL('../src/components-react/onboarding/GatewayOnboardingCloudSteps.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.equal(
+    cloudStepsSrc.includes('hf-onboard-cloud-cta'),
+    false,
+    'GatewayOnboardingCloudSteps 内 4 个无箭头主提交按钮应直接使用原生 Button variant="default"',
+  );
+
+  const actions = { onNotify: () => {}, onCopy: async () => true, onTestGateway: () => {}, onConnectGateway: () => {} };
+  for (const variant of ['desktop', 'mobile']) {
+    const html = renderToStaticMarkup(
+      React.createElement(GatewayOnboardingFlow, {
+        snapshot: createBaseSnapshot(),
+        actions,
+        variant,
+      }),
+    );
+    const btnMatch = html.match(/<button\b[^>]*data-testid="onboard-cloud-entry-btn"[^>]*>/);
+    assert.ok(btnMatch, `${variant} 引导页必须渲染 onboard-cloud-entry-btn`);
+    assert.ok(
+      btnMatch[0].includes('btn-tint-primary') && btnMatch[0].includes('data-variant="default"'),
+      `${variant} onboard-cloud-entry-btn 必须携带 btn-tint-primary 与 data-variant="default"`,
+    );
+  }
+});
+
+

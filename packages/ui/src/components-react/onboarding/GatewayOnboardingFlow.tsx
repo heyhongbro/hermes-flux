@@ -328,8 +328,10 @@ export function GatewayOnboardingFlow({
     }
 
     return (
-      <div className="hf-onboard-center-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen={screen}>
-        {stepContent}
+      <div className="hf-onboard-center-stage">
+        <div className="hf-onboard-center-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen={screen}>
+          {stepContent}
+        </div>
       </div>
     );
   }
@@ -338,19 +340,23 @@ export function GatewayOnboardingFlow({
   return (
     <div className="hf-onboard-split-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen="connect">
       <div className="hf-onboard-split-left">
-        <div className="mb-4 flex items-center gap-3">
-          <BrandSwiftMark variant="badge" motion="static" size={40} />
-          <div className="flex flex-col">
-            <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
-            <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
+        <div className="hf-onboard-pane-inner hf-onboard-pane-inner--direct">
+          <div className="mb-4 flex items-center gap-3">
+            <BrandSwiftMark variant="badge" motion="static" size={40} />
+            <div className="flex flex-col">
+              <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
+              <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
+            </div>
           </div>
+          <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} />
+          <p className="pt-4 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
         </div>
-        <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} />
-        <p className="mt-auto pt-4 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
       </div>
 
       <div className="hf-onboard-split-right">
-        <CloudValueHero variant="desktop" relay={relay} onOpenCloudEntry={handleOpenCloudEntry} />
+        <div className="hf-onboard-pane-inner hf-onboard-pane-inner--cloud">
+          <CloudValueHero variant="desktop" relay={relay} onOpenCloudEntry={handleOpenCloudEntry} />
+        </div>
       </div>
     </div>
   );

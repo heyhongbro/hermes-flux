@@ -49,6 +49,7 @@ import {
 import {
   mountSettingsModal,
   mountGatewayOnboarding,
+  type GatewayOnboardingMountHandle,
   type BotDetailTab,
   type SettingsSectionId,
   type SettingsSnapshot,
@@ -89,6 +90,7 @@ import { createSettingsExtensionsActions } from './settingsExtensionsActions.js'
 import { createSettingsProviderActions, type BindingFlightResult } from './settingsProviderActions.js';
 import type { LearningService } from './learningService.js';
 import type { TelemetryService } from './telemetryService.js';
+import type { DesktopOnboardingChromeCallbacks } from '../renderCoordinatorTypes.js';
 
 export interface GatewayConnectionTestResult {
   ok: boolean;
@@ -143,19 +145,13 @@ export interface SettingsDataDeps {
   readonly persistAvatarCache: () => void;
   readonly persistAgentsToCache?: (profiles: AppState['profiles']) => void;
   readonly fetchProjects?: (gatewayId?: string) => Promise<void>;
-  readonly createProject?: (
-    params: { name: string; path: string },
-    gatewayId?: string,
-  ) => Promise<{ ok: boolean; message?: string }>;
-  readonly updateProject?: (
-    projectId: string,
-    patch: { name?: string; path?: string; boardSlug?: string },
-    gatewayId?: string,
-  ) => Promise<{ ok: boolean; message?: string }>;
+  readonly createProject?: (params: { name: string; path: string }, gatewayId?: string) => Promise<{ ok: boolean; message?: string }>;
+  readonly updateProject?: (projectId: string, patch: { name?: string; path?: string; boardSlug?: string }, gatewayId?: string) => Promise<{ ok: boolean; message?: string }>;
   readonly deleteProject?: (projectId: string, gatewayId?: string) => Promise<{ ok: boolean; message?: string }>;
   readonly onOrgPrefsChange?: (patch: Partial<ConversationOrgPrefs>) => void;
   readonly learningService?: LearningService;
   readonly telemetryService?: TelemetryService;
+  readonly mountOnboarding?: typeof mountGatewayOnboarding;
 }
 
 export interface SettingsDataService {
@@ -174,7 +170,7 @@ export interface SettingsDataService {
   /** 关闭设置中心的唯一出口（含脏稿拦截）；全局快捷键与标题栏都必须走这里。 */
   requestSettingsExit(target?: BotExitTarget): void;
   syncReactSettings(): void;
-  syncReactOnboarding(): void;
+  syncReactOnboarding(chrome?: DesktopOnboardingChromeCallbacks | null): void;
   getSettingsController(): ReturnType<typeof createSettingsController>;
   getProviderAdminController(): ReturnType<typeof createProviderAdminController>;
   getBotManagementController(): ReturnType<typeof createBotManagementController>;
@@ -185,10 +181,12 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
 
   let updateReactSettings: (() => void) | null = null;
   let lastSettingsSnapshotJson = '';
-  let updateReactOnboarding: (() => void) | null = null;
+  let updateReactOnboarding: GatewayOnboardingMountHandle | null = null;
   let mountedOnboardingHost: HTMLElement | null = null;
   let lastOnboardingSnapshotJson = '';
   let onboardingCloudLoaded = false;
+  let desktopOnboardingVisible = false;
+  let onboardingChrome: DesktopOnboardingChromeCallbacks | undefined;
   let settingsController: ReturnType<typeof createSettingsController> | null = null;
   let providerAdminController: ReturnType<typeof createProviderAdminController> | null = null;
   let botManagementController: ReturnType<typeof createBotManagementController> | null = null;
@@ -1394,14 +1392,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         const api = deps.getDesktopApi?.();
         void api?.downloadUpdate?.();
       },
-      onInstallUpdate: () => {
-        const api = deps.getDesktopApi?.();
-        void api?.installUpdate?.();
-      },
-      onOpenUpdateUrl: (url: string) => {
-        const api = deps.getDesktopApi?.();
-        void api?.openUpdateUrl?.(url);
-      },
+      onInstallUpdate: () => { void deps.getDesktopApi?.()?.installUpdate?.(); },
+      onOpenUpdateUrl: (url: string) => { void deps.getDesktopApi?.()?.openUpdateUrl?.(url); },
       ...createMcpOAuthActions({ getState: () => state, getGatewayClient: resolveSettingsClient, isGatewayConnected: isSettingsGatewayConnected, getDesktopApi: deps.getDesktopApi, describeRpcError: deps.describeRpcError, t: deps.t, onNotify: (msg) => deps.showToast(msg), onExtensionsChanged: () => { void getSettingsController().loadExtensions(); } }),
       ...(deps.telemetryService ? { onTelemetryToggle: (enabled: boolean) => { void deps.telemetryService?.setEnabled(enabled); }, onTelemetryResetAnonId: () => { void deps.telemetryService?.resetAnonId(); }, onExportDiagnostics: () => { void deps.telemetryService?.exportDiagnostics(); } } : {}),
     };
@@ -1429,61 +1421,80 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     updateReactSettings();
   }
 
-  function syncReactOnboarding(): void {
+  const setWorkspaceObscured = (obscured: boolean): void => {
+    if (obscured) document.documentElement.dataset.desktopOnboarding = 'true';
+    else delete document.documentElement.dataset.desktopOnboarding;
+    const targets = [document.getElementById('react-titlebar-host'), document.querySelector?.('.flux-body-container') ?? null];
+    for (const el of targets) {
+      if (!el) continue;
+      (el as HTMLElement & { inert?: boolean }).inert = obscured;
+      if (obscured) el.setAttribute('aria-hidden', 'true');
+      else el.removeAttribute('aria-hidden');
+    }
+  };
+
+  const unmountReactOnboarding = (): void => {
+    updateReactOnboarding?.unmount?.();
+    updateReactOnboarding = null; mountedOnboardingHost = null; lastOnboardingSnapshotJson = '';
+  };
+
+  function syncReactOnboarding(chrome?: DesktopOnboardingChromeCallbacks | null): void {
     deps.telemetryService?.syncPromptVisibility();
     if (typeof document === 'undefined') return;
-    const host = document.getElementById('react-onboarding-host');
-    if (!host || !host.isConnected) {
-      updateReactOnboarding = null;
-      mountedOnboardingHost = null;
-      lastOnboardingSnapshotJson = '';
+    if (chrome === null) {
+      desktopOnboardingVisible = false;
+      unmountReactOnboarding();
+      setWorkspaceObscured(false);
       return;
     }
-    if (!onboardingCloudLoaded) {
-      onboardingCloudLoaded = true;
-      ensureSettingsSectionData('gateway');
+    if (chrome) onboardingChrome = chrome;
+    const marker = document.getElementById('react-onboarding-host');
+    const active = Boolean(marker && marker.isConnected);
+    desktopOnboardingVisible = active;
+    if (active) {
+      marker?.closest('.gateway-onboarding-card')?.setAttribute('data-react-mounted', 'true');
+      if (!onboardingCloudLoaded) { onboardingCloudLoaded = true; ensureSettingsSectionData('gateway'); }
     }
-    if (mountedOnboardingHost !== host || !updateReactOnboarding) {
-      mountedOnboardingHost = host;
-      updateReactOnboarding = mountGatewayOnboarding(host, getSettingsSnapshot, createSettingsActions(), {
+    const overlayHost = document.getElementById('react-desktop-onboarding-host');
+    const overlayConnected = Boolean(overlayHost?.isConnected);
+    setWorkspaceObscured(active && overlayConnected);
+    const targetHost = overlayConnected ? overlayHost : (active ? marker : null);
+    if (!targetHost || !targetHost.isConnected) { unmountReactOnboarding(); return; }
+    const st = deps.getState();
+    const fp = active ? `1|${st.platform}|${st.isMaximized ? 1 : 0}|${JSON.stringify(getSettingsSnapshot())}` : '';
+    if (mountedOnboardingHost !== targetHost || !updateReactOnboarding) {
+      if (!active) return;
+      unmountReactOnboarding();
+      mountedOnboardingHost = targetHost;
+      const mountFn = deps.mountOnboarding ?? mountGatewayOnboarding;
+      updateReactOnboarding = mountFn(targetHost, getSettingsSnapshot, createSettingsActions(), {
+        getChrome: () => ({ visible: desktopOnboardingVisible, platform: deps.getState().platform, isMaximized: deps.getState().isMaximized }),
+        onOpenSettings: () => onboardingChrome?.onOpenSettings(),
+        onMinimize: () => onboardingChrome?.onMinimize?.(),
+        onMaximize: () => onboardingChrome?.onMaximize?.(),
+        onClose: () => onboardingChrome?.onClose?.(),
         onDismissOnboarding: () => {
           deps.telemetryService?.notifyOnboardingComplete();
-          const st = deps.getState();
-          st.isSettingsOpen = true;
-          st.settingsSection = 'gateway';
-          ensureSettingsSectionData('gateway', true);
-          deps.render();
+          const cur = deps.getState(); cur.isSettingsOpen = true; cur.settingsSection = 'gateway';
+          ensureSettingsSectionData('gateway', true); deps.render();
         },
       });
-      host.closest('.gateway-onboarding-card')?.setAttribute('data-react-mounted', 'true');
-      lastOnboardingSnapshotJson = JSON.stringify(getSettingsSnapshot());
+      lastOnboardingSnapshotJson = fp;
       return;
     }
-    host.closest('.gateway-onboarding-card')?.setAttribute('data-react-mounted', 'true');
-    const snapshotJson = JSON.stringify(getSettingsSnapshot());
-    if (snapshotJson === lastOnboardingSnapshotJson) return;
-    lastOnboardingSnapshotJson = snapshotJson;
+    if (!active) { if (lastOnboardingSnapshotJson !== '') { lastOnboardingSnapshotJson = ''; updateReactOnboarding(); } return; }
+    if (fp === lastOnboardingSnapshotJson) return;
+    lastOnboardingSnapshotJson = fp;
     updateReactOnboarding();
   }
 
   return {
-    scopedProfileName,
-    subscriptionProfileName,
-    botRoster,
-    reloadProviderCatalog,
-    openBotSettings,
-    getBotManagementSnapshot,
-    hasUnsavedBotDrafts,
-    getSettingsSnapshot,
+    scopedProfileName, subscriptionProfileName, botRoster, reloadProviderCatalog, openBotSettings,
+    getBotManagementSnapshot, hasUnsavedBotDrafts, getSettingsSnapshot,
     hydrateRelayAccount: () => relayController.hydrateCachedStatus(),
     syncRelayAccount: () => relayController.syncInBackground(),
-    ensureSettingsSectionData,
-    createSettingsActions,
-    requestSettingsExit,
-    syncReactSettings,
-    syncReactOnboarding,
-    getSettingsController,
-    getProviderAdminController,
-    getBotManagementController,
+    ensureSettingsSectionData, createSettingsActions, requestSettingsExit,
+    syncReactSettings, syncReactOnboarding,
+    getSettingsController, getProviderAdminController, getBotManagementController,
   };
 }
