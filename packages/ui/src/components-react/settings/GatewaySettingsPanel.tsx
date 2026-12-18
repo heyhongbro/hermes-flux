@@ -559,6 +559,7 @@ export function GatewaySettingsPanel({
             showDefaultOption={unifiedGateways.length > 1}
             hideBackHeader={isMobileShell}
             mobileSheet={isMobileShell}
+            relayBusy={Boolean(relayAccount?.busy)}
             onSubModalBackChange={setSubModalBack}
             onBack={() => setSubpage(null)}
             onBindRelay={() => setSubpage({ kind: 'add-relay' })}
@@ -603,12 +604,14 @@ export function GatewaySettingsPanel({
               </h3>
               {unifiedGateways.length === 0 && safeUrl.trim() ? (
                 <>
-                  <Badge variant={gwStatus === 'connected' ? 'default' : 'secondary'}>
+                  <Badge variant={gwStatus === 'connected' ? 'default' : gwStatus === 'auth_error' ? 'destructive' : 'secondary'}>
                     {gwStatus === 'connected'
                       ? t('settings.gatewayConnected')
                       : gwStatus === 'connecting'
                         ? t('settings.gatewayConnecting')
-                        : t('settings.gatewayDisconnected')}
+                        : gwStatus === 'auth_error'
+                          ? t('settings.gatewayStatusAuthError')
+                          : t('settings.gatewayDisconnected')}
                   </Badge>
                   {gwStatus === 'connected' && gwLatency > 0 ? (
                     <span className="font-code text-caption tabular-nums text-muted-foreground">
@@ -660,13 +663,18 @@ export function GatewaySettingsPanel({
                           type="button"
                           variant="outline"
                           size="xs"
+                          density={isMobileShell ? 'mobile' : 'desktop'}
                           className={compact ? 'hf-press' : 'hf-press shrink-0'}
                           disabled={Boolean(relayAccount?.busy)}
                           onClick={() => void actions.onRelayReauthorizeDevice?.()}
                           data-testid="relay-reauthorize-device-btn"
                         >
                           <KeyRound size={12} aria-hidden="true" />
-                          <span>{t('settings.cloudDeviceReauthorizeBtn')}</span>
+                          <span>
+                            {relayAccount?.busy
+                              ? t('settings.cloudDeviceReauthorizingBtn')
+                              : t('settings.cloudDeviceReauthorizeBtn')}
+                          </span>
                         </Button>
                       );
                     }

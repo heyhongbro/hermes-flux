@@ -140,7 +140,9 @@ function resolveGatewayItemStatus(
 
 export function buildSettingsGatewayItems(input: {
   configs: readonly GatewayInstanceConfig[];
-  state: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError' | 'gatewayLatencyMs' | 'password' | 'profileName'>;
+  state: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError' | 'gatewayLatencyMs' | 'password' | 'profileName'> & {
+    connectionReason?: string;
+  };
   health?: GatewayPoolHealthSummary;
   profileNamesByGateway?: ReadonlyMap<string, string>;
   hasPasswordByGateway?: ReadonlyMap<string, boolean>;
@@ -150,6 +152,7 @@ export function buildSettingsGatewayItems(input: {
   return configs.map((cfg, index) => {
     const slotHealth = health?.slots.find((slot) => slot.gatewayId === cfg.id);
     const status = resolveGatewayItemStatus(cfg, slotHealth, state, configs.length);
+    const effectiveError = slotHealth?.reason || (configs.length === 1 ? state.connectionReason : undefined);
     const latencyMs =
       slotHealth?.latencyMs ??
       (configs.length <= 1 && state.gatewayConnected ? state.gatewayLatencyMs : undefined);
@@ -179,7 +182,7 @@ export function buildSettingsGatewayItems(input: {
       ...(slotHealth?.version ? { version: slotHealth.version } : {}),
       ...(slotHealth?.protocolMode ? { protocolMode: slotHealth.protocolMode } : {}),
       ...(typeof latencyMs === 'number' ? { latencyMs } : {}),
-      ...(slotHealth?.reason && status !== 'connected' ? { error: slotHealth.reason } : {}),
+      ...(effectiveError && status !== 'connected' ? { error: effectiveError } : {}),
       ...(index === 0 ? { isDefault: true } : {}),
       hasStoredPassword: knownPassword,
       ...(resolvedInstallId ? { installId: resolvedInstallId } : {}),

@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { Power, RefreshCw, Server, Settings2 } from 'lucide-react';
+import { isRelayDeviceIdentityError } from '@hermes-flux/core';
+import { KeyRound, Power, RefreshCw, Server, Settings2 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Button } from '../primitives/Button.js';
@@ -179,6 +180,8 @@ export interface GatewayScopeGuardProps {
   readonly selectedGatewayId?: string;
   readonly onConnectGateway?: (gatewayId: string) => Promise<void> | void;
   readonly onToggleGatewayEnabled?: (gatewayId: string, enabled: boolean) => Promise<void> | void;
+  readonly onRelayReauthorizeDevice?: () => Promise<{ ok: boolean; message?: string } | void> | void;
+  readonly relayBusy?: boolean;
   readonly onOpenGatewaySettings: (gatewayId?: string) => void;
   readonly fillHeight?: boolean;
   readonly density?: 'desktop' | 'mobile';
@@ -193,11 +196,19 @@ export function GatewayScopeGuard({
   selectedGatewayId,
   onConnectGateway,
   onToggleGatewayEnabled,
+  onRelayReauthorizeDevice,
+  relayBusy = false,
   onOpenGatewaySettings,
   fillHeight = false,
   density = 'desktop',
   children,
 }: GatewayScopeGuardProps): React.ReactElement {
+  const [reauthError, setReauthError] = React.useState<string | null>(null);
+  const selectedIdForReset = selectedGatewayId ?? gateways?.[0]?.id ?? '';
+  React.useEffect(() => {
+    setReauthError(null);
+  }, [selectedIdForReset]);
+
   if (!gateways || gateways.length < 2) {
     return <>{children}</>;
   }
@@ -267,10 +278,36 @@ export function GatewayScopeGuard({
             <span className="text-caption text-muted-foreground">
               {selected.error || t('settings.gatewayOfflineGuardDesc')}
             </span>
+            {reauthError ? (
+              <span className="text-caption text-destructive" data-testid="settings-scope-reauth-error">
+                {reauthError}
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onConnectGateway ? (
+          {selected.status === 'auth_error' && isRelayDeviceIdentityError(selected.error) ? (
+            onRelayReauthorizeDevice ? (
+              <Button
+                type="button"
+                variant="outline"
+                size={btnSize}
+                density={density}
+                data-testid="relay-reauthorize-device-btn"
+                disabled={Boolean(relayBusy)}
+                onClick={async () => {
+                  setReauthError(null);
+                  const res = await onRelayReauthorizeDevice();
+                  if (res && !res.ok) {
+                    setReauthError(res.message || t('settings.cloudActionFailed'));
+                  }
+                }}
+              >
+                <KeyRound size={13} aria-hidden="true" />
+                {relayBusy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
+              </Button>
+            ) : null
+          ) : onConnectGateway ? (
             <Button
               type="button"
               variant="outline"

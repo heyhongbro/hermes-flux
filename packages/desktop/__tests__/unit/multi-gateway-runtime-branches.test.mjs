@@ -631,7 +631,76 @@ test('multiGatewayRuntime: relay-only policy switch prevents wakeSlot direct res
     const slot = runtime.getSlot('gw-hyb');
     assert.equal(slot?.authError, true);
     assert.equal(relayConnectCount, 1);
+
+    // TC-RLY-U-04a: UNAUTHORIZED_CLIENT must likewise set authError=true and stop after 1 attempt
+    let unauthCalls = 0;
+    const runtimeUnauth = createMultiGatewayRuntime({
+      getDesktopApi: () => ({
+        authenticateGateway: async () => ({ ok: true, ticket: 'tk', latency: 1 }),
+        relayConnectInstance: async () => {
+          unauthCalls += 1;
+          return { ok: false, error: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT' };
+        },
+      }),
+      resolvePassword: async () => 'pw',
+      socketFactory,
+      enableHeartbeat: false,
+      enableLifecycleWake: false,
+    });
+    try {
+      runtimeUnauth.syncGateways([
+        {
+          id: 'gw-unauth',
+          name: 'RelayUnauth',
+          url: buildRelaySyntheticOrigin('inst_unauth'),
+          enabled: true,
+          routeKind: 'relay',
+          routePolicy: 'relay-only',
+          relay: { instanceId: 'inst_unauth', gwPubKey: '22'.repeat(32) },
+        },
+      ]);
+      await runtimeUnauth.connectGateway('gw-unauth');
+      await new Promise((r) => setImmediate(r));
+      const uSlot = runtimeUnauth.getSlot('gw-unauth');
+      assert.equal(uSlot?.authError, true);
+      assert.equal(uSlot?.reason, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+      assert.equal(unauthCalls, 1);
+    } finally {
+      runtimeUnauth.dispose();
+    }
   } finally {
     runtime.dispose();
   }
+});
+
+test('TC-RLY-U-04b: createDesktopRelaySocketFactory forwards relayRpcOpen rejection reason into onclose', async () => {
+  const { createDesktopRelaySocketFactory } = await import('../../dist/renderer/gateway/relayRpcSocket.mjs');
+  const factory = createDesktopRelaySocketFactory(() => ({
+    relayRpcOpen: async () => {
+      throw new Error('CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+    },
+    relayRpcSend: async () => ({ ok: true }),
+    relayRpcClose: async () => ({ ok: true }),
+    onRelayRpcEvent: () => () => {},
+  }));
+  const sock = factory('wss://inst_mob.relay.hermes.internal/api/ws');
+  const closeEv = await new Promise((resolve) => {
+    sock.onclose = (ev) => resolve(ev);
+  });
+  assert.equal(closeEv?.code, 1006);
+  assert.match(String(closeEv?.reason || ''), /CONNECT_FAILED:\s*UNAUTHORIZED_CLIENT/);
+
+  const emptyFactory = createDesktopRelaySocketFactory(() => ({
+    relayRpcOpen: async () => {
+      throw '';
+    },
+    relayRpcSend: async () => ({ ok: true }),
+    relayRpcClose: async () => ({ ok: true }),
+    onRelayRpcEvent: () => () => {},
+  }));
+  const emptySock = emptyFactory('wss://inst_empty.relay.hermes.internal/api/ws');
+  const emptyEv = await new Promise((resolve) => {
+    emptySock.onclose = (ev) => resolve(ev);
+  });
+  assert.equal(emptyEv, undefined);
 });

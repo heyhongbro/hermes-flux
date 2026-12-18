@@ -209,7 +209,86 @@ test('Main IPC gateway:authenticate and gateway:http-proxy route through fetchIm
     const hungCustom = await authHandler({}, { url: 'http://hang-probe.local:18789', probeOnly: true, timeoutMs: 30 });
     assert.equal(hungCustom.ok, false);
     assert.match(hungCustom.message || '', /aborted/i);
+
+    // TC-RLY-U-05a: gateway:authenticate marks CONNECT_FAILED: UNAUTHORIZED_CLIENT with authError=true, keeps timeout non-auth
+    let connectResult = { ok: false, error: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT' };
+    ipcMod.registerIpcHandlers(
+      {
+        isDestroyed: () => false,
+        isFullScreen: () => false,
+        isMaximized: () => false,
+        on: () => {},
+        webContents: { send: () => {}, isDestroyed: () => false },
+      },
+      {
+        relayAccountService: {
+          connectInstance: async () => connectResult,
+        },
+      },
+    );
+    const authHandlerInjected = handlers.get('gateway:authenticate');
+    const unauthRes = await authHandlerInjected({}, { url: 'https://inst_unauth.relay.hermes.internal' });
+    assert.equal(unauthRes.ok, false);
+    assert.equal(unauthRes.authError, true);
+    assert.match(unauthRes.message || '', /UNAUTHORIZED_CLIENT/);
+
+    connectResult = { ok: false, error: 'Relay connect timed out after 10000ms' };
+    const timeoutRes = await authHandlerInjected({}, { url: 'https://inst_unauth.relay.hermes.internal' });
+    assert.equal(timeoutRes.ok, false);
+    assert.notEqual(timeoutRes.authError, true);
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('TC-RLY-U-05b: relay-browser-bridge preserves close code and UTF-8 reason across error + close events', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { createRelayBrowserBridge } = await import('../../../../scripts/lib/relay-browser-bridge.mjs');
+
+  const runBridgeCase = async (events) => {
+    const writes = [];
+    const bridge = createRelayBrowserBridge({
+      serviceOverride: {
+        svc: {
+          openRpcSocket: (_url, cb) => {
+            queueMicrotask(() => {
+              for (const ev of events) cb(ev);
+            });
+            return 1;
+          },
+          sendRpcSocket: () => true,
+          closeRpcSocket: () => {},
+        },
+      },
+    });
+    const fakeSocket = new EventEmitter();
+    fakeSocket.destroyed = false;
+    fakeSocket.write = (buf) => { writes.push(Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf))); };
+    let ended = false;
+    fakeSocket.end = () => { ended = true; };
+    fakeSocket.destroy = () => { fakeSocket.destroyed = true; };
+    const handled = bridge.handleWsUpgrade({ headers: { 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' } }, fakeSocket, 'wss://inst_1.relay.hermes.internal/api/ws');
+    assert.equal(handled, true);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ended, true);
+    const closeFrame = writes.find((b) => Buffer.isBuffer(b) && b[0] === 0x88);
+    assert.ok(closeFrame, 'expected RFC 6455 close frame');
+    const payloadLen = closeFrame[1] & 0x7f;
+    assert.ok(payloadLen >= 2, `close payload must include wire status code, got ${payloadLen} bytes`);
+    const code = closeFrame.readUInt16BE(2);
+    const reason = closeFrame.subarray(4, 2 + payloadLen).toString('utf8');
+    return { code, reason };
+  };
+
+  const c1 = await runBridgeCase([
+    { kind: 'error', message: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT' },
+    { kind: 'close', code: 1006, reason: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT' },
+  ]);
+  assert.equal(c1.code, 1011);
+  assert.equal(c1.reason, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+
+  const c2 = await runBridgeCase([{ kind: 'close', code: 4003, reason: 'DEVICE_REVOKED' }]);
+  assert.equal(c2.code, 4003);
+  assert.equal(c2.reason, 'DEVICE_REVOKED');
 });

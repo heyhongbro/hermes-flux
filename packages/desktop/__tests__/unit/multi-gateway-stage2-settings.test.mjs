@@ -921,6 +921,9 @@ test('Stage 2B coverage top-up: registry upsert invalid, gateway actions fallbac
   sState2.gatewayConnecting = true;
   assert.equal(svcSlotOnly.getSettingsSnapshot().gateway.status, 'connecting');
   sState2.gatewayConnecting = false;
+  sState2.connectionAuthError = true;
+  assert.equal(svcSlotOnly.getSettingsSnapshot().gateway.status, 'auth_error');
+  sState2.connectionAuthError = false;
   assert.equal(svcSlotOnly.getSettingsSnapshot().gateway.status, 'disconnected');
   acts2.onOpenAgent('bot1');
   await acts2.onCreateProject({ name: 'P', path: '/p' });

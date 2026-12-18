@@ -823,7 +823,15 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           username: selectedGw.username || '',
           hasStoredPassword: Boolean(selectedGw.hasStoredPassword || (gateways.length === 1 && state.password)),
           profileName: selectedGw.profileName || botRoster()[0]?.profile || state.profileName,
-          status: (selectedGw.status === 'connected' ? 'connected' : selectedGw.status === 'connecting' ? 'connecting' : 'disconnected') as 'connected' | 'connecting' | 'disconnected',
+          status: (
+            selectedGw.status === 'connected'
+              ? 'connected'
+              : selectedGw.status === 'connecting'
+                ? 'connecting'
+                : selectedGw.status === 'auth_error'
+                  ? 'auth_error'
+                  : 'disconnected'
+          ) as 'connected' | 'connecting' | 'disconnected' | 'auth_error',
           latencyMs: selectedGw.latencyMs ?? 0,
           test: state.testStatus,
         }
@@ -832,7 +840,15 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           username: state.username,
           hasStoredPassword: Boolean(state.password),
           profileName: state.profileName,
-          status: (state.gatewayConnected ? 'connected' : state.gatewayConnecting ? 'connecting' : 'disconnected') as 'connected' | 'connecting' | 'disconnected',
+          status: (
+            state.gatewayConnected
+              ? 'connected'
+              : state.gatewayConnecting
+                ? 'connecting'
+                : state.connectionAuthError
+                  ? 'auth_error'
+                  : 'disconnected'
+          ) as 'connected' | 'connecting' | 'disconnected' | 'auth_error',
           latencyMs: state.gatewayLatencyMs,
           test: state.testStatus,
         };

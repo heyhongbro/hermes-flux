@@ -54,6 +54,7 @@ export interface GatewayManageSubpageProps {
   showDefaultOption?: boolean;
   hideBackHeader?: boolean;
   mobileSheet?: boolean;
+  relayBusy?: boolean;
   onSubModalBackChange?: (modalBack: { title: string; onBack: () => void } | null) => void;
   onBack: () => void;
   onBindRelay: () => void;
@@ -93,6 +94,7 @@ export function GatewayManageSubpage({
   showDefaultOption = false,
   hideBackHeader = false,
   mobileSheet = false,
+  relayBusy = false,
   onSubModalBackChange,
   onBack,
   onBindRelay,
@@ -639,11 +641,19 @@ export function GatewayManageSubpage({
                   type="button"
                   variant="default"
                   size="xs"
+                  density={mobileSheet ? 'mobile' : 'desktop'}
                   className="hf-press"
+                  disabled={Boolean(relayBusy)}
                   data-testid="relay-reauthorize-device-btn"
-                  onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                  onClick={async () => {
+                    setErrorMsg(null);
+                    const res = await actions.onRelayReauthorizeDevice?.();
+                    if (res && !res.ok) {
+                      setErrorMsg(res.message || t('settings.cloudActionFailed'));
+                    }
+                  }}
                 >
-                  {t('settings.cloudDeviceReauthorizeBtn')}
+                  {relayBusy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
                 </Button>
               ) : (
                 <Button

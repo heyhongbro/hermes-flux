@@ -887,3 +887,101 @@ test('Unit 4 regression: N=1->N=0 cleanup clears legacy keys across onRemoveGate
     else delete globalThis.localStorage;
   }
 });
+
+test('TC-RLY-U-09: onRelayReauthorizeDevice applies signed-out status on SESSION_DEVICE_MISMATCH and buildSettingsGatewayItems carries legacy connectionReason', async () => {
+  const { createSettingsRelayController } = await import('../../dist/renderer/services/settingsRelayActions.mjs');
+  let renders = 0;
+  let syncCalls = 0;
+  const state = makeBaseAppState({
+    connectionAuthError: true,
+    connectionReason: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT',
+  });
+  const legacyItems = buildSettingsGatewayItems({
+    configs: [
+      {
+        id: 'relay_inst_legacy',
+        name: 'LegacyRelay',
+        url: 'https://inst_legacy.relay.hermes.internal',
+        enabled: true,
+        routeKind: 'relay',
+        relay: { instanceId: 'inst_legacy', gwPubKey: '11'.repeat(32) },
+      },
+    ],
+    state,
+  });
+  assert.equal(legacyItems[0]?.status, 'auth_error');
+  assert.equal(legacyItems[0]?.error, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayReauthorizeDevice: async () => ({
+        ok: false,
+        error: 'HTTP 403: SESSION_DEVICE_MISMATCH',
+        status: {
+          loggedIn: false,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          deviceId: 'cc'.repeat(12),
+          clientPubKeyHex: '66'.repeat(32),
+          instances: [],
+          devices: [],
+        },
+      }),
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    syncConfiguredGateways: async () => {
+      syncCalls += 1;
+    },
+    connect: async () => {},
+    render: () => {
+      renders += 1;
+    },
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  const res = await ctrl.actions.onRelayReauthorizeDevice();
+  assert.equal(res.ok, false);
+  assert.equal(syncCalls, 0);
+  const snap = ctrl.getSnapshot();
+  assert.equal(snap.status, 'signed_out');
+  assert.equal(snap.deviceId, 'cc'.repeat(12));
+  assert.match(snap.error || '', /SESSION_DEVICE_MISMATCH/);
+  const signedOutPayload = {
+    ok: false,
+    error: 'HTTP 401: Unauthorized',
+    status: {
+      loggedIn: false,
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      deviceId: 'cc'.repeat(12),
+      clientPubKeyHex: '66'.repeat(32),
+      instances: [],
+      devices: [],
+    },
+  };
+  const mutCtrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayRenameInstance: async () => signedOutPayload,
+      relayUpdateInstanceRoutes: async () => signedOutPayload,
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    syncConfiguredGateways: async () => {},
+    connect: async () => {},
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  const rnRes = await mutCtrl.actions.onRelayRenameInstance('inst_x', 'NewName');
+  assert.equal(rnRes.ok, false);
+  assert.equal(mutCtrl.getSnapshot().status, 'signed_out');
+  const rtRes = await mutCtrl.actions.onRelayUpdateInstanceRoutes('inst_x', [], 'auto');
+  assert.equal(rtRes.ok, false);
+  assert.equal(mutCtrl.getSnapshot().status, 'signed_out');
+
+  assert.ok(renders >= 2);
+});
