@@ -46,15 +46,16 @@ import {
   HERMES_PREVIEW_SCHEME,
   type PreviewProtocolController,
 } from './previewProtocol';
-import { createDesktopRelayHostBridge } from './relayHostBridge';
+import { createDesktopRelayHostBridge, type DesktopRelayHostBridge } from './relayHostBridge';
 import { createElectronOtpChallengeSolver } from './otpChallengeWindow';
 import {
   createDesktopTelemetryStore,
   sendDesktopTelemetryPayload,
   type DesktopTelemetryStore,
 } from './telemetryStore';
-import { createDesktopRelayAccountService } from './relayAccountService';
+import { createDesktopRelayAccountService, type DesktopRelayAccountService } from './relayAccountService';
 import {
+  classifyConnectionError,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type LogRecord,
@@ -133,6 +134,8 @@ let activePreviewSlot: PreviewControllerSlot | undefined;
 export interface RegisterIpcOptions {
   onPrepareForQuit?: () => void;
   telemetryStore?: DesktopTelemetryStore;
+  relayBridge?: DesktopRelayHostBridge;
+  relayAccountService?: DesktopRelayAccountService;
 }
 
 export function registerIpcHandlers(
@@ -140,7 +143,7 @@ export function registerIpcHandlers(
   options?: RegisterIpcOptions,
 ): { installOnQuitIfNeeded: () => boolean } {
   const cookiePool = new GatewayCookiePool();
-  const relayBridge = createDesktopRelayHostBridge();
+  const relayBridge = options?.relayBridge ?? createDesktopRelayHostBridge();
   const telemetryStore = options?.telemetryStore ?? createDesktopTelemetryStore(app.getPath('userData'));
 
   let lazySecretStore: ReturnType<typeof createSecretStore> | null = null;
@@ -219,7 +222,9 @@ export function registerIpcHandlers(
     (await getSecretStore().listSecretKeys()).filter((k) => !isReservedMainSecretKey(k)),
   );
 
-  const relayAccountService = createDesktopRelayAccountService({
+  const relayAccountService =
+    options?.relayAccountService ??
+    createDesktopRelayAccountService({
     relayBridge,
     getSecretStore,
     appVersion: typeof app?.getVersion === 'function' ? app.getVersion() : undefined,
@@ -245,7 +250,7 @@ export function registerIpcHandlers(
           },
         }),
     }),
-  });
+    });
   ipcMain.removeHandler('relay:account-cached-status');
   ipcMain.handle('relay:account-cached-status', () => relayAccountService.getCachedStatus());
   ipcMain.removeHandler('relay:account-status');
@@ -635,9 +640,11 @@ export function registerIpcHandlers(
             }),
           ]);
           if (!relayRes.ok) {
+            const errMsg = relayRes.error || 'Relay 隧道连接失败';
             return {
               ok: false,
-              message: relayRes.error || 'Relay 隧道连接失败',
+              ...(classifyConnectionError(errMsg) === 'auth' ? { authError: true } : {}),
+              message: errMsg,
               latency: relayConnectTimeoutMs,
             };
           }

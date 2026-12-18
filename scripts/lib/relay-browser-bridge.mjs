@@ -26,6 +26,35 @@ function encodeWsPongFrame(payload) {
   return Buffer.concat([Buffer.from([0x8a, len]), payload.subarray(0, len)]);
 }
 
+function truncateUtf8(str, maxBytes) {
+  const buf = Buffer.from(str, 'utf8');
+  if (buf.length <= maxBytes) return buf;
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1;
+  return buf.subarray(0, end);
+}
+
+function normalizeWsCloseCode(rawCode, reason) {
+  const code = Number(rawCode);
+  if (
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1011) || (code >= 3000 && code <= 4999))
+  ) {
+    return code;
+  }
+  return reason ? 1011 : 1000;
+}
+
+function encodeWsCloseFrame(rawCode, rawReason) {
+  const reason = typeof rawReason === 'string' ? rawReason : rawReason ? String(rawReason) : '';
+  const code = normalizeWsCloseCode(rawCode, reason);
+  const reasonBuf = truncateUtf8(reason, 123);
+  const body = Buffer.alloc(2 + reasonBuf.length);
+  body.writeUInt16BE(code, 0);
+  reasonBuf.copy(body, 2);
+  return Buffer.concat([Buffer.from([0x88, body.length]), body]);
+}
+
 function parseClientWsFrames(buffer) {
   const frames = [];
   let offset = 0;
@@ -228,8 +257,21 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
       let socketId = null;
       let isOpen = false;
       let closed = false;
+      let lastErrorMessage = '';
       const pendingSends = [];
       let recvBuf = Buffer.alloc(0);
+
+      const closeClientWs = (rawCode, rawReason) => {
+        if (closed || clientSocket.destroyed) return;
+        closed = true;
+        try {
+          clientSocket.write(encodeWsCloseFrame(rawCode, rawReason));
+          clientSocket.end();
+        // gate-degrade: 客户端连接关闭时忽略对端已销毁的写异常
+        } catch {
+          clientSocket.destroy();
+        }
+      };
 
       void ensureRuntime()
         .then(({ svc }) => {
@@ -247,15 +289,13 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
               clientSocket.write(encodeWsTextFrame(ev.data ?? ''));
               return;
             }
-            if (ev.kind === 'error' || ev.kind === 'close') {
-              closed = true;
-              try {
-                clientSocket.write(Buffer.from([0x88, 0x00]));
-                clientSocket.end();
-              // gate-degrade: 客户端连接关闭时忽略对端已销毁的写异常
-              } catch {
-                clientSocket.destroy();
-              }
+            if (ev.kind === 'error') {
+              if (ev.message) lastErrorMessage = String(ev.message);
+              return;
+            }
+            if (ev.kind === 'close') {
+              const reason = ev.reason || lastErrorMessage || '';
+              closeClientWs(ev.code, reason);
             }
           });
 
@@ -292,9 +332,9 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
             }
           });
         })
-        .catch(() => {
-          closed = true;
-          clientSocket.destroy();
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err ?? 'Relay bridge runtime failed');
+          closeClientWs(1011, msg);
         });
 
       return true;

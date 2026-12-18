@@ -616,7 +616,7 @@ export interface SettingsSnapshot {
     /** 已保存的密码永远不进入快照 JSON；表单留空即沿用旧密码。 */
     hasStoredPassword: boolean;
     profileName: string;
-    status: 'connected' | 'connecting' | 'disconnected';
+    status: 'connected' | 'connecting' | 'disconnected' | 'auth_error';
     latencyMs: number;
     test?: { ok?: boolean; message?: string; latency?: number };
   };

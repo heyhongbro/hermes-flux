@@ -296,3 +296,325 @@ test.describe('L3 09B · Hybrid Route Policy Isolation, 409 DEVICE_ID_CONFLICT R
     }
   });
 });
+
+test.describe('L3 09C · UNAUTHORIZED_CLIENT Stop-Spin, Revoked Identity Auto-Rotation & Strict Session Reauth', () => {
+  async function loginCloudAndGateway({ page, liveBaseUrl, stack, guard }) {
+    const gatewayId = `relay_${stack.instanceId}`;
+    await page.goto(`${liveBaseUrl}/?reset=1`);
+    await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('onboard-cloud-entry-btn').click();
+    await page.getByTestId('onboard-toggle-auth-mode').click();
+    await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+    await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+    await guard.allowExpectedHttpErrors(
+      { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401] },
+      async () => {
+        await page.getByTestId('onboard-cloud-login-btn').click();
+        await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+      },
+    );
+
+    await openDesktopGatewaySettings(page);
+    const reauthBtn = page.getByTestId(`gateway-reauth-btn-${gatewayId}`);
+    await expect(reauthBtn).toBeVisible({ timeout: 15_000 });
+    await reauthBtn.click();
+    await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(stack.gatewayUsername);
+    await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(stack.gatewayPassword);
+    await page.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
+    await expect(page.getByTestId('gateway-reauth-dialog')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId(`gateway-active-route-${gatewayId}`)).toBeVisible({ timeout: 15_000 });
+    return gatewayId;
+  }
+
+  test('TC-RLY-L3-01: ConnectAck(UNAUTHORIZED_CLIENT) stops spin & recovers via one-click reauth on Desktop and Mobile', async ({
+    page,
+    browser,
+  }) => {
+    const stack = await startRelayE2EStack();
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    let liveMobile = null;
+    const guard = attachPageErrorGuard(page);
+    try {
+      const gatewayId = await loginCloudAndGateway({ page, liveBaseUrl: live.baseUrl, stack, guard });
+      const initialDev = stack.getStats().authorizedDevices[0];
+      expect(initialDev?.deviceId).toMatch(/^[0-9a-f]{24}$/i);
+
+      // Disconnect tunnel cleanly, seed real ConnectAck(UNAUTHORIZED_CLIENT), then re-enable
+      const enableSwitch = page.getByTestId(`gateway-enable-switch-${gatewayId}`);
+      await enableSwitch.click();
+      await expect(enableSwitch).toHaveAttribute('aria-checked', 'false', { timeout: 10_000 });
+
+      stack.seedUnauthorizedClientPubKey(initialDev.clientPubKeyHex);
+      const assignsBefore = stack.getStats().assigns;
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/)/, statuses: [401, 403] },
+        async () => {
+          await enableSwitch.click();
+          const reauthBtn = page.getByTestId('relay-reauthorize-device-btn').first();
+          await expect(reauthBtn).toBeVisible({ timeout: 15_000 });
+          await expect(page.getByTestId('gateway-reauth-dialog')).toHaveCount(0);
+          await expect(page.locator(`[data-testid="gateway-reauth-btn-${gatewayId}"]`)).toHaveCount(0);
+
+          // Check Manage subpage also shows relay-reauthorize-device-btn (never password CTA)
+          await page.getByTestId(`gateway-row-body-${gatewayId}`).click();
+          await expect(page.getByTestId('relay-reauthorize-device-btn')).toBeVisible({ timeout: 10_000 });
+          await page.getByTestId('gateway-subpage-back-btn').click();
+
+          // Confirm zero spin loop (assigns increased by at most 1 attempt)
+          await expect.poll(() => stack.getStats().assigns, { timeout: 5_000 }).toBe(assignsBefore + 1);
+          await page.waitForTimeout(1500);
+          expect(stack.getStats().assigns).toBe(assignsBefore + 1);
+
+          // Click Re-authorize -> rotates key while keeping stored gateway password -> E2EE chat recovers (old key stays blocked)
+          await page.getByTestId('relay-reauthorize-device-btn').first().click();
+          await expect(page.getByTestId('relay-reauthorize-device-btn')).toHaveCount(0, { timeout: 15_000 });
+        },
+      );
+
+      await expect(page.getByTestId(`gateway-active-route-${gatewayId}`)).toBeVisible({ timeout: 15_000 });
+      await page.keyboard.press('Escape');
+      const input = page.locator('#dock-prompt-input');
+      await expect(input).toBeEnabled({ timeout: 15_000 });
+      await input.fill('Recovered After UNAUTHORIZED_CLIENT');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText(
+        'L3 Echo [RelayE2E]: Recovered After UNAUTHORIZED_CLIENT',
+        { timeout: 15_000 },
+      );
+
+      const postDevs = stack.getStats().authorizedDevices;
+      const rotatedDev = postDevs.find((d) => d.clientPubKeyHex !== initialDev.clientPubKeyHex);
+      expect(rotatedDev).toBeTruthy();
+      expect(rotatedDev.deviceId).not.toBe(initialDev.deviceId);
+
+      // Isolated Mobile (390x844) context: verify 44px touch target and recovery
+      liveMobile = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+      const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+      const mobilePage = await mobileCtx.newPage();
+      const mobileGuard = attachPageErrorGuard(mobilePage);
+      try {
+        await mobilePage.goto(`${liveMobile.baseUrl}/?shell=mobile&reset=1`);
+        await expect(mobilePage.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+        await mobilePage.getByTestId('onboard-cloud-entry-btn').click();
+        await mobilePage.getByTestId('onboard-toggle-auth-mode').click();
+        await mobilePage.getByTestId('onboard-cloud-email-input').fill(stack.email);
+        await mobilePage.getByTestId('onboard-cloud-password-input').fill(stack.password);
+        await mobileGuard.allowExpectedHttpErrors(
+          { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401] },
+          async () => {
+            await mobilePage.getByTestId('onboard-cloud-login-btn').click();
+            await expect(mobilePage.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+          },
+        );
+
+        await mobilePage.getByTestId('mobile-settings-trigger').click();
+        await mobilePage.getByTestId('mobile-settings-row-gateway').click();
+        await expect(mobilePage.getByTestId('mobile-settings-gateway')).toBeVisible({ timeout: 10_000 });
+        const mobReauthCredBtn = mobilePage.getByTestId(`gateway-reauth-btn-${gatewayId}`);
+        await expect(mobReauthCredBtn).toBeVisible({ timeout: 15_000 });
+        await mobReauthCredBtn.click();
+        await mobilePage.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(stack.gatewayUsername);
+        await mobilePage.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(stack.gatewayPassword);
+        await mobilePage.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
+        await expect(mobilePage.getByTestId(`gateway-active-route-${gatewayId}`)).toBeVisible({ timeout: 15_000 });
+
+        const mobDev = stack
+          .getStats()
+          .authorizedDevices.find((d) => d.deviceId !== initialDev.deviceId && d.deviceId !== rotatedDev.deviceId);
+        expect(mobDev).toBeTruthy();
+
+        const mobSwitch = mobilePage.getByTestId(`gateway-enable-switch-${gatewayId}`);
+        await mobSwitch.click();
+        await expect(mobSwitch).toHaveAttribute('aria-checked', 'false', { timeout: 10_000 });
+        stack.seedUnauthorizedClientPubKey(mobDev.clientPubKeyHex);
+
+        await mobileGuard.allowExpectedHttpErrors(
+          { urlPattern: /\/(?:__gw\/auth|__relay\/)/, statuses: [401, 403] },
+          async () => {
+            await mobSwitch.click();
+            const mobBtn = mobilePage.getByTestId('relay-reauthorize-device-btn').first();
+            await expect(mobBtn).toBeVisible({ timeout: 15_000 });
+            const box = await mobBtn.boundingBox();
+            expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+            await mobBtn.click();
+            await expect(mobBtn).toHaveCount(0, { timeout: 15_000 });
+          },
+        );
+        await expect(mobilePage.getByTestId(`gateway-active-route-${gatewayId}`)).toBeVisible({ timeout: 15_000 });
+        mobileGuard.assertClean();
+      } finally {
+        mobileGuard.dispose();
+        await mobileCtx.close();
+      }
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+      await liveMobile?.close();
+      await live.close();
+      await stack.close();
+    }
+  });
+
+  test('TC-RLY-L3-02: Preserves non-revoked identity across logout/relogin, and auto-rotates revoked identity in instances[*].devices', async ({
+    page,
+  }) => {
+    const stack = await startRelayE2EStack();
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    const guard = attachPageErrorGuard(page);
+    try {
+      const gatewayId = await loginCloudAndGateway({ page, liveBaseUrl: live.baseUrl, stack, guard });
+      const d1 = stack.getStats().authorizedDevices[0];
+      expect(d1?.deviceId).toMatch(/^[0-9a-f]{24}$/i);
+
+      // Negative control: logout WITHOUT revoking d1 -> relogin via Settings Cloud card preserves exact d1
+      await page.getByTestId('cloud-logout-btn').click();
+      await page.getByTestId('gateway-logout-confirm-btn').click();
+      await expect(page.getByTestId('gateway-cloud-pitch-card')).toBeVisible({ timeout: 15_000 });
+
+      const authBeforeControl = stack.getStats().deviceAuthCalls;
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401] },
+        async () => {
+          await page.getByTestId('onboard-cloud-login-btn').click();
+          await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+        },
+      );
+      await expect.poll(() => stack.getStats().deviceAuthCalls, { timeout: 15_000 }).toBeGreaterThan(authBeforeControl);
+      const controlDevices = stack.getStats().authorizedDevices;
+      expect(controlDevices.some((d) => d.deviceId === d1.deviceId)).toBe(true);
+      expect(controlDevices.every((d) => d.deviceId === d1.deviceId)).toBe(true);
+
+      // Positive path: logout, revoke d1 (only in instances[*].devices + reject d1 pubkey in POP), then relogin
+      await page.getByTestId('cloud-logout-btn').click();
+      await page.getByTestId('gateway-logout-confirm-btn').click();
+      await expect(page.getByTestId('gateway-cloud-pitch-card')).toBeVisible({ timeout: 15_000 });
+
+      stack.seedRevokedDevice(d1.deviceId, d1.clientPubKeyHex);
+      stack.seedUnauthorizedClientPubKey(d1.clientPubKeyHex);
+      const authBeforeRotated = stack.getStats().deviceAuthCalls;
+
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401] },
+        async () => {
+          await page.getByTestId('onboard-cloud-login-btn').click();
+          await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+        },
+      );
+      await expect.poll(() => stack.getStats().deviceAuthCalls, { timeout: 15_000 }).toBeGreaterThan(authBeforeRotated);
+
+      await expect(page.getByTestId('relay-reauthorize-device-btn')).toHaveCount(0);
+      await expect(page.getByTestId('gateway-settings-panel')).not.toContainText('UNAUTHORIZED_CLIENT');
+
+      const d2 = stack.getStats().authorizedDevices.find((d) => d.deviceId !== d1.deviceId);
+      expect(d2).toBeTruthy();
+
+      await page.getByTestId(`gateway-reauth-btn-${gatewayId}`).click();
+      await page.getByTestId(`gateway-reauth-username-${gatewayId}`).fill(stack.gatewayUsername);
+      await page.getByTestId(`gateway-reauth-password-${gatewayId}`).fill(stack.gatewayPassword);
+      await page.getByTestId(`gateway-reauth-submit-${gatewayId}`).click();
+      await expect(page.getByTestId(`gateway-active-route-${gatewayId}`)).toBeVisible({ timeout: 15_000 });
+
+      await page.keyboard.press('Escape');
+      const input = page.locator('#dock-prompt-input');
+      await expect(input).toBeEnabled({ timeout: 15_000 });
+      await input.fill('Auto Rotated Relogin Chat');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText(
+        'L3 Echo [RelayE2E]: Auto Rotated Relogin Chat',
+        { timeout: 15_000 },
+      );
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+      await live.close();
+      await stack.close();
+    }
+  });
+
+  test('TC-RLY-L3-03: Strict session binding 403 SESSION_DEVICE_MISMATCH signs out cleanly and preserves rotated D2 across relogin', async ({
+    page,
+  }) => {
+    const stack = await startRelayE2EStack({ strictSessionBinding: true });
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    const guard = attachPageErrorGuard(page);
+    try {
+      const gatewayId = await loginCloudAndGateway({ page, liveBaseUrl: live.baseUrl, stack, guard });
+      const d1 = stack.getStats().authorizedDevices[0];
+      expect(d1?.deviceId).toMatch(/^[0-9a-f]{24}$/i);
+
+      // Trigger UNAUTHORIZED_CLIENT while session is strictly bound to d1
+      const enableSwitch = page.getByTestId(`gateway-enable-switch-${gatewayId}`);
+      await enableSwitch.click();
+      await expect(enableSwitch).toHaveAttribute('aria-checked', 'false', { timeout: 10_000 });
+      stack.seedUnauthorizedClientPubKey(d1.clientPubKeyHex);
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/)/, statuses: [401, 403] },
+        async () => {
+          await enableSwitch.click();
+          const reauthBtn = page.getByTestId('relay-reauthorize-device-btn').first();
+          await expect(reauthBtn).toBeVisible({ timeout: 15_000 });
+
+          // Clicking Re-authorize sends rotated D2 -> strict CP returns 403 SESSION_DEVICE_MISMATCH
+          await reauthBtn.click();
+          await expect(page.getByTestId('gateway-cloud-pitch-card')).toBeVisible({ timeout: 15_000 });
+          await expect(page.getByTestId('gateway-cloud-auth-error')).toContainText('SESSION_DEVICE_MISMATCH');
+        },
+      );
+
+      const rejectedIds = stack.getStats().sessionMismatchDeviceIds;
+      expect(rejectedIds.length).toBeGreaterThanOrEqual(1);
+      const expectedD2 = rejectedIds[0];
+      expect(expectedD2).not.toBe(d1.deviceId);
+
+      // Re-login via card CTA -> must reuse exact expectedD2 without regenerating D3 (d1 stays blocked in POP)
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/)/, statuses: [401, 403] },
+        async () => {
+          await page.getByTestId('onboard-cloud-login-btn').click();
+          await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+        },
+      );
+
+      await expect(page.getByTestId(`gateway-active-route-${gatewayId}`)).toBeVisible({ timeout: 15_000 });
+      const activeDevs = stack.getStats().authorizedDevices;
+      expect(activeDevs.some((d) => d.deviceId === expectedD2)).toBe(true);
+      expect(activeDevs.some((d) => d.deviceId !== d1.deviceId && d.deviceId !== expectedD2)).toBe(false);
+
+      await page.keyboard.press('Escape');
+      const input = page.locator('#dock-prompt-input');
+      await expect(input).toBeEnabled({ timeout: 15_000 });
+      await input.fill('Strict Session Mismatch Recovered');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText(
+        'L3 Echo [RelayE2E]: Strict Session Mismatch Recovered',
+        { timeout: 15_000 },
+      );
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+      await live.close();
+      await stack.close();
+    }
+  });
+});

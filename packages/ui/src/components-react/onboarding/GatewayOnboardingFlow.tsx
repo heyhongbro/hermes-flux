@@ -193,6 +193,8 @@ export function GatewayOnboardingFlow({
   React.useEffect(() => {
     if (screen === 'cloud-auth' && relay?.status === 'signed_in') {
       setScreen(cloudInstanceCount > 0 ? 'gateway-login' : 'plugin-wizard');
+    } else if (screen === 'gateway-login' && relay?.status === 'signed_out') {
+      setScreen('cloud-auth');
     }
   }, [screen, relay?.status, cloudInstanceCount]);
 
@@ -314,6 +316,7 @@ export function GatewayOnboardingFlow({
         <OnboardingGatewayLoginStep
           snapshot={snapshot}
           actions={actions}
+          isMobile={isMobile}
           initialTargetGatewayId={targetGatewayId}
           onBindNew={() => setScreen('plugin-wizard')}
         />

@@ -158,7 +158,9 @@ async function startRelayInstancePop(spec) {
 
   const gwKp = await generateX25519KeyPairRaw();
   const gwPubKeyHex = bytesToHex(gwKp.publicKeyRaw);
-  const authorizedClients = new Map(); // pubKeyHex -> deviceRecord
+  const authorizedClients = new Map(); // pubKeyHex -> active deviceRecord (revokedAtMs === null)
+  const revokedDevices = new Map(); // pubKeyHex -> revoked deviceRecord (revokedAtMs !== null)
+  const unauthorizedPubKeys = new Set(); // lowercase pubKeyHex
   const stats = {
     assigns: 0,
     noiseHandshakes: 0,
@@ -357,6 +359,14 @@ async function startRelayInstancePop(spec) {
         return;
       }
       if (tf.body?.kind === 'connectReq') {
+        const reqPubHex = bytesToHex(tf.body.value.clientPubKey || new Uint8Array(0)).toLowerCase();
+        if (unauthorizedPubKeys.has(reqPubHex)) {
+          sendTunnelFrame({
+            kind: 'connectAck',
+            value: { ok: false, errorCode: 'UNAUTHORIZED_CLIENT' },
+          });
+          return;
+        }
         sendTunnelFrame({ kind: 'connectAck', value: { ok: true, errorCode: '' } });
         return;
       }
@@ -547,6 +557,44 @@ async function startRelayInstancePop(spec) {
     popWsUrl,
     deliverablePath,
     authorizedClients,
+    revokedDevices,
+    unauthorizedPubKeys,
+    seedUnauthorizedClientPubKey: (pubHex) => {
+      if (pubHex) unauthorizedPubKeys.add(String(pubHex).trim().toLowerCase());
+    },
+    clearUnauthorizedClientPubKeys: () => {
+      unauthorizedPubKeys.clear();
+    },
+    seedRevokedDevice: (deviceId, pubKeyHex) => {
+      const targetPub = pubKeyHex ? String(pubKeyHex).trim().toLowerCase() : '';
+      let matched = false;
+      for (const [k, rec] of [...authorizedClients.entries()]) {
+        if ((deviceId && rec.deviceId === deviceId) || (targetPub && k === targetPub)) {
+          authorizedClients.delete(k);
+          revokedDevices.set(k, {
+            ...rec,
+            revokedAtMs: Date.now(),
+            revocationEpoch: (rec.revocationEpoch ?? 0) + 1,
+          });
+          matched = true;
+        }
+      }
+      if (!matched && targetPub) {
+        revokedDevices.set(targetPub, {
+          deviceId: deviceId || `dev_${crypto.randomBytes(6).toString('hex')}`,
+          userId: 'usr_relay_e2e',
+          instanceId,
+          clientPubKeyHex: targetPub,
+          label: 'Revoked Device',
+          revokedAtMs: Date.now(),
+          revocationEpoch: 1,
+          lastSeenMs: Date.now(),
+        });
+      }
+    },
+    clearRevokedDevices: () => {
+      revokedDevices.clear();
+    },
     stats,
     getRoutePolicy: () => currentRoutePolicy,
     setRoutePolicy: (pol) => { currentRoutePolicy = pol; },
@@ -592,6 +640,9 @@ export async function startMultiRelayE2EStack(opts = {}) {
   const cpStats = { logins: 0, deviceAuthCalls: 0, otpRequests: [] };
   const userId = 'usr_relay_e2e';
   const sessions = new Set();
+  const sessionBoundDevice = new Map(); // sessionToken -> deviceId
+  const sessionMismatchDeviceIds = [];
+  let strictSessionBinding = Boolean(opts.strictSessionBinding);
   let forcedConflictDeviceIds = new Set();
 
   const cpServer = http.createServer(async (req, res) => {
@@ -676,7 +727,10 @@ export async function startMultiRelayE2EStack(opts = {}) {
     }
 
     if (req.method === 'POST' && p === '/v1/auth/logout') {
-      if (token) sessions.delete(token);
+      if (token) {
+        sessions.delete(token);
+        sessionBoundDevice.delete(token);
+      }
       return send(200, { ok: true });
     }
 
@@ -685,7 +739,9 @@ export async function startMultiRelayE2EStack(opts = {}) {
     }
 
     if (req.method === 'GET' && p === '/v1/me') {
-      const allDevices = pops.flatMap((inst) => [...inst.authorizedClients.values()]);
+      // Match real Control Plane projection: top-level devices has active-only (revokedAtMs === null),
+      // while each instances[i].devices retains both active and revoked records.
+      const allActiveDevices = pops.flatMap((inst) => [...inst.authorizedClients.values()]);
       return send(200, {
         ok: true,
         user: {
@@ -698,7 +754,7 @@ export async function startMultiRelayE2EStack(opts = {}) {
           createdAtMs: 1,
         },
         usage: { monthlyBytes: 0, limitBytes: 10 * 1024 * 1024 * 1024 },
-        devices: allDevices,
+        devices: allActiveDevices,
         instances: pops.map((inst) => ({
           instanceId: inst.instanceId,
           installId: inst.gateway.installId,
@@ -715,7 +771,7 @@ export async function startMultiRelayE2EStack(opts = {}) {
           activePopHealthy: true,
           online: true,
           lastSeenMs: Date.now(),
-          devices: [...inst.authorizedClients.values()],
+          devices: [...inst.authorizedClients.values(), ...inst.revokedDevices.values()],
         })),
       });
     }
@@ -730,6 +786,13 @@ export async function startMultiRelayE2EStack(opts = {}) {
       const reqDevId = String(body.device_id || `dev_${crypto.randomBytes(6).toString('hex')}`);
       if (forcedConflictDeviceIds.has(reqDevId)) {
         return send(409, { error: 'DEVICE_ID_CONFLICT', code: 'DEVICE_ID_CONFLICT' });
+      }
+      if (strictSessionBinding) {
+        const bound = sessionBoundDevice.get(token);
+        if (bound && bound !== reqDevId) {
+          sessionMismatchDeviceIds.push(reqDevId);
+          return send(403, { error: 'SESSION_DEVICE_MISMATCH', code: 'SESSION_DEVICE_MISMATCH' });
+        }
       }
       const existingById = [...target.authorizedClients.values()].find(
         (d) => d.deviceId === reqDevId && d.revokedAtMs === null,
@@ -752,7 +815,11 @@ export async function startMultiRelayE2EStack(opts = {}) {
         revocationEpoch: 0,
         lastSeenMs: Date.now(),
       };
+      target.revokedDevices.delete(pubHex);
       target.authorizedClients.set(pubHex, dev);
+      if (strictSessionBinding && !sessionBoundDevice.has(token)) {
+        sessionBoundDevice.set(token, reqDevId);
+      }
       return send(200, { ok: true, device: dev });
     }
 
@@ -848,6 +915,8 @@ export async function startMultiRelayE2EStack(opts = {}) {
         wsMessages,
         otpRequests: [...cpStats.otpRequests],
         authorizedDevices: pops.flatMap((inst) => [...inst.authorizedClients.values()].map((d) => ({ ...d }))),
+        revokedDevices: pops.flatMap((inst) => [...inst.revokedDevices.values()].map((d) => ({ ...d }))),
+        sessionMismatchDeviceIds: [...sessionMismatchDeviceIds],
         byInstance,
       };
     },
@@ -856,6 +925,21 @@ export async function startMultiRelayE2EStack(opts = {}) {
     },
     clearDeviceIdConflicts: () => {
       forcedConflictDeviceIds.clear();
+    },
+    seedUnauthorizedClientPubKey: (pubHex) => {
+      for (const inst of pops) inst.seedUnauthorizedClientPubKey(pubHex);
+    },
+    clearUnauthorizedClientPubKeys: () => {
+      for (const inst of pops) inst.clearUnauthorizedClientPubKeys();
+    },
+    seedRevokedDevice: (deviceId, pubKeyHex) => {
+      for (const inst of pops) inst.seedRevokedDevice(deviceId, pubKeyHex);
+    },
+    clearRevokedDevices: () => {
+      for (const inst of pops) inst.clearRevokedDevices();
+    },
+    setStrictSessionBinding: (enabled) => {
+      strictSessionBinding = Boolean(enabled);
     },
     close: async () => {
       cpServer.closeAllConnections?.();
@@ -876,6 +960,7 @@ export async function startRelayE2EStack(opts = {}) {
   const multi = await startMultiRelayE2EStack({
     email: opts.email,
     password: opts.password,
+    strictSessionBinding: opts.strictSessionBinding,
     instances: [
       {
         instanceId,
@@ -910,6 +995,11 @@ export async function startRelayE2EStack(opts = {}) {
     getStats: () => multi.getStats(),
     seedDeviceIdConflict: (deviceId) => multi.seedDeviceIdConflict(deviceId),
     clearDeviceIdConflicts: () => multi.clearDeviceIdConflicts(),
+    seedUnauthorizedClientPubKey: (pubHex) => multi.seedUnauthorizedClientPubKey(pubHex),
+    clearUnauthorizedClientPubKeys: () => multi.clearUnauthorizedClientPubKeys(),
+    seedRevokedDevice: (deviceId, pubKeyHex) => multi.seedRevokedDevice(deviceId, pubKeyHex),
+    clearRevokedDevices: () => multi.clearRevokedDevices(),
+    setStrictSessionBinding: (enabled) => multi.setStrictSessionBinding(enabled),
     close: () => multi.close(),
   };
 }

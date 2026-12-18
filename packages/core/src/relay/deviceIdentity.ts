@@ -1,0 +1,198 @@
+import type {
+  RelayAccountDevice,
+  RelayAccountOverview,
+} from './accountClient.js';
+import type {
+  RelayAccountStatusView,
+  StoredRelayAccountSession,
+  StoredRelayClientIdentity,
+} from './accountStatusCache.js';
+
+export type RelayOverviewDeviceLike = Pick<RelayAccountDevice, 'deviceId' | 'clientPubKeyHex' | 'revokedAtMs'>;
+
+export interface RelayIdentityInstanceLike {
+  instanceId?: string;
+  hasRelay?: boolean;
+  devices?: readonly RelayOverviewDeviceLike[] | null;
+}
+
+export interface RelayIdentityOverviewLike {
+  devices?: readonly RelayOverviewDeviceLike[] | null;
+  instances?: readonly RelayIdentityInstanceLike[] | null;
+}
+
+const DEVICE_ID_HEX_RE = /^[0-9a-f]{24}$/i;
+const KEY_HEX_RE = /^[0-9a-f]{64}$/i;
+
+export function isValidStoredRelayIdentity(candidate: unknown): candidate is StoredRelayClientIdentity {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Partial<StoredRelayClientIdentity>;
+  return (
+    typeof obj.deviceId === 'string' &&
+    DEVICE_ID_HEX_RE.test(obj.deviceId.trim()) &&
+    typeof obj.privKeyHex === 'string' &&
+    KEY_HEX_RE.test(obj.privKeyHex.trim()) &&
+    typeof obj.pubKeyHex === 'string' &&
+    KEY_HEX_RE.test(obj.pubKeyHex.trim())
+  );
+}
+
+export function collectOverviewDevices(
+  overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+): RelayOverviewDeviceLike[] {
+  if (!overview) return [];
+  const out: RelayOverviewDeviceLike[] = [];
+  const seen = new Set<string>();
+  const pushList = (list?: readonly RelayOverviewDeviceLike[] | null): void => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const devId = typeof item.deviceId === 'string' ? item.deviceId.trim() : '';
+      const pubHex = typeof item.clientPubKeyHex === 'string' ? item.clientPubKeyHex.trim() : '';
+      if (!devId && !pubHex) continue;
+      const revokedFlag = item.revokedAtMs == null ? 'active' : 'revoked';
+      const dedupeKey = `${devId.toLowerCase()}|${pubHex.toLowerCase()}|${revokedFlag}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      out.push({
+        deviceId: devId,
+        clientPubKeyHex: pubHex,
+        revokedAtMs: item.revokedAtMs ?? null,
+      });
+    }
+  };
+  pushList(overview.devices);
+  if (Array.isArray(overview.instances)) {
+    for (const inst of overview.instances) {
+      pushList(inst?.devices);
+    }
+  }
+  return out;
+}
+
+function identityMatchesDeviceRecord(
+  identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
+  record: RelayOverviewDeviceLike,
+): boolean {
+  const idLower = identity.deviceId.trim().toLowerCase();
+  const pubLower = identity.pubKeyHex.trim().toLowerCase();
+  const recId = typeof record.deviceId === 'string' ? record.deviceId.trim().toLowerCase() : '';
+  const recPub = typeof record.clientPubKeyHex === 'string' ? record.clientPubKeyHex.trim().toLowerCase() : '';
+  return (Boolean(idLower) && recId === idLower) || (Boolean(pubLower) && recPub === pubLower);
+}
+
+export function hasActiveRelayIdentityInOverview(
+  identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
+  overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+): boolean {
+  return collectOverviewDevices(overview).some(
+    (dev) => identityMatchesDeviceRecord(identity, dev) && dev.revokedAtMs == null,
+  );
+}
+
+export function isStoredRelayIdentityRevokedInOverview(
+  identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
+  overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+): boolean {
+  const matched = collectOverviewDevices(overview).filter((dev) =>
+    identityMatchesDeviceRecord(identity, dev),
+  );
+  if (matched.length === 0) return false;
+  if (matched.some((dev) => dev.revokedAtMs == null)) return false;
+  return matched.some((dev) => dev.revokedAtMs != null);
+}
+
+export function isSessionDeviceMismatchRelayError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /\bSESSION_DEVICE_MISMATCH\b/i.test(msg);
+}
+
+export async function resolveStoredRelayIdentityForOverview(opts: {
+  existingV2: StoredRelayClientIdentity | null;
+  legacyV1?: StoredRelayClientIdentity | null;
+  overview?: RelayIdentityOverviewLike | RelayAccountOverview | null;
+  generateFresh: () => Promise<StoredRelayClientIdentity>;
+  persistV2: (identity: StoredRelayClientIdentity) => Promise<unknown>;
+}): Promise<StoredRelayClientIdentity> {
+  if (isValidStoredRelayIdentity(opts.existingV2)) {
+    if (!isStoredRelayIdentityRevokedInOverview(opts.existingV2, opts.overview)) {
+      return opts.existingV2;
+    }
+    const rotated = await opts.generateFresh();
+    await opts.persistV2(rotated);
+    return rotated;
+  }
+  if (
+    opts.overview &&
+    isValidStoredRelayIdentity(opts.legacyV1) &&
+    !isStoredRelayIdentityRevokedInOverview(opts.legacyV1, opts.overview) &&
+    hasActiveRelayIdentityInOverview(opts.legacyV1, opts.overview)
+  ) {
+    await opts.persistV2(opts.legacyV1);
+    return opts.legacyV1;
+  }
+  const created = await opts.generateFresh();
+  await opts.persistV2(created);
+  return created;
+}
+
+export async function authorizeRotatedRelayIdentity(opts: {
+  session: StoredRelayAccountSession;
+  controlPlaneUrl: string;
+  instances: readonly { instanceId: string; hasRelay?: boolean }[];
+  generateFresh: () => Promise<StoredRelayClientIdentity>;
+  persistV2: (identity: StoredRelayClientIdentity) => Promise<unknown>;
+  authorizeDevice: (instanceId: string, identity: StoredRelayClientIdentity) => Promise<unknown>;
+  logoutRemote: () => Promise<unknown>;
+  clearSession: () => Promise<unknown>;
+  isUnauthorizedError: (err: unknown) => boolean;
+  buildStatusFromSession: (session: StoredRelayAccountSession) => Promise<RelayAccountStatusView>;
+  buildSignedOutStatus: (identity: StoredRelayClientIdentity) => RelayAccountStatusView;
+}): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+  const fresh = await opts.generateFresh();
+  await opts.persistV2(fresh);
+  const relayInstances = opts.instances.filter((inst) => inst.hasRelay !== false);
+  let successCount = 0;
+  let lastError = '';
+  for (const inst of relayInstances) {
+    try {
+      await opts.authorizeDevice(inst.instanceId, fresh);
+      successCount += 1;
+    } catch (err) {
+      if (isSessionDeviceMismatchRelayError(err)) {
+        try {
+          await opts.logoutRemote();
+        // gate-degrade: best-effort remote logout before clearing local session after 403 SESSION_DEVICE_MISMATCH
+        } catch {
+          // ignore remote logout error while tearing down stale session
+        }
+        await opts.clearSession();
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          ok: false,
+          status: opts.buildSignedOutStatus(fresh),
+          error: msg,
+        };
+      }
+      if (opts.isUnauthorizedError(err)) {
+        throw err;
+      }
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  if (relayInstances.length > 0 && successCount === 0) {
+    return {
+      ok: false,
+      error: lastError || 'Relay device authorization failed',
+    };
+  }
+  const status = await opts.buildStatusFromSession(opts.session);
+  if (!status.loggedIn || status.error) {
+    return {
+      ok: false,
+      status,
+      error: status.error || 'Relay session unavailable',
+    };
+  }
+  return { ok: true, status };
+}

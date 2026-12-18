@@ -756,6 +756,11 @@ export function CloudSettingsPanel({
 
   const devices = relay.devices ?? [];
   const hasAnyOnlineInstance = relay.instances.some((inst) => inst.online ?? inst.activePopHealthy);
+  const gatewayDeviceIdentityError =
+    (snapshot.gateways ?? []).find(
+      (gw) => gw.status === 'auth_error' && isRelayDeviceIdentityError(gw.error),
+    )?.error || '';
+  const bannerError = panelError || relay.error || gatewayDeviceIdentityError;
 
   return (
     <div className="flex flex-col gap-6" data-testid="cloud-settings-panel">
@@ -843,10 +848,10 @@ export function CloudSettingsPanel({
           </div>
         ) : null}
 
-        {panelError || relay.error ? (
+        {bannerError ? (
           <div className="flex flex-col gap-2" data-testid="cloud-panel-error">
-            <p className="text-caption text-destructive">{panelError || relay.error}</p>
-            {isRelayDeviceIdentityError(panelError || relay.error) && actions.onRelayReauthorizeDevice ? (
+            <p className="text-caption text-destructive">{bannerError}</p>
+            {isRelayDeviceIdentityError(bannerError) && actions.onRelayReauthorizeDevice ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border-subtle bg-card px-3 py-2">
                 <p className="text-caption text-muted-foreground">
                   {t('settings.cloudDeviceIdentityConflictDesc')}
@@ -968,20 +973,34 @@ export function CloudSettingsPanel({
 
                     <div className="flex shrink-0 items-center gap-1">
                       {isAuthError && matchedGw ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          data-testid={`cloud-reauth-btn-${inst.instanceId}`}
-                          onClick={() => {
-                            setReauthInstanceId(isReauthing ? null : inst.instanceId);
-                            setReauthUsername(matchedGw.username ?? '');
-                            setReauthPassword('');
-                          }}
-                        >
-                          <KeyRound size={12} aria-hidden="true" />
-                          {t('settings.gatewayEnterCredentials')}
-                        </Button>
+                        isRelayDeviceIdentityError(matchedGw.error) && actions.onRelayReauthorizeDevice ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={Boolean(relay.busy)}
+                            data-testid="relay-reauthorize-device-btn"
+                            onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                          >
+                            <KeyRound size={12} aria-hidden="true" />
+                            {relay.busy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            data-testid={`cloud-reauth-btn-${inst.instanceId}`}
+                            onClick={() => {
+                              setReauthInstanceId(isReauthing ? null : inst.instanceId);
+                              setReauthUsername(matchedGw.username ?? '');
+                              setReauthPassword('');
+                            }}
+                          >
+                            <KeyRound size={12} aria-hidden="true" />
+                            {t('settings.gatewayEnterCredentials')}
+                          </Button>
+                        )
                       ) : null}
 
                       {!isConnected && actions.onRelayConnectInstance ? (

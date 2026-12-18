@@ -276,7 +276,9 @@ export function MobileSettingsPage({
       ? t('mobile.settings.statusConnected')
       : snapshot.gateway.status === 'connecting'
         ? t('mobile.settings.statusConnecting')
-        : t('mobile.settings.statusDisconnected');
+        : snapshot.gateway.status === 'auth_error'
+          ? t('settings.gatewayStatusAuthError')
+          : t('mobile.settings.statusDisconnected');
 
   const providersCount = snapshot.providerViews.status === 'ready' ? snapshot.providerViews.data.length : 0;
   const activeProjects =
@@ -632,6 +634,8 @@ export function MobileSettingsPage({
         selectedGatewayId={snapshot.selectedGatewayId}
         onConnectGateway={settingsActions.onConnectGatewayInstance}
         onToggleGatewayEnabled={settingsActions.onToggleGatewayEnabled}
+        onRelayReauthorizeDevice={settingsActions.onRelayReauthorizeDevice}
+        relayBusy={Boolean(snapshot.relayAccount?.busy)}
         onOpenGatewaySettings={() => onSelectSubpage('gateway')}
         density="mobile"
       >

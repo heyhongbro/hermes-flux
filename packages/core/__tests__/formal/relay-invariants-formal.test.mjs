@@ -7,6 +7,7 @@ import {
   buildRelaySyntheticOrigin,
   classifyConnectionError,
   isLoopbackGatewayUrl,
+  isRelayDeviceIdentityError,
   isRelaySessionDisplacedError,
   mergeSessionEventsSince,
   parseRelaySyntheticOrigin,
@@ -71,6 +72,27 @@ test('Formal invariant (INV-CONN-01): Relay token expiry vs Gateway/Revoked 401 
       fc.constantFrom('DEVICE_REVOKED', 'HTTP 401 Unauthorized', 'forbidden'),
       (authMsg) => {
         assert.equal(classifyConnectionError(authMsg, 401), 'auth');
+      },
+    ),
+  );
+  fc.assert(
+    fc.property(
+      fc.constantFrom(
+        'UNAUTHORIZED_CLIENT',
+        'DEVICE_ID_CONFLICT',
+        'PUBKEY_REVOKED',
+        'SESSION_DEVICE_MISMATCH',
+        'DEVICE_NOT_AUTHORIZED',
+        'DEVICE_PUBKEY_MISMATCH',
+        'DEVICE_REVOKED',
+        'RELAY_NOT_ENROLLED',
+      ),
+      fc.constantFrom('', 'CONNECT_FAILED: ', 'HTTP 409: '),
+      fc.boolean(),
+      (code, prefix, lowerCase) => {
+        const raw = `${prefix}${lowerCase ? code.toLowerCase() : code}`;
+        assert.equal(isRelayDeviceIdentityError(raw), true);
+        assert.equal(classifyConnectionError(raw), 'auth');
       },
     ),
   );

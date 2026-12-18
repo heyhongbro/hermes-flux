@@ -397,6 +397,7 @@ test('HermesGatewayClient Resilience - Dual-Channel Fallback', async (t) => {
     for (const [code, reason] of [
       [4009, 'SESSION_DISPLACED'],
       [4003, 'DEVICE_REVOKED'],
+      [1006, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT'],
     ]) {
       let openCount = 0;
       let sockRef = null;
@@ -421,8 +422,94 @@ test('HermesGatewayClient Resilience - Dual-Channel Fallback', async (t) => {
       assert.equal(openCount, 1);
       sockRef.readyState = 3;
       sockRef.onclose?.({ code, reason });
-      assert.equal(client.fsm.getState(), 'DISCONNECTED', `close ${code} must stop in DISCONNECTED without scheduling RECONNECTING`);
+      assert.equal(client.fsm.getState(), 'DISCONNECTED', `close ${code} (${reason}) must stop in DISCONNECTED without scheduling RECONNECTING`);
       assert.equal(client.reconnectTimer, null);
     }
+  });
+
+  await t.test('RelayTunnelClient.openRpcSocket propagates CONNECT_FAILED: UNAUTHORIZED_CLIENT in onclose reason', async () => {
+    const {
+      RelayTunnelClient,
+      decodeTunnelFrame,
+      encodeTunnelFrame,
+      generateX25519KeyPairRaw,
+    } = await import('../../dist/index.js');
+    const clientKp = await generateX25519KeyPairRaw();
+    const gwKp = await generateX25519KeyPairRaw();
+    const tunnelClient = new RelayTunnelClient({
+      instanceId: 'inst_unauth_open',
+      popWsUrl: 'ws://mock.pop/ws',
+      popTicket: Uint8Array.of(1),
+      clientPrivKey: clientKp.privateKeyRaw,
+      clientPubKey: clientKp.publicKeyRaw,
+      gwPubKey: gwKp.publicKeyRaw,
+      transportFactory: () => {
+        let onOpen = () => {};
+        let onMsg = () => {};
+        let onClose = () => {};
+        return {
+          sendBinary: (raw) => {
+            const tf = decodeTunnelFrame(raw);
+            if (tf.body?.kind === 'authHello') {
+              queueMicrotask(() =>
+                onMsg(encodeTunnelFrame({
+                  version: 1,
+                  clientId: 'c1',
+                  transportEpoch: 0,
+                  body: { kind: 'authAck', value: { ok: true, popId: 'pop-1', errorCode: '' } },
+                })),
+              );
+            } else if (tf.body?.kind === 'connectReq') {
+              queueMicrotask(() =>
+                onMsg(encodeTunnelFrame({
+                  version: 1,
+                  clientId: 'c1',
+                  transportEpoch: 0,
+                  body: { kind: 'connectAck', value: { ok: false, errorCode: 'UNAUTHORIZED_CLIENT' } },
+                })),
+              );
+            }
+          },
+          close: () => {
+            onClose(1000, 'closed');
+          },
+          onOpen: (cb) => { onOpen = cb; queueMicrotask(() => onOpen()); return () => {}; },
+          onBinaryMessage: (cb) => { onMsg = cb; return () => {}; },
+          onClose: (cb) => { onClose = cb; return () => {}; },
+          onError: () => () => {},
+        };
+      },
+    });
+    const sock = tunnelClient.openRpcSocket('/api/ws', '');
+    const closeEv = await new Promise((resolve) => {
+      sock.onclose = (ev) => resolve(ev);
+    });
+    assert.equal(closeEv?.code, 1006);
+    assert.match(String(closeEv?.reason || ''), /CONNECT_FAILED:\s*UNAUTHORIZED_CLIENT/);
+
+    const emptyErrTunnel = new RelayTunnelClient({
+      instanceId: 'inst_empty_err',
+      popWsUrl: 'ws://mock.pop/ws',
+      popTicket: Uint8Array.of(1),
+      clientPrivKey: clientKp.privateKeyRaw,
+      clientPubKey: clientKp.publicKeyRaw,
+      gwPubKey: gwKp.publicKeyRaw,
+      transportFactory: () => ({
+        sendBinary: () => {},
+        close: () => {},
+        onOpen: () => () => {},
+        onBinaryMessage: () => () => {},
+        onClose: () => () => {},
+        onError: (cb) => {
+          queueMicrotask(() => cb(''));
+          return () => {};
+        },
+      }),
+    });
+    const sockEmpty = emptyErrTunnel.openRpcSocket('/api/ws', '');
+    const emptyClose = await new Promise((resolve) => {
+      sockEmpty.onclose = (ev) => resolve(ev);
+    });
+    assert.deepEqual(emptyClose, {});
   });
 });

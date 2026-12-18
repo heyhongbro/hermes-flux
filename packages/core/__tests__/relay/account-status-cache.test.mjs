@@ -218,3 +218,232 @@ test('buildCachedRelayAccountStatus, buildOfflineRelayAccountStatus, and buildRe
   assert.equal(offline.instances.length, 1);
   assert.equal(offline.error, 'network down');
 });
+
+test('TC-RLY-U-06: core deviceIdentity helpers handle instances[*].devices revocation, partial revoke, v1 guard, and reauthorize error branches', async () => {
+  const core = await import('../../dist/index.js');
+  assert.equal(typeof core.resolveStoredRelayIdentityForOverview, 'function');
+  assert.equal(typeof core.authorizeRotatedRelayIdentity, 'function');
+  assert.equal(typeof core.isStoredRelayIdentityRevokedInOverview, 'function');
+  assert.equal(typeof core.hasActiveRelayIdentityInOverview, 'function');
+  assert.equal(typeof core.isSessionDeviceMismatchRelayError, 'function');
+  assert.equal(typeof core.isValidStoredRelayIdentity, 'function');
+
+  const v2Old = { deviceId: 'aa'.repeat(12), privKeyHex: '11'.repeat(32), pubKeyHex: '22'.repeat(32) };
+  const v1Legacy = { deviceId: 'bb'.repeat(12), privKeyHex: '33'.repeat(32), pubKeyHex: '44'.repeat(32) };
+  const rotated = { deviceId: 'cc'.repeat(12), privKeyHex: '55'.repeat(32), pubKeyHex: '66'.repeat(32) };
+  assert.equal(core.isValidStoredRelayIdentity(v2Old), true);
+  assert.equal(core.isValidStoredRelayIdentity({ deviceId: 'short' }), false);
+
+  // 1) Revoked in overview.devices -> rotates
+  let persisted = null;
+  const ovTopRev = {
+    devices: [{ deviceId: v2Old.deviceId, clientPubKeyHex: v2Old.pubKeyHex, revokedAtMs: 1000 }],
+    instances: [],
+  };
+  assert.equal(core.isStoredRelayIdentityRevokedInOverview(v2Old, ovTopRev), true);
+  const r1 = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: v2Old,
+    legacyV1: null,
+    overview: ovTopRev,
+    generateFresh: async () => rotated,
+    persistV2: async (id) => { persisted = id; },
+  });
+  assert.deepEqual(r1, rotated);
+  assert.deepEqual(persisted, rotated);
+
+  // 2) Revoked ONLY in overview.instances[*].devices (real Control Plane shape where top-level devices is filtered to active-only)
+  persisted = null;
+  const ovInstRev = {
+    devices: [],
+    instances: [{
+      devices: [{ deviceId: 'other_id', clientPubKeyHex: v2Old.pubKeyHex.toUpperCase(), revokedAtMs: 2000 }],
+    }],
+  };
+  assert.equal(core.isStoredRelayIdentityRevokedInOverview(v2Old, ovInstRev), true);
+  const r2 = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: v2Old,
+    legacyV1: null,
+    overview: ovInstRev,
+    generateFresh: async () => rotated,
+    persistV2: async (id) => { persisted = id; },
+  });
+  assert.deepEqual(r2, rotated);
+
+  // 3) Partial revoke (revoked on inst_1, active on inst_2) -> preserves v2Old
+  persisted = null;
+  const ovPartial = {
+    devices: [],
+    instances: [
+      { devices: [{ deviceId: v2Old.deviceId, clientPubKeyHex: v2Old.pubKeyHex, revokedAtMs: 3000 }] },
+      { devices: [{ deviceId: v2Old.deviceId, clientPubKeyHex: v2Old.pubKeyHex, revokedAtMs: null }] },
+    ],
+  };
+  assert.equal(core.hasActiveRelayIdentityInOverview(v2Old, ovPartial), true);
+  assert.equal(core.isStoredRelayIdentityRevokedInOverview(v2Old, ovPartial), false);
+  const r3 = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: v2Old,
+    legacyV1: null,
+    overview: ovPartial,
+    generateFresh: async () => rotated,
+    persistV2: async (id) => { persisted = id; },
+  });
+  assert.deepEqual(r3, v2Old);
+  assert.equal(persisted, null);
+
+  // 4) Unseen new device -> preserves v2Old
+  const r4 = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: v2Old,
+    legacyV1: null,
+    overview: { devices: [], instances: [{ devices: [] }] },
+    generateFresh: async () => rotated,
+    persistV2: async (id) => { persisted = id; },
+  });
+  assert.deepEqual(r4, v2Old);
+
+  // 5) Legacy v1: active in instances[*].devices migrates; revoked rejects migration
+  const r5Active = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: null,
+    legacyV1: v1Legacy,
+    overview: { devices: [], instances: [{ devices: [{ deviceId: v1Legacy.deviceId, clientPubKeyHex: v1Legacy.pubKeyHex, revokedAtMs: null }] }] },
+    generateFresh: async () => rotated,
+    persistV2: async (id) => { persisted = id; },
+  });
+  assert.deepEqual(r5Active, v1Legacy);
+  const r5Rev = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: null,
+    legacyV1: v1Legacy,
+    overview: { devices: [], instances: [{ devices: [{ deviceId: v1Legacy.deviceId, clientPubKeyHex: v1Legacy.pubKeyHex, revokedAtMs: 55 }] }] },
+    generateFresh: async () => rotated,
+    persistV2: async (id) => { persisted = id; },
+  });
+  assert.deepEqual(r5Rev, rotated);
+
+  // 6) authorizeRotatedRelayIdentity error branches
+  assert.equal(core.isSessionDeviceMismatchRelayError(new Error('HTTP 403: SESSION_DEVICE_MISMATCH')), true);
+  assert.equal(core.isSessionDeviceMismatchRelayError(new Error('HTTP 403: FORBIDDEN')), false);
+
+  const baseOpts = () => ({
+    session: SESSION,
+    controlPlaneUrl: SESSION.controlPlaneUrl,
+    instances: [{ instanceId: 'inst_1', hasRelay: true }, { instanceId: 'inst_direct', hasRelay: false }],
+    generateFresh: async () => rotated,
+    persistV2: async () => {},
+    authorizeDevice: async () => {},
+    logoutRemote: async () => {},
+    clearSession: async () => {},
+    isUnauthorizedError: (err) => Boolean(err && err.status === 401),
+    buildStatusFromSession: async () => buildCachedRelayAccountStatus({ session: SESSION, identity: rotated, cache: null, defaultControlPlaneUrl: SESSION.controlPlaneUrl }),
+    buildSignedOutStatus: (id) => buildCachedRelayAccountStatus({ session: null, identity: id, cache: null, defaultControlPlaneUrl: SESSION.controlPlaneUrl }),
+  });
+
+  // Partial success returns ok: true
+  const pOk = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    instances: [{ instanceId: 'inst_1', hasRelay: true }, { instanceId: 'inst_2', hasRelay: true }],
+    authorizeDevice: async (instId) => {
+      if (instId === 'inst_1') throw new Error('HTTP 500');
+    },
+  });
+  assert.equal(pOk.ok, true);
+
+  // All relay instances failing returns ok: false
+  const allFail = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    authorizeDevice: async () => { throw new Error('HTTP 500: boom'); },
+  });
+  assert.equal(allFail.ok, false);
+  assert.match(allFail.error || '', /HTTP 500/);
+
+  // 403 SESSION_DEVICE_MISMATCH calls logoutRemote + clearSession and returns signedOutStatus with rotated identity preserved
+  let loggedOut = 0;
+  let cleared = 0;
+  const mismatch = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    authorizeDevice: async () => { throw new Error('HTTP 403: SESSION_DEVICE_MISMATCH'); },
+    logoutRemote: async () => { loggedOut += 1; },
+    clearSession: async () => { cleared += 1; },
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(loggedOut, 1);
+  assert.equal(cleared, 1);
+  assert.equal(mismatch.status?.loggedIn, false);
+  assert.equal(mismatch.status?.deviceId, rotated.deviceId);
+  assert.match(mismatch.error || '', /SESSION_DEVICE_MISMATCH/);
+
+  // 401 throws to outer handleAuthMutationError
+  await assert.rejects(
+    () => core.authorizeRotatedRelayIdentity({
+      ...baseOpts(),
+      authorizeDevice: async () => { throw Object.assign(new Error('HTTP 401'), { status: 401 }); },
+    }),
+    /401/,
+  );
+
+  // buildStatusFromSession returning loggedIn: false / error -> ok: false (both explicit error and empty error fallback)
+  const postAuthErr = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    buildStatusFromSession: async () => ({
+      ...buildCachedRelayAccountStatus({ session: null, identity: rotated, cache: null, defaultControlPlaneUrl: SESSION.controlPlaneUrl }),
+      error: 'Session invalidated',
+    }),
+  });
+  assert.equal(postAuthErr.ok, false);
+  assert.match(postAuthErr.error || '', /Session invalidated/);
+
+  const postAuthNoErrMsg = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    instances: [],
+    buildStatusFromSession: async () =>
+      buildCachedRelayAccountStatus({ session: null, identity: rotated, cache: null, defaultControlPlaneUrl: SESSION.controlPlaneUrl }),
+  });
+  assert.equal(postAuthNoErrMsg.ok, false);
+  assert.equal(postAuthNoErrMsg.error, 'Relay session unavailable');
+
+  // Edge branches: collectOverviewDevices empty/null/dup, missing record fields, raw string mismatch + logout failure, and empty authorizeDevice rejection
+  assert.deepEqual(core.collectOverviewDevices(null), []);
+  assert.deepEqual(
+    core.collectOverviewDevices({
+      devices: [null, { deviceId: '', clientPubKeyHex: '' }, { deviceId: 'ee'.repeat(12), clientPubKeyHex: null }],
+      instances: [
+        { devices: 'bad' },
+        {
+          devices: [
+            { deviceId: v2Old.deviceId, clientPubKeyHex: v2Old.pubKeyHex, revokedAtMs: null },
+            { deviceId: v2Old.deviceId, clientPubKeyHex: v2Old.pubKeyHex, revokedAtMs: null },
+          ],
+        },
+      ],
+    }).length,
+    2,
+  );
+  assert.equal(
+    core.hasActiveRelayIdentityInOverview(v2Old, { devices: [{ deviceId: null, clientPubKeyHex: null, revokedAtMs: null }] }),
+    false,
+  );
+  assert.equal(core.isSessionDeviceMismatchRelayError('SESSION_DEVICE_MISMATCH'), true);
+  assert.equal(core.isSessionDeviceMismatchRelayError(undefined), false);
+
+  const rMissingOverview = await core.resolveStoredRelayIdentityForOverview({
+    existingV2: null,
+    legacyV1: v1Legacy,
+    overview: undefined,
+    generateFresh: async () => rotated,
+    persistV2: async () => {},
+  });
+  assert.deepEqual(rMissingOverview, rotated);
+
+  const rawMismatch = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    authorizeDevice: async () => { throw 'SESSION_DEVICE_MISMATCH'; },
+    logoutRemote: async () => { throw new Error('logout timeout'); },
+  });
+  assert.equal(rawMismatch.ok, false);
+  assert.equal(rawMismatch.error, 'SESSION_DEVICE_MISMATCH');
+
+  const emptyThrow = await core.authorizeRotatedRelayIdentity({
+    ...baseOpts(),
+    authorizeDevice: async () => { throw ''; },
+  });
+  assert.equal(emptyThrow.ok, false);
+  assert.equal(emptyThrow.error, 'Relay device authorization failed');
+});
