@@ -806,6 +806,7 @@ export class RelayTunnelClient {
     let readyState: number = RPC_SOCKET_READY_STATE.CONNECTING;
     let streamId = -1;
     let closedByPeer = false;
+    let connectSucceeded = false;
     const emitClose = (code?: number, reason?: string): void => {
       const effectiveCode =
         code !== undefined
@@ -875,6 +876,7 @@ export class RelayTunnelClient {
 
     void this.connect()
       .then(() => {
+        connectSucceeded = true;
         const mux = this.mux;
         if (!mux) throw new Error('Relay tunnel disconnected');
         streamId = mux.allocateStream({
@@ -916,10 +918,15 @@ export class RelayTunnelClient {
           { syn: true },
         );
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         readyState = RPC_SOCKET_READY_STATE.CLOSED;
-        socket.onerror?.({} as RpcSocketEventInput);
-        emitClose();
+        const reason = err instanceof Error ? err.message : String(err ?? '');
+        socket.onerror?.((reason ? { message: reason } : {}) as RpcSocketEventInput);
+        if (connectSucceeded || this.displaced || this.revoked || this.lastCloseCode !== undefined) {
+          emitClose();
+        } else {
+          emitClose(reason ? 1006 : undefined, reason || undefined);
+        }
       });
 
     return socket;

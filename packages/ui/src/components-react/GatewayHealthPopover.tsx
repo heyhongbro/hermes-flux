@@ -20,6 +20,7 @@
 import * as React from 'react';
 import {
   formatPluginVersionOrRef,
+  isRelayDeviceIdentityError,
   type GatewayRouteKind,
   type TitlebarConnectionStatus,
 } from '@hermes-flux/core';
@@ -224,7 +225,9 @@ export function GatewayHealthPopover({
                               }
                             }}
                           >
-                            {t('settings.gatewayEnterCredentials')}
+                            {isRelayDeviceIdentityError(item.reason)
+                              ? t('settings.cloudDeviceReauthorizeBtn')
+                              : t('settings.gatewayEnterCredentials')}
                           </Button>
                         )
                         : onReconnectGateway && (

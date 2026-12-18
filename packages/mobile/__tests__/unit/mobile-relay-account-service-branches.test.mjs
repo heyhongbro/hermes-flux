@@ -17,6 +17,7 @@ import {
   YAMUX_TYPE_DATA,
 } from '@hermes-flux/core';
 import {
+  createCapacitorPlatformBridge,
   createMobileOtpChallengeSolver,
   createMobileRelayAccountService,
   createMobileRelayBridge,
@@ -1139,4 +1140,208 @@ test('mobileRelayAccountService covers bundled RelayAccountError 401, null plugi
     cfg,
   });
   assert.deepEqual(await rtConn.ensureRelayConnected(buildRelaySyntheticOrigin('inst_ensure')), { ok: true });
+});
+
+test('TC-RLY-U-05 & TC-RLY-U-08: mobileRelayAccountService & capacitor-bridge handle revoked rotation, UNAUTHORIZED_CLIENT authError, SESSION_DEVICE_MISMATCH, and 500 failure', async () => {
+  const gwKp = await generateX25519KeyPairRaw();
+  const gwHex = bytesToHex(gwKp.publicKeyRaw);
+  const store = createMemorySecretStore();
+  let instancesMode = 'active';
+  let authMode = 'ok';
+  let logoutCalls = 0;
+  const authHistory = [];
+
+  const mockClient = createMockAccountClient({
+    async logout() {
+      logoutCalls += 1;
+      return { ok: true };
+    },
+    async getMe() {
+      const storedRaw = await store.getSecret('relay:client-identity:v2:u_1');
+      const stored = storedRaw ? JSON.parse(storedRaw) : null;
+      const devEntry = (instId, revokedAtMs) => ({
+        deviceId: stored?.deviceId ?? 'dev_missing',
+        userId: 'u_1',
+        instanceId: instId,
+        clientPubKeyHex: stored?.pubKeyHex ?? '00'.repeat(32),
+        label: 'MobilePixel',
+        revokedAtMs,
+        revocationEpoch: revokedAtMs ? 1 : 0,
+      });
+      if (instancesMode === 'inst-revoked') {
+        return {
+          ok: true,
+          user: { userId: 'u_1', email: 'a@b.com', displayName: 'Alice', policyId: 'p', disabled: false, hasPassword: true, createdAtMs: 1 },
+          quotaPolicy: {},
+          usage: { monthlyBytes: 0, limitBytes: 1000 },
+          instances: [{ instanceId: 'inst_m1', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: [devEntry('inst_m1', 5000)] }],
+          devices: [],
+        };
+      }
+      if (instancesMode === 'partial-revoked') {
+        return {
+          ok: true,
+          user: { userId: 'u_1', email: 'a@b.com', displayName: 'Alice', policyId: 'p', disabled: false, hasPassword: true, createdAtMs: 1 },
+          quotaPolicy: {},
+          usage: { monthlyBytes: 0, limitBytes: 1000 },
+          instances: [
+            { instanceId: 'inst_m1', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: [devEntry('inst_m1', 5000)] },
+            { instanceId: 'inst_m2', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: [devEntry('inst_m2', null)] },
+          ],
+          devices: [],
+        };
+      }
+      return {
+        ok: true,
+        user: { userId: 'u_1', email: 'a@b.com', displayName: 'Alice', policyId: 'p', disabled: false, hasPassword: true, createdAtMs: 1 },
+        quotaPolicy: {},
+        usage: { monthlyBytes: 0, limitBytes: 1000 },
+        instances: [{ instanceId: 'inst_m1', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: stored ? [devEntry('inst_m1', null)] : [] }],
+        devices: stored ? [devEntry('inst_m1', null)] : [],
+      };
+    },
+    async authorizeDevice(input) {
+      authHistory.push({ ...input });
+      if (authMode === 'mismatch') {
+        throw new RelayAccountError('HTTP 403: SESSION_DEVICE_MISMATCH', 403, 'SESSION_DEVICE_MISMATCH');
+      }
+      if (authMode === '500') {
+        throw new RelayAccountError('HTTP 500: server error', 500, 'INTERNAL_ERROR');
+      }
+      if (authMode === '401') {
+        throw new RelayAccountError('HTTP 401: Unauthorized', 401, 'UNAUTHORIZED');
+      }
+      return { ok: true, device: { deviceId: input.deviceId, userId: 'u_1', instanceId: input.instanceId, clientPubKeyHex: input.clientPubKeyHex, label: 'MobilePixel', revokedAtMs: null, revocationEpoch: 0 } };
+    },
+  });
+
+  const svc = createMobileRelayAccountService({
+    relayBridge: {
+      manager: { getClient: () => null, disposeSession: () => false, clearPinnedGwKey: () => {} },
+      registerSession: () => ({
+        isConnected: () => false,
+        connect: async () => {
+          throw new Error('CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+        },
+        dispose: () => {},
+      }),
+      isRelayUrl: () => true,
+      disposeAll: () => {},
+    },
+    secretStore: store,
+    accountClient: mockClient,
+    deviceLabel: 'Pixel (Android)',
+    platform: 'android',
+    appVersion: '1.2.3',
+    osMajor: '14',
+  });
+
+  const l1 = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.com', password: 'pw' });
+  const d1 = l1.status?.deviceId;
+  assert.match(String(d1 || ''), /^[0-9a-f]{24}$/);
+
+  // Partial revoke keeps d1
+  instancesMode = 'partial-revoked';
+  assert.equal((await svc.getStatus()).deviceId, d1);
+
+  // Revoked in instances[*].devices rotates after logout + login
+  await svc.logout();
+  instancesMode = 'inst-revoked';
+  const l2 = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.com', password: 'pw' });
+  const d2 = l2.status?.deviceId;
+  assert.notEqual(d2, d1);
+
+  // connectInstance does not auto-rotate on UNAUTHORIZED_CLIENT
+  instancesMode = 'active';
+  const cFail = await svc.connectInstance({ instanceId: 'inst_m1' });
+  assert.equal(cFail.ok, false);
+  assert.match(cFail.error || '', /UNAUTHORIZED_CLIENT/);
+  assert.equal(JSON.parse(await store.getSecret('relay:client-identity:v2:u_1')).deviceId, d2);
+
+  // 500 across all instances -> ok: false
+  authMode = '500';
+  const f500 = await svc.reauthorizeThisDevice();
+  assert.equal(f500.ok, false);
+
+  // 403 SESSION_DEVICE_MISMATCH -> logout, clears session, preserves rotated v2, returns signed-out status
+  authMode = 'mismatch';
+  const logBefore = logoutCalls;
+  const mismatch = await svc.reauthorizeThisDevice();
+  assert.equal(mismatch.ok, false);
+  assert.equal(logoutCalls, logBefore + 1);
+  assert.equal(await store.getSecret('relay:account-session:v1'), null);
+  const rotatedD3 = JSON.parse(await store.getSecret('relay:client-identity:v2:u_1')).deviceId;
+  assert.notEqual(rotatedD3, d2);
+  assert.equal(mismatch.status?.loggedIn, false);
+  assert.equal(mismatch.status?.deviceId, rotatedD3);
+
+  // Re-login reuses rotatedD3
+  authMode = 'ok';
+  authHistory.length = 0;
+  await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.com', password: 'pw' });
+  await svc.connectInstance({ instanceId: 'inst_m1' });
+  assert.equal(authHistory.at(-1)?.deviceId, rotatedD3);
+
+  // 401 on mutation returns signedOutStatus
+  authMode = '401';
+  const err401 = await svc.reauthorizeThisDevice();
+  assert.equal(err401.ok, false);
+  assert.equal(err401.status?.loggedIn, false);
+
+  // TC-RLY-U-05 Mobile capacitor-bridge authenticateGateway sets authError=true on UNAUTHORIZED_CLIENT, leaves non-auth timeout unflagged
+  const fsApi = createMemoryFilesystem({
+    'relay-secrets.json': JSON.stringify({
+      'relay:account-session:v1': JSON.stringify({
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        sessionToken: 'tok_bridge',
+        userId: 'u_1',
+        email: 'a@b.com',
+        displayName: 'Alice',
+        policyId: 'p',
+        expiresAtMs: Date.now() + 60_000,
+      }),
+    }),
+  });
+  let connectErrMsg = 'CONNECT_FAILED: UNAUTHORIZED_CLIENT';
+  const bridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    filesystem: fsApi,
+    relayAccountClient: createMockAccountClient({
+      async getMe() {
+        return {
+          ok: true,
+          user: { userId: 'u_1', email: 'a@b.com', displayName: 'Alice', policyId: 'p', disabled: false, hasPassword: true, createdAtMs: 1 },
+          quotaPolicy: {},
+          usage: { monthlyBytes: 0, limitBytes: 1000 },
+          instances: [{ instanceId: 'inst_mb', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: [] }],
+          devices: [],
+        };
+      },
+    }),
+    relayTransportFactory: () => ({
+      sendBinary: () => {},
+      close: () => {},
+      onOpen: () => () => {},
+      onBinaryMessage: () => () => {},
+      onClose: () => () => {},
+      onError: (cb) => {
+        queueMicrotask(() => cb(new Error(connectErrMsg)));
+        return () => {};
+      },
+    }),
+  });
+  const mbUnauth = await bridge.authenticateGateway({ url: buildRelaySyntheticOrigin('inst_mb') });
+  assert.equal(mbUnauth.ok, false);
+  assert.equal(mbUnauth.authError, true);
+  assert.match(mbUnauth.message || '', /UNAUTHORIZED_CLIENT/);
+
+  connectErrMsg = 'Relay connect timed out after 10000ms';
+  const mbTimeout = await bridge.authenticateGateway({ url: buildRelaySyntheticOrigin('inst_mb') });
+  assert.equal(mbTimeout.ok, false);
+  assert.notEqual(mbTimeout.authError, true);
+
+  connectErrMsg = '';
+  const mbEmpty = await bridge.authenticateGateway({ url: buildRelaySyntheticOrigin('inst_mb') });
+  assert.equal(mbEmpty.ok, false);
+  assert.equal(mbEmpty.message, 'Relay 隧道连接失败');
 });

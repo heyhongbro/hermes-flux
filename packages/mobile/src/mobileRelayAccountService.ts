@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, type Filesystem } from '@capacitor/filesystem';
 import {
+  authorizeRotatedRelayIdentity,
   base64ToBytes,
   buildCachedRelayAccountStatus,
   buildOfflineRelayAccountStatus,
@@ -13,6 +14,7 @@ import {
   generateX25519KeyPairRaw,
   getRelayRawSetCookieHeaders,
   hexToBytes,
+  isValidStoredRelayIdentity,
   normalizeControlPlaneUrl,
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
@@ -20,6 +22,7 @@ import {
   parseRelaySyntheticOrigin,
   RELAY_ACCOUNT_CACHE_SECRET_KEY,
   RelayAccountError,
+  resolveStoredRelayIdentityForOverview,
   serializeRelayAccountCache,
   type BinaryWsTransportFactory,
   type GatewayEndpointConfig,
@@ -507,45 +510,25 @@ export function createMobileRelayAccountService(deps: {
     };
   }
 
-  function isValidStoredIdentity(candidate: StoredClientIdentity | null): candidate is StoredClientIdentity {
-    return Boolean(
-      candidate &&
-        typeof candidate.deviceId === 'string' &&
-        candidate.deviceId.trim().length > 0 &&
-        typeof candidate.privKeyHex === 'string' &&
-        candidate.privKeyHex.length === 64 &&
-        typeof candidate.pubKeyHex === 'string' &&
-        candidate.pubKeyHex.length === 64,
-    );
-  }
-
   async function ensureClientIdentityForUser(
     userId: string,
-    overview?: { devices?: readonly { deviceId: string; clientPubKeyHex: string; revokedAtMs: number | null }[] },
+    overview?: {
+      devices?: readonly { deviceId: string; clientPubKeyHex: string; revokedAtMs: number | null }[];
+      instances?: readonly { devices?: readonly { deviceId: string; clientPubKeyHex: string; revokedAtMs: number | null }[] }[];
+    },
   ): Promise<StoredClientIdentity> {
     const v2Key = `${RELAY_IDENTITY_V2_PREFIX}${userId}`;
     const existingV2 = parseJsonSafe<StoredClientIdentity>(await deps.secretStore.getSecret(v2Key));
-    if (isValidStoredIdentity(existingV2)) {
-      return existingV2;
-    }
-    if (overview && Array.isArray(overview.devices)) {
-      const legacyV1 = parseJsonSafe<StoredClientIdentity>(await deps.secretStore.getSecret(RELAY_IDENTITY_SECRET_KEY));
-      if (isValidStoredIdentity(legacyV1)) {
-        const legacyPub = legacyV1.pubKeyHex.trim().toLowerCase();
-        const ownsLegacyActive = overview.devices.some(
-          (d) =>
-            d.revokedAtMs === null &&
-            (d.deviceId === legacyV1.deviceId || d.clientPubKeyHex.trim().toLowerCase() === legacyPub),
-        );
-        if (ownsLegacyActive) {
-          await deps.secretStore.setSecret(v2Key, JSON.stringify(legacyV1));
-          return legacyV1;
-        }
-      }
-    }
-    const created = await generateFreshIdentity();
-    await deps.secretStore.setSecret(v2Key, JSON.stringify(created));
-    return created;
+    const legacyV1 = isValidStoredRelayIdentity(existingV2)
+      ? null
+      : parseJsonSafe<StoredClientIdentity>(await deps.secretStore.getSecret(RELAY_IDENTITY_SECRET_KEY));
+    return resolveStoredRelayIdentityForOverview({
+      existingV2,
+      legacyV1,
+      overview,
+      generateFresh: generateFreshIdentity,
+      persistV2: (id) => deps.secretStore.setSecret(v2Key, JSON.stringify(id)),
+    });
   }
 
   async function readIdentityIfPresentForUser(userId?: string): Promise<StoredClientIdentity> {
@@ -553,7 +536,7 @@ export function createMobileRelayAccountService(deps: {
     const existingV2 = parseJsonSafe<StoredClientIdentity>(
       await deps.secretStore.getSecret(`${RELAY_IDENTITY_V2_PREFIX}${userId}`),
     );
-    return isValidStoredIdentity(existingV2) ? existingV2 : EMPTY_LOGGED_OUT_IDENTITY;
+    return isValidStoredRelayIdentity(existingV2) ? existingV2 : EMPTY_LOGGED_OUT_IDENTITY;
   }
 
   async function readStoredSession(): Promise<StoredAccountSession | null> {
@@ -769,29 +752,34 @@ export function createMobileRelayAccountService(deps: {
     }
   }
 
-  async function handleAuthMutationError(err: unknown): Promise<{ ok: false; error: string }> {
+  async function handleAuthMutationError(
+    err: unknown,
+    controlPlaneUrl = DEFAULT_RELAY_CONTROL_PLANE_URL,
+  ): Promise<{ ok: false; status?: RelayAccountStatusView; error: string }> {
+    let status: RelayAccountStatusView | undefined;
     if (isUnauthorizedRelayError(err)) {
       await clearStoredSession();
+      status = buildCachedRelayAccountStatus({
+        session: null,
+        identity: EMPTY_LOGGED_OUT_IDENTITY,
+        cache: null,
+        defaultControlPlaneUrl: controlPlaneUrl,
+      });
     }
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    };
+    return { ok: false, ...(status ? { status } : {}), error: err instanceof Error ? err.message : String(err) };
   }
 
   async function runAuthenticatedStatusMutation(
     mutate: (session: StoredAccountSession) => Promise<void>,
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
     const session = await readStoredSession();
-    if (!session) {
-      return { ok: false, error: 'Relay account not logged in' };
-    }
+    if (!session) return { ok: false, error: 'Relay account not logged in' };
     try {
       await mutate(session);
       const status = await buildStatusFromSession(session);
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     } catch (err) {
-      return handleAuthMutationError(err);
+      return handleAuthMutationError(err, session.controlPlaneUrl);
     }
   }
 
@@ -910,7 +898,7 @@ export function createMobileRelayAccountService(deps: {
           ttlSec: res.ttlSec,
         };
       } catch (err) {
-        return handleAuthMutationError(err);
+        return handleAuthMutationError(err, session.controlPlaneUrl);
       }
     },
 
@@ -955,7 +943,7 @@ export function createMobileRelayAccountService(deps: {
         const status = await buildStatusFromSession(session);
         return { ok: true, instanceId: upserted.instanceId, status };
       } catch (err) {
-        return handleAuthMutationError(err);
+        return handleAuthMutationError(err, session.controlPlaneUrl);
       }
     },
 
@@ -1014,35 +1002,28 @@ export function createMobileRelayAccountService(deps: {
       connectingByInstance.clear();
       deps.relayBridge.disposeAll();
       try {
-        const fresh = await generateFreshIdentity();
-        await deps.secretStore.setSecret(
-          `${RELAY_IDENTITY_V2_PREFIX}${session.userId}`,
-          JSON.stringify(fresh),
-        );
-        const me = await accountClient.getMe({
+        const me = await accountClient.getMe({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken });
+        return await authorizeRotatedRelayIdentity({
+          session,
           controlPlaneUrl: session.controlPlaneUrl,
-          sessionToken: session.sessionToken,
+          instances: me.instances,
+          generateFresh: generateFreshIdentity,
+          persistV2: (id) => deps.secretStore.setSecret(`${RELAY_IDENTITY_V2_PREFIX}${session.userId}`, JSON.stringify(id)),
+          authorizeDevice: (instanceId, id) => accountClient.authorizeDevice({
+            controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken, instanceId,
+            deviceId: id.deviceId, clientPubKeyHex: id.pubKeyHex, label: deviceLabel, platform: deps.platform || 'mobile',
+            ...(deps.appVersion ? { appVersion: deps.appVersion } : {}), ...(deps.osMajor ? { osMajor: deps.osMajor } : {}),
+          }),
+          logoutRemote: () => accountClient.logout({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken }),
+          clearSession: clearStoredSession,
+          isUnauthorizedError: isUnauthorizedRelayError,
+          buildStatusFromSession,
+          buildSignedOutStatus: (identity) => buildCachedRelayAccountStatus({
+            session: null, identity, cache: null, defaultControlPlaneUrl: session.controlPlaneUrl,
+          }),
         });
-        for (const inst of me.instances) {
-          if (inst.hasRelay === false) continue;
-          await accountClient
-            .authorizeDevice({
-              controlPlaneUrl: session.controlPlaneUrl,
-              sessionToken: session.sessionToken,
-              instanceId: inst.instanceId,
-              deviceId: fresh.deviceId,
-              clientPubKeyHex: fresh.pubKeyHex,
-              label: deviceLabel,
-              platform: deps.platform || 'mobile',
-              ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
-              ...(deps.osMajor ? { osMajor: deps.osMajor } : {}),
-            })
-            .catch(() => {});
-        }
-        const status = await buildStatusFromSession(session);
-        return { ok: true, status };
       } catch (err) {
-        return handleAuthMutationError(err);
+        return handleAuthMutationError(err, session.controlPlaneUrl);
       }
     },
 

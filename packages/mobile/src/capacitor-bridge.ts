@@ -46,6 +46,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
 import {
+  classifyConnectionError,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type BinaryWsTransportFactory,
@@ -505,7 +506,13 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : authTimeoutMs);
       const relayCheck = await relayRuntime.ensureRelayConnected(baseUrl);
       if (!relayCheck.ok) {
-        return { ok: false, message: relayCheck.error || 'Relay 隧道连接失败', latency: 0 };
+        const errMsg = relayCheck.error || 'Relay 隧道连接失败';
+        return {
+          ok: false,
+          ...(classifyConnectionError(errMsg) === 'auth' ? { authError: true } : {}),
+          message: errMsg,
+          latency: 0,
+        };
       }
       const start = Date.now();
       try {

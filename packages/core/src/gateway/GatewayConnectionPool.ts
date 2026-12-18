@@ -27,6 +27,8 @@ import { isRelaySyntheticUrl } from '../relay/origin.js';
 import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
+  isRelayDeviceIdentityError,
+  isRelaySessionDisplacedError,
   resolveAggregateTitlebarStatus,
   resolveConnectionPhase,
   resolveTitlebarConnectionStatus,
@@ -969,6 +971,25 @@ export class GatewayConnectionPool {
     });
 
     const unsubSocketClosed = client.onSocketClosed((closedGeneration, closeInfo) => {
+      if (closeInfo?.code === 4003 || isRelayDeviceIdentityError(closeInfo?.reason, closeInfo?.code)) {
+        slot.connected = false;
+        slot.authError = true;
+        slot.reason = closeInfo?.reason || (closeInfo?.code === 4003 ? 'HTTP 403' : 'UNAUTHORIZED_CLIENT');
+        record.coldStartAttempt = 0;
+        slot.reconnectAttempt = 0;
+        this.clearColdStartTimer(record);
+        slot.phase = 'offline';
+        this.emitHealth();
+      } else if (isRelaySessionDisplacedError(closeInfo?.reason, closeInfo?.code)) {
+        slot.connected = false;
+        slot.authError = false;
+        slot.reason = closeInfo?.reason || 'SESSION_DISPLACED';
+        record.coldStartAttempt = 0;
+        slot.reconnectAttempt = 0;
+        this.clearColdStartTimer(record);
+        slot.phase = 'offline';
+        this.emitHealth();
+      }
       for (const listener of this.socketClosedListeners) {
         listener(slot.gatewayId, closedGeneration, closeInfo);
       }

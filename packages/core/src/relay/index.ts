@@ -7,3 +7,4 @@ export * from './sessionResume.js';
 export * from './accountClient.js';
 export * from './accountStatusCache.js';
 export * from './routeArbitrator.js';
+export * from './deviceIdentity.js';

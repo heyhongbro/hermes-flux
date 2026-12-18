@@ -658,6 +658,8 @@ function renderPanel(
           selectedGatewayId={snapshot.selectedGatewayId}
           onConnectGateway={actions.onConnectGatewayInstance}
           onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
+          onRelayReauthorizeDevice={actions.onRelayReauthorizeDevice}
+          relayBusy={Boolean(snapshot.relayAccount?.busy)}
           onOpenGatewaySettings={(gatewayId) => {
             if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
             actions.onSelectSection('gateway');
