@@ -165,7 +165,7 @@ export interface MobileRelayRuntime {
   readonly secretStorageBackend: 'native_secure' | 'sandbox_file';
   isRelayUrl(rawUrl?: string): boolean;
   fetchRelay(url: string, init: RequestInit, signal: AbortSignal): Promise<Response>;
-  ensureRelayConnected(urlOrOrigin: string): Promise<{ ok: boolean; error?: string }>;
+  ensureRelayConnected(urlOrOrigin: string, opts?: { forceRefreshPop?: boolean }): Promise<{ ok: boolean; error?: string }>;
   readonly bridgeMethods: {
     clearGatewayCookie(originOrUrl: string): Promise<boolean>;
     relayGetCachedAccountStatus(): Promise<RelayAccountStatusView>;
@@ -231,6 +231,11 @@ export interface MobileRelayRuntime {
       label?: string;
     }): Promise<RelayConnectResult>;
     relayDisconnectInstance(instanceId: string): Promise<boolean>;
+    relayIsTunnelConnected(instanceId: string): boolean;
+    relayPingTunnel(
+      instanceId: string,
+      timeoutMs?: number,
+    ): Promise<{ ok: boolean; connected: boolean; rttMs?: number; lastInboundActivityAt?: number }>;
     relayRpcOpen(wsUrl: string): Promise<number>;
     relayRpcSend(socketId: number, data: string): Promise<boolean>;
     relayRpcClose(socketId: number, code?: number, reason?: string): Promise<void>;
@@ -1416,12 +1421,18 @@ export function createMobileRelayRuntime(deps: {
       captureCookies(url, res);
       return res;
     },
-    async ensureRelayConnected(urlOrOrigin) {
+    async ensureRelayConnected(urlOrOrigin, opts) {
       const parsedRelay = parseRelaySyntheticOrigin(urlOrOrigin);
-      if (!parsedRelay || mobileRelayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+      if (!parsedRelay) {
         return { ok: true };
       }
-      const res = await activeService.connectInstance({ instanceId: parsedRelay.instanceId });
+      if (!opts?.forceRefreshPop && mobileRelayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+        return { ok: true };
+      }
+      const res = await activeService.connectInstance({
+        instanceId: parsedRelay.instanceId,
+        ...(opts?.forceRefreshPop ? { forceRefreshPop: true } : {}),
+      });
       return res.ok ? { ok: true } : { ok: false, error: res.error };
     },
     bridgeMethods: {
@@ -1445,6 +1456,30 @@ export function createMobileRelayRuntime(deps: {
       relayRefreshInstances: () => activeService.refreshInstances(),
       relayConnectInstance: (input) => activeService.connectInstance(input),
       relayDisconnectInstance: async (instanceId) => activeService.disconnectInstance(instanceId),
+      relayIsTunnelConnected: (instanceId) =>
+        Boolean(mobileRelayBridge.manager.getClient(instanceId.trim().toLowerCase())?.isConnected()),
+      relayPingTunnel: async (instanceId, timeoutMs = 5_000) => {
+        const client = mobileRelayBridge.manager.getClient(instanceId.trim().toLowerCase());
+        if (!client || !client.isConnected()) {
+          return { ok: false, connected: false };
+        }
+        try {
+          const rttMs = await client.ping(timeoutMs);
+          return {
+            ok: true,
+            connected: client.isConnected(),
+            rttMs,
+            lastInboundActivityAt: client.getLastInboundActivityAt(),
+          };
+        // gate-degrade: 移动端 Yamux ping 超时返回活性失败供上层看门狗判定
+        } catch {
+          return {
+            ok: false,
+            connected: client.isConnected(),
+            lastInboundActivityAt: client.getLastInboundActivityAt(),
+          };
+        }
+      },
       relayRpcOpen: (wsUrl) => activeService.openRpcSocket(wsUrl, emitRpcEvent),
       relayRpcSend: async (socketId, data) => activeService.sendRpcSocket(socketId, data),
       relayRpcClose: async (socketId, code, reason) => activeService.closeRpcSocket(socketId, code, reason),

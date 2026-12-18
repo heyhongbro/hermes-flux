@@ -20,6 +20,7 @@
 
 import * as React from 'react';
 import { ChevronLeft, ChevronRight, Download, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
+import { isRelaySyntheticUrl } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 
@@ -50,6 +51,10 @@ export const LIGHTBOX_SWIPE_FLICK_PX_MS = 0.35;
 export const LIGHTBOX_DISMISS_DY_PX = 110;
 
 const SAFE_MEDIA_SRC_RE = /^(?:data:image\/|https?:\/\/|blob:|hermes-preview:\/\/)/i;
+
+function isSafeDirectMediaSrc(url?: string): boolean {
+  return Boolean(url && SAFE_MEDIA_SRC_RE.test(url) && !isRelaySyntheticUrl(url));
+}
 
 /** 夹取灯箱缩放比例至合法区间 `[0.5, 4]`。 */
 export function clampLightboxScale(scale: number): number {
@@ -183,7 +188,7 @@ export function MediaLightbox({
     const candidate = currentItem.src || currentItem.path || '';
     if (
       !candidate ||
-      SAFE_MEDIA_SRC_RE.test(candidate) ||
+      isSafeDirectMediaSrc(candidate) ||
       resolvedSrcMap[currentItemKey] ||
       failedIds[currentItemKey]
     ) {
@@ -194,7 +199,7 @@ export function MediaLightbox({
     void resolveMediaUrl(candidate)
       .then((resolved) => {
         if (cancelled) return;
-        if (!resolved || !SAFE_MEDIA_SRC_RE.test(resolved)) {
+        if (!resolved || !isSafeDirectMediaSrc(resolved)) {
           setFailedIds((prev) => ({ ...prev, [currentItemKey]: true }));
           return;
         }
@@ -285,7 +290,7 @@ export function MediaLightbox({
   if (!currentItem) return null;
 
   const rawDisplaySrc = resolvedSrcMap[currentItemKey] || currentItem.src || '';
-  const displaySrc = !failedIds[currentItemKey] && SAFE_MEDIA_SRC_RE.test(rawDisplaySrc) ? rawDisplaySrc : '';
+  const displaySrc = !failedIds[currentItemKey] && isSafeDirectMediaSrc(rawDisplaySrc) ? rawDisplaySrc : '';
   const isLoadFailed = Boolean(failedIds[currentItemKey] || (!resolveMediaUrl && !displaySrc));
   const zoomPercent = `${Math.round(scale * 100)}%`;
 
@@ -560,7 +565,7 @@ export function MediaLightbox({
                 setFallbackTriedIds((prev) => ({ ...prev, [targetKey]: true }));
                 void resolveMediaUrl(fallbackCandidate)
                   .then((resolved) => {
-                    if (resolved && SAFE_MEDIA_SRC_RE.test(resolved) && resolved !== displaySrc) {
+                    if (resolved && isSafeDirectMediaSrc(resolved) && resolved !== displaySrc) {
                       setResolvedSrcMap((prev) => ({ ...prev, [targetKey]: resolved }));
                       return;
                     }

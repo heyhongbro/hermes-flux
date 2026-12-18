@@ -238,7 +238,8 @@ test('DesktopRelayAccountService persists client identity & session in SecretSto
   assert.equal(netErrStatus.status.loggedIn, true);
   accountClient.getMe = prevThrow;
 
-  // RPC socket open -> message -> send -> error -> close
+  // RPC socket open -> message -> send -> error -> close (live connected tunnel)
+  connected = true;
   const events = [];
   const sid = svc.openRpcSocket('wss://inst_demo.relay.hermes.internal/api/ws', (ev) => events.push(ev));
   fakeSock.onopen?.();

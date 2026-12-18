@@ -24,7 +24,12 @@ import {
   RotateCw,
   Share2,
 } from 'lucide-react';
-import { extractTurnDeliverables, normalizeDeliverableKey, type DeliverableItem } from '@hermes-flux/core';
+import {
+  extractTurnDeliverables,
+  isRelaySyntheticUrl,
+  normalizeDeliverableKey,
+  type DeliverableItem,
+} from '@hermes-flux/core';
 import { formatDeliverableExtLabel, resolveDeliverableDisplayName } from '../../lib/deliverableViewModel.js';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -51,7 +56,8 @@ export interface TurnDeliverablesProps {
 const DIRECT_URL_RE = /^(?:data:image\/|data:video\/|https?:\/\/|blob:|hermes-(?:media|preview):\/\/)/i;
 
 function isDirectMediaUrl(val?: string): boolean {
-  return Boolean(val && DIRECT_URL_RE.test(val.trim()));
+  const trimmed = val?.trim();
+  return Boolean(trimmed && DIRECT_URL_RE.test(trimmed) && !isRelaySyntheticUrl(trimmed));
 }
 
 function DeliverableFileIcon({ kind }: { kind: DeliverableItem['kind'] }): React.ReactElement {

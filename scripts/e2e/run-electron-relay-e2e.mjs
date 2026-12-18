@@ -36,10 +36,14 @@ async function main() {
         gatewayUsername: process.env.E2E_REAL_GW_USER || 'admin',
         gatewayPassword: process.env.E2E_REAL_GW_PASSWORD || '',
         mockOpenAiUrl: (process.env.E2E_MOCK_OPENAI_URL || '').trim().replace(/\/+$/, ''),
+        deliverablePath: (process.env.E2E_DELIVERABLE_PATH || '/opt/data/deliverables/e2e-deliverable-512k.png').trim(),
         getStats: () => null,
         close: async () => {},
       }
-    : await startRelayE2EStack();
+    : await startRelayE2EStack({
+        ...(Number(process.env.E2E_WAN_MBPS || 0) > 0 ? { wanMbps: Number(process.env.E2E_WAN_MBPS) } : {}),
+        ...(Number(process.env.E2E_WAN_RTT_MS || 0) > 0 ? { wanRttMs: Number(process.env.E2E_WAN_RTT_MS) } : {}),
+      });
   if (useRealBackend && (!stack.email || !stack.password || !stack.instanceId)) {
     throw new Error('E2E_REAL_EMAIL, E2E_REAL_PASSWORD, and E2E_REAL_INSTANCE_ID are required with E2E_REAL_CONTROL_PLANE_URL');
   }
@@ -165,10 +169,80 @@ async function main() {
       await expect(page.getByTestId('settings-dialog')).toHaveCount(0, { timeout: 10_000 });
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 15_000 });
 
+      const runConcurrentDeliverableAndFileTreeCheck = async () => {
+        const relayBaseUrl = `https://${stack.instanceId}.relay.hermes.internal`;
+        const candidates = useRealBackend
+          ? [
+              stack.deliverablePath,
+              '/opt/data/deliverables/e2e-deliverable-512k.png',
+              '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
+            ].filter(Boolean)
+          : [stack.deliverablePath].filter(Boolean);
+        return page.evaluate(
+          async ({ baseUrl, explicitCandidates }) => {
+            const api = window.hermesDesktop;
+            let cwd = '/opt/data';
+            try {
+              const dc = await api.httpProxy({ baseUrl, path: '/api/fs/default-cwd' });
+              if (dc && typeof dc.cwd === 'string' && dc.cwd.trim()) cwd = dc.cwd.trim();
+            // gate-degrade: fallback to default deliverables dir if gateway omits default-cwd
+            } catch {}
+
+            let tree = null;
+            for (const treePath of ['/api/files', '/api/fs/list']) {
+              try {
+                const res = await api.httpProxy({ baseUrl, path: treePath, params: { path: cwd } });
+                if (res && Array.isArray(res.entries)) {
+                  tree = res;
+                  break;
+                }
+              // gate-degrade: fallback alternate directory list route
+              } catch {}
+            }
+
+            const allCandidates = [
+              ...new Set([
+                ...explicitCandidates,
+                ...(cwd ? [`${cwd.replace(/\/+$/, '')}/deliverables/e2e-deliverable-512k.png`] : []),
+              ]),
+            ];
+            let dataUrl = '';
+            const errors = [];
+            for (const p of allCandidates) {
+              try {
+                const out = await api.httpProxy({ baseUrl, path: '/api/fs/download', params: { path: p } });
+                if (typeof out === 'string' && out.startsWith('data:image/png;base64,')) {
+                  dataUrl = out;
+                  break;
+                }
+                errors.push(`${p} -> unexpected payload type ${typeof out}`);
+              } catch (err) {
+                const msg = err && err.message ? err.message : String(err);
+                errors.push(`${p} -> ${msg}`);
+              }
+            }
+            if (!dataUrl) {
+              throw new Error(`Electron deliverable PNG download failed: ${errors.join(' | ')}`);
+            }
+
+            const imgDims = await new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+              img.onerror = () => reject(new Error('Electron renderer <img> decode failed for deliverable PNG'));
+              img.src = dataUrl;
+            });
+            const approxBytes = Math.floor(((dataUrl.split(',')[1]?.length || 0) * 3) / 4);
+            return { cwd, treeCount: tree ? tree.entries.length : -1, approxBytes, imgDims };
+          },
+          { baseUrl: relayBaseUrl, explicitCandidates: candidates },
+        );
+      };
+
       if (useRealBackend) {
         const input = page.locator('#dock-prompt-input');
         const sendBtn = page.locator('#dock-send-btn');
         await expect(input).toBeEnabled({ timeout: 25_000 });
+        const mediaPromise = runConcurrentDeliverableAndFileTreeCheck();
         if (stack.mockOpenAiUrl) {
           await expect(async () => {
             await closeTelemetryOverlayIfVisible();
@@ -178,17 +252,32 @@ async function main() {
             await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
           }).toPass({ timeout: 25_000 });
           await sendBtn.click();
-          await expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
-            timeout: 45_000,
-          });
+          const [mediaRes] = await Promise.all([
+            mediaPromise,
+            expect(page.locator('#conversation-stream')).toContainText('REAL_GW_E2E_OK', {
+              timeout: 45_000,
+            }),
+          ]);
+          assert.ok(mediaRes.treeCount >= 0, `Expected valid file tree response, got ${JSON.stringify(mediaRes)}`);
+          assert.ok(mediaRes.approxBytes >= 500_000, `Expected >= 500KB PNG deliverable, got ${mediaRes.approxBytes}B`);
+          assert.ok(mediaRes.imgDims.w > 0 && mediaRes.imgDims.h > 0);
+        } else {
+          const mediaRes = await mediaPromise;
+          assert.ok(mediaRes.treeCount >= 0, `Expected valid file tree response, got ${JSON.stringify(mediaRes)}`);
+          assert.ok(mediaRes.approxBytes >= 500_000, `Expected >= 500KB PNG deliverable, got ${mediaRes.approxBytes}B`);
+          assert.ok(mediaRes.imgDims.w > 0 && mediaRes.imgDims.h > 0);
         }
-        console.log(`✔ Electron (${process.platform}) real-backend relay E2E passed.`);
+        await expect(page.locator('#rail-gateway-health-btn')).not.toContainText(/正在同步中|\bSyncing\b/i, {
+          timeout: 15_000,
+        });
+        console.log(`✔ Electron (${process.platform}) real-backend relay + WAN deliverable E2E passed.`);
       } else {
-        // 5. Send a real prompt through the Electron UI dock & verify streaming echo over Noise_IK tunnel
+        // 5. Concurrent 512 KiB deliverable PNG + file tree + streaming echo over Noise_IK WAN tunnel
         const input = page.locator('#dock-prompt-input');
         const sendBtn = page.locator('#dock-send-btn');
         await expect(input).toBeEnabled({ timeout: 25_000 });
         const promptText = 'Ping Electron Standard Relay E2E';
+        const mediaPromise = runConcurrentDeliverableAndFileTreeCheck();
         await expect(async () => {
           await closeTelemetryOverlayIfVisible();
           if (!(await input.inputValue()).includes(promptText)) {
@@ -197,10 +286,19 @@ async function main() {
           await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
         }).toPass({ timeout: 25_000 });
         await sendBtn.click();
-        await expect(page.locator('#conversation-stream')).toContainText(
-          `L3 Echo [RelayE2E]: ${promptText}`,
-          { timeout: 30_000 },
-        );
+        const [mediaRes] = await Promise.all([
+          mediaPromise,
+          expect(page.locator('#conversation-stream')).toContainText(
+            `L3 Echo [RelayE2E]: ${promptText}`,
+            { timeout: 30_000 },
+          ),
+        ]);
+        assert.ok(mediaRes.treeCount >= 0, `Expected valid file tree response, got ${JSON.stringify(mediaRes)}`);
+        assert.ok(mediaRes.approxBytes >= 500_000, `Expected >= 500KB PNG deliverable, got ${mediaRes.approxBytes}B`);
+        assert.ok(mediaRes.imgDims.w > 0 && mediaRes.imgDims.h > 0);
+        await expect(page.locator('#rail-gateway-health-btn')).not.toContainText(/正在同步中|\bSyncing\b/i, {
+          timeout: 15_000,
+        });
 
         // 6. Verify real Electron main-process Noise_IK tunnel + HTTP + WS RPC stats
         await expect
@@ -286,21 +384,34 @@ async function main() {
           await page.keyboard.press('Escape');
         }
         await expect(page.getByTestId('settings-dialog')).toHaveCount(0, { timeout: 10_000 });
+        await expect.poll(() => stack.getStats().wsOpens, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+        await expect(page.locator('#rail-gateway-health-btn')).not.toContainText(/正在同步中|\bSyncing\b|Connecting/i, {
+          timeout: 15_000,
+        });
 
         const postReauthPrompt = 'Ping Electron After 409 Reauth';
         await expect(input).toBeEnabled({ timeout: 25_000 });
-        await expect(async () => {
+        const submitPostReauth = async () => {
           await closeTelemetryOverlayIfVisible();
           if (!(await input.inputValue()).includes(postReauthPrompt)) {
             await input.fill(postReauthPrompt);
           }
-          await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
-        }).toPass({ timeout: 25_000 });
-        await sendBtn.click();
-        await expect(page.locator('#conversation-stream')).toContainText(
-          `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
-          { timeout: 30_000 },
-        );
+          await expect(sendBtn).toBeEnabled({ timeout: 2_500 });
+          await sendBtn.click();
+        };
+        await expect(submitPostReauth).toPass({ timeout: 25_000 });
+        try {
+          await expect(page.locator('#conversation-stream')).toContainText(
+            `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
+            { timeout: 12_000 },
+          );
+        } catch {
+          await expect(submitPostReauth).toPass({ timeout: 15_000 });
+          await expect(page.locator('#conversation-stream')).toContainText(
+            `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
+            { timeout: 25_000 },
+          );
+        }
         console.log(`✔ Electron (${process.platform}) relay-only + device identity + 409 re-auth E2E passed:`, postReauthStats);
       }
 

@@ -32,7 +32,13 @@ import {
   resolveTitlebarConnectionStatus,
   type GatewayConnectionPhase,
 } from '../rpc/connectionPhase.js';
-import { HermesGatewayClient, type ProbeOrWakeResult, type RestFallbackOptions } from '../rpc/client.js';
+import {
+  HermesGatewayClient,
+  type ProbeOrWakeResult,
+  type RestFallbackOptions,
+  type RpcSocketCloseInfo,
+  type TunnelActivityCheckResult,
+} from '../rpc/client.js';
 import type { ClientCapabilitiesParams } from '../rpc/contracts/gateway-contract.generated.js';
 import { parseGatewayReadyParams, type IncomingServerRequest } from '../rpc/gatewayProtocol.js';
 import type { ServerRequestFrame } from '../rpc/serverRequestRouter.js';
@@ -131,6 +137,10 @@ export interface GatewayConnectionPoolOptions {
     gatewayId: GatewayInstanceId,
     sample: { ok: boolean; latencyMs?: number; reason?: string },
   ) => void;
+  readonly checkSlotTunnelActivity?: (
+    gatewayId: GatewayInstanceId,
+    config: GatewayInstanceConfig,
+  ) => Promise<TunnelActivityCheckResult> | TunnelActivityCheckResult;
 }
 
 export type PoolSlotEventListener = (gatewayId: GatewayInstanceId, params: unknown) => void;
@@ -147,6 +157,7 @@ export type PoolInteractiveRequestListener = (
 export type PoolSocketClosedListener = (
   gatewayId: GatewayInstanceId,
   closedGeneration: number,
+  closeInfo?: RpcSocketCloseInfo,
 ) => void;
 export type PoolHealthListener = (summary: GatewayPoolHealthSummary) => void;
 
@@ -800,6 +811,14 @@ export class GatewayConnectionPool {
         if (!targetSlot || targetSlot.client !== client) return;
         this.options.onSlotPingSample?.(gatewayId, { ok: false, reason });
       },
+      ...(this.options.checkSlotTunnelActivity
+        ? {
+            checkTunnelActivity: () => {
+              const targetSlot = this.slots.get(gatewayId)?.slot;
+              return this.options.checkSlotTunnelActivity!(gatewayId, targetSlot ? targetSlot.config : config);
+            },
+          }
+        : {}),
       enableLifecycleWake: disableLifecycleWake ? false : (this.options.enableLifecycleWake ?? true),
       clientCapabilities: this.options.clientCapabilities ?? {
         server_requests: true,
@@ -949,9 +968,9 @@ export class GatewayConnectionPool {
       return result;
     });
 
-    const unsubSocketClosed = client.onSocketClosed((closedGeneration) => {
+    const unsubSocketClosed = client.onSocketClosed((closedGeneration, closeInfo) => {
       for (const listener of this.socketClosedListeners) {
-        listener(slot.gatewayId, closedGeneration);
+        listener(slot.gatewayId, closedGeneration, closeInfo);
       }
     });
 

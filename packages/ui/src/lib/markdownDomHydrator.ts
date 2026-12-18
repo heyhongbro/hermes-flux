@@ -11,13 +11,26 @@
  *      去重异步水合真实媒体 URL，就地回填属性，绝不重刷外层容器以免丢失滚动位置。
  */
 
-import { isImageExtension, normalizeDeliverableKey, splitSrcsetCandidates } from '@hermes-flux/core';
+import {
+  isImageExtension,
+  isRelaySyntheticUrl,
+  normalizeDeliverableKey,
+  splitSrcsetCandidates,
+} from '@hermes-flux/core';
 import { handleCodeBlockCopyClick } from './codeCopy.js';
 import { resolveDeliverableDisplayName } from './deliverableViewModel.js';
 
 export const DIRECT_HYDRATE_IMAGE_URL_RE = /^(?:data:image\/|https?:\/\/|blob:|hermes-preview:\/\/)/i;
 export const SAFE_HYDRATE_MEDIA_URL_RE =
   /^(?:data:(?:image|video|audio)\/|https?:\/\/|blob:|hermes-(?:media|preview):\/\/)/i;
+
+function isDirectHydrateImageUrl(url: string): boolean {
+  return DIRECT_HYDRATE_IMAGE_URL_RE.test(url) && !isRelaySyntheticUrl(url);
+}
+
+function isSafeHydrateMediaUrl(url: string): boolean {
+  return SAFE_HYDRATE_MEDIA_URL_RE.test(url) && !isRelaySyntheticUrl(url);
+}
 
 export interface LightboxMediaPayload {
   id: string;
@@ -181,7 +194,7 @@ export function hydrateMarkdownPreviewAssets(options: HydrateMarkdownDomOptions)
   };
 
   const renderThumbIntoSlot = (slot: HTMLElement, srcUrl: string): void => {
-    if (isStale() || !DIRECT_HYDRATE_IMAGE_URL_RE.test(srcUrl) || typeof document === 'undefined') return;
+    if (isStale() || !isDirectHydrateImageUrl(srcUrl) || typeof document === 'undefined') return;
     const name = slot.closest('[data-deliverable-name]')?.getAttribute('data-deliverable-name') || 'image';
     const img = document.createElement('img');
     img.className = 'conv-inline-deliverable__thumb-img';
@@ -195,7 +208,7 @@ export function hydrateMarkdownPreviewAssets(options: HydrateMarkdownDomOptions)
   for (const slot of thumbSlots) {
     const targetPath = slot.getAttribute('data-deliverable-thumb') || '';
     if (!targetPath) continue;
-    if (DIRECT_HYDRATE_IMAGE_URL_RE.test(targetPath)) {
+    if (isDirectHydrateImageUrl(targetPath)) {
       renderThumbIntoSlot(slot, targetPath);
       continue;
     }
@@ -207,14 +220,14 @@ export function hydrateMarkdownPreviewAssets(options: HydrateMarkdownDomOptions)
   for (const el of mediaEls) {
     const assetPath = el.getAttribute('data-preview-asset-path') || '';
     const currentSrc = el.getAttribute('src') || '';
-    if (!assetPath || (currentSrc && SAFE_HYDRATE_MEDIA_URL_RE.test(currentSrc))) continue;
+    if (!assetPath || (currentSrc && isSafeHydrateMediaUrl(currentSrc))) continue;
     const tag = el.tagName.toLowerCase();
     const parentMedia = tag === 'source' ? el.closest('video, audio') : null;
     const allowVideoStreamUrl = tag === 'video' || parentMedia?.tagName.toLowerCase() === 'video';
 
     void resolveDeduped(assetPath, allowVideoStreamUrl).then((resolved) => {
       if (isStale()) return;
-      if (resolved && SAFE_HYDRATE_MEDIA_URL_RE.test(resolved)) {
+      if (resolved && isSafeHydrateMediaUrl(resolved)) {
         el.setAttribute('src', resolved);
         el.classList.remove('md-inline-image--pending');
         if (tag === 'img') {
@@ -251,9 +264,10 @@ export function hydrateMarkdownPreviewAssets(options: HydrateMarkdownDomOptions)
 
   for (const el of posterEls) {
     const posterPath = el.getAttribute('data-preview-poster-path') || '';
-    if (!posterPath || el.getAttribute('poster')) continue;
+    const existingPoster = el.getAttribute('poster') || '';
+    if (!posterPath || (existingPoster && isDirectHydrateImageUrl(existingPoster))) continue;
     void resolveDeduped(posterPath, false).then((resolved) => {
-      if (!isStale() && resolved && DIRECT_HYDRATE_IMAGE_URL_RE.test(resolved)) {
+      if (!isStale() && resolved && isDirectHydrateImageUrl(resolved)) {
         el.setAttribute('poster', resolved);
       }
     });
@@ -273,10 +287,11 @@ export function hydrateMarkdownPreviewAssets(options: HydrateMarkdownDomOptions)
       entries.map(async ({ pathOrLiteral, desc }) => {
         if (pathOrLiteral.startsWith('literal:')) {
           const raw = pathOrLiteral.slice('literal:'.length);
+          if (isRelaySyntheticUrl(raw)) return null;
           return desc ? `${raw} ${desc}` : raw;
         }
         const resolved = await resolveDeduped(pathOrLiteral, false);
-        if (!resolved || !DIRECT_HYDRATE_IMAGE_URL_RE.test(resolved)) return null;
+        if (!resolved || !isDirectHydrateImageUrl(resolved)) return null;
         return desc ? `${resolved} ${desc}` : resolved;
       }),
     ).then((parts) => {

@@ -203,7 +203,12 @@ export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): Foreg
       auxTasks.push(Promise.resolve(deps.refreshSettingsView(view.settingsSubpage)));
     }
 
-    await Promise.allSettled([listsTask, conversationTask, ...auxTasks]);
+    if (auxTasks.length > 0) {
+      // Decouple slow background auxiliary refreshes (e.g. loadFileTree) from the top-bar `syncing` pill
+      void Promise.allSettled(auxTasks);
+    }
+
+    await Promise.allSettled([listsTask, conversationTask]);
   };
 
   const runSingleFlight = async (initialTrigger: ForegroundSyncTrigger): Promise<void> => {

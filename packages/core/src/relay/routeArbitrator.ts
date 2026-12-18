@@ -13,6 +13,7 @@ export const ROUTE_PROBE_DEFAULTS = {
   cachedRouteTimeoutMs: 1200,
   singleProbeTimeoutMs: 1200,
   routeTotalTimeoutMs: 3000,
+  prepareTimeoutMs: 10_000,
   sampleCount: 3,
   degradedRttThresholdMs: 600,
   degradedConsecutiveRttCount: 3,
@@ -210,9 +211,16 @@ async function runSingleBoundedProbe<TMeta = unknown>(opts: {
  * 对单条候选路径执行「1 次预热建连 + N 次真实应用层往返采样」，
  * 严格受限于 `singleProbeTimeoutMs`（默认 1200ms）和 `routeTotalTimeoutMs`（默认 3000ms）。
  */
+export interface RoutePrepareResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
 export async function probeRouteQuality<TMeta = unknown>(opts: {
   readonly candidate: RouteCandidate;
   readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
+  readonly prepareCandidate?: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs: number) => Promise<RoutePrepareResult>;
+  readonly prepareTimeoutMs?: number;
   readonly sampleCount?: number;
   readonly singleProbeTimeoutMs?: number;
   readonly routeTotalTimeoutMs?: number;
@@ -223,6 +231,59 @@ export async function probeRouteQuality<TMeta = unknown>(opts: {
   const singleTimeoutMs = Math.max(1, opts.singleProbeTimeoutMs ?? ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs);
   const routeTotalMs = Math.max(singleTimeoutMs, opts.routeTotalTimeoutMs ?? ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs);
   const doWarmup = opts.warmup ?? true;
+
+  if (opts.outerSignal?.aborted) {
+    return { ok: false, candidate: opts.candidate, error: 'Route probe aborted' };
+  }
+
+  // Separate cold-connect / preparation budget (e.g. WAN/mobile Relay tunnel setup) from the 1200ms HTTP probe budget
+  if (opts.prepareCandidate) {
+    const prepTimeoutMs = Math.max(1, opts.prepareTimeoutMs ?? ROUTE_PROBE_DEFAULTS.prepareTimeoutMs);
+    const prepAc = new AbortController();
+    const onOuterPrepAbort = (): void => {
+      prepAc.abort();
+    };
+    opts.outerSignal?.addEventListener('abort', onOuterPrepAbort, { once: true });
+    let prepTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const prepRes = await new Promise<RoutePrepareResult>((resolve) => {
+        let settled = false;
+        const settle = (res: RoutePrepareResult): void => {
+          if (settled) return;
+          settled = true;
+          resolve(res);
+        };
+        const onAbort = (): void => settle({ ok: false, error: 'Route prepare aborted' });
+        if (prepAc.signal.aborted) {
+          onAbort();
+          return;
+        }
+        prepAc.signal.addEventListener('abort', onAbort, { once: true });
+        prepTimer = setTimeout(() => {
+          prepTimer = null;
+          settle({ ok: false, error: `Route prepare timed out after ${prepTimeoutMs}ms` });
+          prepAc.abort();
+        }, prepTimeoutMs);
+        Promise.resolve()
+          .then(() => opts.prepareCandidate!(opts.candidate, prepAc.signal, prepTimeoutMs))
+          .then(settle)
+          .catch((err: unknown) => {
+            settle({ ok: false, error: err instanceof Error ? err.message : String(err) });
+          });
+      });
+      if (!prepRes.ok) {
+        return {
+          ok: false,
+          candidate: opts.candidate,
+          error: prepRes.error || 'Route prepare failed',
+        };
+      }
+    } finally {
+      if (prepTimer) clearTimeout(prepTimer);
+      opts.outerSignal?.removeEventListener('abort', onOuterPrepAbort);
+      prepAc.abort();
+    }
+  }
 
   const routeAc = new AbortController();
   const onOuterAbort = (): void => {
@@ -315,6 +376,8 @@ export async function probeRouteQuality<TMeta = unknown>(opts: {
 export async function arbitrateRoute<TMeta = unknown>(opts: {
   readonly candidates: readonly RouteCandidate[];
   readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
+  readonly prepareCandidate?: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs: number) => Promise<RoutePrepareResult>;
+  readonly prepareTimeoutMs?: number;
   readonly cachedTarget?: string;
   readonly cachedRouteTimeoutMs?: number;
   readonly sampleCount?: number;
@@ -335,22 +398,53 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
   if (cachedTarget) {
     const cachedCand = opts.candidates.find((c) => c.target === cachedTarget);
     if (cachedCand) {
-      const fastAc = new AbortController();
-      const fastTimeoutMs = Math.max(1, opts.cachedRouteTimeoutMs ?? ROUTE_PROBE_DEFAULTS.cachedRouteTimeoutMs);
-      const fastRes = await runSingleBoundedProbe({
-        candidate: cachedCand,
-        probe: opts.probe,
-        timeoutMs: fastTimeoutMs,
-        parentSignal: fastAc.signal,
-      });
-      if (fastRes.ok) {
-        return {
-          winner: cachedCand,
-          latencyMs: Math.max(0, fastRes.latencyMs),
-          fallbackUsed: cachedCand.kind === 'relay',
-          usedCache: true,
-          ...(fastRes.metadata !== undefined ? { metadata: fastRes.metadata } : {}),
-        };
+      let cachedPrepOk = true;
+      if (opts.prepareCandidate) {
+        const prepTimeoutMs = Math.max(1, opts.prepareTimeoutMs ?? ROUTE_PROBE_DEFAULTS.prepareTimeoutMs);
+        const prepAc = new AbortController();
+        let prepTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          const prepRes = await new Promise<RoutePrepareResult>((resolve) => {
+            let settled = false;
+            const settle = (res: RoutePrepareResult): void => {
+              if (settled) return;
+              settled = true;
+              resolve(res);
+            };
+            prepTimer = setTimeout(() => {
+              prepTimer = null;
+              prepAc.abort();
+              settle({ ok: false, error: `Route prepare timed out after ${prepTimeoutMs}ms` });
+            }, prepTimeoutMs);
+            Promise.resolve()
+              .then(() => opts.prepareCandidate!(cachedCand, prepAc.signal, prepTimeoutMs))
+              .then(settle)
+              .catch((err: unknown) => settle({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+          });
+          cachedPrepOk = prepRes.ok;
+        } finally {
+          if (prepTimer) clearTimeout(prepTimer);
+          prepAc.abort();
+        }
+      }
+      if (cachedPrepOk) {
+        const fastAc = new AbortController();
+        const fastTimeoutMs = Math.max(1, opts.cachedRouteTimeoutMs ?? ROUTE_PROBE_DEFAULTS.cachedRouteTimeoutMs);
+        const fastRes = await runSingleBoundedProbe({
+          candidate: cachedCand,
+          probe: opts.probe,
+          timeoutMs: fastTimeoutMs,
+          parentSignal: fastAc.signal,
+        });
+        if (fastRes.ok) {
+          return {
+            winner: cachedCand,
+            latencyMs: Math.max(0, fastRes.latencyMs),
+            fallbackUsed: cachedCand.kind === 'relay',
+            usedCache: true,
+            ...(fastRes.metadata !== undefined ? { metadata: fastRes.metadata } : {}),
+          };
+        }
       }
       failedCachedCand = cachedCand;
     }
@@ -360,6 +454,8 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
     probeRouteQuality({
       candidate,
       probe: opts.probe,
+      prepareCandidate: opts.prepareCandidate,
+      prepareTimeoutMs: opts.prepareTimeoutMs,
       sampleCount: opts.sampleCount,
       singleProbeTimeoutMs: opts.singleProbeTimeoutMs,
       routeTotalTimeoutMs: opts.routeTotalTimeoutMs,

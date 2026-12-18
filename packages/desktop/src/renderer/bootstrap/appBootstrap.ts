@@ -553,6 +553,9 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
     }
 
     let wakeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastMobileResumeWakeAt = -Infinity;
+    const MOBILE_RESUME_COALESCE_MS = 1000;
+
     const invokeWake = (reason: string): void => {
       if (onWakeOrRetry) {
         void onWakeOrRetry(reason);
@@ -566,11 +569,21 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
     };
 
     const triggerForegroundCheck = (reason: string, opts?: { immediate?: boolean }): void => {
+      if (
+        !opts?.immediate &&
+        (reason === 'focus' || reason === 'visibility') &&
+        Date.now() - lastMobileResumeWakeAt < MOBILE_RESUME_COALESCE_MS
+      ) {
+        return;
+      }
       if (wakeDebounceTimer) {
         clearTimeout(wakeDebounceTimer);
         wakeDebounceTimer = null;
       }
       if (opts?.immediate) {
+        if (reason === 'mobile-resume') {
+          lastMobileResumeWakeAt = Date.now();
+        }
         invokeWake(reason);
         return;
       }
@@ -599,6 +612,7 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
       if (document.visibilityState === 'visible') {
         triggerForegroundCheck('visibility');
       } else {
+        lastMobileResumeWakeAt = -Infinity;
         onAppPause?.();
       }
     };
@@ -617,6 +631,7 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
       triggerForegroundCheck('mobile-resume', { immediate: true });
     };
     const onMobilePause = (): void => {
+      lastMobileResumeWakeAt = -Infinity;
       onAppPause?.();
     };
     const onMobileNetworkChange = (event: Event): void => {

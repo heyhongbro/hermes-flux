@@ -15,6 +15,7 @@ export interface MediaScopeContext {
   gatewayUrl?: string;
   profile?: string;
   sessionId?: string;
+  signal?: AbortSignal;
 }
 
 export interface OpenFileOrigin {

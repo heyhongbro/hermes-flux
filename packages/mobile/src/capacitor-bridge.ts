@@ -84,6 +84,7 @@ export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js'
 import {
   dedupeBatchFileNames,
   resolveCssKeyboardHeight,
+  resolveMobileFileWriteDataHelper,
   resolveVisualViewportKeyboardHeight,
   sanitizeSaveFileName,
   type KeyboardInsetResolutionInput,
@@ -222,6 +223,7 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    maxInlineBytes?: number;
   }): Promise<unknown>;
   proxyWebSocketUrl?(wsUrl: string): string;
   openExternal(url: string, content?: string): Promise<void>;
@@ -384,81 +386,18 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     });
   };
 
-  const resolveMobileFileWriteData = async (
+  const resolveMobileFileWriteData = (
     options: SaveFileItemOptions,
     allowExternalFallback: boolean,
-  ): Promise<{ writeData: string; isRawBase64: boolean; externalRedirect?: string; error?: string }> => {
-    let writeData = options.content || '';
-    let isRawBase64 = Boolean(options.isBase64);
-
-    if (options.remoteUrl) {
-      let isSafeHttp = false;
-      try {
-        const parsedUrl = new URL(options.remoteUrl);
-        isSafeHttp = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
-      // gate-degrade: 非法 URL 语法按不安全协议直接拒绝
-      } catch {
-        isSafeHttp = false;
-      }
-      if (!isSafeHttp) {
-        return { writeData: '', isRawBase64: false, error: 'Unsupported download URL protocol' };
-      }
-      try {
-        const fetchDownloadTarget = (targetUrl: string): Promise<Response> =>
-          mobileRelayBridge.isRelayUrl(targetUrl) ? fetchWithTimeout(targetUrl, {}, 60_000) : fetch(targetUrl);
-        let resp = await fetchDownloadTarget(options.remoteUrl);
-        if (resp.status === 404) {
-          const parsedUrl = new URL(options.remoteUrl);
-          if (parsedUrl.pathname.endsWith('/api/fs/download')) {
-            const pathParam = parsedUrl.searchParams.get('path') || '';
-            const fallbackUrl = `${parsedUrl.origin}/api/files/download?path=${encodeURIComponent(pathParam)}`;
-            resp = await fetchDownloadTarget(fallbackUrl);
-          }
-        }
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        const buf = new Uint8Array(await resp.arrayBuffer());
-        let binary = '';
-        const chunkSize = 0x8000;
-        for (let i = 0; i < buf.length; i += chunkSize) {
-          binary += String.fromCharCode(...buf.subarray(i, i + chunkSize));
-        }
-        writeData = btoa(binary);
-        isRawBase64 = true;
-      } catch (fetchErr) {
-        if (allowExternalFallback) {
-          // gate-degrade: 远端二进制拉取受鉴权/跨域阻断时回落外部浏览器下载页
-          console.warn('[Mobile PAL] 远端下载流读取失败，转交外部浏览器下载:', describeError(fetchErr, 'unknown'));
-          await bridge.openExternal(options.remoteUrl);
-          return { writeData: '', isRawBase64: false, externalRedirect: options.remoteUrl };
-        }
-        return { writeData: '', isRawBase64: false, error: describeError(fetchErr, 'Download failed') };
-      }
-    } else if (!writeData && options.sourcePath) {
-      const readRes = await filesystemApi.readFile({ path: options.sourcePath });
-      writeData = String(readRes.data);
-      isRawBase64 = true;
-    } else if (writeData.startsWith('blob:')) {
-      const resp = await fetch(writeData);
-      const blob = await resp.blob();
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-      const commaIdx = dataUrl.indexOf(',');
-      writeData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-      isRawBase64 = true;
-    } else if (writeData.startsWith('data:')) {
-      const commaIdx = writeData.indexOf(',');
-      writeData = commaIdx >= 0 ? writeData.slice(commaIdx + 1) : writeData;
-      isRawBase64 = true;
-    }
-
-    return { writeData, isRawBase64 };
-  };
+  ): Promise<{ writeData: string; isRawBase64: boolean; externalRedirect?: string; error?: string }> =>
+    resolveMobileFileWriteDataHelper(options, allowExternalFallback, {
+      isRelayUrl: (rawUrl) => mobileRelayBridge.isRelayUrl(rawUrl),
+      ensureRelayConnected: (urlOrOrigin) => relayRuntime.ensureRelayConnected(urlOrOrigin),
+      fetchWithTimeout,
+      readLocalFileBase64: async (path) => String((await filesystemApi.readFile({ path })).data),
+      openExternal: (url) => bridge.openExternal(url),
+      describeError,
+    });
 
   const telemetryLifecycleHandlers = new Set<{
     onPause?: () => void | Promise<void>;
@@ -696,6 +635,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       ticket?: string;
       body?: unknown;
       params?: unknown;
+      maxInlineBytes?: number;
     }): Promise<unknown> {
       let base = (options.baseUrl || '').trim();
       if (!base) throw new Error('未配置网关地址');
@@ -743,7 +683,26 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const effectiveTimeoutMs =
         overrides?.httpProxyTimeoutMs ??
         (requestedMediaMime?.startsWith('video/') ? 120_000 : httpProxyTimeoutMs);
-      const res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
+      let res: Response;
+      try {
+        res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
+      } catch (fetchErr) {
+        const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr || '');
+        const forceRefreshPop = /\b4012\b|GATEWAY_MIGRATED|POP_DRAINING/i.test(msg);
+        const recoverable =
+          forceRefreshPop ||
+          /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected)|Relay closed \(401[12]\)/i.test(
+            msg,
+          );
+        if (!relayRuntime.isRelayUrl(fullUrl) || !recoverable) {
+          throw fetchErr;
+        }
+        const recheck = await relayRuntime.ensureRelayConnected(base, { forceRefreshPop });
+        if (!recheck.ok) {
+          throw new Error(recheck.error || 'Relay tunnel connect failed');
+        }
+        res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
+      }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }
@@ -765,9 +724,25 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         rawMime === 'application/wasm';
       const detectedExtMime = detectPreviewBinaryMimeFromRequestPath(options.path);
       if (isMediaType || (detectedExtMime !== null && !rawMime.includes('text/html'))) {
+        const maxInlineLimit =
+          typeof options.maxInlineBytes === 'number' &&
+          Number.isFinite(options.maxInlineBytes) &&
+          options.maxInlineBytes > 0
+            ? Math.min(options.maxInlineBytes, 50 * 1024 * 1024)
+            : 50 * 1024 * 1024;
+        const limitLabel =
+          maxInlineLimit >= 1024 * 1024
+            ? `${Number((maxInlineLimit / (1024 * 1024)).toFixed(2))}MB`
+            : `${Math.max(1, Math.round(maxInlineLimit / 1024))}KB`;
+        const contentLengthHeader = res.headers.get('content-length');
+        const declaredLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+        if (Number.isFinite(declaredLength) && declaredLength > maxInlineLimit) {
+          await (res as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => {});
+          throw new Error(`HTTP 413: Media file exceeds maximum ${limitLabel} inline preview limit`);
+        }
         const blob = await res.blob();
-        if (blob.size > 50 * 1024 * 1024) {
-          throw new Error('HTTP 413: Media file exceeds maximum 50MB inline preview limit');
+        if (blob.size > maxInlineLimit) {
+          throw new Error(`HTTP 413: Media file exceeds maximum ${limitLabel} inline preview limit`);
         }
         const resolvedMime = isMediaType ? rawMime : detectedExtMime!;
         const blobType = (blob.type || '').toLowerCase();
@@ -1375,7 +1350,12 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
   // 前后台生命周期与 Android 物理返回键监听 (安全检查与异步未捕获异常防御)
   if (checkPlugin('App')) {
+    let lastAppActiveState: boolean | null = null;
     capApp.addListener('appStateChange', (state) => {
+      if (lastAppActiveState === state.isActive) {
+        return;
+      }
+      lastAppActiveState = state.isActive;
       if (state.isActive) {
         void mobileRelayBridge.handleAppResume().catch(logBridgeDegrade);
         for (const h of telemetryLifecycleHandlers) {

@@ -154,11 +154,11 @@ test('capacitor-bridge covers relay remoteUrl download and relayCheck failure in
     /not logged in|Relay/i,
   );
 
-  // saveFile with relay remoteUrl hits mobileRelayBridge.isRelayUrl(targetUrl) -> fetchWithTimeout branch
+  // saveFile with unconnected relay remoteUrl calls ensureRelayConnected and fails cleanly without external fallback leak
   const saveRes = await bridge.saveFile({
     fileName: 'report.txt',
     remoteUrl: `${relayOrigin}/api/fs/download?path=report.txt`,
   });
-  assert.equal(saveRes.success, true);
-  assert.equal(saveRes.filePath, `${relayOrigin}/api/fs/download?path=report.txt`);
+  assert.equal(saveRes.success, false);
+  assert.match(saveRes.error || '', /not logged in|Relay/i);
 });

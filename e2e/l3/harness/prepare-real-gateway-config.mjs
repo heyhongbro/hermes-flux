@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createValidDeliverablePng } from './wan-shaper-proxy.mjs';
 
 const targetDir = path.resolve(process.argv[2] || '/tmp/hermes-e2e-data');
 const mockBaseUrl = (process.argv[3] || 'http://127.0.0.1:18080/v1').replace(/\/+$/, '');
@@ -34,6 +35,12 @@ const envFile = [
 
 fs.writeFileSync(path.join(targetDir, 'config.yaml'), configYaml, 'utf8');
 fs.writeFileSync(path.join(targetDir, '.env'), envFile, 'utf8');
+const pngBuf = createValidDeliverablePng(524_288);
+for (const rel of ['deliverables', 'workspace/deliverables']) {
+  const dir = path.join(targetDir, rel);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'e2e-deliverable-512k.png'), pngBuf);
+}
 
 // Seed real workspace directory with Markdown + nested files + real git repo for @file and /diff E2E
 const workspaceDir = path.join(targetDir, 'workspace');
@@ -77,4 +84,4 @@ const skillMd = [
 ].join('\n');
 fs.writeFileSync(path.join(skillDir, 'SKILL.md'), skillMd, 'utf8');
 
-console.log(`[prepare-real-gateway-config] Wrote config.yaml, .env, workspace/, and skills/e2e-echo-skill into ${targetDir}`);
+console.log(`[prepare-real-gateway-config] Wrote config.yaml, .env, ${pngBuf.length}B deliverable PNG, workspace/, and skills/e2e-echo-skill into ${targetDir}`);

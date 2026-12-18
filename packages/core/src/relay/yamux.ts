@@ -3,6 +3,7 @@ import {
   THROTTLED_CHUNK_LEN,
 } from './noise.js';
 import {
+  ByteQueue,
   encodeLengthPrefixedSubstream,
   SubstreamFrameAccumulator,
   type SubstreamFrameWire,
@@ -43,22 +44,18 @@ export function encodeYamuxFrame(frame: YamuxFrame): Uint8Array {
 }
 
 export class YamuxParser {
-  private buf = new Uint8Array(0);
+  private readonly queue = new ByteQueue();
 
   push(chunk: Uint8Array): YamuxFrame[] {
-    if (chunk.length > 0) {
-      const merged = new Uint8Array(this.buf.length + chunk.length);
-      merged.set(this.buf, 0);
-      merged.set(chunk, this.buf.length);
-      this.buf = merged;
-    }
+    this.queue.push(chunk);
     const frames: YamuxFrame[] = [];
-    while (this.buf.length >= 12) {
-      const view = new DataView(this.buf.buffer, this.buf.byteOffset, 12);
-      if (this.buf[0] !== YAMUX_VERSION) {
-        throw new Error(`Unsupported Yamux version: ${this.buf[0]}`);
+    while (this.queue.length >= 12) {
+      const hdr = this.queue.peek(12);
+      const view = new DataView(hdr.buffer, hdr.byteOffset, 12);
+      if (hdr[0] !== YAMUX_VERSION) {
+        throw new Error(`Unsupported Yamux version: ${hdr[0]}`);
       }
-      const frameType = this.buf[1];
+      const frameType = hdr[1];
       const flags = view.getUint16(2, false);
       const streamId = view.getUint32(4, false);
       const length = view.getUint32(8, false);
@@ -67,12 +64,12 @@ export class YamuxParser {
         if (length > 1024 * 1024) {
           throw new Error(`Yamux frame too large: ${length}`);
         }
-        if (this.buf.length < 12 + length) break;
-        const data = this.buf.slice(12, 12 + length);
-        this.buf = this.buf.slice(12 + length);
+        if (this.queue.length < 12 + length) break;
+        this.queue.skip(12);
+        const data = this.queue.read(length);
         frames.push({ frameType, flags, streamId, length, data });
       } else {
-        this.buf = this.buf.slice(12);
+        this.queue.skip(12);
         frames.push({ frameType, flags, streamId, length, data: new Uint8Array(0) });
       }
     }
@@ -100,8 +97,21 @@ export class PrioritizedYamuxMux {
     number,
     { acc: SubstreamFrameAccumulator; callbacks: YamuxStreamCallbacks }
   >();
+  private nextPingOpaque = 1;
+  private readonly pendingPings = new Map<
+    number,
+    {
+      resolve: (rttMs: number) => void;
+      reject: (err: Error) => void;
+      startedAt: number;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
 
-  constructor(private readonly sendCipherChunk: (plainBytes: Uint8Array) => Promise<void>) {}
+  constructor(
+    private readonly sendCipherChunk: (plainBytes: Uint8Array) => Promise<void>,
+    private readonly awaitWireBudget?: (minWireBytes: number, desiredWireBytes: number) => Promise<number>,
+  ) {}
 
   public setThrottledProfile(throttled: boolean, recChunk?: number, recWindow?: number): void {
     if (throttled) {
@@ -131,7 +141,58 @@ export class PrioritizedYamuxMux {
     this.streams.delete(streamId);
   }
 
+  public abortStream(streamId: number): void {
+    const existed = this.streams.delete(streamId);
+    if (!existed) return;
+    // Purge unsent low-priority bulk chunks for the aborted stream before emitting high-priority RST
+    for (let i = this.lowQueue.length - 1; i >= 0; i -= 1) {
+      if (this.lowQueue[i]?.streamId === streamId) {
+        this.lowQueue.splice(i, 1);
+      }
+    }
+    this.highQueue.push({
+      frameType: YAMUX_TYPE_DATA,
+      flags: YAMUX_FLAG_RST,
+      streamId,
+      length: 0,
+      data: new Uint8Array(0),
+    });
+    this.scheduleDrain();
+  }
+
+  public sendPing(timeoutMs = 5_000): Promise<number> {
+    const opaque = this.nextPingOpaque;
+    this.nextPingOpaque = (this.nextPingOpaque % 0x7fffffff) + 1;
+    const startedAt = Date.now();
+    return new Promise<number>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pendingPings.delete(opaque)) {
+          reject(new Error(`Yamux ping timed out after ${timeoutMs}ms`));
+        }
+      }, Math.max(1, timeoutMs));
+      timer.unref?.();
+      this.pendingPings.set(opaque, { resolve, reject, startedAt, timer });
+      this.highQueue.push({
+        frameType: YAMUX_TYPE_PING,
+        flags: YAMUX_FLAG_SYN,
+        streamId: 0,
+        length: opaque,
+        data: new Uint8Array(0),
+      });
+      this.scheduleDrain();
+    });
+  }
+
+  private rejectPendingPings(reason: string): void {
+    for (const [opaque, entry] of this.pendingPings.entries()) {
+      clearTimeout(entry.timer);
+      this.pendingPings.delete(opaque);
+      entry.reject(new Error(reason));
+    }
+  }
+
   public closeAllStreams(reason = 'mux closed'): void {
+    this.rejectPendingPings(reason);
     for (const [id, entry] of this.streams.entries()) {
       entry.callbacks.onClose(reason);
       this.streams.delete(id);
@@ -174,18 +235,64 @@ export class PrioritizedYamuxMux {
     return undefined;
   }
 
+  private dequeueNextWithQueue(): { frame: YamuxFrame; isHigh: boolean } | undefined {
+    if (this.highQueue.length > 0) {
+      const frame = this.highQueue.shift();
+      return frame ? { frame, isHigh: true } : undefined;
+    }
+    if (this.lowQueue.length > 0) {
+      const frame = this.lowQueue.shift();
+      return frame ? { frame, isHigh: false } : undefined;
+    }
+    return undefined;
+  }
+
   private scheduleDrain(): void {
     if (this.draining) return;
     this.draining = true;
     void (async () => {
       try {
         while (true) {
-          const next = this.dequeueNextFrame();
-          if (!next) break;
-          await this.sendCipherChunk(encodeYamuxFrame(next));
+          const item = this.dequeueNextWithQueue();
+          if (!item) break;
+          let { frame } = item;
+          const isSplittableData = frame.frameType === YAMUX_TYPE_DATA && frame.data.length > 0;
+          const desiredWire = 12 + (isSplittableData ? frame.data.length : 0) + 16;
+          if (this.awaitWireBudget) {
+            const minWire = isSplittableData ? 12 + 1 + 16 : 12 + 16;
+            const allowedWire = await this.awaitWireBudget(minWire, desiredWire);
+            if (isSplittableData && desiredWire > allowedWire) {
+              const takeLen = Math.max(1, allowedWire - 12 - 16);
+              if (takeLen < frame.data.length) {
+                const remainder: YamuxFrame = {
+                  frameType: YAMUX_TYPE_DATA,
+                  flags: frame.flags & ~YAMUX_FLAG_SYN,
+                  streamId: frame.streamId,
+                  length: frame.data.length - takeLen,
+                  data: frame.data.subarray(takeLen),
+                };
+                frame = {
+                  frameType: YAMUX_TYPE_DATA,
+                  flags: frame.flags & ~YAMUX_FLAG_FIN,
+                  streamId: frame.streamId,
+                  length: takeLen,
+                  data: frame.data.subarray(0, takeLen),
+                };
+                if (this.streams.has(frame.streamId)) {
+                  if (item.isHigh) {
+                    this.highQueue.unshift(remainder);
+                  } else {
+                    this.lowQueue.unshift(remainder);
+                  }
+                }
+              }
+            }
+          }
+          await this.sendCipherChunk(encodeYamuxFrame(frame));
         }
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
+        this.rejectPendingPings(reason);
         for (const [id, entry] of this.streams.entries()) {
           entry.callbacks.onClose(reason);
           this.streams.delete(id);
@@ -200,19 +307,32 @@ export class PrioritizedYamuxMux {
   }
 
   public handleInboundYamuxFrame(yf: YamuxFrame): void {
-    if (yf.frameType === YAMUX_TYPE_PING && (yf.flags & YAMUX_FLAG_SYN) !== 0) {
-      this.highQueue.push({
-        frameType: YAMUX_TYPE_PING,
-        flags: YAMUX_FLAG_ACK,
-        streamId: 0,
-        length: yf.length,
-        data: new Uint8Array(0),
-      });
-      this.scheduleDrain();
+    if (yf.frameType === YAMUX_TYPE_PING) {
+      if ((yf.flags & YAMUX_FLAG_SYN) !== 0) {
+        this.highQueue.push({
+          frameType: YAMUX_TYPE_PING,
+          flags: YAMUX_FLAG_ACK,
+          streamId: 0,
+          length: yf.length,
+          data: new Uint8Array(0),
+        });
+        this.scheduleDrain();
+        return;
+      }
+      if ((yf.flags & YAMUX_FLAG_ACK) !== 0) {
+        const pending = this.pendingPings.get(yf.length);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingPings.delete(yf.length);
+          pending.resolve(Math.max(0, Date.now() - pending.startedAt));
+        }
+        return;
+      }
       return;
     }
     if (yf.frameType !== YAMUX_TYPE_DATA) return;
 
+    // Silently discard trailing DATA for unknown/already-aborted stream IDs (N-1 Old Sidecar safety)
     const entry = this.streams.get(yf.streamId);
     if (!entry) return;
 
@@ -228,11 +348,10 @@ export class PrioritizedYamuxMux {
       for (const sf of subFrames) {
         entry.callbacks.onFrame(sf, isFin);
       }
-    } else if (isFin) {
-      entry.callbacks.onClose();
     }
     if (isFin) {
       this.streams.delete(yf.streamId);
+      entry.callbacks.onClose();
     }
   }
 }

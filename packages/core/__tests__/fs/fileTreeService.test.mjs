@@ -335,7 +335,7 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
     assert.equal(gwRealShape?.[6].size, 4358);
     assert.equal(gwRealShape?.[7].size, undefined);
 
-    // 3. 远程非回环网关 + 空目标目录时，跳过本机 listDirectory，直接命中 /api/files 并提取服务端根 path
+    // 3. 远程非回环网关 + 空目标目录时，跳过本机 listDirectory，优先命中 /api/fs/list 并提取服务端根 path
     let localCalled = false;
     const proxyCalls = [];
     const remoteDefault = await resolveWorkspaceDirectory('', {
@@ -360,13 +360,13 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
     });
     assert.equal(localCalled, false, '远程非回环网关空目录不得回落读取本机目录');
     assert.equal(proxyCalls[0], '/api/fs/default-cwd?profile=coder');
-    assert.equal(proxyCalls[1], '/api/files');
+    assert.equal(proxyCalls[1], '/api/fs/list?path=.&profile=coder');
     assert.ok('nodes' in remoteDefault);
     assert.equal(remoteDefault.rootPath, '/opt/data/workspace');
     assert.equal(remoteDefault.nodes[0].name, 'memory');
     assert.equal(remoteDefault.nodes[0].isDirectory, true);
 
-    // 4. `/api/files` 报错越界时自动回退到 `/api/fs/list?path=...&profile=...`
+    // 4. `/api/fs/list` 报错时自动回退到旧版 `/api/files?path=...`
     const fallbackCalls = [];
     const fsListFallback = await resolveWorkspaceDirectory('/etc/hermes', {
       gatewayUrl: 'https://remote-gw.example.com:9119',
@@ -374,7 +374,7 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
       platformBridge: {
         httpProxy: async ({ path: ep }) => {
           fallbackCalls.push(ep);
-          if (ep.startsWith('/api/files?')) throw new Error('HTTP 403 locked_root');
+          if (ep.startsWith('/api/fs/list?')) throw new Error('HTTP 404 Not Found');
           return {
             entries: [
               { name: 'conf.d', path: '/etc/hermes/conf.d', isDirectory: true },
@@ -385,10 +385,11 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
       },
     });
     assert.equal(fallbackCalls.length, 2);
-    assert.match(fallbackCalls[1], /^\/api\/fs\/list\?path=%2Fetc%2Fhermes&profile=ssh-dev$/);
+    assert.match(fallbackCalls[0], /^\/api\/fs\/list\?path=%2Fetc%2Fhermes&profile=ssh-dev$/);
+    assert.equal(fallbackCalls[1], '/api/files?path=%2Fetc%2Fhermes');
     assert.ok('nodes' in fsListFallback && fsListFallback.nodes[0].isDirectory === true);
 
-    // 5. 空目录 + 无 path 字段 / 相对路径按 resolvedRoot 解析 / 顶层数组响应 + /api/fs/list 回退分支覆盖
+    // 5. 空目录 + 无 path 字段 / 相对路径按 resolvedRoot 解析 / 顶层数组响应 + /api/files 回退分支覆盖
     const relativeResolved = await resolveWorkspaceDirectory('', {
       gatewayUrl: 'http://127.0.0.1:9119',
       platformBridge: {
@@ -410,7 +411,7 @@ test('远程网关真实契约适配：is_directory 目录识别、/api/fs/list 
       gatewayUrl: 'http://127.0.0.1:9119',
       platformBridge: {
         httpProxy: async ({ path: ep }) => {
-          if (ep === '/api/files') return 'not-json-or-empty';
+          if (ep.startsWith('/api/fs/list')) return 'not-json-or-empty';
           return { entries: [{ name: 'solo.txt', isDirectory: false }] };
         },
       },
