@@ -3,6 +3,7 @@ import { execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createEphemeralGateway } from '../../../e2e/l3/harness/ephemeral-gateway-harness.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -43,6 +44,49 @@ const EMULATOR_LAUNCH_ARGS = [
 ];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const TRANSIENT_CDP_ERROR_RE =
+  /WebView CDP WebSocket (closed|not open)|Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Target closed/i;
+
+export function isTransientWebViewCdpError(err) {
+  const msg = String(err?.message || err || '');
+  if (!msg || msg.startsWith('WebView CDP eval error:')) return false;
+  return TRANSIENT_CDP_ERROR_RE.test(msg);
+}
+
+export async function evalJsWithCdpRecovery({
+  getCdp,
+  setCdp,
+  reconnect,
+  recordExceptions,
+  expression,
+  maxAttempts = 2,
+}) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const current = getCdp();
+    try {
+      if (!current) {
+        throw new Error('WebView CDP WebSocket not open');
+      }
+      return await current.evalJs(expression);
+    // gate-degrade: WebView CDP socket or execution context may reset transiently during navigation or process recycle; drain exceptions and reconnect
+    } catch (err) {
+      if (attempt >= maxAttempts || !isTransientWebViewCdpError(err)) {
+        throw err;
+      }
+      const drained = current?.drainExceptions?.() || current?.getUncaughtExceptions?.() || [];
+      if (drained.length > 0) {
+        recordExceptions?.(drained);
+      }
+      try {
+        current?.close?.();
+      // gate-degrade: closing an already-closed CDP handle during reconnect is safe
+      } catch {}
+      const next = await reconnect(attempt, err);
+      setCdp(next);
+    }
+  }
+}
 
 function adbExec(args, serial = '') {
   const prefix = serial ? `"${ADB_PATH}" -s ${serial}` : `"${ADB_PATH}"`;
@@ -214,18 +258,20 @@ async function connectWebViewCdp(serial, pid, sockTimeoutMs = 20_000) {
     }
   });
   ws.addEventListener('close', () => {
-    for (const p of pending.values()) p.reject(new Error('WebView CDP WebSocket closed'));
+    for (const p of pending.values()) {
+      p.reject(new Error(`WebView CDP WebSocket closed (pending ${p.label})`));
+    }
     pending.clear();
   });
 
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, label = method) =>
     new Promise((resolve, reject) => {
       if (ws.readyState !== WebSocket.OPEN) {
-        reject(new Error('WebView CDP WebSocket not open'));
+        reject(new Error(`WebView CDP WebSocket not open (before ${label})`));
         return;
       }
       const id = nextId++;
-      pending.set(id, { resolve, reject });
+      pending.set(id, { resolve, reject, label });
       ws.send(JSON.stringify({ id, method, params }));
     });
 
@@ -233,11 +279,17 @@ async function connectWebViewCdp(serial, pid, sockTimeoutMs = 20_000) {
   await send('Log.enable');
 
   const evalJs = async (expression) => {
-    const res = await send('Runtime.evaluate', {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+    const preview = String(expression || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const label = preview ? `Runtime.evaluate: ${preview}` : 'Runtime.evaluate';
+    const res = await send(
+      'Runtime.evaluate',
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      label,
+    );
     if (res?.exceptionDetails) {
       throw new Error(`WebView CDP eval error: ${JSON.stringify(res.exceptionDetails)}`);
     }
@@ -246,6 +298,7 @@ async function connectWebViewCdp(serial, pid, sockTimeoutMs = 20_000) {
 
   return {
     evalJs,
+    drainExceptions: () => uncaughtExceptions.splice(0),
     assertCleanExceptions: (ctx = 'WebView') => {
       assert.deepEqual(
         uncaughtExceptions,
@@ -286,6 +339,20 @@ async function main() {
   let serial = '';
   let spawnedEmulator = false;
   let cdp = null;
+  const recordedExceptions = [];
+  const recordExceptions = (items) => {
+    if (Array.isArray(items) && items.length > 0) {
+      recordedExceptions.push(...items);
+    }
+  };
+  const assertAllCleanExceptions = (ctx = 'WebView') => {
+    recordExceptions(cdp?.drainExceptions?.() || []);
+    assert.deepEqual(
+      recordedExceptions,
+      [],
+      `Unhandled Runtime.exceptionThrown during ${ctx}:\n${recordedExceptions.join('\n')}`,
+    );
+  };
 
   const launchActivityAndWaitPid = async ({ clearFirst = false, clearLogcat = false, context = 'launch' } = {}) => {
     try {
@@ -407,35 +474,70 @@ async function main() {
     return client;
   };
 
-  const reloadWithEndpointOverride = async (pid, url) => {
-    await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)})`);
-    await cdp.evalJs('setTimeout(() => location.reload(), 20); true');
-    await sleep(1800);
-    let alive = false;
+  const reconnectLiveWebView = async (context = 'cdp-reconnect') => {
+    let targetPid = '';
     try {
-      alive = Boolean(await cdp.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'));
-    // gate-degrade: WebView CDP socket may reset across location.reload()
-    } catch {
-      alive = false;
+      targetPid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+    // gate-degrade: app process may exit transiently when WebView renderer restarts or reloads
+    } catch {}
+    if (!targetPid) {
+      targetPid = await launchActivityAndWaitPid({ clearFirst: false, context });
     }
-    if (!alive) {
-      cdp.close();
-      let targetPid = '';
-      try {
-        targetPid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
-      // gate-degrade: app process may exit transiently during WebView location.reload()
-      } catch {}
-      if (!targetPid) {
-        targetPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'reload-endpoint-override-recovery' });
-      }
-      cdp = await connectReadyWebView(targetPid);
-      const storedOverride = await cdp.evalJs(`localStorage.getItem('hermes_flux_telemetry_endpoint_override') || ''`);
-      if (storedOverride !== url) {
-        await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)})`);
-        cdp.close();
-        const relaunchPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'reload-endpoint-override-reapply' });
-        cdp = await connectReadyWebView(relaunchPid);
-      }
+    return connectReadyWebView(targetPid);
+  };
+
+  const evalJsSafe = (expression, context = 'cdp-eval', maxAttempts = 3) =>
+    evalJsWithCdpRecovery({
+      getCdp: () => cdp,
+      setCdp: (next) => {
+        cdp = next;
+      },
+      reconnect: () => reconnectLiveWebView(context),
+      recordExceptions,
+      expression,
+      maxAttempts,
+    });
+
+  const reloadWithEndpointOverride = async (_pid, url) => {
+    await evalJsSafe(
+      `window.__hfReloadPending = '1'; localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)}); true`,
+      'reload-endpoint-override-set',
+    );
+    try {
+      await evalJsSafe('setTimeout(() => location.reload(), 20); true', 'reload-trigger', 1);
+    // gate-degrade: WebView CDP socket may close immediately when location.reload() starts
+    } catch (err) {
+      if (!isTransientWebViewCdpError(err)) throw err;
+    }
+    await sleep(500);
+
+    let reloadedReady = false;
+    const reloadDeadline = Date.now() + 20_000;
+    while (Date.now() < reloadDeadline && !reloadedReady) {
+      reloadedReady = Boolean(
+        await evalJsSafe(
+          'window.__hfReloadPending !== "1" && Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)',
+          'reload-ready-check',
+        ),
+      );
+      if (!reloadedReady) await sleep(250);
+    }
+    assert.equal(reloadedReady, true, 'WebView must finish reloading with telemetry bridge ready after endpoint override');
+
+    const storedOverride = await evalJsSafe(
+      `localStorage.getItem('hermes_flux_telemetry_endpoint_override') || ''`,
+      'reload-endpoint-override-verify',
+    );
+    if (storedOverride !== url) {
+      await evalJsSafe(
+        `localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)})`,
+        'reload-endpoint-override-reapply',
+      );
+      recordExceptions(cdp?.drainExceptions?.() || []);
+      cdp?.close();
+      cdp = null;
+      const relaunchPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'reload-endpoint-override-reapply' });
+      cdp = await connectReadyWebView(relaunchPid);
     }
   };
 
@@ -527,16 +629,25 @@ async function main() {
     const uiDeadline = Date.now() + 15_000;
     let tabReady = false;
     while (Date.now() < uiDeadline && !tabReady) {
-      tabReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="onboard-mobile-tab-direct"]'))`));
+      tabReady = Boolean(
+        await evalJsSafe(
+          `Boolean(document.querySelector('[data-testid="onboard-mobile-tab-direct"]'))`,
+          'wait-onboard-direct-tab',
+        ),
+      );
       if (!tabReady) await sleep(250);
     }
     assert.equal(tabReady, true, 'Mobile onboarding screen must render in APK WebView');
 
-    await cdp.evalJs(`document.querySelector('[data-testid="onboard-mobile-tab-direct"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="onboard-mobile-tab-direct"]').click()`,
+      'click-onboard-direct-tab',
+    );
     await sleep(200);
 
     // Fill React controlled inputs safely via native value setter and connect
-    await cdp.evalJs(`(() => {
+    await evalJsSafe(
+      `(() => {
       const setVal = (sel, val) => {
         const el = document.querySelector(sel);
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -547,21 +658,34 @@ async function main() {
       setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`http://127.0.0.1:${gwPort}`)});
       setVal('[data-testid="onboard-direct-user"]', ${JSON.stringify(gw.username)});
       setVal('[data-testid="onboard-direct-pass"]', ${JSON.stringify(gw.password)});
-    })()`);
+    })()`,
+      'fill-onboard-direct-form',
+    );
     await sleep(150);
-    await cdp.evalJs(`document.querySelector('[data-testid="onboard-connect-btn"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="onboard-connect-btn"]').click()`,
+      'click-onboard-connect',
+    );
 
     // TTT-EMU-ANDROID-01: Onboarding closes directly into home without TelemetryConsentModal; opt-out default accepted state persists
     const homeDeadline = Date.now() + 15_000;
     let homeReady = false;
     while (Date.now() < homeDeadline && !homeReady) {
-      homeReady = Boolean(await cdp.evalJs(`Boolean(!document.querySelector('[data-testid="mobile-onboarding-page"]') && document.querySelector('[data-testid="mobile-settings-trigger"]'))`));
+      homeReady = Boolean(
+        await evalJsSafe(
+          `Boolean(!document.querySelector('[data-testid="mobile-onboarding-page"]') && document.querySelector('[data-testid="mobile-settings-trigger"]'))`,
+          'wait-mobile-home',
+        ),
+      );
       if (!homeReady) await sleep(250);
     }
     assert.equal(homeReady, true, 'Mobile home settings trigger must become visible after onboarding');
 
     const hasModal = Boolean(
-      await cdp.evalJs(`Boolean(document.querySelector('[data-testid="telemetry-consent-modal"], [data-testid="telemetry-consent-accept"]'))`),
+      await evalJsSafe(
+        `Boolean(document.querySelector('[data-testid="telemetry-consent-modal"], [data-testid="telemetry-consent-accept"]'))`,
+        'assert-no-consent-modal',
+      ),
     );
     assert.equal(hasModal, false, 'TelemetryConsentModal must NOT appear under default opt-out mode');
 
@@ -615,7 +739,7 @@ async function main() {
     assert.deepEqual(drainedQueue, []);
 
     // Verify persistence across force-stop & cold relaunch
-    cdp.assertCleanExceptions('default accepted + pause/resume flush');
+    assertAllCleanExceptions('default accepted + pause/resume flush');
     cdp.close();
     cdp = null;
     const pidAfterRestart = await launchActivityAndWaitPid({ clearFirst: false, context: 'force-stop-relaunch' });
@@ -629,41 +753,75 @@ async function main() {
     const settingsBtnReadyDeadline = Date.now() + 15_000;
     let settingsReady = false;
     while (Date.now() < settingsBtnReadyDeadline && !settingsReady) {
-      settingsReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`));
+      settingsReady = Boolean(
+        await evalJsSafe(
+          `Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`,
+          'wait-settings-trigger-after-restart',
+        ),
+      );
       if (!settingsReady) await sleep(250);
     }
     assert.equal(settingsReady, true, 'Mobile home settings trigger must be visible after restart');
-    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-trigger"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="mobile-settings-trigger"]').click()`,
+      'open-mobile-settings',
+    );
     const generalRowDeadline = Date.now() + 8_000;
     let generalRowReady = false;
     while (Date.now() < generalRowDeadline && !generalRowReady) {
-      generalRowReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-row-general"]'))`));
+      generalRowReady = Boolean(
+        await evalJsSafe(
+          `Boolean(document.querySelector('[data-testid="mobile-settings-row-general"]'))`,
+          'wait-general-row',
+        ),
+      );
       if (!generalRowReady) await sleep(200);
     }
     assert.equal(generalRowReady, true, 'Mobile settings General row must render');
-    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-row-general"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="mobile-settings-row-general"]').click()`,
+      'open-general-settings',
+    );
 
     const switchDeadline = Date.now() + 8_000;
     let switchReady = false;
     while (Date.now() < switchDeadline && !switchReady) {
-      switchReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]'))`));
+      switchReady = Boolean(
+        await evalJsSafe(
+          `Boolean(document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]'))`,
+          'wait-telemetry-switch',
+        ),
+      );
       if (!switchReady) await sleep(200);
     }
     assert.equal(switchReady, true, 'Mobile telemetry opt-in switch must render in General settings');
     const acceptedDeadline = Date.now() + 8_000;
     let checkedBefore = '';
     while (Date.now() < acceptedDeadline) {
-      checkedBefore = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+      checkedBefore = String(
+        await evalJsSafe(
+          `document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`,
+          'read-telemetry-switch-before',
+        ),
+      );
       if (checkedBefore === 'true') break;
       await sleep(150);
     }
     assert.equal(checkedBefore, 'true', 'Opt-in switch must start checked by default');
-    await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]').click()`,
+      'click-telemetry-switch',
+    );
 
     const checkedAfterDeadline = Date.now() + 5_000;
     let checkedAfter = 'true';
     while (Date.now() < checkedAfterDeadline && checkedAfter !== 'false') {
-      checkedAfter = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+      checkedAfter = String(
+        await evalJsSafe(
+          `document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`,
+          'read-telemetry-switch-after',
+        ),
+      );
       if (checkedAfter !== 'false') await sleep(150);
     }
     assert.equal(checkedAfter, 'false', 'Clicking opt-in switch must update aria-checked to false');
@@ -687,7 +845,7 @@ async function main() {
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
     await sleep(1500);
     assert.equal(collected.length, countBeforeOptOut, 'Opted-out state must emit ZERO packets on pause/resume');
-    cdp.assertCleanExceptions('opt-out switch');
+    assertAllCleanExceptions('opt-out switch');
     cdp.close();
     cdp = null;
 
@@ -702,28 +860,54 @@ async function main() {
     let restartSettingsReady = false;
     const restartSettingsDeadline = Date.now() + 15_000;
     while (Date.now() < restartSettingsDeadline && !restartSettingsReady) {
-      restartSettingsReady = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`));
+      restartSettingsReady = Boolean(
+        await evalJsSafe(
+          `Boolean(document.querySelector('[data-testid="mobile-settings-trigger"]'))`,
+          'wait-settings-trigger-declined-restart',
+        ),
+      );
       if (!restartSettingsReady) await sleep(250);
     }
     assert.equal(restartSettingsReady, true, 'Mobile settings trigger must be visible after declined restart');
-    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-trigger"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="mobile-settings-trigger"]').click()`,
+      'open-settings-declined-restart',
+    );
     const restartGeneralDeadline = Date.now() + 8_000;
     while (Date.now() < restartGeneralDeadline) {
-      const ready = Boolean(await cdp.evalJs(`Boolean(document.querySelector('[data-testid="mobile-settings-row-general"]'))`));
+      const ready = Boolean(
+        await evalJsSafe(
+          `Boolean(document.querySelector('[data-testid="mobile-settings-row-general"]'))`,
+          'wait-general-row-declined-restart',
+        ),
+      );
       if (ready) break;
       await sleep(200);
     }
-    await cdp.evalJs(`document.querySelector('[data-testid="mobile-settings-row-general"]').click()`);
+    await evalJsSafe(
+      `document.querySelector('[data-testid="mobile-settings-row-general"]').click()`,
+      'open-general-declined-restart',
+    );
     const restartSwitchDeadline = Date.now() + 8_000;
     let persistedChecked = '';
     while (Date.now() < restartSwitchDeadline) {
-      persistedChecked = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+      persistedChecked = String(
+        await evalJsSafe(
+          `document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`,
+          'read-telemetry-switch-declined-restart',
+        ),
+      );
       if (persistedChecked) break;
       await sleep(200);
     }
     assert.equal(persistedChecked, 'false', 'Opt-in switch must remain unchecked after force-stop cold restart');
     await sleep(800);
-    const settledChecked = String(await cdp.evalJs(`document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`));
+    const settledChecked = String(
+      await evalJsSafe(
+        `document.querySelector('[data-testid="mobile-telemetry-opt-in-switch"]')?.getAttribute('aria-checked') || ''`,
+        'read-telemetry-switch-declined-settled',
+      ),
+    );
     assert.equal(settledChecked, 'false', 'Opt-in switch must remain unchecked after async telemetry init settles');
 
     const countAfterRestart = collected.length;
@@ -732,7 +916,7 @@ async function main() {
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
     await sleep(1500);
     assert.equal(collected.length, countAfterRestart, 'Declined state after restart must emit ZERO telemetry packets');
-    cdp.assertCleanExceptions('declined restart persistence');
+    assertAllCleanExceptions('declined restart persistence');
 
     const finalCrashLog = adbExec('logcat -d -b crash', serial);
     assert.equal(finalCrashLog.includes('FATAL EXCEPTION'), false, `Android crash after restart: ${finalCrashLog}`);
@@ -755,4 +939,9 @@ async function main() {
   }
 }
 
-await main();
+const isMainEntry =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMainEntry) {
+  await main();
+}
