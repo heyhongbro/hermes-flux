@@ -223,7 +223,7 @@ jobs:
           ram-size: 3072M
           heap-size: 512M
           avd-name: test
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -feature -Vulkan -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none
+          emulator-options: -no-snapshot -no-window -gpu guest -no-audio -no-boot-anim -no-metrics -camera-back none -camera-front none
           disable-animations: true
           script: E2E_WAN_MBPS=4 E2E_WAN_RTT_MS=150 timeout -k 15 600 node packages/mobile/__tests__/adb-mobile-runner.mjs --relay-e2e && HERMES_ANDROID_AVD=test FLUX_ANDROID_SKIP_REINSTALL=1 timeout -k 15 300 node packages/mobile/__tests__/adb-telemetry-verifier.mjs
 

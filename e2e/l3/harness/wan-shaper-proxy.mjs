@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { performance } from 'node:perf_hooks';
 import zlib from 'node:zlib';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -84,60 +85,71 @@ export async function createWanShaperProxy(
 
   function shapePipe(src, dst) {
     let bufferedBytes = 0;
-    let nextSendAtMs = Date.now();
+    let nextSendAtMs = performance.now();
     let srcPaused = false;
     let srcEnded = false;
-    let pendingDeliveries = 0;
-    const timers = new Set();
+    let drainTimer = null;
+    const queue = [];
 
-    const maybeFinish = () => {
-      if (srcEnded && pendingDeliveries === 0 && !dst.destroyed) {
+    const drain = () => {
+      drainTimer = null;
+      const now = performance.now();
+      while (queue.length > 0 && queue[0].deliverAtMs <= now) {
+        const item = queue.shift();
+        bufferedBytes = Math.max(0, bufferedBytes - item.chunk.length);
+        if (!dst.destroyed) {
+          dst.write(item.chunk);
+        }
+      }
+      if (srcPaused && bufferedBytes <= resumeWatermark && !src.destroyed) {
+        srcPaused = false;
+        src.resume();
+      }
+      if (queue.length > 0 && drainTimer === null) {
+        const waitMs = Math.max(1, Math.ceil(queue[0].deliverAtMs - performance.now()));
+        drainTimer = setTimeout(drain, waitMs);
+      } else if (queue.length === 0 && srcEnded && !dst.destroyed) {
         dst.end();
       }
     };
 
     src.on('data', (chunk) => {
-      const now = Date.now();
+      const now = performance.now();
       const serialMs = bytesPerSec > 0 ? (chunk.length * 1000) / bytesPerSec : 0;
       const startAt = Math.max(now, nextSendAtMs);
       nextSendAtMs = startAt + serialMs;
-      const deliverDelay = Math.max(0, Math.round(startAt + oneWayMs - now));
+      const deliverAtMs = startAt + oneWayMs;
 
+      queue.push({ chunk, deliverAtMs });
       bufferedBytes += chunk.length;
-      pendingDeliveries += 1;
       if (bufferedBytes >= pauseWatermark && !srcPaused && !src.destroyed) {
         srcPaused = true;
         src.pause();
       }
 
-      const t = setTimeout(() => {
-        timers.delete(t);
-        pendingDeliveries -= 1;
-        bufferedBytes = Math.max(0, bufferedBytes - chunk.length);
-        if (!dst.destroyed) {
-          dst.write(chunk);
-        }
-        if (srcPaused && bufferedBytes <= resumeWatermark && !src.destroyed) {
-          srcPaused = false;
-          src.resume();
-        }
-        maybeFinish();
-      }, deliverDelay);
-      timers.add(t);
+      if (drainTimer === null) {
+        const waitMs = Math.max(0, Math.ceil(queue[0].deliverAtMs - now));
+        drainTimer = setTimeout(drain, waitMs);
+      }
     });
 
     src.on('end', () => {
       srcEnded = true;
-      maybeFinish();
+      if (queue.length === 0 && !dst.destroyed) {
+        dst.end();
+      }
     });
 
     const cleanup = () => {
-      for (const t of timers) {
-        clearTimeout(t);
+      if (drainTimer !== null) {
+        clearTimeout(drainTimer);
+        drainTimer = null;
       }
-      timers.clear();
+      queue.length = 0;
     };
-    src.on('close', cleanup);
+    src.on('close', (hadError) => {
+      if (hadError) cleanup();
+    });
     src.on('error', cleanup);
     dst.on('close', cleanup);
     dst.on('error', cleanup);

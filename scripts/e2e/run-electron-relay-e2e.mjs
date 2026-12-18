@@ -171,11 +171,13 @@ async function main() {
 
       const runConcurrentDeliverableAndFileTreeCheck = async () => {
         const relayBaseUrl = `https://${stack.instanceId}.relay.hermes.internal`;
-        const candidates = [
-          stack.deliverablePath,
-          '/opt/data/deliverables/e2e-deliverable-512k.png',
-          '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
-        ].filter(Boolean);
+        const candidates = useRealBackend
+          ? [
+              stack.deliverablePath,
+              '/opt/data/deliverables/e2e-deliverable-512k.png',
+              '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
+            ].filter(Boolean)
+          : [stack.deliverablePath].filter(Boolean);
         return page.evaluate(
           async ({ baseUrl, explicitCandidates }) => {
             const api = window.hermesDesktop;
@@ -198,10 +200,14 @@ async function main() {
               } catch {}
             }
 
-            const allCandidates = [...explicitCandidates];
-            if (cwd) allCandidates.push(`${cwd.replace(/\/+$/, '')}/deliverables/e2e-deliverable-512k.png`);
+            const allCandidates = [
+              ...new Set([
+                ...explicitCandidates,
+                ...(cwd ? [`${cwd.replace(/\/+$/, '')}/deliverables/e2e-deliverable-512k.png`] : []),
+              ]),
+            ];
             let dataUrl = '';
-            let lastErr = '';
+            const errors = [];
             for (const p of allCandidates) {
               try {
                 const out = await api.httpProxy({ baseUrl, path: '/api/fs/download', params: { path: p } });
@@ -209,12 +215,14 @@ async function main() {
                   dataUrl = out;
                   break;
                 }
+                errors.push(`${p} -> unexpected payload type ${typeof out}`);
               } catch (err) {
-                lastErr = err && err.message ? err.message : String(err);
+                const msg = err && err.message ? err.message : String(err);
+                errors.push(`${p} -> ${msg}`);
               }
             }
             if (!dataUrl) {
-              throw new Error(`Electron deliverable PNG download failed: ${lastErr}`);
+              throw new Error(`Electron deliverable PNG download failed: ${errors.join(' | ')}`);
             }
 
             const imgDims = await new Promise((resolve, reject) => {

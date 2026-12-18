@@ -896,11 +896,13 @@ async function runRelayWebViewE2E(deviceId) {
 
     console.log('  [2.8b] downloading >=500KiB deliverable PNG + listing files while waiting for streaming reply...');
     const relayBaseUrl = `https://${stack.instanceId}.relay.hermes.internal`;
-    const candidateDeliverables = [
-      stack.deliverablePath,
-      '/opt/data/deliverables/e2e-deliverable-512k.png',
-      '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
-    ].filter(Boolean);
+    const candidateDeliverables = useRealBackend
+      ? [
+          stack.deliverablePath,
+          '/opt/data/deliverables/e2e-deliverable-512k.png',
+          '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
+        ].filter(Boolean)
+      : [stack.deliverablePath].filter(Boolean);
 
     let mediaRes;
     try {
@@ -911,6 +913,7 @@ async function runRelayWebViewE2E(deviceId) {
 
         const runMediaAndTree = async () => {
           const t0 = Date.now();
+          window.__step28Stage = 'default-cwd';
           let cwd = '/opt/data';
           try {
             const dc = await api.httpProxy({ baseUrl, path: '/api/fs/default-cwd' });
@@ -918,6 +921,7 @@ async function runRelayWebViewE2E(deviceId) {
           // gate-degrade: fallback to default deliverables dir if gateway omits default-cwd
           } catch {}
 
+          window.__step28Stage = 'file-tree';
           let tree = null;
           for (const treePath of ['/api/files', '/api/fs/list']) {
             try {
@@ -927,11 +931,16 @@ async function runRelayWebViewE2E(deviceId) {
             } catch {}
           }
 
-          const candidates = ${JSON.stringify(candidateDeliverables)};
-          if (cwd) candidates.push(cwd.replace(/\\/+$/, '') + '/deliverables/e2e-deliverable-512k.png');
+          window.__step28Stage = 'download';
+          const candidates = [
+            ...new Set([
+              ...${JSON.stringify(candidateDeliverables)},
+              ...(cwd ? [cwd.replace(/\\/+$/, '') + '/deliverables/e2e-deliverable-512k.png'] : []),
+            ]),
+          ];
           let dataUrl = '';
           let usedPath = '';
-          let lastErr = '';
+          const errors = [];
           for (const p of candidates) {
             try {
               const out = await api.httpProxy({ baseUrl, path: '/api/fs/download', params: { path: p } });
@@ -940,20 +949,24 @@ async function runRelayWebViewE2E(deviceId) {
                 usedPath = p;
                 break;
               }
+              errors.push(p + ' -> unexpected payload type ' + typeof out);
             } catch (err) {
-              lastErr = err && err.message ? err.message : String(err);
+              const msg = err && err.message ? err.message : String(err);
+              errors.push(p + ' -> ' + msg);
             }
           }
           if (!dataUrl) {
-            throw new Error('Deliverable PNG download failed across candidates: ' + lastErr);
+            throw new Error('Deliverable PNG download failed across candidates: ' + errors.join(' | '));
           }
 
+          window.__step28Stage = 'img-decode';
           const imgDims = await new Promise((resolve, reject) => {
             const img = new Image();
             img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
             img.onerror = () => reject(new Error('WebView <img> decode failed for deliverable PNG'));
             img.src = dataUrl;
           });
+          window.__step28Stage = 'done';
 
           const b64Len = dataUrl.split(',')[1]?.length || 0;
           const approxBytes = Math.floor((b64Len * 3) / 4);
