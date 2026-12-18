@@ -143,10 +143,34 @@ test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField La
       await expect(page.getByTestId('mobile-settings-update-dot')).toBeVisible({ timeout: 15_000 });
       await page.getByTestId('mobile-settings-trigger').click();
 
+      const waitForMobileNavSettle = async () => {
+        await expect
+          .poll(
+            async () =>
+              page.evaluate(() => {
+                const scroll = document.querySelector('.m-settings-page__scroll');
+                if (!scroll) return false;
+                const nodes = [scroll, ...scroll.querySelectorAll('.hf-nav-push')];
+                let parent = scroll.parentElement;
+                while (parent && parent !== document.body) {
+                  if (parent.classList.contains('hf-nav-push')) nodes.push(parent);
+                  parent = parent.parentElement;
+                }
+                return nodes.every((el) => {
+                  const anims = typeof el.getAnimations === 'function' ? el.getAnimations({ subtree: false }) : [];
+                  return anims.every((a) => a.playState !== 'running');
+                });
+              }),
+            { timeout: 3_000 },
+          )
+          .toBe(true);
+      };
+
       // 2. Settings Gateway row shows badge
       await expect(page.getByTestId('mobile-settings-gateway-plugin-badge')).toBeVisible({ timeout: 10_000 });
       await page.getByTestId('mobile-settings-row-gateway').click();
       await expect(page.getByTestId('gateway-list')).toBeVisible({ timeout: 10_000 });
+      await waitForMobileNavSettle();
 
       // 3. List row compact button <= 36px & ::after touch halo expands >= 44px (-6px inset)
       const listBtn = page.locator('[data-testid^="gateway-plugin-list-update-btn-"]').first();
@@ -166,11 +190,12 @@ test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField La
       expect(btnMetrics.afterTop).toBe('-6px');
       expect(btnMetrics.afterBottom).toBe('-6px');
 
-      // 4. Open Manage subpage -> verify SettingField layout (no label squeeze, zero horizontal overflow)
+      // 4. Open Manage subpage -> wait for .hf-nav-push animation settle -> verify SettingField layout
       await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
       await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toBeVisible({ timeout: 10_000 });
       const pluginAnchor = page.locator('[data-settings-anchor="gateway-plugin-update"]');
       await expect(pluginAnchor).toBeVisible();
+      await waitForMobileNavSettle();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
         minTextWidthSelectors: [
           { selector: '[data-settings-anchor="gateway-plugin-update"] h3', minWidth: 100, maxHeight: 40 },
