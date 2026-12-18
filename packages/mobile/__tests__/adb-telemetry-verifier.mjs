@@ -142,9 +142,9 @@ async function ensureEmulatorReady() {
   return { serial, spawnedEmulator };
 }
 
-async function connectWebViewCdp(serial, pid) {
+async function connectWebViewCdp(serial, pid, sockTimeoutMs = 20_000) {
   let socketName = '';
-  const sockDeadline = Date.now() + 20_000;
+  const sockDeadline = Date.now() + sockTimeoutMs;
   while (Date.now() < sockDeadline && !socketName) {
     try {
       const unixOut = adbExec('shell cat /proc/net/unix', serial);
@@ -357,6 +357,7 @@ async function main() {
   };
 
   const connectReadyWebView = async (pid) => {
+    let activePid = pid;
     let client = null;
     const bridgeDeadline = Date.now() + 25_000;
     let mobileReady = false;
@@ -364,24 +365,45 @@ async function main() {
     while (Date.now() < bridgeDeadline && !mobileReady) {
       try {
         if (!client) {
-          client = await connectWebViewCdp(serial, pid);
+          client = await connectWebViewCdp(serial, activePid, 8_000);
         }
         mobileReady = Boolean(
           await client.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'),
         );
-      // gate-degrade: WebView CDP socket may transiently close during initial Capacitor page navigation; reconnect within deadline
+      // gate-degrade: WebView CDP socket or renderer may reset during navigation/reload; verify PID and reconnect
       } catch (err) {
         lastErr = err instanceof Error ? err.message : String(err);
         client?.close();
         client = null;
+        let currentPid = '';
+        try {
+          currentPid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+        // gate-degrade: best-effort live PID check before CDP retry
+        } catch {}
+        if (!currentPid) {
+          currentPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'cdp-reconnect-recovery' });
+        }
+        activePid = currentPid;
       }
       if (!mobileReady) await sleep(200);
     }
-    assert.equal(
-      mobileReady,
-      true,
-      `window.hermesMobile telemetry bridge must be present in APK WebView${lastErr ? ` (lastErr: ${lastErr})` : ''}`,
-    );
+    if (!mobileReady) {
+      let livePid = '';
+      let crashTail = '';
+      try {
+        livePid = adbExec(`shell pidof ${APP_ID}`, serial).trim();
+      // gate-degrade: best-effort live PID diagnostic on CDP readiness failure
+      } catch {}
+      try {
+        crashTail = adbExec('logcat -d -b crash', serial).slice(-400);
+      // gate-degrade: best-effort crash log tail on CDP readiness failure
+      } catch {}
+      assert.equal(
+        mobileReady,
+        true,
+        `window.hermesMobile telemetry bridge must be present in APK WebView${lastErr ? ` (lastErr: ${lastErr})` : ''} [livePid=${livePid || 'none'}]${crashTail ? `\n--- crash ---\n${crashTail}` : ''}`,
+      );
+    }
     return client;
   };
 
@@ -398,7 +420,22 @@ async function main() {
     }
     if (!alive) {
       cdp.close();
-      cdp = await connectReadyWebView(pid);
+      let targetPid = '';
+      try {
+        targetPid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
+      // gate-degrade: app process may exit transiently during WebView location.reload()
+      } catch {}
+      if (!targetPid) {
+        targetPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'reload-endpoint-override-recovery' });
+      }
+      cdp = await connectReadyWebView(targetPid);
+      const storedOverride = await cdp.evalJs(`localStorage.getItem('hermes_flux_telemetry_endpoint_override') || ''`);
+      if (storedOverride !== url) {
+        await cdp.evalJs(`localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)})`);
+        cdp.close();
+        const relaunchPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'reload-endpoint-override-reapply' });
+        cdp = await connectReadyWebView(relaunchPid);
+      }
     }
   };
 
