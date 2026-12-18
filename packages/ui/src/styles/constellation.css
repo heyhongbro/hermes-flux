@@ -678,6 +678,10 @@
   background: var(--background);
 }
 
+[data-constellation-detail-dialog="true"][data-presentation="page"] .constellation-detail-relations {
+  background: var(--card);
+}
+
 .constellation-preview-bar__cta,
 .constellation-header__icon {
   color: var(--secondary-foreground);

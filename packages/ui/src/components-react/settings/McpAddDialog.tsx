@@ -8,11 +8,13 @@ import {
   type McpTransportKind,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Textarea } from '../primitives/Textarea.js';
+import { EmptyState } from '../patterns/EmptyState.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingField } from './SettingRow.js';
@@ -263,21 +265,157 @@ export function McpAddDialog({
     </div>
   );
 
+  const customFormFields = (
+    <>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <SettingField label={t('bot.mcpNameLabel')} htmlFor="mcp-custom-name">
+          <Input
+            id="mcp-custom-name"
+            size={isPage ? 'default' : 'sm'}
+            density={controlDensity}
+            value={draft.name}
+            disabled={submitting}
+            placeholder={t('bot.mcpNamePlaceholder')}
+            onChange={(event) => {
+              setError(undefined);
+              setDraft((prev) => ({ ...prev, name: event.target.value }));
+            }}
+            className="font-code"
+          />
+        </SettingField>
+        <SettingField label={t('bot.mcpTransportLabel')}>
+          <SegmentedControl<McpTransportKind>
+            value={draft.transport}
+            density={controlDensity}
+            fullWidth={isPage}
+            disabled={submitting}
+            ariaLabel={t('bot.mcpTransportLabel')}
+            onChange={(transport) => {
+              setError(undefined);
+              setDraft((prev) => ({ ...prev, transport }));
+            }}
+            options={[
+              { value: 'stdio', label: t('bot.mcpTransportStdio') },
+              { value: 'http', label: t('bot.mcpTransportHttp') },
+            ]}
+          />
+        </SettingField>
+      </div>
+
+      {draft.transport === 'stdio' ? (
+        <>
+          <SettingField label={t('bot.mcpCommandLabel')} htmlFor="mcp-custom-command">
+            <Input
+              id="mcp-custom-command"
+              size={isPage ? 'default' : 'sm'}
+              density={controlDensity}
+              value={draft.command}
+              disabled={submitting}
+              placeholder={t('bot.mcpCommandPlaceholder')}
+              onChange={(event) => {
+                setError(undefined);
+                setDraft((prev) => ({ ...prev, command: event.target.value }));
+              }}
+              className="font-code"
+            />
+          </SettingField>
+          <SettingField label={t('bot.mcpArgsLabel')} htmlFor="mcp-custom-args">
+            <Input
+              id="mcp-custom-args"
+              size={isPage ? 'default' : 'sm'}
+              density={controlDensity}
+              value={draft.argsText}
+              disabled={submitting}
+              placeholder={t('bot.mcpArgsPlaceholder')}
+              onChange={(event) => {
+                setError(undefined);
+                setDraft((prev) => ({ ...prev, argsText: event.target.value }));
+              }}
+              className="font-code"
+            />
+          </SettingField>
+          <SettingField label={t('bot.mcpEnvLabel')} htmlFor="mcp-custom-env">
+            <Textarea
+              id="mcp-custom-env"
+              size={isPage ? 'default' : 'sm'}
+              rows={3}
+              value={draft.envText}
+              disabled={submitting}
+              placeholder={t('bot.mcpEnvPlaceholder')}
+              onChange={(event) => {
+                setError(undefined);
+                setDraft((prev) => ({ ...prev, envText: event.target.value }));
+              }}
+              className="font-code text-aux"
+            />
+          </SettingField>
+        </>
+      ) : (
+        <>
+          <SettingField label={t('bot.mcpUrlLabel')} htmlFor="mcp-custom-url">
+            <Input
+              id="mcp-custom-url"
+              size={isPage ? 'default' : 'sm'}
+              density={controlDensity}
+              value={draft.url}
+              disabled={submitting}
+              placeholder={t('bot.mcpUrlPlaceholder')}
+              onChange={(event) => {
+                setError(undefined);
+                setDraft((prev) => ({ ...prev, url: event.target.value }));
+              }}
+              className="font-code"
+            />
+          </SettingField>
+          <SettingField label={t('bot.mcpBearerLabel')} htmlFor="mcp-custom-bearer">
+            <Input
+              id="mcp-custom-bearer"
+              type="password"
+              size={isPage ? 'default' : 'sm'}
+              density={controlDensity}
+              value={draft.bearerToken}
+              disabled={submitting}
+              placeholder={t('bot.mcpBearerPlaceholder')}
+              onChange={(event) => {
+                setError(undefined);
+                setDraft((prev) => ({ ...prev, bearerToken: event.target.value }));
+              }}
+              className="font-code"
+            />
+          </SettingField>
+        </>
+      )}
+    </>
+  );
+
   const formBody = (
     <div className="flex flex-col gap-4">
       {error ? (
-        <p role="alert" className="rounded-panel surface-raised px-3 py-2 text-caption text-destructive">
-          {error}
-        </p>
+        <Surface
+          level={isPage ? 'card' : 'raised'}
+          padding="none"
+          bordered={isPage}
+          specular={isPage}
+          role="alert"
+          className="px-3 py-2"
+        >
+          <p className="text-caption text-destructive">{error}</p>
+        </Surface>
       ) : null}
 
       {draft.mode === 'preset' ? (
         <div className="flex flex-col gap-3">
           {selectedPreset ? (
-            <Surface level="raised" padding="normal" bordered={false} specular={false} className="flex shrink-0 flex-col gap-3 rounded-panel">
+            <Surface
+              level={isPage ? 'card' : 'raised'}
+              padding="normal"
+              bordered={isPage}
+              specular={isPage}
+              className={cn('flex shrink-0 flex-col gap-3', !isPage && 'rounded-panel')}
+            >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-body font-medium text-foreground">{selectedPreset.name}</span>
-                <Badge variant="secondary" className="font-code text-micro">{selectedPreset.transport}</Badge>
+                <span className="min-w-0 truncate text-body font-medium text-foreground">{selectedPreset.name}</span>
+                <Badge variant="secondary" className="shrink-0 whitespace-nowrap font-code text-micro">{selectedPreset.transport}</Badge>
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <SettingField label={t('bot.mcpNameLabel')} htmlFor="mcp-preset-alias">
@@ -310,19 +448,43 @@ export function McpAddDialog({
           ) : null}
 
           {catalog.loading ? (
-            <p className="py-6 text-center text-caption text-muted-foreground">{t('bot.mcpCatalogLoading')}</p>
+            isPage ? (
+              <Surface level="card" padding="normal" bordered>
+                <p className="py-6 text-center text-caption text-muted-foreground">{t('bot.mcpCatalogLoading')}</p>
+              </Surface>
+            ) : (
+              <p className="py-6 text-center text-caption text-muted-foreground">{t('bot.mcpCatalogLoading')}</p>
+            )
           ) : catalog.error ? (
-            <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-4 py-3">
+            <Surface
+              level={isPage ? 'card' : 'raised'}
+              padding="none"
+              bordered={isPage}
+              specular={isPage}
+              className="flex items-center justify-between gap-3 px-4 py-3"
+            >
               <span className="text-caption text-destructive">{catalog.error}</span>
               <Button type="button" variant="outline" size={isPage ? 'sm' : 'xs'} density={controlDensity} onClick={() => void fetchCatalog()}>
                 <RefreshCw aria-hidden="true" className="size-3" />
                 {t('bot.retry')}
               </Button>
-            </div>
+            </Surface>
           ) : filteredCatalog.length === 0 ? (
-            <p className="py-6 text-center text-caption text-muted-foreground">{t('bot.mcpCatalogEmpty')}</p>
+            isPage ? (
+              <Surface level="card" padding="normal" bordered>
+                <EmptyState size="compact" title={t('bot.mcpCatalogEmpty')} />
+              </Surface>
+            ) : (
+              <EmptyState size="compact" title={t('bot.mcpCatalogEmpty')} />
+            )
           ) : (
-            <Surface level="raised" padding="none" bordered={false} specular={false} className="flex shrink-0 flex-col overflow-hidden rounded-panel">
+            <Surface
+              level={isPage ? 'card' : 'raised'}
+              padding="none"
+              bordered={isPage}
+              specular={isPage}
+              className={cn('flex shrink-0 flex-col overflow-hidden', !isPage && 'rounded-panel')}
+            >
               {filteredCatalog.map((item) => {
                 const installed = item.installed || installedNames.has(item.name);
                 const picked = draft.preset === item.name;
@@ -371,127 +533,12 @@ export function McpAddDialog({
             </Surface>
           )}
         </div>
+      ) : isPage ? (
+        <Surface level="card" padding="normal" bordered className="flex flex-col gap-4">
+          {customFormFields}
+        </Surface>
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <SettingField label={t('bot.mcpNameLabel')} htmlFor="mcp-custom-name">
-              <Input
-                id="mcp-custom-name"
-                size={isPage ? 'default' : 'sm'}
-                density={controlDensity}
-                value={draft.name}
-                disabled={submitting}
-                placeholder={t('bot.mcpNamePlaceholder')}
-                onChange={(event) => {
-                  setError(undefined);
-                  setDraft((prev) => ({ ...prev, name: event.target.value }));
-                }}
-                className="font-code"
-              />
-            </SettingField>
-            <SettingField label={t('bot.mcpTransportLabel')}>
-              <SegmentedControl<McpTransportKind>
-                value={draft.transport}
-                density={controlDensity}
-                fullWidth={isPage}
-                disabled={submitting}
-                ariaLabel={t('bot.mcpTransportLabel')}
-                onChange={(transport) => {
-                  setError(undefined);
-                  setDraft((prev) => ({ ...prev, transport }));
-                }}
-                options={[
-                  { value: 'stdio', label: t('bot.mcpTransportStdio') },
-                  { value: 'http', label: t('bot.mcpTransportHttp') },
-                ]}
-              />
-            </SettingField>
-          </div>
-
-          {draft.transport === 'stdio' ? (
-            <>
-              <SettingField label={t('bot.mcpCommandLabel')} htmlFor="mcp-custom-command">
-                <Input
-                  id="mcp-custom-command"
-                  size={isPage ? 'default' : 'sm'}
-                  density={controlDensity}
-                  value={draft.command}
-                  disabled={submitting}
-                  placeholder={t('bot.mcpCommandPlaceholder')}
-                  onChange={(event) => {
-                    setError(undefined);
-                    setDraft((prev) => ({ ...prev, command: event.target.value }));
-                  }}
-                  className="font-code"
-                />
-              </SettingField>
-              <SettingField label={t('bot.mcpArgsLabel')} htmlFor="mcp-custom-args">
-                <Input
-                  id="mcp-custom-args"
-                  size={isPage ? 'default' : 'sm'}
-                  density={controlDensity}
-                  value={draft.argsText}
-                  disabled={submitting}
-                  placeholder={t('bot.mcpArgsPlaceholder')}
-                  onChange={(event) => {
-                    setError(undefined);
-                    setDraft((prev) => ({ ...prev, argsText: event.target.value }));
-                  }}
-                  className="font-code"
-                />
-              </SettingField>
-              <SettingField label={t('bot.mcpEnvLabel')} htmlFor="mcp-custom-env">
-                <Textarea
-                  id="mcp-custom-env"
-                  size={isPage ? 'default' : 'sm'}
-                  rows={3}
-                  value={draft.envText}
-                  disabled={submitting}
-                  placeholder={t('bot.mcpEnvPlaceholder')}
-                  onChange={(event) => {
-                    setError(undefined);
-                    setDraft((prev) => ({ ...prev, envText: event.target.value }));
-                  }}
-                  className="font-code text-aux"
-                />
-              </SettingField>
-            </>
-          ) : (
-            <>
-              <SettingField label={t('bot.mcpUrlLabel')} htmlFor="mcp-custom-url">
-                <Input
-                  id="mcp-custom-url"
-                  size={isPage ? 'default' : 'sm'}
-                  density={controlDensity}
-                  value={draft.url}
-                  disabled={submitting}
-                  placeholder={t('bot.mcpUrlPlaceholder')}
-                  onChange={(event) => {
-                    setError(undefined);
-                    setDraft((prev) => ({ ...prev, url: event.target.value }));
-                  }}
-                  className="font-code"
-                />
-              </SettingField>
-              <SettingField label={t('bot.mcpBearerLabel')} htmlFor="mcp-custom-bearer">
-                <Input
-                  id="mcp-custom-bearer"
-                  type="password"
-                  size={isPage ? 'default' : 'sm'}
-                  density={controlDensity}
-                  value={draft.bearerToken}
-                  disabled={submitting}
-                  placeholder={t('bot.mcpBearerPlaceholder')}
-                  onChange={(event) => {
-                    setError(undefined);
-                    setDraft((prev) => ({ ...prev, bearerToken: event.target.value }));
-                  }}
-                  className="font-code"
-                />
-              </SettingField>
-            </>
-          )}
-        </div>
+        <div className="flex flex-col gap-4">{customFormFields}</div>
       )}
     </div>
   );

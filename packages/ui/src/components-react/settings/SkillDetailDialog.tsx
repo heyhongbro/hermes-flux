@@ -2,9 +2,12 @@ import * as React from 'react';
 import { BookOpen, Copy, RotateCcw } from 'lucide-react';
 import type { SkillInspectView } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Skeleton } from '../primitives/Skeleton.js';
+import { Surface } from '../primitives/Surface.js';
+import { EmptyState } from '../patterns/EmptyState.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SkillMarkdownView, type SkillMarkdownViewMode } from '../patterns/SkillMarkdownView.js';
@@ -114,7 +117,10 @@ export function SkillDetailDialog({
   const leadingIcon = (
     <span
       aria-hidden="true"
-      className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-card surface-raised text-muted-foreground"
+      className={cn(
+        'mt-1 flex size-8 shrink-0 items-center justify-center rounded-card text-muted-foreground',
+        isPage ? 'border border-border-subtle bg-input' : 'surface-raised',
+      )}
     >
       <BookOpen aria-hidden="true" className="size-4" />
     </span>
@@ -199,11 +205,15 @@ export function SkillDetailDialog({
       <p className="text-caption text-muted-foreground">{t('bot.skillInspectLoading')}</p>
     </div>
   ) : state.error ? (
-    <div
+    <Surface
+      level={isPage ? 'card' : 'raised'}
+      padding="none"
+      bordered={isPage}
+      specular={isPage}
       role="alert"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-panel surface-raised px-4 py-3 text-caption text-destructive"
+      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
     >
-      <span>{state.error}</span>
+      <span className="text-caption text-destructive">{state.error}</span>
       <Button
         type="button"
         variant="outline"
@@ -217,13 +227,17 @@ export function SkillDetailDialog({
         <RotateCcw aria-hidden="true" className="size-3" />
         <span>{t('bot.retry')}</span>
       </Button>
-    </div>
+    </Surface>
   ) : !markdown ? (
-    <p className="rounded-panel surface-raised px-4 py-6 text-center text-caption text-muted-foreground">
-      {t('bot.skillInspectEmpty')}
-    </p>
+    <Surface level={isPage ? 'card' : 'raised'} padding="normal" bordered={isPage} specular={isPage}>
+      <EmptyState size="compact" title={t('bot.skillInspectEmpty')} />
+    </Surface>
   ) : (
-    <SkillMarkdownView markdown={markdown} viewMode={viewMode} />
+    <SkillMarkdownView
+      markdown={markdown}
+      viewMode={viewMode}
+      surface={isPage ? 'card' : 'raised'}
+    />
   );
 
   if (isPage) {
@@ -234,7 +248,7 @@ export function SkillDetailDialog({
         data-skill-detail-scroll="true"
         data-presentation="page"
       >
-        <div className="flex items-start gap-3">
+        <Surface level="card" padding="normal" bordered className="flex items-start gap-3">
           {leadingIcon}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -243,7 +257,7 @@ export function SkillDetailDialog({
             </div>
             <p className="mt-1 text-caption text-muted-foreground">{description || skillName}</p>
           </div>
-        </div>
+        </Surface>
         {headerExtra}
         {subHeader}
         {detailBody}

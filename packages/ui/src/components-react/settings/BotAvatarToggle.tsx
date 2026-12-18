@@ -35,7 +35,7 @@ const SIZE = {
     dimUnchecked: 'opacity-50',
   },
   compact: {
-    cell: 'items-center gap-2 rounded-card px-1 py-2',
+    cell: 'items-center gap-2 rounded-card border px-2 py-2 transition-colors',
     face: 'size-8',
     glyph: 'size-4',
     badge: 'size-4 -bottom-1 -right-1',
@@ -144,7 +144,11 @@ export function BotAvatarToggle({
         disabled ? 'cursor-not-allowed' : 'cursor-pointer',
         !disabled && !compact ? 'hover:bg-foreground/5' : '',
         dimmed ? 'opacity-60' : '',
-        compact && checked ? 'bg-popover shadow-card' : !disabled && compact ? 'hover:bg-foreground/5' : '',
+        compact && checked
+          ? 'border-border-subtle bg-card-active'
+          : compact
+            ? (disabled ? 'border-transparent' : 'border-transparent hover:bg-card-hover')
+            : '',
       ].join(' ')}
     >
       <input

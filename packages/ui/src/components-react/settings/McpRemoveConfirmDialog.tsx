@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
+import { Surface } from '../primitives/Surface.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 
 /**
@@ -44,9 +45,11 @@ export function McpRemoveConfirmDialog({
         data-mcp-remove-dialog="true"
         data-presentation="page"
       >
-        <p className="rounded-panel surface-raised px-4 py-3 text-body text-foreground">
-          {t('bot.mcpRemoveConfirmBody', { name: serverName })}
-        </p>
+        <Surface level="card" padding="loose" bordered>
+          <p className="text-body text-foreground">
+            {t('bot.mcpRemoveConfirmBody', { name: serverName })}
+          </p>
+        </Surface>
         <div className="flex flex-col-reverse gap-2 pt-2">
           <Button
             variant="outline"

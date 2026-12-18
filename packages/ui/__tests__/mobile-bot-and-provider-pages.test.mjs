@@ -57,13 +57,14 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   assert.ok(emptyPage, 'SwitchDefaultProviderDialog page 模式必须渲染 switch-default-dialog');
   assert.equal(emptyPage.props['data-presentation'], 'page');
   assert.notEqual(emptyPage.props.role, 'dialog');
+  assert.ok(findAll(emptyPage, (n) => n.props?.['data-pattern'] === 'empty-state').length >= 1, '空态必须使用 EmptyState');
   assert.ok(textContent(emptyPage).includes(t('settings.providerSwitchNoCandidate')));
   assert.ok(textContent(emptyPage).includes(t('settings.providerSwitchBodyNoModel', { bot: '大总管', provider: 'Flux Node' })));
   assert.equal(findByTestId(emptyMount.tree, 'switch-default-confirm-btn')?.props.disabled, true);
   assert.equal(findAll(emptyPage, (n) => String(n.props?.className ?? '').includes('max-h-picker-list')).length, 0);
   emptyMount.unmount();
 
-  // 1b. groups.length === 1 && totalCandidates <= 6 时隐藏 HorizontalSourceRail 与搜索栏
+  // 1b. 交叉矩阵：(groups=1, total<=6) 隐两者且无孤立头部底线；(groups=2, total<=6) 显 FilterTabs 隐搜索；(groups=1, total>6) 显搜索隐 FilterTabs
   const smallViews = makeProviderViews({ altCount: 4, includeSecondGroup: false });
   const smallMount = mountWithRefs(() =>
     React.createElement(SwitchDefaultProviderDialog, {
@@ -81,9 +82,49 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   const smallPage = findByTestId(smallMount.tree, 'switch-default-dialog');
   assert.equal(findAll(smallPage, (n) => Boolean(n.props?.['data-provider-filter'])).length, 0);
   assert.equal(findAll(smallPage, (n) => n.props?.placeholder === t('settings.providerModelSearchPlaceholder')).length, 0);
+  assert.equal(findAll(smallPage, (n) => String(n.props?.className ?? '').includes('border-b border-border-subtle')).length, 0);
   smallMount.unmount();
 
-  // 1c. 多分组 > 6 候选时展示 mobile density rail + mobile search + clear button + providerModelSearchEmpty
+  const twoSmallViews = makeProviderViews({ altCount: 2, includeSecondGroup: true });
+  const twoSmallMount = mountWithRefs(() =>
+    React.createElement(SwitchDefaultProviderDialog, {
+      open: true,
+      presentation: 'page',
+      onClose: () => {},
+      botProfile: 'default',
+      botDisplayName: '大总管',
+      currentModel: 'alpha-1',
+      providerView: twoSmallViews[0],
+      allViews: twoSmallViews,
+      onConfirm: async () => ({ ok: true }),
+    }),
+  );
+  const twoSmallPage = findByTestId(twoSmallMount.tree, 'switch-default-dialog');
+  assert.ok(findAll(twoSmallPage, (n) => n.props?.role === 'tablist').length === 1);
+  assert.ok(findAll(twoSmallPage, (n) => n.props?.['data-provider-filter'] === 'alt' && n.props?.['data-density'] === 'mobile').length === 1);
+  assert.equal(findAll(twoSmallPage, (n) => n.props?.placeholder === t('settings.providerModelSearchPlaceholder')).length, 0);
+  twoSmallMount.unmount();
+
+  const oneLargeViews = makeProviderViews({ altCount: 7, includeSecondGroup: false });
+  const oneLargeMount = mountWithRefs(() =>
+    React.createElement(SwitchDefaultProviderDialog, {
+      open: true,
+      presentation: 'page',
+      onClose: () => {},
+      botProfile: 'default',
+      botDisplayName: '大总管',
+      currentModel: 'alpha-1',
+      providerView: oneLargeViews[0],
+      allViews: oneLargeViews,
+      onConfirm: async () => ({ ok: true }),
+    }),
+  );
+  const oneLargePage = findByTestId(oneLargeMount.tree, 'switch-default-dialog');
+  assert.equal(findAll(oneLargePage, (n) => n.props?.role === 'tablist' || Boolean(n.props?.['data-provider-filter'])).length, 0);
+  assert.equal(findAll(oneLargePage, (n) => n.props?.placeholder === t('settings.providerModelSearchPlaceholder')).length, 1);
+  oneLargeMount.unmount();
+
+  // 1c. 多分组 > 6 候选时展示 FilterTabs(underline mobile) + 统一 ModelSearchBar + EmptyState + L1 Surface + 非粘性单行底栏
   const fullViews = makeProviderViews({ altCount: 7, includeSecondGroup: true });
   const directMount = mountWithRefs(() =>
     React.createElement(SwitchDefaultProviderDialog, {
@@ -99,16 +140,19 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
     }),
   );
   const directPage = findByTestId(directMount.tree, 'switch-default-dialog');
-  assert.ok(findAll(directPage, (n) => n.props?.['data-provider-filter'] === 'alt').length >= 1);
-  assert.ok(
-    findAll(directPage, (n) => String(n.props?.className ?? '').includes('min-h-11')).length >= 1,
-    'page 模式单选行与控件必须使用 >=44px mobile 密度',
-  );
+  assert.equal(findAll(directPage, (n) => String(n.props?.className ?? '').includes('model-source-rail')).length, 0, 'mobile 全屏页不得再渲染 HorizontalSourceRail');
+  assert.equal(findAll(directPage, (n) => String(n.props?.className ?? '').includes('surface-raised')).length, 0, 'mobile 全屏页不得使用 surface-raised');
+  assert.ok(findAll(directPage, (n) => String(n.props?.className ?? '').includes('sticky')).length === 0, '底栏须在文档流内避免遮挡最底行');
+  assert.ok(findAll(directPage, (n) => n.props?.['data-provider-filter'] === 'alt' && n.props?.['data-density'] === 'mobile').length >= 1);
+  assert.ok(findAll(directPage, (n) => String(n.props?.className ?? '').includes('rounded-card border border-border bg-input')).length === 1);
+  assert.ok(findAll(directPage, (n) => String(n.props?.className ?? '').includes('min-h-11')).length >= 1, 'page 模式单选行与控件必须使用 >=44px mobile 密度');
   const searchInp = findAll(directPage, (n) => n.props?.placeholder === t('settings.providerModelSearchPlaceholder'))[0];
   assert.ok(searchInp);
   searchInp.props.onChange({ target: { value: 'no-such-model-xyz' } });
   directMount.rerender();
-  assert.ok(textContent(findByTestId(directMount.tree, 'switch-default-dialog')).includes(t('settings.providerModelSearchEmpty')));
+  const afterNoMatch = findByTestId(directMount.tree, 'switch-default-dialog');
+  assert.ok(findAll(afterNoMatch, (n) => n.props?.['data-pattern'] === 'empty-state').length >= 1);
+  assert.ok(textContent(afterNoMatch).includes(t('settings.providerModelSearchEmpty')));
   const clearBtn = findAll(directMount.tree, (n) => n.props?.['aria-label'] === t('rail.clearSearch'))[0];
   assert.ok(clearBtn, '有检索词时应渲染清空按钮');
   assert.ok(String(clearBtn.props.className ?? '').includes('min-h-11'), '清空搜索按钮必须使用 mobile 密度热区');
@@ -125,6 +169,22 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   directMount.rerender();
   assert.equal(textContent(directMount.tree).includes('High price'), false);
   directMount.unmount();
+
+  const busyHtml = renderToStaticMarkup(
+    React.createElement(SwitchDefaultProviderDialog, {
+      open: true,
+      presentation: 'page',
+      busy: true,
+      onClose: () => {},
+      botProfile: 'default',
+      botDisplayName: '大总管',
+      currentModel: 'alpha-1',
+      providerView: fullViews[0],
+      allViews: fullViews,
+      onConfirm: async () => ({ ok: true }),
+    }),
+  );
+  assert.match(busyHtml, /disabled=""[^>]*placeholder="[^"]*"|<input[^>]*disabled=""/);
 
   // 2. 挂载 MobileSettingsPage(subpage='providers')：滚动归零、事件顺序、backDisabled 阻塞、高价确认与失败回退
   const events = [];
@@ -220,8 +280,33 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   assert.equal(findByTestId(pageView.tree, 'switch-default-dialog'), null, '提交成功后必须退出全屏切换页');
   assert.ok(findByTestId(pageView.tree, 'settings-gateway-scope-bar'), '退回列表后须恢复网关作用域栏');
   assert.equal(latestNestedBack, null, '退回列表后须释放 nestedBack');
+  assert.deepEqual(events, [
+    ['call', 'alt-1', false],
+    ['call', 'alt-1', true],
+    ['call', 'alt-1', false],
+  ]);
 
-  // 3. 验证精确事件序 ['busy:true', 'busy:false', 'close']（零重复 busy:false）
+  // 3. 空闲取消退出且不发请求，以及精确事件序 ['busy:true', 'busy:false', 'close']
+  let cancelClosed = false;
+  let cancelConfirms = 0;
+  const cancelMount = mountWithRefs(() =>
+    React.createElement(SwitchDefaultProviderDialog, {
+      open: true,
+      presentation: 'page',
+      onClose: () => { cancelClosed = true; },
+      botProfile: 'default',
+      botDisplayName: '大总管',
+      currentModel: 'alpha-1',
+      providerView: fullViews[0],
+      allViews: fullViews,
+      onConfirm: async () => { cancelConfirms += 1; return { ok: true }; },
+    }),
+  );
+  findByTestId(cancelMount.tree, 'switch-default-cancel-btn').props.onClick();
+  assert.equal(cancelClosed, true);
+  assert.equal(cancelConfirms, 0);
+  cancelMount.unmount();
+
   const seqEvents = [];
   const seqMount = mountWithRefs(() =>
     React.createElement(SwitchDefaultProviderDialog, {
@@ -263,7 +348,7 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   assert.equal(findByTestId(pageView.tree, 'switch-default-dialog'), null, '关闭再重开 MobileSettingsPage 必须重置 switchTarget');
   pageView.unmount();
 
-  // 5. 桌面端 ProvidersAdminPanel 仍渲染 role="dialog" 弹窗
+  // 5. 桌面端 ProvidersAdminPanel 仍渲染 role="dialog" 弹窗并保留 HorizontalSourceRail 与 surface-raised
   const desktopMount = mountWithRefs(() =>
     React.createElement(ProvidersAdminPanel, {
       snapshot: makeSettingsSnapshot({ providerViewsData: fullViews }),
@@ -274,6 +359,8 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   desktopMount.rerender();
   const desktopSw = findAll(desktopMount.tree, (n) => n.props?.['data-testid'] === 'switch-default-dialog' && n.props?.role === 'dialog');
   assert.equal(desktopSw.length, 1, '桌面端 SwitchDefaultProviderDialog 必须保持 role="dialog" 居中弹窗');
+  assert.ok(findAll(desktopSw[0], (n) => String(n.props?.className ?? '').includes('model-source-rail')).length >= 1);
+  assert.ok(findAll(desktopSw[0], (n) => String(n.props?.className ?? '').includes('surface-raised')).length >= 1);
   desktopMount.unmount();
 }));
 

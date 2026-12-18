@@ -6,6 +6,7 @@ export interface FilterTabOption<T extends string = string> {
   readonly label: string;
   readonly count?: number;
   readonly testId?: string;
+  readonly dataFilter?: string;
 }
 
 export interface FilterTabsProps<T extends string = string> {
@@ -55,6 +56,8 @@ export function FilterTabs<T extends string>({
                 aria-selected={active}
                 data-active={active ? 'true' : 'false'}
                 data-testid={opt.testId}
+                data-provider-filter={opt.dataFilter}
+                data-density={density}
                 onClick={() => onChange(opt.id)}
                 className={cn(
                   'box-border inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-card border transition-colors cursor-pointer',
@@ -97,6 +100,8 @@ export function FilterTabs<T extends string>({
               aria-selected={active}
               data-active={active ? 'true' : 'false'}
               data-testid={opt.testId}
+              data-provider-filter={opt.dataFilter}
+              data-density={density}
               onClick={() => onChange(opt.id)}
               className={cn(
                 'box-border inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-0 border-b bg-transparent px-0 text-aux transition-colors cursor-pointer',

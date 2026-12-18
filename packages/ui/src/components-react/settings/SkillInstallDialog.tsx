@@ -2,10 +2,12 @@ import * as React from 'react';
 import { Check, Download, Search } from 'lucide-react';
 import type { SkillHubSearchResult } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
+import { EmptyState } from '../patterns/EmptyState.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import type { SettingsActionResult } from './settingsModel.js';
 
@@ -237,17 +239,42 @@ export function SkillInstallDialog({
   const listBody = (
     <div className="flex flex-col gap-3">
       {state.error ? (
-        <p role="alert" className="rounded-panel surface-raised px-3 py-2 text-caption text-destructive">
-          {state.error}
-        </p>
+        <Surface
+          level={isPage ? 'card' : 'raised'}
+          padding="none"
+          bordered={isPage}
+          specular={isPage}
+          role="alert"
+          className="px-3 py-2"
+        >
+          <p className="text-caption text-destructive">{state.error}</p>
+        </Surface>
       ) : null}
 
       {state.loading ? (
-        <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubLoading')}</p>
+        isPage ? (
+          <Surface level="card" padding="normal" bordered>
+            <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubLoading')}</p>
+          </Surface>
+        ) : (
+          <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubLoading')}</p>
+        )
       ) : data.rows.length === 0 ? (
-        <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubEmpty')}</p>
+        isPage ? (
+          <Surface level="card" padding="normal" bordered>
+            <EmptyState size="compact" title={t('bot.skillHubEmpty')} />
+          </Surface>
+        ) : (
+          <EmptyState size="compact" title={t('bot.skillHubEmpty')} />
+        )
       ) : (
-        <Surface level="raised" padding="none" bordered={false} specular={false} className="flex shrink-0 flex-col overflow-hidden rounded-panel">
+        <Surface
+          level={isPage ? 'card' : 'raised'}
+          padding="none"
+          bordered={isPage}
+          specular={isPage}
+          className={cn('flex shrink-0 flex-col overflow-hidden', !isPage && 'rounded-panel')}
+        >
           {data.rows.map((row) => {
             const refId = row.identifier || row.name;
             const installed =

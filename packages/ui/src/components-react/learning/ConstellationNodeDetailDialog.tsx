@@ -27,6 +27,7 @@ import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { Surface } from '../primitives/Surface.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SkillMarkdownView } from '../patterns/SkillMarkdownView.js';
@@ -287,98 +288,115 @@ export function ConstellationNodeDetailDialog({
     <div
       data-testid={`${testIdPrefix}-detail`}
       data-flux-island=""
-      className={isPage ? 'flex flex-col gap-1' : 'flex min-h-0 flex-1 flex-col overflow-hidden'}
+      className={isPage ? 'flex flex-col gap-3' : 'flex min-h-0 flex-1 flex-col overflow-hidden'}
     >
-      <div className={isPage ? 'flex shrink-0 items-start justify-between gap-3 px-1 pb-3 pt-1' : 'flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-5'}>
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          {!isPage ? (
-            <button
-              type="button"
-              className="constellation-icon-btn shrink-0"
-              data-testid={`${testIdPrefix}-detail-back`}
-              aria-label={t('mobile.inspector.backToList')}
-              disabled={actionBusy}
-              onClick={() => {
-                setEditing(false);
-                setConfirmDelete(false);
-                onClose();
-              }}
-            >
-              <ArrowLeft size={18} aria-hidden="true" />
-            </button>
-          ) : null}
-          <span
-            aria-hidden="true"
-            className="mt-1 flex size-8 shrink-0 items-center justify-center rounded-card surface-raised text-primary"
-          >
-            {node.kind === 'skill' ? (
-              <BookOpen aria-hidden="true" className="size-4" />
-            ) : (
-              <Brain aria-hidden="true" className="size-4" />
-            )}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <HeaderTitle className="truncate text-title font-semibold text-foreground">
-                {skillInspectState.data?.name || node.label}
-              </HeaderTitle>
-              <Badge variant="secondary">{kindLabel}</Badge>
-              <Badge variant="secondary">{t('mobile.memory.usesCount', { count: node.uses })}</Badge>
-              {node.category ? <Badge variant="secondary">{node.category}</Badge> : null}
-              {node.date ? <Badge variant="secondary">{node.date}</Badge> : null}
-              {skillInspectState.data?.source ? (
-                <Badge variant="secondary">
-                  {`${t('bot.skillMetaSource')}: ${skillInspectState.data.source}`}
-                </Badge>
+      {(() => {
+        const headerChildren = (
+          <>
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              {!isPage ? (
+                <button
+                  type="button"
+                  className="constellation-icon-btn shrink-0"
+                  data-testid={`${testIdPrefix}-detail-back`}
+                  aria-label={t('mobile.inspector.backToList')}
+                  disabled={actionBusy}
+                  onClick={() => {
+                    setEditing(false);
+                    setConfirmDelete(false);
+                    onClose();
+                  }}
+                >
+                  <ArrowLeft size={18} aria-hidden="true" />
+                </button>
+              ) : null}
+              <span
+                aria-hidden="true"
+                className={
+                  isPage
+                    ? 'mt-1 flex size-8 shrink-0 items-center justify-center rounded-card border border-border-subtle bg-input text-primary'
+                    : 'mt-1 flex size-8 shrink-0 items-center justify-center rounded-card surface-raised text-primary'
+                }
+              >
+                {node.kind === 'skill' ? (
+                  <BookOpen aria-hidden="true" className="size-4" />
+                ) : (
+                  <Brain aria-hidden="true" className="size-4" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <HeaderTitle className="truncate text-title font-semibold text-foreground">
+                    {skillInspectState.data?.name || node.label}
+                  </HeaderTitle>
+                  <Badge variant="secondary">{kindLabel}</Badge>
+                  <Badge variant="secondary">{t('mobile.memory.usesCount', { count: node.uses })}</Badge>
+                  {node.category ? <Badge variant="secondary">{node.category}</Badge> : null}
+                  {node.date ? <Badge variant="secondary">{node.date}</Badge> : null}
+                  {skillInspectState.data?.source ? (
+                    <Badge variant="secondary">
+                      {`${t('bot.skillMetaSource')}: ${skillInspectState.data.source}`}
+                    </Badge>
+                  ) : null}
+                </div>
+                <HeaderDesc className="mt-1 text-caption text-muted-foreground">
+                  {skillInspectState.data?.description || node.description || node.fullLabel}
+                </HeaderDesc>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {onCopyText ? (
+                <button
+                  type="button"
+                  className="constellation-icon-btn"
+                  aria-label={t('mobile.inspector.copyContent')}
+                  disabled={actionBusy}
+                  onClick={() => handleCopy(onCopyText)}
+                >
+                  <Copy size={16} aria-hidden="true" />
+                </button>
+              ) : null}
+              {canEdit ? (
+                <button
+                  type="button"
+                  className="constellation-icon-btn"
+                  data-testid={`${testIdPrefix}-edit`}
+                  aria-label={t('mobile.memory.editBtn')}
+                  disabled={actionBusy}
+                  onClick={startEdit}
+                >
+                  <Pencil size={16} aria-hidden="true" />
+                </button>
+              ) : null}
+              {onDeleteNode && !editing ? (
+                <button
+                  type="button"
+                  className="constellation-icon-btn"
+                  data-testid={`${testIdPrefix}-delete`}
+                  aria-label={t('mobile.memory.deleteBtn')}
+                  disabled={actionBusy}
+                  onClick={() => setConfirmDelete((prev) => !prev)}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
               ) : null}
             </div>
-            <HeaderDesc className="mt-1 text-caption text-muted-foreground">
-              {skillInspectState.data?.description || node.description || node.fullLabel}
-            </HeaderDesc>
+          </>
+        );
+        return isPage ? (
+          <Surface level="card" padding="normal" bordered className="flex shrink-0 items-start justify-between gap-3">
+            {headerChildren}
+          </Surface>
+        ) : (
+          <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-5">
+            {headerChildren}
           </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {onCopyText ? (
-            <button
-              type="button"
-              className="constellation-icon-btn"
-              aria-label={t('mobile.inspector.copyContent')}
-              disabled={actionBusy}
-              onClick={() => handleCopy(onCopyText)}
-            >
-              <Copy size={16} aria-hidden="true" />
-            </button>
-          ) : null}
-          {canEdit ? (
-            <button
-              type="button"
-              className="constellation-icon-btn"
-              data-testid={`${testIdPrefix}-edit`}
-              aria-label={t('mobile.memory.editBtn')}
-              disabled={actionBusy}
-              onClick={startEdit}
-            >
-              <Pencil size={16} aria-hidden="true" />
-            </button>
-          ) : null}
-          {onDeleteNode && !editing ? (
-            <button
-              type="button"
-              className="constellation-icon-btn"
-              data-testid={`${testIdPrefix}-delete`}
-              aria-label={t('mobile.memory.deleteBtn')}
-              disabled={actionBusy}
-              onClick={() => setConfirmDelete((prev) => !prev)}
-            >
-              <Trash2 size={16} aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
-      </div>
+        );
+      })()}
 
       {!editing && !isLoadingBody && !showDetailError && detailContent.trim() ? (
-        <div className={isPage ? 'flex shrink-0 flex-wrap items-center justify-between gap-2 px-1 pb-2' : 'flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pb-2'}>
+        <div className={isPage ? 'flex shrink-0 flex-wrap items-center justify-between gap-2' : 'flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 pb-2'}>
           <SegmentedControl
             value={viewMode}
             density={variant === 'mobile' ? 'mobile' : 'desktop'}
@@ -396,7 +414,7 @@ export function ConstellationNodeDetailDialog({
       ) : null}
 
       {relatedSkills.length > 0 ? (
-        <div className={isPage ? 'px-1 pb-2' : 'px-5 pb-2'}>
+        <div className={isPage ? undefined : 'px-5 pb-2'}>
           <div className="constellation-detail-relations">
             <span className="text-caption text-muted-foreground">
               {t('mobile.memory.relatedSkillsTitle')}
@@ -420,15 +438,29 @@ export function ConstellationNodeDetailDialog({
         </div>
       ) : null}
 
-      <div className={isPage ? 'px-1 pb-6 pt-2' : 'scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-2'}>
+      <div className={isPage ? 'pb-4' : 'scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-2'}>
         {actionError ? (
-          <div className="mb-3 rounded-panel border border-border-subtle bg-card px-4 py-3 text-caption text-destructive" role="alert">
-            <span>{actionError}</span>
-          </div>
+          <Surface
+            level={isPage ? 'card' : 'raised'}
+            padding="none"
+            bordered
+            specular={isPage}
+            role="alert"
+            className="mb-3 px-4 py-3"
+          >
+            <span className="text-caption text-destructive">{actionError}</span>
+          </Surface>
         ) : null}
 
         {confirmDelete ? (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-border-strong surface-raised px-4 py-3" role="status">
+          <Surface
+            level={isPage ? 'card' : 'raised'}
+            padding="none"
+            bordered
+            specular={isPage}
+            role="status"
+            className="mb-3 flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          >
             <span className="text-caption text-foreground">{t('mobile.memory.deleteConfirmTitle')}</span>
             <div className="flex items-center gap-2">
               <Button
@@ -453,14 +485,21 @@ export function ConstellationNodeDetailDialog({
                 {t('mobile.memory.deleteConfirmBtn')}
               </Button>
             </div>
-          </div>
+          </Surface>
         ) : null}
 
         {isLoadingBody ? (
           <p className="constellation-state__text py-6 text-center">{t('mobile.memory.detailLoading')}</p>
         ) : showDetailError ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel surface-raised px-4 py-3 text-caption text-destructive" role="alert">
-            <span>{detailError}</span>
+          <Surface
+            level={isPage ? 'card' : 'raised'}
+            padding="none"
+            bordered={isPage}
+            specular={isPage}
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+          >
+            <span className="text-caption text-destructive">{detailError}</span>
             <Button
               type="button"
               variant="outline"
@@ -473,7 +512,7 @@ export function ConstellationNodeDetailDialog({
               <RotateCw size={12} aria-hidden="true" />
               <span>{t('bot.retry')}</span>
             </Button>
-          </div>
+          </Surface>
         ) : editing ? (
           <div className="flex flex-col gap-3">
             <Textarea
@@ -511,6 +550,7 @@ export function ConstellationNodeDetailDialog({
             markdown={detailContent}
             viewMode={viewMode}
             fallbackToRawPreWhenNoFrontmatter
+            surface={isPage ? 'card' : 'raised'}
           />
         )}
       </div>

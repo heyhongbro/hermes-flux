@@ -306,7 +306,9 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.getByTestId('provider-add-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await expect(page.getByTestId('provider-add-dialog').locator('.surface-raised')).toHaveCount(0);
       await page.getByTestId('provider-tab-custom').click();
+      await expect(page.getByTestId('provider-add-dialog').locator('.surface-raised')).toHaveCount(0);
       await page.locator('#provider-endpoint-name').fill(mobProvName);
       await page.locator('#provider-endpoint-url').fill(mobProvUrl);
       await page.locator('#provider-endpoint-key').fill('sk-mob-real-key');
@@ -399,6 +401,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(realSkillDetail).toBeVisible({ timeout: 15_000 });
       await expect(realSkillDetail).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(realSkillDetail.locator('.surface-raised')).toHaveCount(0);
       const realDetailBox = await realSkillDetail.boundingBox();
       const realDetailStyle = await realSkillDetail.evaluate((el) => ({
         translate: getComputedStyle(el).translate,
@@ -408,6 +411,8 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       expect(realDetailStyle.maxHeight).toBe('none');
       expect(realDetailBox && realDetailBox.x >= 0 && realDetailBox.x + realDetailBox.width <= 390).toBe(true);
       await expect(realSkillDetail).toContainText('SKILL_MARKER_E2E_ECHO_9421', { timeout: 15_000 });
+      await expect(realSkillDetail.locator('.surface-raised')).toHaveCount(0);
+      expect(await realSkillDetail.locator('[data-atom="surface"]').count()).toBeGreaterThanOrEqual(1);
       await page.getByTestId('mobile-bot-subpage-back').click();
       await expect(realSkillDetail).toHaveCount(0);
 
@@ -417,6 +422,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(realSkillInstall).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
       await expect(realSkillInstall.getByText(/正在加载技能目录|Loading skills/i)).toHaveCount(0, { timeout: 20_000 });
+      await expect(realSkillInstall.locator('.surface-raised')).toHaveCount(0);
       await assertLayoutIntegrity(page, '.m-bot-subpage__scroll');
       await page.getByTestId('mobile-bot-subpage-back').click();
       await expect(realSkillInstall).toHaveCount(0);
@@ -431,8 +437,10 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(realMcpAdd).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
       await expect(realMcpAdd.getByText(/正在加载预设目录|Loading MCP catalog/i)).toHaveCount(0, { timeout: 20_000 });
+      await expect(realMcpAdd.locator('.surface-raised')).toHaveCount(0);
 
       await realMcpAdd.locator('[data-segmented-value="custom"]').click();
+      await expect(realMcpAdd.locator('.surface-raised')).toHaveCount(0);
       await page.locator('#mcp-custom-name').fill(realMcpName);
       await page.locator('#mcp-custom-command').fill('echo');
       await page.locator('#mcp-custom-args').fill('l3-real-mcp');
@@ -446,6 +454,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(realMcpRemove).toBeVisible({ timeout: 10_000 });
       await expect(realMcpRemove).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(realMcpRemove.locator('.surface-raised')).toHaveCount(0);
       await realMcpRemove.locator('button').nth(1).click();
       await expect(realMcpRemove).toHaveCount(0, { timeout: 15_000 });
       await expect(createdRealMcpRow).toHaveCount(0, { timeout: 15_000 });

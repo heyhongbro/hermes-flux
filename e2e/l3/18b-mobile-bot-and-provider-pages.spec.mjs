@@ -39,6 +39,104 @@ async function assertFullPageNoNestedDialog(page, rootLocator, shellSelector) {
   await expect(page.locator('body > [role="dialog"]:not(.m-settings-page):not(.m-bot-subpage)')).toHaveCount(0);
 }
 
+async function assertMobileSurfaceCards(page, rootSelector, scrollSelector) {
+  const audit = await page.evaluate(
+    ({ rootSelector, scrollSelector }) => {
+      const root = document.querySelector(rootSelector);
+      const scrollEl = document.querySelector(scrollSelector);
+      if (!root || !scrollEl) {
+        return { ok: false, reason: `Missing root (${Boolean(root)}) or scroll (${Boolean(scrollEl)})` };
+      }
+
+      const parseColor = (raw) => {
+        const m = String(raw || '').match(/rgba?\(([^)]+)\)/i);
+        if (!m) return null;
+        const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+        const [r = 0, g = 0, b = 0, a = 1] = parts;
+        return { r, g, b, a, rgb: `${r},${g},${b}` };
+      };
+
+      const cardProbe = document.createElement('span');
+      cardProbe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;background-color:var(--card);';
+      document.documentElement.appendChild(cardProbe);
+      const expectedCardRaw = getComputedStyle(cardProbe).backgroundColor;
+      cardProbe.remove();
+      const expectedCard = parseColor(expectedCardRaw);
+
+      const canvasEl = root.closest('.m-settings-page, .m-bot-subpage') || document.body;
+      const canvasRaw = getComputedStyle(canvasEl).backgroundColor;
+      const canvas = parseColor(canvasRaw);
+
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const scrollCs = getComputedStyle(scrollEl);
+      const innerLeft = scrollRect.left + parseFloat(scrollCs.paddingLeft || '0');
+      const innerRight = scrollRect.right - parseFloat(scrollCs.paddingRight || '0');
+
+      const surfaceRaisedCount = root.querySelectorAll('.surface-raised').length;
+      const visibleSurfaces = Array.from(root.querySelectorAll('[data-atom="surface"]')).filter((el) => {
+        const st = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      });
+
+      const surfaceDetails = visibleSurfaces.map((el) => {
+        const st = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const bg = parseColor(st.backgroundColor);
+        const borderCol = parseColor(st.borderTopColor);
+        return {
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          bgRaw: st.backgroundColor,
+          bgAlpha: bg ? bg.a : 0,
+          bgRgb: bg ? bg.rgb : '',
+          borderTopWidth: st.borderTopWidth,
+          borderAlpha: borderCol ? borderCol.a : 0,
+          isFullWidth: st.display !== 'inline-flex' && r.width >= 120,
+        };
+      });
+
+      return {
+        ok: true,
+        surfaceRaisedCount,
+        expectedCardRaw,
+        expectedCardRgb: expectedCard ? expectedCard.rgb : '',
+        canvasRaw,
+        canvasRgb: canvas ? canvas.rgb : '',
+        innerLeft,
+        innerRight,
+        surfaceDetails,
+      };
+    },
+    { rootSelector, scrollSelector },
+  );
+
+  expect(audit.ok, audit.reason || 'audit failed').toBe(true);
+  expect(audit.surfaceRaisedCount, `${rootSelector}: 禁止出现 .surface-raised`).toBe(0);
+  expect(audit.surfaceDetails.length, `${rootSelector}: 必须至少渲染 1 个 [data-atom="surface"]`).toBeGreaterThanOrEqual(1);
+  expect(audit.expectedCardRgb, `${rootSelector}: --card (${audit.expectedCardRaw}) 必须与画布 (${audit.canvasRaw}) 区分`).not.toBe(audit.canvasRgb);
+
+  const fullWidthCards = audit.surfaceDetails.filter((s) => s.isFullWidth);
+  for (const card of audit.surfaceDetails) {
+    expect(card.bgAlpha, `${rootSelector}: Surface 背景不得透明 (${card.bgRaw})`).toBeGreaterThanOrEqual(0.99);
+    expect(card.bgRgb, `${rootSelector}: Surface 背景 (${card.bgRaw}) 必须等于 --card (${audit.expectedCardRaw})`).toBe(audit.expectedCardRgb);
+    expect(card.bgRgb, `${rootSelector}: Surface 背景不得退化成画布底色`).not.toBe(audit.canvasRgb);
+    expect(card.borderTopWidth, `${rootSelector}: Surface 必须带 1px 边框`).toBe('1px');
+    expect(card.borderAlpha, `${rootSelector}: Surface 边框颜色不得透明`).toBeGreaterThan(0);
+  }
+  for (const card of fullWidthCards) {
+    expect(Math.abs(card.left - audit.innerLeft), `${rootSelector}: 卡片左缘 (${card.left}) 须贴齐滚动区内距 (${audit.innerLeft})`).toBeLessThanOrEqual(2);
+    expect(Math.abs(card.right - audit.innerRight), `${rootSelector}: 卡片右缘 (${card.right}) 须贴齐滚动区内距 (${audit.innerRight})`).toBeLessThanOrEqual(2);
+  }
+  if (fullWidthCards.length >= 2) {
+    const lefts = fullWidthCards.map((c) => c.left);
+    const rights = fullWidthCards.map((c) => c.right);
+    expect(Math.max(...lefts) - Math.min(...lefts), `${rootSelector}: 多张全宽卡片左缘误差必须 <= 1px`).toBeLessThanOrEqual(1);
+    expect(Math.max(...rights) - Math.min(...rights), `${rootSelector}: 多张全宽卡片右缘误差必须 <= 1px`).toBeLessThanOrEqual(1);
+  }
+}
+
 async function assertGeometryAcrossMobileViewports(page, scrollSelector, rootLocator, viewports = [
   { width: 390, height: 844 },
   { width: 320, height: 740 },
@@ -139,15 +237,30 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
 
       const swPage = page.getByTestId('switch-default-dialog');
       await assertFullPageNoNestedDialog(page, swPage, '.m-settings-page');
+      await assertMobileSurfaceCards(page, '[data-testid="switch-default-dialog"]', '.m-settings-page__scroll');
+      await expect(swPage.locator('[role="tablist"]')).toBeVisible();
+      await expect(swPage.locator('.model-source-rail')).toHaveCount(0);
       await expect(page.getByTestId('settings-gateway-scope-bar')).toHaveCount(0);
       await expect(page.locator('[data-provider-key="custom:fn"]')).toHaveCount(0);
       const scrollAfterOpen = await page.evaluate(() => document.querySelector('.m-settings-page__scroll')?.scrollTop ?? -1);
       expect(scrollAfterOpen).toBe(0);
 
-      // 过滤、清空搜索并测量三档视口几何 + >=44px 热区（含 HorizontalSourceRail 胶囊、搜索输入框与清空按钮）
+      // 过滤前校验 >=44px 热区、单行底栏按钮首屏 <=844px 可达且非 sticky、底部 beta-1 可点，随后测空态搜索、过滤与三档视口几何
       const searchInput = swPage.locator('input[type="text"], input[type="search"]').first();
       await expect(searchInput).toBeVisible();
-      const preFilterBoxes = await page.evaluate(() => {
+      const preFilterAudit = await page.evaluate(() => {
+        const footerBtns = Array.from(
+          document.querySelectorAll('[data-testid="switch-default-cancel-btn"], [data-testid="switch-default-confirm-btn"]'),
+        ).map((el) => {
+          const footer = el.parentElement;
+          const rect = el.getBoundingClientRect();
+          return {
+            id: el.getAttribute('data-testid'),
+            height: rect.height,
+            bottom: rect.bottom,
+            parentPosition: footer ? getComputedStyle(footer).position : '',
+          };
+        });
         const els = Array.from(
           document.querySelectorAll('[data-testid="switch-default-dialog"] button, [data-testid="switch-default-dialog"] input, [data-testid="mobile-settings-back"]'),
         ).filter((el) => {
@@ -155,15 +268,32 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
           const rect = el.getBoundingClientRect();
           return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
         });
-        return els.map((el) => ({
-          id: el.getAttribute('data-testid') || el.getAttribute('data-provider-filter') || el.getAttribute('aria-label') || el.textContent?.trim(),
-          height: el.getBoundingClientRect().height,
-        }));
+        return {
+          footerBtns,
+          boxes: els.map((el) => ({
+            id: el.getAttribute('data-testid') || el.getAttribute('data-provider-filter') || el.getAttribute('aria-label') || el.textContent?.trim(),
+            height: el.getBoundingClientRect().height,
+          })),
+        };
       });
-      expect(preFilterBoxes.some((b) => b.id === 'all')).toBe(true);
-      for (const b of preFilterBoxes) {
+      expect(preFilterAudit.boxes.some((b) => b.id === 'all')).toBe(true);
+      for (const b of preFilterAudit.boxes) {
         expect(b.height, `Control "${b.id}" must meet >=44px hit height`).toBeGreaterThanOrEqual(44);
       }
+      expect(preFilterAudit.footerBtns).toHaveLength(2);
+      for (const fb of preFilterAudit.footerBtns) {
+        expect(fb.parentPosition, `${fb.id} footer must be in-flow (not sticky)`).not.toBe('sticky');
+        expect(fb.height, `${fb.id} height must be >= 44px`).toBeGreaterThanOrEqual(44);
+        expect(fb.bottom, `${fb.id} pre-filter bottom (${fb.bottom}) must fit within 844px viewport`).toBeLessThanOrEqual(844);
+      }
+
+      const betaRow = swPage.locator('[data-replacement-model="beta-1"]');
+      await expect(betaRow).toBeVisible();
+      await betaRow.click();
+      await expect(betaRow).toHaveAttribute('aria-checked', 'true');
+
+      await searchInput.fill('__no_such_model_18b__');
+      await expect(swPage.locator('[data-pattern="empty-state"]')).toBeVisible();
 
       await searchInput.fill('alt-expensive');
       await expect(swPage.locator('[data-replacement-model="alt-expensive"]')).toBeVisible();
@@ -212,6 +342,17 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
         window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }));
       });
       await expect(page.getByTestId('switch-default-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
+
+      // 校验 AddProviderDialog 订阅与自定义双 Tab 的全屏 L1 Surface 卡片规范
+      await page.getByTestId('provider-add-btn').click();
+      const addPage = page.getByTestId('provider-add-dialog');
+      await assertFullPageNoNestedDialog(page, addPage, '.m-settings-page');
+      await assertMobileSurfaceCards(page, '[data-testid="provider-add-dialog"]', '.m-settings-page__scroll');
+      await page.getByTestId('provider-tab-custom').click();
+      await assertMobileSurfaceCards(page, '[data-testid="provider-add-dialog"]', '.m-settings-page__scroll');
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(addPage).toHaveCount(0);
       await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
 
       guard.assertClean();
@@ -338,6 +479,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       }));
       expect(sdMetrics.translate).toBe('none');
       expect(sdMetrics.maxHeight).toBe('none');
+      await assertMobileSurfaceCards(page, '[data-skill-detail-dialog="true"]', '.m-bot-subpage__scroll');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', skillDetail);
 
       await skillDetail.locator('[data-segmented-value="raw"]').click();
@@ -357,7 +499,13 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await assertFullPageNoNestedDialog(page, skillInstall, '.m-bot-subpage');
       await expect(saveBar).toHaveCount(0);
       await expect(skillInstall).toContainText('git-changelog', { timeout: 10_000 });
+      await assertMobileSurfaceCards(page, '[data-skill-install-dialog="true"]', '.m-bot-subpage__scroll');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', skillInstall);
+
+      await skillInstall.locator('form input').fill('__no_such_skill_18b__');
+      await skillInstall.locator('form button[type="submit"]').click();
+      await expect(skillInstall.locator('[data-pattern="empty-state"]')).toBeVisible({ timeout: 10_000 });
+      await assertMobileSurfaceCards(page, '[data-skill-install-dialog="true"]', '.m-bot-subpage__scroll');
 
       await skillInstall.locator('form input').fill('git');
       await skillInstall.locator('form button[type="submit"]').click();
@@ -384,15 +532,24 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await assertFullPageNoNestedDialog(page, mcpAdd, '.m-bot-subpage');
       await expect(saveBar).toHaveCount(0);
       await expect(mcpAdd).toContainText('github', { timeout: 10_000 });
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
+      await mcpAdd.locator('[data-atom="surface"] > div', { hasText: 'postgres' }).getByRole('button', { name: /^(添加|Add)$/i }).click();
+      await expect(mcpAdd.locator('#mcp-preset-alias')).toBeVisible();
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', mcpAdd);
 
-      // 自定义模式空表单提交触发校验告警留页 -> 切回预设安装 github
+      // 自定义模式空表单提交触发校验告警留页 -> 切回预设校验空态搜索并安装 github
       await mcpAdd.locator('[data-segmented-value="custom"]').click();
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
       await mcpAdd.getByRole('button', { name: /添加|Add/i }).last().click();
       await expect(mcpAdd.locator('[role="alert"]')).toBeVisible();
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
       await mcpAdd.locator('[data-segmented-value="preset"]').click();
+      await mcpAdd.locator('input').first().fill('__no_such_mcp_18b__');
+      await expect(mcpAdd.locator('[data-pattern="empty-state"]')).toBeVisible();
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
       await mcpAdd.locator('input').first().fill('github');
-      await mcpAdd.getByRole('button', { name: /^(添加|Add)$/i }).click();
+      await mcpAdd.locator('[data-atom="surface"] > div', { hasText: 'github' }).getByRole('button', { name: /^(添加|Add)$/i }).click();
       await expect(mcpAdd).toHaveCount(0, { timeout: 10_000 });
       const addedGhRow = page.locator('[data-bot-capability-row="github"]');
       await expect(addedGhRow).toBeVisible({ timeout: 10_000 });
@@ -403,6 +560,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       const mcpRemove = page.locator('[data-mcp-remove-dialog="true"]');
       await assertFullPageNoNestedDialog(page, mcpRemove, '.m-bot-subpage');
       await expect(saveBar).toHaveCount(0);
+      await assertMobileSurfaceCards(page, '[data-mcp-remove-dialog="true"]', '.m-bot-subpage__scroll');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', mcpRemove);
 
       await mcpRemove.locator('button').first().click();
@@ -468,6 +626,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       }));
       expect(metrics.translate).toBe('none');
       expect(metrics.maxHeight).toBe('none');
+      await assertMobileSurfaceCards(page, '[data-constellation-detail-dialog="true"][data-variant="mobile"]', '.m-bot-subpage__scroll');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', cPage);
 
       // raw / rendered 切换与编辑保存持久化
@@ -494,6 +653,8 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await page.getByTestId('mobile-constellation-open-detail').click();
       await assertFullPageNoNestedDialog(page, cPage, '.m-bot-subpage');
       await page.getByTestId('mobile-constellation-delete').click();
+      await expect(page.getByTestId('mobile-constellation-delete-confirm')).toBeVisible();
+      await assertMobileSurfaceCards(page, '[data-constellation-detail-dialog="true"][data-variant="mobile"]', '.m-bot-subpage__scroll');
       await page.getByTestId('mobile-constellation-delete-confirm').click();
       await expect(cPage).toHaveCount(0, { timeout: 10_000 });
       await expect(page.getByTestId('mobile-bot-memory-open-chat')).toBeVisible();
