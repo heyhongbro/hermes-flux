@@ -335,3 +335,68 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('createTelemetryService marks document.documentElement.dataset.telemetryReady on init and clears it on dispose', async () => {
+  const prevDoc = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevMobile = globalThis.hermesMobile;
+
+  const dataset = {};
+  let lifecycleBound = false;
+  let lifecycleUnbound = false;
+
+  globalThis.document = {
+    visibilityState: 'visible',
+    documentElement: { dataset },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  globalThis.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  globalThis.hermesMobile = {
+    getSystemInfo: async () => ({ platform: 'android', arch: 'arm64', osVersion: 'Android 14', appVersion: '0.1.4' }),
+    telemetryLoadState: async () => ({
+      anonInstallId: '33333333-3333-4333-8333-333333333333',
+      consent: 'accepted',
+      consentSchemaVersion: 1,
+      updatedAtMs: 1_750_000_000_000,
+    }),
+    telemetrySaveState: async () => {},
+    telemetryLoadPendingQueue: async () => [],
+    telemetrySavePendingQueue: async () => {},
+    onTelemetryLifecycle: () => {
+      lifecycleBound = true;
+      return () => {
+        lifecycleUnbound = true;
+      };
+    },
+  };
+
+  let service = null;
+  try {
+    service = createTelemetryService({
+      getState: () => ({ platform: 'android', appVersion: '0.1.4', isSettingsOpen: false, gatewayConnected: false }),
+      getDesktopApi: () => undefined,
+      render: () => {},
+    });
+
+    assert.equal(dataset.telemetryReady, undefined);
+    await service.init();
+    assert.equal(lifecycleBound, true);
+    assert.equal(dataset.telemetryReady, 'true');
+
+    service.dispose();
+    assert.equal(lifecycleUnbound, true);
+    assert.equal(dataset.telemetryReady, undefined);
+  } finally {
+    service?.dispose();
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevMobile === undefined) delete globalThis.hermesMobile;
+    else globalThis.hermesMobile = prevMobile;
+  }
+});

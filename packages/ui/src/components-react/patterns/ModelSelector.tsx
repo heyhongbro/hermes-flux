@@ -210,16 +210,22 @@ export function ModelSearchBar({
   dataSearchAttr,
   onKeyDown,
 }: ModelSearchBarProps): React.ReactElement {
+  const isMobile = density === 'mobile';
   return (
     <div
-      className="flex items-center gap-2 rounded-panel surface-inset px-3"
+      className={cn(
+        'flex items-center gap-2 px-3',
+        isMobile
+          ? 'rounded-card border border-border bg-input focus-within:border-border-strong focus-within:ring-1 focus-within:ring-ring/30'
+          : 'rounded-panel surface-inset',
+      )}
       onKeyDown={onKeyDown}
     >
       <Search size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
       <Input
         ref={inputRef}
         variant="ghost"
-        size="sm"
+        size={isMobile ? 'default' : 'sm'}
         density={density}
         type="text"
         value={value}
@@ -228,13 +234,15 @@ export function ModelSearchBar({
         aria-label={ariaLabel ?? placeholder}
         {...(dataSearchAttr ? { [dataSearchAttr]: 'true' } : {})}
         onChange={(event) => onChange(event.target.value)}
-        className="h-8 min-w-0 flex-1 px-0 text-aux focus:outline-none"
+        className={cn('min-w-0 flex-1 px-0 focus:outline-none', isMobile ? 'text-body' : 'h-8 text-aux')}
       />
       {value ? (
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size={isMobile ? 'icon' : 'icon-xs'}
+          density={density}
+          disabled={disabled}
           aria-label={t('rail.clearSearch')}
           onClick={() => onChange('')}
         >
@@ -425,6 +433,7 @@ export function HorizontalSourceRail({
               key={item.id}
               type="button"
               data-provider-filter={item.dataFilter}
+              data-density={density}
               aria-pressed={active}
               onClick={() => {
                 if (dragRef.current.moved) {

@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
+import { EmptyState } from '../patterns/EmptyState.js';
 import { Button } from '../primitives/Button.js';
+import { Surface } from '../primitives/Surface.js';
 import type { SettingsLoadable } from './settingsModel.js';
 
 /**
@@ -18,30 +20,43 @@ export function LoadBoundary<T>({
   state,
   onRetry,
   emptyLabel,
+  density = 'desktop',
+  surface = 'none',
   children,
 }: {
   state: SettingsLoadable<T>;
   onRetry: () => void;
   emptyLabel: string;
+  density?: 'desktop' | 'mobile';
+  surface?: 'none' | 'card';
   children: (data: T) => React.ReactNode;
 }): React.ReactElement {
+  const wrap = (node: React.ReactElement): React.ReactElement =>
+    surface === 'card' ? (
+      <Surface level="card" padding="normal" bordered>
+        {node}
+      </Surface>
+    ) : (
+      node
+    );
+
   if (state.status === 'loading' || state.status === 'idle') {
-    return <p className="py-6 text-body text-muted-foreground">{t('settings.loading')}</p>;
+    return wrap(<p className="py-6 text-body text-muted-foreground">{t('settings.loading')}</p>);
   }
   if (state.status === 'error') {
-    return (
+    return wrap(
       <div className="flex flex-col items-start gap-2 py-3">
         <span className="text-body text-destructive">{t('settings.loadFailed')}</span>
         <span className="text-caption text-muted-foreground">{state.message}</span>
-        <Button variant="outline" size="sm" type="button" onClick={onRetry}>
+        <Button variant="outline" size="sm" density={density} type="button" onClick={onRetry}>
           {t('settings.retry')}
         </Button>
-      </div>
+      </div>,
     );
   }
   const isEmpty = Array.isArray(state.data) ? state.data.length === 0 : false;
   if (isEmpty) {
-    return <p className="py-6 text-body text-muted-foreground">{emptyLabel}</p>;
+    return wrap(<EmptyState size="compact" title={emptyLabel} />);
   }
   return <>{children(state.data)}</>;
 }

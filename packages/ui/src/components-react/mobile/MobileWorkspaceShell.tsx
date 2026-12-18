@@ -93,10 +93,17 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
   const settingsNestedBackRef = React.useRef<(() => void) | null>(null);
   const [hasSettingsNestedBack, setHasSettingsNestedBack] = React.useState(false);
+  const botNestedBackRef = React.useRef<(() => void) | null>(null);
+  const [hasBotNestedBack, setHasBotNestedBack] = React.useState(false);
 
   const handleSettingsNestedBackStateChange = React.useCallback((handler: (() => void) | null) => {
     settingsNestedBackRef.current = handler;
     setHasSettingsNestedBack(Boolean(handler));
+  }, []);
+
+  const handleBotNestedBackStateChange = React.useCallback((handler: (() => void) | null) => {
+    botNestedBackRef.current = handler;
+    setHasBotNestedBack(Boolean(handler));
   }, []);
 
   const dragRef = React.useRef<{
@@ -180,6 +187,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         settingsSubpage: snapshot.settingsSubpage,
         settingsNestedBack: hasSettingsNestedBack,
         botSubpage: snapshot.botSubpage,
+        botNestedBack: hasBotNestedBack,
         automationOverlayOpen: Boolean(automationOverlay),
         inspectorReaderOpen: snapshot.inspectorReaderOpen,
       });
@@ -211,7 +219,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           actions.onToggleInteractiveDockCollapsed?.(true);
           break;
         case 'closeBotWizard':
-          actions.settingsActions.onCloseBotWizard();
+          if (!snapshot.settingsSnapshot.botManagement?.wizard?.busy) {
+            actions.settingsActions.onCloseBotWizard();
+          }
           break;
         case 'closeNewChatProjectPicker':
           setProjectPickerOpen(false);
@@ -237,6 +247,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         case 'closeSettings':
           actions.onCloseSettings();
           break;
+        case 'botNestedBack':
+          botNestedBackRef.current?.();
+          break;
         case 'botBackToRoot':
           actions.onSelectBotSubpage(null);
           break;
@@ -257,7 +270,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen, hasSettingsNestedBack]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen, hasSettingsNestedBack, hasBotNestedBack]);
 
   const isMobileOnboardingActive =
     !snapshot.gatewayConnected &&
@@ -669,6 +682,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         onEditLearningNode={actions.onEditLearningNode}
         onDeleteLearningNode={actions.onDeleteLearningNode}
         onCopyText={actions.onCopyInspectorText}
+        onNestedBackStateChange={handleBotNestedBackStateChange}
       />
 
       <MobileBotWizardSheet

@@ -1,6 +1,7 @@
 import { test, expect } from './harness/pw.mjs';
 import { startEphemeralBrowserLive } from './harness/ephemeral-gateway-harness.mjs';
 import {
+  assertLayoutIntegrity,
   assertNoHorizontalOverflow,
   attachPageErrorGuard,
   closeSettingsDialog,
@@ -301,7 +302,11 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await assertNoHorizontalOverflow(page);
 
       await page.getByTestId('provider-add-btn').click();
+      await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
+      await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await expect(page.getByTestId('provider-add-dialog').locator('.surface-raised')).toHaveCount(0);
       await page.getByTestId('provider-tab-custom').click();
+      await expect(page.getByTestId('provider-add-dialog').locator('.surface-raised')).toHaveCount(0);
       await page.locator('#provider-endpoint-name').fill(mobProvName);
       await page.locator('#provider-endpoint-url').fill(mobProvUrl);
       await page.locator('#provider-endpoint-key').fill('sk-mob-real-key');
@@ -366,6 +371,91 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: mobCronName })).toHaveCount(0, {
         timeout: 15_000,
       });
+
+      // 3. Real Docker Gateway Mobile Bot Wizard, Skills Detail/Install & MCP Add/Remove Full-Page Flows
+      await page.getByTestId('mobile-automation-back-btn').click();
+      await page.getByTestId('mobile-hub-menu-trigger').click();
+      await page.getByTestId('mobile-hub-menu-bots').click();
+      await expect(page.getByTestId('mobile-bot-hub')).toBeVisible({ timeout: 15_000 });
+
+      // 3a. Bot Wizard Full-Page
+      await page.getByTestId('mobile-bot-create-trigger').click();
+      const mobWiz = page.getByTestId('mobile-bot-wizard-sheet');
+      await expect(mobWiz).toBeVisible({ timeout: 10_000 });
+      await expect(mobWiz).toHaveAttribute('data-presentation', 'page');
+      await expect(mobWiz).toHaveAttribute('role', 'region');
+      await expect(mobWiz.locator('[role="dialog"], .m-bottom-sheet')).toHaveCount(0);
+      await expect(page.locator('.m-bottom-sheet, body > [role="dialog"]:not(.m-settings-page):not(.m-bot-subpage)')).toHaveCount(0);
+      await assertNoHorizontalOverflow(page);
+      await page.getByTestId('mobile-bot-wizard-back').click();
+      await expect(mobWiz).toHaveCount(0);
+
+      // 3b. Bot Skills -> Seeded e2e-echo-skill Detail + Install Hub Full-Page
+      await page.getByTestId('mobile-bot-row-skills').click();
+      const echoRow = page.locator('[data-bot-capability-row="e2e-echo-skill"]');
+      await expect(echoRow).toBeVisible({ timeout: 15_000 });
+      await echoRow.locator('.m-bot-cap-row__main').click();
+      const realSkillDetail = page.locator('[data-skill-detail-dialog="true"]');
+      await expect(realSkillDetail).toBeVisible({ timeout: 15_000 });
+      await expect(realSkillDetail).toHaveAttribute('data-presentation', 'page');
+      await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(realSkillDetail.locator('.surface-raised')).toHaveCount(0);
+      const realDetailBox = await realSkillDetail.boundingBox();
+      const realDetailStyle = await realSkillDetail.evaluate((el) => ({
+        translate: getComputedStyle(el).translate,
+        maxHeight: getComputedStyle(el).maxHeight,
+      }));
+      expect(realDetailStyle.translate).toBe('none');
+      expect(realDetailStyle.maxHeight).toBe('none');
+      expect(realDetailBox && realDetailBox.x >= 0 && realDetailBox.x + realDetailBox.width <= 390).toBe(true);
+      await expect(realSkillDetail).toContainText('SKILL_MARKER_E2E_ECHO_9421', { timeout: 15_000 });
+      await expect(realSkillDetail.locator('.surface-raised')).toHaveCount(0);
+      expect(await realSkillDetail.locator('[data-atom="surface"]').count()).toBeGreaterThanOrEqual(1);
+      await page.getByTestId('mobile-bot-subpage-back').click();
+      await expect(realSkillDetail).toHaveCount(0);
+
+      await page.getByTestId('mobile-bot-cap-action').click();
+      const realSkillInstall = page.locator('[data-skill-install-dialog="true"]');
+      await expect(realSkillInstall).toBeVisible({ timeout: 10_000 });
+      await expect(realSkillInstall).toHaveAttribute('data-presentation', 'page');
+      await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(realSkillInstall.getByText(/正在加载技能目录|Loading skills/i)).toHaveCount(0, { timeout: 20_000 });
+      await expect(realSkillInstall.locator('.surface-raised')).toHaveCount(0);
+      await assertLayoutIntegrity(page, '.m-bot-subpage__scroll');
+      await page.getByTestId('mobile-bot-subpage-back').click();
+      await expect(realSkillInstall).toHaveCount(0);
+      await page.getByTestId('mobile-bot-subpage-back').click();
+
+      // 3c. Bot MCP -> Custom stdio add & remove full-page clean teardown
+      const realMcpName = `real-mob-mcp-${runTag}`;
+      await page.getByTestId('mobile-bot-row-mcp').click();
+      await page.getByTestId('mobile-bot-cap-action').click();
+      const realMcpAdd = page.locator('[data-mcp-add-dialog="true"]');
+      await expect(realMcpAdd).toBeVisible({ timeout: 10_000 });
+      await expect(realMcpAdd).toHaveAttribute('data-presentation', 'page');
+      await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(realMcpAdd.getByText(/正在加载预设目录|Loading MCP catalog/i)).toHaveCount(0, { timeout: 20_000 });
+      await expect(realMcpAdd.locator('.surface-raised')).toHaveCount(0);
+
+      await realMcpAdd.locator('[data-segmented-value="custom"]').click();
+      await expect(realMcpAdd.locator('.surface-raised')).toHaveCount(0);
+      await page.locator('#mcp-custom-name').fill(realMcpName);
+      await page.locator('#mcp-custom-command').fill('echo');
+      await page.locator('#mcp-custom-args').fill('l3-real-mcp');
+      await realMcpAdd.getByRole('button', { name: /添加|Add/i }).last().click();
+      await expect(realMcpAdd).toHaveCount(0, { timeout: 15_000 });
+
+      const createdRealMcpRow = page.locator(`[data-bot-capability-row="${realMcpName}"]`);
+      await expect(createdRealMcpRow).toBeVisible({ timeout: 15_000 });
+      await createdRealMcpRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
+      const realMcpRemove = page.locator('[data-mcp-remove-dialog="true"]');
+      await expect(realMcpRemove).toBeVisible({ timeout: 10_000 });
+      await expect(realMcpRemove).toHaveAttribute('data-presentation', 'page');
+      await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(realMcpRemove.locator('.surface-raised')).toHaveCount(0);
+      await realMcpRemove.locator('button').nth(1).click();
+      await expect(realMcpRemove).toHaveCount(0, { timeout: 15_000 });
+      await expect(createdRealMcpRow).toHaveCount(0, { timeout: 15_000 });
 
       await assertNoHorizontalOverflow(page);
       guard.assertClean();

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Surface } from '../primitives/Surface.js';
 
 /**
  * 行内条：贴在某个列表行内部的浅底说明 + 控件区。
@@ -40,8 +41,8 @@ export function InlineStrip({
   id?: string;
   hint?: string;
   busy?: boolean;
-  /** 默认 `raised`；若嵌在 `<Surface level="raised">` 内部，传入 `nested` 回退至 `bg-popover` 防止同底隐身。 */
-  surface?: 'raised' | 'nested';
+  /** 默认 `raised`；若嵌在 `<Surface level="raised">` 内部，传入 `nested` 回退至 `bg-popover`；移动端 L1 全屏页传入 `card`。 */
+  surface?: 'raised' | 'nested' | 'card';
   testId?: string;
   dataStatus?: string;
   children: React.ReactNode;
@@ -49,17 +50,8 @@ export function InlineStrip({
   const title = heading.title;
   const titleId = heading.titleId;
   const label = heading.label;
-  return (
-    <div
-      id={id}
-      data-testid={testId}
-      data-login-status={dataStatus}
-      role="group"
-      aria-labelledby={titleId}
-      aria-label={titleId ? undefined : label}
-      aria-busy={busy || undefined}
-      className={`flex flex-col gap-2 rounded-panel ${surface === 'nested' ? 'bg-popover' : 'surface-raised'} px-3 py-3`}
-    >
+  const body = (
+    <>
       {title || hint ? (
         <div className="flex flex-col gap-1">
           {title ? (
@@ -83,6 +75,42 @@ export function InlineStrip({
         </div>
       ) : null}
       {children}
+    </>
+  );
+
+  if (surface === 'card') {
+    return (
+      <Surface
+        id={id}
+        data-testid={testId}
+        data-login-status={dataStatus}
+        role="group"
+        aria-labelledby={titleId}
+        aria-label={titleId ? undefined : label}
+        aria-busy={busy || undefined}
+        level="card"
+        padding="normal"
+        bordered
+        specular
+        className="flex flex-col gap-2"
+      >
+        {body}
+      </Surface>
+    );
+  }
+
+  return (
+    <div
+      id={id}
+      data-testid={testId}
+      data-login-status={dataStatus}
+      role="group"
+      aria-labelledby={titleId}
+      aria-label={titleId ? undefined : label}
+      aria-busy={busy || undefined}
+      className={`flex flex-col gap-2 rounded-panel ${surface === 'nested' ? 'bg-popover' : 'surface-raised'} px-3 py-3`}
+    >
+      {body}
     </div>
   );
 }

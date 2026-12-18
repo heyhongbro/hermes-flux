@@ -5,7 +5,7 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `command.dispatch` | `name` `arg` `session_id` `profile` | `type` `output` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:311`<br>`packages/core/src/session/interactiveService.ts:435`<br>`packages/desktop/src/renderer/services/learningService.ts:318`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:234` | Skipped: Command dispatch requires an active session and live command dispatcher (exec/send/skill/prefill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
+| `command.dispatch` | `name` `arg` `session_id` `profile` | `type` `output` `target` `message` `notice` `display` `name` `status` | `packages/core/src/session/interactiveService.ts:311`<br>`packages/core/src/session/interactiveService.ts:435`<br>`packages/desktop/src/renderer/services/learningService.ts:318`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:236` | Skipped: Command dispatch requires an active session and live command dispatcher (exec/send/skill/prefill); explicitly skipped in offline probes and guarded by the contract table and domain unit tests. |
 | `complete.path` | `profile` `word` `cwd` `session_id` | `items` | `packages/core/src/session/interactiveService.ts:254` | Skipped: File path completion requires an active session cwd and live workspace filesystem traversal; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios. |
 | `complete.slash` | `text` `session_id` `profile` | `items` `replace_from` | `packages/core/src/session/interactiveService.ts:236`<br>`packages/desktop/src/renderer/services/learningService.ts:141`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:537` | Skipped: Live slash completion requires binding to an active session's profile and project skills context; explicitly skipped in offline probes and guarded by the contract table and CDP scenarios. |
 | `file.attach` | `session_id` `profile` `path` `data_url` `name` `staged_upload` | `attached` `name` `path` `ref_path` `ref_text` `uploaded` | `packages/desktop/src/renderer/services/turnAttachmentUploader.ts:143` | Skipped: File attachment upload channel requires an active session staging area and live model context; explicitly skipped in offline probes and guarded by the contract table and send unit tests. |
@@ -28,7 +28,7 @@
   - `packages/core/src/session/interactiveService.ts:311`
   - `packages/core/src/session/interactiveService.ts:435`
   - `packages/desktop/src/renderer/services/learningService.ts:318`
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:234`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:236`
 
 ### `complete.path`
 

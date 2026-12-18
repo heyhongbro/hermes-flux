@@ -21,6 +21,7 @@ export interface SettingsExtensionsActionsDeps {
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly isConnected: () => boolean;
   readonly getFallbackProfile: () => string;
+  readonly getLiveSessionId?: () => string | null;
   readonly getActiveBotDetail: () => BotDetailData | undefined;
   readonly getSettingsSkills: () => SettingsLoadable<SkillRow[]>;
   readonly getMcpStatus: () => 'idle' | 'loading' | 'ready' | 'error';
@@ -225,6 +226,7 @@ export function createSettingsExtensionsActions(
       if (!trimmedName) {
         return { ok: false, message: deps.t('settings.malformedResponse') };
       }
+      const liveSessionId = deps.getLiveSessionId?.()?.trim() || '';
       const [inspectRes, dispatchRes] = await Promise.allSettled([
         client.request('skills.manage', {
           profile: targetProfile,
@@ -234,16 +236,19 @@ export function createSettingsExtensionsActions(
         client.request('command.dispatch', {
           name: trimmedName,
           profile: targetProfile,
+          ...(liveSessionId ? { session_id: liveSessionId } : {}),
         }),
       ]);
       if (inspectRes.status === 'rejected' && dispatchRes.status === 'rejected') {
         return { ok: false, message: deps.describeRpcError(inspectRes.reason) };
       }
+      const inspectPayload = inspectRes.status === 'fulfilled' ? inspectRes.value : undefined;
+      const dispatchPayload = dispatchRes.status === 'fulfilled' ? dispatchRes.value : undefined;
       return {
         ok: true,
         data: normalizeSkillInspectResult(trimmedName, {
-          inspectPayload: inspectRes.status === 'fulfilled' ? inspectRes.value : undefined,
-          dispatchPayload: dispatchRes.status === 'fulfilled' ? dispatchRes.value : undefined,
+          inspectPayload,
+          dispatchPayload,
           fallbackDescription,
         }),
       };

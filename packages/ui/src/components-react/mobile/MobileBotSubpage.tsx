@@ -54,7 +54,6 @@ import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
-import { ModalShell } from '../patterns/ModalShell.js';
 import {
   HorizontalSourceRail,
   ModelVendorIcon,
@@ -107,6 +106,7 @@ export interface MobileBotSubpagePanelProps {
   onEditLearningNode?: (id: string, content: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onDeleteLearningNode?: (id: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onCopyText?: (text: string) => void;
+  onNestedBackStateChange?: (handler: (() => void) | null) => void;
   cropAvatarFn?: (file: File) => Promise<string>;
 }
 
@@ -136,6 +136,7 @@ export function MobileBotSubpagePanel({
   onEditLearningNode,
   onDeleteLearningNode,
   onCopyText,
+  onNestedBackStateChange,
   cropAvatarFn = cropAvatarToDataUrl,
 }: MobileBotSubpagePanelProps): React.ReactElement {
   const view = settingsSnapshot.botManagement;
@@ -155,7 +156,9 @@ export function MobileBotSubpagePanel({
   const [capFilter, setCapFilter] = React.useState<BotCapFilterMode>('all');
   const [copyDone, setCopyDone] = React.useState(false);
   const [mcpAddOpen, setMcpAddOpen] = React.useState(false);
+  const [mcpAddBusy, setMcpAddBusy] = React.useState(false);
   const [skillHubOpen, setSkillHubOpen] = React.useState(false);
+  const [skillHubBusy, setSkillHubBusy] = React.useState(false);
   const [inspectingSkill, setInspectingSkill] = React.useState<{
     name: string;
     description?: string;
@@ -164,22 +167,87 @@ export function MobileBotSubpagePanel({
   const [mcpOverrides, setMcpOverrides] = React.useState<Record<string, McpTestResultView>>({});
   const [confirmRemoveMcp, setConfirmRemoveMcp] = React.useState<string | null>(null);
   const [removingMcp, setRemovingMcp] = React.useState(false);
+  const [constellationNestedNav, setConstellationNestedNav] = React.useState<{
+    title: string;
+    onBack: () => void;
+    backDisabled?: boolean;
+  } | null>(null);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const soulRef = React.useRef<HTMLTextAreaElement>(null);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const onNestedBackStateChangeRef = React.useRef(onNestedBackStateChange);
+  onNestedBackStateChangeRef.current = onNestedBackStateChange;
   const probeEpochRef = React.useRef(0);
+  const mcpAddBusyRef = React.useRef(false);
+  const skillHubBusyRef = React.useRef(false);
+  const removingMcpRef = React.useRef(false);
+
+  const handleMcpAddBusyChange = React.useCallback((busy: boolean) => {
+    mcpAddBusyRef.current = busy;
+    setMcpAddBusy(busy);
+  }, []);
+
+  const handleSkillHubBusyChange = React.useCallback((busy: boolean) => {
+    skillHubBusyRef.current = busy;
+    setSkillHubBusy(busy);
+  }, []);
+
+  const setRemovingMcpState = React.useCallback((next: boolean) => {
+    removingMcpRef.current = next;
+    setRemovingMcp(next);
+  }, []);
+
+  const closeMcpAdd = React.useCallback(() => {
+    if (mcpAddBusyRef.current) return;
+    setMcpAddOpen(false);
+  }, []);
+
+  const closeSkillHub = React.useCallback(() => {
+    if (skillHubBusyRef.current) return;
+    setSkillHubOpen(false);
+  }, []);
+
+  const closeSkillDetail = React.useCallback(() => {
+    setInspectingSkill(null);
+  }, []);
+
+  const closeConfirmRemoveMcp = React.useCallback(() => {
+    if (removingMcpRef.current) return;
+    setConfirmRemoveMcp(null);
+  }, []);
+
+  const constellationMobileShell = React.useMemo(
+    () => ({
+      onNestedNavChange: (
+        nav: { title: string; onBack: () => void; backDisabled?: boolean } | null,
+      ) => setConstellationNestedNav(nav),
+    }),
+    [],
+  );
 
   React.useEffect(() => {
+    probeEpochRef.current += 1;
     setCapQuery('');
     setCapFilter('all');
     setModelQuery('');
+    setMcpAddOpen(false);
+    setMcpAddBusy(false);
+    mcpAddBusyRef.current = false;
+    setSkillHubOpen(false);
+    setSkillHubBusy(false);
+    skillHubBusyRef.current = false;
+    setInspectingSkill(null);
+    setConfirmRemoveMcp(null);
+    setRemovingMcp(false);
+    removingMcpRef.current = false;
+    setConstellationNestedNav(null);
   }, [subpage, activeId]);
 
   React.useEffect(() => {
     probeEpochRef.current += 1;
     setMcpOverrides({});
     setTestingMcpId(null);
-    setConfirmRemoveMcp(null);
   }, [activeId]);
 
   const patchDraft = (patch: Partial<BotDraftState>): void => {
@@ -238,14 +306,16 @@ export function MobileBotSubpagePanel({
     });
   };
 
-  const handleConfirmRemoveMcp = (): Promise<void> =>
-    runMobileMcpRemove({
+  const handleConfirmRemoveMcp = (): Promise<void> => {
+    const epoch = probeEpochRef.current;
+    return runMobileMcpRemove({
       targetProfile: activeId,
       serverName: confirmRemoveMcp,
-      busy: removingMcp,
+      busy: removingMcpRef.current,
       removeServer: settingsActions.onRemoveMcpServer,
       notify: settingsActions.onNotify,
-      setRemoving: setRemovingMcp,
+      setRemoving: setRemovingMcpState,
+      shouldCommit: () => epoch === probeEpochRef.current,
       onRemoved: (removedName) => {
         probeEpochRef.current += 1;
         setMcpOverrides((prev) => {
@@ -256,6 +326,99 @@ export function MobileBotSubpagePanel({
         setConfirmRemoveMcp(null);
       },
     });
+  };
+
+  const hasReadyDetail = Boolean(subpage && activeDetail && draft);
+  const activeNestedNav = React.useMemo<{
+    title: string;
+    onBack: () => void;
+    backDisabled?: boolean;
+  } | null>(() => {
+    if (!hasReadyDetail) return null;
+    if (subpage === 'skills') {
+      if (skillHubOpen) {
+        return {
+          title: t('bot.skillHubTitle'),
+          onBack: closeSkillHub,
+          backDisabled: skillHubBusy,
+        };
+      }
+      if (inspectingSkill) {
+        return {
+          title: inspectingSkill.name,
+          onBack: closeSkillDetail,
+        };
+      }
+    }
+    if (subpage === 'mcp') {
+      if (mcpAddOpen) {
+        return {
+          title: t('bot.mcpAddTitle'),
+          onBack: closeMcpAdd,
+          backDisabled: mcpAddBusy,
+        };
+      }
+      if (confirmRemoveMcp) {
+        return {
+          title: t('bot.mcpRemoveConfirmTitle'),
+          onBack: closeConfirmRemoveMcp,
+          backDisabled: removingMcp,
+        };
+      }
+    }
+    if (subpage === 'memory') {
+      return constellationNestedNav;
+    }
+    return null;
+  }, [
+    hasReadyDetail,
+    subpage,
+    skillHubOpen,
+    closeSkillHub,
+    skillHubBusy,
+    inspectingSkill,
+    closeSkillDetail,
+    mcpAddOpen,
+    closeMcpAdd,
+    mcpAddBusy,
+    confirmRemoveMcp,
+    closeConfirmRemoveMcp,
+    removingMcp,
+    constellationNestedNav,
+  ]);
+
+  const activeNestedKey = hasReadyDetail
+    ? subpage === 'skills'
+      ? skillHubOpen
+        ? 'skill-hub'
+        : inspectingSkill
+          ? `skill-detail:${inspectingSkill.name}`
+          : ''
+      : subpage === 'mcp'
+        ? mcpAddOpen
+          ? 'mcp-add'
+          : confirmRemoveMcp
+            ? `mcp-remove:${confirmRemoveMcp}`
+            : ''
+        : subpage === 'memory' && constellationNestedNav
+          ? `memory:${constellationNestedNav.title}`
+          : ''
+    : '';
+
+  React.useEffect(() => {
+    onNestedBackStateChangeRef.current?.(activeNestedNav ? activeNestedNav.onBack : null);
+  }, [activeNestedNav]);
+
+  React.useEffect(() => () => {
+    probeEpochRef.current += 1;
+    onNestedBackStateChangeRef.current?.(null);
+  }, []);
+
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [subpage, activeId, activeNestedKey]);
 
   const renderCapFilterBar = (total: number, enabledCount: number, rightAction?: React.ReactNode): React.ReactElement => {
     const filterModes: ReadonlyArray<readonly [BotCapFilterMode, string]> = [
@@ -816,6 +979,38 @@ export function MobileBotSubpagePanel({
     }
 
     if (subpage === 'skills') {
+      const installedSkills = new Set(activeDetail.skills.rows.map((r) => r.id));
+      if (skillHubOpen) {
+        return (
+          <SkillInstallDialog
+            key="skill-install"
+            open
+            presentation="page"
+            targetProfile={activeId}
+            installedNames={installedSkills}
+            onClose={closeSkillHub}
+            onBusyChange={handleSkillHubBusyChange}
+            onSearchSkills={settingsActions.onSearchSkillsHub}
+            onInstallSkill={settingsActions.onInstallSkill}
+            onNotify={settingsActions.onNotify}
+          />
+        );
+      }
+      if (inspectingSkill) {
+        return (
+          <SkillDetailDialog
+            key="skill-detail"
+            skillName={inspectingSkill.name}
+            presentation="page"
+            targetProfile={activeId}
+            fallbackDescription={inspectingSkill.description}
+            onClose={closeSkillDetail}
+            onInspectSkill={settingsActions.onInspectSkill}
+            onCopy={settingsActions.onCopy}
+            onNotify={settingsActions.onNotify}
+          />
+        );
+      }
       const enabledSkillIds = activeDetail.skills.rows
         .filter((r) => !draft.disabledSkills.includes(r.id))
         .map((r) => r.id);
@@ -864,6 +1059,36 @@ export function MobileBotSubpagePanel({
     }
 
     if (subpage === 'mcp') {
+      const installedMcp = new Set(activeDetail.mcpServers.rows.map((r) => r.id));
+      if (mcpAddOpen) {
+        return (
+          <McpAddDialog
+            key="mcp-add"
+            open
+            presentation="page"
+            targetProfile={activeId}
+            targetLabel={activeDetail.displayName || activeId}
+            installedNames={installedMcp}
+            onClose={closeMcpAdd}
+            onBusyChange={handleMcpAddBusyChange}
+            onFetchCatalog={settingsActions.onFetchMcpCatalog}
+            onAddServer={settingsActions.onAddMcpServer}
+            onNotify={settingsActions.onNotify}
+          />
+        );
+      }
+      if (confirmRemoveMcp) {
+        return (
+          <McpRemoveConfirmDialog
+            key="mcp-remove"
+            serverName={confirmRemoveMcp}
+            presentation="page"
+            busy={removingMcp}
+            onCancel={closeConfirmRemoveMcp}
+            onConfirm={() => void handleConfirmRemoveMcp()}
+          />
+        );
+      }
       const enabledCount = countEnabledCapabilities(activeDetail.mcpServers, draft.enabledMcpServers);
       return (
         <>
@@ -903,6 +1128,7 @@ export function MobileBotSubpagePanel({
             targetBotLabel={activeBotLabel || undefined}
             learningState={learningState}
             learningDetail={learningDetail ?? { status: 'idle' }}
+            mobileShell={constellationMobileShell}
             onEnsureLoaded={onEnsureLearning}
             onRefresh={onRefreshLearning}
             onSelectNodeDetail={onLoadLearningDetail}
@@ -913,36 +1139,36 @@ export function MobileBotSubpagePanel({
             onNotify={settingsActions.onNotify}
           />
         ) : null}
-        <div className="m-settings-card m-settings-card--form">
-          <div className="m-bot-memory-head">
-            <Lock size={16} aria-hidden="true" />
-            <span className="m-settings-kv-row__label">{t('bot.memoryTitle')}</span>
+        {!constellationNestedNav ? (
+          <div className="m-settings-card m-settings-card--form">
+            <div className="m-bot-memory-head">
+              <Lock size={16} aria-hidden="true" />
+              <span className="m-settings-kv-row__label">{t('bot.memoryTitle')}</span>
+            </div>
+            <div>
+              <Badge variant="secondary">{t('bot.memoryLocked')}</Badge>
+            </div>
+            <p className="m-settings-field__label">{t('bot.memoryNotice')}</p>
+            <Button
+              type="button"
+              variant="default"
+              density="mobile"
+              data-testid="mobile-bot-memory-open-chat"
+              className="w-full"
+              onClick={() => {
+                onBack();
+                onOpenBotChat(activeId);
+              }}
+            >
+              {t('mobile.botHub.openBotChat')}
+            </Button>
           </div>
-          <div>
-            <Badge variant="secondary">{t('bot.memoryLocked')}</Badge>
-          </div>
-          <p className="m-settings-field__label">{t('bot.memoryNotice')}</p>
-          <Button
-            type="button"
-            variant="default"
-            density="mobile"
-            data-testid="mobile-bot-memory-open-chat"
-            className="w-full"
-            onClick={() => {
-              onBack();
-              onOpenBotChat(activeId);
-            }}
-          >
-            {t('mobile.botHub.openBotChat')}
-          </Button>
-        </div>
+        ) : null}
       </>
     );
   };
 
   const title = subpage ? t(SUBPAGE_TITLE_KEY[subpage]) : '';
-  const installedMcp = new Set(activeDetail?.mcpServers.rows.map((r) => r.id) ?? []);
-  const installedSkills = new Set(activeDetail?.skills.rows.map((r) => r.id) ?? []);
 
   return (
     <aside
@@ -952,19 +1178,21 @@ export function MobileBotSubpagePanel({
       data-subpage={subpage || ''}
       aria-hidden={subpage === null}
       role="dialog"
-      aria-label={title || t('mobile.botHub.title')}
+      aria-label={activeNestedNav?.title || title || t('mobile.botHub.title')}
     >
       <MobileFloatingBackBar
-        title={title}
-        onBack={onBack}
+        title={activeNestedNav ? activeNestedNav.title : title}
+        onBack={activeNestedNav ? activeNestedNav.onBack : onBack}
+        backDisabled={activeNestedNav?.backDisabled}
         backAriaLabel={t('mobile.settings.backAria')}
         backTestId="mobile-bot-subpage-back"
       />
 
-      <div className="m-bot-subpage__scroll">{renderBody()}</div>
+      <div ref={scrollRef} className="m-bot-subpage__scroll">{renderBody()}</div>
 
-      {subpage ? (
+      {subpage && !activeNestedNav ? (
         <MobileBotSaveBar
+          testId="mobile-bot-save-bar"
           dirty={dirty}
           saving={saving}
           onReset={() => settingsActions.onResetBotDraft(activeId)}
@@ -980,44 +1208,6 @@ export function MobileBotSubpagePanel({
         tabIndex={-1}
         onChange={(e) => void handleFileChange(e)}
       />
-
-      <McpAddDialog
-        open={mcpAddOpen}
-        targetProfile={activeId}
-        targetLabel={activeDetail?.displayName || activeId}
-        installedNames={installedMcp}
-        onClose={() => setMcpAddOpen(false)}
-        onFetchCatalog={settingsActions.onFetchMcpCatalog}
-        onAddServer={settingsActions.onAddMcpServer}
-        onNotify={settingsActions.onNotify}
-      />
-
-      <SkillInstallDialog
-        open={skillHubOpen}
-        targetProfile={activeId}
-        installedNames={installedSkills}
-        onClose={() => setSkillHubOpen(false)}
-        onSearchSkills={settingsActions.onSearchSkillsHub}
-        onInstallSkill={settingsActions.onInstallSkill}
-        onNotify={settingsActions.onNotify}
-      />
-
-      <SkillDetailDialog
-        skillName={inspectingSkill?.name ?? null}
-        targetProfile={activeId}
-        fallbackDescription={inspectingSkill?.description}
-        onClose={() => setInspectingSkill(null)}
-        onInspectSkill={settingsActions.onInspectSkill}
-        onCopy={settingsActions.onCopy}
-        onNotify={settingsActions.onNotify}
-      />
-
-      <McpRemoveConfirmDialog
-        serverName={confirmRemoveMcp}
-        busy={removingMcp}
-        onCancel={() => setConfirmRemoveMcp(null)}
-        onConfirm={() => void handleConfirmRemoveMcp()}
-      />
     </aside>
   );
 }
@@ -1032,30 +1222,43 @@ export function MobileBotWizardSheet({
   settingsActions,
 }: MobileBotWizardSheetProps): React.ReactElement | null {
   const { wizard, roster } = settingsSnapshot.botManagement;
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (wizard.open && scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [wizard.open]);
+
   if (!wizard.open) return null;
   const draft = wizard.draft;
+  const closeWizard = (): void => {
+    if (!wizard.busy) settingsActions.onCloseBotWizard();
+  };
 
   return (
-    <ModalShell
-      open={wizard.open}
-      onOpenChange={(next) => {
-        if (!next && !wizard.busy) settingsActions.onCloseBotWizard();
-      }}
-      onClose={() => {
-        if (!wizard.busy) settingsActions.onCloseBotWizard();
-      }}
-      closeDisabled={wizard.busy}
-      closeAriaLabel={t('mobile.common.close')}
-      portal={false}
-      mobileSheet
-      showClose
+    <aside
+      className="m-bot-subpage m-no-swipe flux-settings"
+      data-flux-island=""
+      data-open="true"
+      data-presentation="page"
       data-testid="mobile-bot-wizard-sheet"
-      title={t('mobile.botHub.wizardTitle')}
-      srDescription={t('mobile.botHub.wizardTitle')}
-      subHeader={
+      role="region"
+      aria-label={t('mobile.botHub.wizardTitle')}
+    >
+      <MobileFloatingBackBar
+        title={t('mobile.botHub.wizardTitle')}
+        onBack={closeWizard}
+        backDisabled={wizard.busy}
+        backAriaLabel={t('mobile.common.close')}
+        backTestId="mobile-bot-wizard-back"
+      />
+
+      <div ref={scrollRef} className="m-bot-subpage__scroll">
         <SegmentedControl
           density="mobile"
           fullWidth
+          disabled={wizard.busy}
           roleMode="radiogroup"
           ariaLabel={t('mobile.botHub.wizardTitle')}
           value={draft.mode}
@@ -1074,94 +1277,112 @@ export function MobileBotWizardSheet({
             { value: 'clone', label: t('mobile.botHub.wizardClone') },
           ]}
         />
-      }
-      footer={
-        <Button
-          type="button"
-          variant="default"
-          density="mobile"
-          data-testid="mobile-bot-wizard-submit"
-          disabled={wizard.busy}
-          className="w-full"
-          onClick={() => void settingsActions.onSubmitCreateBot()}
-        >
-          {wizard.busy ? t('bot.wizardCreating') : t('mobile.botHub.wizardSubmit')}
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <label className="m-settings-field">
-          <span className="m-settings-field__label">{t('bot.idLabel')}</span>
-          <Input
-            type="text"
-            density="mobile"
-            value={draft.name}
-            placeholder={t('bot.idPlaceholder')}
-            onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
-          />
-        </label>
-        <label className="m-settings-field">
-          <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
-          <Input
-            type="text"
-            density="mobile"
-            value={draft.displayName}
-            placeholder={t('bot.namePlaceholder')}
-            onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
-          />
-        </label>
-        <label className="m-settings-field">
-          <span className="m-settings-field__label">{t('bot.descLabel')}</span>
-          <Input
-            type="text"
-            density="mobile"
-            value={draft.description}
-            placeholder={t('bot.descPlaceholder')}
-            onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
-          />
-        </label>
 
-        {draft.mode === 'clone' && roster.length > 0 ? (
-          <>
-            <div className="m-settings-field">
-              <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
-              <Select
-                density="mobile"
-                ariaLabel={t('bot.cloneFrom')}
-                value={draft.cloneFrom}
-                groups={[
-                  {
-                    label: '',
-                    options: roster.map((item) => ({
-                      value: item.id,
-                      label: item.displayName || item.id,
-                    })),
-                  },
-                ]}
-                onChange={(next) => settingsActions.onBotWizardDraftChange({ cloneFrom: next })}
-              />
-            </div>
-            <div className="m-settings-kv-row">
-              <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
-              <Switch
-                density="mobile"
-                checked={draft.cloneChannels}
-                onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ cloneChannels: next })}
-              />
-            </div>
-            <div className="m-settings-kv-row">
-              <span className="m-settings-kv-row__label">{t('bot.mirrorCredentials')}</span>
-              <Switch
-                density="mobile"
-                checked={draft.mirrorCredentials}
-                onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ mirrorCredentials: next })}
-              />
-            </div>
-          </>
-        ) : null}
+        <div className="m-settings-card m-settings-card--form">
+          <label className="m-settings-field">
+            <span className="m-settings-field__label">{t('bot.idLabel')}</span>
+            <Input
+              type="text"
+              density="mobile"
+              disabled={wizard.busy}
+              value={draft.name}
+              placeholder={t('bot.idPlaceholder')}
+              onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
+            />
+          </label>
+          <label className="m-settings-field">
+            <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
+            <Input
+              type="text"
+              density="mobile"
+              disabled={wizard.busy}
+              value={draft.displayName}
+              placeholder={t('bot.namePlaceholder')}
+              onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
+            />
+          </label>
+          <label className="m-settings-field">
+            <span className="m-settings-field__label">{t('bot.descLabel')}</span>
+            <Input
+              type="text"
+              density="mobile"
+              disabled={wizard.busy}
+              value={draft.description}
+              placeholder={t('bot.descPlaceholder')}
+              onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
+            />
+          </label>
 
-        {wizard.error ? <div className="m-settings-test-msg">{wizard.error}</div> : null}
+          {draft.mode === 'clone' && roster.length > 0 ? (
+            <>
+              <div className="m-settings-field">
+                <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
+                <Select
+                  density="mobile"
+                  disabled={wizard.busy}
+                  ariaLabel={t('bot.cloneFrom')}
+                  value={draft.cloneFrom}
+                  groups={[
+                    {
+                      label: '',
+                      options: roster.map((item) => ({
+                        value: item.id,
+                        label: item.displayName || item.id,
+                      })),
+                    },
+                  ]}
+                  onChange={(next) => settingsActions.onBotWizardDraftChange({ cloneFrom: next })}
+                />
+              </div>
+              <div className="m-settings-kv-row">
+                <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
+                <Switch
+                  density="mobile"
+                  disabled={wizard.busy}
+                  checked={draft.cloneChannels}
+                  onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ cloneChannels: next })}
+                />
+              </div>
+              <div className="m-settings-kv-row">
+                <span className="m-settings-kv-row__label">{t('bot.mirrorCredentials')}</span>
+                <Switch
+                  density="mobile"
+                  disabled={wizard.busy}
+                  checked={draft.mirrorCredentials}
+                  onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ mirrorCredentials: next })}
+                />
+              </div>
+            </>
+          ) : null}
+
+          {wizard.error ? <div className="m-settings-test-msg" role="alert">{wizard.error}</div> : null}
+        </div>
+
+        <div className="flex flex-col-reverse gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            density="mobile"
+            data-testid="mobile-bot-wizard-cancel"
+            disabled={wizard.busy}
+            className="w-full"
+            onClick={closeWizard}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            type="button"
+            variant="default"
+            density="mobile"
+            data-testid="mobile-bot-wizard-submit"
+            disabled={wizard.busy}
+            className="w-full"
+            onClick={() => void settingsActions.onSubmitCreateBot()}
+          >
+            {wizard.busy ? t('bot.wizardCreating') : t('mobile.botHub.wizardSubmit')}
+          </Button>
+        </div>
       </div>
-    </ModalShell>
+    </aside>
   );
 }

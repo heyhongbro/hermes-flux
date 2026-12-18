@@ -122,8 +122,8 @@ test('RightInspectorShell, FilterTabs, EmptyState, SegmentedControl & SkillMarkd
       density: 'mobile',
       onChange: () => {},
       options: [
-        { id: 'a', label: 'Jobs', count: 4 },
-        { id: 'b', label: 'Blueprints' },
+        { id: 'a', label: 'Jobs', count: 4, dataFilter: 'all' },
+        { id: 'b', label: 'Blueprints', dataFilter: 'bp' },
       ],
       trailing: React.createElement('span', null, 'R'),
     }),
@@ -131,6 +131,25 @@ test('RightInspectorShell, FilterTabs, EmptyState, SegmentedControl & SkillMarkd
   assert.match(mobileSegHtml, /min-h-11/);
   assert.match(mobileSegHtml, /bg-popover/);
   assert.match(mobileSegHtml, /border-border-subtle/);
+  assert.match(mobileSegHtml, /data-provider-filter="all"/);
+  assert.match(mobileSegHtml, /data-density="mobile"/);
+
+  const underlineFilterHtml = renderToStaticMarkup(
+    React.createElement(FilterTabs, {
+      value: 'alt',
+      ariaLabel: 'Provider Tabs',
+      variant: 'underline',
+      density: 'mobile',
+      onChange: () => {},
+      options: [
+        { id: 'all', label: 'All', count: 8, dataFilter: 'all' },
+        { id: 'alt', label: 'Alt Node', count: 7, dataFilter: 'alt' },
+      ],
+    }),
+  );
+  assert.match(underlineFilterHtml, /role="tablist"/);
+  assert.match(underlineFilterHtml, /data-provider-filter="alt"/);
+  assert.match(underlineFilterHtml, /data-density="mobile"/);
 
   let segSelected = 'one';
   const segHtml = renderToStaticMarkup(
@@ -156,6 +175,19 @@ test('RightInspectorShell, FilterTabs, EmptyState, SegmentedControl & SkillMarkd
   );
   assert.match(mdHtml, /data-skill-markdown-rendered="true"/);
   assert.match(mdHtml, /Demo/);
+  assert.match(mdHtml, /surface-raised/);
+
+  const cardMdHtml = renderToStaticMarkup(
+    React.createElement(SkillMarkdownView, {
+      markdown: '---\nname: Demo\n---\n# Title',
+      viewMode: 'rendered',
+      surface: 'card',
+    }),
+  );
+  assert.match(cardMdHtml, /data-atom="surface"/);
+  assert.match(cardMdHtml, /bg-card/);
+  assert.match(cardMdHtml, /border-border-subtle/);
+  assert.doesNotMatch(cardMdHtml, /surface-raised/);
 
   const rawMdHtml = renderToStaticMarkup(
     React.createElement(SkillMarkdownView, {
@@ -404,11 +436,28 @@ test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/
       placeholder: 'Search models',
       ariaLabel: 'Search models',
       density: 'mobile',
+      disabled: true,
     }),
   );
   assert.match(searchHtml, /data-atom="input"/);
   assert.match(searchHtml, /type="text"/);
   assert.match(searchHtml, /min-h-11/);
+  assert.match(searchHtml, /rounded-card border border-border bg-input/);
+  assert.doesNotMatch(searchHtml, /surface-inset/);
+  assert.doesNotMatch(searchHtml, /\bh-8\b/);
+  assert.match(searchHtml, /<button[^>]*data-density="mobile"[^>]*disabled=""/);
+
+  const desktopSearchHtml = renderToStaticMarkup(
+    React.createElement(ModelSearchBar, {
+      value: 'opus',
+      onChange: () => {},
+      placeholder: 'Search models',
+      ariaLabel: 'Search models',
+      density: 'desktop',
+    }),
+  );
+  assert.match(desktopSearchHtml, /surface-inset/);
+  assert.match(desktopSearchHtml, /\bh-8\b/);
   sheetMount.rerender();
   const opt = findAll(sheetMount.tree, (n) => n.type === 'button' && n.props?.onClick && n.props['data-testid'] !== 'model-sheet-trigger')
     .find((n) => JSON.stringify(n).includes('claude-opus-4') || JSON.stringify(n).includes('Opus'));

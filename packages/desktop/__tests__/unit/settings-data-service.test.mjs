@@ -813,13 +813,15 @@ test('complete.slash 技能简介补全与 onInspectSkill 详情读取四象限'
     message: 'settings.malformedResponse',
   });
 
-  // 4. onInspectSkill：inspect + dispatch 合并，dispatch 完整正文覆盖短预览；空 profile 回落 default
+  // 4. onInspectSkill：inspect + dispatch 合并，dispatch 完整正文覆盖短预览；空 profile 回落 default；携带 activeLiveSessionId
+  h.state.activeLiveSessionId = 'live-sess-99';
   const rich = await h.actions.onInspectSkill('', 'github');
   assert.equal(rich.ok, true);
   assert.equal(rich.data.isPreview, false);
   assert.equal(rich.data.source, 'official');
   assert.equal(rich.data.description, 'GitHub Skill');
   assert.ok(rich.data.markdown.includes('# GitHub'));
+  assert.equal(h.rpcCalls.filter((c) => c.method === 'command.dispatch').at(-1).params.session_id, 'live-sess-99');
 
   // 5. dispatch 失败但 inspect 返回 skill_md_preview 时仍成功返回预览
   const preview = await h.actions.onInspectSkill('arch', 'preview-only', 'Fallback Desc');
@@ -833,12 +835,14 @@ test('complete.slash 技能简介补全与 onInspectSkill 详情读取四象限'
 
   // 7. 空 profile 与空 state.profileName 回落 'default'，且仅 command.dispatch 成功时仍返回完整正文
   h.state.profileName = '';
+  h.state.activeLiveSessionId = '';
   const dispatchOnly = await h.actions.onInspectSkill('', 'dispatch-only');
   assert.equal(dispatchOnly.ok, true);
   assert.equal(dispatchOnly.data.isPreview, false);
   assert.equal(dispatchOnly.data.markdown, '# Dispatch Only Spec');
   const lastDispatchCall = h.rpcCalls.filter((c) => c.method === 'command.dispatch').at(-1);
   assert.equal(lastDispatchCall.params.profile, 'default');
+  assert.equal(lastDispatchCall.params.session_id, undefined);
 
   // 8. complete.slash 返回无有效 skill 描述（count === 0）与中途断连均优雅返回 null
   const noSkillDesc = makeHarness({}, async (method) => {
