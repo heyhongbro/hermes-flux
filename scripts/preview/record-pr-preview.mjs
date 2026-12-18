@@ -455,7 +455,7 @@ async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
     const targetEntity = (await nonGroupEntity.count()) > 0 ? nonGroupEntity : page.locator('.m-entity-row').first();
     await smoothClick(page, targetEntity);
     await smoothClick(page, page.getByTestId('mobile-stage-open-inspector'));
-    await page.getByTestId('mobile-inspector-back-stage').waitFor({ state: 'visible', timeout: 10_000 });
+    await page.getByTestId('mobile-inspector-pane').waitFor({ state: 'visible', timeout: 10_000 });
     const memoryTab = page.locator('[role="tab"]').filter({ hasText: /记忆|Memory/i }).first();
     await smoothClick(page, memoryTab);
     await page
@@ -465,7 +465,7 @@ async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
         const r = panel.getBoundingClientRect();
         return r.width > 100 && r.left >= -1 && r.right <= window.innerWidth + 1;
       }, null, { timeout: 15_000 });
-    await waitForStableLayout(page, 'mobile-inspector-back-stage', 36);
+    await waitForStableLayout(page, 'mobile-inspector-pane', 36);
     await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
     if (options.outDir && options.locale) {
       const memoryShot = `mobile-memory-${options.locale}.png`;

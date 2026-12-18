@@ -323,7 +323,8 @@ test.describe('L3 16b · Mobile 390x844 Composer: Slash Commands, Slash Skills &
       // Return from reader -> inspector list -> stage
       await page.evaluate(() => window.dispatchEvent(new Event('hermes-mobile-back')));
       await expect(inspectorPane.locator('.m-inspector__reader[data-open="false"]')).toHaveCount(1, { timeout: 10_000 });
-      await page.getByTestId('mobile-inspector-back-stage').click();
+      await expect(page.getByTestId('mobile-inspector-back-stage')).toHaveCount(0);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
       await expect(page.getByTestId('mobile-workspace-shell')).toHaveAttribute('data-active-pane', 'stage', {
         timeout: 10_000,
       });

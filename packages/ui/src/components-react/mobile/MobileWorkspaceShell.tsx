@@ -540,7 +540,6 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             onOpenItem={actions.onOpenInspectorItem}
             onCloseReader={actions.onCloseInspectorReader}
             onCopyText={actions.onCopyInspectorText}
-            onBackToStage={() => actions.onSelectPane('stage')}
             onLoadFileTree={actions.onLoadFileTree}
             onToggleFileTreeDir={actions.onToggleFileTreeDir}
             onFilterFileTree={actions.onFilterFileTree}

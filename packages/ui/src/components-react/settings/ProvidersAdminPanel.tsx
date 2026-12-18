@@ -1,4 +1,4 @@
-﻿import * as React from 'react';
+import * as React from 'react';
 import { Plus } from 'lucide-react';
 import {
   beginAttachFlow,
@@ -15,6 +15,7 @@ import {
   type ProviderView,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
 import { presentModel } from '../../lib/modelPresentation.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
@@ -353,12 +354,14 @@ function ProviderRow({
   error,
   bots,
   attachFlow,
+  modelsOpensDialog = true,
   onToggleAgent,
   onRequestSwitchDefault,
   onDirectAttach,
   onRetryAttachKey,
   onEditAttachKey,
   onCancelAttach,
+  onViewModels,
   onEdit,
   onDelete,
   onLogout,
@@ -369,19 +372,20 @@ function ProviderRow({
   error: string;
   bots: readonly SettingsBotRow[];
   attachFlow: ProviderAttachFlow | null;
+  modelsOpensDialog?: boolean;
   onToggleAgent: (profile: string, nextChecked: boolean, apiKey?: string) => Promise<ToggleProviderAgentResult>;
   onRequestSwitchDefault: (agent: ProviderView['agents'][number]) => void;
   onDirectAttach: (profile: string) => void;
   onRetryAttachKey: () => void;
   onEditAttachKey: (draftKey: string) => void;
   onCancelAttach: () => void;
+  onViewModels: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onLogout: () => void;
 }): React.ReactElement {
   const isSubscription = view.kind === 'subscription';
   const detail = describeDetail(view);
-  const [modelsOpen, setModelsOpen] = React.useState(false);
   const hasActive = view.agents.some((agent) => agent.state === 'active');
   const modelLabel =
     view.models.length > 0
@@ -448,9 +452,9 @@ function ProviderRow({
                 size="xs"
                 type="button"
                 data-testid={`provider-row-models-${view.id}`}
-                aria-haspopup="dialog"
+                aria-haspopup={modelsOpensDialog ? 'dialog' : undefined}
                 disabled={busy || pending || view.models.length === 0}
-                onClick={() => setModelsOpen(true)}
+                onClick={onViewModels}
               >
                 {t('settings.providerModelsExpand')}
               </Button>
@@ -519,15 +523,6 @@ function ProviderRow({
           {error}
         </p>
       ) : null}
-
-      <ModelPickerDialog
-        open={modelsOpen}
-        onClose={() => setModelsOpen(false)}
-        title={view.name}
-        subtitle={t('settings.providerModelsReadonlyHint', { count: view.models.length })}
-        providerName={view.name}
-        models={view.models}
-      />
     </Surface>
   );
 }
@@ -583,12 +578,19 @@ function useRowAction(): [RowActionState, (id: string, task: () => Promise<RowAc
 export function ProvidersAdminPanel({
   snapshot,
   actions,
+  mobileShell,
 }: {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
+  mobileShell?: {
+    onNestedNavChange: (nav: { title: string; onBack: () => void } | null) => void;
+  };
 }): React.ReactElement {
+  const isMobileShell = Boolean(mobileShell);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<{ row: CustomEndpointRow; profiles: string[] } | null>(null);
+  const [modelsProviderKey, setModelsProviderKey] = React.useState<string | null>(null);
+  const [navDir, setNavDir] = React.useState<'push' | 'pop'>('push');
   const [switchTarget, setSwitchTarget] = React.useState<{
     view: ProviderView;
     profile: string;
@@ -616,6 +618,56 @@ export function ProvidersAdminPanel({
   const viewsRef = React.useRef<readonly ProviderView[] | undefined>(views);
   viewsRef.current = views;
   const activeFlow = reconcileAttachFlow(attachFlow, views);
+
+  const modelsTarget = modelsProviderKey
+    ? (views ?? []).find((item) => item.key === modelsProviderKey) ?? null
+    : null;
+
+  React.useEffect(() => {
+    if (views && modelsProviderKey && !modelsTarget) {
+      setModelsProviderKey(null);
+    }
+  }, [views, modelsProviderKey, modelsTarget]);
+
+  const closeAddEdit = React.useCallback((): void => {
+    setNavDir('pop');
+    setDialogOpen(false);
+    setEditing(null);
+  }, []);
+
+  const closeModels = React.useCallback((): void => {
+    setNavDir('pop');
+    setModelsProviderKey(null);
+  }, []);
+
+  const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
+  nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
+
+  React.useEffect(() => {
+    const notify = nestedNavCallbackRef.current;
+    if (!notify) return;
+    if (dialogOpen) {
+      notify({
+        title: editing ? t('settings.editTitle') : t('settings.addTitle'),
+        onBack: closeAddEdit,
+      });
+      return;
+    }
+    if (modelsTarget) {
+      notify({
+        title: modelsTarget.name,
+        onBack: closeModels,
+      });
+      return;
+    }
+    notify(null);
+  }, [dialogOpen, editing, modelsTarget, isMobileShell, closeAddEdit, closeModels]);
+
+  React.useEffect(() => {
+    return () => {
+      nestedNavCallbackRef.current?.(null);
+    };
+  }, []);
 
   const clearRowError = React.useCallback((providerKey: string): void => {
     setAttachRowErrors((prev) => {
@@ -748,6 +800,9 @@ export function ProvidersAdminPanel({
   const defaultProfile = snapshot.scopedProfile || snapshot.gateway.profileName || bots[0]?.profile || 'default';
 
   const openAdd = (): void => {
+    setNavDir('push');
+    setModelsProviderKey(null);
+    setSwitchTarget(null);
     setEditing(null);
     setDialogOpen(true);
   };
@@ -762,12 +817,52 @@ export function ProvidersAdminPanel({
       return;
     }
     const enabledProfiles = resolveEditProfiles(view, snapshot.endpointProfiles);
+    setNavDir('push');
+    setModelsProviderKey(null);
+    setSwitchTarget(null);
     setEditing({ row, profiles: enabledProfiles });
     setDialogOpen(true);
   };
+  const openModels = (view: ProviderView): void => {
+    setNavDir('push');
+    setDialogOpen(false);
+    setEditing(null);
+    setSwitchTarget(null);
+    setModelsProviderKey(view.key);
+  };
+
+  if (isMobileShell && dialogOpen) {
+    return (
+      <AddProviderDialog
+        open
+        presentation="page"
+        onClose={closeAddEdit}
+        bots={bots}
+        defaultProfile={defaultProfile}
+        snapshot={snapshot}
+        actions={actions}
+        editing={editing?.row ?? null}
+        editingProfiles={editing?.profiles}
+      />
+    );
+  }
+
+  if (isMobileShell && modelsTarget) {
+    return (
+      <ModelPickerDialog
+        open
+        presentation="page"
+        onClose={closeModels}
+        title={modelsTarget.name}
+        subtitle={t('settings.providerModelsReadonlyHint', { count: modelsTarget.models.length })}
+        providerName={modelsTarget.name}
+        models={modelsTarget.models}
+      />
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className={cn('flex flex-col gap-4', isMobileShell && navDir === 'pop' && 'hf-nav-pop')}>
       <section>
         <SettingsSectionHeading
           title={t('settings.providersTitle')}
@@ -817,6 +912,7 @@ export function ProvidersAdminPanel({
                     error={error}
                     bots={bots}
                     attachFlow={rowAttachFlow}
+                    modelsOpensDialog={!isMobileShell}
                     onToggleAgent={(profile, nextChecked, apiKey) => {
                       clearRowError(view.key);
                       return actions.onToggleProviderAgent(view.id, profile, nextChecked, apiKey);
@@ -843,6 +939,7 @@ export function ProvidersAdminPanel({
                       setAttachFlow(nextFlow);
                     }}
                     onCancelAttach={cancelAttach}
+                    onViewModels={() => openModels(view)}
                     onEdit={() => openEdit(view)}
                     onDelete={() => runDelete(view.id, () => actions.onDeleteEndpoint(view.id))}
                     onLogout={() => runLogout(view.id, () => actions.onLogoutProvider(view.id))}
@@ -856,13 +953,22 @@ export function ProvidersAdminPanel({
 
       <AddProviderDialog
         open={dialogOpen}
-        onClose={() => { setDialogOpen(false); setEditing(null); }}
+        onClose={closeAddEdit}
         bots={bots}
         defaultProfile={defaultProfile}
         snapshot={snapshot}
         actions={actions}
         editing={editing?.row ?? null}
         editingProfiles={editing?.profiles}
+      />
+
+      <ModelPickerDialog
+        open={Boolean(modelsTarget)}
+        onClose={closeModels}
+        title={modelsTarget?.name ?? ''}
+        subtitle={t('settings.providerModelsReadonlyHint', { count: modelsTarget?.models.length ?? 0 })}
+        providerName={modelsTarget?.name ?? ''}
+        models={modelsTarget?.models ?? []}
       />
 
       <SwitchDefaultProviderDialog
