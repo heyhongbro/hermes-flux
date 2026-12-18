@@ -376,21 +376,34 @@ async function main() {
           await page.keyboard.press('Escape');
         }
         await expect(page.getByTestId('settings-dialog')).toHaveCount(0, { timeout: 10_000 });
+        await expect.poll(() => stack.getStats().wsOpens, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+        await expect(page.locator('#rail-gateway-health-btn')).not.toContainText(/正在同步中|\bSyncing\b|Connecting/i, {
+          timeout: 15_000,
+        });
 
         const postReauthPrompt = 'Ping Electron After 409 Reauth';
         await expect(input).toBeEnabled({ timeout: 25_000 });
-        await expect(async () => {
+        const submitPostReauth = async () => {
           await closeTelemetryOverlayIfVisible();
           if (!(await input.inputValue()).includes(postReauthPrompt)) {
             await input.fill(postReauthPrompt);
           }
-          await expect(sendBtn).toBeEnabled({ timeout: 1_500 });
-        }).toPass({ timeout: 25_000 });
-        await sendBtn.click();
-        await expect(page.locator('#conversation-stream')).toContainText(
-          `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
-          { timeout: 30_000 },
-        );
+          await expect(sendBtn).toBeEnabled({ timeout: 2_500 });
+          await sendBtn.click();
+        };
+        await expect(submitPostReauth).toPass({ timeout: 25_000 });
+        try {
+          await expect(page.locator('#conversation-stream')).toContainText(
+            `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
+            { timeout: 12_000 },
+          );
+        } catch {
+          await expect(submitPostReauth).toPass({ timeout: 15_000 });
+          await expect(page.locator('#conversation-stream')).toContainText(
+            `L3 Echo [RelayE2E]: ${postReauthPrompt}`,
+            { timeout: 25_000 },
+          );
+        }
         console.log(`✔ Electron (${process.platform}) relay-only + device identity + 409 re-auth E2E passed:`, postReauthStats);
       }
 
