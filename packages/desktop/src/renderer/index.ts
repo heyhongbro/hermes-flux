@@ -788,7 +788,7 @@ const inputCompletion = createInputCompletion(
     activeCwd: () => resolveActiveWorkspaceCwd(state),
     openFiles: () => state.openFiles, agentMentionItems: () => state.mentionItems.filter((m) => m.type === 'agent'),
     inputText: () => {
-      const el = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
+      const el = (document.getElementById(renderCoordinator.isMobileShellActive() ? 'mobile-stage-prompt-input' : 'dock-prompt-input') || document.getElementById('dock-prompt-input')) as HTMLTextAreaElement | null;
       return el ? el.value : '';
     },
     setMentionItems: (items) => { state.mentionItems = items; },
@@ -999,8 +999,8 @@ const syncInputDockSubtree = inputDockBridge.syncSubtree;
 const inputDockController = createInputDockController({
   getState: () => state, commitState: (patch) => { Object.assign(state, patch); }, requestRender: () => render(),
   getModelFilterState: inputDockBridge.getFilterState, syncInputDock: syncInputDockSubtree,
-  routeSend: (text) => routeSend(text), interruptTurn: () => interruptTurn(), handleRollbackCancel: () => handleRollbackCancel(),
-  requestSlashCompletion: (prefix) => inputCompletion.requestSlashCompletion(prefix), requestPathCompletion: (query, agentItems) => inputCompletion.requestPathCompletion(query, agentItems),
+  routeSend: (text) => routeSend(text), interruptTurn: () => interruptTurn(), handleRollbackCancel: () => handleRollbackCancel(), switchApproval,
+  requestSlashCompletion: (prefix) => inputCompletion.requestSlashCompletion(prefix), requestPathCompletion: (query, agentItems) => inputCompletion.requestPathCompletion(query, agentItems), cancelPendingCompletions: () => inputCompletion.cancelPendingCompletions(),
   isStreamingActiveForCurrentSession: () => isStreamingActiveForCurrentSession(), t: (key, params) => t(key, params),
   clearDockNoticeDismissTimer: () => clearTimedDockNotice({ skipRender: true }),
   setTimedDockNotice: (msg, dur) => setTimedDockNotice(msg, dur), getGatewayClient: resolveActiveClient,
@@ -1010,7 +1010,7 @@ const inputDockController = createInputDockController({
   getSlashCanon: () => inputCompletion.getSlashCanon(),
   reloadSessionMessages: async (sId) => { await loadMessages(sId, undefined, resolveFocusedGatewayId(state)); },
   getSessionProtocol: (sid) => interactivePromptService.getProtocolForSession(sid), getGatewaySessionAuthority: (gw) => Boolean(multiGateway.coordinator.resolveClient(gw)?.isSessionAuthority?.()),
-  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage, onSteerAccepted: queueLifecycle.appendSteerMessage, fetchModelOptions: () => fetchModelOptions(),
+  isAutoDrainPausedForSession: queueLifecycle.isAutoDrainPaused, clearAutoDrainPauseForSession: queueLifecycle.clearAutoDrainPause, sendBackgroundQueuedMessage: queueLifecycle.sendBackgroundMessage, onSteerAccepted: queueLifecycle.appendSteerMessage, fetchModelOptions: () => fetchModelOptions(), prefillComposer: (text) => { if (renderCoordinator.isMobileShellActive()) { mobileShellCoordinator.refillStageComposer(text); } else { const el = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null; if (el) { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); } } },
 });
 
 const handleSend = (source: 'button' | 'enter') => inputDockController.handleSend(source);
@@ -1296,7 +1296,7 @@ const mobileShellCoordinator = createMobileShellCoordinator({
   renameSession: sessionOperationService.renameSession.bind(sessionOperationService),
   pinSession, archiveSession, deleteSession,
   createGroupRoom: groupOperationService.createGroupRoom, confirmGroupRename, disbandGroupRoom, fetchGroupRooms,
-  routeSend, sendGroupMessage, interruptTurn, switchModel, switchReasoning,
+  routeSend, sendGroupMessage, interruptTurn, switchModel, switchReasoning, requestSlashCompletion: inputCompletion.requestSlashCompletion, requestPathCompletion: inputCompletion.requestPathCompletion, cancelPendingCompletions: inputCompletion.cancelPendingCompletions,
   fetchModelOptions: () => fetchModelOptions({ clearNotice: false }), onFilesPicked: addInputAttachments,
   loadFileTree: fileViewerService.loadFileTree, toggleFileTreeDir: fileViewerService.toggleDirectory,
   setFileTreeFilter: fileViewerService.setFileTreeFilter, openWorkspaceFile: (p) => fileViewerService.handleOpenFilePreview(p, undefined, { skipMobileRedirect: true }),

@@ -13,15 +13,25 @@
   - **Enter L3 (ephemeral real E2E, PR/CI gate, cap 20–40 cases)** only when the test requires real UI/Electron/process wiring (ephemeral real `hermes-gateway` + deterministic mock LLM + local Cloud/POP/Relay) **and** covers either a P0 user journey or a cross-boundary regression bug; each repo closes its own L2+L3 loop internally.
   - **Enter L4 (live staging smoke, local & nightly/release, cap 5–8 cases)** only for properties impossible to verify in L3: real public TLS/domains, real cross-region POP routing, real installer downloads, and live-model minimal connectivity. Never duplicate L3 functional regressions in L4.
   - **E2E hygiene**: Target stable `data-testid` / ARIA roles only, forbid fixed `sleep` waits, and capture trace + screenshots on failure.
-- **UI Design System Contract ([docs/design-system/README.md](docs/design-system/README.md))**:
+- **UI Design System Contract ([docs/design-system/README.md](docs/design-system/README.md))** — **MUST read `docs/design-system/README.md` before designing or modifying any UI**:
   - **Canonical imports only**: Use `primitives/Switch` (never `role="switch"` or CSS `.m-toggle-switch`), `primitives/Select` (never `<select>`), `primitives/Input` (never raw text/search `<input>`), `primitives/Button`, `patterns/GatewaySwitcher`, `patterns/BotSelector`, `patterns/ModelSelector`, `patterns/FilterTabs`, `patterns/EmptyState`, `patterns/RightInspectorShell`.
   - **Internal primitive imports**: Inside `packages/ui/src/components-react/`, always import from `../primitives/<Name>.js` (never `../primitives/index.js`).
   - **No overrides / no cross-feature `settings/` imports**: Never override primitive colors via CSS or `className`/`style`, never add arbitrary Tailwind values or fractional spacing, and never import `settings/` internals from `automation/`, `conversation/`, `status/`, `inspector/`, or `learning/`.
   - **Platform density**: Desktop docked inspectors lock to max 2 header bars (`40px` + `36px`) and `bg-card` L1 surfaces; Mobile controls pass `density="mobile"` (`>= 44px` hit targets, `var(--m-bottom-inset)` sheets).
 
-## 2. Tiered Verification Workflow
+## 2. Mandatory 7-Stage Development Workflow
 
-Run only the smallest tier that covers your change; leave full cross-platform regression to PR CI.
+> Canonical specification: [`docs/development-workflow.md`](docs/development-workflow.md). Every new feature, enhancement, or cross-boundary bug fix MUST follow all 7 stages in order without skipping:
+
+1. **Impact & Feature Enumeration**: After solution design, do NOT rush to code. Enumerate all added and affected features and transitively expand every linked/downstream surface (Desktop, Mobile, Bot/Session/Group modes, multi-gateway/Relay).
+2. **Exhaustive Feature Tree Update (`docs/feature-trees/`)**: Record all enumerated features into the Feature Tree, iterating downward level by level (screen -> trigger/button/shortcut -> sub-screen/popover/sheet -> options/states/edge cases) until every leaf node is exhausted.
+3. **Test Case Design + Dual Sub-Agent Review**: Design test cases first, then dispatch **2 independent read-only sub-agents** to review: (a) feature-tree completeness & 100% coverage with zero omissions, and (b) falsifiability & anti-false-green checks (no fake assertions, no silent skips, no mock bypasses).
+4. **Red-First Test Implementation (Real Middleware) + CI Action Solidification**: Implement tests using **real Gateway & real dependent middleware** (real Docker `nousresearch/hermes-agent`, real Control Plane / POP / Sidecar whenever involved). Capture Red failure proof first, and wire into `.github/workflows/` with strict anti-skip guards (`FLUX_L3_MIN_PASSED`, `FLUX_L3_MAX_SKIPPED`).
+5. **Implementation (Red -> Green)**: Implement the feature or fix only after Stages 1–4 are complete.
+6. **Dual Sub-Agent Code & Spec Review**: Dispatch **2 independent read-only sub-agents** to review: (a) code quality, layering, gates, and regressions, and (b) strict alignment with requirements & Feature Tree (zero omissions, zero redundant content, zero wrong logic).
+7. **Real E2E & All GitHub Actions Green**: Pass real E2E tests and confirm **every GitHub Action** succeeds. If any Action fails, analyze root cause and iterate until all Actions pass — only then is the task complete.
+
+### Local Tiered Verification Commands
 
 | Tier | Scope | Local Commands |
 | --- | --- | --- |
@@ -29,12 +39,13 @@ Run only the smallest tier that covers your change; leave full cross-platform re
 | **M** | Single-package feature or fix | `npm run gates:changed`, `npm run typecheck`, `npm run build:<pkg>`, targeted `node --test <files>`, and `npm run coverage:new` |
 | **L** | Cross-package, FSM, or RPC contract | Tier M + `npm run verify:formal` and `npm run contract:verify` |
 
-- **Pre-commit & CI split**: `.githooks/pre-commit.mjs` runs tiered local checks (`docs` / `tests` / `scoped`; set `PRECOMMIT_FULL=1` only when full local pre-commit is explicitly required). Full `ubuntu-latest` + `windows-latest` matrices, perf budgets, and `Gate 5` Stryker mutation testing run on PR CI — do not run Stryker locally on Windows unless reproducing a failing CI domain (`npm run mutation:stryker -- --domain=<name>`).
+- **Pre-commit & CI split**: `.githooks/pre-commit.mjs` runs tiered local checks (`docs` / `tests` / `scoped`; set `PRECOMMIT_FULL=1` only when full local pre-commit is explicitly required). Full `ubuntu-latest` + `windows-latest` matrices, perf budgets, real Docker Hermes Gateway E2E, and `Gate 5` Stryker mutation testing run on PR CI — do not run Stryker locally on Windows unless reproducing a failing CI domain (`npm run mutation:stryker -- --domain=<name>`).
 
-## 3. Review Policy
+## 3. Mandatory Dual Sub-Agent Review Policy
 
-- **Default (no subagent review)**: Rely on Tier S/M/L checks and PR CI for routine changes.
-- **When to run read-only review**: Invoke an independent read-only review only for major refactors, protocol/security-sensitive changes, or explicit user requests. Reviewers inspect `git diff` and test completeness only and must not re-run full builds or full test suites.
+- **Pre-Implementation Test Review (2 sub-agents, required)**: Before implementing tests/code, dispatch 2 independent read-only sub-agents: Reviewer 1 audits Feature Tree exhaustiveness and 100% test coverage; Reviewer 2 audits anti-false-green falsifiability and real-middleware coverage.
+- **Post-Implementation Code & Alignment Review (2 sub-agents, required)**: After implementation passes tests, dispatch 2 independent read-only sub-agents: Reviewer 1 audits code quality, layering, types, and gate hygiene; Reviewer 2 audits exact requirement & Feature Tree alignment (no omissions, no redundant behavior, no logic errors).
+- Reviewers operate read-only on specs/`git diff` and must not mutate workspace state.
 
 ## 4. Release & Version Alignment Rules
 
@@ -45,6 +56,8 @@ Run only the smallest tier that covers your change; leave full cross-platform re
 
 ## 5. References
 
+- [Standardized 7-Stage Development Workflow](docs/development-workflow.md)
+- [Client Feature Trees Index](docs/feature-trees/README.md)
 - [Quality Gates Reference](docs/quality-gates.md)
 - [CI Architecture (Single Source of Truth)](docs/ci-architecture.md)
 - [Testing Strategy & Gate Architecture](docs/testing-strategy.md)

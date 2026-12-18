@@ -3,8 +3,8 @@
  *
  * 【设计意图 (Why)】
  *   提供与桌面右栏同源的产出检视能力，并按竖屏体验极简化：
- *   1. 无顶栏，顶部悬浮单排四栏纯哑光分段胶囊（`成果物 | 变更 | 文件 | 记忆/成员`）与右上角显式
- *      返回对话舞台悬浮钮，既支持任意空白区右滑返回，也提供一眼可见的切回入口；
+ *   1. 无顶栏，顶部悬浮单排四栏纯哑光分段胶囊（`成果物 | 变更 | 文件 | 记忆/成员`）占满全宽，
+ *      支持任意空白区右滑或系统返回手势切回对话舞台；
  *   2. `文件` Tab 直接与桌面 `InspectionPod` 对齐，复用 `@hermes-flux/core` 工作区文件树过滤与懒加载，
  *      点按目录展开、点按文件滑入全屏阅读器（支持代码/Markdown/图片预览、复制与导出下载）；
  *   3. `记忆` Tab（非群聊下）挂载对标官方 App 的认知星图 `MobileConstellationPanel`，
@@ -31,7 +31,6 @@ import {
   Globe,
   Image as ImageIcon,
   ListChecks,
-  PanelRightClose,
   RotateCw,
   Search,
   Share2,
@@ -144,7 +143,6 @@ export function MobileInspectorScreen({
   onOpenItem,
   onCloseReader,
   onCopyText,
-  onBackToStage,
   onLoadFileTree,
   onToggleFileTreeDir,
   onFilterFileTree,
@@ -1089,23 +1087,7 @@ export function MobileInspectorScreen({
           value={activeTab}
           options={tabs}
           onChange={onSelectTab}
-          className="pointer-events-auto min-w-0 flex-1"
-          trailing={
-            onBackToStage ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                density="mobile"
-                className="shrink-0 rounded-full shadow-card"
-                data-testid="mobile-inspector-back-stage"
-                aria-label={t('mobile.inspector.backToStageAria')}
-                onClick={onBackToStage}
-              >
-                <PanelRightClose size={18} strokeWidth={1.85} />
-              </Button>
-            ) : null
-          }
+          className="pointer-events-auto w-full min-w-0 flex-1"
         />
       </div>
 

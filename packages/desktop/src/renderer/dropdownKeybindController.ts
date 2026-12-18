@@ -435,6 +435,13 @@ export function createDropdownKeybindController(
           else { state.isAutomationOpen = false; deps.render(); }
         } else if (state.modelMenuOpen) {
           closeModelMenu();
+        } else {
+          const approvalDropdown = typeof document !== 'undefined' ? document.getElementById('dock-approval-dropdown') : null;
+          if (approvalDropdown && approvalDropdown.style.display === 'block') {
+            approvalDropdown.style.display = 'none';
+            document.getElementById('dock-approval-toggle-btn')?.setAttribute('aria-expanded', 'false');
+            e.preventDefault();
+          }
         }
       }
       if (e.key === 'Enter') {
@@ -480,6 +487,7 @@ export function createDropdownKeybindController(
       if (approvalDropdown && approvalDropdown.style.display === 'block') {
         if (!approvalDropdown.contains(e.target as Node) && !approvalBtn?.contains(e.target as Node)) {
           approvalDropdown.style.display = 'none';
+          approvalBtn?.setAttribute('aria-expanded', 'false');
         }
       }
 
@@ -487,9 +495,11 @@ export function createDropdownKeybindController(
         const clickedTarget = e.target as Node | null;
         const popper = document.querySelector('.composer-popper');
         const dock = document.querySelector('.input-dock-container');
+        const mobileComposer = document.querySelector('.m-composer');
         const insidePopper = popper ? popper.contains(clickedTarget) : false;
         const insideDock = dock ? dock.contains(clickedTarget) : false;
-        if (!insidePopper && !insideDock) {
+        const insideMobileComposer = mobileComposer ? mobileComposer.contains(clickedTarget) : false;
+        if (!insidePopper && !insideDock && !insideMobileComposer) {
           state.slashPopperOpen = false;
           state.mentionPopperOpen = false;
           deps.render();

@@ -81,11 +81,11 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await assertNoHorizontalOverflow(page);
 
       await page.getByTestId('provider-add-btn').click();
-      await expect(page.getByTestId('provider-add-dialog')).toBeVisible();
+      await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
       await page.getByTestId('provider-sub-login-mob-sub').click();
       await expect(page.getByTestId('provider-login-dismiss')).toBeVisible({ timeout: 10_000 });
       await page.getByTestId('provider-login-dismiss').click();
-      await page.locator('[data-testid="provider-add-dialog"] button[aria-label*="Close"], [data-testid="provider-add-dialog"] button[aria-label*="关闭"]').first().click();
+      await page.getByTestId('mobile-settings-back').click();
 
       const mobSubRow = page.locator('[data-provider-key="subscription:mob-sub"]');
       await expect(mobSubRow).toBeVisible({ timeout: 10_000 });
@@ -93,8 +93,9 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(mobSubRow).toHaveCount(0, { timeout: 10_000 });
 
-      // Custom endpoint add (without makeDefault) -> edit -> delete
+      // Custom endpoint add (without makeDefault) -> view models -> edit -> delete
       await page.getByTestId('provider-add-btn').click();
+      await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
       await page.getByTestId('provider-tab-custom').click();
       await page.locator('#provider-endpoint-name').fill('Edge Proxy');
       await page.locator('#provider-endpoint-url').fill('https://edge.example.com/v1');
@@ -106,7 +107,11 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
 
       const edgeRow = page.locator('[data-provider-key="custom:edge-proxy"]');
       await expect(edgeRow).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('provider-row-models-edge-proxy').click();
+      await expect(page.getByTestId('provider-models-page')).toHaveAttribute('data-presentation', 'page');
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-row-edit-edge-proxy').click();
+      await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
       await page.locator('#provider-endpoint-name').fill('Edge Proxy v2');
       await page.getByTestId('provider-save-btn').click();
       await expect(edgeRow).toContainText('Edge Proxy v2', { timeout: 10_000 });
@@ -123,6 +128,7 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await assertNoHorizontalOverflow(page);
 
       await page.getByTestId('mobile-projects-open-create-btn').click();
+      await expect(page.getByTestId('create-project-dialog')).toHaveAttribute('data-presentation', 'page');
       await page.locator('#settings-project-name').fill('Mob Project');
       await page.locator('#settings-project-path').fill('/workspace/mob-proj');
       await page.getByTestId('create-project-dialog').locator('button[type="submit"]').click();

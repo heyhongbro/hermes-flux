@@ -53,6 +53,7 @@ export function ModelPickerField({
   providerName,
   placeholder,
   ariaLabel,
+  density = 'desktop',
   onChange,
 }: {
   value: string;
@@ -60,6 +61,7 @@ export function ModelPickerField({
   providerName: string;
   placeholder?: string;
   ariaLabel: string;
+  density?: 'desktop' | 'mobile';
   onChange: (model: string) => void;
 }): React.ReactElement {
   const [manual, setManual] = React.useState(false);
@@ -80,6 +82,7 @@ export function ModelPickerField({
     return (
       <div className="flex flex-col gap-1">
         <Input
+          density={density}
           value={value}
           placeholder={placeholder}
           aria-label={ariaLabel}
@@ -95,6 +98,7 @@ export function ModelPickerField({
     return (
       <div className="flex items-center gap-2">
         <Input
+          density={density}
           value={value}
           placeholder={placeholder}
           aria-label={ariaLabel}
@@ -104,6 +108,7 @@ export function ModelPickerField({
         />
         <Button
           variant="outline"
+          density={density}
           type="button"
           className="shrink-0 whitespace-nowrap"
           onClick={() => setManual(false)}
@@ -127,6 +132,7 @@ export function ModelPickerField({
       <MenuTrigger asChild>
         <ModelTriggerButton
           aria-label={ariaLabel}
+          density={density}
           modelId={selected ? value : ''}
           providerName={providerName}
           label={selected?.name}
@@ -138,6 +144,7 @@ export function ModelPickerField({
         {showSearch ? (
           <div className="pb-2">
             <ModelSearchBar
+              density={density}
               value={query}
               onChange={setQuery}
               placeholder={t('settings.providerModelSearchPlaceholder')}
@@ -158,7 +165,8 @@ export function ModelPickerField({
                 <MenuItem
                   key={model}
                   className={cn(
-                    'flex min-h-10 items-center gap-2 rounded-panel px-3 transition-colors',
+                    'flex items-center gap-2 rounded-panel px-3 transition-colors',
+                    density === 'mobile' ? 'min-h-11' : 'min-h-10',
                     isSelected ? 'bg-card-active font-medium' : 'hover:bg-card-hover',
                   )}
                   onSelect={() => onChange(model)}
@@ -233,6 +241,7 @@ export function ModelPickerDialog({
   models,
   currentModel,
   busy = false,
+  presentation = 'dialog',
   onPick,
 }: {
   open: boolean;
@@ -243,6 +252,7 @@ export function ModelPickerDialog({
   models: readonly string[];
   currentModel?: string;
   busy?: boolean;
+  presentation?: 'dialog' | 'page';
   /** 传入后列表项可点击选择；省略时退化为只读模型列表展示。 */
   onPick?: (model: string, confirmExpensive: boolean) => Promise<{
     ok: boolean;
@@ -255,6 +265,7 @@ export function ModelPickerDialog({
   const [warning, setWarning] = React.useState('');
   const [error, setError] = React.useState('');
   const [query, setQuery] = React.useState('');
+  const isPage = presentation === 'page';
 
   React.useEffect(() => {
     if (open) return;
@@ -296,6 +307,141 @@ export function ModelPickerDialog({
   };
 
   const confirmPending = warning && pendingModel;
+
+  const modelsListBody = models.length === 0 ? (
+    <p className="px-3 py-8 text-center text-caption text-muted-foreground">
+      {t('settings.providerNoModels')}
+    </p>
+  ) : filteredModels.length === 0 ? (
+    <p className="px-3 py-8 text-center text-caption text-muted-foreground">
+      {t('settings.providerModelSearchEmpty')}
+    </p>
+  ) : (
+    <div className="flex flex-col gap-1" data-model-grid="true">
+      {filteredModels.map((model) => {
+        const view = presentModel(model, providerName);
+        const isCurrent = currentModel === model;
+        const isPending = pendingModel === model && pending;
+        const metaLabel = view.vendor && view.vendor.toLowerCase() !== providerName.trim().toLowerCase()
+          ? [view.vendor, view.context].filter(Boolean).join(' · ')
+          : view.context;
+        const rowContent = (
+          <ModelOptionRow
+            modelId={model}
+            providerName={providerName}
+            meta={metaLabel}
+            current={isCurrent}
+            selected={isCurrent}
+            pending={isPending}
+            size="comfortable"
+          />
+        );
+
+        if (onPick) {
+          return (
+            <button
+              key={model}
+              type="button"
+              disabled={busy || pending}
+              data-model-id={model}
+              data-current={isCurrent ? 'true' : 'false'}
+              onClick={() => { void pick(model, false); }}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 rounded-panel border border-transparent px-3 text-left transition-colors hover:bg-card-hover disabled:opacity-60',
+                isPage ? 'min-h-11 py-2' : 'min-h-10',
+                isCurrent && 'border-transparent bg-card-active',
+              )}
+            >
+              {rowContent}
+            </button>
+          );
+        }
+
+        return (
+          <div
+            key={model}
+            data-model-id={model}
+            data-current={isCurrent ? 'true' : 'false'}
+            className={cn(
+              'flex w-full items-center justify-between gap-2 rounded-panel border border-transparent px-3',
+              isPage ? 'min-h-11 py-2' : 'min-h-10',
+              isCurrent && 'border-transparent bg-card-active',
+            )}
+          >
+            {rowContent}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  if (isPage) {
+    return (
+      <div
+        className="hf-nav-push flex flex-col gap-3 pb-6"
+        data-testid="provider-models-page"
+        data-presentation="page"
+      >
+        <div className="flex items-center justify-between gap-3 rounded-window border border-border-subtle bg-card px-4 py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-panel surface-inset text-muted-foreground">
+              <ProviderVendorIcon providerSlug={providerName} providerName={providerName} size={16} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-section font-semibold text-foreground">{title}</div>
+              {subtitle ? (
+                <div className="mt-1 truncate text-caption text-muted-foreground">{subtitle}</div>
+              ) : null}
+            </div>
+          </div>
+          <span className="shrink-0 rounded-full surface-inset px-2 py-1 text-micro font-medium text-muted-foreground tabular-nums">
+            {t('settings.providerModels', { count: models.length })}
+          </span>
+        </div>
+
+        {showSearch ? (
+          <ModelSearchBar
+            density="mobile"
+            value={query}
+            onChange={setQuery}
+            placeholder={t('settings.providerModelSearchPlaceholder')}
+          />
+        ) : null}
+
+        {warning || error ? (
+          <div className="rounded-panel border border-border-subtle bg-card px-3 py-2">
+            {warning ? (
+              <p className="text-caption text-warning" role="alert">
+                {warning}
+              </p>
+            ) : null}
+            {error ? (
+              <p className="text-caption text-destructive" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="rounded-window border border-border-subtle bg-card p-2">
+          {modelsListBody}
+        </div>
+
+        {confirmPending ? (
+          <Button
+            size="default"
+            density="mobile"
+            type="button"
+            className="w-full justify-center"
+            disabled={busy || pending}
+            onClick={() => { void pick(pendingModel, true); }}
+          >
+            {t('settings.providerUseAnyway')}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <ModalShell
@@ -364,70 +510,7 @@ export function ModelPickerDialog({
         </>
       }
     >
-      {models.length === 0 ? (
-        <p className="px-3 py-8 text-center text-caption text-muted-foreground">
-          {t('settings.providerNoModels')}
-        </p>
-      ) : filteredModels.length === 0 ? (
-        <p className="px-3 py-8 text-center text-caption text-muted-foreground">
-          {t('settings.providerModelSearchEmpty')}
-        </p>
-      ) : (
-        <div className="flex flex-col gap-1" data-model-grid="true">
-          {filteredModels.map((model) => {
-            const view = presentModel(model, providerName);
-            const isCurrent = currentModel === model;
-            const isPending = pendingModel === model && pending;
-            const metaLabel = view.vendor && view.vendor.toLowerCase() !== providerName.trim().toLowerCase()
-              ? [view.vendor, view.context].filter(Boolean).join(' · ')
-              : view.context;
-            const rowContent = (
-              <ModelOptionRow
-                modelId={model}
-                providerName={providerName}
-                meta={metaLabel}
-                current={isCurrent}
-                selected={isCurrent}
-                pending={isPending}
-                size="comfortable"
-              />
-            );
-
-            if (onPick) {
-              return (
-                <button
-                  key={model}
-                  type="button"
-                  disabled={busy || pending}
-                  data-model-id={model}
-                  data-current={isCurrent ? 'true' : 'false'}
-                  onClick={() => { void pick(model, false); }}
-                  className={cn(
-                    'flex min-h-10 w-full items-center justify-between gap-2 rounded-panel border border-transparent px-3 text-left transition-colors hover:bg-card-hover disabled:opacity-60',
-                    isCurrent && 'border-transparent bg-card-active',
-                  )}
-                >
-                  {rowContent}
-                </button>
-              );
-            }
-
-            return (
-              <div
-                key={model}
-                data-model-id={model}
-                data-current={isCurrent ? 'true' : 'false'}
-                className={cn(
-                  'flex min-h-10 w-full items-center justify-between gap-2 rounded-panel border border-transparent px-3',
-                  isCurrent && 'border-transparent bg-card-active',
-                )}
-              >
-                {rowContent}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {modelsListBody}
     </ModalShell>
   );
 }

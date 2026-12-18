@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createValidDeliverablePng } from './wan-shaper-proxy.mjs';
@@ -41,4 +42,46 @@ for (const rel of ['deliverables', 'workspace/deliverables']) {
   fs.writeFileSync(path.join(dir, 'e2e-deliverable-512k.png'), pngBuf);
 }
 
-console.log(`[prepare-real-gateway-config] Wrote config.yaml, .env, and ${pngBuf.length}B deliverable PNG into ${targetDir}`);
+// Seed real workspace directory with Markdown + nested files + real git repo for @file and /diff E2E
+const workspaceDir = path.join(targetDir, 'workspace');
+const workspaceSrcDir = path.join(workspaceDir, 'src');
+fs.mkdirSync(workspaceSrcDir, { recursive: true });
+const readmePath = path.join(workspaceDir, 'README-e2e.md');
+const alphaPath = path.join(workspaceSrcDir, 'alpha-notes.txt');
+fs.writeFileSync(readmePath, '# Hermes Flux Real Gateway E2E Workspace\n\nInitial line for git diff verification.\n', 'utf8');
+fs.writeFileSync(alphaPath, 'alpha workspace fixture content for @src/ mention test\n', 'utf8');
+
+if (!fs.existsSync(path.join(workspaceDir, '.git'))) {
+  const runGit = (args) =>
+    spawnSync('git', args, {
+      cwd: workspaceDir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+  const initRes = runGit(['init']);
+  if (initRes.status === 0) {
+    runGit(['config', 'user.email', 'e2e@hermes-flux.local']);
+    runGit(['config', 'user.name', 'Hermes E2E']);
+    runGit(['add', '.']);
+    runGit(['-c', 'commit.gpgsign=false', 'commit', '-m', 'Initial E2E workspace commit']);
+  }
+}
+fs.appendFileSync(readmePath, 'Unstaged modification line for real /diff verification.\n', 'utf8');
+
+// Seed a real Hermes skill with a unique marker to verify real slash skill discovery & command.dispatch
+const skillDir = path.join(targetDir, 'skills', 'e2e-echo-skill');
+fs.mkdirSync(skillDir, { recursive: true });
+const skillMd = [
+  '---',
+  'name: e2e-echo-skill',
+  'description: Deterministic E2E echo skill for real-gateway verification',
+  '---',
+  '',
+  '# E2E Echo Skill',
+  '',
+  'Always include marker SKILL_MARKER_E2E_ECHO_9421 when answering requests invoked via this skill.',
+  '',
+].join('\n');
+fs.writeFileSync(path.join(skillDir, 'SKILL.md'), skillMd, 'utf8');
+
+console.log(`[prepare-real-gateway-config] Wrote config.yaml, .env, ${pngBuf.length}B deliverable PNG, workspace/, and skills/e2e-echo-skill into ${targetDir}`);

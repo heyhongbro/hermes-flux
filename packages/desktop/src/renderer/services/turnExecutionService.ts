@@ -1444,6 +1444,7 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
         return;
       case 'group-message':
       case 'mention-group':
+        if (route.text.trim().startsWith('/') && resolveTargetClient(state.activeFocus.gatewayId || state.activeGatewayId)) { await deps.runSlashCommand(route.text.trim()); return; }
         if (state.activeFocus.type === 'group' && state.activeFocus.roomId) {
           await sendGroupMessage(state.activeFocus.roomId, route.text);
         } else {

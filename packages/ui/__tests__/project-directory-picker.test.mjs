@@ -582,7 +582,9 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
   mobileView.rerender();
   await flush();
   mobileView.rerender();
-  assert.ok(findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'create-project-dialog').length === 1);
+  const createDialogs = findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'create-project-dialog');
+  assert.equal(createDialogs.length, 1);
+  assert.equal(createDialogs[0].props['data-presentation'], 'page');
   assert.ok(findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'project-directory-picker').length === 1);
   // 点击目录行应自动填充 projectNameDraft 与 projectPathDraft
   findAll(mobileView.tree, (n) => n.props?.['data-dir-select'] === '/opt/data/flux')[0].props.onClick();
@@ -592,7 +594,9 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
   assert.equal(nameInputs[0].props.value, 'flux');
   assert.equal(pathInputs[0].props.value, '/opt/data/flux');
 
-  // 点击重命名按钮并提交
+  // 通过悬浮返回栏退出新建项目全屏页回到项目列表，再点击重命名按钮并提交
+  findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'mobile-settings-back')[0].props.onClick();
+  mobileView.rerender();
   findAll(mobileView.tree, (n) => n.props?.['data-mobile-project-rename'] === 'p-1')[0].props.onClick();
   mobileView.rerender();
   findAll(mobileView.tree, (n) => n.props?.['data-testid'] === 'mobile-project-rename-input')[0].props.onChange({

@@ -39,6 +39,7 @@ export interface SlashCommandRunnerDeps {
   readonly setTimedDockNotice?: (msg: string, durationMs?: number) => void;
   readonly requestRender: () => void;
   readonly sendMessage?: (text: string) => Promise<void>;
+  readonly prefillComposer?: (text: string) => void;
   readonly reloadSessionMessages?: (sessionId: string) => Promise<void>;
   readonly describeRpcError?: (err: unknown) => string;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
@@ -117,9 +118,17 @@ export async function dispatchSlashCommand(
     );
     const type = res.type || 'exec';
     if (type === 'prefill') {
-      if (typeof document !== 'undefined') {
+      const prefillText = res.target || res.message || '';
+      if (deps.prefillComposer) {
+        deps.prefillComposer(prefillText);
+      } else if (typeof document !== 'undefined') {
         const el = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
-        if (el) el.value = res.target || res.message || '';
+        if (el) {
+          el.value = prefillText;
+          if (typeof Event !== 'undefined' && typeof el.dispatchEvent === 'function') {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
       }
       if (deps.setTimedDockNotice) {
         deps.setTimedDockNotice(res.display || res.notice || '', 4000);

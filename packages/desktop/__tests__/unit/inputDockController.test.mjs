@@ -1351,4 +1351,57 @@ test('InputDockController 领域行为测试', async (t) => {
       globalThis.document = prevDoc;
     }
   });
+
+  await t.test('InputDockController 审批下拉外部点击同步重置 aria-expanded 与 prefillComposer 默认回退', async () => {
+    const prevDoc = globalThis.document;
+    const attrs = { 'aria-expanded': 'true' };
+    const approvalDropdown = { style: { display: 'block' }, contains: () => false };
+    const approvalBtn = { contains: () => false, setAttribute: (k, v) => { attrs[k] = v; } };
+    const promptEl = { value: '', style: { height: '' }, scrollHeight: 40 };
+    const sendBtn = { disabled: true, style: {} };
+    globalThis.document = {
+      getElementById: (id) => {
+        if (id === 'dock-approval-dropdown') return approvalDropdown;
+        if (id === 'dock-approval-toggle-btn') return approvalBtn;
+        if (id === 'dock-prompt-input') return promptEl;
+        if (id === 'dock-send-btn') return sendBtn;
+        return null;
+      },
+      querySelector: (sel) => (sel === '#dock-send-btn' ? sendBtn : null),
+      querySelectorAll: () => [],
+    };
+    try {
+      const { deps } = createMockDeps({
+        gatewayConnected: true,
+        activeSessionId: 'sess-prefill',
+        activeLiveSessionId: 'sess-prefill',
+      });
+      deps.ensureLiveSessionId = async () => 'sess-prefill';
+      deps.getRpcCaller = () => ({ request: async () => ({}) });
+      deps.interactiveService = {
+        execSlash: async () => ({ type: 'prefill', target: 'Prefilled from dock default' }),
+      };
+      let cancelCalls = 0;
+      deps.cancelPendingCompletions = () => { cancelCalls += 1; };
+      const ctrl = new InputDockController(deps);
+      deps.commitState({ slashPopperOpen: true });
+      ctrl.handleKeyDown({ key: 'Escape', preventDefault() {} }, promptEl);
+      assert.equal(cancelCalls, 1);
+      ctrl.handleMouseDownOutside({});
+      assert.equal(approvalDropdown.style.display, 'none');
+      assert.equal(attrs['aria-expanded'], 'false');
+
+      await ctrl.runSlashCommand('/goal');
+      assert.equal(promptEl.value, 'Prefilled from dock default');
+      assert.equal(promptEl.style.height, '66px');
+
+      // Null prompt element & undefined document branches must safely no-op
+      globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
+      await ctrl.runSlashCommand('/goal');
+      globalThis.document = undefined;
+      await ctrl.runSlashCommand('/goal');
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  });
 });

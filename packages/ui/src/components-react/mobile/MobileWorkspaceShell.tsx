@@ -503,6 +503,16 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             rollbackBanner={snapshot.rollbackBanner}
             onCancelRollback={actions.onCancelRollback}
             composerDraftOverride={snapshot.stageComposerDraft}
+            slashItems={snapshot.slashItems}
+            slashPopperOpen={snapshot.slashPopperOpen}
+            mentionItems={snapshot.mentionItems}
+            mentionPopperOpen={snapshot.mentionPopperOpen}
+            composerBadges={snapshot.composerBadges}
+            onComposerDraftChange={actions.onComposerDraftChange}
+            onSelectComposerSlashItem={actions.onSelectComposerSlashItem}
+            onSelectComposerMentionItem={actions.onSelectComposerMentionItem}
+            onRemoveComposerBadge={actions.onRemoveComposerBadge}
+            onDismissComposerPoppers={actions.onDismissComposerPoppers}
           />
 
           <MobileInspectorScreen
@@ -530,7 +540,6 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             onOpenItem={actions.onOpenInspectorItem}
             onCloseReader={actions.onCloseInspectorReader}
             onCopyText={actions.onCopyInspectorText}
-            onBackToStage={() => actions.onSelectPane('stage')}
             onLoadFileTree={actions.onLoadFileTree}
             onToggleFileTreeDir={actions.onToggleFileTreeDir}
             onFilterFileTree={actions.onFilterFileTree}
