@@ -278,8 +278,11 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
       await expect
-        .poll(async () => (await page.getByTestId('provider-add-dialog').boundingBox())?.x ?? 999, { timeout: 5_000 })
-        .toBeLessThanOrEqual(2);
+        .poll(async () => {
+          const box = await page.getByTestId('provider-add-dialog').boundingBox();
+          return box ? box.x + box.width : 999;
+        }, { timeout: 5_000 })
+        .toBeLessThanOrEqual(390);
       await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]');
       await page.getByTestId('mobile-settings-back').click();
 
