@@ -205,16 +205,23 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
 
     const bothVisible = await waitFor(
       () => evaluate(`(() => {
-        const text = document.body.innerText;
-        return text.includes('缓存命中的会话甲') && text.includes('缓存命中的会话乙');
+        const rail = document.getElementById('flux-left-rail');
+        const a = rail?.querySelector('[data-id="e2e-cache-a"]');
+        const b = rail?.querySelector('[data-id="e2e-cache-b"]');
+        return Boolean(a && b && a.textContent?.includes('缓存命中的会话甲') && b.textContent?.includes('缓存命中的会话乙'));
       })()`),
       8000
     );
-    assert.ok(bothVisible, '重载后两条缓存会话的标题必须出现在 DOM 中');
+    assert.ok(bothVisible, '重载后两条缓存会话的标题必须出现在左轨真实 DOM 中');
 
     const order = await evaluate(`(() => {
-      const text = document.body.innerText;
-      return text.indexOf('缓存命中的会话甲') < text.indexOf('缓存命中的会话乙');
+      const rail = document.getElementById('flux-left-rail');
+      const ids = Array.from(rail?.querySelectorAll('[data-id]') || []).map((el) => el.getAttribute('data-id'));
+      const text = rail?.textContent || '';
+      return ids.indexOf('e2e-cache-a') !== -1 &&
+        ids.indexOf('e2e-cache-b') !== -1 &&
+        ids.indexOf('e2e-cache-a') < ids.indexOf('e2e-cache-b') &&
+        text.indexOf('缓存命中的会话甲') < text.indexOf('缓存命中的会话乙');
     })()`);
     assert.equal(order, true, '列表必须按时间倒序：甲（较新）在乙之前');
 
@@ -237,8 +244,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
 
     const gone = await waitFor(
       () => evaluate(`(() => {
-        const text = document.body.innerText;
-        return !text.includes('缓存命中的会话甲') && !text.includes('缓存命中的会话乙');
+        const rail = document.getElementById('flux-left-rail');
+        if (!rail) return false;
+        const text = rail.textContent || '';
+        const rows = rail.querySelectorAll('[data-id]');
+        return rows.length === 0 && !text.includes('缓存命中的会话甲') && !text.includes('缓存命中的会话乙');
       })()`),
       8000
     );
@@ -257,7 +267,12 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
     await reloadAndWaitBoot();
 
     const absent = await waitFor(
-      () => evaluate(`(() => !document.body.innerText.includes('版本不符的会话'))()`),
+      () => evaluate(`(() => {
+        const rail = document.getElementById('flux-left-rail');
+        if (!rail) return false;
+        const text = rail.textContent || '';
+        return !rail.querySelector('[data-id="bad"]') && !text.includes('版本不符的会话');
+      })()`),
       8000
     );
     assert.ok(absent, '版本不匹配的信封必须被丢弃重建，绝不能把旧结构当新结构渲染');
@@ -351,8 +366,11 @@ test('cache-cold-start: 缓存命中立即上屏，缓存被删即不出现（�
 
     const bothKinds = await waitFor(
       () => evaluate(`(() => {
-        const text = document.body.innerText;
-        return text.includes('缓存的研讨室') && text.includes('缓存的普通会话');
+        const rail = document.getElementById('flux-left-rail');
+        const room = rail?.querySelector('[data-room-id="e2e-room-1"]');
+        const sess = rail?.querySelector('[data-id="e2e-session-1"]');
+        const text = rail?.textContent || '';
+        return Boolean(room && sess && text.includes('缓存的研讨室') && text.includes('缓存的普通会话'));
       })()`),
       8000
     );

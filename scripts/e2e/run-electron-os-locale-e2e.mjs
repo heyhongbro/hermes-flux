@@ -174,7 +174,7 @@ async function main() {
       chromiumLang: 'en-US',
       verify: async (page) => {
         await assertVisibleOnboardingLocale(page, 'en-US');
-        await page.locator('#rail-open-settings-btn').click();
+        await page.getByTestId('desktop-onboarding-settings-btn').click();
         const dialog = page.getByTestId('settings-dialog');
         await expect(dialog).toBeVisible({ timeout: 10_000 });
         await dialog.locator('[data-settings-section="general"]').click();

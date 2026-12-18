@@ -269,7 +269,7 @@ export function OnboardingCloudAuthStep({
           type="button"
           variant="default"
           size="lg"
-          className="hf-onboard-cloud-cta w-full"
+          className="w-full"
           disabled={busy || joined.length < OTP_LENGTH}
           data-testid="onboard-verify-otp-btn"
           onClick={() => void submitOtpCode(joined)}
@@ -369,7 +369,7 @@ export function OnboardingCloudAuthStep({
               type="submit"
               variant="default"
               size="lg"
-              className="hf-onboard-cloud-cta w-full"
+              className="w-full"
               disabled={busy || !email.trim()}
               data-testid="onboard-send-otp-btn"
             >
@@ -436,7 +436,7 @@ export function OnboardingCloudAuthStep({
               type="submit"
               variant="default"
               size="lg"
-              className="hf-onboard-cloud-cta w-full"
+              className="w-full"
               disabled={busy || !email.trim() || !password}
               data-testid="onboard-cloud-login-btn"
             >
@@ -625,7 +625,7 @@ export function OnboardingPluginWizardStep({
             type="button"
             variant="default"
             size="sm"
-            className="hf-onboard-cloud-cta shrink-0 whitespace-nowrap"
+            className="shrink-0 whitespace-nowrap"
             data-testid="onboard-discovered-login-btn"
             onClick={() => onSelectGatewayForLogin(`relay_${discovered.instanceId}`)}
           >

@@ -68,8 +68,27 @@ test('rail-handle-symmetry: 左右拖拽把手几何同源且不被裁剪', asyn
   const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.value;
   await send('Page.enable'); await send('Runtime.enable');
 
-  const mounted = await (async () => { for (let i = 0; i < 60; i++) { if (await evaluate(`!!document.querySelector(${JSON.stringify(HANDLE('left'))})`)) return true; await new Promise((r) => setTimeout(r, 250)); } return false; })();
-  assert.ok(mounted, '真实 renderer 必须挂载左把手');
+  const booted = await (async () => { for (let i = 0; i < 60; i++) { if (await evaluate('Boolean(window.__fluxState && window.__fluxRender)')) return true; await new Promise((r) => setTimeout(r, 250)); } return false; })();
+  assert.ok(booted, '真实 renderer 调试面必须挂载（__fluxState/__fluxRender）');
+
+  // 桌面全屏引导会隔离隐藏未连接工作区，切入已连接工作区后再验证左右拖拽把手物理几何
+  await evaluate(`(() => { window.__fluxState.gatewayConnected = true; window.__fluxRender(); return true; })()`);
+
+  const mounted = await (async () => {
+    for (let i = 0; i < 60; i++) {
+      const ready = await evaluate(`(() => {
+        if (document.documentElement.hasAttribute('data-desktop-onboarding')) return false;
+        const h = document.querySelector(${JSON.stringify(HANDLE('left'))});
+        if (!h) return false;
+        const cs = getComputedStyle(h);
+        return cs.visibility === 'visible' && cs.pointerEvents !== 'none';
+      })()`);
+      if (ready) return true;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return false;
+  })();
+  assert.ok(mounted, '退出全屏引导后真实 renderer 必须挂载并暴露可见可交互的左把手');
 
   // 检查舱默认收起时先物理展开，右把手必须可达
   await evaluate(`(() => { const pod = document.getElementById('flux-inspector-pod'); if (!pod || pod.getBoundingClientRect().width < 10) document.getElementById('toggle-inspector-btn')?.click(); return true; })()`);

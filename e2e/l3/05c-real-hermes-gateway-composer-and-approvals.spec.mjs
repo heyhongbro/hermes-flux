@@ -54,8 +54,7 @@ async function fetchMockStats() {
 async function connectDesktopRealGateway(page, baseUrl) {
   await page.goto(`${baseUrl}/?reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 20_000 });
-  const gwHost = REAL_GW_URL.replace(/^https?:\/\//, '');
-  await page.getByTestId('onboard-direct-host').fill(gwHost);
+  await page.getByTestId('onboard-direct-host').fill(REAL_GW_URL);
   await page.getByTestId('onboard-direct-user').fill(REAL_GW_USER);
   await page.getByTestId('onboard-direct-pass').fill(REAL_GW_PASSWORD);
   await page.getByTestId('onboard-connect-btn').click();
@@ -70,8 +69,7 @@ async function connectMobileRealGateway(page, baseUrl) {
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('onboard-mobile-tab-direct').click();
   await expect(page.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
-  const gwHost = REAL_GW_URL.replace(/^https?:\/\//, '');
-  await page.getByTestId('onboard-direct-host').fill(gwHost);
+  await page.getByTestId('onboard-direct-host').fill(REAL_GW_URL);
   await page.getByTestId('onboard-direct-user').fill(REAL_GW_USER);
   await page.getByTestId('onboard-direct-pass').fill(REAL_GW_PASSWORD);
   await page.getByTestId('onboard-connect-btn').click();

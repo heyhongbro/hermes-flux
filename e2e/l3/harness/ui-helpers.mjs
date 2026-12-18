@@ -259,7 +259,7 @@ export async function connectFirstDirectGateway(page, baseUrl, gw) {
   await page.goto(`${baseUrl}/?reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
   const hostInput = page.getByTestId('onboard-direct-host');
-  await hostInput.fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+  await hostInput.fill(gw.baseUrl);
   await page.getByTestId('onboard-direct-user').fill(gw.username);
   await page.getByTestId('onboard-direct-pass').fill(gw.password);
   await page.getByTestId('onboard-connect-btn').click();

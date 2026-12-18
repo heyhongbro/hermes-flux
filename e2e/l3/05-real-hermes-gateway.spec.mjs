@@ -48,8 +48,7 @@ test.describe('L3 05 · Real Upstream Hermes Gateway End-to-End', () => {
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
       await assertNoHorizontalOverflow(page);
 
-      const gwHost = REAL_GW_URL.replace(/^https?:\/\//, '');
-      await page.getByTestId('onboard-direct-host').fill(gwHost);
+      await page.getByTestId('onboard-direct-host').fill(REAL_GW_URL);
       await page.getByTestId('onboard-direct-user').fill(REAL_GW_USER);
       await page.getByTestId('onboard-direct-pass').fill('wrong-password-l3');
       await guard.allowExpectedHttpErrors(

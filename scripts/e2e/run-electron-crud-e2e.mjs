@@ -118,8 +118,7 @@ async function main() {
       assert.equal(bridgeShape.hasProxyWsUrl, false, 'Electron preload must not expose browser proxyWebSocketUrl');
 
       // 2. Connect to Direct Gateway through real Electron Onboarding UI
-      const gwHost = targetGw.baseUrl.replace(/^https?:\/\//, '');
-      await page.getByTestId('onboard-direct-host').fill(gwHost);
+      await page.getByTestId('onboard-direct-host').fill(targetGw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(targetGw.username);
       await page.getByTestId('onboard-direct-pass').fill(targetGw.password);
       await page.getByTestId('onboard-connect-btn').click();
