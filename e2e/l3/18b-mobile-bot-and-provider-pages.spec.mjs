@@ -477,6 +477,8 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       const updatedBody = '# Deploy Check Edited 18B\nVerified mobile fullpage edit.';
       await cPage.locator('textarea').fill(updatedBody);
       await page.getByTestId('mobile-constellation-save').click();
+      await expect(cPage.locator('textarea')).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByTestId('mobile-bot-subpage-back')).toBeEnabled({ timeout: 10_000 });
       await expect(cPage).toContainText('Deploy Check Edited 18B', { timeout: 10_000 });
 
       // hermes-mobile-back 返回星图并恢复 SaveBar 与锁定说明卡

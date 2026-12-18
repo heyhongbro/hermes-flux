@@ -16,6 +16,7 @@ import {
   extractConstellationSkillList,
   layoutFullConstellationGraph,
   normalizeLearningProfile,
+  type ConstellationNode,
   type LearningDetailState,
   type LearningFilterKind,
   type LearningLoadState,
@@ -81,6 +82,11 @@ export function CognitiveStarMapPanel({
   const [focusRequest, setFocusRequest] = React.useState<StarMapFocusRequest | null>(null);
   const focusSeqRef = React.useRef(0);
   const detailBusyRef = React.useRef(false);
+  const stickyDetailRef = React.useRef<{
+    profile: string;
+    node: ConstellationNode;
+    relatedSkills: RelatedSkillChip[];
+  } | null>(null);
   const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
   nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
 
@@ -98,10 +104,12 @@ export function CognitiveStarMapPanel({
 
   const closeDetail = React.useCallback((): void => {
     if (detailBusyRef.current) return;
+    stickyDetailRef.current = null;
     setDetailNodeId(null);
   }, []);
 
   React.useEffect(() => {
+    stickyDetailRef.current = null;
     setSelectedId(undefined);
     setDetailNodeId(null);
     detailBusyRef.current = false;
@@ -133,18 +141,56 @@ export function CognitiveStarMapPanel({
   }, [effectiveState]);
 
   React.useEffect(() => {
-    if (detailNodeId && effectiveState.status === 'ready') {
+    if (!detailNodeId) {
+      stickyDetailRef.current = null;
+      return;
+    }
+    if (effectiveState.status === 'ready') {
       const stillExists = effectiveState.graph.nodes.some((n) => n.id === detailNodeId);
       if (!stillExists) {
+        stickyDetailRef.current = null;
         setDetailNodeId(null);
       }
     }
   }, [detailNodeId, effectiveState]);
 
-  const detailNode =
+  const readyDetailNode =
     effectiveState.status === 'ready' && detailNodeId
       ? effectiveState.graph.nodes.find((n) => n.id === detailNodeId) ?? null
       : null;
+  const readyRelatedSkills: RelatedSkillChip[] = [];
+  if (effectiveState.status === 'ready' && readyDetailNode) {
+    const nodeById = new Map(effectiveState.graph.nodes.map((n) => [n.id, n]));
+    const relatedIds = new Set<string>();
+    for (const edge of effectiveState.graph.edges) {
+      if (edge.source === readyDetailNode.id && edge.target !== readyDetailNode.id) relatedIds.add(edge.target);
+      else if (edge.target === readyDetailNode.id && edge.source !== readyDetailNode.id) relatedIds.add(edge.source);
+    }
+    for (const rid of relatedIds) {
+      const target = nodeById.get(rid);
+      if (target?.kind === 'skill') {
+        readyRelatedSkills.push({ id: target.id, label: target.label, uses: target.uses });
+      }
+    }
+    readyRelatedSkills.sort((a, b) => b.uses - a.uses || a.label.localeCompare(b.label));
+    stickyDetailRef.current = {
+      profile: normalizedProfile,
+      node: readyDetailNode,
+      relatedSkills: readyRelatedSkills,
+    };
+  } else if (effectiveState.status === 'ready' || !detailNodeId) {
+    stickyDetailRef.current = null;
+  }
+
+  const stickyMatch =
+    effectiveState.status === 'loading' &&
+    detailNodeId &&
+    stickyDetailRef.current?.profile === normalizedProfile &&
+    stickyDetailRef.current.node.id === detailNodeId
+      ? stickyDetailRef.current
+      : null;
+  const detailNode = readyDetailNode ?? stickyMatch?.node ?? null;
+  const relatedSkillChips = readyDetailNode ? readyRelatedSkills : (stickyMatch?.relatedSkills ?? []);
 
   React.useEffect(() => {
     if (!detailNode) {
@@ -169,13 +215,44 @@ export function CognitiveStarMapPanel({
   }, [isMobileShell, detailNode, detailBusy, closeDetail]);
 
   React.useEffect(() => () => {
+    stickyDetailRef.current = null;
     detailBusyRef.current = false;
     nestedNavCallbackRef.current?.(null);
   }, []);
 
+  const openDetailForNode = (nodeId: string): void => {
+    setSelectedId(nodeId);
+    setDetailNodeId(nodeId);
+    onSelectNodeDetail(nodeId, normalizedProfile);
+  };
+
   const botBadgeLabel = targetBotLabel && targetBotLabel !== normalizedProfile
     ? `${targetBotLabel} (${normalizedProfile})`
     : normalizedProfile;
+
+  if (isMobileShell && detailNode) {
+    return (
+      <ConstellationNodeDetailDialog
+        open
+        variant={variant}
+        presentation="page"
+        node={detailNode}
+        targetProfile={normalizedProfile}
+        learningDetail={learningDetail}
+        relatedSkills={relatedSkillChips}
+        testIdPrefix={testIdPrefix}
+        onClose={closeDetail}
+        onBusyChange={handleDetailBusyChange}
+        onSelectRelatedNode={openDetailForNode}
+        onSelectNodeDetail={onSelectNodeDetail}
+        onInspectSkill={onInspectSkill}
+        onSaveEdit={onSaveEdit}
+        onDeleteNode={onDeleteNode}
+        onCopyText={onCopyText}
+        onNotify={onNotify}
+      />
+    );
+  }
 
   if (effectiveState.status === 'idle' || effectiveState.status === 'loading') {
     return (
@@ -257,34 +334,12 @@ export function CognitiveStarMapPanel({
   }
 
   const resolvedLayout = layout!;
-  const relatedSkillChips: RelatedSkillChip[] = [];
-  if (detailNode) {
-    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
-    const relatedIds = new Set<string>();
-    for (const edge of graph.edges) {
-      if (edge.source === detailNode.id && edge.target !== detailNode.id) relatedIds.add(edge.target);
-      else if (edge.target === detailNode.id && edge.source !== detailNode.id) relatedIds.add(edge.source);
-    }
-    for (const rid of relatedIds) {
-      const target = nodeById.get(rid);
-      if (target?.kind === 'skill') {
-        relatedSkillChips.push({ id: target.id, label: target.label, uses: target.uses });
-      }
-    }
-    relatedSkillChips.sort((a, b) => b.uses - a.uses || a.label.localeCompare(b.label));
-  }
 
   const filterOptions: Array<{ id: LearningFilterKind; label: string }> = [
     { id: 'all', label: `${t('mobile.memory.filterAll')} (${graph.nodes.length})` },
     { id: 'skill', label: `${t('mobile.memory.filterSkill')} (${graph.totalSkills})` },
     { id: 'memory', label: `${t('mobile.memory.filterMemory')} (${graph.totalMemories})` },
   ];
-
-  const openDetailForNode = (nodeId: string): void => {
-    setSelectedId(nodeId);
-    setDetailNodeId(nodeId);
-    onSelectNodeDetail(nodeId, normalizedProfile);
-  };
 
   const handleFocusSkillOnMap = (nodeId: string): void => {
     if (filter === 'memory') setFilter('all');
@@ -297,30 +352,6 @@ export function CognitiveStarMapPanel({
       ? graph.totalSkillLinks
       : resolvedLayout.skillLinkCount;
   const totalUses = skillList.reduce((acc, item) => acc + item.uses, 0);
-
-  if (isMobileShell && detailNode) {
-    return (
-      <ConstellationNodeDetailDialog
-        open
-        variant={variant}
-        presentation="page"
-        node={detailNode}
-        targetProfile={normalizedProfile}
-        learningDetail={learningDetail}
-        relatedSkills={relatedSkillChips}
-        testIdPrefix={testIdPrefix}
-        onClose={closeDetail}
-        onBusyChange={handleDetailBusyChange}
-        onSelectRelatedNode={openDetailForNode}
-        onSelectNodeDetail={onSelectNodeDetail}
-        onInspectSkill={onInspectSkill}
-        onSaveEdit={onSaveEdit}
-        onDeleteNode={onDeleteNode}
-        onCopyText={onCopyText}
-        onNotify={onNotify}
-      />
-    );
-  }
 
   return (
     <div

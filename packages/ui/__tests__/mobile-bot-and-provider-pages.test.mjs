@@ -894,7 +894,7 @@ test('TC-L2-BOT-05 · ConstellationNodeDetailDialog 在 Bot Memory 子页全屏�
       return { ok: true, data: { name, markdown: `# ${name}\nFrom inspect` } };
     },
   });
-  const memLearningState = { status: 'ready', profile: 'default', graph };
+  let memLearningState = { status: 'ready', profile: 'default', graph };
   const onMemRefresh = () => {};
   const onMemLoadDetail = () => {};
   const onMemEdit = async () => {
@@ -944,6 +944,15 @@ test('TC-L2-BOT-05 · ConstellationNodeDetailDialog 在 Bot Memory 子页全屏�
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-memory-open-chat'), null, '详情全屏页打开后应隐藏底部锁定说明卡');
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
   assert.equal(typeof latestNested, 'function');
+
+  // 编辑保存触发图谱 ready -> loading -> ready 刷新期间，详情页与 botNestedBack 必须保持挂载不断线
+  memLearningState = { status: 'loading', profile: 'default' };
+  subMount.rerender();
+  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true').length, 1);
+  assert.equal(typeof latestNested, 'function', '图谱 loading 重载期间不得清掉 nestedBack');
+  memLearningState = { status: 'ready', profile: 'default', graph };
+  subMount.rerender();
+  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true').length, 1);
 
   // 编辑保存阻塞 & 失败留页 & 两步删除阻塞 & 成功释放
   findByTestId(subMount.tree, 'mobile-constellation-edit').props.onClick();

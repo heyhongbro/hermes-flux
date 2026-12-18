@@ -1350,6 +1350,11 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         getGatewayClient: resolveSettingsClient,
         isConnected: isSettingsGatewayConnected,
         getFallbackProfile: () => gatewayController.getProfileNameForGateway(resolveSelectedGatewayId()),
+        getLiveSessionId: () => {
+          const selectedGw = resolveSelectedGatewayId();
+          const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+          return !selectedGw || !focusedGw || selectedGw === focusedGw ? state.activeLiveSessionId : '';
+        },
         getActiveBotDetail: () => state.botManagementDetail,
         getSettingsSkills: () => state.settingsSkills,
         getMcpStatus: () => state.settingsMcp.status,
