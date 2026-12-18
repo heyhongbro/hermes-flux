@@ -234,6 +234,26 @@ export function MobileSettingsPage({
     setTestedGatewayDraft(null);
   }, [snapshot.gateway.url, snapshot.gateway.username]);
 
+  const lastMobileFocusSeqRef = React.useRef<number>(snapshot.pendingGatewayFocus?.seq ?? 0);
+  const [mobileGatewayFocus, setMobileGatewayFocus] = React.useState<{
+    gatewayId?: string;
+    anchorId: string;
+    seq: number;
+  } | null>(() => snapshot.pendingGatewayFocus ?? null);
+
+  React.useEffect(() => {
+    const ext = snapshot.pendingGatewayFocus;
+    if (!ext || ext.seq === lastMobileFocusSeqRef.current) return;
+    lastMobileFocusSeqRef.current = ext.seq;
+    setMobileGatewayFocus(ext);
+  }, [snapshot.pendingGatewayFocus]);
+
+  React.useEffect(() => {
+    if (!open || subpage !== 'gateway') {
+      setMobileGatewayFocus(null);
+    }
+  }, [open, subpage]);
+
   const gatewayForm: GatewayFormBinding = {
     draft: {
       url: urlDraft,
@@ -300,6 +320,15 @@ export function MobileSettingsPage({
 
   const renderRootMenu = (): React.ReactElement => {
     const aboutUpdateBadge = resolveAboutUpdateBadge(snapshot.appUpdate);
+    const pluginUpdateCount =
+      snapshot.pluginUpdateSummary?.updateAvailableCount ??
+      (snapshot.gateways ?? []).filter((gw) => gw.pluginUpdate?.updateAvailable).length;
+    const gatewayPluginBadge =
+      pluginUpdateCount > 1
+        ? t('mobile.settings.gatewayPluginCountBadge', { count: String(pluginUpdateCount) })
+        : pluginUpdateCount === 1
+          ? t('mobile.settings.gatewayPluginBadge')
+          : undefined;
     return (
       <>
       <MobileMenuGroup title={t('mobile.settings.groupSystem')}>
@@ -333,6 +362,10 @@ export function MobileSettingsPage({
           <MobileMenuRow
             icon={<Plug size={18} strokeWidth={1.85} />}
             title={t('mobile.settings.rowGateway')}
+            badge={gatewayPluginBadge}
+            badgeTone={gatewayPluginBadge ? 'info' : undefined}
+            badgeDot={Boolean(gatewayPluginBadge)}
+            badgeTestId={gatewayPluginBadge ? 'mobile-settings-gateway-plugin-badge' : undefined}
             summary={gatewaySummary}
             testId="mobile-settings-row-gateway"
             onClick={() => onSelectSubpage('gateway')}
@@ -845,6 +878,7 @@ export function MobileSettingsPage({
         actions={settingsActions}
         gateway={gatewayForm}
         mobileShell={subpageNestedNav}
+        focusRequest={mobileGatewayFocus ?? undefined}
       />
     </div>
   );

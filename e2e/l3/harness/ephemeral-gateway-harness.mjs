@@ -266,6 +266,8 @@ export async function createEphemeralGateway(opts = {}) {
   let completeSlashHook = null;
   let slashExecHook = null;
   let approvalRespondHook = null;
+  let customHttpHandler = typeof opts.customHttpHandler === 'function' ? opts.customHttpHandler : null;
+  let customRpcHandler = typeof opts.customRpcHandler === 'function' ? opts.customRpcHandler : null;
   const groupPendingActions = new Map();
 
   function sendJson(res, status, data, extraHeaders = {}) {
@@ -332,6 +334,17 @@ export async function createEphemeralGateway(opts = {}) {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     const p = urlObj.pathname;
     counts.httpRequests.push({ method: req.method || 'GET', path: p });
+
+    if (customHttpHandler) {
+      const handled = await customHttpHandler(req, res, urlObj, p, {
+        sendJson,
+        readJsonReqBody,
+        hasValidCookie,
+        counts,
+        installId,
+      });
+      if (handled === true) return;
+    }
 
     if (req.method === 'GET' && p === '/api/status') {
       counts.status += 1;
@@ -914,6 +927,7 @@ export async function createEphemeralGateway(opts = {}) {
             break;
           }
           default:
+            if (customRpcHandler && customRpcHandler(method, params, replyOk, replyError) === true) break;
             if (crud.handleRpc(method, params, replyOk, replyError)) break;
             replyOk({});
             break;
@@ -979,6 +993,12 @@ export async function createEphemeralGateway(opts = {}) {
     },
     setConfigSetHook: (fn) => {
       configSetHook = fn || null;
+    },
+    setCustomHttpHandler: (fn) => {
+      customHttpHandler = typeof fn === 'function' ? fn : null;
+    },
+    setCustomRpcHandler: (fn) => {
+      customRpcHandler = typeof fn === 'function' ? fn : null;
     },
     setGroupPendingActions: (roomId, actions) => {
       groupPendingActions.set(String(roomId), Array.isArray(actions) ? actions.map((a) => ({ ...a })) : []);

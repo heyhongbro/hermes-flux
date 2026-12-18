@@ -417,6 +417,8 @@ async function buildAll() {
       'profileManagementService',
       'settingsDataService',
       'settingsGatewayActions',
+      'gatewayPluginUpdateService',
+      'pluginUpdateSummaryHelper',
       'settingsExtensionsActions',
       'sessionCreatePayload',
       'learningService',
@@ -432,6 +434,7 @@ async function buildAll() {
     ].map((serviceName) =>
       nodeModuleTask(`src/renderer/services/${serviceName}.ts`, `dist/renderer/services/${serviceName}.mjs`),
     ),
+    nodeModuleTask('src/renderer/utils/floatingToast.ts', 'dist/renderer/utils/floatingToast.mjs', null),
 
     // Batch 7 服务与控制器
     nodeModuleTask('src/renderer/interactiveWiring.ts', 'dist/renderer/interactiveWiring.mjs'),

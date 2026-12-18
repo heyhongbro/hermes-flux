@@ -103,6 +103,7 @@ export interface GatewayRestProxyRequest {
   ticket?: string;
   params?: Record<string, unknown>;
   body?: unknown;
+  noRetry?: boolean;
 }
 
 export type GatewayRestProxy = (request: GatewayRestProxyRequest) => Promise<unknown>;

@@ -12,7 +12,12 @@ import {
   Plus,
   Wifi,
 } from 'lucide-react';
-import { convertWsToHttpUrl, detectWebsocketScheme, isRelayDeviceIdentityError } from '@hermes-flux/core';
+import {
+  convertWsToHttpUrl,
+  detectWebsocketScheme,
+  formatPluginVersionOrRef,
+  isRelayDeviceIdentityError,
+} from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
@@ -261,11 +266,15 @@ export function GatewaySettingsPanel({
     if (unifiedGateways.length > 0) {
       const target =
         (focusRequest.gatewayId ? unifiedGateways.find((g) => g.id === focusRequest.gatewayId) : undefined) ??
+        (focusRequest.anchorId === 'gateway-plugin-update'
+          ? unifiedGateways.find((g) => g.pluginUpdate?.updateAvailable) ??
+            unifiedGateways.find((g) => g.pluginUpdate?.installed)
+          : undefined) ??
         unifiedGateways[0];
       if (!target) return;
       if (focusRequest.anchorId === 'gateway-password' || focusRequest.anchorId === 'gateway-username') {
         setReauthTarget(target);
-      } else if (focusRequest.anchorId === 'gateway-url') {
+      } else if (focusRequest.anchorId === 'gateway-url' || focusRequest.anchorId === 'gateway-plugin-update') {
         setSubpage({ kind: 'manage', gatewayId: target.id });
       }
     }
@@ -769,6 +778,25 @@ export function GatewaySettingsPanel({
                       <div className="hf-gw-actions hf-gw-actions--desktop">
                         {isMobileShell ? null : (
                           <>
+                            {item.pluginUpdate?.updateAvailable ? (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="xs"
+                                className="hf-press"
+                                onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                                data-testid={`gateway-plugin-list-update-btn-${item.id}`}
+                              >
+                                {t('settings.pluginUpdateListBtn', {
+                                  target: formatPluginVersionOrRef(
+                                    item.pluginUpdate.updateTarget ??
+                                      item.pluginUpdate.latestVersion ??
+                                      item.pluginUpdate.latestSha,
+                                    t('settings.pluginUpdateTitle'),
+                                  ),
+                                })}
+                              </Button>
+                            ) : null}
                             {renderRecoveryAction(false)}
                             <Button
                               type="button"
@@ -795,8 +823,29 @@ export function GatewaySettingsPanel({
                       </div>
                     </div>
 
-                    {isMobileShell && isEnabled && (item.status === 'auth_error' || item.status === 'offline') ? (
-                      <div className="flex items-center gap-2 pb-2 pl-16 pr-4">
+                    {isMobileShell &&
+                    ((isEnabled && (item.status === 'auth_error' || item.status === 'offline')) ||
+                      item.pluginUpdate?.updateAvailable) ? (
+                      <div className="flex flex-wrap items-center gap-3 pb-2 pl-16 pr-4">
+                        {item.pluginUpdate?.updateAvailable ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            className="hf-press"
+                            onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                            data-testid={`gateway-plugin-list-update-btn-${item.id}`}
+                          >
+                            {t('settings.pluginUpdateListBtn', {
+                              target: formatPluginVersionOrRef(
+                                item.pluginUpdate.updateTarget ??
+                                  item.pluginUpdate.latestVersion ??
+                                  item.pluginUpdate.latestSha,
+                                t('settings.pluginUpdateTitle'),
+                              ),
+                            })}
+                          </Button>
+                        ) : null}
                         {renderRecoveryAction(true)}
                       </div>
                     ) : null}

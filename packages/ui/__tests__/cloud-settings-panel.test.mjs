@@ -597,7 +597,7 @@ test('CloudSettingsPanel signed-in: binding code, Agent/Manual tabs, polling cle
     assert.ok(copied[0].includes('https://www.hermesflux.com/install-relay.sh'));
     assert.ok(copied[0].includes('https://www.hermesflux.com/install-relay.ps1'));
     assert.ok(copied[0].includes('hermes-flux-relay up --auth-key-stdin'));
-    assert.ok(copied[0].includes("'hfr_preauth_secret_123456' | hermes-flux-relay up --auth-key-stdin"));
+    assert.ok(copied[0].includes("'hfr_preauth_secret_123456' | hermes relay up --auth-key-stdin"));
     assert.ok(copied[0].includes('hermes-flux-relay serve'));
     assert.ok(copied[0].includes('--start'));
 

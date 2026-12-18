@@ -85,6 +85,7 @@ export interface RenderCoordinatorDeps {
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
+  onManageGatewayPluginUpdate?: (gatewayId?: string) => void;
   onDownloadUpdate?: () => void;
   onInstallUpdate?: () => void;
 

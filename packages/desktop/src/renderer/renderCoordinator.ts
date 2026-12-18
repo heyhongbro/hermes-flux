@@ -732,6 +732,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         onReconnectGateway: deps.onReconnectGateway,
         onDisconnectGateway: deps.onDisconnectGateway,
         onManageGateways: deps.onManageGateways ?? openDesktopSettings,
+        onManageGatewayPluginUpdate: deps.onManageGatewayPluginUpdate,
       });
     }
 
@@ -740,6 +741,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         ...deps.createLeftRailActions(), onOpenSettings: openDesktopSettings,
         onDownloadUpdate: deps.onDownloadUpdate, onInstallUpdate: deps.onInstallUpdate, onOpenAbout: openDesktopAboutSettings,
         onReconnectGateway: deps.onReconnectGateway, onDisconnectGateway: deps.onDisconnectGateway, onManageGateways: openDesktopGatewaySettings,
+        onManageGatewayPluginUpdate: deps.onManageGatewayPluginUpdate,
       });
     }
     syncTitlebar();

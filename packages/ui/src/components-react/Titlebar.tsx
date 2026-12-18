@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { RightPodMode, TitlebarConnectionStatus } from '@hermes-flux/core';
+import type { GatewayPluginUpdateSummary, RightPodMode, TitlebarConnectionStatus } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import {
   CloseGlyph,
@@ -24,6 +24,8 @@ export interface TitlebarProps {
   connectionStatus?: TitlebarConnectionStatus;
   /** 多网关健康明细（点击顶栏圆点打开 GatewayHealthPopover 展示） */
   gateways?: readonly TitlebarGatewayHealthItem[];
+  /** 插件更新聚合状态（左轨折叠时在设置图标上给出轻量红点提醒） */
+  pluginUpdateSummary?: GatewayPluginUpdateSummary;
   /** 左栏折叠态：驱动顶栏左段宽度与折叠按钮呈现（快照单一供给，不读 DOM 属性）。 */
   leftRailCollapsed: boolean;
   /** 检查舱折叠态：驱动标题居中基准（折叠时右舱不占位，标题不得再减 420px）。 */
@@ -46,6 +48,7 @@ export interface TitlebarProps {
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
+  onManageGatewayPluginUpdate?: (gatewayId?: string) => void;
 }
 
 /**
@@ -65,16 +68,42 @@ export interface TitlebarProps {
  *   5. 左簇图标（☰ / 设置 / 新建 +）与右簇图标（检查舱 / 窗控三键）共用同一 28px 热区与同一字形网格，
  *      保证顶栏内所有元素共享一条垂直中线。
  */
-export function Titlebar({ platform, isMaximized, gatewayConnected, leftRailCollapsed, inspectorCollapsed, rightPodMode, runningSubagentCount = 0, onMinimize, onMaximize, onClose, onToggleLeftRail, onToggleInspector, onOpenSettings, onNewChat }: TitlebarProps): React.ReactElement {
+export function Titlebar({ platform, isMaximized, gatewayConnected, gateways, pluginUpdateSummary, leftRailCollapsed, inspectorCollapsed, rightPodMode, runningSubagentCount = 0, onMinimize, onMaximize, onClose, onToggleLeftRail, onToggleInspector, onOpenSettings, onNewChat, onManageGatewayPluginUpdate }: TitlebarProps): React.ReactElement {
   const isWindows = platform === 'windows';
   const effectivePodMode = rightPodMode ?? (inspectorCollapsed === false ? 'files' : 'closed');
+  const hasPluginUpdates = Boolean(
+    pluginUpdateSummary?.hasUpdates || gateways?.some((g) => g.pluginUpdateAvailable),
+  );
 
   return <header className="flux-titlebar" data-testid="react-titlebar" data-left-rail-layout="grouped" data-left-rail-collapsed={leftRailCollapsed ? 'true' : 'false'} data-inspector-collapsed={inspectorCollapsed === false ? 'false' : 'true'} data-right-pod-mode={effectivePodMode}>
     <div className="titlebar-left">
       {/* macOS 交通灯由系统原生绘制（titleBarStyle: 'hiddenInset'），此处严禁再画一套。
           历史上系统三键与本组件自绘的三键同时存在，屏幕上出现 6 个圆点错位重叠。 */}
       <Button id="toggle-left-rail-btn" variant="ghost" size="icon-xs" className="icon-btn" title={t('titlebar.toggleLeftRail')} type="button" onClick={onToggleLeftRail}><PanelLeftGlyph /></Button>
-      <Button id="btn-open-settings" variant="ghost" size="icon-xs" className="icon-btn" title={t('titlebar.settings')} type="button" onClick={onOpenSettings}><SettingsGlyph /></Button>
+      <Button
+        id="btn-open-settings"
+        variant="ghost"
+        size="icon-xs"
+        className="icon-btn relative"
+        title={t('titlebar.settings')}
+        type="button"
+        onClick={() => {
+          if (leftRailCollapsed && hasPluginUpdates && onManageGatewayPluginUpdate) {
+            onManageGatewayPluginUpdate(pluginUpdateSummary?.primaryGatewayId ?? undefined);
+            return;
+          }
+          onOpenSettings();
+        }}
+      >
+        <SettingsGlyph />
+        {leftRailCollapsed && hasPluginUpdates ? (
+          <span
+            data-testid="titlebar-settings-plugin-dot"
+            className="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-warning"
+            aria-hidden="true"
+          />
+        ) : null}
+      </Button>
       {onNewChat && !leftRailCollapsed ? (
         <Tooltip content={t('rail.newChat')} placement="bottom">
           <Button

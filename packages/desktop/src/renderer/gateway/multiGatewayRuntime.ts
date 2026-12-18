@@ -795,6 +795,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         ticket: request.ticket,
         params: request.params,
         body: request.body,
+        ...(request.noRetry !== undefined ? { noRetry: request.noRetry } : {}),
       });
     },
     onSlotPingSample: (gatewayId, sample) => {

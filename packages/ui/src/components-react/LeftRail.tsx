@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { TitlebarConnectionStatus } from '@hermes-flux/core';
+import type { GatewayPluginUpdateSummary, TitlebarConnectionStatus } from '@hermes-flux/core';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
 import type { TitlebarGatewayHealthItem } from './GatewayHealthPopover.js';
 import type { AppUpdateSnapshot } from './settings/settingsModel.js';
@@ -48,6 +48,7 @@ export interface LeftRailProps {
   connectionStatus?: TitlebarConnectionStatus;
   gateways?: readonly TitlebarGatewayHealthItem[];
   appUpdate?: AppUpdateSnapshot;
+  pluginUpdateSummary?: GatewayPluginUpdateSummary;
   onOpenSettings?: () => void;
   onDownloadUpdate?: () => void;
   onInstallUpdate?: () => void;
@@ -55,6 +56,7 @@ export interface LeftRailProps {
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
+  onManageGatewayPluginUpdate?: (gatewayId?: string) => void;
 }
 
 /**
