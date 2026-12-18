@@ -471,3 +471,33 @@ test('Windows 窗控三键字形：必须与右侧监控仪表盘（StatusPanelG
     'Windows 窗控三键字形必须同步下移 1.1px 与 StatusPanelGlyph 光学中心对齐',
   );
 });
+
+test('TC-L2-ICO-01: 非顶栏 .icon-btn 样式必须通用生效且保留标题栏焦点环与移动端热区', () => {
+  const css = read('packages/desktop/src/renderer/styles.css');
+  const activeIdx = css.indexOf('.active-tool-btn');
+  const mobileMediaIdx = css.indexOf('@media (max-width: 768px)');
+  assert.ok(activeIdx > 0 && mobileMediaIdx > activeIdx, 'styles.css 必须包含 .active-tool-btn 与 @media (max-width: 768px)');
+  const baseSection = css.slice(0, activeIdx);
+
+  const iconBtnRuleMatch = /\.icon-btn\s*,\s*\.flux-titlebar\s+\.icon-btn\s*\{([^}]*)\}/.exec(baseSection);
+  assert.ok(
+    iconBtnRuleMatch,
+    '基础区必须同时将 28×28 透明图标按钮样式应用于 `.icon-btn, .flux-titlebar .icon-btn`，防止文件树/预览 toolbar 退化为默认白方块',
+  );
+  const decl = iconBtnRuleMatch[1];
+  assert.match(decl, /width:\s*28px/);
+  assert.match(decl, /height:\s*28px/);
+  assert.match(decl, /border:\s*1px\s+solid\s+transparent/);
+  assert.match(decl, /background:\s*transparent/);
+  assert.match(decl, /color:\s*var\(--secondary-foreground\)/);
+
+  assert.match(css, /\.icon-btn:hover\s*\{[^}]*background:\s*var\(--card-hover\)/);
+  assert.match(css, /\.icon-btn:disabled\s*\{[^}]*opacity:\s*0\.35/);
+  assert.match(css, /\.icon-btn:focus-visible\s*\{[^}]*var\(--ring\)/);
+  assert.match(css, /\.flux-titlebar\s+\.icon-btn:focus-visible\s*\{[^}]*var\(--ring\)/);
+
+  const mobileSection = css.slice(mobileMediaIdx);
+  assert.match(mobileSection, /\.flux-titlebar\s+\.icon-btn\s*\{[^}]*min-width:\s*28px[^}]*min-height:\s*28px/);
+  assert.match(mobileSection, /\.flux-titlebar\s+\.icon-btn::after\s*\{[^}]*inset:\s*-8px/);
+});
+

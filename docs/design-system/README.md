@@ -54,17 +54,18 @@ Desktop (mouse + keyboard, Linear/macOS precision) and Mobile (touch + single-ha
 ### 3.1 Strictly Shared (Zero Divergence Allowed)
 - **44 Semantic Skin Tokens** (`packages/ui/src/tokens/skins.ts`) & font preferences (`tokens/fontPreferences.ts`).
 - **Domain ViewModels & Reducers** (`@hermes-flux/core`, `lib/*Model.ts`, `lib/settingsModel.ts`, `lib/botPanelLogic.ts`).
-- **Canonical Primitives & Patterns**: Both Desktop and Mobile MUST render `<Switch>`, `<Button>`, `<Input>`, `<Select>`, `<Badge>`, `<GatewaySwitcher>`, `<BotSelector>`, `<ModelSelector>`, `<FilterTabs>`, and `<EmptyState>`.
-- **Banned pattern**: Never duplicate a widget into `.m-toggle-switch` or mobile-only CSS color rules (`mobile-shell.css` may only tune layout/spacing/safe-areas, never invent a second visual style for Switch/Badge/Button).
+- **Canonical Primitives & Patterns**: Both Desktop and Mobile MUST render `<Switch>`, `<Button>`, `<Input>`, `<Select>`, `<Badge>`, `<Tabs>`, `<GatewaySwitcher>`, `<BotSelector>`, `<ModelSelector>`, `<FilterTabs>`, `<CollectionFilterBar>`, `<BatchActionBar>`, and `<EmptyState>`.
+- **UI 组件复用铁律（禁止重复造轮子）**: 凡 `packages/ui/src/components-react/primitives/` 与 `patterns/` 已有通用组件，各页面必须直接复用并通过 `variant`/`density`/`placement` 适配，禁止按页面重造相似 UI。若多个页面出现相同的交互结构（筛选、多选、批量操作等），先抽象为可复用模式组件并收敛全部消费端，再接入新页面。
+- **Banned pattern**: Never duplicate a widget into `.m-toggle-switch` or mobile-only CSS color rules (`mobile-shell.css` may only tune layout/spacing/safe-areas, never invent a second visual style for Switch/Badge/Button/Tabs).
 
 ### 3.2 Explicitly Adapted by Platform (`density` & `presentation`)
 | Dimension | Desktop (`density="desktop"`) | Mobile (`density="mobile"`) |
 | --- | --- | --- |
-| **Min Touch / Click Target** | `>= 28px` (`h-7` / `size-7`) for compact toolbar controls; `32px–36px` for form controls | `>= 44px` (`min-h-11` / `h-11` / `size-11`, or `after:-inset-4` touch halo on compact switches) on all interactive controls & list rows |
+| **Min Touch / Click Target** | `>= 28px` (`h-7` / `size-7`) for compact toolbar controls; `32px–36px` for form controls | `>= 44px` (`min-h-11` / `h-11` / `size-11`, or `after:-inset-4` / `after:-inset-y-1` touch halo) on all interactive controls & list rows |
 | **Overlay Presentation** | Centered `Dialog` (`portal={false}` where required) / anchored `Popover` / docked `RightInspectorShell` | Bottom `Sheet` (`mobileSheet` in `DialogContent`, padding-bottom `var(--m-bottom-inset)` clearing `--keyboard-height`) / full-screen subpage with `MobileFloatingBackBar` |
 | **Secondary Actions** | Hover + keyboard focus reveal for idle actions (`isRunningNow` always visible) | Always visible touch target or exposed inside tap-to-open detail sheet (never hover-gated) |
 | **Scroll & Gestures** | Thin scrollbars (`scrollbar-thin`), resize handles | Touch inertia scroll + `data-gesture-ignore="pan-x"` / `.m-no-swipe` on horizontal strips and code/diff viewports |
-| **Navigation Chrome** | `40px` `RightInspectorShell` header + right vertical icon rail | `MobileFloatingBackBar` + thumb-friendly tab strip |
+| **Navigation Chrome** | `40px` `RightInspectorShell` header + right vertical icon rail | `MobileFloatingBackBar` + `h-9` underline tabs (`align="equal"`, `indicator="label"`, `hairline`) |
 
 ---
 
@@ -74,7 +75,7 @@ All React UI lives under `packages/ui/src/components-react/` with strict one-way
 ```
 tokens/skins.ts  ──▶  primitives/ (L1 Atoms)  ──▶  patterns/ (L2 Domain Widgets)  ──▶  Feature Views
 ```
-**Cross-feature import rule**: Non-settings feature directories (`automation/`, `conversation/`, `status/`, `inspector/`, `learning/`) MUST NEVER import from `settings/`. Shared domain models (`settingsModel`, `botPanelLogic`) live in `lib/` (or `@hermes-flux/core`), and shared UI components (`GatewaySwitcher`, `BotSelector`, `ModelSelector`, `SegmentedControl`, `SkillMarkdownView`) live in `patterns/`. Mobile settings screens (`MobileSettingsPage`, `MobileBotHubScreen`, `MobileBotSubpage`) may delegate settings subpages to `settings/` panels, but must consume shared widgets (`GatewaySwitcher`, `BotSelector`, `ModelSelector`, `Switch`) from `primitives/` and `patterns/`.
+**Cross-feature import rule**: Non-settings feature directories (`automation/`, `conversation/`, `status/`, `inspector/`, `learning/`) MUST NEVER import from `settings/`. Shared domain models (`settingsModel`, `botPanelLogic`) live in `lib/` (or `@hermes-flux/core`), and shared UI components (`GatewaySwitcher`, `BotSelector`, `ModelSelector`, `SegmentedControl`, `SkillMarkdownView`, `CollectionFilterBar`, `BatchActionBar`) live in `patterns/`. Mobile settings screens (`MobileSettingsPage`, `MobileBotHubScreen`, `MobileBotSubpage`) may delegate settings subpages to `settings/` panels, but must consume shared widgets (`GatewaySwitcher`, `BotSelector`, `ModelSelector`, `Switch`) from `primitives/` and `patterns/`.
 
 > **Internal Import Convention**: Internal files inside `packages/ui/src/components-react/` MUST import primitives from `../primitives/<Name>.js` (not `../primitives/index.js`) to satisfy `primitives-consumption.test.mjs` static tracking.
 
@@ -85,7 +86,8 @@ Primitives own their geometry, focus ring, disabled/checked states, and token co
 | --- | --- | --- |
 | `Button` | All clickable actions (text or icon) | `variant`: `default \| secondary \| outline \| ghost \| destructive`; `size`: `default \| sm \| xs \| lg \| icon \| icon-sm \| icon-xs`; `density`: `desktop \| mobile` (`min-h-11` on mobile) |
 | `Switch` | All boolean on/off toggles | **Single source of truth** (Radix Switch, `data-atom="switch"`). Neutral high-contrast track (`bg-foreground` checked, `bg-card-active` unchecked), `density="desktop" \| "mobile"` (`after:absolute after:-inset-4` `66x50` hit halo without stretching `36x20` capsule). |
-| `Select` | Single-value dropdown selection | `variant`: `field` (bordered input trigger) \| `ghost` (borderless inline/toolbar trigger); `size`: `default \| sm \| xs`; `density`: `desktop \| mobile` (`min-h-11` + bottom-sheet `presentation="auto" \| "menu" \| "sheet"`). Portal `z-menu`. |
+| `Select` | Single-value dropdown selection | `variant`: `field` \| `subtle` \| `ghost` \| `tinted`; `size`: `default \| sm \| xs`; `fit`: `full \| auto`; `touchHalo?: boolean`; `density`: `desktop \| mobile` (`presentation="auto" \| "menu" \| "sheet"`). Portal `z-menu`. |
+| `Tabs` | Radix tablist, trigger & gliding underline | `@radix-ui/react-tabs`: `variant="underline" \| "segmented"`, `align="start" \| "equal"`, `indicator="label" \| "cell"`, `hairline?: boolean`, `density="desktop" \| "mobile"` (`h-9` + `after:-inset-y-1` touch halo on mobile underline, `min-h-11` on mobile segmented). |
 | `Input` / `Textarea` | Text & search fields | `variant`: `field \| ghost` (`ghost` for borderless inline search boxes); `density`: `desktop \| mobile` (`min-h-11` on mobile). |
 | `Badge` | Compact status/kind metadata | Semantic tones only; avoid stacking >2 badges in list rows. |
 | `Dialog` | Modals & Mobile bottom sheets | `mobileSheet` prop for mobile bottom sheet (`var(--m-bottom-inset)` keyboard-safe padding); `portal={false}` option for settings SSR/scope trees. |
@@ -96,8 +98,10 @@ One problem = one canonical Pattern component used across Desktop & Mobile:
 
 | Pattern | Replaces / Unifies | Variants & Platform Support |
 | --- | --- | --- |
-| `RightInspectorShell` | Divergent shells across Automation, Artifacts, Status, SubagentDetailView | `bg-card`, `rounded-panel` (`8px`), `1px border-border-subtle`, `box-border`. Props: `bordered?: boolean` (`false` when embedded inside `.inspector-floating-window`), `height?: 'full' \| 'auto'` (`auto` for `SessionStatusPanel`), `headerMode?: 'default' \| 'custom' \| 'none'`, locked `40px` (`h-10`) header (`title`, `summary`, `backAction`, `actions`), optional `36px` (`h-9`) `utilityBar` (`overflow-x-auto`), optional `footer` batch bar. |
-| `FilterTabs` | Hand-coded `.inspector-artifact-chip`, `cron-filter-*` pills, `m-auto-seg` | `variant="underline" \| "segmented"`; `density="desktop" \| "mobile"` (`min-h-11` on mobile). Optional `trailing` slot inside the `36px` bar. |
+| `RightInspectorShell` | Divergent shells across Automation, Artifacts, Status, SubagentDetailView | `bg-card`, `rounded-panel` (`8px`), `1px border-border-subtle`, `box-border`. Props: `bordered?: boolean`, `height?: 'full' \| 'auto'`, `headerMode?: 'default' \| 'custom' \| 'none'`, locked `40px` (`h-10`) header, optional `36px` (`h-9`) `utilityBar`, optional `footer`. |
+| `FilterTabs` | Hand-coded `.inspector-artifact-chip`, `cron-filter-*` pills, `.m-inspector__seg-btn` | Built on `primitives/Tabs`: `variant="underline" \| "segmented"`; `align="start" \| "equal"`; `indicator="label" \| "cell"`; `hairline?: boolean`; `density="desktop" \| "mobile"`. Optional `trailing` slot. |
+| `CollectionFilterBar` | Mobile/list category chip strips & duplicate filter toolbars | Wraps `Select` (`fit="auto"`, `presentation="menu" \| "sheet" \| "auto"`) + auto-tinted active state + `×` reset chip + `trailing` slot. Zero second `role="tablist"`. |
+| `BatchActionBar` | Duplicate select/check/download/share bars across `MobileInspectorScreen`, `ArtifactsPane`, `TurnDeliverables` | Exports `SelectionModeToggle`, `SelectionCheckBadge`, `BatchActionBar` (`placement="sticky-bottom" \| "inline" \| "footer"`), and `MediaActionButtons` (built-in `e.stopPropagation()`). |
 | `EmptyState` | Scattered empty & error divs across inspector, automation, artifacts | Unified icon frame, title, description, optional `actions` slot (`size="compact" \| "default"`). |
 | `GatewaySwitcher` | Replaces deleted `SettingsGatewayScopeBar`, `AutomationDashboard` cross-import, and Mobile gateway selectors | `variant="toolbar" \| "bar" \| "sheet"`; `density="desktop" \| "mobile"`. Shows live status dot, compact ghost trigger in toolbars, structured status menu (or bottom sheet on mobile), and shared `GatewayScopeGuard` offline/disabled recovery card. |
 | `BotSelector` | `flux-auto-profile-chip`, `CronJobCreateDialog` `<Select>`, `BlueprintLaunchDialog` `<Select>`, `MobileAutomationScreen` chips, `MobileBotSubpage` raw `<select>`, `NewChatDialog`/`MobileNewChatSheet` convergence | `mode="filter" \| "single" \| "multi"`; `variant="chips" \| "select" \| "list"`; `density="desktop" \| "mobile"`. Includes Bot avatar, count badge, and `"all"` filter option. |
@@ -110,7 +114,7 @@ One problem = one canonical Pattern component used across Desktop & Mobile:
 ## 5. 4-Layer Governance: Guaranteeing Future LLM Compliance
 
 ### Layer 1: Point-of-Entry Context (`AGENTS.md` + `docs/design-system/README.md`)
-- `AGENTS.md` carries a concise **UI Design System Contract** (<= 25 lines) with a mandatory lookup table and pointer to this spec.
+- `AGENTS.md` carries a concise **UI Design System Contract** with the UI component reuse rule, mandatory lookup table, and pointer to this spec.
 
 ### Layer 2: Mechanical Gates (`scripts/gates/` + `.githooks/pre-commit.mjs`)
 All gate rules strictly preserve the repo invariant: **never expand `scripts/gates/.baseline.json` (`entries: {}`)**.
@@ -118,8 +122,8 @@ All gate rules strictly preserve the repo invariant: **never expand `scripts/gat
 - **Zero-debt global rules** (cleaned to **0** codebase-wide violations so they block unconditionally in `--staged`, `--changed`, AND CI full scans):
   1. `visual/no-raw-switch`: Forbids `role="switch"` / `role={'switch'}` in JSX/TSX and `.m-toggle-switch` / `[role="switch"]` selectors outside `:not([role="switch"])` and `primitives/Switch.tsx`.
   2. `visual/no-raw-select`: Forbids `<select` outside `primitives/Select.tsx`.
-  3. `visual/no-primitive-css-override`: Forbids CSS rules targeting `.hf-apple-switch*`, `.m-toggle-switch*`, `.m-settings-scope-select`, `[data-atom="..."]`, or `[role="switch"]` (excluding `:not(...)`) outside canonical primitive definitions.
-  4. `visual/no-primitive-color-override`: Full-scans `Switch`/`Select` globally and gates `Button`/`Badge`/`Input`/`Surface` on `addedLines` against passing surface/color utilities (`!?(?:[\w-]+:)*(?:bg|text|border)-...` limited to colors/surfaces — excluding typography/alignment and structural border-direction classes — and avoiding nested JSX callbacks like `renderValue`) or inline `style={{ backgroundColor/color/borderColor }}`.
+  3. `visual/no-primitive-css-override`: Forbids CSS rules targeting `.hf-apple-switch*`, `.m-toggle-switch*`, `.m-settings-scope-select`, `[data-atom="..."]`, `[role="switch"|"tablist"|"tab"]`, or `[data-tabs-glider]` (excluding `:not(...)`) outside canonical primitive definitions.
+  4. `visual/no-primitive-color-override`: Full-scans `Switch`/`Select`/`Tabs*`/`CollectionFilterBar`/`BatchActionBar` suite globally and gates `Button`/`Badge`/`Input`/`Surface` on `addedLines` against passing surface/color utilities (`!?(?:[\w-]+:)*(?:bg|text|border)-...` limited to colors/surfaces — excluding typography/alignment and structural border-direction classes — and avoiding nested JSX callbacks like `renderValue`) or inline `style={{ backgroundColor/color/borderColor }}`.
   5. `visual/no-arbitrary-value` & `visual/fractional-spacing`: Promoted to **zero-debt blocking rules** on React/TSX class regions (`getClassRegions`, after fixing the sole existing `AddProviderDialog.tsx:560` hit).
   6. `arch/no-cross-feature-settings-import`: Zero-debt rule forbidding `components-react/{automation,conversation,status,inspector,learning}/` from importing `components-react/settings/` (matched across relative and alias paths), and forbidding `mobile/` from importing `SettingsGatewayScopeBar`, `SegmentedControl`, `ModelPicker`, or `SkillMarkdownView` from `settings/`.
   7. `visual/no-raw-input`: Zero-debt rule forbidding raw `<input` elements outside canonical `primitives/Input.tsx` (non-text `<input type="file|checkbox|radio|hidden">` remain exempt; `scripts/gates/.baseline.json` remains `{}`).
@@ -137,11 +141,13 @@ PR UI preview recordings cover Desktop Right Inspector (Automation, Artifacts, S
 | UI Need | Mandatory Import | Forbidden Workaround |
 | --- | --- | --- |
 | On/Off Switch | `primitives/Switch` | `<button role="switch">`, `.m-toggle-switch`, CSS color overrides |
-| Single Select Dropdown | `primitives/Select` (`variant="field" \| "ghost"`) | Native `<select>`, raw class color overrides |
+| Single Select Dropdown | `primitives/Select` (`variant="field" \| "ghost" \| "tinted"`) | Native `<select>`, raw class color overrides |
+| Top/Category Tabs | `primitives/Tabs` / `patterns/FilterTabs` | `.m-inspector__seg-btn`, hand-coded pill/underline tab strips |
+| Collection Filter + Reset | `patterns/CollectionFilterBar` | Second stacked `FilterTabs` / `.m-artifacts-chips` |
+| Multi-Select & Batch Actions | `patterns/BatchActionBar` (`SelectionModeToggle`, `SelectionCheckBadge`, `BatchActionBar`, `MediaActionButtons`) | Per-screen `.m-artifacts-batch-*`, ad-hoc checkbox spans or unguarded download buttons |
 | Text / Search Input | `primitives/Input` (`variant="field" \| "ghost"`) / `primitives/Textarea` | Raw text/search `<input>` / `<textarea>` |
 | Action / Icon Button | `primitives/Button` (`density="desktop" \| "mobile"`) | Raw `<button>` for standard UI actions, `< 44px` mobile buttons |
 | Right Sidebar Container | `patterns/RightInspectorShell` | Custom `40px`/`45px` headers, `rounded-card` outer shells, double borders |
-| Underline Tabs / Filters | `patterns/FilterTabs` | Hand-coded filter pills or `.inspector-artifact-chip` |
 | Empty / Error State | `patterns/EmptyState` | Ad-hoc centered `<div>` blocks |
 | Multi-Gateway Switcher | `patterns/GatewaySwitcher` | Importing `SettingsGatewayScopeBar` outside `settings/` or raw `<Select>` |
 | Bot / Profile Picker | `patterns/BotSelector` | `.flux-auto-profile-chip`, ad-hoc avatar pill loops, raw `<Select>` |

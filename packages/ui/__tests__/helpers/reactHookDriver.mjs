@@ -8,9 +8,35 @@ import React from 'react';
 
 export function createHookDriver(refOverrides = {}, { shallowComponents = [] } = {}) {
   const slots = new Map();
+  const callbackRefs = new Map();
   let pendingEffects = [];
   let visitedKeys = null;
+  let visitedRefKeys = null;
   const shallowSet = new Set(shallowComponents);
+  const noop = () => {};
+  const createDomStub = () => ({
+    nodeType: 1,
+    style: {},
+    dataset: {},
+    scrollTop: 0,
+    scrollLeft: 0,
+    contains: () => false,
+    closest: () => null,
+    addEventListener: noop,
+    removeEventListener: noop,
+    dispatchEvent: () => true,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getAttribute: () => null,
+    setAttribute: noop,
+    removeAttribute: noop,
+    focus: noop,
+    blur: noop,
+    scrollTo: noop,
+    scrollIntoView: noop,
+    getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    ...refOverrides,
+  });
 
   function resolve(node, key = 'root') {
     if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') {
@@ -67,7 +93,7 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
       visitedKeys?.add(scopedKey);
       let slot = slots.get(scopedKey);
       if (!slot) {
-        slot = { states: [], refs: [], memos: [], effects: [] };
+        slot = { states: [], setters: [], refs: [], memos: [], effects: [] };
         slots.set(scopedKey, slot);
       }
       let sIdx = 0;
@@ -105,26 +131,34 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
         useState(init) {
           const idx = sIdx++;
           if (idx >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init);
-          return [
-            slot.states[idx],
-            (next) => {
-              slot.states[idx] = typeof next === 'function' ? next(slot.states[idx]) : next;
-              slots.__dirty = true;
-            },
-          ];
+          if (!slot.setters[idx]) {
+            slot.setters[idx] = (next) => {
+              const prev = slot.states[idx];
+              const nextVal = typeof next === 'function' ? next(prev) : next;
+              if (!Object.is(prev, nextVal)) {
+                slot.states[idx] = nextVal;
+                slots.__dirty = true;
+              }
+            };
+          }
+          return [slot.states[idx], slot.setters[idx]];
         },
         useReducer(reducer, initialArg, init) {
           const idx = sIdx++;
           if (idx >= slot.states.length) {
             slot.states.push(typeof init === 'function' ? init(initialArg) : initialArg);
           }
-          return [
-            slot.states[idx],
-            (action) => {
-              slot.states[idx] = reducer(slot.states[idx], action);
-              slots.__dirty = true;
-            },
-          ];
+          if (!slot.setters[idx]) {
+            slot.setters[idx] = (action) => {
+              const prev = slot.states[idx];
+              const nextVal = reducer(prev, action);
+              if (!Object.is(prev, nextVal)) {
+                slot.states[idx] = nextVal;
+                slots.__dirty = true;
+              }
+            };
+          }
+          return [slot.states[idx], slot.setters[idx]];
         },
         useRef(init) {
           const idx = rIdx++;
@@ -179,9 +213,18 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
       return resolve(rendered, `${scopedKey}>${compFn.name || 'Fn'}`);
     }
 
+    const refKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
     const refObj = node.props?.ref ?? node.ref;
     if (refObj && typeof refObj === 'object' && !refObj.current) {
-      refObj.current = { contains: () => false, ...refOverrides };
+      refObj.current = createDomStub();
+    } else if (typeof refObj === 'function' && Object.keys(refOverrides).length > 0) {
+      visitedRefKeys?.add(refKey);
+      const prev = callbackRefs.get(refKey);
+      if (!prev || prev.fn !== refObj) {
+        const stub = prev?.stub ?? createDomStub();
+        callbackRefs.set(refKey, { fn: refObj, stub });
+        refObj(stub);
+      }
     }
 
     if (node.props && 'children' in node.props) {
@@ -198,11 +241,14 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
           slots.__dirty = false;
           pendingEffects = [];
           visitedKeys = new Set();
+          visitedRefKeys = new Set();
           try {
             tree = resolve(renderFn(), 'root');
           } finally {
             const seen = visitedKeys;
+            const seenRefs = visitedRefKeys;
             visitedKeys = null;
+            visitedRefKeys = null;
             for (const [k, s] of Array.from(slots.entries())) {
               if (!seen.has(k)) {
                 for (const entry of s.effects) {
@@ -212,6 +258,11 @@ export function createHookDriver(refOverrides = {}, { shallowComponents = [] } =
                   }
                 }
                 slots.delete(k);
+              }
+            }
+            for (const rk of Array.from(callbackRefs.keys())) {
+              if (!seenRefs.has(rk)) {
+                callbackRefs.delete(rk);
               }
             }
           }

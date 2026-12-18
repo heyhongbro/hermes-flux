@@ -442,8 +442,8 @@ test('MobileInspectorScreen 移除顶部最右侧返回按钮并让分段 Tab �
     }),
   );
   assert.equal(html.includes('mobile-inspector-back-stage'), false);
-  assert.match(html, /role="tablist"[^>]*w-full/);
-  assert.match(html, /role="tab"[^>]*min-w-0 flex-1 px-2/);
+  assert.match(html, /role="tablist"[^>]*grid-cols-4[^>]*w-full/);
+  assert.match(html, /role="tab"[^>]*h-9[^>]*flex-1/);
 });
 
 test('MobileSettingsPage 项目管理 -> 新建项目改为全屏新页面（无弹窗、接管返回、提交期间防误退、切页重置）', async () => {

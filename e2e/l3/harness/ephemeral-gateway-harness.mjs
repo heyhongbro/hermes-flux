@@ -260,7 +260,16 @@ export async function createEphemeralGateway(opts = {}) {
       ],
     ],
   ]);
+  if (opts.messagesBySession && typeof opts.messagesBySession === 'object') {
+    const entries = opts.messagesBySession instanceof Map ? opts.messagesBySession.entries() : Object.entries(opts.messagesBySession);
+    for (const [sid, rows] of entries) {
+      if (Array.isArray(rows)) {
+        messagesBySession.set(String(sid), rows.map((r) => ({ ...r })));
+      }
+    }
+  }
   const activeTurnTimers = new Map();
+  let promptSubmitHandler = typeof opts.promptSubmitHandler === 'function' ? opts.promptSubmitHandler : null;
   let completePathHook = null;
   let configSetHook = null;
   let completeSlashHook = null;
@@ -436,6 +445,15 @@ export async function createEphemeralGateway(opts = {}) {
     if (req.method === 'GET' && p === '/api/fs/read-text') {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       const filePath = normTreePath(urlObj.searchParams.get('path') || '');
+      if (workspaceBinaryFiles.has(filePath)) {
+        const bin = workspaceBinaryFiles.get(filePath);
+        return sendJson(res, 200, {
+          text: '',
+          byteSize: bin.length,
+          binary: true,
+          truncated: false,
+        });
+      }
       if (!workspaceFileContents.has(filePath)) {
         return sendJson(res, 404, { error: `File not found: ${filePath}` });
       }
@@ -472,7 +490,19 @@ export async function createEphemeralGateway(opts = {}) {
         return sendJson(res, 404, { error: `File not found: ${rawPath}` });
       }
       const ext = path.posix.extname(rawPath).toLowerCase();
-      const mime = ext === '.png' ? 'image/png' : 'application/octet-stream';
+      const MIME_MAP = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.svg': 'image/svg+xml',
+        '.mp4': 'video/mp4',
+        '.html': 'text/html; charset=utf-8',
+        '.htm': 'text/html; charset=utf-8',
+        '.md': 'text/markdown; charset=utf-8',
+        '.json': 'application/json; charset=utf-8',
+        '.txt': 'text/plain; charset=utf-8',
+      };
+      const mime = MIME_MAP[ext] ?? 'application/octet-stream';
       const rangeHeader = String(req.headers.range || '');
       const m = /^bytes=(\d+)-(\d*)$/i.exec(rangeHeader);
       if (m) {
@@ -852,7 +882,14 @@ export async function createEphemeralGateway(opts = {}) {
             const userRowId = existing.length + 1;
             const asstRowId = existing.length + 2;
             const turnId = `turn_${Date.now()}`;
-            const finalReply = `L3 Echo [${gatewayTag}]: ${promptText}`;
+            const customOutcome = promptSubmitHandler ? promptSubmitHandler({ sessionId: sid, promptText, params }) : null;
+            const finalReply =
+              typeof customOutcome === 'string'
+                ? customOutcome
+                : typeof customOutcome?.content === 'string'
+                  ? customOutcome.content
+                  : `L3 Echo [${gatewayTag}]: ${promptText}`;
+            const customToolCalls = Array.isArray(customOutcome?.toolCalls) ? customOutcome.toolCalls : undefined;
             existing.push({ row_id: userRowId, role: 'user', content: promptText, timestamp: Date.now() / 1000 });
             messagesBySession.set(sid, existing);
             replyOk({ status: 'streaming', session_id: sid, user_row_id: userRowId });
@@ -866,7 +903,7 @@ export async function createEphemeralGateway(opts = {}) {
             sendNotification('event', {
               session_id: sid,
               type: 'message.delta',
-              payload: { turn_id: turnId, text: 'L3 Echo ', segment: 0, offset: 0 },
+              payload: { turn_id: turnId, text: finalReply.slice(0, Math.min(24, finalReply.length)), segment: 0, offset: 0 },
             });
             const timer = setTimeout(() => {
               activeTurnTimers.delete(sid);
@@ -874,6 +911,7 @@ export async function createEphemeralGateway(opts = {}) {
                 row_id: asstRowId,
                 role: 'assistant',
                 content: finalReply,
+                ...(customToolCalls ? { tool_calls: customToolCalls } : {}),
                 timestamp: Date.now() / 1000,
               });
               sendNotification('event', {
@@ -882,6 +920,7 @@ export async function createEphemeralGateway(opts = {}) {
                 payload: {
                   turn_id: turnId,
                   text: finalReply,
+                  ...(customToolCalls ? { tool_calls: customToolCalls } : {}),
                   status: 'complete',
                   persisted_turn: {
                     user_row_id: userRowId,
@@ -979,6 +1018,15 @@ export async function createEphemeralGateway(opts = {}) {
     },
     setConfigSetHook: (fn) => {
       configSetHook = fn || null;
+    },
+    seedSessionMessages: (sessionId, rows) => {
+      messagesBySession.set(
+        String(sessionId),
+        Array.isArray(rows) ? rows.map((r) => ({ ...r })) : [],
+      );
+    },
+    setPromptSubmitHandler: (fn) => {
+      promptSubmitHandler = typeof fn === 'function' ? fn : null;
     },
     setGroupPendingActions: (roomId, actions) => {
       groupPendingActions.set(String(roomId), Array.isArray(actions) ? actions.map((a) => ({ ...a })) : []);

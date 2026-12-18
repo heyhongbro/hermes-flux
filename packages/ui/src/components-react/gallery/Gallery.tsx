@@ -30,6 +30,8 @@ import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import { Toolbar } from '../primitives/Toolbar.js';
 import { BotSelector } from '../patterns/BotSelector.js';
+import { CollectionFilterBar } from '../patterns/CollectionFilterBar.js';
+import { BatchActionBar, SelectionModeToggle } from '../patterns/BatchActionBar.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
 import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
@@ -44,6 +46,10 @@ function RowDot({ tone = 'muted' }: { tone?: 'muted' | 'primary' }): React.React
 
 export function Gallery(): React.ReactElement {
   const [modalOpen, setModalOpen] = React.useState(false);
+  const [reusableTab, setReusableTab] = React.useState<'outputs' | 'diffs' | 'files' | 'memory'>('outputs');
+  const [filterCat, setFilterCat] = React.useState<'all' | 'image' | 'doc'>('all');
+  const [selectActive, setSelectActive] = React.useState(true);
+  const [allSelected, setAllSelected] = React.useState(false);
 
   return (
     <div id="gallery-root" data-flux-island className="min-h-screen bg-background p-6 text-foreground">
@@ -233,6 +239,63 @@ export function Gallery(): React.ReactElement {
             </ModalShell>
           </div>
         </RightInspectorShell>
+
+        <Surface level="card" className="flex flex-col gap-3 p-4">
+          <div className="text-section font-semibold text-foreground">{t('gallery.reusableTitle')}</div>
+          <FilterTabs
+            ariaLabel={t('gallery.reusableTitle')}
+            variant="underline"
+            align="equal"
+            indicator="label"
+            hairline
+            density="mobile"
+            value={reusableTab}
+            onChange={setReusableTab}
+            options={[
+              { id: 'outputs', label: t('gallery.tabOutputs') },
+              { id: 'diffs', label: t('gallery.tabDiffs') },
+              { id: 'files', label: t('gallery.tabFiles') },
+              { id: 'memory', label: t('gallery.tabMemory') },
+            ]}
+          />
+          <CollectionFilterBar
+            value={filterCat}
+            defaultValue="all"
+            onChange={setFilterCat}
+            ariaLabel={t('gallery.tabOutputs')}
+            resetAriaLabel={t('gallery.resetFilter')}
+            presentation="menu"
+            density="mobile"
+            options={[
+              { id: 'all', label: t('gallery.filterAll'), count: 5 },
+              { id: 'image', label: t('gallery.filterImages'), count: 2 },
+              { id: 'doc', label: t('gallery.filterDocs'), count: 3 },
+            ]}
+            trailing={
+              <SelectionModeToggle
+                active={selectActive}
+                onToggle={() => setSelectActive((prev) => !prev)}
+                label={t('gallery.selectMode')}
+                activeLabel={t('gallery.selectDone')}
+                density="mobile"
+              />
+            }
+          />
+          <BatchActionBar
+            selectedCount={allSelected ? 5 : 2}
+            totalCount={5}
+            allSelected={allSelected}
+            onToggleSelectAll={() => setAllSelected((prev) => !prev)}
+            selectAllLabel={t('gallery.selectAll')}
+            clearSelectionLabel={t('gallery.clearSelection')}
+            onDownload={() => {}}
+            downloadLabel={t('gallery.batchDownload', { count: allSelected ? '5' : '2' })}
+            onShare={() => {}}
+            shareLabel={t('gallery.batchShare', { count: allSelected ? '5' : '2' })}
+            placement="inline"
+            density="mobile"
+          />
+        </Surface>
       </div>
     </div>
   );

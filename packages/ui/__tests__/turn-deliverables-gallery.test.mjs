@@ -100,15 +100,20 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   quickTileDl.props.onClick({ stopPropagation() { quickStopped += 1; } });
   assert.equal(quickStopped, 1);
   assert.equal(quickTileDl.props['aria-label'], t('conversation.deliverableDownload'));
-  assert.equal(quickTileDl.props.title, t('conversation.deliverableDownload'));
+  assert.equal(quickTileDl.props['data-tooltip'], t('conversation.deliverableDownload'));
+  assert.equal(quickTileDl.props.title, undefined);
 
   const docActionBtns = findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('conv-deliverable-doc__action-btn'));
   let docActStopped = 0;
   docActionBtns.forEach((btn) => {
     btn.props.onClick({ stopPropagation() { docActStopped += 1; } });
   });
-  assert.equal(docActionBtns[0].props.title, t('conversation.deliverableDownload'));
-  assert.equal(docActionBtns[1].props.title, t('conversation.deliverableShare'));
+  assert.equal(docActionBtns[0].props['aria-label'], t('conversation.deliverableDownload'));
+  assert.equal(docActionBtns[0].props['data-tooltip'], t('conversation.deliverableDownload'));
+  assert.equal(docActionBtns[0].props.title, undefined);
+  assert.equal(docActionBtns[1].props['aria-label'], t('conversation.deliverableShare'));
+  assert.equal(docActionBtns[1].props['data-tooltip'], t('conversation.deliverableShare'));
+  assert.equal(docActionBtns[1].props.title, undefined);
   assert.equal(docActStopped, docActionBtns.length);
   assert.deepEqual(batchDownloads[0], ['https://cdn.example.com/1.png']);
   assert.deepEqual(batchDownloads[1], ['/out/spec.html']);
@@ -222,7 +227,10 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   // aria-label on image tile & video card title/data-selected
   assert.equal(findAll(minView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-image')[0].props['aria-label'], t('conversation.attachmentPreview', { name: 'only.png' }));
   assert.equal(findAll(minView.tree, (n) => n.props?.className === 'conv-deliverable-doc-wrap conv-deliverable-doc-wrap--video')[0].props['data-selected'], 'false');
-  assert.equal(findAll(minView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video-open')[0].props.title, t('conversation.deliverableOpen'));
+  const videoOpenBtn = findAll(minView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video-open')[0];
+  assert.equal(videoOpenBtn.props['aria-label'], t('conversation.deliverableOpen'));
+  assert.equal(videoOpenBtn.props['data-tooltip'], t('conversation.deliverableOpen'));
+  assert.equal(videoOpenBtn.props.title, undefined);
   // Without onOpenMediaLightbox, clicking image calls onOpenFile
   findAll(minView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-image')[0].props.onClick();
   assert.deepEqual(openedFiles2, ['https://cdn.example.com/only.png']);
@@ -279,6 +287,33 @@ test('Scheme A TurnDeliverables 画廊多选批量下载/分享与 MediaLightbox
   assert.equal(findAll(twoDocView.tree, (n) => n.props?.className === 'conv-deliverable-doc__badge conv-deliverable-doc__badge--doc').length, 1);
   assert.ok(JSON.stringify(twoDocView.tree).includes(t('conversation.deliverableKindDoc')));
   twoDocView.unmount();
+
+  const mobTurnView = createReactHookDriver().mount(() =>
+    React.createElement(TurnDeliverables, {
+      density: 'mobile',
+      deliverables: [
+        { id: 'img-m', kind: 'image', path: '/out/m.png', previewUrl: 'https://cdn/m.png', name: 'm.png', messageId: 'm1', source: 'media_tag' },
+        { id: 'vid-m', kind: 'video', path: '/out/m.mp4', previewUrl: 'https://cdn/m.mp4', name: 'm.mp4', messageId: 'm1', source: 'media_tag' },
+      ],
+      messages: [],
+      onOpenFile: () => {},
+      onDownloadDeliverables: () => {},
+      onShareDeliverables: () => {},
+    }),
+  );
+  const mobToggle = findAll(mobTurnView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverables-select-toggle')[0];
+  assert.ok(mobToggle.props.className.includes('h-8'), '移动端 TurnDeliverables toggle 必须用 sm (h-8) + halo');
+  assert.ok(mobToggle.props.className.includes('after:-inset-y-2'));
+  const mobMediaWrap = findAll(mobTurnView.tree, (n) => n.props?.['data-pattern'] === 'media-action-buttons')[0];
+  assert.ok(mobMediaWrap.props.className.includes('gap-4'));
+  const mobVidOpen = findAll(mobTurnView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverable-video-open')[0];
+  assert.ok(mobVidOpen.props.className.includes('size-8') && mobVidOpen.props.className.includes('after:-inset-2'));
+  assert.equal(mobVidOpen.props['data-tooltip'], undefined);
+  assert.equal(mobVidOpen.props.title, undefined);
+  mobToggle.props.onClick();
+  mobTurnView.rerender();
+  assert.equal(findAll(mobTurnView.tree, (n) => n.props?.['data-testid'] === 'turn-deliverables-batch-bar')[0].props['data-density'], 'mobile');
+  mobTurnView.unmount();
 });
 
 test('conversation.css: 成果物画廊随对话区动态铺满且采用左聚合标题栏与紧凑操作条', () => {

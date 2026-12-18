@@ -8633,24 +8633,10 @@ html[data-page-hidden="true"] .conn-pill *,
   border: 1px solid color-mix(in srgb, var(--primary) 20%, var(--border-subtle));
 }
 
-.conv-deliverables__batch-link {
-  padding-inline: 8px;
-}
-
 .conv-deliverables__batch-count {
   font-size: var(--fs-caption);
   color: var(--muted-foreground);
   margin-right: auto;
-}
-
-.conv-deliverables__batch-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.conv-deliverables__batch-btn {
-  gap: 4px;
 }
 
 .conv-deliverables__cards {
@@ -8820,35 +8806,6 @@ html[data-page-hidden="true"] .conn-pill *,
 .conv-deliverable-tile-wrap:hover .conv-deliverable-tile__quick-dl,
 .conv-deliverable-tile__quick-dl:focus-visible {
   opacity: 1;
-}
-
-.conv-deliverable-tile__check,
-.conv-deliverable-doc__check {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px solid color-mix(in srgb, var(--foreground) 30%, transparent);
-  background: color-mix(in srgb, var(--background) 80%, transparent);
-  color: var(--primary-foreground);
-  flex-shrink: 0;
-  pointer-events: none;
-}
-
-.conv-deliverable-tile__check {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  border-color: color-mix(in srgb, var(--primary-foreground) 80%, transparent);
-  background: color-mix(in srgb, var(--foreground) 42%, transparent);
-}
-
-.conv-deliverable-tile__check[data-checked="true"],
-.conv-deliverable-doc__check[data-checked="true"] {
-  border-color: var(--primary);
-  background: var(--primary);
 }
 
 .conv-deliverables__docs {
@@ -9214,9 +9171,8 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   opacity: 0.92;
 }
 
-.m-shell .conv-deliverable-doc__action-btn {
-  width: 32px;
-  height: 32px;
+.m-shell .conv-deliverable-doc__actions {
+  gap: 16px;
 }
 
 .m-shell .conv-inline-deliverable {

@@ -69,6 +69,7 @@ test('artifactsMount controller handles snapshot, fingerprint dedupe, actions, a
           toggleSelectMode: () => calls.push(['selMode']),
           toggleSelectAll: () => calls.push(['selAll']),
           toggleItemSelected: (p) => calls.push(['selItem', p]),
+          resetSelection: () => calls.push(['resetSel']),
         },
         openArtifact: (p, k) => calls.push(['open', p, k]),
         downloadMedia: async (item) => { calls.push(['dlMedia', item.name]); },
@@ -125,6 +126,7 @@ test('artifactsMount controller handles snapshot, fingerprint dedupe, actions, a
 
     assert.equal(calls.some(([k]) => k === 'cat'), true);
     assert.equal(calls.some(([k]) => k === 'dlMedia'), true);
+    assert.equal(calls.some(([k]) => k === 'resetSel'), true);
     assert.equal(calls.some(([k]) => k === 'dlBatch'), true);
     assert.equal(calls.some(([k]) => k === 'close'), true);
 

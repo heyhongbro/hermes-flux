@@ -1,92 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
+import { createHookDriver, findAll, findByTestId, flushMicrotasks } from './helpers/reactHookDriver.mjs';
 import { t } from '../dist/i18n/index.js';
+import { Select } from '../dist/components-react/primitives/Select.js';
 import { MobileInspectorScreen } from '../dist/components-react/mobile/MobileInspectorScreen.js';
 
-function createReactHookDriver() {
-  const slots = new Map();
-  let pendingEffects = [];
-  function resolve(node, key = 'root') {
-    if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return node;
-    if (Array.isArray(node)) return node.map((item, idx) => resolve(item, `${key}[${idx}]`));
-    if (typeof node !== 'object') return node;
-    const elType = node.type;
-    if (typeof elType === 'symbol') return { ...node, props: { ...node.props, children: resolve(node.props?.children, `${key}.frag`) } };
-    const innerType = elType && typeof elType === 'object' && elType.$$typeof === Symbol.for('react.memo') ? elType.type : elType;
-    if (typeof innerType === 'function') {
-      const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
-      let slot = slots.get(scopedKey);
-      if (!slot) { slot = { states: [], refs: [], memos: [], effects: [] }; slots.set(scopedKey, slot); }
-      let sIdx = 0; let rIdx = 0; let mIdx = 0; let eIdx = 0;
-      const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-      const prevH = internals.H;
-      const scheduleEffect = (fn, deps) => {
-        const idx = eIdx++;
-        if (idx >= slot.effects.length) slot.effects.push({ deps, cleanup: undefined, hasRun: false });
-        const entry = slot.effects[idx];
-        const changed = !entry.hasRun || deps === undefined || entry.deps === undefined || deps.length !== entry.deps.length || deps.some((d, i) => !Object.is(d, entry.deps[i]));
-        if (changed) {
-          pendingEffects.push(() => {
-            if (typeof entry.cleanup === 'function') { entry.cleanup(); entry.cleanup = undefined; }
-            entry.deps = deps; entry.hasRun = true;
-            const c = fn(); if (typeof c === 'function') entry.cleanup = c;
-          });
-        }
-      };
-      internals.H = {
-        useState(init) { const idx = sIdx++; if (idx >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init); return [slot.states[idx], (n) => { slot.states[idx] = typeof n === 'function' ? n(slot.states[idx]) : n; }]; },
-        useReducer(r, a, i) { const idx = sIdx++; if (idx >= slot.states.length) slot.states.push(i ? i(a) : a); return [slot.states[idx], (act) => { slot.states[idx] = r(slot.states[idx], act); }]; },
-        useImperativeHandle() {}, useTransition: () => [false, (fn) => fn()], useDeferredValue: (v) => v, use: (u) => u?._currentValue,
-        useRef(init) { const idx = rIdx++; if (idx >= slot.refs.length) slot.refs.push({ current: init }); return slot.refs[idx]; },
-        useMemo(f, d) { const idx = mIdx++; if (idx >= slot.memos.length) slot.memos.push({ value: f(), deps: d }); else { const p = slot.memos[idx]; if (!d || !p.deps || d.some((x, i) => !Object.is(x, p.deps[i]))) slot.memos[idx] = { value: f(), deps: d }; } return slot.memos[idx].value; },
-        useCallback: (cb) => cb, useEffect: scheduleEffect, useLayoutEffect: scheduleEffect, useInsertionEffect: scheduleEffect,
-        useDebugValue() {}, useId: () => `id-${scopedKey}`, useContext: (c) => c?._currentValue, useSyncExternalStore: (_s, g) => g(),
-      };
-      let rendered;
-      try { rendered = innerType(node.props); } finally { internals.H = prevH; }
-      return resolve(rendered, `${scopedKey}>${innerType.name || 'Fn'}`);
-    }
-    if (node.props && 'children' in node.props) return { ...node, props: { ...node.props, children: resolve(node.props.children, `${key}.c`) } };
-    return node;
-  }
-  let renderFn = () => null;
-  let tree = null;
-  const flush = () => { const q = pendingEffects; pendingEffects = []; for (const fn of q) fn(); };
-  return {
-    mount(fn) { renderFn = fn; tree = resolve(renderFn()); flush(); tree = resolve(renderFn()); flush(); return { get tree() { return tree; }, rerender() { tree = resolve(renderFn()); flush(); }, unmount() { for (const s of slots.values()) for (const e of s.effects) if (typeof e.cleanup === 'function') e.cleanup(); slots.clear(); } }; },
-  };
-}
-function findAll(node, pred, acc = []) {
-  if (!node || typeof node !== 'object') return acc;
-  if (Array.isArray(node)) { for (const n of node) findAll(n, pred, acc); return acc; }
-  if (pred(node)) acc.push(node);
-  if (node.props?.children) findAll(node.props.children, pred, acc);
-  return acc;
+function textOf(node) {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node === 'object') return textOf(node.props?.children);
+  return '';
 }
 
-test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多选批量下载/分享与阅读器独立分享', async () => {
+test('MobileInspectorScreen 成果物 Tab: 方案 A2 单一 tablist、CollectionFilterBar 菜单筛选、缩略图水合与 BatchActionBar', async () => {
   const dlBatchCalls = [];
   const shareBatchCalls = [];
   const lightboxCalls = [];
   const openedFiles = [];
+  const selectedTabs = [];
   let readerShareCount = 0;
   let readerDlCount = 0;
+  let arts = [
+    { id: 'a1', name: 'pic.png', type: 'PNG', kind: 'image', path: '/out/pic.png', size: '' },
+    { id: 'a2', name: 'doc.md', type: 'MD', kind: 'markdown', path: '/out/doc.md', timeLabel: '10:00', size: '' },
+    { id: 'a3', name: 'clip.mp4', type: 'MP4', kind: 'video', path: '/out/clip.mp4', size: '' },
+    { id: 'a4', name: 'page.html', type: 'HTML', kind: 'html', path: '/out/page.html', size: '' },
+    { id: 'a5', name: 'raw.ts', type: 'TS', kind: 'other', path: '/out/raw.ts', size: '' },
+  ];
 
-  const driver = createReactHookDriver();
+  const driver = createHookDriver();
   const view = driver.mount(() =>
     React.createElement(MobileInspectorScreen, {
       activeFocus: { type: 'session', sessionId: 's-1' },
       activeTab: 'artifacts',
       readerOpen: true,
       readerItem: { kind: 'artifacts', title: 'doc.md', filePath: '/out/doc.md', content: '# Hi', canDownload: true },
-      artifacts: [
-        { id: 'a1', name: 'pic.png', type: 'PNG', kind: 'image', path: '/out/pic.png', size: '' },
-        { id: 'a2', name: 'doc.md', type: 'MD', kind: 'markdown', path: '/out/doc.md', timeLabel: '10:00', size: '' },
-        { id: 'a3', name: 'clip.mp4', type: 'MP4', kind: 'video', path: '/out/clip.mp4', size: '' },
-        { id: 'a4', name: 'page.html', type: 'HTML', kind: 'html', path: '/out/page.html', size: '' },
-        { id: 'a5', name: 'raw.ts', type: 'TS', kind: 'other', path: '/out/raw.ts', size: '' },
-      ],
+      artifacts: arts,
       gitDiffs: [],
       openFiles: [],
       fileTreeState: { status: 'ready', nodes: [], rootPath: '' },
@@ -98,7 +49,7 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
       learningDetail: { status: 'idle' },
       groupMembers: [],
       resolveMediaUrl: async (p) => (p.endsWith('.png') ? 'data:image/png;base64,AA==' : null),
-      onSelectTab: () => {},
+      onSelectTab: (tab) => selectedTabs.push(tab),
       onOpenItem: () => {},
       onCloseReader: () => {},
       onCopyText: () => {},
@@ -117,11 +68,19 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
     }),
   );
 
-  // 等待图片缩略图异步水合并验证 badgeTone / 计数 / aria-selected / 章节标题
-  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  // 等待图片缩略图异步水合并验证唯一 tablist + 方案 A2 顶栏 + badgeTone
+  await flushMicrotasks(6);
   view.rerender();
+  const tablists = findAll(view.tree, (n) => n?.props?.role === 'tablist');
+  assert.equal(tablists.length, 1, '方案 A2 只能保留顶部唯一 1 个 role="tablist"，禁止双层 Tab');
+  const topTabs = findAll(tablists[0], (n) => n.type === 'button' && n.props?.role === 'tab');
+  assert.equal(topTabs.length, 4);
+  assert.equal(topTabs[0].props['aria-selected'], true);
+  assert.equal(topTabs[0].props['data-density'], 'mobile');
+  assert.ok(tablists[0].props.className.includes('grid-cols-4'));
+  assert.ok(tablists[0].props.className.includes('border-b'));
+
   assert.ok(findAll(view.tree, (n) => n.type === 'img' && n.props?.src === 'data:image/png;base64,AA==').length === 1);
-  // 移动端相册宫格为纯净缩略图：无常驻底部遮罩文字，保留 aria-label
   const imgTile = findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-artifact-img-tile'))[0];
   assert.equal(imgTile.props?.['aria-label'], 'pic.png');
   assert.equal(findAll(imgTile, (n) => n.props?.className === 'm-artifact-img-tile__scrim').length, 0);
@@ -131,54 +90,35 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
   assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifact-badge m-artifact-badge--code').length, 1);
   const headingsAll = findAll(view.tree, (n) => n.props?.className === 'm-artifacts-section__title');
   assert.equal(headingsAll.length, 2);
+  assert.ok(textOf(headingsAll[0]).includes(t('mobile.inspector.artifactsImagesHeading')));
+  assert.ok(textOf(headingsAll[1]).includes(t('mobile.inspector.artifactsDocsHeading')));
 
   // 阅读器下载与分享分离
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-download')[0].props.onClick();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-inspector-share')[0].props.onClick();
+  findByTestId(view.tree, 'mobile-inspector-download').props.onClick();
+  findByTestId(view.tree, 'mobile-inspector-share').props.onClick();
   assert.equal(readerDlCount, 1);
   assert.equal(readerShareCount, 1);
 
-  // 分类芯片筛选：校验四枚标签文案/计数/aria-selected/data-active 与切换逻辑
-  const artifactsTablist = findAll(
-    view.tree,
-    (n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === t('mobile.inspector.tabArtifacts'),
-  )[0];
-  const chips0 = findAll(artifactsTablist, (n) => n.type === 'button' && n.props?.role === 'tab');
-  assert.equal(chips0[0].props['aria-selected'], true);
-  assert.equal(chips0[0].props['data-active'], 'true');
-  assert.equal(chips0[1].props['aria-selected'], false);
-  assert.equal(chips0[1].props['data-active'], 'false');
-  assert.ok(JSON.stringify(chips0[0]).includes(t('inspector.artifactsCatAll')));
-  assert.ok(JSON.stringify(chips0[1]).includes(t('inspector.artifactsCatImage')));
-  assert.ok(JSON.stringify(chips0[2]).includes(t('inspector.artifactsCatDoc')));
-  assert.ok(JSON.stringify(chips0[3]).includes(t('inspector.artifactsCatVideo')));
-  assert.equal(findAll(chips0[0], (n) => n.type === 'span')[1]?.props?.children, 5);
-  assert.equal(findAll(chips0[1], (n) => n.type === 'span')[1]?.props?.children, 1);
-  assert.equal(findAll(chips0[2], (n) => n.type === 'span')[1]?.props?.children, 3);
-  assert.equal(findAll(chips0[3], (n) => n.type === 'span')[1]?.props?.children, 1);
-  chips0[1].props.onClick();
-  view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 1);
-  assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifacts-section__title').length, 0);
-  chips0[2].props.onClick();
-  view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 3);
-  chips0[3].props.onClick();
-  view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 1);
-  chips0[0].props.onClick();
-  view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 5);
-  assert.equal(JSON.stringify(headingsAll[0]), JSON.stringify({ ...headingsAll[0] }));
-  assert.ok(JSON.stringify(headingsAll[0]).includes(t('mobile.inspector.artifactsImagesHeading')));
-  assert.ok(JSON.stringify(headingsAll[1]).includes(t('mobile.inspector.artifactsDocsHeading')));
+  // Layer 2 为 CollectionFilterBar（无第二层 tablist）
+  const filterBar = findAll(view.tree, (n) => n?.props?.['data-pattern'] === 'collection-filter-bar')[0];
+  assert.ok(filterBar, 'Layer 2 必须使用可复用 CollectionFilterBar');
+  assert.equal(findAll(filterBar, (n) => n?.props?.role === 'tablist').length, 0);
+  const filterTrigger = findByTestId(view.tree, 'mobile-artifacts-filter-trigger');
+  assert.ok(filterTrigger);
+  assert.equal(filterTrigger.props['data-variant'], 'ghost');
+  assert.ok(textOf(filterTrigger).includes(t('inspector.artifactsCatAll')));
+  assert.ok(textOf(filterTrigger).includes('5'));
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-filter-reset'), null);
 
-  // 普通模式快捷下载 & 分享单文档 + 点击图片进灯箱（校验 idx=0 及 items 长度）
-  const docActions = findAll(view.tree, (n) => n.props?.className === 'm-artifact-doc__action');
-  assert.equal(docActions[0].props['aria-label'], t('mobile.inspector.downloadFile'));
-  assert.equal(docActions[1].props['aria-label'], t('mobile.inspector.shareFile'));
-  docActions[0].props.onClick();
-  docActions[1].props.onClick();
+  // 普通模式单文档 MediaActionButtons（验证 stopPropagation）+ 点击图片进灯箱
+  const dlDocBtn = findAll(view.tree, (n) => n.props?.['data-media-action'] === 'download')[0];
+  const shareDocBtn = findAll(view.tree, (n) => n.props?.['data-media-action'] === 'share')[0];
+  assert.equal(dlDocBtn.props['aria-label'], t('mobile.inspector.downloadFile'));
+  assert.equal(shareDocBtn.props['aria-label'], t('mobile.inspector.shareFile'));
+  let docStopCount = 0;
+  dlDocBtn.props.onClick({ stopPropagation() { docStopCount += 1; } });
+  shareDocBtn.props.onClick({ stopPropagation() { docStopCount += 1; } });
+  assert.equal(docStopCount, 2);
   assert.deepEqual(dlBatchCalls.at(-1), ['a2']);
   assert.deepEqual(shareBatchCalls.at(-1), ['a2']);
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card')[0].props.onClick();
@@ -188,55 +128,189 @@ test('MobileInspectorScreen 成果物 Tab: 分类筛选、缩略图水合、多�
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card')[1].props.onClick();
   assert.deepEqual(openedFiles, ['/out/doc.md']);
 
-  // 多选模式：切换按钮 aria-pressed / data-variant / disabled / batch count 文案 / 全选 clearSelection
-  const mobToggle0 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0];
+  // 多选模式：SelectionModeToggle / SelectionCheckBadge / BatchActionBar
+  const mobToggle0 = findByTestId(view.tree, 'mobile-artifacts-select-toggle');
   assert.equal(mobToggle0.props['aria-pressed'], false);
   assert.equal(mobToggle0.props['data-variant'], 'ghost');
-  assert.ok(JSON.stringify(mobToggle0).includes(t('conversation.deliverableSelect')));
+  assert.ok(textOf(mobToggle0).includes(t('conversation.deliverableSelect')));
   mobToggle0.props.onClick();
   view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-list')[0].props['data-select-mode'], 'true');
-  const mobToggle1 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0];
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-list').props['data-select-mode'], 'true');
+  const mobToggle1 = findByTestId(view.tree, 'mobile-artifacts-select-toggle');
   assert.equal(mobToggle1.props['data-variant'], 'secondary');
-  assert.ok(JSON.stringify(mobToggle1).includes(t('conversation.deliverableSelectDone')));
-  const mobBatchDl0 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-download')[0];
-  const mobBatchShare0 = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-share')[0];
+  assert.ok(textOf(mobToggle1).includes(t('conversation.deliverableSelectDone')));
+  const mobBatchBar = findByTestId(view.tree, 'mobile-artifacts-batch-bar');
+  assert.equal(mobBatchBar.props['data-pattern'], 'batch-action-bar');
+  const mobBatchDl0 = findByTestId(view.tree, 'mobile-artifacts-batch-download');
+  const mobBatchShare0 = findByTestId(view.tree, 'mobile-artifacts-batch-share');
   assert.equal(mobBatchDl0.props.disabled, true);
   assert.equal(mobBatchShare0.props.disabled, true);
-  assert.ok(JSON.stringify(mobBatchDl0).includes(t('mobile.inspector.batchDownload', { count: '0' })));
-  assert.ok(JSON.stringify(mobBatchShare0).includes(t('mobile.inspector.batchShare', { count: '0' })));
+  assert.ok(textOf(mobBatchDl0).includes(t('mobile.inspector.batchDownload', { count: '0' })));
+  assert.ok(textOf(mobBatchShare0).includes(t('mobile.inspector.batchShare', { count: '0' })));
+
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card')[0].props.onClick();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card')[1].props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-selected'] === 'true').length, 2);
-  assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifact-check is-checked').length, 2);
-  assert.ok(JSON.stringify(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-all')[0]).includes(t('conversation.deliverableSelectAll')));
-  assert.ok(JSON.stringify(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-download')[0]).includes(t('mobile.inspector.batchDownload', { count: '2' })));
+  assert.equal(findAll(view.tree, (n) => n.props?.['data-pattern'] === 'selection-check-badge' && n.props?.['data-checked'] === 'true').length, 2);
+  assert.ok(textOf(findByTestId(view.tree, 'mobile-artifacts-select-all')).includes(t('conversation.deliverableSelectAll')));
+  assert.ok(textOf(findByTestId(view.tree, 'mobile-artifacts-batch-download')).includes(t('mobile.inspector.batchDownload', { count: '2' })));
+
   // 退出多选再重新进入应清空
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0].props.onClick();
+  findByTestId(view.tree, 'mobile-artifacts-select-toggle').props.onClick();
   view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-list')[0].props['data-select-mode'], 'false');
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0].props.onClick();
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-list').props['data-select-mode'], 'false');
+  findByTestId(view.tree, 'mobile-artifacts-select-toggle').props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-selected'] === 'true').length, 0);
 
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-all')[0].props.onClick();
+  findByTestId(view.tree, 'mobile-artifacts-select-all').props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-selected'] === 'true').length, 5);
-  assert.ok(JSON.stringify(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-all')[0]).includes(t('conversation.deliverableClearSelection')));
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-all')[0].props.onClick();
+  assert.ok(textOf(findByTestId(view.tree, 'mobile-artifacts-select-all')).includes(t('conversation.deliverableClearSelection')));
+  findByTestId(view.tree, 'mobile-artifacts-select-all').props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-selected'] === 'true').length, 0);
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-all')[0].props.onClick();
+  findByTestId(view.tree, 'mobile-artifacts-select-all').props.onClick();
   view.rerender();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-share')[0].props.onClick();
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-batch-download')[0].props.onClick();
+  findByTestId(view.tree, 'mobile-artifacts-batch-share').props.onClick();
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-list').props['data-select-mode'], 'true', '分享后保持多选态');
+  findByTestId(view.tree, 'mobile-artifacts-batch-download').props.onClick();
   view.rerender();
   assert.deepEqual(shareBatchCalls.at(-1), ['a1', 'a2', 'a3', 'a4', 'a5']);
   assert.deepEqual(dlBatchCalls.at(-1), ['a1', 'a2', 'a3', 'a4', 'a5']);
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-list')[0].props['data-select-mode'], 'false');
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-list').props['data-select-mode'], 'false', '下载后退出多选态');
 
   view.unmount();
+
+  // 独立验证 Select 分类筛选、缩水零命中与过滤后全选作用域
+  let filterArts = arts;
+  const filterView = createHookDriver({}, { shallowComponents: [Select] }).mount(() =>
+    React.createElement(MobileInspectorScreen, {
+      activeFocus: { type: 'session', sessionId: 's-1' },
+      activeTab: 'artifacts',
+      readerOpen: false,
+      readerItem: null,
+      artifacts: filterArts,
+      gitDiffs: [],
+      openFiles: [],
+      fileTreeState: { status: 'ready', nodes: [], rootPath: '' },
+      fileTreeExpandedPaths: [],
+      fileTreeFilterQuery: '',
+      activeFilePath: '',
+      memories: [],
+      learningState: { status: 'idle' },
+      learningDetail: { status: 'idle' },
+      groupMembers: [],
+      onSelectTab: () => {},
+      onOpenItem: () => {},
+      onCloseReader: () => {},
+      onCopyText: () => {},
+      onLoadFileTree: () => {},
+      onToggleFileTreeDir: () => {},
+      onFilterFileTree: () => {},
+      onOpenWorkspaceFile: () => {},
+      onDownloadArtifacts: () => {},
+      onRefreshLearning: () => {},
+      onLoadLearningDetail: () => {},
+    }),
+  );
+  const selEl0 = findAll(filterView.tree, (n) => n?.type === Select)[0];
+  assert.deepEqual(selEl0.props.groups[0].options.map((o) => o.value), ['all', 'image', 'doc', 'video']);
+  assert.equal(selEl0.props.variant, 'ghost');
+  selEl0.props.onChange('image');
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 1);
+  assert.equal(findAll(filterView.tree, (n) => n.props?.className === 'm-artifacts-section__title').length, 0, '纯图片过滤应隐藏小标题');
+  assert.equal(findAll(filterView.tree, (n) => n?.type === Select)[0].props.variant, 'tinted');
+  assert.ok(findByTestId(filterView.tree, 'mobile-artifacts-filter-reset'));
+
+  // 缩水剔除图片 -> 零命中展示 artifactsNoMatch + reset 恢复
+  filterArts = arts.filter((a) => a.kind !== 'image');
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 0);
+  assert.ok(textOf(findByTestId(filterView.tree, 'mobile-artifacts-list')).includes(t('inspector.artifactsNoMatch')));
+  findByTestId(filterView.tree, 'mobile-artifacts-filter-reset').props.onClick();
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 4);
+
+  filterArts = arts;
+  filterView.rerender();
+  findAll(filterView.tree, (n) => n?.type === Select)[0].props.onChange('doc');
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 3);
+  findByTestId(filterView.tree, 'mobile-artifacts-select-toggle').props.onClick();
+  filterView.rerender();
+  findByTestId(filterView.tree, 'mobile-artifacts-select-all').props.onClick();
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-selected'] === 'true').length, 3, '过滤后全选仅选中当前可见 3 项');
+
+  findAll(filterView.tree, (n) => n?.type === Select)[0].props.onChange('video');
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 1);
+  findByTestId(filterView.tree, 'mobile-artifacts-filter-reset').props.onClick();
+  filterView.rerender();
+  assert.equal(findAll(filterView.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card').length, 5);
+
+  // 切到另一非空会话（不同 sessionId）-> 必须重置多选态、已选 ID 与筛选分类
+  let focusObj = { type: 'session', sessionId: 'sess-next', gatewayId: 'gw-1' };
+  let failResolveCalls = 0;
+  const failResolveFn = async () => {
+    failResolveCalls += 1;
+    return null;
+  };
+  const switchView = createHookDriver({}, { shallowComponents: [Select] }).mount(() =>
+    React.createElement(MobileInspectorScreen, {
+      activeFocus: focusObj,
+      activeTab: 'artifacts',
+      readerOpen: false,
+      readerItem: null,
+      artifacts: [
+        { id: 's-img', kind: 'image', title: 's.png', path: '/s/fail.png' },
+        { id: 's-doc', kind: 'file', title: 's.md', path: '/s/s.md' },
+      ],
+      gitDiffs: [],
+      openFiles: [],
+      fileTreeState: { status: 'idle', items: [] },
+      fileTreeExpandedPaths: [],
+      fileTreeFilterQuery: '',
+      activeFilePath: '',
+      memories: [],
+      learningState: { status: 'idle', nodes: [], error: '' },
+      learningDetail: { status: 'idle', node: null, error: '' },
+      groupMembers: [],
+      resolveMediaUrl: failResolveFn,
+      onSelectTab: () => {},
+      onOpenItem: () => {},
+      onCloseReader: () => {},
+      onCopyText: () => {},
+      onLoadFileTree: () => {},
+      onToggleFileTreeDir: () => {},
+      onFilterFileTree: () => {},
+      onOpenWorkspaceFile: () => {},
+      onDownloadInspectorFile: () => {},
+      onDownloadArtifacts: () => {},
+      onShareArtifacts: () => {},
+      onRefreshLearning: () => {},
+      onLoadLearningDetail: () => {},
+    }),
+  );
+  await flushMicrotasks();
+  assert.equal(failResolveCalls, 1);
+  findAll(switchView.tree, (n) => n?.type === Select)[0].props.onChange('doc');
+  findByTestId(switchView.tree, 'mobile-artifacts-select-toggle').props.onClick();
+  switchView.rerender();
+  await flushMicrotasks();
+  assert.equal(failResolveCalls, 1, '失败的缩略图路径不得在无关重渲染时重复请求');
+  assert.equal(findByTestId(switchView.tree, 'mobile-artifacts-list').props['data-select-mode'], 'true');
+  assert.equal(findAll(switchView.tree, (n) => n?.type === Select)[0].props.variant, 'tinted');
+
+  focusObj = { type: 'session', sessionId: 'sess-other', gatewayId: 'gw-1' };
+  switchView.rerender();
+  assert.equal(findByTestId(switchView.tree, 'mobile-artifacts-list').props['data-select-mode'], 'false', '跨非空会话切换必须重置多选模式');
+  assert.equal(findAll(switchView.tree, (n) => n?.type === Select)[0].props.variant, 'ghost', '跨非空会话切换必须重置筛选分类');
+  switchView.unmount();
+  filterView.unmount();
 });
 
 test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile 回退、HTTPS 预取跳过、筛选空态与 HTML 部分失败横幅', async () => {
@@ -256,7 +330,7 @@ test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile �
     { id: 'no-path-vid', name: 'clip.mp4', type: 'MP4', kind: 'video', size: '2B' },
     { id: 'doc-ws', name: 'ws.md', type: 'MD', kind: 'document', path: '/out/ws.md', size: '' },
   ];
-  const driver = createReactHookDriver();
+  const driver = createHookDriver();
   const view = driver.mount(() =>
     React.createElement(MobileInspectorScreen, {
       activeFocus: { type: 'session', sessionId: 's-1' },
@@ -295,28 +369,27 @@ test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile �
     }),
   );
 
-  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  await flushMicrotasks(6);
   view.rerender();
   // img-https has direct http:// previewUrl -> skipped & renders direct <img>; unsafe javascript: ignored
   assert.ok(resolveCalls.length > 0 && resolveCalls.every((p) => p === '/out/bad.png'));
   assert.equal(findAll(view.tree, (n) => n.type === 'img' && n.props?.src === 'http://cdn/direct.png').length, 1);
   assert.equal(findAll(view.tree, (n) => n.type === 'img' && n.props?.src?.startsWith('javascript:')).length, 0);
-  // document badgeTone=doc, video chip count=1
+  // document badgeTone=doc, video option count=1
   assert.equal(findAll(view.tree, (n) => n.props?.className === 'm-artifact-badge m-artifact-badge--doc').length, 1);
-  // Filter to video shows 1 video; then enter selectMode, clear arts=[], restore arts -> selectMode reset to false
-  findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-select-toggle')[0].props.onClick();
+  findByTestId(view.tree, 'mobile-artifacts-select-toggle').props.onClick();
   view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-list')[0].props['data-select-mode'], 'true');
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-list').props['data-select-mode'], 'true');
   const savedArts = arts;
   arts = [];
   view.rerender();
   arts = savedArts;
   view.rerender();
-  assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifacts-list')[0].props['data-select-mode'], 'false');
+  assert.equal(findByTestId(view.tree, 'mobile-artifacts-list').props['data-select-mode'], 'false');
 
   // HTML reader partial-asset banner renders with count
-  const banner = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-preview-partial-banner')[0];
-  assert.ok(banner && JSON.stringify(banner).includes(t('inspector.previewPartialAssets', { count: '3' })));
+  const banner = findByTestId(view.tree, 'mobile-preview-partial-banner');
+  assert.ok(banner && textOf(banner).includes(t('inspector.previewPartialAssets', { count: '3' })));
   // Click items: no-path image (cards[2]), no-path text (cards[3]), no-path video (cards[4]), doc ws fallback (cards[5])
   const cards = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-artifact-card');
   cards[3].props.onClick();
@@ -340,11 +413,11 @@ test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile �
   assert.deepEqual(wsOpened, ['/out/ws.md']);
   view.unmount();
 
-  // Mount without artifacts prop (default []) & zero-count chip omits badge number & unmount cancels in-flight thumb
+  // 空成果物态不渲染筛选栏与批量操作；且无视频数据集不列出 video 过滤项
   let lateResolve = null;
-  const minMobView = createReactHookDriver().mount(() =>
+  const minMobView = createHookDriver().mount(() =>
     React.createElement(MobileInspectorScreen, {
-      activeFocus: { type: 'session', sessionId: 's-1' },
+      activeFocus: { type: 'group', roomId: 'room-1' },
       activeTab: 'artifacts',
       readerOpen: false,
       readerItem: null,
@@ -370,12 +443,51 @@ test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile �
       onLoadLearningDetail: () => {},
     }),
   );
-  const zeroTablist = findAll(minMobView.tree, (n) => n.props?.role === 'tablist')[0];
-  const zeroChips = findAll(zeroTablist, (n) => n.type === 'button' && n.props?.role === 'tab');
-  assert.equal(findAll(zeroChips[0], (n) => n.type === 'span').length <= 1, true);
+  const groupTopTabs = findAll(minMobView.tree, (n) => n.type === 'button' && n.props?.role === 'tab');
+  assert.equal(groupTopTabs.length, 4);
+  assert.ok(textOf(groupTopTabs[3]).includes(t('mobile.inspector.tabMembers')), '群聊场景第 4 个页签必须为成员');
+  assert.equal(findAll(minMobView.tree, (n) => n?.props?.['data-pattern'] === 'collection-filter-bar').length, 0, '空成果物不得渲染筛选栏');
+  assert.equal(findByTestId(minMobView.tree, 'mobile-artifacts-select-toggle'), null);
   minMobView.unmount();
 
-  const cancelView = createReactHookDriver().mount(() =>
+  // 无视频时过滤项只含 all & image & doc
+  const noVidView = createHookDriver({}, { shallowComponents: [Select] }).mount(() =>
+    React.createElement(MobileInspectorScreen, {
+      activeFocus: { type: 'session', sessionId: 's-1' },
+      activeTab: 'artifacts',
+      readerOpen: false,
+      readerItem: null,
+      artifacts: [
+        { id: 'img-1', name: 'a.png', type: 'PNG', kind: 'image', path: '/out/a.png', previewUrl: 'https://cdn/a.png', size: '' },
+        { id: 'doc-1', name: 'b.md', type: 'MD', kind: 'markdown', path: '/out/b.md', size: '' },
+      ],
+      gitDiffs: [],
+      openFiles: [],
+      fileTreeState: { status: 'ready', nodes: [], rootPath: '' },
+      fileTreeExpandedPaths: [],
+      fileTreeFilterQuery: '',
+      activeFilePath: '',
+      memories: [],
+      learningState: { status: 'idle' },
+      learningDetail: { status: 'idle' },
+      groupMembers: [],
+      onSelectTab: () => {},
+      onOpenItem: () => {},
+      onCloseReader: () => {},
+      onCopyText: () => {},
+      onLoadFileTree: () => {},
+      onToggleFileTreeDir: () => {},
+      onFilterFileTree: () => {},
+      onOpenWorkspaceFile: () => {},
+      onRefreshLearning: () => {},
+      onLoadLearningDetail: () => {},
+    }),
+  );
+  const noVidSelect = findAll(noVidView.tree, (n) => n?.type === Select)[0];
+  assert.deepEqual(noVidSelect.props.groups[0].options.map((o) => o.value), ['all', 'image', 'doc']);
+  noVidView.unmount();
+
+  const cancelView = createHookDriver().mount(() =>
     React.createElement(MobileInspectorScreen, {
       activeFocus: { type: 'session', sessionId: 's-1' },
       activeTab: 'artifacts',

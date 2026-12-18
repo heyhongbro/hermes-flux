@@ -7,3 +7,5 @@ export * from './SegmentedControl.js';
 export * from './SkillMarkdownView.js';
 export * from './ModelSelector.js';
 export * from './ModalShell.js';
+export * from './CollectionFilterBar.js';
+export * from './BatchActionBar.js';
