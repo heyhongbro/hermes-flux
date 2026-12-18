@@ -357,14 +357,31 @@ async function main() {
   };
 
   const connectReadyWebView = async (pid) => {
-    const client = await connectWebViewCdp(serial, pid);
-    const bridgeDeadline = Date.now() + 15_000;
+    let client = null;
+    const bridgeDeadline = Date.now() + 25_000;
     let mobileReady = false;
+    let lastErr = '';
     while (Date.now() < bridgeDeadline && !mobileReady) {
-      mobileReady = Boolean(await client.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'));
+      try {
+        if (!client) {
+          client = await connectWebViewCdp(serial, pid);
+        }
+        mobileReady = Boolean(
+          await client.evalJs('Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)'),
+        );
+      // gate-degrade: WebView CDP socket may transiently close during initial Capacitor page navigation; reconnect within deadline
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : String(err);
+        client?.close();
+        client = null;
+      }
       if (!mobileReady) await sleep(200);
     }
-    assert.equal(mobileReady, true, 'window.hermesMobile telemetry bridge must be present in APK WebView');
+    assert.equal(
+      mobileReady,
+      true,
+      `window.hermesMobile telemetry bridge must be present in APK WebView${lastErr ? ` (lastErr: ${lastErr})` : ''}`,
+    );
     return client;
   };
 
