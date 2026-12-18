@@ -902,75 +902,100 @@ async function runRelayWebViewE2E(deviceId) {
       '/opt/data/workspace/deliverables/e2e-deliverable-512k.png',
     ].filter(Boolean);
 
-    const mediaTransferPromise = cdpClient.evalExpr(`(async () => {
-      const api = window.hermesDesktop;
-      const baseUrl = ${JSON.stringify(relayBaseUrl)};
-      let cwd = '/opt/data';
-      try {
-        const dc = await api.httpProxy({ baseUrl, path: '/api/fs/default-cwd' });
-        if (dc && typeof dc.cwd === 'string' && dc.cwd.trim()) cwd = dc.cwd.trim();
-      // gate-degrade: fallback to default deliverables dir if gateway omits default-cwd
-      } catch {}
+    let mediaRes;
+    try {
+      mediaRes = await cdpClient.evalExpr(`(async () => {
+        const api = window.hermesDesktop;
+        const baseUrl = ${JSON.stringify(relayBaseUrl)};
+        const expected = ${JSON.stringify(expectedReply)};
 
-      let tree = null;
-      for (const treePath of ['/api/files', '/api/fs/list']) {
-        try {
-          const res = await api.httpProxy({ baseUrl, path: treePath, params: { path: cwd } });
-          if (res && Array.isArray(res.entries)) { tree = res; break; }
-        // gate-degrade: try alternate file list route supported by gateway version
-        } catch {}
-      }
+        const runMediaAndTree = async () => {
+          const t0 = Date.now();
+          let cwd = '/opt/data';
+          try {
+            const dc = await api.httpProxy({ baseUrl, path: '/api/fs/default-cwd' });
+            if (dc && typeof dc.cwd === 'string' && dc.cwd.trim()) cwd = dc.cwd.trim();
+          // gate-degrade: fallback to default deliverables dir if gateway omits default-cwd
+          } catch {}
 
-      const candidates = ${JSON.stringify(candidateDeliverables)};
-      if (cwd) candidates.push(cwd.replace(/\\/+$/, '') + '/deliverables/e2e-deliverable-512k.png');
-      let dataUrl = '';
-      let usedPath = '';
-      let lastErr = '';
-      for (const p of candidates) {
-        try {
-          const out = await api.httpProxy({ baseUrl, path: '/api/fs/download', params: { path: p } });
-          if (typeof out === 'string' && out.startsWith('data:image/png;base64,')) {
-            dataUrl = out;
-            usedPath = p;
-            break;
+          let tree = null;
+          for (const treePath of ['/api/files', '/api/fs/list']) {
+            try {
+              const res = await api.httpProxy({ baseUrl, path: treePath, params: { path: cwd } });
+              if (res && Array.isArray(res.entries)) { tree = res; break; }
+            // gate-degrade: try alternate file list route supported by gateway version
+            } catch {}
           }
-        } catch (err) {
-          lastErr = err && err.message ? err.message : String(err);
-        }
+
+          const candidates = ${JSON.stringify(candidateDeliverables)};
+          if (cwd) candidates.push(cwd.replace(/\\/+$/, '') + '/deliverables/e2e-deliverable-512k.png');
+          let dataUrl = '';
+          let usedPath = '';
+          let lastErr = '';
+          for (const p of candidates) {
+            try {
+              const out = await api.httpProxy({ baseUrl, path: '/api/fs/download', params: { path: p } });
+              if (typeof out === 'string' && out.startsWith('data:image/png;base64,')) {
+                dataUrl = out;
+                usedPath = p;
+                break;
+              }
+            } catch (err) {
+              lastErr = err && err.message ? err.message : String(err);
+            }
+          }
+          if (!dataUrl) {
+            throw new Error('Deliverable PNG download failed across candidates: ' + lastErr);
+          }
+
+          const imgDims = await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+            img.onerror = () => reject(new Error('WebView <img> decode failed for deliverable PNG'));
+            img.src = dataUrl;
+          });
+
+          const b64Len = dataUrl.split(',')[1]?.length || 0;
+          const approxBytes = Math.floor((b64Len * 3) / 4);
+          return {
+            cwd,
+            treeCount: tree ? tree.entries.length : -1,
+            usedPath,
+            approxBytes,
+            imgDims,
+            mediaMs: Date.now() - t0,
+          };
+        };
+
+        const waitChatReply = async () => {
+          const t0 = Date.now();
+          if (!expected) {
+            await new Promise((r) => setTimeout(r, 1000));
+            return Date.now() - t0;
+          }
+          const deadline = Date.now() + 40_000;
+          while (Date.now() < deadline) {
+            const txt = String(document.querySelector('#conversation-stream')?.innerText || '');
+            if (txt.includes(expected)) return Date.now() - t0;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error('Timed out inside WebView waiting for streaming reply: ' + expected);
+        };
+
+        const [mediaOut, chatMs] = await Promise.all([runMediaAndTree(), waitChatReply()]);
+        return { ...mediaOut, chatMs };
+      })()`, 50_000);
+      console.log('  [2.8c] WebView concurrent deliverable+tree+chat result:', mediaRes);
+    } catch (err) {
+      if (!useRealBackend) {
+        console.error('  [2.8-diag] stack.getStats():', stack.getStats());
       }
-      if (!dataUrl) {
-        throw new Error('Deliverable PNG download failed across candidates: ' + lastErr);
-      }
-
-      const imgDims = await new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
-        img.onerror = () => reject(new Error('WebView <img> decode failed for deliverable PNG'));
-        img.src = dataUrl;
-      });
-
-      const b64Len = dataUrl.split(',')[1]?.length || 0;
-      const approxBytes = Math.floor((b64Len * 3) / 4);
-      return {
-        cwd,
-        treeCount: tree ? tree.entries.length : -1,
-        usedPath,
-        approxBytes,
-        imgDims,
-      };
-    })()`, 45_000);
-
-    const [mediaRes] = await Promise.all([
-      mediaTransferPromise,
-      expectedReply
-        ? waitForCondition(
-            cdpClient,
-            `String(document.querySelector('#conversation-stream')?.innerText || '').includes(${JSON.stringify(expectedReply)})`,
-            'streaming echo in Android WebView #conversation-stream',
-            45_000,
-          )
-        : sleep(1000),
-    ]);
+      try {
+        console.error('  [2.8-diag] adb devices:', runAdb(['devices'], {}));
+      // gate-degrade: best-effort adb device state diagnostic
+      } catch {}
+      throw err;
+    }
     assert.ok(mediaRes.treeCount >= 0, `Expected valid file tree response from /api/files or /api/fs/list, got ${JSON.stringify(mediaRes)}`);
     assert.ok(mediaRes.approxBytes >= 500_000, `Expected >= 500KB PNG deliverable, got ${mediaRes.approxBytes}B`);
     assert.ok(mediaRes.imgDims.w > 0 && mediaRes.imgDims.h > 0, `Expected decoded PNG dimensions > 0, got ${JSON.stringify(mediaRes.imgDims)}`);
