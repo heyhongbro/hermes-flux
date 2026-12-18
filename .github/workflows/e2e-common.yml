@@ -83,7 +83,7 @@ jobs:
 
       - name: Run L3 headless UI & Relay browser suite
         env:
-          FLUX_L3_MIN_PASSED: '25'
+          FLUX_L3_MIN_PASSED: '33'
           FLUX_L3_MAX_SKIPPED: '5'
         run: npm run test:e2e:l3
 
@@ -228,6 +228,7 @@ jobs:
           set -euo pipefail
           docker run -d --name hermes-real-gw --network host \
             -v /tmp/hermes-e2e-data:/opt/data \
+            -w /opt/data/workspace \
             -e HERMES_UID="$(id -u)" \
             -e HERMES_GID="$(id -g)" \
             nousresearch/hermes-agent:stable \
@@ -257,7 +258,7 @@ jobs:
           E2E_REAL_GATEWAY_USER: admin
           E2E_REAL_GATEWAY_PASSWORD: l3-real-pass
           E2E_MOCK_OPENAI_URL: http://127.0.0.1:18080
-          FLUX_L3_MIN_PASSED: '3'
+          FLUX_L3_MIN_PASSED: '8'
           FLUX_L3_MAX_SKIPPED: '0'
         run: npm run test:e2e:l3:real
 

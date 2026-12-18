@@ -14,7 +14,12 @@ import type {
   LearningDetailState,
   LearningLoadState,
 } from '@hermes-flux/core';
-import type { InputAttachmentItem } from '../input-dock/inputDockModel.js';
+import type {
+  ComposerBadgeItem,
+  InputAttachmentItem,
+  MentionReferenceOption,
+  SlashCommandOption,
+} from '../input-dock/inputDockModel.js';
 import type { ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import type { LeftRailActiveFocus, LeftRailFolder, LeftRailGroupRoom, LeftRailProfile, LeftRailProject } from '../leftRailModel.js';
 import type { NewChatGatewayOption } from '../newChatModel.js';
@@ -201,6 +206,11 @@ export interface MobileWorkspaceSnapshot {
   actionSheet: MobileActionSheetState | null;
   rollbackBanner?: { removedCount: number; anchorLabel: string } | null;
   stageComposerDraft?: { text: string; version: number } | null;
+  slashItems?: SlashCommandOption[];
+  slashPopperOpen?: boolean;
+  mentionItems?: MentionReferenceOption[];
+  mentionPopperOpen?: boolean;
+  composerBadges?: ComposerBadgeItem[];
   sideAgentCapsules: Array<{
     id: string;
     kind: 'btw' | 'delegation';
@@ -254,6 +264,11 @@ export interface MobileWorkspaceActions {
   onSubmitNewChatMessage: (text: string) => void;
 
   onSendMessage: (text: string) => void;
+  onComposerDraftChange?: (text: string, caret: number) => void;
+  onSelectComposerSlashItem?: (cmd: SlashCommandOption) => void;
+  onSelectComposerMentionItem?: (item: MentionReferenceOption) => void;
+  onRemoveComposerBadge?: (badgeId: string) => void;
+  onDismissComposerPoppers?: () => void;
   onInterruptTurn: () => void;
   onCancelRollback?: () => void;
   onSelectModel: (model: string, provider?: string) => void;

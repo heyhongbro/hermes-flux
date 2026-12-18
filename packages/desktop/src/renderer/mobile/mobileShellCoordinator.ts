@@ -38,6 +38,7 @@ import {
   type ConversationOrgPrefs,
   type LeftRailProfile,
   type MediaLightboxItem,
+  type MentionReferenceOption,
   type NewChatGatewayOption,
   type MobileActionSheetState,
   type MobileAppearancePreference,
@@ -75,6 +76,7 @@ import type { LeftRailController } from '../events/leftRailController.js';
 import { openBrowserAttachmentPicker } from '../events/inputAttachmentPicker.js';
 import { resolveActiveWorkspaceCwd, type AppState } from '../state/appState.js';
 import { buildMobileSnapshotModelDetails, toggleMobileFavoriteModel } from './mobileModelHelper.js';
+import { createMobileComposerCompletionHandlers } from './mobileComposerCompletion.js';
 import type { ActiveViewContext } from '../services/foregroundSyncCoordinator.js';
 import { buildOpenFileTabKey } from '../services/mediaScope.js';
 
@@ -132,6 +134,9 @@ export interface MobileShellCoordinatorDeps {
   disbandGroupRoom: (roomId: string, gatewayId?: string) => Promise<void>;
   fetchGroupRooms: () => Promise<void>;
   routeSend: (text: string) => Promise<void>;
+  requestSlashCompletion?: (prefix: string) => void;
+  requestPathCompletion?: (query: string, agentItems: MentionReferenceOption[]) => void;
+  cancelPendingCompletions?: () => void;
   sendGroupMessage: (roomId: string, text: string) => Promise<void>;
   interruptTurn: () => Promise<void>;
   switchModel: (model: string, provider?: string) => Promise<void>;
@@ -629,6 +634,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
             }
           : null,
       stageComposerDraft,
+      slashItems: state.slashItems, slashPopperOpen: state.slashPopperOpen,
+      mentionItems: state.mentionItems, mentionPopperOpen: state.mentionPopperOpen,
+      composerBadges: state.composerBadges,
       sideAgentCapsules: state.sideAgentCapsules.map((c) => ({
         id: c.id,
         kind: c.kind,
@@ -664,6 +672,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
   };
 
   const baseSettingsActions = deps.createSettingsActions();
+  const composerCompletion = createMobileComposerCompletionHandlers({ getState: deps.getState, render: deps.render, requestSlashCompletion: deps.requestSlashCompletion, requestPathCompletion: deps.requestPathCompletion, cancelPendingCompletions: deps.cancelPendingCompletions });
 
   const actions: MobileWorkspaceActions = {
     onSelectPane: (pane) => {
@@ -718,20 +727,17 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       deps.render();
     },
     onSelectBot: (botName, gatewayId) => {
-      stageComposerDraft = null;
-      activePane = 'stage';
+      stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
       void deps.openBotChat(botName, gatewayId);
       deps.render();
     },
     onSelectGroup: (roomId, gatewayId) => {
-      stageComposerDraft = null;
-      activePane = 'stage';
+      stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
       void deps.openGroupRoom(roomId, gatewayId);
       deps.render();
     },
     onSelectSession: (sessionId, botName, gatewayId) => {
-      stageComposerDraft = null;
-      activePane = 'stage';
+      stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
       void deps.selectSession(sessionId, { botName, gatewayId });
       deps.render();
     },
@@ -774,16 +780,13 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     onActionOpen: (sheet) => {
       actionSheet = null;
       if (sheet.kind === 'bot') {
-        stageComposerDraft = null;
-        activePane = 'stage';
+        stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
         void deps.openBotChat(sheet.id, sheet.gatewayId);
       } else if (sheet.kind === 'group') {
-        stageComposerDraft = null;
-        activePane = 'stage';
+        stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
         void deps.openGroupRoom(sheet.id, sheet.gatewayId);
       } else if (sheet.kind !== 'folder') {
-        stageComposerDraft = null;
-        activePane = 'stage';
+        stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
         const curState = deps.getState();
         const targetProfile = sheet.botName ? normalizeOrgProfileName(sheet.botName) : null;
         const matchGw = (s: { gatewayId?: string }) =>
@@ -1024,8 +1027,12 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     },
     onSendMessage: (text) => {
       stageComposerDraft = null;
+      composerCompletion.clearOnSend();
       void deps.routeSend(text);
     },
+    onComposerDraftChange: composerCompletion.onComposerDraftChange, onSelectComposerSlashItem: composerCompletion.onSelectComposerSlashItem,
+    onSelectComposerMentionItem: composerCompletion.onSelectComposerMentionItem, onRemoveComposerBadge: composerCompletion.onRemoveComposerBadge,
+    onDismissComposerPoppers: composerCompletion.onDismissComposerPoppers,
     onInterruptTurn: () => {
       void deps.interruptTurn();
     },
@@ -1066,8 +1073,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       deps.interactivePromptService?.setActivePromptKeyForCurrentFocus(canonicalKey);
     },
     onSelectWaitingSummary: (summary) => {
-      stageComposerDraft = null;
-      activePane = 'stage';
+      stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
       deps.onSelectWaitingSummary?.(summary);
       deps.render();
     },

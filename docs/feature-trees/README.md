@@ -1,0 +1,19 @@
+# Hermes Flux 客户端功能树总索引
+
+> 本目录是 [`docs/development-workflow.md`](../development-workflow.md) 阶段 2 要求的**客户端全量叶子级功能树真值源**。
+> 每次接到新需求并完成方案设计后，必须先枚举全部直接/关联改动点并分层向下迭代更新至此目录（直至每一个按钮、弹层、子界面、快捷操作与双端状态分支彻底穷尽），再进入测试用例设计与双子 Agent 评审。
+
+## 图例说明
+
+- **重要度**：`P0`（阻断核心主链路或安全/数据红线） / `P1`（核心交互与体验） / `P2`（边缘辅助与兜底）
+- **覆盖度**：
+  - `✅ 已测` — 已由真实 Gateway / 真实浏览器 L3 E2E 闭环验证并固化进 GitHub Actions
+  - `🟡 半测` — 仅由单测或模拟网关覆盖，尚未完成真实 Gateway / 双端 E2E 闭环
+  - `❌ 漏测` — 代码已实现或需求要求，但无真实自动化验证（或功能尚未在对应端接线）
+
+## 领域功能树索引
+
+| 领域 | 文档 | 覆盖范围（Desktop + Mobile） | 关联 CI 工作流 |
+| :--- | :--- | :--- | :--- |
+| 提示词输入框与审批弹框 | [composer-and-approvals.md](./composer-and-approvals.md) | 桌面/移动提示词输入框（斜杠命令全量、斜杠技能、`@` 文件与智能体引用）、审批策略切换器、审批停靠弹框（`approval` / `group_action` / `rpc_confirm` / 后台提醒胶囊 / 真实 Docker Gateway 危险命令拦截） | `e2e-common.yml` (`playwright-l3`, `real-hermes-gateway-l3`) |
+| 全量客户端按钮 CRUD 巡检清单 | [`../testing/client-e2e-crud-checklist.md`](../testing/client-e2e-crud-checklist.md) | 入职引导、设置 10 大分区、提供商 OAuth/自定义端点、定时任务与蓝图、左轨会话/文件夹/群聊 CRUD | `e2e-common.yml`, `e2e-os-shells.yml` |

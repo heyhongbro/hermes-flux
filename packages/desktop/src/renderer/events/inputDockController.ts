@@ -78,6 +78,7 @@ export interface InputDockControllerDeps {
   readonly handleQueueAction?: (action: string, id: string) => Promise<void>;
   readonly requestSlashCompletion: (prefix: string) => void;
   readonly requestPathCompletion: (query: string, agentItems: MentionReferenceOption[]) => void;
+  readonly cancelPendingCompletions?: () => void;
   readonly isStreamingActiveForCurrentSession: () => boolean;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
   readonly clearDockNoticeDismissTimer?: () => void;
@@ -111,6 +112,7 @@ export interface InputDockControllerDeps {
   readonly ensureLiveSessionId?: () => Promise<string | null>;
   readonly createNewSession?: () => Promise<void>;
   readonly sendMessage?: (text: string) => Promise<void>;
+  readonly prefillComposer?: (text: string) => void;
   readonly interactiveService?: InteractiveService;
   readonly getRpcCaller?: () => IRpcCaller;
   readonly describeRpcError?: (err: unknown) => string;
@@ -282,6 +284,15 @@ export class InputDockController {
       setTimedDockNotice: this.deps.setTimedDockNotice,
       requestRender: this.deps.requestRender,
       sendMessage: this.deps.sendMessage,
+      prefillComposer: this.deps.prefillComposer ?? ((text: string) => {
+        if (typeof document === 'undefined') return;
+        const el = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
+        if (!el) return;
+        el.value = text;
+        this.syncComposerHeight(el);
+        this.syncSendAvailability(undefined, el);
+        this.syncQueueButtonVisibility(undefined, el);
+      }),
       reloadSessionMessages: this.deps.reloadSessionMessages,
       describeRpcError: this.deps.describeRpcError,
       t: this.deps.t,
@@ -394,9 +405,12 @@ export class InputDockController {
       this.deps.requestRender();
       this.deps.requestPathCompletion(query, agentItems);
       return;
-    } else if (state.mentionPopperOpen) {
-      this.deps.commitState({ mentionPopperOpen: false });
-      this.deps.requestRender();
+    } else {
+      this.deps.cancelPendingCompletions?.();
+      if (state.mentionPopperOpen) {
+        this.deps.commitState({ mentionPopperOpen: false });
+        this.deps.requestRender();
+      }
     }
   }
 
@@ -489,6 +503,7 @@ export class InputDockController {
     if (e.key === 'Escape') {
       if (state.slashPopperOpen || state.mentionPopperOpen) {
         e.preventDefault();
+        this.deps.cancelPendingCompletions?.();
         this.deps.commitState({
           slashPopperOpen: false,
           mentionPopperOpen: false,
@@ -1069,6 +1084,7 @@ export class InputDockController {
     if (approvalDropdown && approvalDropdown.style.display === 'block') {
       if (!approvalDropdown.contains(target) && !approvalBtn?.contains(target)) {
         approvalDropdown.style.display = 'none';
+        approvalBtn?.setAttribute('aria-expanded', 'false');
       }
     }
 
@@ -1080,6 +1096,7 @@ export class InputDockController {
       const insidePopper = popper ? popper.contains(target) : false;
       const insideDock = dock ? dock.contains(target) : false;
       if (!insidePopper && !insideDock) {
+        this.deps.cancelPendingCompletions?.();
         this.deps.commitState({
           slashPopperOpen: false,
           mentionPopperOpen: false,
