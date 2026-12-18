@@ -40,6 +40,27 @@ async function assertFullPageNoNestedDialog(page, rootLocator, shellSelector) {
 }
 
 async function assertMobileSurfaceCards(page, rootSelector, scrollSelector) {
+  await expect
+    .poll(
+      async () =>
+        page.evaluate((sel) => {
+          const root = document.querySelector(sel);
+          if (!root) return false;
+          const nodes = [root, ...root.querySelectorAll('.hf-nav-push')];
+          let parent = root.parentElement;
+          while (parent && parent !== document.body) {
+            if (parent.classList.contains('hf-nav-push')) nodes.push(parent);
+            parent = parent.parentElement;
+          }
+          return nodes.every((el) => {
+            const anims = typeof el.getAnimations === 'function' ? el.getAnimations({ subtree: false }) : [];
+            return anims.every((a) => a.playState !== 'running');
+          });
+        }, rootSelector),
+      { timeout: 3_000 },
+    )
+    .toBe(true);
+
   const audit = await page.evaluate(
     ({ rootSelector, scrollSelector }) => {
       const root = document.querySelector(rootSelector);

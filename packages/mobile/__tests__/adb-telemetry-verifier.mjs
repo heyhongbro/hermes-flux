@@ -480,6 +480,7 @@ async function main() {
       targetPid = adbExec(`shell pidof ${APP_ID}`, serial).trim().split(/\s+/)[0] || '';
     // gate-degrade: app process may exit transiently when WebView renderer restarts or reloads
     } catch {}
+    console.warn(`[TTT-EMU-ANDROID] Recovering WebView CDP (${context}), pid=${targetPid || 'relaunch'}`);
     if (!targetPid) {
       targetPid = await launchActivityAndWaitPid({ clearFirst: false, context });
     }
@@ -516,7 +517,7 @@ async function main() {
     while (Date.now() < reloadDeadline && !reloadedReady) {
       reloadedReady = Boolean(
         await evalJsSafe(
-          'window.__hfReloadPending !== "1" && Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)',
+          'window.__hfReloadPending !== "1" && document.documentElement.dataset.telemetryReady === "true" && Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)',
           'reload-ready-check',
         ),
       );
@@ -702,6 +703,19 @@ async function main() {
     assert.match(String(stateJson?.anonInstallId || ''), /^[0-9a-f-]{36}$/i);
 
     // TTT-EMU-ANDROID-02: Press HOME immediately (before 20s startup delay) -> 0 packets emitted, queue written to sandbox
+    const telemetryReadyDeadline = Date.now() + 5_000;
+    let telemetryReady = false;
+    while (Date.now() < telemetryReadyDeadline && !telemetryReady) {
+      telemetryReady = Boolean(
+        await evalJsSafe(
+          'document.documentElement.dataset.telemetryReady === "true"',
+          'wait-telemetry-ready-before-home',
+        ),
+      );
+      if (!telemetryReady) await sleep(200);
+    }
+    assert.equal(telemetryReady, true, 'telemetryService.init() must finish before KEYCODE_HOME');
+
     const countBeforeHome = collected.length;
     assert.equal(countBeforeHome, 0, 'Startup delay must hold initial telemetry before KEYCODE_HOME');
     adbExec('shell input keyevent KEYCODE_HOME', serial);
@@ -709,12 +723,32 @@ async function main() {
     assert.equal(collected.length, 0, 'Background pause (KEYCODE_HOME) must emit ZERO network telemetry');
 
     let queueJson = null;
-    const queueDeadline = Date.now() + 6000;
+    const queueDeadline = Date.now() + 8000;
     while (Date.now() < queueDeadline && !(Array.isArray(queueJson) && queueJson.length > 0)) {
       queueJson = readSandboxJson(serial, 'files/telemetry-queue.json');
       await sleep(250);
     }
-    assert.ok(Array.isArray(queueJson) && queueJson.length >= 1, 'Android background pause must persist pending queue');
+    if (!(Array.isArray(queueJson) && queueJson.length >= 1)) {
+      let livePid = '';
+      let diagReady = '';
+      try {
+        livePid = adbExec(`shell pidof ${APP_ID}`, serial).trim();
+      // gate-degrade: best-effort live PID diagnostic when queue persistence fails
+      } catch {}
+      try {
+        diagReady = String(
+          await evalJsSafe(
+            'JSON.stringify({ ready: document.documentElement.dataset.telemetryReady || "", vis: document.visibilityState })',
+            'diag-queue-fail',
+          ),
+        );
+      // gate-degrade: best-effort WebView telemetry state diagnostic when queue persistence fails
+      } catch {}
+      assert.ok(
+        false,
+        `Android background pause must persist pending queue [livePid=${livePid || 'none'}, collected=${collected.length}, state=${JSON.stringify(stateJson)}, queue=${JSON.stringify(queueJson)}, web=${diagReady}]`,
+      );
+    }
 
     // Resume Activity -> Capacitor appStateChange(true) flushes queued telemetry batch over adb reverse
     adbExec(`shell am start -n ${APP_ID}/.MainActivity`, serial);
