@@ -883,7 +883,7 @@ async function runRelayWebViewE2E(deviceId) {
     );
 
     // 2.8 Concurrent Deliverable PNG (>=500 KiB) + File Tree (/api/fs/list) + Live Chat under WAN Relay
-    console.log('  [2.8] downloading >=500KiB deliverable PNG + listing files + sending chat over Noise_IK tunnel...');
+    console.log('  [2.8a] sending chat prompt over Noise_IK tunnel...');
     const probePrompt = useRealBackend
       ? 'Ping Android Real Fullstack Relay E2E'
       : 'Ping Android WebView Relay UI E2E';
@@ -891,6 +891,10 @@ async function runRelayWebViewE2E(deviceId) {
       ? (stack.mockOpenAiUrl ? 'REAL_GW_E2E_OK' : '')
       : `L3 Echo [RelayE2E]: ${probePrompt}`;
 
+    await fillInputSelector(cdpClient, '#mobile-stage-prompt-input', probePrompt, true);
+    await clickSelector(cdpClient, '.m-composer__send-btn[data-ready="true"]', 10_000);
+
+    console.log('  [2.8b] downloading >=500KiB deliverable PNG + listing files while waiting for streaming reply...');
     const relayBaseUrl = `https://${stack.instanceId}.relay.hermes.internal`;
     const candidateDeliverables = [
       stack.deliverablePath,
@@ -955,8 +959,6 @@ async function runRelayWebViewE2E(deviceId) {
         imgDims,
       };
     })()`, 45_000);
-    await fillInputSelector(cdpClient, '#mobile-stage-prompt-input', probePrompt, true);
-    await clickSelector(cdpClient, '.m-composer__send-btn[data-ready="true"]', 10_000);
 
     const [mediaRes] = await Promise.all([
       mediaTransferPromise,

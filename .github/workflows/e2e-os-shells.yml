@@ -195,6 +195,7 @@ jobs:
           set -euo pipefail
           cd packages/mobile/android
           ./gradlew assembleDebug --no-daemon
+          ./gradlew --stop || true
 
       - name: Enable KVM for Android emulator
         shell: bash
@@ -203,6 +204,13 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+
+      - name: Free runner disk space for Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift || true
+          df -h /
 
       - name: Run Android Emulator Relay-Only CDP & Telemetry E2E
         uses: reactivecircus/android-emulator-runner@v2

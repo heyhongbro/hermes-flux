@@ -288,7 +288,7 @@ async function main() {
 
     // 1. Real Cloud password login via Mobile UI
     await clickSelector(bridge, '[data-testid="onboard-cloud-entry-btn"]');
-    await clickSelector(bridge, '[data-testid="onboard-switch-pass-btn"]');
+    await clickSelector(bridge, '[data-testid="onboard-toggle-auth-mode"], [data-testid="onboard-switch-pass-btn"]');
     await fillInputSelector(bridge, '[data-testid="onboard-cloud-email-input"]', stack.email);
     await fillInputSelector(bridge, '[data-testid="onboard-cloud-password-input"]', stack.password);
     await clickSelector(bridge, '[data-testid="onboard-cloud-login-btn"]');
@@ -317,6 +317,18 @@ async function main() {
       await waitForCondition(bridge, `document.querySelector('.m-settings-page')?.getAttribute('data-open') === 'true'`, 'iOS settings open', 10_000);
       await clickSelector(bridge, '[data-testid="mobile-settings-row-gateway"]');
       await waitForCondition(bridge, `Boolean(document.querySelector('[data-testid="mobile-settings-gateway"]'))`, 'iOS gateway settings subpage', 10_000);
+      await waitForCondition(
+        bridge,
+        `(() => {
+          const reauth = document.querySelector('[data-testid="gateway-reauth-btn-${gatewayId}"]');
+          if (reauth) return true;
+          const conn = document.querySelector('[data-testid="gateway-connect-btn-${gatewayId}"]');
+          if (conn) conn.click();
+          return false;
+        })()`,
+        `iOS gateway reauth button (${gatewayId})`,
+        25_000,
+      );
       await clickSelector(bridge, `[data-testid="gateway-reauth-btn-${gatewayId}"]`, 25_000);
       await fillInputSelector(bridge, `[data-testid="gateway-reauth-username-${gatewayId}"]`, stack.gatewayUsername);
       await fillInputSelector(bridge, `[data-testid="gateway-reauth-password-${gatewayId}"]`, stack.gatewayPassword);
@@ -353,6 +365,14 @@ async function main() {
     );
 
     // 3. Concurrent 512 KiB Deliverable PNG + File Tree + Chat under WAN shaping
+    const promptText = useRealBackend ? 'Ping iOS Real Relay E2E' : 'Ping iOS WKWebView Relay UI E2E';
+    const expectedReply = useRealBackend
+      ? (stack.mockOpenAiUrl ? 'REAL_GW_E2E_OK' : '')
+      : `L3 Echo [RelayE2E]: ${promptText}`;
+
+    await fillInputSelector(bridge, '#mobile-stage-prompt-input', promptText, true);
+    await clickSelector(bridge, '.m-composer__send-btn[data-ready="true"]', 10_000);
+
     const relayBaseUrl = `https://${stack.instanceId}.relay.hermes.internal`;
     const candidateDeliverables = [
       stack.deliverablePath,
@@ -405,14 +425,6 @@ async function main() {
       const approxBytes = Math.floor(((dataUrl.split(',')[1]?.length || 0) * 3) / 4);
       return { cwd, treeCount: tree ? tree.entries.length : -1, approxBytes, imgDims };
     })()`, 50_000);
-
-    const promptText = useRealBackend ? 'Ping iOS Real Relay E2E' : 'Ping iOS WKWebView Relay UI E2E';
-    const expectedReply = useRealBackend
-      ? (stack.mockOpenAiUrl ? 'REAL_GW_E2E_OK' : '')
-      : `L3 Echo [RelayE2E]: ${promptText}`;
-
-    await fillInputSelector(bridge, '#mobile-stage-prompt-input', promptText, true);
-    await clickSelector(bridge, '.m-composer__send-btn[data-ready="true"]', 10_000);
 
     const [mediaRes] = await Promise.all([
       mediaTransferPromise,
