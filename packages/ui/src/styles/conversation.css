@@ -2485,7 +2485,7 @@ details[open] > summary > .tool-row__expand {
 }
 
 .model-source-rail__pill.is-mobile {
-  height: 32px;
+  height: 44px;
   padding: 0 11px;
   font-size: var(--fs-aux, 12px);
   gap: 6px;

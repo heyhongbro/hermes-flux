@@ -18,6 +18,7 @@ export function SegmentedControl<T extends string>({
   density = 'desktop',
   fullWidth = false,
   roleMode = 'group',
+  disabled = false,
   className = '',
 }: {
   value: T;
@@ -28,6 +29,7 @@ export function SegmentedControl<T extends string>({
   density?: 'desktop' | 'mobile';
   fullWidth?: boolean;
   roleMode?: 'group' | 'radiogroup';
+  disabled?: boolean;
   className?: string;
 }): React.ReactElement {
   const isMobile = density === 'mobile';
@@ -77,11 +79,14 @@ export function SegmentedControl<T extends string>({
               type="button"
               role="tab"
               aria-selected={active}
+              disabled={disabled}
               data-segmented-value={option.value}
               data-testid={option.testId}
-              onClick={() => onChange(option.value)}
+              onClick={() => {
+                if (!disabled) onChange(option.value);
+              }}
               className={cn(
-                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors',
+                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors disabled:pointer-events-none disabled:opacity-60',
                 isMobile ? 'h-9 text-aux' : 'h-9 text-caption',
                 active
                   ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
@@ -135,11 +140,14 @@ export function SegmentedControl<T extends string>({
             role={roleMode === 'radiogroup' ? 'radio' : undefined}
             aria-checked={roleMode === 'radiogroup' ? active : undefined}
             aria-pressed={roleMode === 'group' ? active : undefined}
+            disabled={disabled}
             data-segmented-value={option.value}
             data-testid={option.testId}
-            onClick={() => onChange(option.value)}
+            onClick={() => {
+              if (!disabled) onChange(option.value);
+            }}
             className={cn(
-              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 transition-colors',
+              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 transition-colors disabled:pointer-events-none disabled:opacity-60',
               isMobile ? 'h-9 text-aux' : 'h-7 text-caption',
               fullWidth && 'flex-1',
               active

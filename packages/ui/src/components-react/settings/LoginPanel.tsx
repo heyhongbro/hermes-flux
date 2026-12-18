@@ -2,6 +2,7 @@ import * as React from 'react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
+import { Surface } from '../primitives/Surface.js';
 import { InlineStrip } from './InlineStrip.js';
 
 /**
@@ -34,12 +35,16 @@ export function LoginPanel({
   onDismiss,
   onCopy,
   onSubmitCallback,
+  surface = 'raised',
+  density = 'desktop',
 }: {
   state: LoginState;
   onCancel: () => void;
   onDismiss?: () => void;
   onCopy: (text: string) => void;
   onSubmitCallback?: (code: string) => void;
+  surface?: 'raised' | 'card';
+  density?: 'desktop' | 'mobile';
 }): React.ReactElement {
   const [copied, setCopied] = React.useState(false);
   const [callbackInput, setCallbackInput] = React.useState('');
@@ -53,41 +58,50 @@ export function LoginPanel({
 
   if (state.status === 'approved') {
     return (
-      <div
+      <Surface
         data-testid="provider-login-panel"
         data-login-status={state.status}
-        className="flex items-center justify-between gap-2 rounded-panel surface-raised px-3 py-2"
+        level={surface}
+        padding="none"
+        bordered={surface === 'card'}
+        specular={surface === 'card'}
+        className="flex items-center justify-between gap-2 px-3 py-2"
       >
         <p className="text-caption text-success" role="status" data-testid="provider-login-status">
           {t('settings.loginApproved')}
         </p>
-        <Button variant="ghost" size="xs" type="button" data-testid="provider-login-dismiss" onClick={dismiss}>
+        <Button variant="ghost" size="xs" density={density} type="button" data-testid="provider-login-dismiss" onClick={dismiss}>
           {t('settings.close')}
         </Button>
-      </div>
+      </Surface>
     );
   }
   if (state.status === 'failed' || state.status === 'cancelled') {
     return (
-      <div
+      <Surface
         data-testid="provider-login-panel"
         data-login-status={state.status}
-        className="flex items-center justify-between gap-2 rounded-panel surface-raised px-3 py-2"
+        level={surface}
+        padding="none"
+        bordered={surface === 'card'}
+        specular={surface === 'card'}
+        className="flex items-center justify-between gap-2 px-3 py-2"
       >
         <p className="text-caption text-destructive" role="alert" data-testid="provider-login-status">
           {state.status === 'cancelled' ? t('settings.loginCancelled') : t('settings.loginFailed')}
           {state.message ? ` · ${state.message}` : ''}
         </p>
-        <Button variant="ghost" size="xs" type="button" data-testid="provider-login-dismiss" onClick={dismiss}>
+        <Button variant="ghost" size="xs" density={density} type="button" data-testid="provider-login-dismiss" onClick={dismiss}>
           {t('settings.close')}
         </Button>
-      </div>
+      </Surface>
     );
   }
   return (
     <InlineStrip
       label={t('settings.loginCode')}
       busy={state.pending}
+      surface={surface}
       testId="provider-login-panel"
       dataStatus={state.status}
     >
@@ -104,6 +118,7 @@ export function LoginPanel({
             <Button
               variant="ghost"
               size="sm"
+              density={density}
               type="button"
               data-testid="provider-login-copy-code"
               onClick={() => {
@@ -133,6 +148,7 @@ export function LoginPanel({
           <div className="flex flex-wrap items-center gap-2">
             <Input
               size="xs"
+              density={density}
               data-testid="provider-login-callback-input"
               aria-label={t('settings.loginPkceCallbackSubmit')}
               value={callbackInput}
@@ -143,6 +159,7 @@ export function LoginPanel({
             />
             <Button
               size="xs"
+              density={density}
               type="button"
               data-testid="provider-login-callback-submit"
               disabled={!callbackInput.trim() || Boolean(state.submittingCallback)}
@@ -162,7 +179,7 @@ export function LoginPanel({
         <span className="text-caption text-muted-foreground" data-testid="provider-login-status">
           {t('settings.loginPending')}
         </span>
-        <Button variant="ghost" size="sm" type="button" data-testid="provider-login-cancel" onClick={onCancel}>
+        <Button variant="ghost" size="sm" density={density} type="button" data-testid="provider-login-cancel" onClick={onCancel}>
           {t('settings.cancel')}
         </Button>
       </div>

@@ -35,6 +35,7 @@ import { resolveEditProfiles } from './providerDialogLogic.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { SwitchDefaultProviderDialog } from './SwitchDefaultProviderDialog.js';
 import type {
+  SettingsActionResult,
   SettingsActions,
   SettingsBotRow,
   SettingsSnapshot,
@@ -583,7 +584,7 @@ export function ProvidersAdminPanel({
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   mobileShell?: {
-    onNestedNavChange: (nav: { title: string; onBack: () => void } | null) => void;
+    onNestedNavChange: (nav: { title: string; onBack: () => void; backDisabled?: boolean } | null) => void;
   };
 }): React.ReactElement {
   const isMobileShell = Boolean(mobileShell);
@@ -597,6 +598,8 @@ export function ProvidersAdminPanel({
     displayName: string;
     currentModel?: string;
   } | null>(null);
+  const switchBusyRef = React.useRef(false);
+  const [switchBusy, setSwitchBusy] = React.useState(false);
   const [attachFlow, setAttachFlow] = React.useState<ProviderAttachFlow | null>(null);
   const attachToken = React.useRef(0);
   const attachLiveToken = React.useRef(0);
@@ -629,6 +632,11 @@ export function ProvidersAdminPanel({
     }
   }, [views, modelsProviderKey, modelsTarget]);
 
+  const handleSwitchBusyChange = React.useCallback((nextBusy: boolean): void => {
+    switchBusyRef.current = nextBusy;
+    setSwitchBusy(nextBusy);
+  }, []);
+
   const closeAddEdit = React.useCallback((): void => {
     setNavDir('pop');
     setDialogOpen(false);
@@ -638,6 +646,13 @@ export function ProvidersAdminPanel({
   const closeModels = React.useCallback((): void => {
     setNavDir('pop');
     setModelsProviderKey(null);
+  }, []);
+
+  const closeSwitchDefault = React.useCallback((): void => {
+    if (switchBusyRef.current) return;
+    setNavDir('pop');
+    setSwitchTarget(null);
+    setSwitchBusy(false);
   }, []);
 
   const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
@@ -660,11 +675,20 @@ export function ProvidersAdminPanel({
       });
       return;
     }
+    if (switchTarget) {
+      notify({
+        title: t('settings.providerSwitchTitle'),
+        onBack: closeSwitchDefault,
+        backDisabled: switchBusy,
+      });
+      return;
+    }
     notify(null);
-  }, [dialogOpen, editing, modelsTarget, isMobileShell, closeAddEdit, closeModels]);
+  }, [dialogOpen, editing, modelsTarget, switchTarget, switchBusy, isMobileShell, closeAddEdit, closeModels, closeSwitchDefault]);
 
   React.useEffect(() => {
     return () => {
+      switchBusyRef.current = false;
       nestedNavCallbackRef.current?.(null);
     };
   }, []);
@@ -831,9 +855,42 @@ export function ProvidersAdminPanel({
     setModelsProviderKey(view.key);
   };
 
+  const handleSwitchConfirm = async ({
+    newProviderId,
+    newModel,
+    confirmExpensive,
+  }: {
+    newProviderId: string;
+    newModel: string;
+    confirmExpensive: boolean;
+  }): Promise<SettingsActionResult & { confirmRequired?: boolean; step?: 'switch' | 'disable' }> => {
+    if (!switchTarget) return { ok: false };
+    const outcome = await actions.onSwitchDefaultAndDisableProvider({
+      profile: switchTarget.profile,
+      disableProviderId: switchTarget.view.id,
+      newProviderId,
+      newModel,
+      confirmExpensive,
+    });
+    if (outcome.ok) {
+      const targetProviderName = (views ?? []).find(
+        (item) => normalizeEndpointId(item.id) === normalizeEndpointId(newProviderId),
+      )?.name ?? newProviderId;
+      actions.onNotify(
+        t('settings.providerSwitchDone', {
+          bot: switchTarget.displayName,
+          model: presentModel(newModel, targetProviderName).name,
+          provider: switchTarget.view.name,
+        }),
+      );
+    }
+    return outcome;
+  };
+
   if (isMobileShell && dialogOpen) {
     return (
       <AddProviderDialog
+        key="add-provider"
         open
         presentation="page"
         onClose={closeAddEdit}
@@ -850,6 +907,7 @@ export function ProvidersAdminPanel({
   if (isMobileShell && modelsTarget) {
     return (
       <ModelPickerDialog
+        key="model-picker"
         open
         presentation="page"
         onClose={closeModels}
@@ -857,6 +915,25 @@ export function ProvidersAdminPanel({
         subtitle={t('settings.providerModelsReadonlyHint', { count: modelsTarget.models.length })}
         providerName={modelsTarget.name}
         models={modelsTarget.models}
+      />
+    );
+  }
+
+  if (isMobileShell && switchTarget) {
+    return (
+      <SwitchDefaultProviderDialog
+        key="switch-default"
+        open
+        presentation="page"
+        onClose={closeSwitchDefault}
+        onBusyChange={handleSwitchBusyChange}
+        botProfile={switchTarget.profile}
+        botDisplayName={switchTarget.displayName}
+        currentModel={switchTarget.currentModel}
+        providerView={switchTarget.view}
+        allViews={views ?? []}
+        busy={snapshot.providerAdminBusy}
+        onConfirm={handleSwitchConfirm}
       />
     );
   }
@@ -923,6 +1000,8 @@ export function ProvidersAdminPanel({
                         || agent.displayName
                         || agent.profile;
                       clearRowError(view.key);
+                      switchBusyRef.current = false;
+                      setSwitchBusy(false);
                       setSwitchTarget({
                         view,
                         profile: agent.profile,
@@ -980,29 +1059,7 @@ export function ProvidersAdminPanel({
         providerView={switchTarget?.view ?? null}
         allViews={views ?? []}
         busy={snapshot.providerAdminBusy}
-        onConfirm={async ({ newProviderId, newModel, confirmExpensive }) => {
-          if (!switchTarget) return { ok: false };
-          const outcome = await actions.onSwitchDefaultAndDisableProvider({
-            profile: switchTarget.profile,
-            disableProviderId: switchTarget.view.id,
-            newProviderId,
-            newModel,
-            confirmExpensive,
-          });
-          if (outcome.ok) {
-            const targetProviderName = (views ?? []).find(
-              (item) => normalizeEndpointId(item.id) === normalizeEndpointId(newProviderId),
-            )?.name ?? newProviderId;
-            actions.onNotify(
-              t('settings.providerSwitchDone', {
-                bot: switchTarget.displayName,
-                model: presentModel(newModel, targetProviderName).name,
-                provider: switchTarget.view.name,
-              }),
-            );
-          }
-          return outcome;
-        }}
+        onConfirm={handleSwitchConfirm}
       />
     </div>
   );

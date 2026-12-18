@@ -29,53 +29,19 @@
 import type { AppState } from '../state/appState.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
-  DEFAULT_CACHE_GATEWAY_ID,
-  type BotDraftState,
-  type CompleteSlashResult,
-  type GatewayInstanceConfig,
-  type GatewayPoolHealthSummary,
-  type GatewayRuntimeSlot,
-  type HermesGatewayClient,
-  type ProfilesConfigureParams,
-  ProfileService,
-  formatModelDisplayName,
-  projectBotRoster,
-  normalizeEndpointId,
-  planBindingToggle,
-  planProviderRemoval,
-  draftForBindingAttach,
-  classifyAttachWrite,
+  DEFAULT_CACHE_GATEWAY_ID, ProfileService, formatModelDisplayName, projectBotRoster,
+  normalizeEndpointId, planBindingToggle, planProviderRemoval, draftForBindingAttach, classifyAttachWrite,
+  type BotDraftState, type CompleteSlashResult, type GatewayInstanceConfig,
+  type GatewayPoolHealthSummary, type GatewayRuntimeSlot, type HermesGatewayClient, type ProfilesConfigureParams,
 } from '@hermes-flux/core';
 import {
-  mountSettingsModal,
-  mountGatewayOnboarding,
-  type GatewayOnboardingMountHandle,
-  type BotDetailTab,
-  type SettingsSectionId,
-  type SettingsSnapshot,
-  type SettingsActions,
-  type BotExitTarget,
-  type StorageWriteFailure,
-  type ToggleProviderAgentResult,
-  type I18nKey,
-  type FontPreferences,
-  type ActivityIndicatorVariant,
-  type ConversationOrgPrefs,
-  type SkinId,
-  applyConversationWidthMode,
-  resolveConversationWidthMode,
-  saveConversationWidthMode,
-  resolveFollowUpMode,
-  saveFollowUpMode,
-  safeSetItem,
-  setLocale,
-  messageKeyForVerdict,
+  mountSettingsModal, mountGatewayOnboarding, applyConversationWidthMode, resolveConversationWidthMode,
+  saveConversationWidthMode, resolveFollowUpMode, saveFollowUpMode, safeSetItem, setLocale, messageKeyForVerdict,
+  type GatewayOnboardingMountHandle, type BotDetailTab, type SettingsSectionId, type SettingsSnapshot,
+  type SettingsActions, type BotExitTarget, type StorageWriteFailure, type ToggleProviderAgentResult,
+  type I18nKey, type FontPreferences, type ActivityIndicatorVariant, type ConversationOrgPrefs, type SkinId,
 } from '@hermes-flux/ui';
-import {
-  reportStorageFailure,
-  resolveBotRoster,
-  resolveProfileAvatarFromState,
-} from './settingsStorageHelpers.js';
+import { reportStorageFailure, resolveBotRoster, resolveProfileAvatarFromState } from './settingsStorageHelpers.js';
 import { createProviderAdminRest } from '../providerAdminRest.js';
 import { createProviderAdminController, planDeleteTarget } from '../providerAdminController.js';
 import { createSettingsController } from '../settingsController.js';
@@ -1346,6 +1312,11 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         getGatewayClient: resolveSettingsClient,
         isConnected: isSettingsGatewayConnected,
         getFallbackProfile: () => gatewayController.getProfileNameForGateway(resolveSelectedGatewayId()),
+        getLiveSessionId: () => {
+          const selectedGw = resolveSelectedGatewayId();
+          const focusedGw = state.activeFocus?.gatewayId || state.activeGatewayId;
+          return !selectedGw || !focusedGw || selectedGw === focusedGw ? state.activeLiveSessionId : '';
+        },
         getActiveBotDetail: () => state.botManagementDetail,
         getSettingsSkills: () => state.settingsSkills,
         getMcpStatus: () => state.settingsMcp.status,

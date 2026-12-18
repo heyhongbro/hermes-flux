@@ -99,6 +99,7 @@ export function MobileMenuRow({
 export interface MobileFloatingBackBarProps {
   title?: string;
   onBack: () => void;
+  backDisabled?: boolean;
   backAriaLabel: string;
   backTestId?: string;
   rightAction?: React.ReactNode;
@@ -107,6 +108,7 @@ export interface MobileFloatingBackBarProps {
 export function MobileFloatingBackBar({
   title,
   onBack,
+  backDisabled = false,
   backAriaLabel,
   backTestId,
   rightAction,
@@ -118,7 +120,10 @@ export function MobileFloatingBackBar({
         className="m-float-circle-btn m-float-back-btn"
         data-testid={backTestId}
         aria-label={backAriaLabel}
-        onClick={onBack}
+        disabled={backDisabled}
+        onClick={() => {
+          if (!backDisabled) onBack();
+        }}
       >
         <ChevronLeft size={20} strokeWidth={2} />
       </button>
@@ -230,6 +235,7 @@ export interface RunMobileMcpRemoveOptions {
   removeServer?: (profile: string, name: string) => Promise<{ ok: boolean; message?: string | null }>;
   notify: (message: string) => void;
   setRemoving: (busy: boolean) => void;
+  shouldCommit?: () => boolean;
   onRemoved: (serverName: string) => void;
 }
 
@@ -239,20 +245,26 @@ export interface RunMobileMcpRemoveOptions {
 export async function runMobileMcpRemove(opts: RunMobileMcpRemoveOptions): Promise<void> {
   if (!opts.targetProfile || !opts.serverName || !opts.removeServer || opts.busy) return;
   const targetName = opts.serverName;
+  const commit = opts.shouldCommit ?? (() => true);
+  let released = false;
   opts.setRemoving(true);
   try {
     const res = await opts.removeServer(opts.targetProfile, targetName);
+    if (!commit()) return;
     if (res.ok) {
+      released = true;
+      opts.setRemoving(false);
       opts.notify(t('bot.mcpRemoved', { name: targetName }));
       opts.onRemoved(targetName);
     } else {
       opts.notify(t('bot.mcpRemoveFailed', { message: res.message || t('settings.loadFailed') }));
     }
   } catch (error) {
+    if (!commit()) return;
     opts.notify(
       t('bot.mcpRemoveFailed', { message: error instanceof Error ? error.message : String(error) }),
     );
   } finally {
-    opts.setRemoving(false);
+    if (!released && commit()) opts.setRemoving(false);
   }
 }

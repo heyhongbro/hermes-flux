@@ -597,6 +597,7 @@ export interface MobileBackNavState {
   settingsSubpage: MobileSettingsSubpage;
   settingsNestedBack?: boolean;
   botSubpage?: MobileBotSubpage;
+  botNestedBack?: boolean;
   automationOverlayOpen?: boolean;
   inspectorReaderOpen: boolean;
 }
@@ -618,6 +619,7 @@ export type MobileBackAction =
   | { handled: true; effect: 'settingsNestedBack' }
   | { handled: true; effect: 'settingsBackToRoot' }
   | { handled: true; effect: 'closeSettings' }
+  | { handled: true; effect: 'botNestedBack' }
   | { handled: true; effect: 'botBackToRoot' }
   | { handled: true; effect: 'closeAutomationOverlay' }
   | { handled: true; effect: 'closeInspectorReader' }
@@ -676,6 +678,9 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
   }
   if (state.homeTab === 'bots') {
     if (state.botSubpage != null) {
+      if (state.botNestedBack) {
+        return { handled: true, effect: 'botNestedBack' };
+      }
       return { handled: true, effect: 'botBackToRoot' };
     }
     return { handled: true, effect: 'switchHomeTab', nextTab: 'chats' };

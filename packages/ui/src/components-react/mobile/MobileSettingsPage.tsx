@@ -153,7 +153,11 @@ export function MobileSettingsPage({
   const [editingProjectName, setEditingProjectName] = React.useState('');
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
-  const [nestedNav, setNestedNav] = React.useState<{ title: string; onBack: () => void } | null>(null);
+  const [nestedNav, setNestedNav] = React.useState<{
+    title: string;
+    onBack: () => void;
+    backDisabled?: boolean;
+  } | null>(null);
   const [resetEpoch, setResetEpoch] = React.useState(0);
   const wasOpenRef = React.useRef(open);
   const createProjectBusyRef = React.useRef(false);
@@ -187,7 +191,7 @@ export function MobileSettingsPage({
     }
   }, [open, subpage, supportsChildNestedNav]);
 
-  const activeNestedNav = React.useMemo(() => {
+  const activeNestedNav: { title: string; onBack: () => void; backDisabled?: boolean } | null = React.useMemo(() => {
     if (!open) return null;
     if (subpage === 'projects' && createProjectOpen) {
       return {
@@ -986,6 +990,7 @@ export function MobileSettingsPage({
     >
       <MobileFloatingBackBar
         title={activeTitle}
+        backDisabled={Boolean(activeNestedNav?.backDisabled)}
         onBack={() => {
           if (activeNestedNav) {
             activeNestedNav.onBack();

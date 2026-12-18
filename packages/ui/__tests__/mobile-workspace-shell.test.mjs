@@ -3080,21 +3080,22 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       subView.rerender();
       clickSwitch(subView.tree, '启用 git-ops');
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.disabledSkills?.includes('sk1')));
+      const clickBack = () => findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-subpage-back')[0]?.props.onClick();
       findAll(subView.tree, (n) => n.props?.className === 'm-bot-cap-row__main')[0]?.props.onClick();
       subView.rerender();
       assert.ok(findAll(subView.tree, (n) => n.props?.['data-skill-detail-dialog'] === 'true')[0]);
+      clickBack(); subView.rerender();
       findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-cap-action')[0]?.props.onClick();
       subView.rerender();
-      findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'search')[0]?.props.onChange({
-        target: { value: 'zzz-unmatched' },
-      });
+      assert.ok(findAll(subView.tree, (n) => n.props?.['data-skill-install-dialog'] === 'true')[0]);
+      clickBack(); subView.rerender();
+      findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'search')[0]?.props.onChange({ target: { value: 'zzz-unmatched' } });
       findAll(subView.tree, (n) => String(n.props?.['data-testid'] ?? '').startsWith('mobile-bot-cap-filter-')).forEach((b) => b.props.onClick());
       subView.rerender();
 
       // toolsets 子页：先二次 rerender 令 useEffect 清空 capQuery 后再切换 Switch
       curSubpage = 'toolsets';
-      subView.rerender();
-      subView.rerender();
+      subView.rerender(); subView.rerender();
       clickSwitch(subView.tree, '开关工具集 Terminal');
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && Array.isArray(patch.enabledToolsets)));
 
@@ -3117,29 +3118,13 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
           },
         },
       };
-      subView.rerender();
-      subView.rerender();
+      subView.rerender(); subView.rerender();
       clickSwitch(subView.tree, '开关 MCP 服务器 fs');
-      curSnapshot = {
-        ...curSnapshot,
-        botManagement: {
-          ...curSnapshot.botManagement,
-          activeDetail: {
-            ...curSnapshot.botManagement.activeDetail,
-            mcpServers: {
-              ...curSnapshot.botManagement.activeDetail.mcpServers,
-              authoritative: false,
-            },
-          },
-        },
-      };
+      curSnapshot = { ...curSnapshot, botManagement: { ...curSnapshot.botManagement, activeDetail: { ...curSnapshot.botManagement.activeDetail, mcpServers: { ...curSnapshot.botManagement.activeDetail.mcpServers, authoritative: false } } } };
       subView.rerender();
       const notifyCountBeforeMcp = log.filter(([k]) => k === 'settings.onNotify').length;
       const testBtn = findAll(subView.tree, (n) => n.props?.['aria-label'] === '测试连通')[0];
-      await testBtn?.props.onClick();
-      await testBtn?.props.onClick();
-      await testBtn?.props.onClick();
-      await testBtn?.props.onClick();
+      await testBtn?.props.onClick(); await testBtn?.props.onClick(); await testBtn?.props.onClick(); await testBtn?.props.onClick();
       subView.rerender();
       const mcpNotifies = log.filter(([k]) => k === 'settings.onNotify').slice(notifyCountBeforeMcp).map(([, msg]) => msg);
       assert.equal(mcpNotifies.length, 8, '4 MCP test probes emit 4 starting + 4 result notifications');
@@ -3151,19 +3136,19 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       );
 
       findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-cap-action')[0]?.props.onClick();
-      const rmTrigger = findAll(subView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
-      assert.ok(rmTrigger, 'MCP remove trigger must exist in MobileBotSubpage');
-      rmTrigger.props.onClick();
       subView.rerender();
+      assert.ok(findAll(subView.tree, (n) => n.props?.['data-mcp-add-dialog'] === 'true')[0]);
+      clickBack(); subView.rerender();
+      let rmTrigger = findAll(subView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
+      assert.ok(rmTrigger, 'MCP remove trigger must exist in MobileBotSubpage');
+      rmTrigger.props.onClick(); subView.rerender();
       let rmDlg = findAll(subView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
       assert.ok(rmDlg, 'McpRemoveConfirmDialog must open in MobileBotSubpage');
-      findAll(rmDlg, (n) => n.type === 'button')[0]?.props.onClick();
-      subView.rerender();
-      rmTrigger.props.onClick();
-      subView.rerender();
+      findAll(rmDlg, (n) => n.type === 'button')[0]?.props.onClick(); subView.rerender();
+      rmTrigger = findAll(subView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
+      rmTrigger?.props.onClick(); subView.rerender();
       rmDlg = findAll(subView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
-      await findAll(rmDlg, (n) => n.type === 'button')[1]?.props.onClick();
-      subView.rerender();
+      await findAll(rmDlg, (n) => n.type === 'button')[1]?.props.onClick(); subView.rerender();
       assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.mcpRemoved', { name: 'mcp1' })));
       assert.equal(findAll(subView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true').length, 0);
 

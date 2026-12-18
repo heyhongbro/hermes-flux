@@ -369,6 +369,9 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
         onResume: () => client?.flushOnResume(),
       });
     }
+    if (typeof document !== 'undefined' && document.documentElement?.dataset) {
+      document.documentElement.dataset.telemetryReady = 'true';
+    }
 
     try {
       const POCtor: unknown = Reflect.get(globalThis, 'PerformanceObserver');
@@ -491,6 +494,9 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
       }
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      if (typeof document !== 'undefined' && document.documentElement?.dataset) {
+        delete document.documentElement.dataset.telemetryReady;
       }
       client?.dispose();
     },

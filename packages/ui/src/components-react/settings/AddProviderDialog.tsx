@@ -25,8 +25,10 @@ import {
   initialFormState,
   type OAuthLoginCoordinator,
 } from './providerDialogLogic.js';
+import { EmptyState } from '../patterns/EmptyState.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
+import { Surface } from '../primitives/Surface.js';
 import { Switch } from '../primitives/Switch.js';
 import type { SettingsActions, SettingsBotRow, SettingsSnapshot } from './settingsModel.js';
 
@@ -39,14 +41,26 @@ export type AddProviderTab = 'subscription' | 'custom';
  *   网关返回的 detail 常含英文原文且混杂传输告警与 401 鉴权失败，
  *   这里拆成「中文结论 + 原始次要信息」两层，保证用户一眼读懂下一步该改地址还是改密钥。
  */
-function ProbeLine({ probe }: { probe: EndpointProbe }): React.ReactElement {
+function ProbeLine({
+  probe,
+  surface = 'raised',
+}: {
+  probe: EndpointProbe;
+  surface?: 'raised' | 'card';
+}): React.ReactElement {
   if (probe.kind === 'ok') {
     return (
-      <div className="rounded-panel surface-raised px-3 py-2">
+      <Surface
+        level={surface}
+        padding="none"
+        bordered={surface === 'card'}
+        specular={surface === 'card'}
+        className="px-3 py-2"
+      >
         <p className="text-caption text-success" role="status">
           {t('settings.providerTestOk', { count: probe.modelCount })}
         </p>
-      </div>
+      </Surface>
     );
   }
   const authFailed =
@@ -59,14 +73,21 @@ function ProbeLine({ probe }: { probe: EndpointProbe }): React.ReactElement {
         : t('settings.customEndpointProbeWarning');
   const tone = probe.kind === 'unreachable' || authFailed ? 'text-destructive' : 'text-warning';
   return (
-    <div className="rounded-panel surface-raised px-3 py-2" role="alert">
+    <Surface
+      level={surface}
+      padding="none"
+      bordered={surface === 'card'}
+      specular={surface === 'card'}
+      role="alert"
+      className="px-3 py-2"
+    >
       <p className={`text-caption ${tone}`}>{headline}</p>
       {probe.message ? (
         <p className="mt-1 text-caption text-muted-foreground">
           {t('settings.providerTestDetailsLine', { message: probe.message })}
         </p>
       ) : null}
-    </div>
+    </Surface>
   );
 }
 
@@ -347,6 +368,8 @@ export function AddProviderDialog({
       {login ? (
         <LoginPanel
           state={login}
+          surface={isPage ? 'card' : 'raised'}
+          density={controlDensity}
           onCancel={() => oauthRef.current?.dispose()}
           onDismiss={() => oauthRef.current?.clear()}
           onSubmitCallback={(code) => { void oauthRef.current?.submitCallback(code); }}
@@ -361,14 +384,29 @@ export function AddProviderDialog({
         state={snapshot.subscriptionCatalog}
         onRetry={actionsRef.current.onReloadProviders}
         emptyLabel={t('settings.addSubscriptionEmpty')}
+        density={controlDensity}
+        surface={isPage ? 'card' : 'none'}
       >
         {(rows) => {
           const available = rows.filter((row) => !row.loggedIn);
           if (available.length === 0) {
-            return <p className="py-6 text-center text-body text-muted-foreground">{t('settings.addSubscriptionEmpty')}</p>;
+            const emptyNode = <EmptyState size="compact" title={t('settings.addSubscriptionEmpty')} />;
+            return isPage ? (
+              <Surface level="card" padding="normal" bordered>
+                {emptyNode}
+              </Surface>
+            ) : (
+              emptyNode
+            );
           }
           return (
-            <div className="flex flex-col rounded-panel surface-raised px-3">
+            <Surface
+              level={isPage ? 'card' : 'raised'}
+              padding="none"
+              bordered={isPage}
+              specular={isPage}
+              className="flex flex-col px-3"
+            >
               {available.map((row) => (
                 <div
                   key={row.id}
@@ -440,7 +478,7 @@ export function AddProviderDialog({
                   )}
                 </div>
               ))}
-            </div>
+            </Surface>
           );
         }}
       </LoadBoundary>
@@ -553,7 +591,9 @@ export function AddProviderDialog({
         </div>
       </SettingField>
 
-      {form.probe && form.probe.kind !== 'ok' ? <ProbeLine probe={form.probe} /> : null}
+      {form.probe && form.probe.kind !== 'ok' ? (
+        <ProbeLine probe={form.probe} surface={isPage ? 'card' : 'raised'} />
+      ) : null}
 
       <SettingField
         label={t('settings.customEndpointModel')}
@@ -591,13 +631,19 @@ export function AddProviderDialog({
               })}
             </span>
           </div>
-          <div className="rounded-panel surface-raised px-3 py-2">
+          <Surface
+            level={isPage ? 'card' : 'raised'}
+            padding="none"
+            bordered={isPage}
+            specular={isPage}
+            className="px-3 py-2"
+          >
             <FanOutMemberList
               bots={bots}
               selected={form.selectedProfiles}
               onToggle={(profile) => dispatch({ type: 'toggleProfile', profile })}
             />
-          </div>
+          </Surface>
           {form.selectedProfiles.length === 0 ? (
             <p className="text-caption text-warning" role="alert">
               {t('settings.customEndpointApplyToEmpty')}
@@ -607,7 +653,13 @@ export function AddProviderDialog({
       ) : null}
 
       {!isEditing ? (
-        <div className="flex items-center justify-between gap-3 rounded-panel surface-raised px-3 py-2">
+        <Surface
+          level={isPage ? 'card' : 'raised'}
+          padding="none"
+          bordered={isPage}
+          specular={isPage}
+          className="flex items-center justify-between gap-3 px-3 py-2"
+        >
           <label
             htmlFor="custom-endpoint-make-default"
             className="cursor-pointer text-body text-foreground"
@@ -622,7 +674,7 @@ export function AddProviderDialog({
             disabled={disabled}
             onCheckedChange={(checked) => dispatch({ type: 'setMakeDefault', makeDefault: checked })}
           />
-        </div>
+        </Surface>
       ) : null}
     </div>
   );

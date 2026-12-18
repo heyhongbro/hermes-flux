@@ -736,3 +736,52 @@ test('reduceMobileBackAction prioritizes settingsNestedBack inside open settings
     effect: 'settingsBackToRoot',
   });
 });
+
+test('TC-L2-NAV-01 · reduceMobileBackAction 优先响应 Bot 嵌套全屏子页返回并保持高层栈优先顺序', () => {
+  const base = {
+    homeTab: 'bots',
+    composerExpanded: false,
+    drawerOpen: false,
+    newChatOpen: false,
+    newChatStep: 'compose',
+    searchOpen: false,
+    hubMenuOpen: false,
+    modelPickerOpen: false,
+    approvalPickerOpen: false,
+    projectPickerOpen: false,
+    botWizardOpen: false,
+    hasExpandedInteractiveDock: false,
+    automationOverlayOpen: false,
+    settingsOpen: false,
+    settingsSubpage: null,
+    settingsNestedBack: false,
+    botSubpage: 'mcp',
+    botNestedBack: true,
+    inspectorReaderOpen: false,
+  };
+
+  assert.deepEqual(reduceMobileBackAction(base), {
+    handled: true,
+    effect: 'botNestedBack',
+  });
+  assert.deepEqual(reduceMobileBackAction({ ...base, botNestedBack: false }), {
+    handled: true,
+    effect: 'botBackToRoot',
+  });
+  assert.deepEqual(reduceMobileBackAction({ ...base, botSubpage: null }), {
+    handled: true,
+    effect: 'switchHomeTab',
+    nextTab: 'chats',
+  });
+
+  // 高优先级遮罩（settingsOpen / botWizardOpen）与 botNestedBack 并存时保持原有优先序
+  assert.deepEqual(
+    reduceMobileBackAction({ ...base, settingsOpen: true, settingsSubpage: null }),
+    { handled: true, effect: 'closeSettings' },
+  );
+  assert.deepEqual(reduceMobileBackAction({ ...base, botWizardOpen: true }), {
+    handled: true,
+    effect: 'closeBotWizard',
+  });
+});
+
