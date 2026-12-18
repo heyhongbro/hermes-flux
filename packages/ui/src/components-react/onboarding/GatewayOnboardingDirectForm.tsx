@@ -4,43 +4,41 @@ import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
-import { Select, type SelectGroup } from '../primitives/Select.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 
-type GatewayProtocol = 'http://' | 'https://';
+export type DirectUrlErrorKey = 'gateway.urlRequired' | 'settings.onboardDirectUrlSchemeError';
 
-const PROTOCOL_GROUPS: readonly SelectGroup[] = [
-  {
-    label: '',
-    options: [
-      { value: 'http://', label: 'http://' },
-      { value: 'https://', label: 'https://' },
-    ],
-  },
-];
-
-function splitGatewayUrl(rawUrl: string): { protocol: GatewayProtocol; host: string } {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) {
-    return { protocol: 'http://', host: '127.0.0.1:9119' };
+function isValidHttpUrl(candidate: string): boolean {
+  if (!/^https?:\/\/[^/\s?#]/i.test(candidate) || /\s/.test(candidate)) {
+    return false;
   }
-  if (/^https:\/\//i.test(trimmed)) {
-    return { protocol: 'https://', host: trimmed.replace(/^https:\/\//i, '') };
+  try {
+    const parsed = new URL(candidate);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  // gate-degrade: invalid URL syntax falls back to scheme validation error
+  } catch {
+    return false;
   }
-  if (/^http:\/\//i.test(trimmed)) {
-    return { protocol: 'http://', host: trimmed.replace(/^http:\/\//i, '') };
-  }
-  return { protocol: 'http://', host: trimmed };
 }
 
-function buildCombinedGatewayUrl(protocol: GatewayProtocol, rawHost: string): string {
-  const trimmed = rawHost.trim();
-  if (!trimmed) return '';
-  if (/^(https?|wss?):\/\//i.test(trimmed)) {
-    const ws = detectWebsocketScheme(trimmed);
-    return ws ? convertWsToHttpUrl(trimmed) : trimmed;
+export function parseDirectGatewayUrl(rawUrl: string):
+  | { ok: true; url: string; convertedFromWs: boolean }
+  | { ok: false; errorKey: DirectUrlErrorKey } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: false, errorKey: 'gateway.urlRequired' };
   }
-  return `${protocol}${trimmed}`;
+  if (detectWebsocketScheme(trimmed)) {
+    const converted = convertWsToHttpUrl(trimmed);
+    if (!isValidHttpUrl(converted)) {
+      return { ok: false, errorKey: 'settings.onboardDirectUrlSchemeError' };
+    }
+    return { ok: true, url: converted, convertedFromWs: true };
+  }
+  if (!isValidHttpUrl(trimmed)) {
+    return { ok: false, errorKey: 'settings.onboardDirectUrlSchemeError' };
+  }
+  return { ok: true, url: trimmed, convertedFromWs: false };
 }
 
 export interface GatewayOnboardingDirectFormProps {
@@ -59,60 +57,71 @@ export function GatewayOnboardingDirectForm({
   compact = false,
   submitVariant = 'secondary',
 }: GatewayOnboardingDirectFormProps): React.ReactElement {
-  const initial = splitGatewayUrl(snapshot.gateway.url);
-  const [protocol, setProtocol] = React.useState<GatewayProtocol>(initial.protocol);
-  const [host, setHost] = React.useState(initial.host);
+  const [url, setUrl] = React.useState(() => snapshot.gateway.url.trim());
   const [username, setUsername] = React.useState(snapshot.gateway.username || '');
   const [password, setPassword] = React.useState('');
   const [customName, setCustomName] = React.useState('');
   const [connecting, setConnecting] = React.useState(false);
-  const [feedbackMsg, setFeedbackMsg] = React.useState<string | null>(
+  const [validationErrorKey, setValidationErrorKey] = React.useState<DirectUrlErrorKey | null>(null);
+  const [serverError, setServerError] = React.useState<string | null>(
     snapshot.gateway.test?.ok === false && snapshot.gateway.test?.message
       ? snapshot.gateway.test.message
       : null,
   );
 
-  const wsScheme = detectWebsocketScheme(host);
-  const targetScheme: GatewayProtocol = wsScheme === 'wss' ? 'https://' : 'http://';
+  const wsScheme = detectWebsocketScheme(url);
+  const targetScheme = wsScheme === 'wss' ? 'https://' : 'http://';
   const profileName = snapshot.gateway.profileName || 'default';
   const isBusy = connecting || snapshot.gateway.status === 'connecting';
+  const density = compact ? 'mobile' : 'desktop';
+  const feedbackMsg = validationErrorKey ? t(validationErrorKey) : serverError;
 
   const handleConvertWs = (): void => {
-    const converted = convertWsToHttpUrl(host.trim());
-    const parsed = splitGatewayUrl(converted);
-    setProtocol(parsed.protocol);
-    setHost(parsed.host);
+    const converted = convertWsToHttpUrl(url.trim());
+    setUrl(converted);
+    setValidationErrorKey(null);
+    setServerError(null);
   };
 
   const handleConnect = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
-    const fullUrl = buildCombinedGatewayUrl(protocol, host);
-    if (!fullUrl) {
-      setFeedbackMsg(t('gateway.urlRequired'));
+    if (isBusy) return;
+
+    const parsed = parseDirectGatewayUrl(url);
+    if (!parsed.ok) {
+      setValidationErrorKey(parsed.errorKey);
+      setServerError(null);
       return;
     }
-    if (wsScheme) {
-      handleConvertWs();
+
+    if (parsed.convertedFromWs) {
+      setUrl(parsed.url);
     }
+
     setConnecting(true);
-    setFeedbackMsg(null);
+    setValidationErrorKey(null);
+    setServerError(null);
     try {
       if (actions.onAddGateway) {
         const added = await actions.onAddGateway({
           name: customName.trim(),
-          url: fullUrl,
+          url: parsed.url,
           username: username.trim(),
           password,
           profileName,
           enabled: true,
         });
         if (!added.ok) {
-          setFeedbackMsg(added.message || t('settings.cloudActionFailed'));
+          setServerError(added.message || t('settings.cloudActionFailed'));
           return;
         }
       } else {
-        actions.onConnectGateway({ url: fullUrl, username: username.trim(), password, profileName });
+        actions.onConnectGateway({ url: parsed.url, username: username.trim(), password, profileName });
       }
+    // gate-degrade: surface rejected connection attempt in inline feedback banner
+    } catch (err) {
+      const msg = err instanceof Error && err.message.trim() ? err.message : t('settings.cloudActionFailed');
+      setServerError(msg);
     } finally {
       setConnecting(false);
     }
@@ -129,29 +138,25 @@ export function GatewayOnboardingDirectForm({
           <label className="text-aux font-medium text-secondary-foreground" htmlFor="hf-onboard-direct-host">
             {t('settings.onboardDirectUrlLabel')}
           </label>
-          <div className="hf-onboard-url-combo" data-compact={compact ? 'true' : 'false'}>
-            <Select
-              variant="ghost"
-              size="sm"
-              value={protocol}
-              groups={PROTOCOL_GROUPS}
-              ariaLabel={t('settings.onboardDirectUrlLabel')}
-              data-testid="onboard-direct-proto"
-              className="hf-onboard-url-proto h-full w-auto shrink-0 rounded-none px-3 font-code text-body focus-visible:ring-0"
-              contentClassName="w-32"
-              onChange={(next) => setProtocol(next === 'https://' ? 'https://' : 'http://')}
-            />
-            <Input
-              id="hf-onboard-direct-host"
-              variant="ghost"
-              type="text"
-              className="hf-onboard-url-host"
-              data-testid="onboard-direct-host"
-              value={host}
-              placeholder={t('settings.onboardDirectHostPlaceholder')}
-              onChange={(e) => setHost(e.target.value)}
-            />
-          </div>
+          <Input
+            id="hf-onboard-direct-host"
+            type="text"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            density={density}
+            className="font-code"
+            data-testid="onboard-direct-host"
+            aria-invalid={validationErrorKey ? 'true' : undefined}
+            value={url}
+            placeholder={t('settings.onboardDirectHostPlaceholder')}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              if (validationErrorKey) setValidationErrorKey(null);
+              if (serverError) setServerError(null);
+            }}
+          />
           <p className="text-caption text-muted-foreground">{t('settings.onboardDirectUrlHint')}</p>
           {wsScheme ? (
             <div
@@ -163,6 +168,7 @@ export function GatewayOnboardingDirectForm({
                 type="button"
                 variant="secondary"
                 size="xs"
+                density={density}
                 data-testid="onboard-convert-ws-btn"
                 onClick={handleConvertWs}
               >
@@ -179,11 +185,14 @@ export function GatewayOnboardingDirectForm({
             </label>
             <Input
               id="hf-onboard-direct-user"
-              className={compact ? 'h-11' : undefined}
+              density={density}
               value={username}
               placeholder={t('settings.onboardDirectUserPlaceholder')}
               data-testid="onboard-direct-user"
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (serverError) setServerError(null);
+              }}
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -192,12 +201,15 @@ export function GatewayOnboardingDirectForm({
             </label>
             <Input
               id="hf-onboard-direct-pass"
-              className={compact ? 'h-11' : undefined}
+              density={density}
               type="password"
               value={password}
               placeholder={t('settings.onboardDirectPassPlaceholder')}
               data-testid="onboard-direct-pass"
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (serverError) setServerError(null);
+              }}
             />
           </div>
         </div>
@@ -208,20 +220,24 @@ export function GatewayOnboardingDirectForm({
           </label>
           <Input
             id="hf-onboard-direct-name"
-            className={compact ? 'h-11' : undefined}
+            density={density}
             value={customName}
             placeholder={t('settings.onboardDirectCustomNamePlaceholder')}
             data-testid="onboard-direct-name"
-            onChange={(e) => setCustomName(e.target.value)}
+            onChange={(e) => {
+              setCustomName(e.target.value);
+              if (serverError) setServerError(null);
+            }}
           />
         </div>
 
         {feedbackMsg ? (
           <div
+            role="alert"
             className="flex items-center gap-2 rounded-card border border-border-subtle bg-card px-3 py-2 text-aux text-warning"
             data-testid="onboard-direct-feedback"
           >
-            <Info size={14} aria-hidden="true" />
+            <Info size={14} className="shrink-0" aria-hidden="true" />
             <span>{feedbackMsg}</span>
           </div>
         ) : null}
@@ -232,7 +248,8 @@ export function GatewayOnboardingDirectForm({
           type="submit"
           variant={submitVariant}
           size="lg"
-          className={`w-full${compact ? ' h-11' : ''}${
+          density={density}
+          className={`w-full${
             submitVariant === 'default' ? ' hf-onboard-direct-submit' : ' hf-onboard-direct-secondary'
           }`}
           disabled={isBusy}

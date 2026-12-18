@@ -544,7 +544,7 @@ async function main() {
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
       };
-      setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`127.0.0.1:${gwPort}`)});
+      setVal('[data-testid="onboard-direct-host"]', ${JSON.stringify(`http://127.0.0.1:${gwPort}`)});
       setVal('[data-testid="onboard-direct-user"]', ${JSON.stringify(gw.username)});
       setVal('[data-testid="onboard-direct-pass"]', ${JSON.stringify(gw.password)});
     })()`);

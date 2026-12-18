@@ -51,6 +51,13 @@ export type SessionEnterSettleProbe = (
   authoritativeReady?: boolean
 ) => void;
 
+export interface DesktopOnboardingChromeCallbacks {
+  readonly onOpenSettings: () => void;
+  readonly onMinimize?: () => void;
+  readonly onMaximize?: () => void;
+  readonly onClose?: () => void;
+}
+
 export interface RenderCoordinatorDeps {
   getState: () => AppState;
   messageWindowManager: MessageWindowManager;
@@ -104,7 +111,7 @@ export interface RenderCoordinatorDeps {
 
   // 设置中心、引导流程与自动化看板
   syncReactSettings: () => void;
-  syncReactOnboarding?: () => void;
+  syncReactOnboarding?: (chrome?: DesktopOnboardingChromeCallbacks | null) => void;
   syncReactAutomation?: () => void;
   syncReactArtifacts?: () => void;
   syncReactInputDock?: (visible: boolean, options?: { hasDraft?: boolean; force?: boolean }) => boolean;

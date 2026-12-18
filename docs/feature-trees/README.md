@@ -15,5 +15,7 @@
 
 | 领域 | 文档 | 覆盖范围（Desktop + Mobile） | 关联 CI 工作流 |
 | :--- | :--- | :--- | :--- |
+| 首次接入引导与直连地址表单 | [onboarding.md](./onboarding.md) | 桌面端全屏覆盖式引导外壳（隐藏工作区、50/50 通栏铺满、右上角低调设置按钮、Windows 窗控）、直连完整 `http://`/`https://` 地址单框校验与错误提示、移动端 Tab 引导复用 | `ci-gates-and-unit.yml`, `e2e-common.yml` (`playwright-l3`, `real-hermes-gateway-l3`) |
 | 提示词输入框与审批弹框 | [composer-and-approvals.md](./composer-and-approvals.md) | 桌面/移动提示词输入框（斜杠命令全量、斜杠技能、`@` 文件与智能体引用）、审批策略切换器、审批停靠弹框（`approval` / `group_action` / `rpc_confirm` / 后台提醒胶囊 / 真实 Docker Gateway 危险命令拦截） | `e2e-common.yml` (`playwright-l3`, `real-hermes-gateway-l3`) |
 | 全量客户端按钮 CRUD 巡检清单 | [`../testing/client-e2e-crud-checklist.md`](../testing/client-e2e-crud-checklist.md) | 入职引导、设置 10 大分区、提供商 OAuth/自定义端点、定时任务与蓝图、左轨会话/文件夹/群聊 CRUD | `e2e-common.yml`, `e2e-os-shells.yml` |
+

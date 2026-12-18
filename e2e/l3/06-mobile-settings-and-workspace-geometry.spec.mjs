@@ -15,7 +15,7 @@ async function connectMobileDirectGateway(page, baseUrl, gw) {
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
   await page.getByTestId('onboard-mobile-tab-direct').click();
   await expect(page.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
-  await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+  await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
   await page.getByTestId('onboard-direct-user').fill(gw.username);
   await page.getByTestId('onboard-direct-pass').fill(gw.password);
   await page.getByTestId('onboard-connect-btn').click();

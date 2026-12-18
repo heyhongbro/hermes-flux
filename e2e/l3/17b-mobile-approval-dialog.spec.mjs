@@ -12,7 +12,7 @@ async function connectMobileDirect(page, baseUrl, gw) {
   await page.goto(`${baseUrl}/?shell=mobile&reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('onboard-mobile-tab-direct').click();
-  await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+  await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
   await page.getByTestId('onboard-direct-user').fill(gw.username);
   await page.getByTestId('onboard-direct-pass').fill(gw.password);
   await page.getByTestId('onboard-connect-btn').click();

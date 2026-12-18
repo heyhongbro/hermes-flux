@@ -1048,6 +1048,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           </div><!-- /.flux-main-block -->
         </div>
 
+        <div id="react-desktop-onboarding-host" style="display: contents;"></div>
+
         <div id="react-settings-host" style="display: contents;"></div>
 
         <div id="react-newchat-host" data-flux-island style="display: contents;"></div>
@@ -1234,7 +1236,12 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
     }
 
-    deps.syncReactOnboarding?.();
+    deps.syncReactOnboarding?.({
+      onOpenSettings: openDesktopSettings,
+      onMinimize: () => deps.onMinimizeWindow?.(),
+      onMaximize: () => { void deps.onMaximizeWindow?.().then(() => render()); },
+      onClose: () => deps.onCloseWindow?.(),
+    });
     deps.bindEvents();
 
     if (!activeMobile) {
@@ -1354,6 +1361,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
     desktopLightboxController.dispose();
     deps.syncReactInputDock?.(false);
+    deps.syncReactOnboarding?.(null);
     deps.clearDeliverables?.();
     updateReactRightPod = null;
     reactRightPodHost = null;

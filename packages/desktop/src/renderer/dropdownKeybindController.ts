@@ -390,13 +390,17 @@ export function createDropdownKeybindController(
     const handleKeydown = (event: Event): void => {
       const e = event as KeyboardEvent;
       const state = deps.getState();
+      const onboardingActive =
+        typeof document !== 'undefined' && document.documentElement?.dataset?.desktopOnboarding === 'true';
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
+        if (onboardingActive) return;
         state.leftRailCollapsed = !state.leftRailCollapsed;
         deps.render();
       }
       if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
         e.preventDefault();
+        if (onboardingActive) return;
         if (deps.onToggleInspector) {
           deps.onToggleInspector();
         } else {

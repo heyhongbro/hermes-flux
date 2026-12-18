@@ -374,7 +374,7 @@ async function connectDirectInUi(page, liveUrl, harness, { mobile = false } = {}
     await smoothClick(page, page.getByTestId('onboard-mobile-tab-direct'));
     await page.getByTestId('onboard-mobile-direct-screen').waitFor({ state: 'visible', timeout: 10_000 });
   }
-  await smoothFill(page, page.getByTestId('onboard-direct-host'), harness.gatewayUrl.replace(/^https?:\/\//, ''));
+  await smoothFill(page, page.getByTestId('onboard-direct-host'), harness.gatewayUrl);
   await smoothFill(page, page.getByTestId('onboard-direct-user'), harness.username);
   await smoothFill(page, page.getByTestId('onboard-direct-pass'), harness.password);
   await smoothClick(page, page.getByTestId('onboard-connect-btn'));

@@ -45,7 +45,7 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
 
       // Connect direct gateway -> onboarding closes -> still NO consent modal; default-on startup ping delivers after 20s
-      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill(gw.password);
       await page.getByTestId('onboard-connect-btn').click();
@@ -146,7 +146,7 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await page.goto(`${live.baseUrl}/?shell=mobile&reset=1`);
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
       await page.getByTestId('onboard-mobile-tab-direct').click();
-      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill(gw.password);
       await page.getByTestId('onboard-connect-btn').click();
@@ -218,7 +218,7 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await page.goto(`${live.baseUrl}/?shell=mobile&reset=1`);
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
       await page.getByTestId('onboard-mobile-tab-direct').click();
-      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl.replace(/^https?:\/\//, ''));
+      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill(gw.password);
       await page.getByTestId('onboard-connect-btn').click();

@@ -1287,10 +1287,11 @@ test('OnboardingPluginWizardStep and OnboardingGatewayLoginStep cover remaining 
 /* ============================================================================
  * 5. GatewayOnboardingDirectForm & GatewayOnboardingFlow remaining branches
  * ============================================================================ */
-test('GatewayOnboardingDirectForm covers https/plain split, wss conversion, empty url, test failure msg & addGateway fallbacks', async () => {
+test('GatewayOnboardingDirectForm covers initial url preservation, wss conversion, malformed ws rejection, addGateway catch & mount options', async () => {
   setLocale('zh-CN');
   const connectCalls = [];
   let addResult = { ok: false };
+  let addShouldThrow = false;
   let withAddAction = true;
 
   const driver = createReactHookDriver();
@@ -1298,7 +1299,7 @@ test('GatewayOnboardingDirectForm covers https/plain split, wss conversion, empt
     React.createElement(GatewayOnboardingDirectForm, {
       snapshot: makeSnapshot({
         gateway: {
-          url: 'https://gw.example.com:9119',
+          url: '  https://gw.example.com:9119  ',
           username: 'u1',
           hasStoredPassword: false,
           profileName: '',
@@ -1308,7 +1309,12 @@ test('GatewayOnboardingDirectForm covers https/plain split, wss conversion, empt
         },
       }),
       actions: makeActions({
-        onAddGateway: withAddAction ? async () => addResult : undefined,
+        onAddGateway: withAddAction
+          ? async () => {
+              if (addShouldThrow) throw new Error('Network unreachable');
+              return addResult;
+            }
+          : undefined,
         onConnectGateway: (d) => connectCalls.push(d),
       }),
       compact: true,
@@ -1316,26 +1322,46 @@ test('GatewayOnboardingDirectForm covers https/plain split, wss conversion, empt
     }),
   );
   try {
-    // Initial feedback message from snapshot.gateway.test (lines 70-71)
+    assert.equal(findByTestId(mounted.tree, 'onboard-direct-host').props.value, 'https://gw.example.com:9119');
+    assert.equal(findByTestId(mounted.tree, 'onboard-direct-proto'), null);
+    assert.equal(findAll(mounted.tree, (n) => n.props?.['data-atom'] === 'select' || n.type === 'select').length, 0);
+
+    // Initial feedback message from snapshot.gateway.test
     assert.ok(findByTestId(mounted.tree, 'onboard-direct-feedback'));
 
-    // Change protocol select & clear host -> empty url error (line 90)
-    const protoGroup = findAll(mounted.tree, (n) => typeof n.props?.onValueChange === 'function')[0];
-    if (protoGroup) {
-      protoGroup.props.onValueChange('https://');
-      protoGroup.props.onValueChange('http://');
-    }
+    // Empty url error
     findByTestId(mounted.tree, 'onboard-direct-host').props.onChange({ target: { value: '' } });
     mounted.rerender();
+    assert.equal(findByTestId(mounted.tree, 'onboard-direct-feedback'), null);
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
     mounted.rerender();
     assert.ok(findByTestId(mounted.tree, 'onboard-direct-feedback'));
 
-    // Enter wss:// host and submit directly without clicking convert button (lines 39, 76, 94, 109)
-    findByTestId(mounted.tree, 'onboard-direct-host').props.onChange({ target: { value: 'wss://gw.example.com:9119' } });
+    // Malformed ws:// / wss:// (no host) must reject without rewriting to 'http://'
+    for (const badWs of ['ws://', 'wss://']) {
+      findByTestId(mounted.tree, 'onboard-direct-host').props.onChange({ target: { value: badWs } });
+      mounted.rerender();
+      await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
+      mounted.rerender();
+      assert.equal(findByTestId(mounted.tree, 'onboard-direct-host').props.value, badWs);
+      assert.ok(findByTestId(mounted.tree, 'onboard-direct-feedback'));
+    }
+
+    // Enter wss:// host and submit directly -> auto converts and refills input with https://
+    findByTestId(mounted.tree, 'onboard-direct-host').props.onChange({ target: { value: 'WSS://gw.example.com:9119' } });
     mounted.rerender();
+    assert.match(findByTestId(mounted.tree, 'onboard-convert-ws-btn').props.className, /\bmin-h-11\b/);
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
     mounted.rerender();
+    assert.equal(findByTestId(mounted.tree, 'onboard-direct-host').props.value, 'https://gw.example.com:9119');
+    assert.ok(findByTestId(mounted.tree, 'onboard-direct-feedback'));
+
+    // Rejected onAddGateway promise surfaces feedback instead of throwing unhandled rejection
+    addShouldThrow = true;
+    await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
+    mounted.rerender();
+    assert.ok(collectText(findByTestId(mounted.tree, 'onboard-direct-feedback')).join('').includes('Network unreachable'));
+    addShouldThrow = false;
 
     // onAddGateway ok handles connection itself -> no duplicate onConnectGateway
     addResult = { ok: true };
@@ -1347,19 +1373,24 @@ test('GatewayOnboardingDirectForm covers https/plain split, wss conversion, empt
     mounted.rerender();
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
     assert.equal(connectCalls.length, 1);
+    assert.equal(connectCalls[0].url, 'https://gw.example.com:9119');
   } finally {
     mounted.unmount();
   }
 
-  // Plain host without scheme in splitGatewayUrl (line 33)
+  // Legacy plain host in snapshot.gateway.url is preserved in input and rejected until scheme is added
   const plainDriver = createReactHookDriver();
   const plainMount = plainDriver.mount(() =>
     React.createElement(GatewayOnboardingDirectForm, {
       snapshot: makeSnapshot({ gateway: { url: '10.0.0.5:9119', username: '', hasStoredPassword: false, profileName: 'work', status: 'disconnected', latencyMs: 0 } }),
-      actions: makeActions(),
+      actions: makeActions({ onConnectGateway: (d) => connectCalls.push(d) }),
     }),
   );
   assert.equal(findByTestId(plainMount.tree, 'onboard-direct-host').props.value, '10.0.0.5:9119');
+  await findForm(plainMount.tree).props.onSubmit({ preventDefault: () => {} });
+  plainMount.rerender();
+  assert.ok(findByTestId(plainMount.tree, 'onboard-direct-feedback'));
+  assert.equal(connectCalls.length, 1);
   plainMount.unmount();
 });
 
