@@ -645,6 +645,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
             connectionStatus={props.connectionStatus}
             gateways={props.gateways}
             appUpdate={props.appUpdate}
+            pluginUpdateSummary={props.pluginUpdateSummary}
             onOpenSettings={props.onOpenSettings}
             onDownloadUpdate={props.onDownloadUpdate}
             onInstallUpdate={props.onInstallUpdate}
@@ -652,6 +653,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
             onReconnectGateway={props.onReconnectGateway}
             onDisconnectGateway={props.onDisconnectGateway}
             onManageGateways={props.onManageGateways}
+            onManageGatewayPluginUpdate={props.onManageGatewayPluginUpdate}
           />
         </div>
       )}

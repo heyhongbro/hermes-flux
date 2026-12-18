@@ -276,6 +276,8 @@ export const zhMobile = {
   'mobile.settings.projectsDelete': '删除',
   'mobile.settings.projectsEmpty': '暂无已配置项目',
 
+  'mobile.settings.gatewayPluginBadge': '可更新插件',
+  'mobile.settings.gatewayPluginCountBadge': '{count} 个插件可更新',
   'mobile.botHub.prevBotAria': '切换到上一个智能体',
   'mobile.botHub.nextBotAria': '切换到下一个智能体',
   'mobile.common.close': '关闭',
@@ -552,6 +554,8 @@ export const enMobile = {
   'mobile.settings.projectsDelete': 'Delete',
   'mobile.settings.projectsEmpty': 'No projects configured',
 
+  'mobile.settings.gatewayPluginBadge': 'Plugin Update',
+  'mobile.settings.gatewayPluginCountBadge': '{count} plugin updates',
   'mobile.botHub.prevBotAria': 'Switch to previous bot',
   'mobile.botHub.nextBotAria': 'Switch to next bot',
   'mobile.common.close': 'Close',

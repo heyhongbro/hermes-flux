@@ -1097,6 +1097,7 @@ export class HermesGatewayClient {
     'image.attach_bytes': 120_000,
     'pdf.attach': 120_000,
     'groups.attachment.upload': 120_000,
+    'plugins.manage': 120_000,
   };
 
   private static readonly BULK_TRANSFER_METHODS: ReadonlySet<string> = new Set([

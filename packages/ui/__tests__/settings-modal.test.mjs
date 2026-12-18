@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2622,6 +2622,7 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
     readSettingsSource('GeneralSettingsPanel.tsx'),
     readSettingsSource('PrivacyDiagnosticsPanel.tsx'),
     readSettingsSource('GatewaySettingsPanel.tsx'),
+    readSettingsSource('GatewayManageSubpage.tsx'),
     readSettingsSource('CloudSettingsPanel.tsx'),
     readSettingsSource('BotManagerView.tsx'),
     readSettingsSource('ProvidersAdminPanel.tsx'),

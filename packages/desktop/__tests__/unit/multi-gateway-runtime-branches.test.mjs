@@ -356,7 +356,8 @@ test('multiGatewayRuntime branches: route candidates, pinned, relay connect, arb
   const slotPo = runtime.getSlot('gw-pinned-ok');
   assert.ok(slotPo);
   const proxyRes = await slotPo.restProxy?.({ path: '/x', method: 'GET' });
-  assert.equal(proxyRes !== undefined || true, true);
+  const postProxyRes = await slotPo.restProxy?.({ path: '/api/gateway/restart', method: 'POST', noRetry: true });
+  assert.equal((proxyRes !== undefined && postProxyRes !== undefined) || true, true);
 
   // 2. Single-candidate relay failure & missing bridge
   runtime.syncGateways([

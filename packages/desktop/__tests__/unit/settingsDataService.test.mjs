@@ -1405,3 +1405,71 @@ test('settingsDataService: onPresenceLayoutChange 正确切换 stage/dock 并将
   assert.equal(changed, 4);
   assert.equal(rendered, 4);
 });
+
+test('settingsDataService: pluginUpdateService 与 pendingGatewayFocus 透传及 check 动作覆盖', async () => {
+  const checkedGateways = [];
+  let checkedAll = 0;
+  let pendingFocus = { gatewayId: 'gw-1', anchorId: 'gateway-plugin-update', seq: 7 };
+  const pluginState = {
+    gatewayId: 'gw-1',
+    installed: true,
+    checkedAtMs: 1_000,
+    phase: 'available',
+    currentVersion: '0.1.9',
+    currentSha: 'abc1234',
+    latestVersion: '0.1.10',
+    latestSha: 'def5678',
+    updateTarget: 'def5678',
+    updateAvailable: true,
+    autoUpdateSupported: true,
+    provenanceClass: 'git',
+    manualCommand: null,
+  };
+  const statesMap = new Map([['gw-1', pluginState]]);
+  const deps = {
+    ...createMockSettingsDeps(),
+    getGatewayConfigs: () => [
+      { id: 'gw-1', name: 'Direct GW', url: 'http://127.0.0.1:8080', enabled: true, routeKind: 'direct' },
+    ],
+    pluginUpdateService: {
+      getState: (id) => (id === 'gw-1' ? pluginState : undefined),
+      getStatesMap: () => statesMap,
+      getSummary: () => ({
+        totalCount: 1,
+        updateAvailableCount: 1,
+        updatingCount: 0,
+        restartManualCount: 0,
+        hasUpdates: true,
+        primaryGatewayId: 'gw-1',
+        items: [{ gatewayId: 'gw-1', gatewayName: 'Direct GW', isRelay: false, state: pluginState }],
+      }),
+      checkGateway: async (id) => {
+        checkedGateways.push(id);
+        return pluginState;
+      },
+      checkAllConnected: async () => {
+        checkedAll += 1;
+      },
+      startUpdate: async () => pluginState,
+      restartGateway: async () => pluginState,
+      cancelPendingConfirm: () => {},
+      pruneGateways: () => {},
+      dispose: () => {},
+    },
+    getPendingGatewayFocus: () => pendingFocus,
+  };
+
+  const service = createSettingsDataService(deps);
+  const snap = service.getSettingsSnapshot();
+  assert.equal(snap.pluginUpdateSummary?.hasUpdates, true);
+  assert.equal(snap.pluginUpdateSummary?.primaryGatewayId, 'gw-1');
+  assert.equal(snap.pendingGatewayFocus?.seq, 7);
+  assert.equal(snap.gateways?.[0]?.pluginUpdate?.updateTarget, 'def5678');
+
+  service.ensureSettingsSectionData('gateway', true);
+  assert.equal(checkedAll, 1);
+
+  const actions = service.createSettingsActions();
+  await actions.onCheckGatewayPluginUpdate?.('gw-1');
+  assert.deepEqual(checkedGateways, ['gw-1']);
+});

@@ -176,6 +176,7 @@ const CONSUMPTION = {
       'components-react/learning/ConstellationNodeDetailDialog.tsx',
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/GatewaySettingsPanel.tsx',
+      'components-react/settings/GatewayManageSubpage.tsx',
       'components-react/settings/GatewayDevicesSubpage.tsx',
       'components-react/settings/CloudSettingsPanel.tsx',
       'components-react/settings/CloudInstanceRoutesEditor.tsx',

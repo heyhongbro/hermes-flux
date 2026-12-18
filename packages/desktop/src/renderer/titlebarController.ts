@@ -24,6 +24,7 @@ import {
   resolveTitlebarTitle,
   resolveTitlebarAvatar,
   resolveTitlebarConnectionStatus,
+  type GatewayPluginUpdateSummary,
 } from '@hermes-flux/core';
 import {
   getTitlebarSnapshot as createTitlebarSnapshot,
@@ -32,6 +33,7 @@ import {
   type TitlebarSnapshot,
   type I18nKey,
 } from '@hermes-flux/ui';
+import { attachPluginUpdatesToTitlebarGateways } from './services/pluginUpdateSummaryHelper.js';
 import type { AppState } from './state/appState.js';
 import type { HermesDesktopBridge } from '../preload/index.js';
 
@@ -41,6 +43,7 @@ export interface TitlebarControllerDeps {
   getDesktopApi: () => HermesDesktopBridge | undefined;
   t: (key: I18nKey) => string;
   getRunningSubagentCount?: () => number;
+  getPluginUpdateSummary?: () => GatewayPluginUpdateSummary | undefined;
 }
 
 export interface TitlebarController {
@@ -63,6 +66,7 @@ export function mergeLeftRailFooterSnapshot(
     connectionStatus: tb.connectionStatus,
     gateways: tb.gateways,
     appUpdate,
+    pluginUpdateSummary: tb.pluginUpdateSummary,
   };
 }
 
@@ -70,9 +74,10 @@ export function buildLeftRailFooterFingerprint(
   tb: TitlebarSnapshot,
   appUpdate?: AppUpdateSnapshot,
 ): string {
-  const gws = tb.gateways?.map((g) => `${g.gatewayId}:${g.status}:${g.connected}`).join(',') ?? '';
+  const gws = tb.gateways?.map((g) => `${g.gatewayId}:${g.status}:${g.connected}:${g.pluginUpdateAvailable ? 1 : 0}`).join(',') ?? '';
   const upd = appUpdate ? `${appUpdate.status}:${appUpdate.latestVersion ?? ''}:${appUpdate.downloadPercent ?? ''}` : '';
-  return `${tb.gatewayConnected}:${tb.connectionStatus}:${tb.gateways?.length ?? 0}:${gws}|${upd}`;
+  const pupd = tb.pluginUpdateSummary ? `${tb.pluginUpdateSummary.hasUpdates ? 1 : 0}:${tb.pluginUpdateSummary.updateAvailableCount}:${tb.pluginUpdateSummary.updatingCount}:${tb.pluginUpdateSummary.restartManualCount}:${tb.pluginUpdateSummary.primaryGatewayId ?? ''}` : '';
+  return `${tb.gatewayConnected}:${tb.connectionStatus}:${tb.gateways?.length ?? 0}:${gws}|${upd}|${pupd}`;
 }
 
 export function detectInitialPlatform(desktopApi?: HermesDesktopBridge): 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web' {
@@ -96,11 +101,12 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
   function getTitlebarSnapshot(): TitlebarSnapshot {
     const state = getState();
     const health = state.gatewayHealthSummary;
+    const pluginUpdateSummary = deps.getPluginUpdateSummary?.();
     const resolvedConnected = health ? health.onlineCount > 0 : state.gatewayConnected;
     const resolvedStatus = health
       ? health.aggregateStatus
       : resolveTitlebarConnectionStatus(state.connectionPhase, state.gatewayConnected);
-    const gateways = health
+    const rawGateways = health
       ? health.slots.map((slot) => ({
           gatewayId: slot.gatewayId,
           name: slot.name,
@@ -114,6 +120,7 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
           reason: slot.reason,
         }))
       : undefined;
+    const gateways = attachPluginUpdatesToTitlebarGateways(rawGateways, pluginUpdateSummary);
     return createTitlebarSnapshot({
       platform: state.platform,
       title: resolveTitlebarTitle({
@@ -132,6 +139,7 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
       gatewayConnected: resolvedConnected,
       connectionStatus: resolvedStatus,
       ...(gateways ? { gateways } : {}),
+      ...(pluginUpdateSummary ? { pluginUpdateSummary } : {}),
       leftRailCollapsed: state.leftRailCollapsed,
       inspectorCollapsed: state.inspectorCollapsed,
       rightPodMode: state.rightPodMode?.kind ?? (state.inspectorCollapsed ? 'closed' : 'files'),

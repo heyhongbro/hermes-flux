@@ -252,3 +252,73 @@ test('TitlebarController: detectInitialPlatform 根据 desktopApi 推导平台',
   assert.equal(detectInitialPlatform({}), 'windows');
   assert.equal(detectInitialPlatform(undefined), 'web');
 });
+
+test('TitlebarController: attaches pluginUpdateSummary and reflects updates in mergeLeftRailFooterSnapshot & fingerprint', async () => {
+  const { mergeLeftRailFooterSnapshot, buildLeftRailFooterFingerprint } = await import('../../dist/renderer/titlebarController.mjs');
+  let summary = {
+    totalCount: 1,
+    updateAvailableCount: 1,
+    updatingCount: 0,
+    restartManualCount: 0,
+    hasUpdates: true,
+    primaryGatewayId: 'gw_direct_1',
+    items: [
+      {
+        gatewayId: 'gw_direct_1',
+        gatewayName: 'Direct GW',
+        isRelay: false,
+        state: {
+          gatewayId: 'gw_direct_1',
+          installed: true,
+          checkedAtMs: 1,
+          phase: 'available',
+          currentVersion: '0.1.9',
+          currentSha: null,
+          latestVersion: '0.1.10',
+          latestSha: null,
+          updateTarget: '0.1.10',
+          updateAvailable: true,
+          autoUpdateSupported: true,
+          provenanceClass: 'git',
+          manualCommand: null,
+        },
+      },
+    ],
+  };
+  const { deps } = createMockDeps({
+    state: {
+      gatewayHealthSummary: {
+        onlineCount: 1,
+        aggregateStatus: 'connected',
+        slots: [{ gatewayId: 'gw_direct_1', name: 'Direct GW', status: 'connected', connected: true }],
+      },
+    },
+  });
+  const controller = createTitlebarController({
+    ...deps,
+    getPluginUpdateSummary: () => summary,
+  });
+  const tb = controller.getTitlebarSnapshot();
+  assert.equal(tb.pluginUpdateSummary?.hasUpdates, true);
+  assert.equal(tb.gateways?.[0]?.pluginUpdateAvailable, true);
+  assert.equal(tb.gateways?.[0]?.pluginUpdateTarget, '0.1.10');
+
+  const rail = mergeLeftRailFooterSnapshot({ groupedModel: {}, collapsed: false, searchQuery: '' }, tb, undefined);
+  assert.equal(rail.pluginUpdateSummary?.primaryGatewayId, 'gw_direct_1');
+
+  const fpBefore = buildLeftRailFooterFingerprint(tb, undefined);
+  const fpNullPrimaryFalseFlag = buildLeftRailFooterFingerprint(
+    {
+      ...tb,
+      gateways: [{ gatewayId: 'gw_direct_1', name: 'Direct GW', status: 'connected', connected: true, pluginUpdateAvailable: false }],
+      pluginUpdateSummary: { ...summary, primaryGatewayId: null },
+    },
+    undefined,
+  );
+  assert.notEqual(fpBefore, fpNullPrimaryFalseFlag);
+  summary = undefined;
+  const tbNone = controller.getTitlebarSnapshot();
+  const fpNone = buildLeftRailFooterFingerprint(tbNone, undefined);
+  assert.notEqual(fpBefore, fpNone);
+});
+

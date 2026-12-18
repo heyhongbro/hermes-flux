@@ -3870,13 +3870,13 @@
   min-width: 32px;
 }
 
-.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::before,
-.m-dir-picker--mobile button:not([role="switch"])::before,
-.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::before,
-.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::before {
+.m-settings-embedded-panel button:not([role="switch"]):not(.m-settings-chip-btn):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::after,
+.m-dir-picker--mobile button:not([role="switch"])::after,
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after,
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: -6px;
 }
 
 .m-settings-embedded-panel button[data-variant="ghost"] {

@@ -823,6 +823,7 @@ export function registerIpcHandlers(
     body?: unknown;
     params?: unknown;
     maxInlineBytes?: number;
+    noRetry?: boolean;
   }) => {
     const { baseUrl: base, fullUrl } = validateGatewayProxyTarget({
       baseUrl: options.baseUrl,
@@ -847,15 +848,19 @@ export function registerIpcHandlers(
       headers['X-WS-Ticket'] = options.ticket;
     }
 
+    const httpMethod = (options.method || 'GET').trim().toUpperCase();
+    const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';
+    const allowRelayAutoRetry = !options.noRetry && isIdempotentMethod;
+
     const fetchOptions: RequestInit = {
-      method: options.method || 'GET',
+      method: httpMethod,
       headers,
       redirect: 'manual',
       // 【规则】必须带超时：REST 代理无超时会让调用方的在途锁（如提供商绑定合流）永久占用，
       //   界面从此点不动，只能重启。超时统一按一次网关往返的上限处理。
       signal: AbortSignal.timeout(30_000),
     };
-    if (options.body && options.method !== 'GET') {
+    if (options.body && httpMethod !== 'GET') {
       headers['Content-Type'] = 'application/json';
       fetchOptions.body = JSON.stringify(options.body);
     }
@@ -867,7 +872,7 @@ export function registerIpcHandlers(
       const recovery = parseRelaySyntheticOrigin(fullUrl)
         ? isRecoverableRelayTransportError(fetchErr)
         : { recoverable: false, forceRefreshPop: false };
-      if (!recovery.recoverable) {
+      if (!allowRelayAutoRetry || !recovery.recoverable) {
         throw fetchErr;
       }
       await ensureRelayConnectedForUrl(fullUrl, { forceRefreshPop: recovery.forceRefreshPop });
@@ -887,8 +892,13 @@ export function registerIpcHandlers(
       let detail = '';
       try {
         const parsed: unknown = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && typeof (parsed as { detail?: unknown }).detail === 'string') {
-          detail = (parsed as { detail: string }).detail;
+        if (parsed && typeof parsed === 'object') {
+          const obj = parsed as { detail?: unknown; error?: unknown };
+          if (typeof obj.detail === 'string') {
+            detail = obj.detail;
+          } else if (typeof obj.error === 'string') {
+            detail = obj.error;
+          }
         }
       // gate-degrade: 非 JSON 的错误页（反向代理 502 等）没有 detail，保留状态码即可
       } catch {
