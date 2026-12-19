@@ -146,6 +146,7 @@ export class RelayTunnelClient {
   private quotaState: ClampedQuotaState | null = null;
   private displaced = false;
   private revoked = false;
+  private ticketConsumed = false;
   private lastCloseCode: number | undefined;
   private lastCloseReason = '';
   private connectPromise: Promise<void> | null = null;
@@ -248,6 +249,9 @@ export class RelayTunnelClient {
     }
     if (this.revoked) {
       throw new Error('4003 DEVICE_REVOKED: Relay device revoked');
+    }
+    if (this.ticketConsumed) {
+      throw new Error('Relay tunnel ticket spent: reconnect requires a fresh POP ticket');
     }
     if (this.connectPromise) return this.connectPromise;
 
@@ -379,12 +383,10 @@ export class RelayTunnelClient {
         }
         if (code === WS_CLOSE_SESSION_DISPLACED) {
           this.displaced = true;
-          this.config.onDisplaced?.();
         } else if (code === WS_CLOSE_DEVICE_REVOKED) {
           this.revoked = true;
-          this.config.onRevoked?.();
-        } else if (code === WS_CLOSE_GATEWAY_OFFLINE || code === WS_CLOSE_GATEWAY_MIGRATED) {
-          this.config.onTunnelInvalidated?.(code, reason || '');
+        } else if (code === 4001 && /TICKET_REPLAYED|ticket expired/i.test(reason || '')) {
+          this.ticketConsumed = true;
         }
         const closeErrMsg = `Relay closed (${code}): ${reason || 'disconnected'}`;
         if (this.ws === ws) {
@@ -395,6 +397,13 @@ export class RelayTunnelClient {
           this.negotiatedTransportProfile = null;
           this.popAgentVersion = '';
           this.wakeSendCreditWaiters();
+        }
+        if (code === WS_CLOSE_SESSION_DISPLACED) {
+          this.config.onDisplaced?.();
+        } else if (code === WS_CLOSE_DEVICE_REVOKED) {
+          this.config.onRevoked?.();
+        } else if (code === WS_CLOSE_GATEWAY_OFFLINE || code === WS_CLOSE_GATEWAY_MIGRATED) {
+          this.config.onTunnelInvalidated?.(code, reason || '');
         }
         if (!settled) {
           fail(new Error(closeErrMsg));
@@ -454,9 +463,13 @@ export class RelayTunnelClient {
 
             if (!authenticated && frame.body.kind === 'authAck') {
               if (!frame.body.value.ok) {
+                if (/TICKET_REPLAYED|ticket expired/i.test(frame.body.value.errorCode)) {
+                  this.ticketConsumed = true;
+                }
                 fail(new Error(`AUTH_FAILED: ${frame.body.value.errorCode}`), 'AUTH_FAILED');
                 return;
               }
+              this.ticketConsumed = true;
               const localMax = this.config.maxTransportProfile ?? TRANSPORT_PROFILE_V2;
               this.negotiatedTransportProfile = negotiateTransportProfile(
                 localMax,
@@ -962,6 +975,23 @@ export class RelayTunnelClient {
       // ignore
     }
   }
+}
+
+export interface RelayTransportRecovery {
+  readonly recoverable: boolean;
+  readonly forceRefreshPop: boolean;
+}
+
+/** Classify whether a relay transport error can be recovered by minting a fresh POP ticket and reconnecting. */
+export function classifyRecoverableRelayTransportError(err: unknown): RelayTransportRecovery {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const forceRefreshPop = /\b4012\b|GATEWAY_MIGRATED|POP_DRAINING/i.test(msg);
+  const recoverable =
+    forceRefreshPop ||
+    /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected|ticket spent)|Relay closed \(401[12]\)|TICKET_REPLAYED|ticket expired/i.test(
+      msg,
+    );
+  return { recoverable, forceRefreshPop };
 }
 
 export class RelayTunnelManager {

@@ -589,9 +589,26 @@ test('RG-10: async WebView ws.close() dispose() rejects in-flight fetch() & open
   assert.equal(rpcSock.readyState, RPC_SOCKET_READY_STATE.CLOSED);
   assert.ok(disposeElapsed < 50, `dispose() must settle pending streams in <50ms, got ${disposeElapsed.toFixed(1)}ms`);
 
-  // 3. Reconnect resets YamuxParser so partial bytes from previous connection cannot corrupt next session
+  // 3. Reconnect with a fresh ticket resets YamuxParser so partial bytes from previous connection cannot corrupt next session
   let peerIdx = 0;
   let firstPeer = null;
+  const resetTransportFactory = createMockNoisePeer({
+    instanceId: 'inst_rg10_reset',
+    gwKp: kpGw,
+    onTransportInit: (t) => {
+      peerIdx += 1;
+      if (peerIdx === 1) firstPeer = t;
+    },
+    onSubstreamFrame: async ({ streamId, sf, sendSubstream }) => {
+      if (sf.payload?.kind === 'httpReqHead') {
+        await sendSubstream(
+          streamId,
+          { payload: { kind: 'httpResHead', value: { status: 204, headers: [], hasBody: false } } },
+          YAMUX_FLAG_FIN,
+        );
+      }
+    },
+  });
   const client2 = mgr.registerSession({
     instanceId: 'inst_rg10_reset',
     popWsUrl: 'ws://mock.local',
@@ -599,31 +616,25 @@ test('RG-10: async WebView ws.close() dispose() rejects in-flight fetch() & open
     clientPrivKey: kpClient.privateKeyRaw,
     clientPubKey: kpClient.publicKeyRaw,
     gwPubKey: kpGw.publicKeyRaw,
-    transportFactory: createMockNoisePeer({
-      instanceId: 'inst_rg10_reset',
-      gwKp: kpGw,
-      onTransportInit: (t) => {
-        peerIdx += 1;
-        if (peerIdx === 1) firstPeer = t;
-      },
-      onSubstreamFrame: async ({ streamId, sf, sendSubstream }) => {
-        if (sf.payload?.kind === 'httpReqHead') {
-          await sendSubstream(
-            streamId,
-            { payload: { kind: 'httpResHead', value: { status: 204, headers: [], hasBody: false } } },
-            YAMUX_FLAG_FIN,
-          );
-        }
-      },
-    }),
+    transportFactory: resetTransportFactory,
   });
   await client2.connect();
   // Inject a partial 5-byte Yamux header into first session before dropping it
   await firstPeer.sendRawNoise(new Uint8Array([0, 0, 0, 0, 1]));
   await new Promise((r) => setTimeout(r, 15));
   firstPeer.emitClose(1006, 'network-drop');
-  await client2.connect();
-  const res2 = await client2.fetch('/after-reset', '');
+  await assert.rejects(() => client2.connect(), /ticket spent/i);
+  const client2Fresh = mgr.registerSession({
+    instanceId: 'inst_rg10_reset',
+    popWsUrl: 'ws://mock.local',
+    popTicket: Uint8Array.of(2),
+    clientPrivKey: kpClient.privateKeyRaw,
+    clientPubKey: kpClient.publicKeyRaw,
+    gwPubKey: kpGw.publicKeyRaw,
+    transportFactory: resetTransportFactory,
+  });
+  await client2Fresh.connect();
+  const res2 = await client2Fresh.fetch('/after-reset', '');
   assert.equal(res2.status, 204);
   assert.equal(await res2.text(), '', '204 with DATA+FIN must complete res.text() cleanly');
   mgr.disposeAll();

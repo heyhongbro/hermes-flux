@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { isRelaySyntheticUrl, parseRelaySyntheticOrigin } from '@hermes-flux/core';
+import {
+  classifyRecoverableRelayTransportError,
+  isRelaySyntheticUrl,
+  parseRelaySyntheticOrigin,
+} from '@hermes-flux/core';
 
 const WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -152,6 +156,20 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
     return runtimePromise;
   }
 
+  async function ensureRelayTunnelForUrl(rawUrl, opts = {}) {
+    const parsed = parseRelaySyntheticOrigin(rawUrl);
+    if (!parsed) return;
+    const { relayBridge, svc } = await ensureRuntime();
+    if (!opts.forceRefreshPop && relayBridge.manager.getClient(parsed.instanceId)?.isConnected()) return;
+    const res = await svc.connectInstance({
+      instanceId: parsed.instanceId,
+      ...(opts.forceRefreshPop ? { forceRefreshPop: true } : {}),
+    });
+    if (!res.ok) {
+      throw new Error(res.error || 'Relay tunnel connect failed');
+    }
+  }
+
   return {
     async fetchImpl(input, init) {
       const rawUrl =
@@ -163,20 +181,23 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
       if (!parseRelaySyntheticOrigin(rawUrl)) {
         return globalThis.fetch(input, init);
       }
+      await ensureRelayTunnelForUrl(rawUrl);
       const { relayBridge } = await ensureRuntime();
-      return relayBridge.fetchImpl(input, init);
-    },
-
-    async ensureRelayTunnelForUrl(rawUrl) {
-      const parsed = parseRelaySyntheticOrigin(rawUrl);
-      if (!parsed) return;
-      const { relayBridge, svc } = await ensureRuntime();
-      if (relayBridge.manager.getClient(parsed.instanceId)?.isConnected()) return;
-      const res = await svc.connectInstance({ instanceId: parsed.instanceId });
-      if (!res.ok) {
-        throw new Error(res.error || 'Relay tunnel connect failed');
+      const method = (init?.method || 'GET').trim().toUpperCase();
+      const isIdempotentMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+      try {
+        return await relayBridge.fetchImpl(input, init);
+      } catch (err) {
+        const recovery = classifyRecoverableRelayTransportError(err);
+        if (!isIdempotentMethod || !recovery.recoverable) {
+          throw err;
+        }
+        await ensureRelayTunnelForUrl(rawUrl, { forceRefreshPop: recovery.forceRefreshPop });
+        return relayBridge.fetchImpl(input, init);
       }
     },
+
+    ensureRelayTunnelForUrl,
 
     async handleHttpRoute(pathname, body, sendJson) {
       if (!pathname.startsWith('/__relay/')) return false;

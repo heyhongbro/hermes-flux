@@ -47,6 +47,7 @@ import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
 import {
   classifyConnectionError,
+  classifyRecoverableRelayTransportError,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type BinaryWsTransportFactory,
@@ -700,13 +701,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       try {
         res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
       } catch (fetchErr) {
-        const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr || '');
-        const forceRefreshPop = /\b4012\b|GATEWAY_MIGRATED|POP_DRAINING/i.test(msg);
-        const recoverable =
-          forceRefreshPop ||
-          /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected)|Relay closed \(401[12]\)/i.test(
-            msg,
-          );
+        const { recoverable, forceRefreshPop } = classifyRecoverableRelayTransportError(fetchErr);
         if (!allowRelayAutoRetry || !relayRuntime.isRelayUrl(fullUrl) || !recoverable) {
           throw fetchErr;
         }
