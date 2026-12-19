@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createGatewayPluginUpdateService } from '../../dist/renderer/services/gatewayPluginUpdateService.mjs';
 import {
   attachPluginUpdatesToSettingsGateways,
@@ -12,7 +13,7 @@ import {
 } from '../../dist/renderer/services/pluginUpdateSummaryHelper.mjs';
 import { resetFloatingToastForTest, showFloatingToast } from '../../dist/renderer/utils/floatingToast.mjs';
 
-const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../..');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 function readIpcHttpProxyBody() {
   const src = fs.readFileSync(path.join(REPO_ROOT, 'packages/desktop/src/main/ipc.ts'), 'utf8');
