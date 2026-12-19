@@ -405,7 +405,7 @@ export function createSettingsRelayController(
         const view = await desktopApi.relayGetAccountStatus!();
         if (statusVersion !== startVersion) return;
         applyStatusView(view);
-        loadedOnce = true;
+        loadedOnce = !view.error;
         if (view.loggedIn && !view.error) {
           const current = deps.getGatewayConfigs();
           const existingIds = new Set(current.map((c) => c.id));

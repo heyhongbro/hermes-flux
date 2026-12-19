@@ -11,6 +11,7 @@ import {
   createGlobalBinaryWsTransport,
   createRelayAccountClient,
   DEFAULT_RELAY_CONTROL_PLANE_URL,
+  formatRelayFetchError,
   generateX25519KeyPairRaw,
   getRelayRawSetCookieHeaders,
   hexToBytes,
@@ -703,7 +704,7 @@ export function createMobileRelayAccountService(deps: {
           defaultControlPlaneUrl: session.controlPlaneUrl,
         });
       }
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = formatRelayFetchError(err);
       const [cache, identity] = await Promise.all([
         readStoredAccountCache(),
         readIdentityIfPresentForUser(session.userId),
@@ -747,7 +748,7 @@ export function createMobileRelayAccountService(deps: {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: formatRelayFetchError(err),
       };
     }
   }
@@ -766,7 +767,7 @@ export function createMobileRelayAccountService(deps: {
         defaultControlPlaneUrl: controlPlaneUrl,
       });
     }
-    return { ok: false, ...(status ? { status } : {}), error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, ...(status ? { status } : {}), error: formatRelayFetchError(err) };
   }
 
   async function runAuthenticatedStatusMutation(
@@ -858,14 +859,14 @@ export function createMobileRelayAccountService(deps: {
             return {
               ok: false,
               ...(retryAfterSec !== null ? { retryAfterSec } : {}),
-              error: err instanceof Error ? err.message : String(err),
+              error: formatRelayFetchError(err),
             };
           }
         }
       } catch (err) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: formatRelayFetchError(err),
         };
       }
     },
@@ -1147,9 +1148,19 @@ export function createMobileRelayAccountService(deps: {
             },
             onTunnelInvalidated: () => {
               activePopMeta.delete(normId);
+              if (deps.relayBridge.manager.getClient?.(normId) === client) {
+                deps.relayBridge.manager.disposeSession(input.instanceId);
+              }
             },
           });
-          await client.connect();
+          try {
+            await client.connect();
+          } catch (connectErr) {
+            if (deps.relayBridge.manager.getClient?.(normId) === client) {
+              deps.relayBridge.manager.disposeSession(input.instanceId);
+            }
+            throw connectErr;
+          }
           await commitPinnedGwKey(normId, normGwHex, effectiveEpoch);
           activePopMeta.set(normId, {
             popId: assign.primaryPop.popId,
@@ -1171,7 +1182,7 @@ export function createMobileRelayAccountService(deps: {
           const status = err instanceof RelayAccountError ? err.status : undefined;
           return {
             ok: false,
-            error: err instanceof Error ? err.message : String(err),
+            error: formatRelayFetchError(err),
             ...(code ? { code } : {}),
             ...(typeof status === 'number' ? { status } : {}),
           };

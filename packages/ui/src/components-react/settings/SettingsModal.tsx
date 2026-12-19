@@ -379,7 +379,7 @@ export function ProjectsPanel({
                           />
                         ) : (
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-body font-medium text-foreground">{proj.name}</span>
+                            <span className="truncate text-body font-medium text-foreground" data-testid="settings-project-name">{proj.name}</span>
                             {proj.boardSlug ? (
                               <Badge variant="outline">
                                 {t('settings.projectsBoardBadge', { slug: proj.boardSlug })}

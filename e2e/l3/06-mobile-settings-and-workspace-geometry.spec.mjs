@@ -289,6 +289,12 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('provider-row-models-fn').click();
       await expect(page.getByTestId('provider-models-page')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await expect
+        .poll(async () => {
+          const box = await page.getByTestId('provider-models-page').boundingBox();
+          return box ? box.x + box.width : 999;
+        }, { timeout: 5_000 })
+        .toBeLessThanOrEqual(390);
       await assertLayoutIntegrity(page, '[data-testid="provider-models-page"]');
       await page.getByTestId('mobile-settings-back').click();
 
@@ -297,6 +303,12 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('mobile-projects-open-create-btn').click();
       await expect(page.getByTestId('create-project-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await expect
+        .poll(async () => {
+          const box = await page.getByTestId('create-project-dialog').boundingBox();
+          return box ? box.x + box.width : 999;
+        }, { timeout: 5_000 })
+        .toBeLessThanOrEqual(390);
       await assertLayoutIntegrity(page, '[data-testid="create-project-dialog"]');
       await page.getByTestId('mobile-settings-back').click();
 

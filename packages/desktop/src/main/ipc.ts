@@ -56,6 +56,7 @@ import {
 import { createDesktopRelayAccountService, type DesktopRelayAccountService } from './relayAccountService';
 import {
   classifyConnectionError,
+  classifyRecoverableRelayTransportError,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type LogRecord,
@@ -812,14 +813,7 @@ export function registerIpcHandlers(
     }
   };
 
-  const isRecoverableRelayTransportError = (err: unknown): { recoverable: boolean; forceRefreshPop: boolean } => {
-    const msg = err instanceof Error ? err.message : String(err || '');
-    const forceRefreshPop = /\b4012\b|GATEWAY_MIGRATED|POP_DRAINING/i.test(msg);
-    const recoverable =
-      forceRefreshPop ||
-      /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected)|Relay closed \(401[12]\)/i.test(msg);
-    return { recoverable, forceRefreshPop };
-  };
+  const isRecoverableRelayTransportError = classifyRecoverableRelayTransportError;
 
   ipcMain.handle('gateway:http-proxy', async (_event, options: {
     baseUrl: string;

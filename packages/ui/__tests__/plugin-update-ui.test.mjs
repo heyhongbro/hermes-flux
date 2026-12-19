@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GatewayManageSubpage } from '../dist/components-react/settings/GatewayManageSubpage.js';
@@ -13,7 +14,7 @@ import { MobileHomeScreen } from '../dist/components-react/mobile/MobileHomeScre
 import { MobileSettingsPage } from '../dist/components-react/mobile/MobileSettingsPage.js';
 import { SettingsModal } from '../dist/components-react/settings/SettingsModal.js';
 
-const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 function makeDirectGatewayWithUpdate(phase = 'available', overrides = {}) {
   return {
