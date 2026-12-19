@@ -22,7 +22,7 @@ async function connectMobileDirect(page, baseUrl, gw) {
 }
 
 test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField Layout & Raised InlineStrip', () => {
-  test('18bA · Mobile Home dot -> Settings badge -> list compact button (44px halo) -> SettingField manage subpage -> raised InlineStrip & one-click update/toast', async ({
+  test('18bA · Mobile Home dot -> Settings badge -> list button (44px touch target) -> SettingField manage subpage -> raised InlineStrip & one-click update/toast', async ({
     page,
   }) => {
     let mode = 'catalog';
@@ -172,23 +172,22 @@ test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField La
       await expect(page.getByTestId('gateway-list')).toBeVisible({ timeout: 10_000 });
       await waitForMobileNavSettle();
 
-      // 3. List row compact button <= 36px & ::after touch halo expands >= 44px (-6px inset)
+      // 3. A real 44px button owns its touch area, including both edges.
       const listBtn = page.locator('[data-testid^="gateway-plugin-list-update-btn-"]').first();
       await expect(listBtn).toBeVisible({ timeout: 10_000 });
+      await listBtn.scrollIntoViewIfNeeded();
       const btnMetrics = await listBtn.evaluate((el) => {
         const rect = el.getBoundingClientRect();
-        const afterStyle = getComputedStyle(el, '::after');
+        const x = (rect.left + rect.right) / 2;
         return {
           height: rect.height,
-          afterTop: afterStyle.top,
-          afterRight: afterStyle.right,
-          afterBottom: afterStyle.bottom,
-          afterLeft: afterStyle.left,
+          width: rect.width,
+          ownsEdges: [rect.top + 2, rect.bottom - 2].every(y => el.contains(document.elementFromPoint(x, y))),
         };
       });
-      expect(btnMetrics.height).toBeLessThanOrEqual(36);
-      expect(btnMetrics.afterTop).toBe('-6px');
-      expect(btnMetrics.afterBottom).toBe('-6px');
+      expect(btnMetrics.height).toBe(44);
+      expect(btnMetrics.width).toBeGreaterThanOrEqual(44);
+      expect(btnMetrics.ownsEdges).toBe(true);
 
       // 4. Open Manage subpage -> wait for .hf-nav-push animation settle -> verify SettingField layout
       await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();

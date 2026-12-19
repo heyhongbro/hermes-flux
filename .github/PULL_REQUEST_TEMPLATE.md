@@ -21,6 +21,7 @@
 - **1. Talk is cheap. Prove it works. (`T0`–`T2` required / `T3` N/A)**:
   - Before (Red) / Minimal Proof:
   - After (Green):
+  <!-- Flux 2.0 L3 · Mobile plugin update 18bA failed the old ≤36px pseudo-element assumption. The mobile Button renders at 44px. Edge hit-testing, width and complete update flow passed (1/1). -->
   <!-- Flux 2.0 L3 · 11A and 19bA timed out querying removed skins and labels → 2/2 passed with the exact two-theme count, selected theme ID, live reading size and accessible radio names. -->
   <!-- Flux 2.0 L3 · 01-onboarding-and-ui still expected the legacy dark CTA RGB pair. Chromium matched both 2.0 primary tokens. Exact RGB and shared-button parity verified on rerun of 01 + 06 (5 passed, 2 platform skips). -->
   <!-- Flux P3.4–P6 · 7 initial workspace failures plus 2 and 3 follow-up regressions → targeted checks green. Streaming disclosure 6/7 → 7/7. Cross-row desktop and phone merge 2 failing CDP scenarios → both passing. Mobile BOT chat 32px → 44px. Desktop 1024px chat with both rails 245px → 320px. Desktop and mobile CDP 13 passed, 0 skipped. -->
