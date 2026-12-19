@@ -309,6 +309,7 @@ test('BotHeroCarousel preferCollapsed 受控展开联动 & BotManagerView 44px �
       snapshot: {
         gatewayConnected: true,
         botManagement: {
+          requestedTab: { tab: 'basic', seq: 1 },
           status: { status: 'idle', activeBotId: 'default' },
           roster: [{ id: 'default', displayName: 'Hermes', model: 'm', isDefault: true, hasDraft: false }],
           activeBotId: 'default',
@@ -334,6 +335,6 @@ test('BotHeroCarousel preferCollapsed 受控展开联动 & BotManagerView 44px �
       },
     }),
   );
-  assert.match(viewHtml, /width:44px;height:44px/);
-  assert.match(viewHtml, /data-bot-avatar="true" style="width:44px;height:44px"/);
+  assert.match(viewHtml, /class="[^"]*\bsize-11\b[^"]*\baspect-square\b[^"]*"/);
+  assert.match(viewHtml, /data-bot-avatar="true" class="[^"]*\bsize-11\b[^"]*\baspect-square\b[^"]*"/);
 });

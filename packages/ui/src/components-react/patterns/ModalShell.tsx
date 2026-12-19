@@ -145,7 +145,7 @@ export function ModalShell({
           )}
         >
           {footerLeft ? <div className="min-w-0">{footerLeft}</div> : null}
-          <div className="flex flex-wrap items-center justify-end gap-2">{footer}</div>
+          <div className="flex flex-wrap items-center justify-end gap-3">{footer}</div>
         </div>
       ) : null}
     </>

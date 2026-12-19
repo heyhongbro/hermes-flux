@@ -222,6 +222,11 @@ export function MobileHomeScreen({
   onChangeHubMenuOpen,
 }: MobileHomeScreenProps): React.ReactElement {
   const hasAppUpdate = hasPendingAppUpdate(settingsSnapshot?.appUpdate);
+  const hasPluginUpdate = Boolean(
+    settingsSnapshot?.pluginUpdateSummary?.hasUpdates ||
+      settingsSnapshot?.gateways?.some((gw) => gw.pluginUpdate?.updateAvailable),
+  );
+  const hasAnyUpdate = hasAppUpdate || hasPluginUpdate;
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [localOverlay, setLocalOverlay] = React.useState<MobileAutomationOverlayState>(null);
   const [localHubMenuOpen, setLocalHubMenuOpen] = React.useState(false);
@@ -508,14 +513,14 @@ export function MobileHomeScreen({
                   density="mobile"
                   className="m-float-circle-btn rounded-full"
                   data-testid="mobile-settings-trigger"
-                  aria-label={hasAppUpdate ? t('mobile.home.settingsUpdateAria') : t('mobile.home.settingsAria')}
+                  aria-label={hasAnyUpdate ? t('mobile.home.settingsUpdateAria') : t('mobile.home.settingsAria')}
                   onClick={() => {
                     setEffectiveHubMenuOpen(false);
                     onOpenSettings();
                   }}
                 >
                   <Settings size={18} strokeWidth={1.85} />
-                  {hasAppUpdate ? (
+                  {hasAnyUpdate ? (
                     <span
                       className="m-float-circle-btn__update-dot"
                       data-testid="mobile-settings-update-dot"

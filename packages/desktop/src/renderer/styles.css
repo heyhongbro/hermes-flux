@@ -2711,6 +2711,62 @@ blockquote {
   color: var(--muted-foreground);
 }
 
+.flux-floating-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(72px, calc(var(--m-bottom-inset, 0px) + 72px));
+  transform: translateX(-50%) translateY(8px);
+  z-index: 3000;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: max-content;
+  max-width: min(calc(100vw - 32px), 360px);
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-radius: var(--radius-window, 12px);
+  background: var(--popover);
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-window);
+  font-family: var(--font-sans);
+  font-size: var(--fs-aux, 12px);
+  line-height: 18px;
+  font-weight: 500;
+  opacity: 0;
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.flux-floating-toast[data-visible="true"] {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.flux-floating-toast__icon {
+  flex-shrink: 0;
+  font-weight: 700;
+  line-height: 18px;
+  color: var(--success);
+}
+
+.flux-floating-toast[data-tone="info"] .flux-floating-toast__icon {
+  color: var(--primary);
+}
+
+.flux-floating-toast[data-tone="warning"] .flux-floating-toast__icon {
+  color: var(--warning);
+}
+
+.flux-floating-toast[data-tone="error"] .flux-floating-toast__icon {
+  color: var(--destructive);
+}
+
+.flux-floating-toast__text {
+  word-break: break-word;
+  white-space: normal;
+}
+
 
 
 

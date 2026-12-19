@@ -779,19 +779,26 @@ export function createGatewayCrudController(ctx) {
         const name = String(params.name || params.profile || 'default');
         const extra = extraProfiles.find((p) => p.name === name);
         const detail = profileDetails[name] || (profileDetails[name] = {});
+        const applied = {};
         if (typeof params.description === 'string') {
           detail.description = params.description;
           if (extra) extra.description = params.description;
+          applied.description = true;
         }
-        if (typeof params.soul === 'string') detail.soul = params.soul;
+        if (typeof params.soul === 'string') {
+          detail.soul = params.soul;
+          applied.soul = true;
+        }
         if (typeof params.model === 'string') {
           detail.model = params.model;
           if (extra) extra.model = params.model;
           if (name === 'default') setActiveModel(params.model);
+          applied.model = true;
         }
         if (typeof params.provider === 'string') {
           detail.provider = params.provider;
           if (name === 'default') setActiveProvider(params.provider);
+          applied.provider = true;
         }
         if (Array.isArray(params.enabled_toolsets)) {
           const enabledSet = new Set(params.enabled_toolsets.map(String));
@@ -800,13 +807,17 @@ export function createGatewayCrudController(ctx) {
             { name: 'browser', label: 'Browser', enabled: false, tool_count: 3 },
           ];
           detail.toolsets = existingTools.map((t) => ({ ...t, enabled: enabledSet.has(t.name) }));
+          applied.toolsets = true;
         }
         if (Array.isArray(params.disabled_skills)) {
           const disabledSet = new Set(params.disabled_skills.map(String));
           const existingSkills = detail.skills || [{ name: `${gatewayTag.toLowerCase()}-skill`, enabled: true }];
           detail.skills = existingSkills.map((s) => ({ ...s, enabled: !disabledSet.has(s.name) }));
+          applied.skills = true;
         }
-        replyOk({ ok: true, applied: true });
+        if (Array.isArray(params.enabled_mcp_servers)) applied.mcp_servers = true;
+        if (params.ui_meta && typeof params.ui_meta === 'object') applied.ui_meta = true;
+        replyOk({ ok: true, applied });
         return true;
       }
       case 'profiles.set_asset': {

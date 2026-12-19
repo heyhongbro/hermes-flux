@@ -16,7 +16,7 @@
 | `packages/desktop/__tests__/cdp/deliverables-and-folder-ux-cdp.test.mjs` | L3 Blink CDP 成果物与检查舱测试（同步第 790 行 `.m-inspector__seg-btn` -> `[role="tab"]`） | 真实 Chromium CDP + Electron/Web 渲染 | `e2e-common.yml` -> `blink-cdp-ui-suite` |
 | `npm run gates:changed` & `npm run verify:gallery` | L2 静态门禁 + 真实 Chrome Gallery 几何/色阶/边框普查 | Gate 4e (`visual.mjs`) + Headless Chrome | `ci-gates-and-unit.yml` |
 | `e2e/l3/19-desktop-inspector-icon-btn-and-batch.spec.mjs` | L3 Desktop Playwright E2E (`1280×800`) | 真实 `start-browser-live.mjs` + `ephemeral-gateway-harness.mjs` | `e2e-common.yml` -> `playwright-l3`（加入 `desktop` 匹配） |
-| `e2e/l3/19b-mobile-inspector-reusable-ui.spec.mjs` | L3 Mobile Playwright E2E (`390×844`, `320×740`, `430×932`) | 真实 `start-browser-live.mjs` + `ephemeral-gateway-harness.mjs` | 加入 `e2e/l3/playwright.config.mjs` `mobile` `testMatch`；`e2e-common.yml` `FLUX_L3_MIN_PASSED` 按 `--project=desktop --project=mobile` 共 51 条减 5 条跨端跳过更新为 **`'46'`**（旧基线 `'42'`，含本次新增 `19A` + `19bA`），`FLUX_L3_MAX_SKIPPED` 维持 `'5'` |
+| `e2e/l3/19b-mobile-inspector-reusable-ui.spec.mjs` | L3 Mobile Playwright E2E (`390×844`, `320×740`, `430×932`) | 真实 `start-browser-live.mjs` + `ephemeral-gateway-harness.mjs` | 加入 `e2e/l3/playwright.config.mjs` `mobile` `testMatch`；合并 `origin/feat/relay`（PR #55–#58）后 `--project=desktop --project=mobile` 共 58 条（含 5 条跨端跳过），`e2e-common.yml` `FLUX_L3_MIN_PASSED` 按既有增量约定由 `'49'` 调升为 **`'51'`**（含本次新增 `19A` + `19bA`），`FLUX_L3_MAX_SKIPPED` 维持 `'5'` |
 | `e2e/l3/06-mobile-settings-and-workspace-geometry.spec.mjs` & `16b-mobile-composer-slash-skills-mentions.spec.mjs` | L3 Mobile 既有几何与文件阅读器回归 | 真实 `start-browser-live.mjs` + `ephemeral-gateway-harness.mjs` | `e2e-common.yml` -> `playwright-l3` |
 
 ---

@@ -75,6 +75,11 @@ export function GatewayCloudAccountCard({
             <span className="text-caption text-muted-foreground">
               {t('settings.gatewayCloudPitchCompact')}
             </span>
+            {relayAccount?.error ? (
+              <span className="text-caption text-destructive" data-testid="gateway-cloud-auth-error">
+                {relayAccount.error}
+              </span>
+            ) : null}
           </div>
         </div>
         <Button
@@ -118,6 +123,11 @@ export function GatewayCloudAccountCard({
               online: String(onlineRelayCount),
             })}
           </span>
+          {relayAccount?.error ? (
+            <span className="text-caption text-destructive" data-testid="gateway-cloud-auth-error">
+              {relayAccount.error}
+            </span>
+          ) : null}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Download } from 'lucide-react';
-import type { TitlebarConnectionStatus } from '@hermes-flux/core';
+import type { GatewayPluginUpdateSummary, TitlebarConnectionStatus } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { BrandSwiftMark } from '../icons/BrandMark.js';
 import { SettingsGlyph } from '../icons/titlebarGlyphs.js';
@@ -14,6 +14,7 @@ export interface RailBrandFooterProps {
   connectionStatus?: TitlebarConnectionStatus;
   gateways?: readonly TitlebarGatewayHealthItem[];
   appUpdate?: AppUpdateSnapshot;
+  pluginUpdateSummary?: GatewayPluginUpdateSummary;
   onOpenSettings?: () => void;
   onDownloadUpdate?: () => void;
   onInstallUpdate?: () => void;
@@ -21,6 +22,7 @@ export interface RailBrandFooterProps {
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
+  onManageGatewayPluginUpdate?: (gatewayId?: string) => void;
 }
 
 /**
@@ -34,11 +36,13 @@ export function RailBrandFooter({
   connectionStatus,
   gateways,
   appUpdate,
+  pluginUpdateSummary,
   onOpenSettings,
   onDownloadUpdate,
   onInstallUpdate,
   onOpenAbout,
   onManageGateways,
+  onManageGatewayPluginUpdate,
 }: RailBrandFooterProps): React.ReactElement {
   const effectiveStatus: TitlebarConnectionStatus =
     connectionStatus ?? (gatewayConnected ? 'connected' : 'offline');
@@ -58,6 +62,10 @@ export function RailBrandFooter({
     gateways && gateways.length > 1
       ? `${gateways.filter((g) => g.connected).length}/${gateways.length}`
       : '';
+
+  const hasPluginUpdates = Boolean(
+    pluginUpdateSummary?.hasUpdates || gateways?.some((g) => g.pluginUpdateAvailable),
+  );
 
   const updateStatus = appUpdate?.status;
   const showUpdateDownload =
@@ -97,7 +105,10 @@ export function RailBrandFooter({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        <Tooltip content={`${t('gateway.healthTitle')} · ${statusTitle}${gatewayCountText ? ` (${gatewayCountText})` : ''}`} placement="top">
+        <Tooltip
+          content={`${t('gateway.healthTitle')} · ${statusTitle}${gatewayCountText ? ` (${gatewayCountText})` : ''}${hasPluginUpdates ? ` · ${t('settings.pluginUpdateTitle')}` : ''}`}
+          placement="top"
+        >
           <Button
             id="rail-gateway-health-btn"
             data-testid="rail-gateway-health-btn"
@@ -105,8 +116,14 @@ export function RailBrandFooter({
             variant="ghost"
             size="xs"
             className="gap-1 font-normal"
-            aria-label={`${t('gateway.healthTitle')} · ${statusTitle}`}
-            onClick={onManageGateways ?? onOpenSettings}
+            aria-label={`${t('gateway.healthTitle')} · ${statusTitle}${hasPluginUpdates ? ` · ${t('settings.pluginUpdateTitle')}` : ''}`}
+            onClick={() => {
+              if (hasPluginUpdates && onManageGatewayPluginUpdate) {
+                onManageGatewayPluginUpdate(pluginUpdateSummary?.primaryGatewayId ?? undefined);
+                return;
+              }
+              (onManageGateways ?? onOpenSettings)?.();
+            }}
           >
             <span
               className="titlebar-connection-indicator"
@@ -114,6 +131,13 @@ export function RailBrandFooter({
               data-status={effectiveStatus}
             />
             <span className="whitespace-nowrap">{statusTitle}</span>
+            {hasPluginUpdates ? (
+              <span
+                data-testid="rail-plugin-update-dot"
+                className="size-2 shrink-0 rounded-full bg-warning"
+                aria-hidden="true"
+              />
+            ) : null}
           </Button>
         </Tooltip>
 

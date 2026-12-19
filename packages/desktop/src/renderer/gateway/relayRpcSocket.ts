@@ -125,12 +125,13 @@ export function createDesktopRelaySocketFactory(
           }
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         readyState = RPC_SOCKET_READY_STATE.CLOSED;
         unsubscribe?.();
         unsubscribe = null;
-        sock.onerror?.(undefined as RpcSocketEventInput);
-        sock.onclose?.(undefined as RpcSocketEventInput);
+        const reason = err instanceof Error ? err.message : String(err ?? '');
+        sock.onerror?.((reason ? { message: reason } : undefined) as RpcSocketEventInput);
+        sock.onclose?.((reason ? { code: 1006, reason } : undefined) as RpcSocketEventInput);
       });
 
     return sock;

@@ -8,6 +8,7 @@ import { GatewayDevicesSubpage, GatewayDirectSubpage } from '../dist/components-
 function createReactHookDriver(opts = {}) {
   const slots = new Map();
   let pendingEffects = [];
+  let visitedSlots = null;
   let capturedOpenChanges = [];
   const noop = () => {};
   const fakeNode = () => ({
@@ -133,6 +134,7 @@ function createReactHookDriver(opts = {}) {
     if (compFn) {
       const compTag = compFn.name || 'Fn';
       const scopedKey = node.key != null ? `${key}>${compTag}#k=${String(node.key)}` : `${key}>${compTag}`;
+      visitedSlots?.add(scopedKey);
       let slot = slots.get(scopedKey);
       if (!slot) {
         slot = { states: [], refs: [], memos: [], effects: [] };
@@ -239,7 +241,20 @@ function createReactHookDriver(opts = {}) {
           for (let round = 0; round < 4; round += 1) {
             pendingEffects = [];
             capturedOpenChanges = [];
+            visitedSlots = new Set();
             tree = resolve(renderFn(), 'root');
+            for (const [slotKey, slot] of Array.from(slots.entries())) {
+              if (!visitedSlots.has(slotKey)) {
+                for (const entry of slot.effects) {
+                  if (typeof entry.cleanup === 'function') {
+                    entry.cleanup();
+                    entry.cleanup = undefined;
+                  }
+                }
+                slots.delete(slotKey);
+              }
+            }
+            visitedSlots = null;
             const current = pendingEffects;
             pendingEffects = [];
             for (const fn of current) fn();
@@ -1137,3 +1152,253 @@ test('GatewayDirectSubpage covers test validation/busy guards, cleartext/ws conv
     mounted.unmount();
   }
 });
+
+test('Plugin update hook branches: copyCmdTimer cleanup on unmount, GatewaySettingsPanel focusRequest, and SettingsModal pendingGatewayFocus sync', async () => {
+  const { SettingsModal } = await import('../dist/components-react/settings/SettingsModal.js');
+  setLocale('zh-CN');
+
+  // 1. GatewayManageSubpage copyCmdTimerRef unmount cleanup (line 149-151)
+  const driver = createReactHookDriver();
+  const subMounted = driver.mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway: {
+        id: 'gw-copy',
+        name: 'Copy GW',
+        url: 'http://127.0.0.1:9119',
+        username: '',
+        enabled: true,
+        status: 'connected',
+        pluginUpdate: {
+          gatewayId: 'gw-copy',
+          installed: true,
+          checkedAtMs: 1,
+          phase: 'manual_required',
+          currentVersion: '0.1.8',
+          currentSha: null,
+          latestVersion: '0.1.10',
+          latestSha: null,
+          updateTarget: '0.1.10',
+          updateAvailable: true,
+          autoUpdateSupported: false,
+          provenanceClass: 'manual',
+          manualCommand: 'hermes plugins install https://github.com/heyhongbro/hermes-flux-relay-plugin --force',
+        },
+      },
+      cloudSignedIn: false,
+      canRemove: false,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: {
+        onClose: () => {},
+        onSelectSection: () => {},
+        onThemeChange: () => {},
+        onLocaleChange: () => {},
+        onFontPrefsChange: () => {},
+        onActivityVariantChange: () => {},
+        onConversationWidthChange: () => {},
+        onCopy: async () => true,
+      },
+    }),
+  );
+  const copyBtn = findByTestId(subMounted.tree, 'gateway-plugin-copy-cmd-btn');
+  assert.ok(copyBtn);
+  copyBtn.props.onClick();
+  await flushMicrotasks();
+  subMounted.rerender();
+  subMounted.unmount();
+
+  // 2. GatewaySettingsPanel focusRequest anchorId='gateway-plugin-update' with installed fallback & updateAvailable match (lines 270-272, 277)
+  let focusReq = { anchorId: 'gateway-plugin-update', seq: 10 };
+  const panelDriver = createReactHookDriver();
+  let gateways = [
+    {
+      id: 'gw-installed-only',
+      name: 'Installed Only',
+      url: 'http://127.0.0.1:9119',
+      username: '',
+      enabled: true,
+      status: 'connected',
+      pluginUpdate: {
+        gatewayId: 'gw-installed-only',
+        installed: true,
+        checkedAtMs: 1,
+        phase: 'up_to_date',
+        currentVersion: '0.1.10',
+        currentSha: null,
+        latestVersion: '0.1.10',
+        latestSha: null,
+        updateTarget: null,
+        updateAvailable: false,
+        autoUpdateSupported: true,
+        provenanceClass: 'catalog',
+        manualCommand: null,
+      },
+    },
+  ];
+  const baseSnapshot = {
+    isOpen: true,
+    section: 'gateway',
+    gateways,
+    selectedGatewayId: 'gw-installed-only',
+    theme: 'aura-dark',
+    locale: 'zh',
+    fontPrefs: { uiFont: 'system', codeFont: 'mono', textSize: 'default' },
+    activityVariant: 'surf-ribbon',
+    conversationWidth: 'wide',
+    profiles: { status: 'idle' },
+    mcp: { status: 'idle' },
+    skills: { status: 'idle' },
+    bots: [],
+    botManagement: {
+      status: 'idle',
+      roster: [],
+      activeBotId: '',
+      availableModels: [],
+      isBusy: false,
+      wizard: { open: false, draft: { mode: 'blank', name: '', displayName: '', description: '', model: '', provider: '', cloneFrom: '', cloneChannels: true, mirrorCredentials: true }, busy: false },
+      exitPrompt: null,
+    },
+    scopedProfile: 'default',
+    providerViews: { status: 'idle' },
+    providerFailures: [],
+    subscriptionCatalog: { status: 'idle' },
+    customEndpoints: { status: 'idle' },
+    endpointProfiles: {},
+    endpointFailures: [],
+    providerAdminBusy: false,
+    gateway: { url: 'http://127.0.0.1:9119', username: '', hasStoredPassword: false, profileName: 'default', status: 'connected', latencyMs: 5 },
+    platform: 'linux',
+    busy: false,
+    presenceLayout: 'stage',
+    pendingGatewayFocus: focusReq,
+  };
+  const modalDriver = createReactHookDriver();
+  const modalMounted = modalDriver.mount(() =>
+    React.createElement(SettingsModal, {
+      snapshot: { ...baseSnapshot, pendingGatewayFocus: focusReq },
+      actions: {
+        onClose: () => {},
+        onSelectSection: () => {},
+        onThemeChange: () => {},
+        onLocaleChange: () => {},
+        onFontPrefsChange: () => {},
+        onActivityVariantChange: () => {},
+        onConversationWidthChange: () => {},
+      },
+    }),
+  );
+  try {
+    assert.ok(findByTestId(modalMounted.tree, 'gateway-manage-subpage-gw-installed-only'));
+    focusReq = { anchorId: 'gateway-plugin-update', seq: 11 };
+    modalMounted.rerender();
+    assert.ok(findByTestId(modalMounted.tree, 'gateway-manage-subpage-gw-installed-only'));
+  } finally {
+    modalMounted.unmount();
+  }
+
+  // Also test GatewaySettingsPanel directly with updateAvailable priority over installed-only
+  const panelMounted = panelDriver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: {
+        ...baseSnapshot,
+        gateways: [
+          ...gateways,
+          {
+            ...gateways[0],
+            id: 'gw-has-update',
+            name: 'Has Update',
+            pluginUpdate: { ...gateways[0].pluginUpdate, gatewayId: 'gw-has-update', phase: 'available', updateAvailable: true },
+          },
+        ],
+      },
+      actions: {
+        onClose: () => {},
+        onSelectSection: () => {},
+        onThemeChange: () => {},
+        onLocaleChange: () => {},
+        onFontPrefsChange: () => {},
+        onActivityVariantChange: () => {},
+        onConversationWidthChange: () => {},
+      },
+      gateway: { draft: { url: 'http://127.0.0.1:9119', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+      focusRequest: { anchorId: 'gateway-plugin-update', seq: 99 },
+    }),
+  );
+  try {
+    assert.ok(findByTestId(panelMounted.tree, 'gateway-manage-subpage-gw-has-update'));
+  } finally {
+    panelMounted.unmount();
+  }
+
+  // 3. SettingsModal & MobileSettingsPage clear pending focus on section switch & close
+  let modalOpen = true;
+  let modalSection = 'gateway';
+  const focusOnce = { gatewayId: 'gw-installed-only', anchorId: 'gateway-plugin-update', seq: 201 };
+  const clearModalDriver = createReactHookDriver();
+  const clearModalMounted = clearModalDriver.mount(() =>
+    React.createElement(SettingsModal, {
+      snapshot: { ...baseSnapshot, isOpen: modalOpen, section: modalSection, pendingGatewayFocus: focusOnce },
+      actions: {
+        onClose: () => {},
+        onSelectSection: () => {},
+        onThemeChange: () => {},
+        onLocaleChange: () => {},
+        onFontPrefsChange: () => {},
+        onActivityVariantChange: () => {},
+        onConversationWidthChange: () => {},
+      },
+    }),
+  );
+  try {
+    assert.ok(findByTestId(clearModalMounted.tree, 'gateway-manage-subpage-gw-installed-only'));
+    modalSection = 'general';
+    clearModalMounted.rerender();
+    modalSection = 'gateway';
+    clearModalMounted.rerender();
+    assert.equal(findByTestId(clearModalMounted.tree, 'gateway-manage-subpage-gw-installed-only'), null);
+
+    // Trigger via close too
+    modalOpen = false;
+    clearModalMounted.rerender();
+    modalOpen = true;
+    clearModalMounted.rerender();
+    assert.equal(findByTestId(clearModalMounted.tree, 'gateway-manage-subpage-gw-installed-only'), null);
+  } finally {
+    clearModalMounted.unmount();
+  }
+
+  const { MobileSettingsPage } = await import('../dist/components-react/mobile/MobileSettingsPage.js');
+  let mobSubpage = 'gateway';
+  const mobDriver = createReactHookDriver();
+  const mobMounted = mobDriver.mount(() =>
+    React.createElement(MobileSettingsPage, {
+      open: true,
+      snapshot: { ...baseSnapshot, pendingGatewayFocus: focusOnce },
+      settingsActions: {
+        onClose: () => {},
+        onSelectSection: () => {},
+        onThemeChange: () => {},
+        onLocaleChange: () => {},
+        onFontPrefsChange: () => {},
+        onActivityVariantChange: () => {},
+        onConversationWidthChange: () => {},
+      },
+      subpage: mobSubpage,
+      onSelectSubpage: () => {},
+      onBack: () => {},
+    }),
+  );
+  try {
+    assert.ok(findByTestId(mobMounted.tree, 'gateway-manage-subpage-gw-installed-only'));
+    mobSubpage = 'about';
+    mobMounted.rerender();
+    mobSubpage = 'gateway';
+    mobMounted.rerender();
+    assert.equal(findByTestId(mobMounted.tree, 'gateway-manage-subpage-gw-installed-only'), null);
+  } finally {
+    mobMounted.unmount();
+  }
+});
+

@@ -46,6 +46,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
 import {
+  classifyConnectionError,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type BinaryWsTransportFactory,
@@ -224,6 +225,7 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
     body?: unknown;
     params?: unknown;
     maxInlineBytes?: number;
+    noRetry?: boolean;
   }): Promise<unknown>;
   proxyWebSocketUrl?(wsUrl: string): string;
   openExternal(url: string, content?: string): Promise<void>;
@@ -504,7 +506,13 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : authTimeoutMs);
       const relayCheck = await relayRuntime.ensureRelayConnected(baseUrl);
       if (!relayCheck.ok) {
-        return { ok: false, message: relayCheck.error || 'Relay 隧道连接失败', latency: 0 };
+        const errMsg = relayCheck.error || 'Relay 隧道连接失败';
+        return {
+          ok: false,
+          ...(classifyConnectionError(errMsg) === 'auth' ? { authError: true } : {}),
+          message: errMsg,
+          latency: 0,
+        };
       }
       const start = Date.now();
       try {
@@ -636,6 +644,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       body?: unknown;
       params?: unknown;
       maxInlineBytes?: number;
+      noRetry?: boolean;
     }): Promise<unknown> {
       let base = (options.baseUrl || '').trim();
       if (!base) throw new Error('未配置网关地址');
@@ -669,11 +678,15 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         headers['X-WS-Ticket'] = options.ticket;
       }
 
+      const httpMethod = (options.method || 'GET').trim().toUpperCase();
+      const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';
+      const allowRelayAutoRetry = !options.noRetry && isIdempotentMethod;
+
       const fetchOptions: RequestInit = {
-        method: options.method || 'GET',
+        method: httpMethod,
         headers,
       };
-      if (options.body && options.method !== 'GET') {
+      if (options.body && httpMethod !== 'GET') {
         headers['Content-Type'] = 'application/json';
         fetchOptions.body = JSON.stringify(options.body);
       }
@@ -694,7 +707,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           /No active RelayTunnelClient|Relay tunnel (?:is not connected|disconnected)|Relay closed \(401[12]\)/i.test(
             msg,
           );
-        if (!relayRuntime.isRelayUrl(fullUrl) || !recoverable) {
+        if (!allowRelayAutoRetry || !relayRuntime.isRelayUrl(fullUrl) || !recoverable) {
           throw fetchErr;
         }
         const recheck = await relayRuntime.ensureRelayConnected(base, { forceRefreshPop });
@@ -704,7 +717,13 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         res = await fetchWithTimeout(fullUrl, fetchOptions, effectiveTimeoutMs);
       }
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+        let detail = '';
+        try {
+          const parsed = JSON.parse(await res.text().catch(() => '')) as { detail?: unknown; error?: unknown };
+          detail = typeof parsed?.detail === 'string' ? parsed.detail : typeof parsed?.error === 'string' ? parsed.error : '';
+        // gate-degrade: 非 JSON 响应体没有 detail/error 字段，回退保留 HTTP 状态文本
+        } catch {}
+        throw new Error(`HTTP ${res.status}: ${detail || res.statusText}`);
       }
 
       const contentType = (res.headers.get('content-type') || '').toLowerCase();

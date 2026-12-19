@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { isRelayDeviceIdentityError } from '@hermes-flux/core';
 import {
   Check,
   ChevronLeft,
@@ -640,6 +641,7 @@ export function OnboardingPluginWizardStep({
 export interface OnboardingGatewayLoginStepProps {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
+  isMobile?: boolean;
   initialTargetGatewayId?: string;
   onBindNew: () => void;
 }
@@ -648,6 +650,7 @@ export interface OnboardingGatewayLoginStepProps {
 export function OnboardingGatewayLoginStep({
   snapshot,
   actions,
+  isMobile = false,
   initialTargetGatewayId,
   onBindNew,
 }: OnboardingGatewayLoginStepProps): React.ReactElement {
@@ -720,6 +723,25 @@ export function OnboardingGatewayLoginStep({
     }
   };
 
+  const isDeviceIdentityErr =
+    (target.status === 'auth_error' && isRelayDeviceIdentityError(target.error)) ||
+    isRelayDeviceIdentityError(errorMsg ?? undefined) ||
+    isRelayDeviceIdentityError(relay?.error);
+
+  const reauthorizeDevice = async (): Promise<void> => {
+    if (busy || !actions.onRelayReauthorizeDevice) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await actions.onRelayReauthorizeDevice();
+      if (res && !res.ok) {
+        setErrorMsg(res.message || t('settings.cloudActionFailed'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-gateway-login">
       <div className="flex items-center justify-between gap-2">
@@ -770,59 +792,88 @@ export function OnboardingGatewayLoginStep({
         </div>
       ) : null}
 
-      <Surface level="card" padding="loose" className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 className="text-section font-semibold text-foreground">
-            {t('settings.onboardGwLoginHeading', { name: target.name })}
-          </h3>
-          <p className="text-caption text-muted-foreground">{t('settings.onboardGwLoginDesc')}</p>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-caption font-medium text-secondary-foreground" htmlFor="hf-onboard-gw-user">
-            {t('settings.onboardGwLoginUserLabel')}
-          </label>
-          <Input
-            id="hf-onboard-gw-user"
-            value={username}
-            placeholder="admin"
-            data-testid="onboard-gw-user-input"
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-caption font-medium text-secondary-foreground" htmlFor="hf-onboard-gw-pass">
-            {t('settings.onboardGwLoginPassLabel')}
-          </label>
-          <Input
-            id="hf-onboard-gw-pass"
-            type="password"
-            value={password}
-            placeholder={t('settings.onboardGwLoginPassPlaceholder')}
-            data-testid="onboard-gw-pass-input"
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </div>
-        {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
-        <Button
-          type="button"
-          variant="default"
-          disabled={busy}
-          data-testid="onboard-gw-submit-btn"
-          onClick={() => void submitCredentials(username.trim(), password)}
-        >
-          {t('settings.onboardGwLoginSubmitBtn')}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          data-testid="onboard-gw-skip-auth-btn"
-          onClick={() => void submitCredentials('', '')}
-        >
-          {t('settings.onboardGwLoginSkipNoAuth')}
-        </Button>
-      </Surface>
+      {isDeviceIdentityErr && actions.onRelayReauthorizeDevice ? (
+        <Surface level="card" padding="normal" className="flex flex-col gap-3" data-testid="onboard-device-reauth-card">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-section font-semibold text-foreground">
+              {t('settings.onboardGwLoginHeading', { name: target.name })}
+            </h3>
+            <p className="text-caption text-muted-foreground">
+              {t('settings.cloudDeviceIdentityConflictDesc')}
+            </p>
+            {target.error || relay?.error ? (
+              <p className="text-caption text-destructive">{target.error || relay?.error}</p>
+            ) : null}
+          </div>
+          {errorMsg && errorMsg !== (target.error || relay?.error) ? (
+            <p className="text-caption text-destructive">{errorMsg}</p>
+          ) : null}
+          <Button
+            type="button"
+            variant="default"
+            density={isMobile ? 'mobile' : 'desktop'}
+            disabled={busy || Boolean(relay?.busy)}
+            data-testid="relay-reauthorize-device-btn"
+            onClick={() => void reauthorizeDevice()}
+          >
+            {busy || relay?.busy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
+          </Button>
+        </Surface>
+      ) : (
+        <Surface level="card" padding="loose" className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-section font-semibold text-foreground">
+              {t('settings.onboardGwLoginHeading', { name: target.name })}
+            </h3>
+            <p className="text-caption text-muted-foreground">{t('settings.onboardGwLoginDesc')}</p>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-caption font-medium text-secondary-foreground" htmlFor="hf-onboard-gw-user">
+              {t('settings.onboardGwLoginUserLabel')}
+            </label>
+            <Input
+              id="hf-onboard-gw-user"
+              value={username}
+              placeholder="admin"
+              data-testid="onboard-gw-user-input"
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-caption font-medium text-secondary-foreground" htmlFor="hf-onboard-gw-pass">
+              {t('settings.onboardGwLoginPassLabel')}
+            </label>
+            <Input
+              id="hf-onboard-gw-pass"
+              type="password"
+              value={password}
+              placeholder={t('settings.onboardGwLoginPassPlaceholder')}
+              data-testid="onboard-gw-pass-input"
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+          {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
+          <Button
+            type="button"
+            variant="default"
+            disabled={busy}
+            data-testid="onboard-gw-submit-btn"
+            onClick={() => void submitCredentials(username.trim(), password)}
+          >
+            {t('settings.onboardGwLoginSubmitBtn')}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            data-testid="onboard-gw-skip-auth-btn"
+            onClick={() => void submitCredentials('', '')}
+          >
+            {t('settings.onboardGwLoginSkipNoAuth')}
+          </Button>
+        </Surface>
+      )}
     </div>
   );
 }

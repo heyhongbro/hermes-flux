@@ -46,15 +46,16 @@ import {
   HERMES_PREVIEW_SCHEME,
   type PreviewProtocolController,
 } from './previewProtocol';
-import { createDesktopRelayHostBridge } from './relayHostBridge';
+import { createDesktopRelayHostBridge, type DesktopRelayHostBridge } from './relayHostBridge';
 import { createElectronOtpChallengeSolver } from './otpChallengeWindow';
 import {
   createDesktopTelemetryStore,
   sendDesktopTelemetryPayload,
   type DesktopTelemetryStore,
 } from './telemetryStore';
-import { createDesktopRelayAccountService } from './relayAccountService';
+import { createDesktopRelayAccountService, type DesktopRelayAccountService } from './relayAccountService';
 import {
+  classifyConnectionError,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type LogRecord,
@@ -133,6 +134,8 @@ let activePreviewSlot: PreviewControllerSlot | undefined;
 export interface RegisterIpcOptions {
   onPrepareForQuit?: () => void;
   telemetryStore?: DesktopTelemetryStore;
+  relayBridge?: DesktopRelayHostBridge;
+  relayAccountService?: DesktopRelayAccountService;
 }
 
 export function registerIpcHandlers(
@@ -140,7 +143,7 @@ export function registerIpcHandlers(
   options?: RegisterIpcOptions,
 ): { installOnQuitIfNeeded: () => boolean } {
   const cookiePool = new GatewayCookiePool();
-  const relayBridge = createDesktopRelayHostBridge();
+  const relayBridge = options?.relayBridge ?? createDesktopRelayHostBridge();
   const telemetryStore = options?.telemetryStore ?? createDesktopTelemetryStore(app.getPath('userData'));
 
   let lazySecretStore: ReturnType<typeof createSecretStore> | null = null;
@@ -219,7 +222,9 @@ export function registerIpcHandlers(
     (await getSecretStore().listSecretKeys()).filter((k) => !isReservedMainSecretKey(k)),
   );
 
-  const relayAccountService = createDesktopRelayAccountService({
+  const relayAccountService =
+    options?.relayAccountService ??
+    createDesktopRelayAccountService({
     relayBridge,
     getSecretStore,
     appVersion: typeof app?.getVersion === 'function' ? app.getVersion() : undefined,
@@ -245,7 +250,7 @@ export function registerIpcHandlers(
           },
         }),
     }),
-  });
+    });
   ipcMain.removeHandler('relay:account-cached-status');
   ipcMain.handle('relay:account-cached-status', () => relayAccountService.getCachedStatus());
   ipcMain.removeHandler('relay:account-status');
@@ -635,9 +640,11 @@ export function registerIpcHandlers(
             }),
           ]);
           if (!relayRes.ok) {
+            const errMsg = relayRes.error || 'Relay 隧道连接失败';
             return {
               ok: false,
-              message: relayRes.error || 'Relay 隧道连接失败',
+              ...(classifyConnectionError(errMsg) === 'auth' ? { authError: true } : {}),
+              message: errMsg,
               latency: relayConnectTimeoutMs,
             };
           }
@@ -823,6 +830,7 @@ export function registerIpcHandlers(
     body?: unknown;
     params?: unknown;
     maxInlineBytes?: number;
+    noRetry?: boolean;
   }) => {
     const { baseUrl: base, fullUrl } = validateGatewayProxyTarget({
       baseUrl: options.baseUrl,
@@ -847,15 +855,19 @@ export function registerIpcHandlers(
       headers['X-WS-Ticket'] = options.ticket;
     }
 
+    const httpMethod = (options.method || 'GET').trim().toUpperCase();
+    const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';
+    const allowRelayAutoRetry = !options.noRetry && isIdempotentMethod;
+
     const fetchOptions: RequestInit = {
-      method: options.method || 'GET',
+      method: httpMethod,
       headers,
       redirect: 'manual',
       // 【规则】必须带超时：REST 代理无超时会让调用方的在途锁（如提供商绑定合流）永久占用，
       //   界面从此点不动，只能重启。超时统一按一次网关往返的上限处理。
       signal: AbortSignal.timeout(30_000),
     };
-    if (options.body && options.method !== 'GET') {
+    if (options.body && httpMethod !== 'GET') {
       headers['Content-Type'] = 'application/json';
       fetchOptions.body = JSON.stringify(options.body);
     }
@@ -867,7 +879,7 @@ export function registerIpcHandlers(
       const recovery = parseRelaySyntheticOrigin(fullUrl)
         ? isRecoverableRelayTransportError(fetchErr)
         : { recoverable: false, forceRefreshPop: false };
-      if (!recovery.recoverable) {
+      if (!allowRelayAutoRetry || !recovery.recoverable) {
         throw fetchErr;
       }
       await ensureRelayConnectedForUrl(fullUrl, { forceRefreshPop: recovery.forceRefreshPop });
@@ -887,8 +899,13 @@ export function registerIpcHandlers(
       let detail = '';
       try {
         const parsed: unknown = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && typeof (parsed as { detail?: unknown }).detail === 'string') {
-          detail = (parsed as { detail: string }).detail;
+        if (parsed && typeof parsed === 'object') {
+          const obj = parsed as { detail?: unknown; error?: unknown };
+          if (typeof obj.detail === 'string') {
+            detail = obj.detail;
+          } else if (typeof obj.error === 'string') {
+            detail = obj.error;
+          }
         }
       // gate-degrade: 非 JSON 的错误页（反向代理 502 等）没有 detail，保留状态码即可
       } catch {

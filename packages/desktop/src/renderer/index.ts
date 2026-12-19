@@ -91,6 +91,9 @@ import {
   createProfileManagementService,
 } from './services/profileManagementService.js';
 import { createSettingsDataService } from './services/settingsDataService.js';
+import { createGatewayPluginUpdateService, type GatewayPluginUpdateService } from './services/gatewayPluginUpdateService.js';
+import { buildPluginUpdateGatewayDescriptors, waitForGatewaySlotReady } from './services/pluginUpdateSummaryHelper.js';
+import { showFloatingToast, type FloatingToastTone } from './utils/floatingToast.js';
 import { createTelemetryService } from './services/telemetryService.js';
 import { createConversationOrgCoordinator } from './services/conversationOrgCoordinator.js';
 import {
@@ -267,12 +270,17 @@ function writePresenceLayout(layout: 'stage' | 'dock'): void {
   }
 }
 
+let gatewayPluginUpdateService: GatewayPluginUpdateService | null = null;
+let gatewayPluginFocusSeq = 0;
+let pendingGatewayPluginFocus: SettingsSnapshot['pendingGatewayFocus'] = null;
+
 const titlebarController = createTitlebarController({
   getDesktopApi: () => desktopApi,
   render: () => render(),
   getState: () => state,
   t: (k) => t(k),
   getRunningSubagentCount: () => statusIntegration.getRunningSubagentCount(),
+  getPluginUpdateSummary: () => gatewayPluginUpdateService?.getSummary(),
 });
 
 const getTitlebarSnapshot = (): TitlebarSnapshot => titlebarController.getTitlebarSnapshot();
@@ -463,8 +471,11 @@ const multiGateway = createDesktopMultiGatewayWiring({
   onMultiGatewayConnected: (_gwId, isFirstOnline, trigger) => {
     void foregroundSyncCoordinator.syncOnConnected(trigger);
     void statusIntegration.onConnected(); void automationService.loadJobs({ silent: true }); startProfileAutoRefresh();
+    gatewayPluginUpdateService?.pruneGateways(new Set(getConfiguredGatewayIds()));
+    void gatewayPluginUpdateService?.checkAllConnected();
     if (isFirstOnline && !state.activeSessionId) { void applyColdStartFocus(); }
   },
+  onSecondarySlotConnected: (gwId) => { void multiGateway.coordinator.refreshSlotSlices(gwId); gatewayPluginUpdateService?.pruneGateways(new Set(getConfiguredGatewayIds())); void gatewayPluginUpdateService?.checkGateway(gwId); },
   onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); if (multiGateway.runtime.getHealthSummary().onlineCount === 0) stopProfileAutoRefresh(); },
   // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
   // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
@@ -660,31 +671,8 @@ streamViewportManager = createDesktopStreamViewport({
   isReaderReadingHistory: () => readerScrolledSessionId === state.activeSessionId,
 });
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-function showToast(message: string, durationMs = 2200): void {
-  let toastEl = document.getElementById('flux-floating-toast');
-  if (!toastEl) {
-    toastEl = document.createElement('div');
-    toastEl.id = 'flux-floating-toast';
-    toastEl.style.cssText = `
-      position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%) translateY(10px);
-      background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border-strong);
-      box-shadow: var(--shadow-window); padding: 6px 14px; border-radius: 9999px; font-size: var(--fs-xs, 12px);
-      font-weight: 500; z-index: 3000; pointer-events: none; display: flex; align-items: center; gap: 6px;
-      backdrop-filter: blur(16px); transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); opacity: 0;
-    `;
-    document.body.appendChild(toastEl);
-  }
-  toastEl.innerHTML = `<span style="color: var(--accent); font-weight: bold;">✓</span> <span>${escapeHtml(message)}</span>`;
-  toastEl.style.opacity = '1';
-  toastEl.style.transform = 'translateX(-50%) translateY(0)';
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    if (toastEl) {
-      toastEl.style.opacity = '0';
-      toastEl.style.transform = 'translateX(-50%) translateY(10px)';
-    }
-  }, durationMs);
+function showToast(message: string, durationMs = 2200, tone: FloatingToastTone = 'success'): void {
+  showFloatingToast(message, durationMs, tone);
 }
 
 const interactiveSubsystem = createDesktopInteractiveSubsystem({
@@ -1087,6 +1075,10 @@ const renderCoordinator = createRenderCoordinator({
   onCloseWindow: () => titlebarController.onCloseWindow(),
   onToggleInspector: () => statusIntegration.onToggleInspector(),
   onReconnectGateway: (gid) => { void multiGateway.coordinator.reconnectGateway(gid); }, onDisconnectGateway: (gid) => { multiGateway.coordinator.disconnectGateway(gid); }, onManageGateways: multiGateway.coordinator.onManageGateways,
+  onManageGatewayPluginUpdate: (gid) => {
+    pendingGatewayPluginFocus = { gatewayId: gid, anchorId: 'gateway-plugin-update', seq: ++gatewayPluginFocusSeq };
+    state.settingsSection = 'gateway'; state.isSettingsOpen = true; ensureSettingsSectionData('gateway'); render();
+  },
   onDownloadUpdate: () => { void desktopApi?.downloadUpdate?.(); },
   onInstallUpdate: () => { void desktopApi?.installUpdate?.(); },
   getRightPodSnapshot: () => statusIntegration.getRightPodSnapshot(),
@@ -1222,6 +1214,13 @@ const learningService = createLearningService({
   t, describeRpcError,
 });
 const telemetryService = createTelemetryService({ getState: () => state, getDesktopApi: () => desktopApi, render: () => render() });
+gatewayPluginUpdateService = createGatewayPluginUpdateService({
+  getGateways: () => buildPluginUpdateGatewayDescriptors(loadGatewayConfigs(), (gw) => multiGateway.runtime.getSlot(gw)),
+  getClient: (gw) => multiGateway.coordinator.resolveClient(gw),
+  restProxy: async (gw, req) => { const s = multiGateway.runtime.getSlot(gw); if (!s) throw new Error('Gateway slot unavailable'); return s.restProxy(req); },
+  waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady((id) => multiGateway.runtime.getSlot(id), gw, ms),
+  onStateChange: () => render(), showToast, t,
+});
 const settingsDataService = createSettingsDataService({
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewaySlot: (gw) => multiGateway.runtime.getSlot(gw),
@@ -1253,6 +1252,8 @@ const settingsDataService = createSettingsDataService({
   fetchProjects: (gw) => fetchProjects(gw), createProject: (p, gw) => projectOperationService.createProject(p, gw),
   updateProject: (id, patch, gw) => projectOperationService.updateProject(id, patch, gw), deleteProject: (id, gw) => projectOperationService.deleteProject(id, gw), onOrgPrefsChange: (p) => conversationOrgCoordinator.setOrgPrefs(p),
   telemetryService,
+  pluginUpdateService: gatewayPluginUpdateService,
+  getPendingGatewayFocus: () => (state.isSettingsOpen ? pendingGatewayPluginFocus : (pendingGatewayPluginFocus = null)),
 });
 const scopedProfileName = () => settingsDataService.scopedProfileName();
 const subscriptionProfileName = () => settingsDataService.subscriptionProfileName();

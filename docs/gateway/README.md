@@ -7,10 +7,10 @@
 | Item | Value |
 | --- | --- |
 | Contract source | `apps/shared/src/gateway-contract.generated.ts` (generated from gateway Pydantic models) |
-| Contract fingerprint | `e3cf16a3d9832437…` |
-| Synced at | 2026-11-12T09:29:35.736Z |
-| Total contract methods | 290 (91 used in this repo; only used methods are documented) |
-| Total contract events | 74 |
+| Contract fingerprint | `2ba72633cad0a3ce…` |
+| Synced at | 2026-12-18T13:54:18.483Z |
+| Total contract methods | 307 (93 used in this repo; only used methods are documented) |
+| Total contract events | 78 |
 | Probed gateway version | 0.22.5 |
 | Probe recorded at | 2026-11-01T01:59:35.303Z |
 
@@ -18,17 +18,17 @@
 
 | Module | Methods | Probed | Document |
 | --- | --- | --- | --- |
-| System & Capabilities | 6 | 3 | [system.md](./system.md) |
+| System & Capabilities | 5 | 3 | [system.md](./system.md) |
 | Bot Profiles & Assets | 6 | 6 | [profiles.md](./profiles.md) |
-| Session Lifecycle | 15 | 11 | [sessions.md](./sessions.md) |
+| Session Lifecycle | 16 | 11 | [sessions.md](./sessions.md) |
 | Multi-Agent Group Rooms | 7 | 7 | [groups.md](./groups.md) |
 | Projects & Workspaces | 9 | 9 | [projects.md](./projects.md) |
 | Workspace Rollback | 3 | 3 | [rollback.md](./rollback.md) |
 | Subagent Delegation | 7 | 4 | [subagent.md](./subagent.md) |
 | Prompt Submission & Side Channels | 11 | 2 | [prompt.md](./prompt.md) |
-| Extensions (MCP / Skills / Provider Credentials) | 7 | 3 | [extensions.md](./extensions.md) |
+| Extensions (MCP / Skills / Provider Credentials) | 9 | 3 | [extensions.md](./extensions.md) |
 | Memory & Learning Graph | 4 | 2 | [learning.md](./learning.md) |
-| Downstream Events | 74 events | — | [events.md](./events.md) |
+| Downstream Events | 78 events | — | [events.md](./events.md) |
 
 ## Usage Rules
 

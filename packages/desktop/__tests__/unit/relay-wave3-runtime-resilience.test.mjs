@@ -158,6 +158,96 @@ test('RG-6: gateway:http-proxy with expired/4012 session refreshes ticket via co
       () => proxyHandler({}, { baseUrl: 'https://gw.example.com', path: '/api/status', method: 'GET' }),
       /ECONNREFUSED/,
     );
+
+    // 5. gateway:http-proxy serializes JSON body on POST (with noRetry) and skips body on GET
+    const directCalls = [];
+    globalThis.fetch = async (url, init) => {
+      directCalls.push({ url: String(url), method: init?.method, headers: init?.headers || {}, body: init?.body });
+      return new Response(JSON.stringify({ ok: true, method: init?.method }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const postRes = await proxyHandler(
+      {},
+      {
+        baseUrl: 'https://gw.example.com',
+        path: '/api/gateway/restart',
+        method: 'POST',
+        noRetry: true,
+        body: { restart: true },
+      },
+    );
+    assert.equal(postRes.method, 'POST');
+    assert.equal(directCalls[0].headers['Content-Type'], 'application/json');
+    assert.equal(directCalls[0].body, JSON.stringify({ restart: true }));
+
+    const getRes = await proxyHandler(
+      {},
+      {
+        baseUrl: 'https://gw.example.com',
+        path: '/api/status',
+        method: 'GET',
+        body: { ignored: true },
+      },
+    );
+    assert.equal(getRes.method, 'GET');
+    assert.equal(directCalls[1].body, undefined);
+
+    // 6. Relay URL non-idempotent POST + noRetry does not retry; cover HEAD, OPTIONS, omitted method, Relay GET+noRetry & POST
+    await proxyHandler({}, { baseUrl: 'https://gw.example.com', path: '/api/status', method: 'HEAD' });
+    await proxyHandler({}, { baseUrl: 'https://gw.example.com', path: '/api/status', method: 'OPTIONS' });
+    await proxyHandler({}, { baseUrl: 'https://gw.example.com', path: '/api/status' });
+    await assert.rejects(
+      () =>
+        proxyHandler(
+          {},
+          {
+            baseUrl: 'https://inst_expired.relay.hermes.internal',
+            path: '/api/gateway/restart',
+            method: 'POST',
+            noRetry: true,
+            body: { restart: true },
+          },
+        ),
+      /Relay account not logged in|Relay tunnel connect failed/i,
+    );
+    await assert.rejects(
+      () =>
+        proxyHandler(
+          {},
+          {
+            baseUrl: 'https://inst_expired.relay.hermes.internal',
+            path: '/api/status',
+            method: 'GET',
+            noRetry: true,
+          },
+        ),
+      /Relay account not logged in|Relay tunnel connect failed/i,
+    );
+    await assert.rejects(
+      () =>
+        proxyHandler(
+          {},
+          {
+            baseUrl: 'https://inst_expired.relay.hermes.internal',
+            path: '/api/gateway/restart',
+            method: 'POST',
+          },
+        ),
+      /Relay account not logged in|Relay tunnel connect failed/i,
+    );
+
+    // 7. gateway:http-proxy extracts JSON error field when detail is absent
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ error: 'Custom gateway error' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' },
+      });
+    await assert.rejects(
+      () => proxyHandler({}, { baseUrl: 'https://gw.example.com', path: '/api/gateway/restart', method: 'POST' }),
+      /HTTP 403: Custom gateway error/,
+    );
   } finally {
     delete req.cache[ipcPath];
     globalThis.fetch = origFetch;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import {
   evalJsWithCdpRecovery,
   isTransientWebViewCdpError,
+  TELEMETRY_RELOAD_READY_EXPR,
 } from '../adb-telemetry-verifier.mjs';
 
 test('isTransientWebViewCdpError matches transient CDP disconnect/navigation errors and rejects eval/assertion errors', () => {
@@ -180,3 +182,35 @@ test('evalJsWithCdpRecovery re-throws after exhausting maxAttempts on persistent
   assert.equal(evalCalls, 3);
   assert.equal(reconnectCalls, 2);
 });
+
+test('TELEMETRY_RELOAD_READY_EXPR returns false safely when documentElement is null or mid-reload', () => {
+  assert.equal(
+    vm.runInNewContext(TELEMETRY_RELOAD_READY_EXPR, {
+      window: {},
+      document: { documentElement: null },
+    }),
+    false,
+  );
+  assert.equal(
+    vm.runInNewContext(TELEMETRY_RELOAD_READY_EXPR, {
+      window: { hermesMobile: { telemetrySaveState: () => {} } },
+      document: { documentElement: {} },
+    }),
+    false,
+  );
+  assert.equal(
+    vm.runInNewContext(TELEMETRY_RELOAD_READY_EXPR, {
+      window: { __hfReloadPending: '1', hermesMobile: { telemetrySaveState: () => {} } },
+      document: { documentElement: { dataset: { telemetryReady: 'true' } } },
+    }),
+    false,
+  );
+  assert.equal(
+    vm.runInNewContext(TELEMETRY_RELOAD_READY_EXPR, {
+      window: { hermesMobile: { telemetrySaveState: () => {} } },
+      document: { documentElement: { dataset: { telemetryReady: 'true' } } },
+    }),
+    true,
+  );
+});
+

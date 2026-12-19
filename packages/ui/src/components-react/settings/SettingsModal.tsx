@@ -1,4 +1,4 @@
-﻿import * as React from 'react';
+import * as React from 'react';
 import { Bot, Check, Cloud, ExternalLink, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import type { I18nKey } from '../../i18n/index.js';
@@ -658,6 +658,8 @@ function renderPanel(
           selectedGatewayId={snapshot.selectedGatewayId}
           onConnectGateway={actions.onConnectGatewayInstance}
           onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
+          onRelayReauthorizeDevice={actions.onRelayReauthorizeDevice}
+          relayBusy={Boolean(snapshot.relayAccount?.busy)}
           onOpenGatewaySettings={(gatewayId) => {
             if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
             actions.onSelectSection('gateway');
@@ -690,7 +692,7 @@ function renderPanel(
     case 'providers':
       return wrapGatewayScope(<ProvidersPanel snapshot={snapshot} actions={actions} />);
     case 'agents':
-      return wrapGatewayScope(<BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />, true);
+      return <BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />;
     case 'about':
       return <AboutPanel snapshot={snapshot} actions={actions} />;
     default:
@@ -735,8 +737,16 @@ export function SettingsModal({
     gatewayId?: string;
     anchorId: string;
     seq: number;
-  } | null>(null);
+  } | null>(() => snapshot.pendingGatewayFocus ?? null);
+  const lastExternalFocusSeqRef = React.useRef<number>(snapshot.pendingGatewayFocus?.seq ?? 0);
   const dialogRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const ext = snapshot.pendingGatewayFocus;
+    if (!ext || ext.seq === lastExternalFocusSeqRef.current) return;
+    lastExternalFocusSeqRef.current = ext.seq;
+    setGatewayFocusRequest(ext);
+  }, [snapshot.pendingGatewayFocus]);
 
   /**
    * 连接表单草稿提升到弹窗层。
@@ -793,8 +803,17 @@ export function SettingsModal({
   }, [snapshot.isOpen]);
 
   React.useEffect(() => {
-    if (!snapshot.isOpen) setQuery('');
+    if (!snapshot.isOpen) {
+      setQuery('');
+      setGatewayFocusRequest(null);
+    }
   }, [snapshot.isOpen]);
+
+  React.useEffect(() => {
+    if (snapshot.section !== 'gateway' && snapshot.section !== 'cloud') {
+      setGatewayFocusRequest(null);
+    }
+  }, [snapshot.section]);
 
   // 顶层 DOM ConfirmModal 打开时在捕获阶段让渡 focusin/focusout，防止 Radix FocusScope 把焦点抢回设置窗（P-029）。
   React.useEffect(() => {
@@ -839,8 +858,14 @@ export function SettingsModal({
     if (entry.sectionId === 'agents') {
       setBotFocusAnchor((prev) => ({ anchorId: entry.id, seq: (prev?.seq ?? 0) + 1 }));
     } else if (entry.sectionId === 'gateway' || entry.sectionId === 'cloud') {
+      const targetGatewayId =
+        entry.id === 'gateway-plugin-update'
+          ? snapshot.gateways?.find((gw) => gw.pluginUpdate?.updateAvailable)?.id ??
+            snapshot.gateways?.find((gw) => gw.pluginUpdate?.installed)?.id ??
+            snapshot.selectedGatewayId
+          : snapshot.selectedGatewayId;
       setGatewayFocusRequest((prev) => ({
-        gatewayId: snapshot.selectedGatewayId,
+        gatewayId: targetGatewayId,
         anchorId: entry.id,
         seq: (prev?.seq ?? 0) + 1,
       }));
@@ -897,8 +922,11 @@ export function SettingsModal({
             event.preventDefault();
             return;
           }
-          // 展开的分组模型选择器按 Esc 只收敛浮层自身，严禁穿透关闭设置弹窗。
-          if (dialogRef.current?.querySelector('[data-grouped-model-popover="true"]')) {
+          // 展开的分组模型选择器或 Bot 二级详情页按 Esc 只收敛自身，严禁穿透关闭设置弹窗。
+          if (
+            dialogRef.current?.querySelector('[data-grouped-model-popover="true"]') ||
+            dialogRef.current?.querySelector('[data-bot-subpage]')
+          ) {
             event.preventDefault();
           }
         }}
@@ -954,6 +982,12 @@ export function SettingsModal({
             {visible.map((section) => {
               const Icon = ICONS[section.icon];
               const selected = section.id === snapshot.section;
+              const showGatewayPluginDot =
+                section.id === 'gateway' &&
+                Boolean(
+                  snapshot.pluginUpdateSummary?.hasUpdates ||
+                    snapshot.gateways?.some((gw) => gw.pluginUpdate?.updateAvailable),
+                );
               return (
                 <button
                   key={section.id}
@@ -967,6 +1001,13 @@ export function SettingsModal({
                 >
                   <Icon size={14} className="shrink-0" />
                   <span className="truncate">{t(section.titleKey)}</span>
+                  {showGatewayPluginDot ? (
+                    <span
+                      data-testid="settings-gateway-plugin-dot"
+                      className="ml-auto size-2 shrink-0 rounded-full bg-warning"
+                      aria-hidden="true"
+                    />
+                  ) : null}
                 </button>
               );
             })}

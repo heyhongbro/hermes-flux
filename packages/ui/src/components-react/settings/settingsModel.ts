@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 设置中心的域模型（纯数据，零 DOM / 零网络）。
  *
  * 【设计意图 (Why)】
@@ -49,6 +49,8 @@ import type {
   ProjectDirectorySource,
   LearningLoadState,
   LearningDetailState,
+  GatewayPluginUpdateState,
+  GatewayPluginUpdateSummary,
 } from '@hermes-flux/core';
 import type { BotDetailTab } from './botPanelLogic.js';
 
@@ -211,6 +213,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'gateway-url', sectionId: 'gateway', labelKey: 'settings.gatewayUrl' },
   { id: 'gateway-username', sectionId: 'gateway', labelKey: 'settings.gatewayUsername' },
   { id: 'gateway-password', sectionId: 'gateway', labelKey: 'settings.gatewayPassword' },
+  { id: 'gateway-plugin-update', sectionId: 'gateway', labelKey: 'settings.pluginUpdateTitle' },
   { id: 'cloud-account', sectionId: 'gateway', labelKey: 'settings.sectionCloud' },
   { id: 'about-version', sectionId: 'about', labelKey: 'settings.aboutVersion' },
   { id: 'about-platform', sectionId: 'about', labelKey: 'settings.aboutPlatform' },
@@ -327,6 +330,7 @@ export interface SettingsGatewayItem {
   relayInstanceId?: string;
   activePopRegion?: string | null;
   relayOnline?: boolean;
+  pluginUpdate?: GatewayPluginUpdateState;
 }
 
 export interface GatewayInstanceDraft {
@@ -612,7 +616,7 @@ export interface SettingsSnapshot {
     /** 已保存的密码永远不进入快照 JSON；表单留空即沿用旧密码。 */
     hasStoredPassword: boolean;
     profileName: string;
-    status: 'connected' | 'connecting' | 'disconnected';
+    status: 'connected' | 'connecting' | 'disconnected' | 'auth_error';
     latencyMs: number;
     test?: { ok?: boolean; message?: string; latency?: number };
   };
@@ -620,6 +624,12 @@ export interface SettingsSnapshot {
   platform: string;
   busy: boolean;
   appUpdate?: AppUpdateSnapshot;
+  pluginUpdateSummary?: GatewayPluginUpdateSummary;
+  pendingGatewayFocus?: {
+    readonly gatewayId?: string;
+    readonly anchorId: string;
+    readonly seq: number;
+  } | null;
   /**
    * Agent 状态指示器的位置变体。
    *
@@ -770,7 +780,7 @@ export type ConversationWidthChangeHandler = (width: ConversationWidthMode) => v
 /** 设置弹窗的全部副作用出口。壳层实现，组件只调用。 */
 export interface McpReloadActionResult extends SettingsActionResult {
   confirmRequired?: boolean;
-  status?: 'confirm_required' | 'reloaded';
+  status?: 'confirm_required' | 'cancelled' | 'reloaded';
   session?: 'applied' | 'unchanged' | 'busy' | null;
   rev?: string | null;
 }
@@ -1046,6 +1056,13 @@ export interface SettingsActions {
   onTelemetryToggle?: (enabled: boolean) => void;
   onTelemetryResetAnonId?: () => void;
   onExportDiagnostics?: () => void;
+  onCheckGatewayPluginUpdate?: (gatewayId: string, opts?: { force?: boolean }) => Promise<void>;
+  onUpdateGatewayPlugin?: (
+    gatewayId: string,
+    opts?: { acceptCapabilities?: boolean; force?: boolean },
+  ) => Promise<void>;
+  onRestartGatewayAfterPluginUpdate?: (gatewayId: string) => Promise<void>;
+  onCancelGatewayPluginConfirm?: (gatewayId: string) => void;
 }
 
 const ENDPOINT_KIND_LABEL_KEYS: Record<RelayEndpointView['kind'], I18nKey> = {

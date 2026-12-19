@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { attachGatewayWsProxy } from './lib/ws-proxy.mjs';
-import { isRelaySyntheticUrl } from '@hermes-flux/core';
+import { classifyConnectionError, isRelaySyntheticUrl } from '@hermes-flux/core';
 import { createRelayBrowserBridge } from './lib/relay-browser-bridge.mjs';
 import { buildStoreZip } from './lib/zip-store.mjs';
 import {
@@ -622,7 +622,7 @@ async function start() {
         });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        const isAuthOrConfig = /40[13]|安全拦截|用户名|密码|认证失败|Cookie|ticket|请先填写网关地址/i.test(msg);
+        const isAuthOrConfig = classifyConnectionError(msg) === 'auth' || /40[13]|安全拦截|用户名|密码|认证失败|Cookie|ticket|请先填写网关地址/i.test(msg);
         return sendJson({ ok: false, ...(isAuthOrConfig ? { authError: true } : {}), message: msg, latency: Date.now() - startAt });
       }
     }

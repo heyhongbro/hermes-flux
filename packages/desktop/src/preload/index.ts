@@ -35,6 +35,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     body?: unknown;
     params?: unknown;
     maxInlineBytes?: number;
+    noRetry?: boolean;
   }) => Promise<unknown>;
   /**
    * 宿主提供的 WebSocket 地址重写钩子。

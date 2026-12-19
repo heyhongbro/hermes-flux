@@ -1,5 +1,6 @@
-﻿import * as React from 'react';
+import * as React from 'react';
 import {
+  ArrowLeft,
   Bot as BotIcon,
   Camera,
   Check,
@@ -23,7 +24,6 @@ import {
   type McpTestResultView,
 } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
-import { presentModel } from '../../lib/modelPresentation.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
 import { AvatarProcessingError, cropAvatarToDataUrl } from '../../utils/cropAvatar.js';
 import { Button } from '../primitives/Button.js';
@@ -35,7 +35,9 @@ import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { CapabilitySection } from './BotCapabilityList.js';
-import { BotHeroCarousel } from './BotHeroCarousel.js';
+import { BotDetailSubpage, type BotSubpageTarget } from './BotDetailSubpage.js';
+import { BotGalleryView } from './BotGalleryView.js';
+import { BotMemoryTab } from './BotMemoryTab.js';
 import {
   canResetBotAvatar,
   computeSoulByteLength,
@@ -56,10 +58,8 @@ import { McpAddDialog } from './McpAddDialog.js';
 import { McpRemoveConfirmDialog } from './McpRemoveConfirmDialog.js';
 import { GroupedModelSelect } from './ModelPicker.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
-import { SkillDetailDialog } from './SkillDetailDialog.js';
 import { SkillInstallDialog } from './SkillInstallDialog.js';
 import type { SettingsActions, SettingsSnapshot } from './settingsModel.js';
-import { CognitiveStarMapPanel } from '../learning/CognitiveStarMapPanel.js';
 
 const IDENTITY_AVATAR_SIZE = '100%';
 const MIN_SOUL_GUTTER_LINES = 14;
@@ -122,6 +122,9 @@ export function BotManagerView({
   const [copying, setCopying] = React.useState(false);
   const [copyDone, setCopyDone] = React.useState(false);
 
+  const [viewMode, setViewMode] = React.useState<'gallery' | 'studio'>(() =>
+    focusAnchor || view.requestedTab ? 'studio' : 'gallery',
+  );
   const [activeTab, setActiveTab] = React.useState<BotDetailTab>('basic');
   const [capFilter, setCapFilter] = React.useState<BotCapFilterMode>('all');
   const [capQuery, setCapQuery] = React.useState('');
@@ -130,14 +133,13 @@ export function BotManagerView({
     setActiveTab(nextTab);
     setCapFilter('all');
     setCapQuery('');
+    setDetailSubPage(null);
   };
 
   const [mcpAddOpen, setMcpAddOpen] = React.useState(false);
   const [skillHubOpen, setSkillHubOpen] = React.useState(false);
-  const [inspectingSkill, setInspectingSkill] = React.useState<{
-    name: string;
-    description?: string;
-  } | null>(null);
+  const [detailSubPage, setDetailSubPage] = React.useState<BotSubpageTarget | null>(null);
+  const [backConfirmOpen, setBackConfirmOpen] = React.useState(false);
   const [testingMcpId, setTestingMcpId] = React.useState<string | null>(null);
   const [mcpProbeOverrides, setMcpProbeOverrides] = React.useState<Record<string, McpTestResultView>>({});
   const [confirmRemoveMcp, setConfirmRemoveMcp] = React.useState<string | null>(null);
@@ -161,21 +163,49 @@ export function BotManagerView({
     setConfirmRemoveMcp(null);
     setMcpAddOpen(false);
     setSkillHubOpen(false);
-    setInspectingSkill(null);
+    setDetailSubPage(null);
+    setBackConfirmOpen(false);
   }, [activeId]);
+
+  React.useEffect(() => {
+    if (!detailSubPage || typeof document === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+      if (
+        view.exitPrompt ||
+        backConfirmOpen ||
+        skillHubOpen ||
+        mcpAddOpen ||
+        confirmRemoveMcp ||
+        document.getElementById('flux-confirm-modal-overlay')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+      setDetailSubPage(null);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [detailSubPage, view.exitPrompt, backConfirmOpen, skillHubOpen, mcpAddOpen, confirmRemoveMcp]);
 
   // 设置检索命中 `bot-*` 锚点时，自动切换到对应扁平菜单。
   React.useEffect(() => {
     if (!focusAnchor) return;
     const target = resolveAnchorNavigation(focusAnchor.anchorId);
+    setViewMode('studio');
+    setDetailSubPage(null);
     setActiveTab(target.tab);
     setCapFilter('all');
     setCapQuery('');
   }, [focusAnchor]);
 
-  // 外部直达入口（如右侧状态栏「认知星图」按钮）请求切换目标页签。
+  // 外部直达入口（如右侧状态栏「记忆」按钮）请求切换目标页签。
   React.useEffect(() => {
     if (!view.requestedTab) return;
+    setViewMode('studio');
+    setDetailSubPage(null);
     setActiveTab(view.requestedTab.tab);
     setCapFilter('all');
     setCapQuery('');
@@ -420,7 +450,10 @@ export function BotManagerView({
   const identityAvatarHtml = activeDetail
     ? renderBotAvatar(activeId, identityTitle, effectiveAvatar, IDENTITY_AVATAR_SIZE, 'circle')
     : '';
-  const modelDisplay = draft?.model ? presentModel(draft.model).name : t('bot.modelUnbound');
+  const activeGatewayName =
+    (snapshot.gateways ?? []).find((g) => g.id === snapshot.selectedGatewayId)?.name ??
+    snapshot.gateways?.[0]?.name ??
+    '';
 
   // 计算能力分组激活 ID 集合与统计值。
   const enabledSkillIds = React.useMemo(
@@ -542,19 +575,15 @@ export function BotManagerView({
   return (
     <div data-bot-manager="true" className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
       {status.status === 'uninitialized' || status.status === 'fetching_list' ? (
-        <div className="flex flex-1 overflow-hidden" aria-busy="true">
-          <div
-            className="flex shrink-0 flex-col gap-2 p-3"
-            style={{ width: 204 }}
-          >
-            <Skeleton className="h-7 w-full rounded-card" />
-            <Skeleton className="h-9 w-full rounded-card" />
-            <Skeleton className="h-9 w-full rounded-card" />
-            <Skeleton className="h-9 w-full rounded-card" />
+        <div className="flex flex-1 flex-col gap-5 overflow-hidden px-6 py-5" aria-busy="true">
+          <div className="flex items-center justify-between gap-4">
+            <Skeleton className="h-7 w-44 rounded-card" />
+            <Skeleton className="h-8 w-56 rounded-card" />
           </div>
-          <div className="flex flex-1 flex-col gap-4 px-6 py-5">
-            <Skeleton className="h-14 w-full rounded-card" />
-            <Skeleton className="h-64 w-full rounded-card" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <Skeleton className="h-32 w-full rounded-card" />
+            <Skeleton className="h-32 w-full rounded-card" />
+            <Skeleton className="h-32 w-full rounded-card" />
           </div>
         </div>
       ) : null}
@@ -583,18 +612,46 @@ export function BotManagerView({
         </div>
       ) : null}
 
-      {showRoster ? (
-        <div className="flex min-h-0 flex-1 flex-row overflow-hidden">
-          <BotHeroCarousel
-            roster={view.roster}
-            activeBotId={activeId}
-            activeDraft={view.activeDraft}
-            locked={locked}
-            preferCollapsed={activeTab === 'constellation'}
-            onSettle={actions.onSelectBotSettle}
-            onRequestAvatarUpload={handleRequestAvatarUpload}
-          />
+      {showRoster && viewMode === 'gallery' ? (
+        <BotGalleryView
+          view={view}
+          gateways={snapshot.gateways}
+          selectedGatewayId={snapshot.selectedGatewayId}
+          onSelectGateway={actions.onSelectSettingsGateway}
+          onConnectGateway={actions.onConnectGatewayInstance}
+          onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
+          onOpenGatewaySettings={(gatewayId) => {
+            if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
+            actions.onSelectSection('gateway');
+          }}
+          onSelectBot={(botId) => {
+            setDetailSubPage(null);
+            setViewMode('studio');
+            if (botId !== activeId || !activeDetail) {
+              actions.onSelectBotSettle(botId);
+            }
+          }}
+        />
+      ) : null}
 
+      {showRoster && viewMode === 'studio' ? (
+        <div data-bot-view="studio" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {detailSubPage ? (
+            <BotDetailSubpage
+              target={detailSubPage}
+              targetProfile={activeId}
+              learningState={snapshot.learningState ?? { status: 'idle' }}
+              learningDetail={snapshot.learningDetail ?? { status: 'idle' }}
+              onBack={() => setDetailSubPage(null)}
+              onInspectSkill={actions.onInspectSkill}
+              onSelectMemoryNode={(nodeId, profile) => {
+                actions.onLoadLearningDetail?.(nodeId, profile);
+                setDetailSubPage({ type: 'memory', nodeId, profile });
+              }}
+              onCopy={actions.onCopy}
+              onNotify={actions.onNotify}
+            />
+          ) : (
           <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
             {errorBanner && !confirmPending ? (
               <div
@@ -653,6 +710,30 @@ export function BotManagerView({
               </div>
             ) : null}
 
+            {/* Bar 1 · 极简返回栏（仅留返回上一级） */}
+            <div
+              data-bot-studio-topbar="true"
+              className="flex h-11 shrink-0 items-center justify-between px-6"
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-bot-back="true"
+                onClick={() => {
+                  if (dirty) {
+                    setBackConfirmOpen(true);
+                    return;
+                  }
+                  setDetailSubPage(null);
+                  setViewMode('gallery');
+                }}
+              >
+                <ArrowLeft aria-hidden="true" className="size-4" />
+                <span>{t('bot.studioBack')}</span>
+              </Button>
+            </div>
+
             {showDetailError && status.status === 'detail_error' ? (
               <div
                 className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-12 text-center"
@@ -691,121 +772,7 @@ export function BotManagerView({
 
             {showForm && draft && activeDetail ? (
               <>
-                {/* 顶部去框化紧凑身份头：头像悬停点换图，仅存在可重置头像时展示轻量化重置图标 */}
-                <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 px-6 pb-3 pt-4">
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <Tooltip content={t('bot.avatarUpload')} placement="bottom">
-                      <span className="inline-flex shrink-0">
-                        <button
-                          type="button"
-                          disabled={locked || !activeId}
-                          aria-label={t('bot.avatarUpload')}
-                          onClick={() => handleRequestAvatarUpload(activeId)}
-                          style={{ width: 44, height: 44 }}
-                          className="group relative flex shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <span
-                            aria-hidden="true"
-                            data-bot-avatar="true"
-                            style={{ width: 44, height: 44 }}
-                            className="flex shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full"
-                            // eslint-disable-next-line react/no-danger
-                            dangerouslySetInnerHTML={{ __html: identityAvatarHtml }}
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-0 flex items-center justify-center rounded-full bg-popover/90 text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
-                          >
-                            <Camera aria-hidden="true" className="size-4" />
-                          </span>
-                        </button>
-                      </span>
-                    </Tooltip>
-
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <h4 className="truncate text-section font-semibold text-foreground">{identityTitle}</h4>
-                        {draft.isDefault ? (
-                          <span data-bot-badge="default" className="shrink-0 text-micro font-medium text-muted-foreground">
-                            {t('bot.defaultBadge')}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2" data-settings-anchor="bot-id">
-                        <code
-                          id="bot-id"
-                          aria-readonly="true"
-                          className="rounded-inner surface-raised px-2 py-0 font-code text-caption text-secondary-foreground"
-                        >
-                          {activeId}
-                        </code>
-                        <Tooltip content={copyDone ? t('bot.copied') : t('bot.copyId')} placement="bottom">
-                          <span className="inline-flex shrink-0">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-xs"
-                              disabled={copying || !activeId}
-                              aria-label={copyDone ? t('bot.copied') : t('bot.copyId')}
-                              onClick={() => {
-                                void handleCopyId();
-                              }}
-                            >
-                              {copyDone ? (
-                                <Check aria-hidden="true" className="size-3 text-success" />
-                              ) : (
-                                <Copy aria-hidden="true" className="size-3" />
-                              )}
-                            </Button>
-                          </span>
-                        </Tooltip>
-                        {canResetAvatar ? (
-                          <Tooltip content={t('bot.avatarReset')} placement="bottom">
-                            <span className="inline-flex shrink-0">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                disabled={locked}
-                                aria-label={t('bot.avatarReset')}
-                                onClick={handleResetAvatar}
-                                className="shrink-0 text-muted-foreground"
-                              >
-                                <RotateCcw aria-hidden="true" className="size-3" />
-                              </Button>
-                            </span>
-                          </Tooltip>
-                        ) : null}
-                        <span aria-hidden="true" className="text-faint">·</span>
-                        <span className="truncate text-caption text-muted-foreground">{modelDisplay}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <Tooltip content={t('bot.setDefaultHint')} placement="bottom">
-                    <div className="flex shrink-0 items-center gap-2" data-settings-anchor="bot-default">
-                      <button
-                        type="button"
-                        disabled={locked}
-                        onClick={() => patchDraft({ isDefault: !draft.isDefault })}
-                        className={`inline-flex min-h-7 items-center text-aux transition-colors ${
-                          locked ? 'cursor-not-allowed text-muted-foreground opacity-60' : 'cursor-pointer text-secondary-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {t('bot.setDefault')}
-                      </button>
-                      <Switch
-                        id="bot-set-default"
-                        checked={draft.isDefault}
-                        disabled={locked}
-                        aria-label={t('bot.setDefault')}
-                        onCheckedChange={(next) => patchDraft({ isDefault: next })}
-                      />
-                    </div>
-                  </Tooltip>
-                </header>
-
-                {/* 扁平一级菜单栏：基本信息 / 角色设定 / 工具 / 技能 / MCP（零数字徽标 + GPU 底线滑块） */}
+                {/* Bar 2 · 扁平一级菜单栏：基本信息 / 角色设定 / 工具 / 技能 / MCP / 记忆 */}
                 <div
                   ref={tabBarRef}
                   role="tablist"
@@ -870,9 +837,9 @@ export function BotManagerView({
                   })}
                 </div>
 
-                {/* 右侧工作台正文：三页保持挂载（非激活 hidden），保证锚点检索与 SSR 全覆盖 */}
+                {/* 右侧工作台正文：保持挂载（非激活 hidden），保证锚点检索与 SSR 全覆盖 */}
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-                  {/* Tab 1：身份与模型 */}
+                  {/* Tab 1：基本信息（纯表单 + 图标化 ID 复制 + 所属网关） */}
                   <div
                     role="tabpanel"
                     data-bot-tabpanel="basic"
@@ -882,6 +849,82 @@ export function BotManagerView({
                         : 'hidden'
                     }
                   >
+                    <div className="flex items-center gap-4">
+                      <Tooltip content={t('bot.avatarUpload')} placement="bottom">
+                        <span className="inline-flex shrink-0">
+                          <button
+                            type="button"
+                            disabled={locked || !activeId}
+                            aria-label={t('bot.avatarUpload')}
+                            onClick={() => handleRequestAvatarUpload(activeId)}
+                            className="group relative flex size-11 shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <span
+                              aria-hidden="true"
+                              data-bot-avatar="true"
+                              className="flex size-11 shrink-0 aspect-square items-center justify-center overflow-hidden rounded-full"
+                              // eslint-disable-next-line react/no-danger
+                              dangerouslySetInnerHTML={{ __html: identityAvatarHtml }}
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-0 flex items-center justify-center rounded-full bg-popover/90 text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                            >
+                              <Camera aria-hidden="true" className="size-4" />
+                            </span>
+                          </button>
+                        </span>
+                      </Tooltip>
+
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <div className="flex items-center gap-2" data-settings-anchor="bot-id">
+                          <span className="text-body font-medium text-foreground">
+                            {t('bot.avatarSectionTitle')}
+                          </span>
+                          <Tooltip content={`${copyDone ? t('bot.copied') : t('bot.copyId')}: ${activeId}`} placement="bottom">
+                            <span className="inline-flex shrink-0">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                data-bot-copy-id="true"
+                                disabled={copying || !activeId}
+                                aria-label={`${copyDone ? t('bot.copied') : t('bot.copyId')}: ${activeId}`}
+                                onClick={() => {
+                                  void handleCopyId();
+                                }}
+                              >
+                                {copyDone ? (
+                                  <Check aria-hidden="true" className="size-3 text-success" />
+                                ) : (
+                                  <Copy aria-hidden="true" className="size-3" />
+                                )}
+                              </Button>
+                            </span>
+                          </Tooltip>
+                          {canResetAvatar ? (
+                            <Tooltip content={t('bot.avatarReset')} placement="bottom">
+                              <span className="inline-flex shrink-0">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  disabled={locked}
+                                  aria-label={t('bot.avatarReset')}
+                                  onClick={handleResetAvatar}
+                                >
+                                  <RotateCcw aria-hidden="true" className="size-3" />
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          ) : null}
+                        </div>
+                        <p className="text-caption text-muted-foreground">
+                          {t('bot.avatarSectionHint')}
+                        </p>
+                      </div>
+                    </div>
+
                     <SettingTwoColumn>
                       <SettingField label={t('bot.nameLabel')} htmlFor="bot-display-name" anchorId="bot-name">
                         <Input
@@ -927,6 +970,34 @@ export function BotManagerView({
                         onChange={(event) => patchDraft({ description: event.target.value })}
                       />
                     </SettingField>
+
+                    <div className="flex flex-col divide-y divide-border-subtle border-t border-border-subtle">
+                      <div className="flex items-center justify-between gap-4 py-4" data-settings-anchor="bot-default">
+                        <div className="flex flex-col gap-1">
+                          <span className="text-body font-medium text-foreground">{t('bot.setDefault')}</span>
+                          <span className="text-caption text-muted-foreground">{t('bot.setDefaultHint')}</span>
+                        </div>
+                        <Switch
+                          id="bot-set-default"
+                          checked={draft.isDefault}
+                          disabled={locked}
+                          aria-label={t('bot.setDefault')}
+                          onCheckedChange={(next) => patchDraft({ isDefault: next })}
+                        />
+                      </div>
+
+                      {activeGatewayName ? (
+                        <div className="flex items-center justify-between gap-4 py-4">
+                          <span className="text-body font-medium text-foreground">
+                            {t('bot.gatewayBelongsTo')}
+                          </span>
+                          <span className="inline-flex items-center gap-2 text-caption text-foreground">
+                            <span aria-hidden="true" className="size-2 rounded-full bg-success" />
+                            <span>{activeGatewayName}</span>
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
 
                   {/* Tab 2：Studio 级 SOUL.md 编辑器 */}
@@ -1130,7 +1201,12 @@ export function BotManagerView({
                             actions.onInspectSkill
                               ? (id) => {
                                   const row = activeDetail.skills.rows.find((item) => item.id === id);
-                                  setInspectingSkill({ name: id, description: row?.description });
+                                  setDetailSubPage({
+                                    type: 'skill',
+                                    name: id,
+                                    description: row?.description,
+                                    enabled: !draft.disabledSkills.includes(id),
+                                  });
                                 }
                               : undefined
                           }
@@ -1248,41 +1324,30 @@ export function BotManagerView({
                     </div>
                   </div>
 
-                  {/* Tab 6：认知星图与技能关系图谱 */}
+                  {/* Tab 6：记忆（单栏星图/列表双视图，点击进入只读二级详情页） */}
                   <div
                     role="tabpanel"
                     data-bot-tabpanel="constellation"
                     data-settings-anchor="bot-memory"
                     className={
                       activeTab === 'constellation'
-                        ? `animate-panel-enter scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pt-4 ${
-                            dirty || showSaving ? 'pb-20' : 'pb-6'
-                          }`
+                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden'
                         : 'hidden'
                     }
                   >
-                    <CognitiveStarMapPanel
+                    <BotMemoryTab
                       targetProfile={activeId}
-                      targetBotLabel={identityTitle}
-                      variant="desktop"
-                      testIdPrefix="desktop-constellation"
                       learningState={snapshot.learningState ?? { status: 'idle' }}
-                      learningDetail={snapshot.learningDetail ?? { status: 'idle' }}
                       onEnsureLoaded={
                         activeTab === 'constellation'
                           ? (profile) => actions.onLoadLearningGraph?.(profile, false)
                           : undefined
                       }
                       onRefresh={(profile) => actions.onLoadLearningGraph?.(profile, true)}
-                      onSelectNodeDetail={(id, profile) => actions.onLoadLearningDetail?.(id, profile)}
-                      onSaveEdit={actions.onEditLearningNode}
-                      onDeleteNode={actions.onDeleteLearningNode}
-                      onInspectSkill={actions.onInspectSkill}
-                      onCopyText={(text) => {
-                        void actions.onCopy(text);
+                      onOpenNodeDetail={(nodeId, profile) => {
+                        actions.onLoadLearningDetail?.(nodeId, profile);
+                        setDetailSubPage({ type: 'memory', nodeId, profile });
                       }}
-                      onNotify={actions.onNotify}
-                      footerHint={t('bot.memoryNotice')}
                     />
                   </div>
                 </div>
@@ -1332,6 +1397,7 @@ export function BotManagerView({
               </>
             ) : null}
           </div>
+          )}
         </div>
       ) : null}
 
@@ -1368,16 +1434,6 @@ export function BotManagerView({
         onNotify={actions.onNotify}
       />
 
-      <SkillDetailDialog
-        skillName={inspectingSkill?.name ?? null}
-        targetProfile={activeId}
-        fallbackDescription={inspectingSkill?.description}
-        onClose={() => setInspectingSkill(null)}
-        onInspectSkill={actions.onInspectSkill}
-        onCopy={actions.onCopy}
-        onNotify={actions.onNotify}
-      />
-
       <McpRemoveConfirmDialog
         serverName={confirmRemoveMcp}
         busy={removingMcp}
@@ -1388,9 +1444,12 @@ export function BotManagerView({
       />
 
       <ModalShell
-        open={Boolean(view.exitPrompt)}
+        open={Boolean(view.exitPrompt) || backConfirmOpen}
         onOpenChange={(next) => {
-          if (!next) actions.onCancelBotExit();
+          if (!next) {
+            if (view.exitPrompt) actions.onCancelBotExit();
+            setBackConfirmOpen(false);
+          }
         }}
         portal={false}
         size="md"
@@ -1401,13 +1460,13 @@ export function BotManagerView({
         description={t('bot.discardConfirmBody')}
         footer={
           <>
-            <Button variant="ghost" size="sm" type="button" onClick={actions.onCancelBotExit}>
+            <Button variant="ghost" size="sm" type="button" onClick={() => { if (view.exitPrompt) actions.onCancelBotExit(); setBackConfirmOpen(false); }}>
               {t('settings.cancel')}
             </Button>
-            <Button variant="outline" size="sm" type="button" onClick={() => actions.onConfirmBotExit('keep')}>
+            <Button variant="outline" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onConfirmBotExit('keep'); return; } setBackConfirmOpen(false); setDetailSubPage(null); setViewMode('gallery'); }}>
               {t('bot.keepDraftBtn')}
             </Button>
-            <Button variant="destructive" size="sm" type="button" onClick={() => actions.onConfirmBotExit('discard')}>
+            <Button variant="destructive" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onConfirmBotExit('discard'); return; } actions.onResetBotDraft(activeId); setBackConfirmOpen(false); setDetailSubPage(null); setViewMode('gallery'); }}>
               {t('bot.discardBtn')}
             </Button>
           </>

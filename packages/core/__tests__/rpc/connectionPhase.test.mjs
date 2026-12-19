@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
+  isRelayDeviceIdentityError,
   resolveConnectionPhase,
   resolveTitlebarConnectionStatus,
   isLegacyRpcMethodError,
@@ -29,6 +30,18 @@ test('connectionPhase: classifyConnectionError distinguishes auth, config, and t
   assert.equal(classifyConnectionError('4009 SESSION_DISPLACED'), 'auth');
   assert.equal(classifyConnectionError('Relay closed (4009): SESSION_DISPLACED', 4009), 'auth');
   assert.equal(classifyConnectionError('DEVICE_REVOKED', 4003), 'auth');
+
+  // TC-RLY-U-01: UNAUTHORIZED_CLIENT and WS 4003 must classify as relay device identity auth errors
+  assert.equal(isRelayDeviceIdentityError('CONNECT_FAILED: UNAUTHORIZED_CLIENT'), true);
+  assert.equal(isRelayDeviceIdentityError('unauthorized_client'), true);
+  assert.equal(isRelayDeviceIdentityError('Relay closed (4003): disconnected'), true);
+  assert.equal(classifyConnectionError('CONNECT_FAILED: UNAUTHORIZED_CLIENT'), 'auth');
+  assert.equal(classifyConnectionError('Relay closed (4003): disconnected'), 'auth');
+  assert.equal(isRelayDeviceIdentityError('RELAY_TOKEN_EXPIRED'), false);
+  assert.equal(isRelayDeviceIdentityError('POP_DRAINING'), false);
+  assert.equal(isRelayDeviceIdentityError('ECONNREFUSED'), false);
+  assert.equal(classifyConnectionError('RELAY_TOKEN_EXPIRED'), 'transient');
+  assert.equal(classifyConnectionError('POP_DRAINING'), 'transient');
 
   assert.equal(classifyConnectionError(undefined), 'transient');
   assert.equal(classifyConnectionError('   '), 'transient');

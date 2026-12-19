@@ -1787,6 +1787,27 @@
       "ok": false,
       "skipped": true,
       "reason": "Cron run cancellation requires an in-flight admission_id and session_id on a live gateway; explicitly skipped in offline probes and guarded by automationService unit tests."
+    },
+    {
+      "module": "sessions",
+      "method": "session.mutate",
+      "ok": false,
+      "skipped": true,
+      "reason": "Canonical session compression mutates persisted session state with optimistic revision and execution_generation fences; explicitly skipped in offline probes and guarded by interactiveService unit tests and contract allowlist."
+    },
+    {
+      "module": "extensions",
+      "method": "plugins.manage",
+      "ok": false,
+      "skipped": true,
+      "reason": "Plugin lifecycle management (list/check/update) inspects or mutates plugin installation directories and performs remote Git/catalog network checks on a live gateway; explicitly skipped in offline probes and guarded by pluginUpdate unit tests, contract allowlist, and live Docker nousresearch/hermes-agent verification."
+    },
+    {
+      "module": "extensions",
+      "method": "plugins.list",
+      "ok": false,
+      "skipped": true,
+      "reason": "Legacy read-only plugin listing fallback (pre-plugins.manage gateways); explicitly skipped in offline probes and guarded by gatewayPluginUpdateService unit tests."
     }
   ],
   "note": "Main baseline recorded from 0.22.5; extensions module (mcp.servers.status / skills.manage / skills.reload) recorded from 0.21.6 @ 2026-11-08T13:22:20.724Z, annotated per entry with gatewayVersion."

@@ -20,6 +20,7 @@ type ExtraKeys<A, B> = Exclude<keyof A, keyof B>;
 /** 有额外字段时返回一个带字段名的对象类型，使 `= true` 赋值失败并暴露字段名 */
 type NoExtraKeys<A, B> = ExtraKeys<A, B> extends never ? true : { __extra_keys: ExtraKeys<A, B> };
 
+export const _CommandDispatchParams: NoExtraKeys<Ours.CommandDispatchParams, Gen.CommandDispatchParams> = true;
 export const _DelegationPauseParams: NoExtraKeys<Ours.DelegationPauseParams, Gen.DelegationPauseParams> = true;
 export const _GroupsCreateParams: NoExtraKeys<Ours.GroupsCreateParams, Gen.GroupsCreateParams> = true;
 export const _GroupsDisbandParams: NoExtraKeys<Ours.GroupsDisbandParams, Gen.GroupsDisbandParams> = true;

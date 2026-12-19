@@ -18,7 +18,12 @@
  */
 
 import * as React from 'react';
-import type { GatewayRouteKind, TitlebarConnectionStatus } from '@hermes-flux/core';
+import {
+  formatPluginVersionOrRef,
+  isRelayDeviceIdentityError,
+  type GatewayRouteKind,
+  type TitlebarConnectionStatus,
+} from '@hermes-flux/core';
 import { t, type I18nKey } from '../i18n/index.js';
 import { Button } from './primitives/Button.js';
 
@@ -33,6 +38,8 @@ export interface TitlebarGatewayHealthItem {
   readonly reconnectAttempt?: number;
   readonly authError?: boolean;
   readonly reason?: string;
+  readonly pluginUpdateAvailable?: boolean;
+  readonly pluginUpdateTarget?: string | null;
 }
 
 export interface GatewayHealthPopoverProps {
@@ -41,6 +48,7 @@ export interface GatewayHealthPopoverProps {
   readonly onReconnectGateway?: (gatewayId: string) => void;
   readonly onDisconnectGateway?: (gatewayId: string) => void;
   readonly onManageGateways?: () => void;
+  readonly onManageGatewayPluginUpdate?: (gatewayId: string) => void;
   readonly onClose: () => void;
 }
 
@@ -91,6 +99,7 @@ export function GatewayHealthPopover({
   onReconnectGateway,
   onDisconnectGateway,
   onManageGateways,
+  onManageGatewayPluginUpdate,
   onClose,
 }: GatewayHealthPopoverProps): React.ReactElement {
   React.useEffect(() => {
@@ -167,48 +176,72 @@ export function GatewayHealthPopover({
                       </span>
                     </div>
                   </div>
-                  {item.connected
-                    ? onDisconnectGateway && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          data-testid={`gw-health-action-${item.gatewayId}`}
-                          onClick={() => onDisconnectGateway(item.gatewayId)}
-                        >
-                          {t('gateway.disconnect')}
-                        </Button>
-                      )
-                    : item.authError && (onManageGateways || onReconnectGateway)
-                      ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          data-testid={`gw-health-action-${item.gatewayId}`}
-                          onClick={() => {
-                            onClose();
-                            if (onManageGateways) {
-                              onManageGateways();
-                            } else {
-                              onReconnectGateway?.(item.gatewayId);
-                            }
-                          }}
-                        >
-                          {t('settings.gatewayEnterCredentials')}
-                        </Button>
-                      )
-                      : onReconnectGateway && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          data-testid={`gw-health-action-${item.gatewayId}`}
-                          onClick={() => onReconnectGateway(item.gatewayId)}
-                        >
-                          {t('gateway.reconnect')}
-                        </Button>
-                      )}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {item.pluginUpdateAvailable ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        data-testid={`gw-health-plugin-update-${item.gatewayId}`}
+                        onClick={() => {
+                          onClose();
+                          if (onManageGatewayPluginUpdate) {
+                            onManageGatewayPluginUpdate(item.gatewayId);
+                          } else {
+                            onManageGateways?.();
+                          }
+                        }}
+                      >
+                        {t('settings.pluginUpdatePopoverAction', {
+                          target: formatPluginVersionOrRef(item.pluginUpdateTarget, ''),
+                        })}
+                      </Button>
+                    ) : null}
+                    {item.connected
+                      ? onDisconnectGateway && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            data-testid={`gw-health-action-${item.gatewayId}`}
+                            onClick={() => onDisconnectGateway(item.gatewayId)}
+                          >
+                            {t('gateway.disconnect')}
+                          </Button>
+                        )
+                      : item.authError && (onManageGateways || onReconnectGateway)
+                        ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            data-testid={`gw-health-action-${item.gatewayId}`}
+                            onClick={() => {
+                              onClose();
+                              if (onManageGateways) {
+                                onManageGateways();
+                              } else {
+                                onReconnectGateway?.(item.gatewayId);
+                              }
+                            }}
+                          >
+                            {isRelayDeviceIdentityError(item.reason)
+                              ? t('settings.cloudDeviceReauthorizeBtn')
+                              : t('settings.gatewayEnterCredentials')}
+                          </Button>
+                        )
+                        : onReconnectGateway && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            data-testid={`gw-health-action-${item.gatewayId}`}
+                            onClick={() => onReconnectGateway(item.gatewayId)}
+                          >
+                            {t('gateway.reconnect')}
+                          </Button>
+                        )}
+                  </div>
                 </div>
               );
             })}

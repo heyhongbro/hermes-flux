@@ -54,6 +54,8 @@ import { createSettingsGatewayController } from './settingsGatewayActions.js';
 import { createSettingsRelayController } from './settingsRelayActions.js';
 import { createSettingsExtensionsActions } from './settingsExtensionsActions.js';
 import { createSettingsProviderActions, type BindingFlightResult } from './settingsProviderActions.js';
+import type { GatewayPluginUpdateService } from './gatewayPluginUpdateService.js';
+import { attachPluginUpdatesToSettingsGateways, createGatewayPluginUpdateSettingsActions } from './pluginUpdateSummaryHelper.js';
 import type { LearningService } from './learningService.js';
 import type { TelemetryService } from './telemetryService.js';
 import type { DesktopOnboardingChromeCallbacks } from '../renderCoordinatorTypes.js';
@@ -76,11 +78,7 @@ export interface SettingsDataDeps {
   readonly getHealthSummary?: () => GatewayPoolHealthSummary | undefined;
   readonly getGatewayConfigs?: () => GatewayInstanceConfig[];
   readonly saveGatewayConfigs?: (configs: readonly GatewayInstanceConfig[]) => StorageWriteFailure;
-  readonly syncConfiguredGateways?: (options?: {
-    configs?: readonly GatewayInstanceConfig[];
-    connectIds?: readonly string[];
-    disconnectIds?: readonly string[];
-  }) => Promise<void>;
+  readonly syncConfiguredGateways?: (options?: { configs?: readonly GatewayInstanceConfig[]; connectIds?: readonly string[]; disconnectIds?: readonly string[]; }) => Promise<void>;
   readonly connectGatewayInstance?: (gatewayId: string) => Promise<boolean>;
   readonly disconnectGatewayInstance?: (gatewayId: string) => boolean;
   readonly refreshGatewaySlot?: (gatewayId: string) => Promise<void>;
@@ -117,6 +115,8 @@ export interface SettingsDataDeps {
   readonly onOrgPrefsChange?: (patch: Partial<ConversationOrgPrefs>) => void;
   readonly learningService?: LearningService;
   readonly telemetryService?: TelemetryService;
+  readonly pluginUpdateService?: GatewayPluginUpdateService;
+  readonly getPendingGatewayFocus?: () => SettingsSnapshot['pendingGatewayFocus'];
   readonly mountOnboarding?: typeof mountGatewayOnboarding;
 }
 
@@ -811,9 +811,12 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   function getSettingsSnapshot(): SettingsSnapshot {
     const state = deps.getState();
     if (!state.isSettingsOpen) pendingBotExit = null;
-    const gateways = gatewayController.getItems();
+    const rawGateways = gatewayController.getItems();
+    const gateways = attachPluginUpdatesToSettingsGateways(rawGateways, deps.pluginUpdateService?.getStatesMap());
     const selectedGatewayId = resolveSelectedGatewayId();
     const selectedGw = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
+    const pluginUpdateSummary = deps.pluginUpdateService?.getSummary();
+    const pendingGatewayFocus = deps.getPendingGatewayFocus?.() ?? null;
     const gatewayView = selectedGw
       ? {
           url: selectedGw.url,
@@ -825,8 +828,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
               ? 'connected'
               : selectedGw.status === 'connecting'
                 ? 'connecting'
-                : 'disconnected'
-          ) as 'connected' | 'connecting' | 'disconnected',
+                : selectedGw.status === 'auth_error'
+                  ? 'auth_error'
+                  : 'disconnected'
+          ) as 'connected' | 'connecting' | 'disconnected' | 'auth_error',
           latencyMs: selectedGw.latencyMs ?? 0,
           test: state.testStatus,
         }
@@ -836,8 +841,14 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           hasStoredPassword: Boolean(state.password),
           profileName: state.profileName,
           status: (
-            state.gatewayConnected ? 'connected' : state.gatewayConnecting ? 'connecting' : 'disconnected'
-          ) as 'connected' | 'connecting' | 'disconnected',
+            state.gatewayConnected
+              ? 'connected'
+              : state.gatewayConnecting
+                ? 'connecting'
+                : state.connectionAuthError
+                  ? 'auth_error'
+                  : 'disconnected'
+          ) as 'connected' | 'connecting' | 'disconnected' | 'auth_error',
           latencyMs: state.gatewayLatencyMs,
           test: state.testStatus,
         };
@@ -872,6 +883,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       relayAccount: relayController.getSnapshot(),
       appVersion: state.appVersion,
       appUpdate: state.appUpdate,
+      ...(pluginUpdateSummary ? { pluginUpdateSummary } : {}),
+      ...(pendingGatewayFocus ? { pendingGatewayFocus } : {}),
       platform: state.platform,
       busy: state.settingsBusy,
       presenceLayout: state.presenceLayout,
@@ -883,6 +896,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   function ensureSettingsSectionData(section: SettingsSectionId, force = false): void {
     if (section === 'gateway' || section === 'cloud') {
       void relayController.ensureLoaded(force);
+      void deps.pluginUpdateService?.checkAllConnected({ force });
       return;
     }
     const state = deps.getState();
@@ -1350,6 +1364,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       },
       ...gatewayController.actions,
       ...relayController.actions,
+      ...createGatewayPluginUpdateSettingsActions(deps.pluginUpdateService),
       onCheckForUpdates: () => {
         const api = deps.getDesktopApi?.();
         void api?.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });

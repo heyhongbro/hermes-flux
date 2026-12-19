@@ -671,6 +671,9 @@ export function createSettingsRelayController(
         const res = await renameInstance({ instanceId, displayName });
         if (!res.ok || !res.status) {
           const msg = res.error || deps.t('settings.cloudActionFailed');
+          if (res.status) {
+            applyStatusView(res.status);
+          }
           snapshot = { ...snapshot, busy: false, error: msg };
           deps.render();
           return { ok: false, message: msg };
@@ -697,6 +700,9 @@ export function createSettingsRelayController(
         });
         if (!res.ok || !res.status) {
           const msg = res.error || deps.t('settings.cloudActionFailed');
+          if (res.status) {
+            applyStatusView(res.status);
+          }
           snapshot = { ...snapshot, busy: false, error: msg };
           deps.render();
           return { ok: false, message: msg };
@@ -779,6 +785,9 @@ export function createSettingsRelayController(
         const res = await revokeDevice({ deviceId });
         if (!res.ok) {
           const msg = res.error || deps.t('settings.cloudActionFailed');
+          if (res.status) {
+            applyStatusView(res.status);
+          }
           snapshot = { ...snapshot, busy: false, error: msg };
           deps.render();
           return { ok: false, message: msg };
@@ -807,6 +816,9 @@ export function createSettingsRelayController(
           const res = await reauthorizeFn();
           if (!res.ok || !res.status) {
             const msg = res.error || deps.t('settings.cloudActionFailed');
+            if (res.status) {
+              applyStatusView(res.status);
+            }
             snapshot = { ...snapshot, busy: false, error: msg };
             deps.render();
             return { ok: false, message: msg };

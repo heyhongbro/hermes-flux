@@ -48,6 +48,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const TRANSIENT_CDP_ERROR_RE =
   /WebView CDP WebSocket (closed|not open)|Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Target closed/i;
 
+export const TELEMETRY_RELOAD_READY_EXPR =
+  'window.__hfReloadPending !== "1" && document.documentElement?.dataset?.telemetryReady === "true" && Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)';
+
 export function isTransientWebViewCdpError(err) {
   const msg = String(err?.message || err || '');
   if (!msg || msg.startsWith('WebView CDP eval error:')) return false;
@@ -517,7 +520,7 @@ async function main() {
     while (Date.now() < reloadDeadline && !reloadedReady) {
       reloadedReady = Boolean(
         await evalJsSafe(
-          'window.__hfReloadPending !== "1" && document.documentElement.dataset.telemetryReady === "true" && Boolean(window.hermesMobile && window.hermesMobile.telemetrySaveState)',
+          TELEMETRY_RELOAD_READY_EXPR,
           'reload-ready-check',
         ),
       );
@@ -708,7 +711,7 @@ async function main() {
     while (Date.now() < telemetryReadyDeadline && !telemetryReady) {
       telemetryReady = Boolean(
         await evalJsSafe(
-          'document.documentElement.dataset.telemetryReady === "true"',
+          'document.documentElement?.dataset?.telemetryReady === "true"',
           'wait-telemetry-ready-before-home',
         ),
       );
@@ -738,7 +741,7 @@ async function main() {
       try {
         diagReady = String(
           await evalJsSafe(
-            'JSON.stringify({ ready: document.documentElement.dataset.telemetryReady || "", vis: document.visibilityState })',
+            'JSON.stringify({ ready: document.documentElement?.dataset?.telemetryReady || "", vis: document.visibilityState })',
             'diag-queue-fail',
           ),
         );

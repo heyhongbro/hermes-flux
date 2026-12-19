@@ -9,6 +9,7 @@ import { projectProfileActivity, syncBotProfiles } from '../../dist/profile/botA
 import { GroupRoomStore } from '../../dist/group/groupService.js';
 import { ProjectService } from '../../dist/project/projectService.js';
 import { normalizeSessionsResult } from '../../dist/models/types.js';
+import { _CommandDispatchParams } from '../../dist/rpc/contracts/conformance.js';
 
 /**
  * 真实网关 fixture 驱动测试
@@ -359,4 +360,8 @@ test('真实网关 fixture 契约回归', async (t) => {
       assert.equal(emptyBotSynced.lastTime, '');
     }
   });
+});
+
+test('编译期契约一致性导出保持有效', () => {
+  assert.equal(_CommandDispatchParams, true);
 });

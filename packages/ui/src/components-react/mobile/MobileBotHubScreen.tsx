@@ -397,6 +397,8 @@ export function MobileBotHubScreen({
             selectedGatewayId={selectedGatewayId}
             onConnectGateway={settingsActions.onConnectGatewayInstance}
             onToggleGatewayEnabled={settingsActions.onToggleGatewayEnabled}
+            onRelayReauthorizeDevice={settingsActions.onRelayReauthorizeDevice}
+            relayBusy={Boolean(settingsSnapshot.relayAccount?.busy)}
             onOpenGatewaySettings={onOpenSettingsGateway}
             density="mobile"
           >

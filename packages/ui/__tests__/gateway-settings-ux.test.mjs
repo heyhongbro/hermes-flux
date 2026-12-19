@@ -1235,3 +1235,135 @@ test('Step 1 branch closeout: Onboarding step back, CloudCard logout fail, Direc
     t.mock.timers.reset();
   }
 });
+
+test('TC-RLY-U-10: GatewaySettingsPanel and GatewayManageSubpage render relay-reauthorize-device-btn for UNAUTHORIZED_CLIENT with mobile density and relayBusy support', async () => {
+  setLocale('zh-CN');
+  let reauthCalls = 0;
+  const actions = makeBaseActions({
+    onRelayReauthorizeDevice: async () => {
+      reauthCalls += 1;
+      return { ok: true };
+    },
+  });
+  const unauthGw = {
+    id: 'relay_inst_u10',
+    name: 'U10 Node',
+    url: 'https://inst_u10.relay.hermes.internal',
+    enabled: true,
+    status: 'auth_error',
+    routeKind: 'relay',
+    error: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT',
+    hasStoredPassword: true,
+  };
+  const snap = makeSnapshot({
+    gateways: [unauthGw],
+    selectedGatewayId: unauthGw.id,
+    relayAccount: {
+      status: 'signed_in',
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      email: 'u10@test.com',
+      instances: [{ instanceId: 'inst_u10', hostname: 'h', gwPubKeyHex: '11'.repeat(32), activePopId: 'p1', activePopRegion: 'us', activePopHealthy: true, online: true, devices: [] }],
+      busy: false,
+    },
+  });
+
+  // Desktop GatewaySettingsPanel row renders relay-reauthorize-device-btn (never gateway-reauth-btn)
+  const dDesktop = createHookDriver();
+  const desktopMount = dDesktop.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: snap,
+      actions,
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+    }),
+  );
+  const deskBtn = findAll(desktopMount.tree, (n) => n.props?.['data-testid'] === 'relay-reauthorize-device-btn');
+  assert.equal(deskBtn.length, 1);
+  assert.equal(findAll(desktopMount.tree, (n) => n.props?.['data-testid'] === `gateway-reauth-btn-${unauthGw.id}`).length, 0);
+  deskBtn[0].props.onClick();
+  await flushMicrotasks();
+  assert.equal(reauthCalls, 1);
+  desktopMount.unmount();
+
+  // Mobile GatewaySettingsPanel row renders relay-reauthorize-device-btn with data-density="mobile"
+  const mobHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: snap,
+      actions,
+      gateway: { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange: () => {}, testedDraft: null, onTested: () => {} },
+      mobileShell: { onNestedNavChange: () => {} },
+    }),
+  );
+  assert.match(mobHtml, /data-testid="relay-reauthorize-device-btn"/);
+  assert.match(mobHtml, /data-density="mobile"/);
+  assert.equal(mobHtml.includes(`gateway-reauth-btn-${unauthGw.id}`), false);
+
+  // GatewayManageSubpage respects mobileSheet density and relayBusy disabling
+  const mgBusyHtml = renderToStaticMarkup(
+    React.createElement(GatewayManageSubpage, {
+      gateway: unauthGw,
+      cloudSignedIn: true,
+      canRemove: true,
+      mobileSheet: true,
+      relayBusy: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions,
+    }),
+  );
+  assert.match(mgBusyHtml, /data-testid="relay-reauthorize-device-btn"/);
+  assert.match(mgBusyHtml, /data-density="mobile"/);
+  assert.match(mgBusyHtml, /disabled=""|disabled/);
+  assert.match(mgBusyHtml, /重新授权中/);
+
+  let mgErrOutcome = { ok: false, message: 'Reauth HTTP 500' };
+  const dManageErr = createHookDriver();
+  const mgMount = dManageErr.mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway: unauthGw,
+      cloudSignedIn: true,
+      canRemove: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeBaseActions({
+        onRelayReauthorizeDevice: async () => mgErrOutcome,
+      }),
+    }),
+  );
+  await findAll(mgMount.tree, (n) => n.props?.['data-testid'] === 'relay-reauthorize-device-btn')[0].props.onClick();
+  mgMount.rerender();
+  assert.ok(JSON.stringify(mgMount.tree).includes('Reauth HTTP 500'));
+  mgErrOutcome = { ok: false };
+  await findAll(mgMount.tree, (n) => n.props?.['data-testid'] === 'relay-reauthorize-device-btn')[0].props.onClick();
+  mgMount.rerender();
+  assert.ok(JSON.stringify(mgMount.tree).includes('操作失败'));
+  mgMount.unmount();
+
+  // GatewaySettingsPanel single-gateway fallback renders 认证失败 badge when gateway.status === 'auth_error'
+  const fallbackAuthHtml = renderToStaticMarkup(
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({
+        gateways: undefined,
+        gateway: {
+          url: 'https://inst_fb.relay.hermes.internal',
+          username: 'admin',
+          hasStoredPassword: true,
+          profileName: 'default',
+          status: 'auth_error',
+          latencyMs: 0,
+        },
+      }),
+      actions,
+      gateway: {
+        draft: { url: 'https://inst_fb.relay.hermes.internal', username: 'admin', password: '', profileName: 'default' },
+        onDraftChange: () => {},
+        testedDraft: null,
+        onTested: () => {},
+      },
+    }),
+  );
+  assert.match(fallbackAuthHtml, /认证失败/);
+});

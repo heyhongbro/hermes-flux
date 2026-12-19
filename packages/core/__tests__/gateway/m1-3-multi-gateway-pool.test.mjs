@@ -1408,3 +1408,40 @@ test('GatewayConnectionPool clears active route & disconnects on routePolicy/end
     pool.disconnectAll(true);
   }
 });
+
+test('TC-RLY-U-03: GatewayConnectionPool marks 4003/UNAUTHORIZED_CLIENT close as authError and keeps 4009 displaced non-auth offline', async () => {
+  const { socketFactory, sockets } = createMockSocketHarness();
+  const pool = new GatewayConnectionPool({ socketFactory });
+  const broadcasts = [];
+  const unsub = pool.onHealthChange((h) => broadcasts.push(h));
+  try {
+    pool.addGateway({ id: 'gw-r1', name: 'R1', url: 'https://inst_r1.relay.hermes.internal', enabled: true, routeKind: 'relay' });
+    await pool.connectGateway('gw-r1');
+    sockets.at(-1).triggerOpen();
+    sockets.at(-1).onclose?.({ code: 1006, reason: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT' });
+    let slot = pool.getSlot('gw-r1');
+    assert.equal(slot?.authError, true);
+    assert.equal(slot?.phase, 'offline');
+    assert.equal(slot?.reconnectAttempt, 0);
+    assert.equal(slot?.reason, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+    assert.equal(broadcasts.at(-1)?.slots.find((s) => s.gatewayId === 'gw-r1')?.authError, true);
+
+    await pool.wakeSlot('gw-r1', 'manual-retry');
+    sockets.at(-1).triggerOpen();
+    sockets.at(-1).onclose?.({ code: 4003, reason: 'DEVICE_REVOKED' });
+    assert.equal(pool.getSlot('gw-r1')?.authError, true);
+    assert.equal(pool.getSlot('gw-r1')?.reason, 'DEVICE_REVOKED');
+
+    await pool.wakeSlot('gw-r1', 'manual-retry');
+    sockets.at(-1).triggerOpen();
+    sockets.at(-1).onclose?.({ code: 4009, reason: 'SESSION_DISPLACED' });
+    slot = pool.getSlot('gw-r1');
+    assert.equal(slot?.phase, 'offline');
+    assert.equal(slot?.authError, false);
+    assert.equal(slot?.reconnectAttempt, 0);
+    assert.equal(slot?.reason, 'SESSION_DISPLACED');
+  } finally {
+    unsub();
+    pool.disconnectAll(true);
+  }
+});

@@ -497,3 +497,226 @@ test('relayAccountService per-userId identity isolation, v1 adoption, real devic
   assert.equal(registeredCalls[0].label, 'StudioMac (macOS)');
   assert.equal(registeredCalls[0].platform, 'darwin');
 });
+
+test('TC-RLY-U-07: Desktop relayAccountService rotates revoked v2 from instances[*].devices, guards partial revoke, and handles SESSION_DEVICE_MISMATCH & 500', async () => {
+  const store = createMemorySecretStore();
+  let instancesMode = 'active';
+  let authMode = 'ok';
+  let logoutCalls = 0;
+  const authHistory = [];
+  const gwKp = await generateX25519KeyPairRaw();
+  const gwHex = bytesToHex(gwKp.publicKeyRaw);
+
+  const mockClient = {
+    async login() {
+      return {
+        sessionToken: 'tok-u7',
+        expiresAtMs: Date.now() + 3600_000,
+        user: { userId: 'usr_u7', email: 'u7@b.com', displayName: null, policyId: 'pro', disabled: false, createdAtMs: 1 },
+      };
+    },
+    async requestOtp() { return { ok: true, expiresInSec: 300 }; },
+    async verifyOtp() { throw new Error('unused'); },
+    async logout() { logoutCalls += 1; return { ok: true }; },
+    async getMe() {
+      const storedRaw = await store.getSecret('relay:client-identity:v2:usr_u7');
+      const stored = storedRaw ? JSON.parse(storedRaw) : null;
+      const devEntry = (instId, revokedAtMs) => ({
+        deviceId: stored?.deviceId ?? 'dev_missing',
+        userId: 'usr_u7',
+        instanceId: instId,
+        clientPubKeyHex: stored?.pubKeyHex ?? '00'.repeat(32),
+        label: 'TestMac',
+        revokedAtMs,
+        revocationEpoch: revokedAtMs ? 1 : 0,
+      });
+      if (instancesMode === 'inst-revoked') {
+        // Real Control Plane shape: top-level devices filters out revoked entries!
+        return {
+          user: { userId: 'usr_u7', email: 'u7@b.com', displayName: null, policyId: 'pro', disabled: false, createdAtMs: 1 },
+          instances: [{
+            instanceId: 'inst_1',
+            installId: 'install_u7',
+            hostname: 'gw1',
+            displayName: 'GW1',
+            gwPubKeyHex: gwHex,
+            keyEpoch: 1,
+            activePopId: 'pop1',
+            activePopRegion: 'us',
+            activePopHealthy: true,
+            hasRelay: true,
+            devices: [devEntry('inst_1', 9999)],
+          }],
+          devices: [],
+        };
+      }
+      if (instancesMode === 'partial-revoked') {
+        return {
+          user: { userId: 'usr_u7', email: 'u7@b.com', displayName: null, policyId: 'pro', disabled: false, createdAtMs: 1 },
+          instances: [
+            {
+              instanceId: 'inst_1',
+              installId: 'install_u7a',
+              hostname: 'gw1',
+              gwPubKeyHex: gwHex,
+              keyEpoch: 1,
+              activePopId: 'pop1',
+              activePopRegion: 'us',
+              activePopHealthy: true,
+              hasRelay: true,
+              devices: [devEntry('inst_1', 9999)],
+            },
+            {
+              instanceId: 'inst_2',
+              installId: 'install_u7b',
+              hostname: 'gw2',
+              gwPubKeyHex: gwHex,
+              keyEpoch: 1,
+              activePopId: 'pop1',
+              activePopRegion: 'us',
+              activePopHealthy: true,
+              hasRelay: true,
+              devices: [devEntry('inst_2', null)],
+            },
+          ],
+          devices: [],
+        };
+      }
+      return {
+        user: { userId: 'usr_u7', email: 'u7@b.com', displayName: null, policyId: 'pro', disabled: false, createdAtMs: 1 },
+        instances: [{
+          instanceId: 'inst_1',
+          installId: 'install_u7',
+          hostname: 'gw1',
+          displayName: 'GW1',
+          gwPubKeyHex: gwHex,
+          keyEpoch: 1,
+          activePopId: 'pop1',
+          activePopRegion: 'us',
+          activePopHealthy: true,
+          hasRelay: true,
+          devices: stored ? [devEntry('inst_1', null)] : [],
+        }],
+        devices: stored ? [devEntry('inst_1', null)] : [],
+      };
+    },
+    async authorizeDevice(input) {
+      authHistory.push({ ...input });
+      if (authMode === 'mismatch') {
+        throw new RelayAccountError('HTTP 403: SESSION_DEVICE_MISMATCH', 403, 'SESSION_DEVICE_MISMATCH');
+      }
+      if (authMode === '500') {
+        throw new RelayAccountError('HTTP 500: Internal error', 500, 'INTERNAL_ERROR');
+      }
+      if (authMode === '401') {
+        throw new RelayAccountError('HTTP 401: Unauthorized', 401, 'UNAUTHORIZED');
+      }
+      return { ok: true, device: { deviceId: input.deviceId, userId: 'usr_u7', instanceId: input.instanceId, clientPubKeyHex: input.clientPubKeyHex, label: input.label, revokedAtMs: null, revocationEpoch: 0 } };
+    },
+    async assignClientTicket() {
+      return { primaryPop: { popId: 'pop1', regionId: 'us', wsUrl: 'wss://pop1.example' }, popTicketB64: 'dGs=' };
+    },
+    async createPreAuthKey() { return { preAuthKey: 'k', expiresAtMs: Date.now() + 1000 }; },
+    async renameInstance() { return { ok: true }; },
+    async updateInstanceRoutes() { return { ok: true, endpoints: [], routePolicy: 'auto' }; },
+    async upsertDirectInstance() { return { ok: true }; },
+    async unbindInstance() { return { ok: true }; },
+    async revokeUserDevice() { return { ok: true }; },
+  };
+
+  const svc = createDesktopRelayAccountService({
+    relayBridge: {
+      manager: { getClient: () => null, disposeSession: () => false, clearPinnedGwKey: () => {} },
+      registerSession: () => ({
+        isConnected: () => false,
+        connect: async () => {
+          throw new Error('CONNECT_FAILED: UNAUTHORIZED_CLIENT');
+        },
+        dispose: () => {},
+      }),
+      isRelayUrl: () => true,
+      disposeAll: () => {},
+    },
+    accountClient: mockClient,
+    getSecretStore: () => store,
+    hostname: 'TestHost',
+    platform: 'linux',
+  });
+
+  // 1) Initial login persists v2
+  const firstLogin = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'u7@b.com', password: 'pw' });
+  const d1 = firstLogin.status?.deviceId;
+  assert.match(String(d1 || ''), /^[0-9a-f]{24}$/);
+
+  // 2) Partial revoke preserves d1 across getStatus
+  instancesMode = 'partial-revoked';
+  const stPartial = await svc.getStatus();
+  assert.equal(stPartial.deviceId, d1);
+
+  // 3) Full revoke only in instances[*].devices rotates d1 -> d2 after logout + login
+  await svc.logout();
+  instancesMode = 'inst-revoked';
+  const secondLogin = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'u7@b.com', password: 'pw' });
+  const d2 = secondLogin.status?.deviceId;
+  assert.notEqual(d2, d1);
+  assert.match(String(d2 || ''), /^[0-9a-f]{24}$/);
+
+  // 4) connectInstance hitting UNAUTHORIZED_CLIENT must NOT auto-rotate d2
+  instancesMode = 'active';
+  const connFail = await svc.connectInstance({ instanceId: 'inst_1' });
+  assert.equal(connFail.ok, false);
+  assert.match(connFail.error || '', /UNAUTHORIZED_CLIENT/);
+  assert.equal(JSON.parse(await store.getSecret('relay:client-identity:v2:usr_u7')).deviceId, d2);
+
+  // 5) reauthorizeThisDevice when all relay instances return 500 -> returns ok: false (never swallows into ok: true)
+  authMode = '500';
+  const fail500 = await svc.reauthorizeThisDevice();
+  assert.equal(fail500.ok, false);
+  assert.match(fail500.error || '', /HTTP 500/);
+
+  // 6) reauthorizeThisDevice on 403 SESSION_DEVICE_MISMATCH -> calls logout, clears session, preserves rotated v2 identity, returns signed-out status
+  authMode = 'mismatch';
+  const mismatchBefore = logoutCalls;
+  const mismatchRes = await svc.reauthorizeThisDevice();
+  assert.equal(mismatchRes.ok, false);
+  assert.equal(logoutCalls, mismatchBefore + 1);
+  assert.equal(await store.getSecret('relay:account-session:v1'), null);
+  const rotatedD3 = JSON.parse(await store.getSecret('relay:client-identity:v2:usr_u7')).deviceId;
+  assert.notEqual(rotatedD3, d2);
+  assert.equal(mismatchRes.status?.loggedIn, false);
+  assert.equal(mismatchRes.status?.deviceId, rotatedD3);
+
+  // Next login reuses rotatedD3 when authorizeDevice succeeds
+  authMode = 'ok';
+  authHistory.length = 0;
+  await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'u7@b.com', password: 'pw' });
+  await svc.connectInstance({ instanceId: 'inst_1' });
+  assert.equal(authHistory.at(-1)?.deviceId, rotatedD3);
+
+  // 7) 401 on mutation clears session and returns signed-out status
+  authMode = '401';
+  const err401 = await svc.reauthorizeThisDevice();
+  assert.equal(err401.ok, false);
+  assert.equal(err401.status?.loggedIn, false);
+  assert.equal(await store.getSecret('relay:account-session:v1'), null);
+
+  // 8) Invalid v2 identity + non-401 mutation error branch coverage
+  await store.setSecret('relay:client-identity:v2:usr_u7', JSON.stringify({ deviceId: 'bad' }));
+  await store.setSecret('relay:account-session:v1', JSON.stringify({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    sessionToken: 'tok_u7',
+    userId: 'usr_u7',
+    email: 'u7@b.com',
+    displayName: null,
+    policyId: 'pro',
+    expiresAtMs: Date.now() + 60_000,
+  }));
+  const invalidCached = await svc.getCachedStatus();
+  assert.equal(invalidCached.deviceId, '');
+  mockClient.createPreAuthKey = async () => {
+    throw 'preauth non-Error string';
+  };
+  const non401 = await svc.createPreAuthKey();
+  assert.equal(non401.ok, false);
+  assert.equal(non401.status, undefined);
+});
