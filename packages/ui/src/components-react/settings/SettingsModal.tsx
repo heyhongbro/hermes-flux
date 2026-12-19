@@ -692,7 +692,7 @@ function renderPanel(
     case 'providers':
       return wrapGatewayScope(<ProvidersPanel snapshot={snapshot} actions={actions} />);
     case 'agents':
-      return wrapGatewayScope(<BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />, true);
+      return <BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />;
     case 'about':
       return <AboutPanel snapshot={snapshot} actions={actions} />;
     default:
@@ -922,8 +922,11 @@ export function SettingsModal({
             event.preventDefault();
             return;
           }
-          // 展开的分组模型选择器按 Esc 只收敛浮层自身，严禁穿透关闭设置弹窗。
-          if (dialogRef.current?.querySelector('[data-grouped-model-popover="true"]')) {
+          // 展开的分组模型选择器或 Bot 二级详情页按 Esc 只收敛自身，严禁穿透关闭设置弹窗。
+          if (
+            dialogRef.current?.querySelector('[data-grouped-model-popover="true"]') ||
+            dialogRef.current?.querySelector('[data-bot-subpage]')
+          ) {
             event.preventDefault();
           }
         }}

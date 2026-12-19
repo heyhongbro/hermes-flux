@@ -76,6 +76,9 @@ const CONSUMPTION = {
       'components-react/settings/ModelPicker.tsx',
       'components-react/settings/BotHeroCarousel.tsx',
       'components-react/settings/BotManagerView.tsx',
+      'components-react/settings/BotGalleryView.tsx',
+      'components-react/settings/BotMemoryTab.tsx',
+      'components-react/settings/BotDetailSubpage.tsx',
       'components-react/settings/McpAddDialog.tsx',
       'components-react/settings/McpOAuthInlinePanel.tsx',
       'components-react/settings/McpRemoveConfirmDialog.tsx',
@@ -134,6 +137,8 @@ const CONSUMPTION = {
       'components-react/settings/ModelPicker.tsx',
       'components-react/settings/BotHeroCarousel.tsx',
       'components-react/settings/BotManagerView.tsx',
+      'components-react/settings/BotGalleryView.tsx',
+      'components-react/settings/BotMemoryTab.tsx',
       'components-react/settings/McpAddDialog.tsx',
       'components-react/settings/SkillInstallDialog.tsx',
       'components-react/settings/LoginPanel.tsx',
@@ -269,6 +274,8 @@ const CONSUMPTION = {
       'components-react/settings/McpOAuthInlinePanel.tsx',
       'components-react/settings/SkillDetailDialog.tsx',
       'components-react/settings/SkillInstallDialog.tsx',
+      'components-react/settings/BotGalleryView.tsx',
+      'components-react/settings/BotDetailSubpage.tsx',
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',
     ],
   },
@@ -281,7 +288,7 @@ const CONSUMPTION = {
    * 设计意图 (Why)：首屏加载骨架是"加载 ≠ 空"的唯一视觉出口，消费者是左轨与会话区的首屏占位，
    *   不是演示页，因此登记为 consumed。
    */
-  Skeleton: { state: 'consumed', consumers: ['components-react/RailEntityRow.tsx', 'components-react/GroupedLeftRail.tsx', 'components-react/conversation/ConversationSkeleton.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/SkillDetailDialog.tsx', 'components-react/automation/AutomationDashboard.tsx'] },
+  Skeleton: { state: 'consumed', consumers: ['components-react/RailEntityRow.tsx', 'components-react/GroupedLeftRail.tsx', 'components-react/conversation/ConversationSkeleton.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/BotMemoryTab.tsx', 'components-react/settings/BotDetailSubpage.tsx', 'components-react/settings/SkillDetailDialog.tsx', 'components-react/automation/AutomationDashboard.tsx'] },
   /**
    * Tooltip 微组件。
    *

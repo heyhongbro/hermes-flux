@@ -83,7 +83,7 @@ jobs:
 
       - name: Run L3 headless UI & Relay browser suite
         env:
-          FLUX_L3_MIN_PASSED: '48'
+          FLUX_L3_MIN_PASSED: '49'
           FLUX_L3_MAX_SKIPPED: '5'
         run: npm run test:e2e:l3
 

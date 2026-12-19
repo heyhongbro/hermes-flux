@@ -316,35 +316,32 @@ function botManagement(overrides = {}) {
   };
 }
 
-test('BOT 页渲染全量成员选择栏与基础身份字段，不再出现旧的只读员工列表', () => {
+test('BOT 页默认渲染画廊总览，工作台承载基础身份字段，不再出现旧的只读员工列表', () => {
   setLocale('zh-CN');
-  const html = render({
-    section: 'agents',
-    botManagement: botManagement({
-      status: { status: 'idle', activeBotId: 'arch' },
-      activeBotId: 'arch',
-      roster: [
-        { id: 'default', displayName: 'Hermes', model: '', isDefault: true, hasDraft: false },
-        { id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: false },
-      ],
-      activeDetail: botDetail({ id: 'arch', displayName: '架构老王', description: '负责架构评审', isDefault: false }),
-    }),
+  const bm = botManagement({
+    status: { status: 'idle', activeBotId: 'arch' },
+    activeBotId: 'arch',
+    roster: [
+      { id: 'default', displayName: 'Hermes', model: '', isDefault: true, hasDraft: false },
+      { id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: false },
+    ],
+    activeDetail: botDetail({ id: 'arch', displayName: '架构老王', description: '负责架构评审', isDefault: false }),
   });
-  assert.ok(html.includes('data-bot-carousel="true"'), '必须有成员选择栏');
-  assert.equal((html.match(/data-bot-slot=/g) || []).length, 2, 'N=2 时按实际数量平铺，不补空槽位也不截断');
-  assert.equal(
-    (html.match(/data-bot-id="default"/g) || []).length,
-    1,
-    'N=2 时按实际数量平铺，禁止重复克隆同一个 BOT',
-  );
-  assert.equal((html.match(/data-bot-id="arch"/g) || []).length, 1);
-  assert.ok(html.includes('id="bot-id"'), 'BOT ID 只读展示');
-  assert.ok(html.includes('id="bot-display-name"'), '显示名称可编辑');
-  assert.ok(html.includes('id="bot-description"'), '职能描述可编辑');
-  assert.ok(html.includes(t('bot.copyId')), 'ID 必须提供复制入口');
-  assert.ok(html.includes(t('bot.saveBtn')));
-  assert.ok(html.includes(t('bot.resetBtn')));
-  assert.equal(html.includes(t('settings.agentOpen')), false, '旧的只读列表入口必须删除');
+  const galleryHtml = render({ section: 'agents', botManagement: bm });
+  assert.ok(galleryHtml.includes('data-bot-view="gallery"'), '必须默认进入 BOT 画廊总览');
+  assert.equal((galleryHtml.match(/data-bot-card=/g) || []).length, 2, 'N=2 时按实际数量平铺，不补空槽位也不截断');
+  assert.equal(galleryHtml.includes(t('settings.agentOpen')), false, '旧的只读列表入口必须删除');
+
+  const studioHtml = render({
+    section: 'agents',
+    botManagement: { ...bm, requestedTab: { tab: 'basic', seq: 1 } },
+  });
+  assert.ok(studioHtml.includes('data-bot-view="studio"'), '直达或点击卡片应进入 studio 工作台');
+  assert.ok(studioHtml.includes('data-bot-copy-id="true"'), 'ID 必须提供图标化复制入口');
+  assert.ok(studioHtml.includes('id="bot-display-name"'), '显示名称可编辑');
+  assert.ok(studioHtml.includes('id="bot-description"'), '职能描述可编辑');
+  assert.ok(studioHtml.includes(t('bot.saveBtn')));
+  assert.ok(studioHtml.includes(t('bot.resetBtn')));
 });
 
 test('BOT 成员选择栏：超过 5 个全量展示不截断，头像 1:1 防变形且无选中外圈 ring', () => {
@@ -371,16 +368,15 @@ test('BOT 成员选择栏：超过 5 个全量展示不截断，头像 1:1 防�
     }),
   });
 
-  assert.equal((html.match(/data-bot-slot=/g) || []).length, 7, '超过 5 个 BOT 时必须全部渲染，不得截断为 5 槽位');
+  assert.equal((html.match(/data-bot-card=/g) || []).length, 7, '超过 5 个 BOT 时必须全部渲染，不得截断');
   for (const row of roster) {
-    assert.ok(html.includes(`data-bot-id="${row.id}"`), `缺少成员 ${row.id}`);
+    assert.ok(html.includes(`data-bot-card="${row.id}"`), `缺少成员 ${row.id}`);
   }
   assert.ok(html.includes('Sonnet 5'), '成员卡片必须展示人类可读的模型名');
   assert.equal(html.includes('anthropic/claude-sonnet-5'), false, '成员卡片不得直接裸露原始模型 ID');
 
-  // 所有头像容器必须锁定 shrink-0 与 aspect-square，且禁止再套 ring 外圈。
   const avatarTags = html.match(/<span[^>]*data-bot-avatar="true"[^>]*>/g) ?? [];
-  assert.equal(avatarTags.length, 8, '7 个成员栏头像 + 1 个身份卡头头像都必须带防变形标记');
+  assert.equal(avatarTags.length, 7, '7 个画廊成员卡头像都必须带防变形标记');
   for (const tag of avatarTags) {
     assert.ok(tag.includes('shrink-0'), '头像容器必须声明 shrink-0，防止被 flex 压成椭圆');
     assert.ok(tag.includes('aspect-square'), '头像容器必须声明 aspect-square，锁定 1:1 正圆');
@@ -388,23 +384,6 @@ test('BOT 成员选择栏：超过 5 个全量展示不截断，头像 1:1 防�
   }
 
   const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  const carouselSource = stripComments(readSettingsSource('BotHeroCarousel.tsx'));
-  assert.equal(/\bring-(?:primary|border-strong|offset-)/.test(carouselSource), false, 'BotHeroCarousel 严禁再给头像画选中圆圈');
-  assert.ok(carouselSource.includes('scrollbar-thin'), '溢出头像微轨必须使用语义超细滚动条');
-  assert.ok(
-    carouselSource.includes('PanelLeftOpen') && carouselSource.includes('PanelLeftClose'),
-    '展开/收起开关必须使用 PanelLeftOpen / PanelLeftClose 标准图标',
-  );
-  assert.equal(
-    /ChevronLeft|ChevronRight|ArrowLeft|ArrowRight/.test(carouselSource),
-    false,
-    '折叠按钮严禁使用方向箭头图标',
-  );
-  assert.ok(html.includes('data-bot-rail-toggle="true"'), '列表底部必须渲染展开/收起开关');
-  assert.ok(html.includes('data-bot-rail-expanded="true"'), 'BOT 列表默认处于展开态（带姓名与搜索框，不再只剩细头像条）');
-  assert.ok(html.includes('data-bot-rail-filter="true"'), '默认展开态须直接展示 BOT 搜索输入框');
-  assert.ok(carouselSource.includes('<Tooltip'), '列表收起为 64px 微轨时须为头像挂载 Tooltip 轻名片');
-
   const managerSource = stripComments(readSettingsSource('BotManagerView.tsx'));
   assert.equal(/\bring-(?:primary|border-strong|offset-)/.test(managerSource), false, '身份主卡头像严禁画常驻选中圆圈');
 });
@@ -439,6 +418,7 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
   const cleanHtml = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: false }],
@@ -450,6 +430,7 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
   const dirtyHtml = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: true }],
@@ -480,7 +461,6 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
   }
   assert.equal(dirtyHtml.includes('data-bot-tab="caps"'), false, '禁止再出现二级聚合入口「能力矩阵」');
   assert.ok(dirtyHtml.includes('data-bot-save-dock="true"'), '必须渲染底部悬浮胶囊保存条');
-  assert.ok(dirtyHtml.includes('data-bot-rail-toggle="true"'), '列表底部必须挂载展开/收起按钮');
   assert.ok(dirtyHtml.includes('data-bot-cap-search="skills"'), '技能分页必须提供即时搜索框');
   assert.ok(dirtyHtml.includes('data-bot-install-skill="true"'), '技能分页必须直出安装技能按钮');
   assert.ok(dirtyHtml.includes('data-bot-add-mcp="true"'), 'MCP 分页必须直出新增 MCP 按钮');
@@ -530,18 +510,21 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
     enabledMcpServers: ['github'],
   });
 
-  // 1. replace 草稿必须在成员栏与身份主卡同步显示新图，且跨组同名能力 ID 各自独立。
+  // 1. replace 草稿必须在画廊与工作台同步显示新图，且跨组同名能力 ID 各自独立。
+  const replaceBm = botManagement({
+    status: { status: 'idle', activeBotId: 'arch' },
+    activeBotId: 'arch',
+    roster: baseRoster,
+    activeDetail: detail,
+    activeDraft: makeDraft({ kind: 'replace', dataUrl: 'data:image/png;base64,NEW_AVATAR' }),
+  });
+  const galleryReplacedHtml = render({ section: 'agents', botManagement: replaceBm });
+  assert.equal((galleryReplacedHtml.match(/NEW_AVATAR/g) || []).length, 1, '新头像必须出现在画廊卡片');
   const replacedHtml = render({
     section: 'agents',
-    botManagement: botManagement({
-      status: { status: 'idle', activeBotId: 'arch' },
-      activeBotId: 'arch',
-      roster: baseRoster,
-      activeDetail: detail,
-      activeDraft: makeDraft({ kind: 'replace', dataUrl: 'data:image/png;base64,NEW_AVATAR' }),
-    }),
+    botManagement: { ...replaceBm, requestedTab: { tab: 'basic', seq: 1 } },
   });
-  assert.equal((replacedHtml.match(/NEW_AVATAR/g) || []).length, 2, '新头像必须同时出现在成员栏与身份主卡');
+  assert.equal((replacedHtml.match(/NEW_AVATAR/g) || []).length, 1, '新头像必须出现在工作台基本信息');
   assert.equal(replacedHtml.includes('OLD_AVATAR'), false, 'replace 必须覆盖旧头像');
   assert.ok(replacedHtml.includes('id="bot-capability-toolsets-github"'));
   assert.ok(replacedHtml.includes('for="bot-capability-toolsets-github"'));
@@ -559,6 +542,7 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
       roster: baseRoster,
       activeDetail: detail,
       activeDraft: makeDraft({ kind: 'clear' }),
+      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   assert.equal(clearedHtml.includes('OLD_AVATAR'), false, 'clear 墓碑必须阻止花名册旧图回显');
@@ -572,6 +556,7 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
       roster: baseRoster,
       activeDetail: detail,
       activeDraft: makeDraft({ kind: 'replace', dataUrl: 'data:image/png;base64,NEWIMG' }),
+      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   assert.ok(
@@ -583,6 +568,7 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
   const savingHtml = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'saving', activeBotId: 'arch' },
       isBusy: true,
       activeBotId: 'arch',
@@ -591,17 +577,11 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
       activeDraft: makeDraft({ kind: 'unchanged' }),
     }),
   });
-  const tabTags = savingHtml.match(/<button[^>]*data-bot-slot="[^"]+"[^>]*>/g) ?? [];
-  assert.equal(tabTags.length, 2);
-  for (const tabTag of tabTags) {
-    assert.ok(/\sdisabled(=|>|\s)/.test(tabTag), '保存中成员栏按钮必须全部禁用');
-  }
-  const labelBtnAt = savingHtml.indexOf(`>${t('bot.setDefault')}</button>`);
-  assert.ok(labelBtnAt > 0);
-  assert.ok(/\sdisabled(=|>|\s)/.test(savingHtml.slice(savingHtml.lastIndexOf('<button', labelBtnAt), labelBtnAt)), '锁定态下默认 BOT 标签按钮必须同步禁用');
+  const switchMatch = savingHtml.match(/<button[^>]*id="bot-set-default"[^>]*>/);
+  assert.ok(switchMatch && /\sdisabled(=|>|\s)/.test(switchMatch[0]), '保存中默认 BOT 开关必须同步禁用');
   assert.equal(savingHtml.includes('flux-cloud'), false, '保存按钮内严禁再挂载 ActivityIndicator');
 
-  // 4. activeBotId 暂未命中花名册时，首项仍须保持 tabIndex=0（roving tabindex 兜底）。
+  // 4. activeBotId 暂未命中花名册时，画廊仍正常渲染。
   const orphanHtml = render({
     section: 'agents',
     botManagement: botManagement({
@@ -611,22 +591,15 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
       activeDetail: detail,
     }),
   });
-  const orphanTabs = orphanHtml.match(/<button[^>]*data-bot-slot="[^"]+"[^>]*>/g) ?? [];
-  assert.ok(orphanTabs[0].includes('tabIndex="0"') || orphanTabs[0].includes('tabindex="0"'));
-  assert.ok(orphanTabs[1].includes('tabIndex="-1"') || orphanTabs[1].includes('tabindex="-1"'));
+  assert.equal((orphanHtml.match(/data-bot-card=/g) || []).length, 2);
 
   const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  const cleanCarousel = stripComments(readSettingsSource('BotHeroCarousel.tsx'));
   const cleanManager = stripComments(readSettingsSource('BotManagerView.tsx'));
-  assert.equal(cleanCarousel.includes('leading-tight'), false, '禁止覆写 leading-tight 非整数行高');
-  assert.equal(cleanCarousel.includes('<Badge'), false, 'BOT 列表默认标识只显示纯文字，不再套 Badge 边框');
-  assert.equal(cleanManager.includes('<Badge'), false, 'BOT 详情头默认标识只显示纯文字，不再套 Badge 边框');
-  assert.ok(cleanCarousel.includes('data-bot-badge="default"'), 'BOT 列表必须保留 data-bot-badge="default" 纯文字微标');
-  assert.ok(cleanManager.includes('data-bot-badge="default"'), 'BOT 详情头必须保留 data-bot-badge="default" 纯文字微标');
+  assert.equal(cleanManager.includes('<Badge'), false, 'BotManagerView 不得套用多余 Badge 边框');
   assert.equal(cleanManager.includes('ActivityIndicator'), false, 'BotManagerView 不得再消费 ActivityIndicator');
 });
 
-test('BOT 左右栏头像对齐：activeDetail 缺头像时回落花名册头像，clear 墓碑仍清零两边显示', () => {
+test('BOT 头像对齐：activeDetail 缺头像时回落花名册头像，clear 墓碑仍清零显示', () => {
   setLocale('zh-CN');
   const uploadedUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk';
   const html = render({
@@ -636,10 +609,11 @@ test('BOT 左右栏头像对齐：activeDetail 缺头像时回落花名册头像
       activeBotId: 'default',
       roster: [{ id: 'default', displayName: '大总管', model: '', avatar: uploadedUrl, isDefault: true, hasDraft: false }],
       activeDetail: botDetail({ id: 'default', displayName: '大总管', avatar: undefined, isDefault: true }),
+      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   const matchedImgs = html.match(/src="data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"/g) ?? [];
-  assert.equal(matchedImgs.length, 2, '左侧 BOT 列表与右侧身份头必须同时渲染同一张上传头像');
+  assert.equal(matchedImgs.length, 1, '工作台必须回落渲染花名册上传头像');
 
   // normalizeAgentProfile 无头像时会 emit 空串 ''，必须同样回落到花名册头像并保留「恢复默认头像」按钮
   const emptyStringHtml = render({
@@ -649,10 +623,11 @@ test('BOT 左右栏头像对齐：activeDetail 缺头像时回落花名册头像
       activeBotId: 'default',
       roster: [{ id: 'default', displayName: '大总管', model: '', avatar: uploadedUrl, isDefault: true, hasDraft: false }],
       activeDetail: botDetail({ id: 'default', displayName: '大总管', avatar: '', isDefault: true }),
+      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   const emptyImgs = emptyStringHtml.match(/src="data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"/g) ?? [];
-  assert.equal(emptyImgs.length, 2, 'activeDetail.avatar 为空串时同样必须回落花名册头像');
+  assert.equal(emptyImgs.length, 1, 'activeDetail.avatar 为空串时同样必须回落花名册头像');
   assert.ok(emptyStringHtml.includes(`aria-label="${t('bot.avatarReset')}"`), '回落出自定义头像时应展示恢复默认头像按钮');
 
   const clearedHtml = render({
@@ -686,6 +661,7 @@ test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存�
   const base = {
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: true }],
@@ -717,6 +693,7 @@ test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存�
   const dirty = render({
     ...base,
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       ...base.botManagement,
       activeDraft: draft,
     }),
@@ -727,6 +704,7 @@ test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存�
   const saving = render({
     ...base,
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       ...base.botManagement,
       status: { status: 'saving', activeBotId: 'arch' },
       isBusy: true,
@@ -785,6 +763,7 @@ test('BOT 模型绑定：按 Provider 分组，当前模型离线时置顶保留
   const html = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: draft.model, isDefault: false, hasDraft: true }],
@@ -835,6 +814,7 @@ test('BOT SOUL：等宽编辑器、字节计数、超 64KB 提示与变量/模�
   const html = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: true }],
@@ -873,6 +853,7 @@ test('BOT 能力矩阵：逐项开关、非权威清单只读、MCP 未知不画
   const html = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: true }],
@@ -927,12 +908,13 @@ test('BOT 能力矩阵：逐项开关、非权威清单只读、MCP 未知不画
     assert.equal(basicPanel.includes(t('bot.memoryTitle')), false, 'basic 页签不得再渲染长期记忆卡片标题');
     assert.equal(basicPanel.includes(t('bot.memoryLocked')), false, 'basic 页签不得再渲染长期记忆隔离徽标');
   }
-  assert.ok(html.includes(t('bot.memoryNotice')), '记忆页签（constellation）仍保留，页脚说明不得一起删掉');
+  assert.ok(html.includes('data-bot-tabpanel="constellation"'), '记忆页签（constellation）必须保留');
   assert.equal(html.includes('id="bot-memory"'), false, '长期记忆不得提供编辑入口');
 
   const readonly = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: false }],
@@ -959,6 +941,7 @@ test('BOT 确认横幅：网关要求二次确认时保留草稿并给出「仍�
   const html = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: draft.model, isDefault: false, hasDraft: true }],
@@ -994,6 +977,7 @@ test('BOT 横幅互斥：确认态存在时不得同时渲染错误横幅（避�
   const html = render({
     section: 'agents',
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: draft.model, isDefault: false, hasDraft: true }],
@@ -2522,6 +2506,7 @@ test('BOT 表单：设为默认开关双向绑定草稿 isDefault', () => {
     render({
       section: 'agents',
       botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
         status: { status: 'idle', activeBotId: 'arch' },
         activeBotId: 'arch',
         roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault, hasDraft: false }],
@@ -3121,6 +3106,7 @@ test('Switch 单色高对比样式、模型/厂商双图标选择器、技能简
     section: 'agents',
     actionsOverride: { onInspectSkill: async () => ({ ok: true, data: { name: 'github', tags: [], markdown: '# Hi', isPreview: false } }) },
     botManagement: botManagement({
+      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: 'deepseek-v4.1-flash', isDefault: false, hasDraft: false }],
@@ -3327,7 +3313,7 @@ test('工作台与左轨展示归通用页，网关项目独立分组且互不�
   assert.equal(anchorKeys.has('projects-list'), true);
 });
 
-test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学与 constellation.css Token 守卫', () => {
+test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学与 constellation.css Token 守卫', async () => {
   setLocale('zh-CN');
   const graphForArch = {
     profile: 'arch',
@@ -3424,10 +3410,9 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
   assert.ok(desktopConstHtml.includes('data-bot-tabpanel="constellation"'));
   assert.ok(/data-bot-tabpanel="constellation"[^>]*data-settings-anchor="bot-memory"/.test(desktopConstHtml));
   assert.equal(/<div[^>]*data-bot-tabpanel="basic"[^>]*data-settings-anchor="bot-memory"/.test(desktopConstHtml), false);
-  assert.ok(desktopConstHtml.includes('data-testid="desktop-constellation-panel"'));
-  assert.ok(desktopConstHtml.includes('data-profile="arch"'));
-  assert.ok(desktopConstHtml.includes('data-testid="desktop-constellation-skill-list"'));
-  assert.ok(desktopConstHtml.includes('data-testid="desktop-constellation-skill-item-skill:deploy-flow"'));
+  assert.ok(desktopConstHtml.includes('data-bot-memory-panel="true"'));
+  assert.ok(desktopConstHtml.includes('data-memory-view="star"'));
+  assert.ok(desktopConstHtml.includes('data-memory-view="list"'));
   assert.ok(desktopConstHtml.includes('x14'));
 
   // 跨 Bot 串台防御：activeBotId=arch 但 learningState 属于 default 时必须展示 loading 并绝不渲染 default 内容
@@ -3657,7 +3642,7 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
     globalThis.document = { addEventListener() {}, removeEventListener() {} };
   }
   if (!origWindow) {
-    globalThis.window = { addEventListener() {}, removeEventListener() {} };
+    globalThis.window = { addEventListener() {}, removeEventListener() {}, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
   }
   try {
     const baseHookSnap = snapshot({
@@ -3684,6 +3669,13 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
       return tree;
     };
 
+    const galleryTree = cycle(baseHookSnap);
+    assert.equal(loadGraphLog.length, 0, '停留在 Gallery 时不得提前触发学习星图加载');
+
+    // 从 Gallery 进入 arch Studio 的 basic 页签
+    const archCard = walkTree(galleryTree, (n) => n.props?.['data-bot-card'] === 'arch')[0];
+    assert.ok(archCard);
+    archCard.props.onClick();
     const basicTree = cycle(baseHookSnap);
     assert.equal(loadGraphLog.length, 0, '停留在 basic 页签时不得提前触发学习星图加载');
 
@@ -3694,16 +3686,17 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
     cycle(baseHookSnap);
     assert.deepEqual(loadGraphLog, [['arch', false]]);
 
-    // 传入 ready 图谱，触发 refresh 与点击技能行 -> 弹出桌面端大号详情窗
+    // 传入 ready 图谱，触发 refresh 与切到列表点击技能行 -> 进入全页只读 Memory 详情子页
     loadGraphLog.length = 0;
-    const readyTree = cycle({
-      ...baseHookSnap,
-      learningState: { status: 'ready', profile: 'arch', graph: graphForArch },
-    });
-    const refreshBtn = walkTree(readyTree, (n) => n.props?.['data-testid'] === 'desktop-constellation-refresh')[0];
+    const readyTree = cycle({ ...baseHookSnap, learningState: { status: 'ready', profile: 'arch', graph: graphForArch } });
+    const refreshBtn = walkTree(readyTree, (n) => n.props?.['aria-label'] === t('mobile.memory.refreshAria'))[0];
     assert.ok(refreshBtn);
     refreshBtn.props.onClick();
-    const skillRowBtn = walkTree(readyTree, (n) => n.props?.['data-testid'] === 'desktop-constellation-skill-item-skill:deploy-flow')[0];
+    const listViewBtn = walkTree(readyTree, (n) => n.props?.['data-memory-view'] === 'list')[0];
+    assert.ok(listViewBtn);
+    listViewBtn.props.onClick();
+    const listReadyTree = cycle({ ...baseHookSnap, learningState: { status: 'ready', profile: 'arch', graph: graphForArch } });
+    const skillRowBtn = walkTree(listReadyTree, (n) => n.props?.['data-memory-list-row'] === 'skill:deploy-flow')[0];
     assert.ok(skillRowBtn);
     skillRowBtn.props.onClick();
     assert.ok(loadGraphLog.some((e) => e[0] === 'arch' && e[1] === true));
@@ -3713,33 +3706,34 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
       learningState: { status: 'ready', profile: 'arch', graph: graphForArch },
       learningDetail: { status: 'ready', id: 'skill:deploy-flow', kind: 'skill', label: 'deploy-flow', content: '# Deploy Flow', profile: 'arch' },
     });
-    assert.ok(walkTree(detailOpenedTree, (n) => n.props?.['data-testid'] === 'desktop-constellation-detail')[0]);
+    assert.ok(walkTree(detailOpenedTree, (n) => n.props?.['data-bot-subpage'] === 'memory')[0]);
 
-    // 外部直达 requestedTab 触发切换 + onCopyText 透传 + activeId 为空不触发加载
+    // 返回 Memory 列表后验证外部 requestedTab 直达及 onCopy 透传
+    const backBtn = walkTree(detailOpenedTree, (n) => n.props?.['data-bot-subpage-back'] === 'true')[0];
+    assert.ok(backBtn);
+    backBtn.props.onClick();
     let copiedPayload = '';
-    const jumpActions = {
-      ...baseHookActions,
-      onCopy: async (text) => {
-        copiedPayload = text;
-        return true;
-      },
+    const jumpActions = { ...baseHookActions, onNotify: () => {}, onCopy: async (text) => { copiedPayload = text; return true; } };
+    const jumpedSnap = {
+      ...baseHookSnap,
+      botManagement: { ...baseHookSnap.botManagement, requestedTab: { tab: 'constellation', seq: 2 } },
+      learningState: { status: 'ready', profile: 'arch', graph: graphForArch },
+      learningDetail: { status: 'ready', id: 'skill:deploy-flow', kind: 'skill', label: 'deploy-flow', content: '# Copied MD', profile: 'arch' },
     };
-    const jumpedTree = cycle(
-      {
-        ...baseHookSnap,
-        botManagement: {
-          ...baseHookSnap.botManagement,
-          requestedTab: { tab: 'constellation', seq: 2 },
-        },
-        learningState: { status: 'ready', profile: 'arch', graph: graphForArch },
-        learningDetail: { status: 'ready', id: 'skill:deploy-flow', kind: 'skill', label: 'deploy-flow', content: '# Copied MD', profile: 'arch' },
-      },
-      jumpActions,
-    );
-    const copyBtn = walkTree(jumpedTree, (n) => n.props?.['aria-label'] === t('mobile.inspector.copyContent'))[0];
-    assert.ok(copyBtn);
-    copyBtn.props.onClick();
-    assert.equal(copiedPayload, '# Copied MD');
+    const jumpedTree = cycle(jumpedSnap, jumpActions);
+    const jumpedRow = walkTree(jumpedTree, (n) => n.props?.['data-memory-list-row'] === 'skill:deploy-flow')[0];
+    assert.ok(jumpedRow);
+    jumpedRow.props.onClick();
+    const jumpedDetailTree = cycle(jumpedSnap, jumpActions);
+    assert.ok(walkTree(jumpedDetailTree, (n) => n.type === 'p' && n.props?.children === '# Copied MD')[0]);
+    walkTree(jumpedDetailTree, (n) => n.props?.['data-bot-subpage-back'] === 'true')[0]?.props.onClick();
+    const backToBasicTree = cycle(baseHookSnap, jumpActions);
+    walkTree(backToBasicTree, (n) => n.props?.['data-bot-tab'] === 'basic')[0]?.props.onClick();
+    const basicCopyTree = cycle(baseHookSnap, jumpActions);
+    const copyIdBtn = walkTree(basicCopyTree, (n) => n.props?.['data-bot-copy-id'] === 'true')[0];
+    assert.ok(copyIdBtn);
+    await copyIdBtn.props.onClick();
+    assert.equal(copiedPayload, 'arch');
 
     // 覆盖 BotManagerView 内 learningState/learningDetail ?? idle、identityTitle || activeId 与可选回调缺省分支
     const omitIdleTree = cycle(
@@ -3778,9 +3772,9 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
         onLoadLearningDetail: undefined,
       },
     );
-    const omitRefreshBtn = walkTree(omitReadyTree, (n) => n.props?.['data-testid'] === 'desktop-constellation-refresh')[0];
+    const omitRefreshBtn = walkTree(omitReadyTree, (n) => n.props?.['aria-label'] === t('mobile.memory.refreshAria'))[0];
     omitRefreshBtn?.props.onClick();
-    const omitSkillBtn = walkTree(omitReadyTree, (n) => n.props?.['data-testid'] === 'desktop-constellation-skill-item-skill:deploy-flow')[0];
+    const omitSkillBtn = walkTree(omitReadyTree, (n) => n.props?.['data-memory-list-row'] === 'skill:deploy-flow')[0];
     omitSkillBtn?.props.onClick();
 
     loadGraphLog.length = 0;

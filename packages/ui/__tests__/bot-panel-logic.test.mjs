@@ -309,6 +309,7 @@ test('BotHeroCarousel preferCollapsed 受控展开联动 & BotManagerView 44px �
       snapshot: {
         gatewayConnected: true,
         botManagement: {
+          requestedTab: { tab: 'basic', seq: 1 },
           status: { status: 'idle', activeBotId: 'default' },
           roster: [{ id: 'default', displayName: 'Hermes', model: 'm', isDefault: true, hasDraft: false }],
           activeBotId: 'default',
