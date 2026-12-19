@@ -98,6 +98,56 @@ test('RenderCoordinator - 渲染装配与协调管线领域纯行为测试', asy
     return { state, messageWindowManager, coordinator, sideEffects };
   }
 
+  await t.test('Registered offline Relay retains the workspace across authorization and removal', () => {
+    const dom = installDomStub();
+    try {
+      const disabled = new Set();
+      const { coordinator, state } = createHarness({ isGatewayEnabled: id => !disabled.has(id) });
+      const relay = { gatewayId: 'relay_alpha', url: 'https://alpha.relay.hermes.internal', phase: 'offline' };
+      const direct = { gatewayId: 'direct', url: 'https://direct.example.com', phase: 'offline' };
+      Object.assign(state, {
+        messages: [], activeSessionId: '', activeFocus: { type: 'session', sessionId: '' },
+        gatewayConnected: false, gatewayConnecting: false, activeEntityGatewayOffline: false,
+        connectionPhase: 'offline', activeGatewayId: relay.gatewayId, gatewayUrl: relay.url,
+        gatewayCount: 1, gatewayHealthSummary: { slots: [relay] },
+      });
+      coordinator.render();
+      const root = dom.elements.get('flux-app-root');
+      const stream = dom.elements.get('conversation-stream');
+      assert.match(root.innerHTML, /react-leftrail-host/);
+      assert.doesNotMatch(root.innerHTML, /id="react-onboarding-host"|alpha\.relay\.hermes\.internal/);
+      const check = (changes, onboarding) => {
+        Object.assign(state, changes);
+        stream.innerHTML = '';
+        coordinator.render();
+        assert.match(stream.innerHTML, /conv-canvas/);
+        assert.equal(stream.innerHTML.includes('id="react-onboarding-host"'), onboarding);
+      };
+      check({ activeGatewayId: direct.gatewayId, gatewayHealthSummary: { slots: [direct] } }, true);
+      check({ activeGatewayId: relay.gatewayId, gatewayCount: 2, gatewayHealthSummary: { slots: [relay, direct] } }, false);
+      check({ gatewayCount: 1, gatewayHealthSummary: { slots: [direct] } }, true);
+      check({ gatewayHealthSummary: { slots: [relay] } }, false);
+      check({ gatewayCount: 0, connectionPhase: 'unconfigured' }, true);
+      check({ connectionPhase: 'disabled' }, false);
+      check({ connectionPhase: 'connecting', gatewayConnecting: true, gatewayCount: 1 }, false);
+      check({ connectionPhase: 'offline', gatewayConnecting: false, gatewayUrl: direct.url,
+        activeGatewayId: direct.gatewayId, gatewayHealthSummary: { slots: [direct] } }, true);
+      check({ activeSessionId: 'existing' }, false);
+      check({ activeSessionId: '', activeGatewayId: undefined, gatewayUrl: '', gatewayCount: 0, connectionPhase: 'unconfigured' }, true);
+      const other = { ...relay, gatewayId: 'relay_beta', url: 'https://beta.relay.hermes.internal' };
+      check({ gatewayCount: 2, connectionPhase: 'offline', gatewayHealthSummary: { slots: [relay, other] } }, false);
+      check({ gatewayHealthSummary: { slots: [direct, relay] } }, true);
+      disabled.add(direct.gatewayId);
+      check({ gatewayCount: 1 }, false);
+      disabled.clear();
+      check({ gatewayCount: 2, activeGatewayId: direct.gatewayId }, true);
+      check({ activeGatewayId: relay.gatewayId }, false);
+      check({ gatewayCount: 1, activeGatewayId: direct.gatewayId, gatewayHealthSummary: { slots: [direct, { ...relay, phase: 'disabled' }] } }, true);
+    } finally {
+      dom.restore();
+    }
+  });
+
   await t.test('1. buildConversationSnapshot 正确装配视图模型，跳过末尾 hidden 行并标记最后可见消息', () => {
     const { coordinator } = createHarness();
     const snapshot = coordinator.buildConversationSnapshot();

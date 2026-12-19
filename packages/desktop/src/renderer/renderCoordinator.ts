@@ -64,6 +64,7 @@ import {
 import type { MobileShellCoordinator } from './mobile/mobileShellCoordinator.js';
 
 import {
+  isRelaySyntheticUrl,
   resolveTitlebarTitle,
   doesSessionBelongToProject,
   decideViewportPin,
@@ -108,9 +109,23 @@ export type {
 /**
  * 判断桌面端断连期间是否应保留当前对话舞台与禁用态输入舱（避免切回 Gateway Onboarding 卡片导致内容与上下文丢失）。
  */
-export function shouldPreserveConversationShell(state: AppState): boolean {
+export function shouldPreserveConversationShell(state: AppState, isEnabled?: (gatewayId: string) => boolean): boolean {
   if (state.gatewayConnected || state.activeEntityGatewayOffline) return true;
   if (!state.connectionPhase || state.connectionPhase === 'unconfigured') return false;
+  // A registered Relay is authorized in Settings. Never ask the user to
+  // connect to its virtual origin as though it were a direct Gateway.
+  if (state.connectionPhase === 'offline' && state.gatewayCount > 0 && !state.gatewayConnecting) {
+    const slots = state.gatewayHealthSummary?.slots.filter(slot =>
+      slot.phase !== 'disabled' && isEnabled?.(slot.gatewayId) !== false
+    );
+    const focused = state.activeGatewayId || state.activeFocus?.gatewayId;
+    // Cloud login populates the pool before assigning the active gateway.
+    // Without an owner, only an all-Relay pool is unambiguous.
+    if (slots?.length) {
+      const candidates = focused ? slots.filter(slot => slot.gatewayId === focused) : slots;
+      if (candidates.length && candidates.every(slot => isRelaySyntheticUrl(slot.url))) return true;
+    }
+  }
   return (
     state.messages.length > 0 ||
     Boolean(state.activeSessionId) ||
@@ -879,7 +894,9 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     applyLeftRailLayout('grouped', rootEl);
 
     const currentLastMsg = state.messages.length > 0 ? state.messages[state.messages.length - 1] : null;
+    const preserveShell = shouldPreserveConversationShell(state, deps.isGatewayEnabled);
     const currentMessagesSnapshot: RenderMessagesSnapshot = {
+      preserveShell,
       sessionId: resolveActiveViewportKey(state),
       gatewayId: resolveFocusedGatewayId(state) || '',
       count: state.messages.length,
@@ -942,6 +959,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         lastMessagesSnapshot.count !== currentMessagesSnapshot.count ||
         lastMessagesSnapshot.lastMsgId !== currentMessagesSnapshot.lastMsgId ||
         lastMessagesSnapshot.isStreaming !== currentMessagesSnapshot.isStreaming ||
+        lastMessagesSnapshot.preserveShell !== preserveShell ||
         lastMessagesSnapshot.gatewayConnected !== currentMessagesSnapshot.gatewayConnected ||
         lastMessagesSnapshot.gatewayConnecting !== currentMessagesSnapshot.gatewayConnecting || lastMessagesSnapshot.connectionPhase !== currentMessagesSnapshot.connectionPhase ||
         lastMessagesSnapshot.hasOlder !== currentMessagesSnapshot.hasOlder ||
@@ -972,7 +990,6 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const applyAnchorAfterDom = () => { if (scrollDecision.applyAnchor) deps.applyStreamAnchor(streamAnchor, pinBottom); };
 
     const bodyContainer = root.querySelector('.flux-body-container');
-    const preserveShell = shouldPreserveConversationShell(state);
 
     const activeMobile = isMobileShellActive() && mobileShellCoordinator ? mobileShellCoordinator : null;
     if (activeMobile) {

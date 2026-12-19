@@ -1063,6 +1063,7 @@ const handleRetryConnect = async (): Promise<void> => {
 };
 
 const renderCoordinator = createRenderCoordinator({
+  isGatewayEnabled: id => multiGateway.runtime.getSlot(id)?.config.enabled !== false,
   getState: () => state, messageWindowManager, modalInteractionController,
   isStreamingActiveForCurrentSession: () => isStreamingActiveForCurrentSession(), resolveSessionKnownFiles: () => resolveSessionKnownFiles(),
   getVerifiedDeliverablePaths: deliverableCoordinator.getVerifiedPaths, getSubagentWrittenPaths: deliverableCoordinator.getSubagentWrittenPaths,

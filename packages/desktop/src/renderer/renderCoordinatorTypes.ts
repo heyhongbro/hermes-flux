@@ -34,6 +34,7 @@ export interface RenderMessagesSnapshot {
   gatewayConnected: boolean;
   gatewayConnecting: boolean;
   connectionPhase?: AppState['connectionPhase'];
+  preserveShell?: boolean;
   hasOlder: boolean;
   isLoadingOlder: boolean;
   profileName: string;
@@ -82,6 +83,7 @@ export interface RenderCoordinatorDeps {
   onMaximizeWindow?: () => Promise<void>;
   onCloseWindow?: () => void;
   onToggleInspector?: () => void;
+  isGatewayEnabled?: (gatewayId: string) => boolean;
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;
