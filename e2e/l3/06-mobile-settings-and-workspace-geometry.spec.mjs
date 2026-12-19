@@ -297,6 +297,10 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('mobile-projects-open-create-btn').click();
       await expect(page.getByTestId('create-project-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      // hfNavPush starts 18px to the right. Measure the page after it reaches its final position.
+      await page.getByTestId('create-project-dialog').evaluate(async el => {
+        await Promise.all(el.getAnimations().map(animation => animation.finished));
+      });
       await assertLayoutIntegrity(page, '[data-testid="create-project-dialog"]');
       await page.getByTestId('mobile-settings-back').click();
 
