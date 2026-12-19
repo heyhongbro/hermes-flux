@@ -337,9 +337,10 @@ export class RelayTunnelClient {
         }
       };
 
-      const fail = (err: Error): void => {
+      const fail = (err: Error, closeReason?: string): void => {
         if (settled) return;
         settled = true;
+        aborted = true;
         cleanupListeners();
         this.clearCreditFlushTimer();
         if (this.abortInFlightConnect === abortTunnel) {
@@ -352,6 +353,14 @@ export class RelayTunnelClient {
           this.negotiatedTransportProfile = null;
           this.popAgentVersion = '';
           this.wakeSendCreditWaiters();
+        }
+        if (closeReason) {
+          try {
+            ws.close(1000, closeReason);
+            // gate-degrade: ws.close may throw if transport is already closed
+          } catch {
+            // ignore
+          }
         }
         reject(err);
       };
@@ -416,6 +425,7 @@ export class RelayTunnelClient {
       disposers.push(ws.onBinaryMessage((raw) => {
         inboundQueue = inboundQueue
           .then(async () => {
+            if (aborted) return;
             const frame = decodeTunnelFrame(raw);
             if (!frame.body) return;
 
@@ -444,7 +454,7 @@ export class RelayTunnelClient {
 
             if (!authenticated && frame.body.kind === 'authAck') {
               if (!frame.body.value.ok) {
-                fail(new Error(`AUTH_FAILED: ${frame.body.value.errorCode}`));
+                fail(new Error(`AUTH_FAILED: ${frame.body.value.errorCode}`), 'AUTH_FAILED');
                 return;
               }
               const localMax = this.config.maxTransportProfile ?? TRANSPORT_PROFILE_V2;
@@ -488,7 +498,7 @@ export class RelayTunnelClient {
 
             if (!handshakeDone && frame.body.kind === 'connectAck') {
               if (!frame.body.value.ok) {
-                fail(new Error(`CONNECT_FAILED: ${frame.body.value.errorCode}`));
+                fail(new Error(`CONNECT_FAILED: ${frame.body.value.errorCode}`), 'CONNECT_FAILED');
               }
               return;
             }

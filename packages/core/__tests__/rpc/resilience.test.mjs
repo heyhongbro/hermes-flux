@@ -436,6 +436,7 @@ test('HermesGatewayClient Resilience - Dual-Channel Fallback', async (t) => {
     } = await import('../../dist/index.js');
     const clientKp = await generateX25519KeyPairRaw();
     const gwKp = await generateX25519KeyPairRaw();
+    const closeCalls = [];
     const tunnelClient = new RelayTunnelClient({
       instanceId: 'inst_unauth_open',
       popWsUrl: 'ws://mock.pop/ws',
@@ -470,8 +471,9 @@ test('HermesGatewayClient Resilience - Dual-Channel Fallback', async (t) => {
               );
             }
           },
-          close: () => {
-            onClose(1000, 'closed');
+          close: (code, reason) => {
+            closeCalls.push({ code, reason });
+            onClose(code ?? 1000, reason ?? 'closed');
           },
           onOpen: (cb) => { onOpen = cb; queueMicrotask(() => onOpen()); return () => {}; },
           onBinaryMessage: (cb) => { onMsg = cb; return () => {}; },
@@ -486,6 +488,136 @@ test('HermesGatewayClient Resilience - Dual-Channel Fallback', async (t) => {
     });
     assert.equal(closeEv?.code, 1006);
     assert.match(String(closeEv?.reason || ''), /CONNECT_FAILED:\s*UNAUTHORIZED_CLIENT/);
+    assert.equal(closeCalls.length, 1, 'fail() must close ws on ConnectAck rejection to prevent leaked sockets');
+    assert.equal(closeCalls[0].code, 1000);
+    assert.equal(closeCalls[0].reason, 'CONNECT_FAILED');
+
+    const authCloseCalls = [];
+    let authQuotaEvents = 0;
+    const authFailTunnel = new RelayTunnelClient({
+      instanceId: 'inst_auth_fail_open',
+      popWsUrl: 'ws://mock.pop/ws',
+      popTicket: Uint8Array.of(1),
+      clientPrivKey: clientKp.privateKeyRaw,
+      clientPubKey: clientKp.publicKeyRaw,
+      gwPubKey: gwKp.publicKeyRaw,
+      onQuotaState: () => { authQuotaEvents += 1; },
+      transportFactory: () => {
+        let onOpen = () => {};
+        let onMsg = () => {};
+        let onClose = () => {};
+        return {
+          sendBinary: (raw) => {
+            const tf = decodeTunnelFrame(raw);
+            if (tf.body?.kind === 'authHello') {
+              queueMicrotask(() => {
+                onMsg(encodeTunnelFrame({
+                  version: 1,
+                  clientId: 'c1',
+                  transportEpoch: 0,
+                  body: { kind: 'authAck', value: { ok: false, popId: 'pop-1', errorCode: 'TICKET_EXPIRED' } },
+                }));
+                // Valid trailing quotaState frame queued behind failed authAck must be ignored via `if (aborted) return;`
+                onMsg(encodeTunnelFrame({
+                  version: 1,
+                  clientId: 'c1',
+                  transportEpoch: 0,
+                  body: {
+                    kind: 'quotaState',
+                    value: {
+                      throttled: true,
+                      sustainedBps: 64_000,
+                      throttledBps: 32_000,
+                      recommendedChunkBytes: 4096,
+                      recommendedWindowBytes: 16_384,
+                      monthlyRemainingBytes: 1024,
+                      attachmentWarnBytes: 10_485_760,
+                    },
+                  },
+                }));
+              });
+            }
+          },
+          close: (code, reason) => {
+            authCloseCalls.push({ code, reason });
+            onClose(code ?? 1000, reason ?? 'closed');
+            throw new Error('socket already closed');
+          },
+          onOpen: (cb) => { onOpen = cb; queueMicrotask(() => onOpen()); return () => {}; },
+          onBinaryMessage: (cb) => { onMsg = cb; return () => {}; },
+          onClose: (cb) => { onClose = cb; return () => {}; },
+          onError: () => () => {},
+        };
+      },
+    });
+    const sockAuthFail = authFailTunnel.openRpcSocket('/api/ws', '');
+    const authFailClose = await new Promise((resolve) => {
+      sockAuthFail.onclose = (ev) => resolve(ev);
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(authFailClose?.code, 1006);
+    assert.match(String(authFailClose?.reason || ''), /AUTH_FAILED:\s*TICKET_EXPIRED/);
+    assert.equal(authCloseCalls.length, 1);
+    assert.equal(authCloseCalls[0].code, 1000);
+    assert.equal(authCloseCalls[0].reason, 'AUTH_FAILED');
+    assert.equal(authQuotaEvents, 0, 'queued frame after failed authAck must be ignored via aborted guard');
+    assert.equal(authFailTunnel.getQuotaState(), null);
+
+    const syncFailCloseCalls = [];
+    const syncFailTunnel = new RelayTunnelClient({
+      instanceId: 'inst_sync_fail_open',
+      popWsUrl: 'ws://mock.pop/ws',
+      popTicket: Uint8Array.of(1),
+      clientPrivKey: clientKp.privateKeyRaw,
+      clientPubKey: clientKp.publicKeyRaw,
+      gwPubKey: gwKp.publicKeyRaw,
+      transportFactory: () => {
+        let onOpen = () => {};
+        let onMsg = () => {};
+        let onClose = () => {};
+        return {
+          sendBinary: (raw) => {
+            const tf = decodeTunnelFrame(raw);
+            if (tf.body?.kind === 'authHello') {
+              queueMicrotask(() =>
+                onMsg(encodeTunnelFrame({
+                  version: 1,
+                  clientId: 'c1',
+                  transportEpoch: 0,
+                  body: { kind: 'authAck', value: { ok: true, popId: 'pop-1', errorCode: '' } },
+                })),
+              );
+            } else if (tf.body?.kind === 'connectReq') {
+              queueMicrotask(() =>
+                onMsg(encodeTunnelFrame({
+                  version: 1,
+                  clientId: 'c1',
+                  transportEpoch: 0,
+                  body: { kind: 'connectAck', value: { ok: false, errorCode: 'DEVICE_SYNC_FAILED' } },
+                })),
+              );
+            }
+          },
+          close: (code, reason) => {
+            syncFailCloseCalls.push({ code, reason });
+            onClose(code ?? 1000, reason ?? 'closed');
+          },
+          onOpen: (cb) => { onOpen = cb; queueMicrotask(() => onOpen()); return () => {}; },
+          onBinaryMessage: (cb) => { onMsg = cb; return () => {}; },
+          onClose: (cb) => { onClose = cb; return () => {}; },
+          onError: () => () => {},
+        };
+      },
+    });
+    const sockSyncFail = syncFailTunnel.openRpcSocket('/api/ws', '');
+    const syncFailClose = await new Promise((resolve) => {
+      sockSyncFail.onclose = (ev) => resolve(ev);
+    });
+    assert.equal(syncFailClose?.code, 1006);
+    assert.match(String(syncFailClose?.reason || ''), /CONNECT_FAILED:\s*DEVICE_SYNC_FAILED/);
+    assert.equal(syncFailCloseCalls.length, 1);
+    assert.equal(syncFailCloseCalls[0].code, 1000);
+    assert.equal(syncFailCloseCalls[0].reason, 'CONNECT_FAILED');
 
     const emptyErrTunnel = new RelayTunnelClient({
       instanceId: 'inst_empty_err',

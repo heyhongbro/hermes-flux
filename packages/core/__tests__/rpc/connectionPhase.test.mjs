@@ -39,9 +39,22 @@ test('connectionPhase: classifyConnectionError distinguishes auth, config, and t
   assert.equal(classifyConnectionError('Relay closed (4003): disconnected'), 'auth');
   assert.equal(isRelayDeviceIdentityError('RELAY_TOKEN_EXPIRED'), false);
   assert.equal(isRelayDeviceIdentityError('POP_DRAINING'), false);
+  assert.equal(isRelayDeviceIdentityError('CONNECT_FAILED: DEVICE_SYNC_FAILED'), false);
+  assert.equal(isRelayDeviceIdentityError('DEVICE_SYNC_FAILED', 401), false);
+  assert.equal(isRelayDeviceIdentityError('DEVICE_SYNC_FAILED', 403), false);
+  assert.equal(isRelayDeviceIdentityError('device_sync_failed'), false);
   assert.equal(isRelayDeviceIdentityError('ECONNREFUSED'), false);
   assert.equal(classifyConnectionError('RELAY_TOKEN_EXPIRED'), 'transient');
   assert.equal(classifyConnectionError('POP_DRAINING'), 'transient');
+  assert.equal(classifyConnectionError('CONNECT_FAILED: DEVICE_SYNC_FAILED'), 'transient');
+  assert.equal(classifyConnectionError('CONNECT_FAILED: DEVICE_SYNC_FAILED', 401), 'transient');
+  assert.equal(classifyConnectionError('CONNECT_FAILED: DEVICE_SYNC_FAILED (401)'), 'transient');
+  assert.equal(classifyConnectionError('AUTH_FAILED: DEVICE_SYNC_FAILED'), 'transient');
+  assert.equal(classifyConnectionError('DEVICE_SYNC_FAILED', 403), 'transient');
+  assert.equal(classifyConnectionError('device_sync_failed'), 'transient');
+  assert.equal(classifyConnectionError('DEVICE_SYNC_FAILED_PERM', 401), 'auth');
+  assert.equal(isRelayDeviceIdentityError('DEVICE_REVOKED'), true);
+  assert.equal(classifyConnectionError('DEVICE_REVOKED'), 'auth');
 
   assert.equal(classifyConnectionError(undefined), 'transient');
   assert.equal(classifyConnectionError('   '), 'transient');

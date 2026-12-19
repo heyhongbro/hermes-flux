@@ -61,9 +61,18 @@ test('Formal invariant (INV-MULTIGW-03): synthetic relay origins are distinct, n
 test('Formal invariant (INV-CONN-01): Relay token expiry vs Gateway/Revoked 401 vs 4009 displaced stay orthogonal', () => {
   fc.assert(
     fc.property(
-      fc.constantFrom('RELAY_TOKEN_EXPIRED', 'POP_DRAINING', 'AUTH_FAILED: ticket expired'),
-      (transientMsg) => {
-        assert.equal(classifyConnectionError(transientMsg, 401), 'transient');
+      fc.constantFrom(
+        'RELAY_TOKEN_EXPIRED',
+        'POP_DRAINING',
+        'DEVICE_SYNC_FAILED',
+        'CONNECT_FAILED: DEVICE_SYNC_FAILED',
+        'AUTH_FAILED: ticket expired',
+      ),
+      fc.constantFrom(401, 403),
+      fc.boolean(),
+      (transientMsg, statusCode, lowerCase) => {
+        const raw = lowerCase ? transientMsg.toLowerCase() : transientMsg;
+        assert.equal(classifyConnectionError(raw, statusCode), 'transient');
       },
     ),
   );

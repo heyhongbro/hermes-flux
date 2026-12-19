@@ -10,18 +10,18 @@
 
 1. **Core 错误分类、WS 终止重连守卫、Tunnel/Socket 关闭原因透传与 Pool 槽位状态传播**
    - 直接改动：
-     - `packages/core/src/rpc/connectionPhase.ts`：在 `RELAY_DEVICE_IDENTITY_ERROR_PATTERN` 中补入 `UNAUTHORIZED_CLIENT`，使 `isRelayDeviceIdentityError()` 识别 `CONNECT_FAILED: UNAUTHORIZED_CLIENT`，同时使 `classifyConnectionError()` 将其归类为不可自动重连的 `'auth'`。
+     - `packages/core/src/rpc/connectionPhase.ts`：在 `RELAY_DEVICE_IDENTITY_ERROR_PATTERN` 中补入 `UNAUTHORIZED_CLIENT`，使 `isRelayDeviceIdentityError()` 识别 `CONNECT_FAILED: UNAUTHORIZED_CLIENT`，同时使 `classifyConnectionError()` 将其归类为不可自动重连的 `'auth'`；在 `RELAY_TRANSIENT_AUTH_PATTERN` 中补入 `DEVICE_SYNC_FAILED`，使上游按需同步设备列表失败时保持 `'transient'` 可重试（即使附带 `401`/`403` 状态码）。
      - `packages/core/src/rpc/client.ts`：`HermesGatewayClient` 的 `onclose` 守卫在 `terminalRelayClose` 判定中补充 `isRelayDeviceIdentityError(closeEvent?.reason, closeEvent?.code)`，阻断 `openRpcSocket` 延迟建连失败触发的无限 WS 重连自旋。
      - `packages/core/src/gateway/GatewayConnectionPool.ts`：`onSocketClosed` 捕获终态 Relay 关闭时：
        - 若命中 `4003 DEVICE_REVOKED` 或 `isRelayDeviceIdentityError(closeInfo.reason, closeInfo.code)`：清理冷启动定时器、置 `slot.authError = true`、`slot.phase = 'offline'`、`slot.reconnectAttempt = 0` 并保留 `slot.reason`（使 UI 立即显现 `auth_error` 与「重新授权本设备」按钮）；
        - 若命中 `4009` / `SESSION_DISPLACED`：清理冷启动定时器、置 `slot.phase = 'offline'`、`slot.reconnectAttempt = 0`、`slot.reason = closeInfo.reason || 'SESSION_DISPLACED'`，**保持 `slot.authError = false`**（单活挤下线引导重连而非弹出网关密码框）。
-     - `packages/core/src/relay/tunnelManager.ts`：`openRpcSocket` 在 `this.connect()` `.catch` 中保留原始拒绝原因并传入 `socket.onerror({ message: reason })` 与 `emitClose(1006, reason)`，避免将 `CONNECT_FAILED: UNAUTHORIZED_CLIENT` 抹为空关闭原因。
+     - `packages/core/src/relay/tunnelManager.ts`：`fail()` 在 `AuthAck` / `ConnectAck` 拒绝路径主动调用 `ws.close(1000, 'AUTH_FAILED' | 'CONNECT_FAILED')` 防止底层 socket 泄漏；`openRpcSocket` 在 `this.connect()` `.catch` 中保留原始拒绝原因并传入 `socket.onerror({ message: reason })` 与 `emitClose(1006, reason)`，避免将 `CONNECT_FAILED: UNAUTHORIZED_CLIENT` 抹为空关闭原因。
    - 传递影响面：
      - `packages/desktop/src/main/ipc.ts`（`gateway:authenticate` 中 Relay 隧道连接失败分支，当 `classifyConnectionError(errMsg) === 'auth'` 时返回 `authError: true`，瞬态网络/超时保持 `authError` 未置位；可选测试注入 `RegisterIpcOptions.relayBridge` / `relayAccountService`）。
      - `packages/desktop/src/renderer/gateway/relayRpcSocket.ts`（`.catch` 保留拒因并传递 `{ code: 1006, reason }` 给 `sock.onclose`，修复 Mobile/Desktop 延迟 `openRpcSocket` 失败回传 `undefined` 丢失 `UNAUTHORIZED_CLIENT`）。
      - `packages/mobile/src/capacitor-bridge.ts`（`authenticateGateway` 中 `relayRuntime.ensureRelayConnected(baseUrl)` 失败分支，同样按 `classifyConnectionError(errMsg) === 'auth'` 透传 `authError: true`）。
      - `scripts/lib/relay-browser-bridge.mjs`（Browser Live `/__gw/ws` 桥接：在 `ev.kind === 'error'` 暂存错误消息且不抢先发空关帧，在 `ev.kind === 'close'` 按 RFC 6455 下发合法 wire close code 与 UTF-8 reason，确保 `UNAUTHORIZED_CLIENT` 与 `4003`/`4009` 完整送达浏览器 `WebSocket.onclose`）。
-     - `scripts/start-browser-live.mjs`（`/__gw/auth` 外层 catch 使用 `classifyConnectionError(msg) !== 'transient' || /Cookie|ticket/i.test(msg)` 统一判定 `authError: true`）。
+     - `scripts/start-browser-live.mjs`（`/__gw/auth` 外层 catch 当前使用 `classifyConnectionError(msg) === 'auth' || /40[13]|安全拦截|用户名|密码|认证失败|Cookie|ticket|请先填写网关地址/i.test(msg)` 判定 `authError: true`；注意既有的 `/40[13]/` 兜底正则在消息同时包含 `DEVICE_SYNC_FAILED` 与 `401`/`403` 时会绕过 `'transient'` 分类，后续可单独收口）。
 
 2. **客户端设备身份生命周期与重授权共享核心逻辑（Desktop + Browser Live + Mobile）**
    - 直接改动：
@@ -60,10 +60,10 @@
 
 | 节点编号 | 层级路径（触发源 -> 处理链路 -> 叶子行为） | 重要度 | 桌面端状态 | 移动端状态 | 真实中间件要求 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| `FT-RLY-ERR-01` | `isRelayDeviceIdentityError()` & `classifyConnectionError()`：传入 `'CONNECT_FAILED: UNAUTHORIZED_CLIENT'` 或大小写变体 -> `isRelayDeviceIdentityError` 返回 `true` 且 `classifyConnectionError` 返回 `'auth'`；瞬态错误（`RELAY_TOKEN_EXPIRED`、`POP_DRAINING`、`ECONNREFUSED`）保持 `false` / `'transient'` | P0 | ✅ 已测 (L2 + Formal) | ✅ 已测 (L2 + Formal) | L2 单测 + Formal `INV-CONN-01` |
+| `FT-RLY-ERR-01` | `isRelayDeviceIdentityError()` & `classifyConnectionError()`：传入 `'CONNECT_FAILED: UNAUTHORIZED_CLIENT'` 或大小写变体 -> `isRelayDeviceIdentityError` 返回 `true` 且 `classifyConnectionError` 返回 `'auth'`；`DEVICE_REVOKED` 返回 `true` / `'auth'`；瞬态错误（`RELAY_TOKEN_EXPIRED`、`POP_DRAINING`、`DEVICE_SYNC_FAILED` 含 `401`/`403`、`ECONNREFUSED`）保持 `false` / `'transient'` | P0 | ✅ 已测 (L2 + Formal) | ✅ 已测 (L2 + Formal) | L2 单测 + Formal `INV-CONN-01` |
 | `FT-RLY-ERR-02` | `multiGatewayRuntime.authenticateGateway()` 遇到 Relay 隧道失败（`CONNECT_FAILED: UNAUTHORIZED_CLIENT`）-> `detectAuthFailureFlag` / `classifyConnectionError` 判定为非瞬态 -> `GatewayConnectionPool.handleColdStartAuthFailure` 将 `slot.authError=true`、`slot.phase='offline'`、`slot.reconnectAttempt=0`、`slot.reason='CONNECT_FAILED: UNAUTHORIZED_CLIENT'`，冷启动重试在 `1` 次尝试后立即停止 | P0 | ✅ 已测 (L2 + L3) | ✅ 已测 (L2 + L3) | L2 单测 + Playwright L3 (`09C`) |
 | `FT-RLY-ERR-03` | `ipc.ts` (`gateway:authenticate`)、`capacitor-bridge.ts` (`authenticateGateway`) 与 `start-browser-live.mjs` (`/__gw/auth`) 隧道建连/鉴权失败：若 `classifyConnectionError(errMsg) === 'auth'`（含 `UNAUTHORIZED_CLIENT` / `DEVICE_REVOKED` / `DEVICE_ID_CONFLICT`），返回结果显式置 `authError: true`；若为普通超时或网络瞬断则不置 `authError: true` | P0 | ✅ 已测 (L2 + L3) | ✅ 已测 (L2 + L3) | L2 / L3 双端校验 |
-| `FT-RLY-ERR-04` | 延迟建连与 Browser Live 关帧原因透传：`RelayTunnelClient.openRpcSocket` `.catch` 保留拒因 -> `relayRpcSocket.ts` `.catch` 传递 `{ code: 1006, reason }`（不传 `undefined`）-> `relay-browser-bridge.mjs` 按 RFC 6455 编码合法 wire close code 与 reason -> `HermesGatewayClient.onclose` 命中 `terminalRelayClose` -> 迁移至 `DISCONNECTED`，`reconnectTimer === null`，零自动重连风暴 | P0 | ✅ 已测 (L2 + L3) | ✅ 已测 (L2 + L3) | L2 `resilience.test.mjs` + `multi-gateway-runtime-branches` + `relay-host-bridge` + L3 (`09C`) |
+| `FT-RLY-ERR-04` | 延迟建连与 Browser Live 关帧原因透传：`RelayTunnelClient.fail()` 在 `AuthAck`/`ConnectAck` 拒绝时主动调用 `ws.close(1000, 'AUTH_FAILED' | 'CONNECT_FAILED')` 防 socket 泄漏 -> `openRpcSocket` `.catch` 保留拒因 -> `relayRpcSocket.ts` `.catch` 传递 `{ code: 1006, reason }`（不传 `undefined`）-> `relay-browser-bridge.mjs` 按 RFC 6455 编码合法 wire close code 与 reason -> `HermesGatewayClient.onclose` 命中 `terminalRelayClose` -> 迁移至 `DISCONNECTED`，`reconnectTimer === null`，零自动重连风暴 | P0 | ✅ 已测 (L2 + L3) | ✅ 已测 (L2 + L3) | L2 `resilience.test.mjs` + `multi-gateway-runtime-branches` + `relay-host-bridge` + L3 (`09C`) |
 | `FT-RLY-ERR-05` | `GatewayConnectionPool.onSocketClosed` 收到终态关帧：`4003 DEVICE_REVOKED` / `UNAUTHORIZED_CLIENT` -> `clearColdStartTimer` + `slot.authError = true`、`slot.phase = 'offline'`、`slot.reconnectAttempt = 0`、`slot.reason` 保留并 `emitHealth()`；`4009 SESSION_DISPLACED` -> 停旋并置 `slot.phase = 'offline'`、`slot.reason = 'SESSION_DISPLACED'`，保持 `slot.authError = false` | P0 | ✅ 已测 (L2) | ✅ 已测 (L2) | L2 `m1-3-multi-gateway-pool.test.mjs` |
 
 ---
@@ -103,11 +103,7 @@
 
 ---
 
-## 五、上游核查备忘（只读，未修改外部仓库）
+## 五、上游核查备忘与跨仓修复进展
 
-- **`hermes-flux-relay-plugin`（`sidecar/src/tunnel.rs`）**：
-  - L1393 仅在 `sync_authorized_devices_from_cp` 之前检查 `revoked_hex`；若本地缓存未知而按需拉取 `/v1/instances/{id}/devices`（L1399）在 `apply_cp_device_list`（L3578-3640）写入 `revoked_hex` 后，L1427 仅判 `!authorized.read().await.contains(&client_pk)` 就 `reject("UNAUTHORIZED_CLIENT")`，而非二次检查 `revoked_hex` 返回 `DEVICE_REVOKED`。
-  - L1421 若 `sync_authorized_devices_from_cp` 自身失败（例如 Control Plane 返回 `401` 或超时），只记 `warn!` 后继续走到 L1428 抛出 `UNAUTHORIZED_CLIENT`。
-- **`flux-cloud-platform`（`services/control-plane/src/routes/auth.ts` & `routes/me.ts`）**：
-  - `auth.ts:763`（`pre-auth-keys/exchange`）与 `auth.ts:1022`（`oauth/token`）签发给网关插件的 `sessionToken` 默认 7 天 TTL 且无网关 Token 刷新机制；过期后 sidecar 调用 `GET /v1/instances/:id/devices`（`me.ts:411-421`）返回 `401 UNAUTHORIZED`，直接诱发 sidecar `on-demand device sync failed` -> `UNAUTHORIZED_CLIENT`。
-  - `me.ts:464-467, 510, 535` 强约束单个 `sessionToken` 与首个 `deviceId` 的 1:1 不可变绑定，已绑定旧 `deviceId` 的会话轮换新 `deviceId` 时返回 `403 SESSION_DEVICE_MISMATCH`。
+- **`hermes-flux-relay-plugin`（`sidecar/src/tunnel.rs` & `plugin-py/`）**：已通过 PR `#5` 合并至 `main`（`30c44684bbd83c105cfdb630ed583b43e9be039e`）——修复 P2 按需同步设备列表失败与吊销归因（返回 `DEVICE_SYNC_FAILED` / `DEVICE_REVOKED` 而非误报 `UNAUTHORIZED_CLIENT`，附 3s 单次超时 / 4s 总预算 / 3s 失败冷却），并接入 P1 单飞 `GatewayTokenProvider` 自动 PoP 续期。
+- **`flux-cloud-platform`（`services/control-plane/src/routes/auth.ts`、`routes/me.ts` & `routes/scheduler.ts`）**：已通过 PR `#4` 合并至 `main`（`5d0f4c56368c07812207d9762eadbab2f8cf6155`）——新增 `POST /v1/auth/gateway/token` 短效（3600s）Ed25519 PoP 换发与防重放，放行 `hf_gw_` 调用网关角色调度分配（`routes/scheduler.ts:72-74` `allowGatewayToken: role === 'gateway'`）、网关设备读取与实例作用域吊销；`me.ts` 对普通用户会话仍保留 `sessionToken` 与首个 `deviceId` 的 1:1 不可变绑定（`403 SESSION_DEVICE_MISMATCH`）。
