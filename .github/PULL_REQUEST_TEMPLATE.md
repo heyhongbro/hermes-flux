@@ -21,6 +21,7 @@
 - **1. Talk is cheap. Prove it works. (`T0`–`T2` required / `T3` N/A)**:
   - Before (Red) / Minimal Proof:
   - After (Green):
+  <!-- Android OS locale · CI timed out waiting for retired .m-settings-lang-pills. The shared language selector in WebView exposes two options with English active. Verified the explicit zh action and zh-CN document locale in mobile Chromium. Native restart checks retained. -->
   <!-- Flux 2.0 L3 · Mobile plugin update 18bA failed the old ≤36px pseudo-element assumption. The mobile Button renders at 44px. Edge hit-testing, width and complete update flow passed (1/1). -->
   <!-- Flux 2.0 L3 · 11A and 19bA timed out querying removed skins and labels → 2/2 passed with the exact two-theme count, selected theme ID, live reading size and accessible radio names. -->
   <!-- Flux 2.0 L3 · 01-onboarding-and-ui still expected the legacy dark CTA RGB pair. Chromium matched both 2.0 primary tokens. Exact RGB and shared-button parity verified on rerun of 01 + 06 (5 passed, 2 platform skips). -->

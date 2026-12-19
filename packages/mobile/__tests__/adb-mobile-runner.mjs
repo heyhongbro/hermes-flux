@@ -498,17 +498,15 @@ async function runRelayWebViewE2E(deviceId) {
         10_000,
       );
       await clickSelector(cdpClient, '[data-testid="mobile-settings-row-general"]');
+      const languageSection = '[data-general-settings="mobile"] [data-settings-anchor="language"]';
       await waitForCondition(
         cdpClient,
-        `document.querySelectorAll('.m-settings-lang-pills button').length >= 2`,
-        'mobile language pills',
+        `document.querySelectorAll('${languageSection} [data-segmented-value]').length === 2 &&
+          document.querySelector('${languageSection} [data-segmented-value="en"]')?.getAttribute('aria-pressed') === 'true'`,
+        'mobile language selector with English fallback',
         10_000,
       );
-      await cdpClient.evalExpr(`(() => {
-        const btns = Array.from(document.querySelectorAll('.m-settings-lang-pills button'));
-        const zhBtn = btns.find((b) => /中文/.test(b.innerText)) || btns[0];
-        zhBtn.click();
-      })()`);
+      await clickSelector(cdpClient, `${languageSection} [data-segmented-value="zh"]`);
       await waitForCondition(
         cdpClient,
         `document.documentElement.lang === 'zh-CN' && /语言/.test(document.querySelector('.m-settings-page')?.innerText || '')`,
