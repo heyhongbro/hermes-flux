@@ -227,8 +227,8 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       expect(darkCta.boxShadow).toBe('none');
       expect(darkCta.backgroundColor).toBe(darkCta.probeBackgroundColor);
       expect(darkCta.color).toBe(darkCta.probeColor);
-      expect(darkCta.backgroundColor).toBe('rgb(255, 255, 255)');
-      expect(darkCta.color).toBe('rgb(14, 15, 19)');
+      expect(darkCta.backgroundColor).toBe('rgb(238, 238, 242)');
+      expect(darkCta.color).toBe('rgb(22, 23, 27)');
 
       await page.keyboard.press('Escape');
       await expect(settingsDlg).toHaveCount(0);
