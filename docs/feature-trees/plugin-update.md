@@ -1,6 +1,5 @@
 # 功能树：客户端插件版本提醒、一键更新与原生网关重启（v2 · 原生协议与设计系统复用版）
 
-> 关联工作流：[`docs/development-workflow.md`](../development-workflow.md)（阶段 1 改动点枚举 + 阶段 2 叶子功能树）。
 > 关联测试设计：[`docs/testing/plugin-update-spec.md`](../testing/plugin-update-spec.md)。
 > 关联视觉规范：[`docs/design-system/README.md`](../design-system/README.md) & `flux-cloud-platform/design.md`。
 

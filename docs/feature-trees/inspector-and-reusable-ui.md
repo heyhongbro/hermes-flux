@@ -1,6 +1,5 @@
 # 功能树：移动端「成果物」A2 重设计、全站可复用 UI 套件与桌面端 `.icon-btn` 修复（穷尽叶子清单 · 双审修订版）
 
-> 关联工作流：[`docs/development-workflow.md`](../development-workflow.md)（阶段 1 改动点枚举 + 阶段 2 叶子功能树）。
 > 关联测试设计：[`docs/testing/inspector-reusable-ui-spec.md`](../testing/inspector-reusable-ui-spec.md)。
 > 设计规范：[`docs/design-system/README.md`](../design-system/README.md)。
 > 审阅状态：已接收阶段 3 双独立只读子 Agent 审查意见（覆盖完备性与反假绿），全部补充叶子节点、事件兼容性、门禁盲区与 Harness 缺口已闭环修订。

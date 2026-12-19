@@ -1,7 +1,7 @@
 # 测试用例设计规格：移动端 Bot 配置子页 & 模型提供商页全屏化改造（双审修订版）
 
 > 对应功能树：[`docs/feature-trees/mobile-bot-and-provider-pages.md`](../feature-trees/mobile-bot-and-provider-pages.md)
-> 遵循工作流：[`docs/development-workflow.md`](../development-workflow.md)（已完成阶段 3 双独立只读子 Agent 评审，全部漏测枝叶与反假绿隐患已闭环修订）
+> 审阅记录：已完成双独立只读子 Agent 评审，全部漏测枝叶与反假绿隐患已闭环修订。
 
 ---
 

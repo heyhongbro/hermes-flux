@@ -1,7 +1,7 @@
 # 测试用例设计规格：桌面全屏引导页与直连完整地址输入（双审修订版）
 
 > 对应功能树：[`docs/feature-trees/onboarding.md`](../feature-trees/onboarding.md)
-> 遵循工作流：[`docs/development-workflow.md`](../development-workflow.md)（已完成阶段 3 与阶段 6 双独立只读子 Agent 审查并闭环修订全部遗漏与假绿风险）
+> 审阅记录：已完成实现前后双独立只读子 Agent 审查并闭环修订全部遗漏与假绿风险。
 
 ---
 

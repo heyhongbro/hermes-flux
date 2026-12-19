@@ -1,7 +1,7 @@
 # 测试用例设计规格：移动端检查舱 A2、全站可复用 UI 套件与桌面端 `.icon-btn` 修复（双审修订版）
 
 > 对应功能树：[`docs/feature-trees/inspector-and-reusable-ui.md`](../feature-trees/inspector-and-reusable-ui.md)
-> 遵循工作流：[`docs/development-workflow.md`](../development-workflow.md)（已闭环吸收阶段 3 双独立只读子 Agent 审查反馈，消除假绿、陈旧阈值与事件模型错位）
+> 审阅记录：已闭环吸收双独立只读子 Agent 审查反馈，消除假绿、陈旧阈值与事件模型错位。
 
 ---
 

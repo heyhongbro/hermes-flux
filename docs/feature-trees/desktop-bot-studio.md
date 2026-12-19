@@ -1,6 +1,5 @@
 # 功能树：桌面端 Bot Studio 重构（画廊总览 · 多网关 · 极简详情 · 记忆/技能二级详情页）
 
-> 关联工作流：[`docs/development-workflow.md`](../development-workflow.md)（阶段 1 改动点枚举 + 阶段 2 叶子功能树）。
 > 关联测试设计：[`docs/testing/desktop-bot-studio-spec.md`](../testing/desktop-bot-studio-spec.md)。
 > 设计规范：[`docs/design-system/README.md`](../design-system/README.md) & `flux-cloud-platform/.agents/rules/ui-rules.md`。
 

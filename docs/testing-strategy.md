@@ -1,7 +1,7 @@
 # Hermes Flux Testing Strategy & Gate Architecture
 
 > Design and enforcement manual for the verification pipeline.
-> Standardized 7-stage requirement-to-CI workflow lives in [`development-workflow.md`](development-workflow.md) and leaf-level feature inventories live in [`feature-trees/README.md`](feature-trees/README.md).
+> Tiered development workflow rules (`T0`–`T3`) live in unified `dev-rules.md`; leaf-level feature inventories live in [`feature-trees/README.md`](feature-trees/README.md).
 > Implementations live in `scripts/gates/`, `scripts/verify/`, and the split CI workflows documented in [`ci-architecture.md`](ci-architecture.md);
 > see [`quality-gates.md`](quality-gates.md) for gate rules and [`invariants.json`](invariants.json) for the single source of formal invariants.
 

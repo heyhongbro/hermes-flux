@@ -1,7 +1,7 @@
 # 测试用例设计规格：Relay `UNAUTHORIZED_CLIENT` 识别、吊销设备身份轮换与重授权闭环
 
 > 对应功能树：[`docs/feature-trees/relay-device-authorization.md`](../feature-trees/relay-device-authorization.md)
-> 遵循工作流：[`docs/development-workflow.md`](../development-workflow.md)（阶段 3：先做测试设计 + 双独立只读子 Agent 评审）。
+> 审阅记录：已完成测试设计与双独立只读子 Agent 评审。
 
 ---
 

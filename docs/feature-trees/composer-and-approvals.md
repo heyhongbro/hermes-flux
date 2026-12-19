@@ -1,6 +1,5 @@
 # 功能树：桌面端与移动端提示词输入框 & 审批弹框（穷尽叶子清单 · 双审修订版）
 
-> 关联工作流：[`docs/development-workflow.md`](../development-workflow.md)（阶段 1 改动点枚举 + 阶段 2 叶子功能树）。
 > 关联测试设计：[`docs/testing/composer-and-approval-e2e-spec.md`](../testing/composer-and-approval-e2e-spec.md)。
 > 审阅状态：已通过阶段 3 双独立只读子 Agent 审查（测试设计）与阶段 6 双独立只读子 Agent 审查（代码质量 & 需求对齐），所有 P0/P1 缺陷已闭环修复。
 > 覆盖状态口径：表内「桌面端状态」「移动端状态」已更新为实装并经 L2/L3 与 CI Action 固化的当前状态（`✅ 已测`）。
