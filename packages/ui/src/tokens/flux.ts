@@ -3,7 +3,7 @@ import { SKIN_ALIASES, resolveSkinId, SKINS, type SlotId } from './skins.js';
 export type FluxAppearance = 'dark' | 'light';
 export type FluxDensity = 'desktop' | 'mobile';
 
-/** Opt-in roles. Preserve existing syntax and language palettes without registering new persisted skin IDs. */
+/** Application roles. Preserve existing syntax and language palettes without registering new persisted skin IDs. */
 export const FLUX_THEMES = {
   dark: {
     ...SKINS['obsidian-gold'].slots,
@@ -45,10 +45,14 @@ export function fluxMetrics(density: FluxDensity) {
   } as const;
 }
 
-/** Apply 2.0 locally while the rest of the shell still uses its persisted skin. */
-export function fluxSurface(theme: string | undefined, density: FluxDensity) {
+export function fluxAppearance(theme: string | undefined): FluxAppearance {
   const skin = resolveSkinId(theme);
-  const variant = SKINS[SKIN_ALIASES[skin] ?? skin].variant;
+  return SKINS[SKIN_ALIASES[skin] ?? skin].variant;
+}
+
+/** Shared by application roots, independent dialogs, and explicit theme previews. */
+export function fluxSurface(theme: string | undefined, density: FluxDensity) {
+  const variant = fluxAppearance(theme);
   const { 'badge-palette': palette, ...colors } = FLUX_THEMES[variant];
   return { ...colors, ...fluxMetrics(density), colorScheme: variant };
 }

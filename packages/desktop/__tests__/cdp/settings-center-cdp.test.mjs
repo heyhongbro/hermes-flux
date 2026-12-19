@@ -203,24 +203,26 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   fs.writeFileSync(path.join(shotDir, 'settings-center-appearance-dark.png'), Buffer.from(darkShot.data, 'base64'));
 
   // 换肤：点真实皮肤卡，documentElement 必须立刻换 data-theme
+  await evaluate('document.querySelector("[data-theme-option=obsidian-gold]").click()');
+  await waitFor('document.documentElement.dataset.theme === "obsidian-gold" && document.querySelector("[data-theme-option=obsidian-gold]").getAttribute("aria-checked") === "true"', '先切到深色');
   const beforeTheme = await evaluate('document.documentElement.getAttribute("data-theme")');
-  await evaluate('document.querySelector("[data-theme-option=ayu-light]").click()');
-  await waitFor('document.documentElement.getAttribute("data-theme") === "ayu-light"', '切换皮肤到 ayu-light');
+  await evaluate('document.querySelector("[data-theme-option=jade-white]").click()');
+  await waitFor('document.documentElement.getAttribute("data-theme") === "jade-white" && document.querySelector("[data-theme-option=jade-white]").getAttribute("aria-checked") === "true"', '切换皮肤到 jade-white');
   const afterTheme = await evaluate('document.documentElement.getAttribute("data-theme")');
   assert.notEqual(afterTheme, beforeTheme);
   const persisted = await evaluate('localStorage.getItem("hermes_flux_theme")');
-  assert.equal(persisted, 'ayu-light', '皮肤偏好必须落盘');
+  assert.equal(persisted, 'jade-white', '皮肤偏好必须落盘');
 
   await settle();
   const lightMetrics = await readMatteLayoutMetrics();
-  assert.equal(lightMetrics.trayBorderTop, '0px', 'ayu-light 下 SettingInset 不得有外框线');
+  assert.equal(lightMetrics.trayBorderTop, '0px', 'jade-white 下 SettingInset 不得有外框线');
   assert.ok(
     isTransparent(lightMetrics.trayBg),
-    `ayu-light 下 SettingInset 必须零底色，实际=${lightMetrics.trayBg}`,
+    `jade-white 下 SettingInset 必须零底色，实际=${lightMetrics.trayBg}`,
   );
   assert.ok(
     isTransparent(lightMetrics.asideBg),
-    `ayu-light 下左栏必须与右内容区同底色，实际=${lightMetrics.asideBg}`,
+    `jade-white 下左栏必须与右内容区同底色，实际=${lightMetrics.asideBg}`,
   );
 
   // 语言：切到通用页点 English 后导航文案必须真的变成英文
@@ -261,7 +263,13 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   await waitFor('Boolean(document.querySelector("[data-testid=gateway-settings-panel]"))', '网关设置面板出现');
   assert.equal(await evaluate('Boolean(document.getElementById("settings-gateway-profile"))'), false, '网关页不应暴露默认 Profile 配置项');
   assert.equal(await evaluate('Boolean(document.querySelector("[data-settings-section=cloud]"))'), false, '导航栏不应再单独出现 cloud 分区');
-  assert.equal(await evaluate('Boolean(document.querySelector("[data-testid=gateway-cloud-pitch-card], [data-testid=gateway-cloud-signedin-card], [data-testid=gateway-cloud-checking-card]"))'), true, '网关页顶部应展示 Cloud 卡片');
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-testid=gateway-cloud-pitch-card], [data-testid=gateway-cloud-signedin-card], [data-testid=gateway-cloud-checking-card]"))'), true, '网关页应展示云端账号');
+  assert.equal(await evaluate(`(() => {
+    const first = document.querySelector('[data-testid="gateway-list"], [data-testid="gateway-empty-list"], #settings-gateway-url');
+    const cloud = document.querySelector('[data-settings-anchor="cloud-account"]');
+    return Boolean(first && cloud && (cloud.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && cloud.getBoundingClientRect().height > 0 && cloud.getBoundingClientRect().bottom <= first.getBoundingClientRect().top);
+  })()`), true, '先展示云端账号，再展示已保存网关或空态');
   await waitFor('Boolean(document.querySelector("[data-testid=gateway-empty-add-direct-btn]") || document.getElementById("settings-gateway-url"))', '直连网关入口或表单出现');
 
   // 截图留证。headless 截图可能返回上一帧，必须先等两帧 rAF + 一次样式提交，

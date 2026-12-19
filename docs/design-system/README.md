@@ -1,6 +1,6 @@
 # Hermes Flux Design System & UI/UE Foundation
 
-[Flux Design System 2.0 · P0–P3.1 组件与页面规范](./flux-2.md) · 双主题、双端密度、网关范围、会话过程与设置中心留白。迁移页面前先读 2.0 的组件选用和验收顺序，并遵守下方契约。
+[Flux Design System 2.0 · P0–P6 组件与页面规范](./flux-2.md) · 双主题、双端密度、网关范围、会话过程与设置中心、会话和两侧栏规范。参见[逐页评审清单](./flux-2-review.md)。迁移页面前先读 2.0 的组件选用和验收顺序，并遵守下方契约。
 
 > **Status**: Authoritative Architecture & Governance Spec (v1.2)
 > **Scope**: `packages/ui`, `packages/desktop`, `packages/mobile`, `scripts/gates`

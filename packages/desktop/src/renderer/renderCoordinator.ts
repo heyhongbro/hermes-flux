@@ -50,8 +50,8 @@ import {
   type RenderInputDockSnapshot,
   type MessageViewModel,
   type DataPhase,
-  resolveSkinId,
-  SKINS,
+  fluxAppearance,
+  fluxSurface,
   applyConversationWidthMode,
   applyLeftRailLayout,
   attachMotionController,
@@ -179,6 +179,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let pendingScrollToBottom = false;
   let sessionSwitchPending = false;
 
+  let lastSurface = '';
   let lastMessagesSnapshot: RenderMessagesSnapshot | null = null;
   let lastInputDockSnapshot: RenderInputDockSnapshot | null = null;
   let updateReactTitlebar: (() => void) | null = null;
@@ -844,10 +845,24 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (rootEl.getAttribute?.('data-fullscreen') !== nextFullscreen) {
       rootEl.setAttribute('data-fullscreen', nextFullscreen);
     }
-    const nextAppearance = SKINS[resolveSkinId(state.theme)]?.variant === 'light' ? 'light' : 'dark';
-    if (rootEl.getAttribute?.('data-theme') !== state.theme) {
+    const nextAppearance = fluxAppearance(state.theme);
+    const density = isMobileShellActive() ? 'mobile' : 'desktop';
+    const surfaceKey = nextAppearance + '/' + density;
+    if (lastSurface !== surfaceKey) {
+      // Root variables also reach menus portalled outside the React islands.
+      const { colorScheme, ...tokens } = fluxSurface(state.theme, density);
+      for (const [name, value] of Object.entries(tokens)) {
+        rootEl.style?.setProperty?.(name, value);
+      }
+      rootEl.style?.setProperty?.('color-scheme', colorScheme);
+      rootEl.setAttribute('data-flux-density', density);
+      lastSurface = surfaceKey;
+    }
+    // Keep persisted preferences intact while selecting just one set of legacy CSS aliases.
+    const themeId = nextAppearance === 'dark' ? 'obsidian-gold' : 'jade-white';
+    if (rootEl.getAttribute?.('data-theme') !== themeId) {
       rootEl.classList?.add('oc-theme-switching');
-      rootEl.setAttribute('data-theme', state.theme);
+      rootEl.setAttribute('data-theme', themeId);
       rootEl.setAttribute('data-appearance', nextAppearance);
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {

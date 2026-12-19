@@ -1,4 +1,4 @@
-# Flux Design System 2.0 · P0–P3.1
+# Flux Design System 2.0 · P0–P6
 
 2.0 的主题只有深色和浅色。组件的唯一实现继续放在 packages/ui，预览入口只负责样例和操作，不挂载正式页面。老版本的主题偏好、网关选择、历史会话和移动端跟随系统行为保持原状。
 
@@ -19,7 +19,7 @@
 | React 基础组件 | primitives/ 下的 Button、Badge、Switch、Input、Select、Textarea、Tabs、Dialog、Menu、Tooltip、Surface、ListRow、Toolbar、Skeleton、Stat、ActivityIndicator、ReasoningDepthBar | 复用现有实现。新增预览重点覆盖表单和列表，其他沿用原 Gallery 和专项用例。 |
 | 移动端与桌面端管理入口 | patterns/GatewayScope、GatewaySwitcher、SegmentedControl、GatewayResources | 汇总与单网关分开，切换目标和连接启停是两个动作。旧 GatewayScopeGuard 保留原有重连和重新授权流程。 |
 | 列表与检查面板 | BotSelector、ModelSelector、FilterTabs、EmptyState、RightInspectorShell、CollectionFilterBar、BatchActionBar、ModalShell | 接入时仅传置入位置、密度和业务数据。继续限制 40px 标题与 36px 工具条。 |
-| StreamRow、ToolCapsule、ToolOutput、CompactTraceCapsule | ConversationTrace、ThoughtBlock、ToolCallGroup，复用分类、输出解析和 StreamRow | P2 只处理 React 快照。后续逐入口对接流式写入、历史合并、群聊与委派，不能破坏已有消息锚点。 |
+| StreamRow、ToolCapsule、ToolOutput、CompactTraceCapsule | ConversationTrace、ThoughtBlock、ToolCallGroup，复用分类、输出解析和 StreamRow | 组件预览使用快照。正式对话接入 TurnTrace 和 TurnSurface，保留原有流式 DOM 锚点。 |
 | 设置项与手机子页 | SettingGroup、SettingRow 及通用表单原语 | P3.1 已统一四个会话偏好和标签热区。保留桌面导航与移动返回栈。 |
 
 ## P1 · 视觉契约
@@ -47,7 +47,7 @@
 
 ## P3.1 · 设置中心共用规范
 
-「设置 → 通用」是首个接入 2.0 的正式页面。后续按页面迁移，每次同时评审桌面和移动端。下一页为「外观」，其余分类在迁移前保留原布局。组件预览用于查状态，最终以客户端页面为准。
+「设置 → 通用」是首个接入 2.0 的正式页面。各页共享间距、标题与分组组件，同时评审桌面和移动端。组件预览用于查状态，最终以客户端页面为准。
 
 ### 组件选用
 
@@ -73,9 +73,44 @@
 
 1. 先记录旧版入口、能力差异、搜索锚点、读写范围及缺省状态，更新[功能树](../feature-trees/flux-design-system.md)。新增公共能力时同步维护组件清单和测试。
 2. 用同一组数据分别检查明暗、中文与英文。桌面覆盖 1280×800、1440×900、1600×1000，另用 1024×720 检查滚动，1536×800 检查宽矮窗口。移动端覆盖 390px 与 320px，验证触控、返回和长文换行。
-3. 验证搜索跳转、标签点击、键盘操作、保存后重新进入及受影响的业务页面。检查其他未迁移分类的间距与配色。运行相关 UI 单测、构建和增量门禁，共享组件变更再运行 `npm run verify:flux-gallery`。
+3. 验证搜索跳转、标签点击、键盘操作、保存后重新进入及受影响的业务页面。检查相邻分类的间距与配色。运行相关 UI 单测、构建和增量门禁，共享组件变更再运行 `npm run verify:flux-gallery`。
 4. 交付同尺寸前后对照和可操作的本地构建，记录用户确认的调整。评审后再进入下一个页面。
+
+## P3.2 · 外观页
+
+- 双端共用 [AppearanceSettingsPanel](../../packages/ui/src/components-react/settings/AppearanceSettingsPanel.tsx)。主题和动效都用带预览的单选组，选中项可通过 Tab 进入，用方向键和 Home、End 切换。缩略图使用实际主题色，动画直接复用 ActivityIndicator。
+- 桌面只展示深色和浅色，主动选择后写入 obsidian-gold 或 jade-white。已有皮肤按明暗回显，打开设置不改写。手机的跟随系统是选择规则，仍使用相同两套色板。
+- 字体和字号预览读取实际阅读区与代码字体令牌。字体下拉通过 menuTheme 让 Portal 菜单继承外观页主题。写入时保留另外两个字段，关闭和刷新后应能恢复。手机仅选择字号。
+- 2.0 设置页复用 settingsStack、settingSectionGap 与 SettingGroup。宽窗口并排展示三种动画，窄窗口和手机改为纵向排列，保留名称、说明和选中标记。
 
 ## 退出条件
 
 组件层可在本地验证。正式页面接入还需要真实网关隔离、审批、流式补丁与 React 交接、原生返回和软键盘测试。每批核对旧引用、更新组件消费登记和基线截图，移除无消费者的重复实现。验收树见 [功能树](../feature-trees/flux-design-system.md)。
+
+## P3.3 · 网关页
+
+- 网关管理页直接列出合并后的全部实例。标题旁显示实际数量，右侧放添加操作；云端账号排在列表与空态之前。搜索沿用 cloud-account 锚点。只有需要目标实例的页面才引入 GatewaySwitcher。
+- 列表、添加和管理共用 settingsStack。SettingSection 和 SettingsSectionHeading 控制分区，settingRowsGap 只在桌面随高度增加间距。移动端网关行保留 16px 间距。
+- 行主体打开管理，开关独立控制对应实例。无回调、连接中及切换过程中禁用。状态同时显示文案与颜色，手机保留管理箭头，多地址操作在地址下方。按钮、输入框、显隐按钮和分段选择在手机上保留至少 44px 热区。
+- 验收包含同名不同 ID、合并的直连和 Relay、单实例与空列表、云端账号各状态，以及 320px 英文双地址表单。使用本地样例验证启停以外的页面跳转，启停和移除在隔离测试中验证。
+
+## P3.4 · BOT、提供方与其余设置
+
+- 桌面 SettingsModal 和手机 MobileSettingsPage 负责导航与返回，标题和区域间距由 SettingsSectionHeading、SettingGroup、SettingRow 与 settingsStack 统一。菜单可扁平展示，含输入框的编辑表单保留页面、卡片、输入三层对比。
+- BotGalleryView 用容器宽度决定模型信息是否换行。主名称、标识、来源与模型分开显示。ProvidersAdminPanel 使用同一资源图标容器和 BotAvatarToggle。手机直接进入对话使用 Button 的 mobile 密度。
+- 选择器只影响本页目标。跨网关列表必须携带真实来源与资源键，未加载的实例仅保留管理入口。
+
+## P4–P5 · 页面框架和检查器
+
+- 主题根由 renderCoordinator 按明暗和平台应用 fluxSurface，切换时同步 CSS 变量与 data-theme。新增页面消费语义令牌和密度，禁止重新定义局部调色板。
+- GroupedLeftRail 和 MobileHomeScreen 共享字号、状态和信息优先级，移动端保留独立返回路径。桌面当前项需要颜色以外的形状标记。
+- 停靠面板沿用 RightInspectorShell，标题和工具区分别为 40px 与 36px。定时任务通过 FilterTabs 切换任务与蓝图，操作区保留摘要。双栏同时打开时对整个检查器计算可用宽度，避免垂直工具栏额外侵占中栏。
+- 列表和预览共用文件类型、状态、空态与动作入口。移动端按 mobile 密度与安全区排版，避免把桌面两栏压进一屏。
+
+## P6 · 对话、输入和交接
+
+- TurnTrace 组织桌面过程，CompactTraceCapsule 承载移动轨迹，底层复用 StreamRow 与 ToolCapsule。空的流式锚点必须留在 DOM，且不产生可见间距。
+- 流式更新由 replaceToolMarkup 按调用 ID 恢复详情。收口前由 TurnSurface 在 React 变更节点前读取本轮状态，合并到其他消息后仍可恢复。不得跨回合缓存，也不能将自动开合误当作手动选择。
+- 代码横向滚动限定在代码区，手机为复制按钮预留首行上方空间。输入区继续使用原有模型、附件、队列、审批与停止动作。
+
+逐页操作见 [双端评审清单](./flux-2-review.md)。

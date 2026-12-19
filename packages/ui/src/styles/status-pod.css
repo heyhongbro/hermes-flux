@@ -225,6 +225,17 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
     min-width: 280px;
   }
 
+  /* Budget the entire inspector including the 44px vertical rail.
+     The conversation keeps 320px until the inspector reaches its minimum. */
+  .flux-main-block > .flux-inspector-shell:not(:has(.inspector-fullscreen)) {
+    max-width: max(424px, calc(100% - 320px));
+    min-width: 0;
+  }
+
+  #flux-inspector-pod[data-pod-mode]:not(.inspector-fullscreen):not(.inspector-collapsed) {
+    flex-shrink: 1;
+  }
+
   #flux-inspector-pod.inspector-fullscreen[data-pod-mode] {
     position: absolute;
     inset: 0;

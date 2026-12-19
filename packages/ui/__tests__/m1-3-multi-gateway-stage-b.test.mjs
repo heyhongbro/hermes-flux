@@ -911,7 +911,9 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
       onSelectBotSubpage: noop, onOpenSettingsGateway: noop, settingsActions: { onSelectBotSettle: noop },
       onOpenBotChat: (name, gw) => hubOpenCalls.push([name, gw]),
     }));
-    findElements(hubTree, (el) => el.props?.['data-testid'] === 'mobile-bot-open-chat')[0].props.onClick();
+    const openChat = findElements(hubTree, (el) => el.props?.['data-testid'] === 'mobile-bot-open-chat')[0];
+    assert.equal(openChat.props.density ?? openChat.props['data-density'], 'mobile');
+    openChat.props.onClick();
   } finally {
     hubDriver.cleanupAll();
   }

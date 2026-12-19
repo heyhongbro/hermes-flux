@@ -3,6 +3,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadFontPreferences } from '@hermes-flux/ui';
 import { createSettingsDataService } from '../../dist/renderer/services/settingsDataService.mjs';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -101,7 +102,7 @@ function makeState(overrides = {}) {
   };
 }
 
-function makeHarness(stateOverrides = {}, responder) {
+function makeHarness(stateOverrides = {}, responder, overrides = {}) {
   const state = makeState(stateOverrides);
   const rpcCalls = [];
   const warnings = [];
@@ -174,6 +175,7 @@ function makeHarness(stateOverrides = {}, responder) {
     persistAgentsToCache: (profiles) => {
       persistAgentsCalls.push(profiles.map((p) => ({ name: p.name, avatar: p.avatar, hasAvatar: p.hasAvatar })));
     },
+    ...overrides,
   });
 
   const actions = service.createSettingsActions();
@@ -1062,3 +1064,40 @@ test('settingsDataService 认知星图集成：openBotSettings requestedTab、�
   actions.onClose();
   assert.equal(service.getBotManagementSnapshot().requestedTab, null);
 });
+
+for (const failMono of [false, true]) {
+  test('appearance applies and preserves font preferences across reload' + (failMono ? ' with a blocked mono key' : ''), (t) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original);
+      else delete globalThis.localStorage;
+    });
+    const stored = new Map(), attempts = [], applied = [];
+    const keys = ['hermes_flux_font_ui','hermes_flux_font_mono','hermes_flux_font_size_scale'];
+    Object.defineProperty(globalThis, 'localStorage', { configurable:true, value:{
+      getItem(key) { return stored.get(key) ?? null; },
+      setItem(key,value) {
+        attempts.push(key);
+        if (failMono && key === keys[1]) throw new Error('Storage unavailable');
+        stored.set(key,value);
+      },
+    }});
+    let prefs = loadFontPreferences();
+    const defaultMono = prefs.monoFont;
+    const {actions} = makeHarness({}, undefined, {
+      getFontPreferences: () => prefs,
+      setFontPreferences: value => { prefs = value; applied.push(['set',value]); },
+      applyFontPreferences: value => applied.push(['apply',value]),
+      render: () => applied.push(['render']),
+    });
+    for (const patch of [{uiFont:'geist-sans'}, {monoFont:'fira-code'}, {sizeScale:'large'}]) {
+      const next = {...prefs,...patch};
+      actions.onFontPrefsChange(next);
+      assert.deepEqual(applied.splice(0), [['set',next],['apply',next],['render']]);
+      assert.deepEqual(attempts.splice(0),keys);
+      assert.deepEqual(prefs,next);
+    }
+    assert.deepEqual(keys.map(key=>stored.get(key)),['geist-sans',failMono?undefined:'fira-code','large']);
+    assert.deepEqual(loadFontPreferences(),{...prefs,monoFont:failMono?defaultMono:'fira-code'});
+  });
+}

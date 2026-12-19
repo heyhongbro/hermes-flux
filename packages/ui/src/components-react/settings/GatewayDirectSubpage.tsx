@@ -5,7 +5,7 @@ import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
-import { SettingField, SettingTwoColumn } from './SettingRow.js';
+import { settingsStack, SettingField, SettingTwoColumn } from './SettingRow.js';
 import type { GatewayInstanceDraft, RelayEndpointView } from './settingsModel.js';
 
 interface DraftEndpointRow {
@@ -37,6 +37,7 @@ export function GatewayDirectSubpage({
   onTestConnection,
   onSubmit,
 }: GatewayDirectSubpageProps): React.ReactElement {
+  const density = hideBackHeader ? 'mobile' : 'desktop';
   const [name, setName] = React.useState('');
   const [rows, setRows] = React.useState<DraftEndpointRow[]>([
     { localKey: 'ep-1', kind: 'lan', label: '', url: '' },
@@ -185,16 +186,17 @@ export function GatewayDirectSubpage({
 
   return (
     <form
-      className="flex flex-col gap-5 pb-6"
+      className={settingsStack(density) + ' pb-6'}
       data-testid="gateway-direct-subpage"
       onSubmit={(event) => void handleSave(event)}
     >
       {hideBackHeader ? (
-        <p className="px-1 text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
+        <p className="text-aux text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
       ) : (
         <>
           <div className="flex items-center justify-between gap-2">
             <Button
+              density={density}
               type="button"
               variant="ghost"
               size="sm"
@@ -214,9 +216,10 @@ export function GatewayDirectSubpage({
         </>
       )}
 
-      <div className="rounded-panel border border-border-subtle bg-card p-4">
+      <div>
         <SettingField label={t('settings.gatewayNameLabel')} htmlFor="gateway-direct-subpage-name">
           <Input
+            density={density}
             id="gateway-direct-subpage-name"
             value={name}
             disabled={saving}
@@ -233,6 +236,7 @@ export function GatewayDirectSubpage({
             {t('settings.gatewayAddressesHeading')}
           </span>
           <Button
+            density={density}
             type="button"
             variant="outline"
             size="xs"
@@ -260,12 +264,13 @@ export function GatewayDirectSubpage({
             return (
               <div
                 key={row.localKey}
-                className="flex flex-col gap-2 rounded-card border border-border-subtle bg-card p-3"
+                className="flex flex-col gap-3"
                 data-testid={`gateway-direct-endpoint-row-${idx}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 max-w-full overflow-x-auto">
                     <SegmentedControl
+                      density={density}
                       variant="compact"
                       ariaLabel={t('settings.gatewayAddressesHeading')}
                       value={row.kind}
@@ -280,6 +285,7 @@ export function GatewayDirectSubpage({
                   </div>
                   {rows.length > 1 ? (
                     <Button
+                      density={density}
                       type="button"
                       variant="ghost"
                       size="icon-xs"
@@ -297,6 +303,7 @@ export function GatewayDirectSubpage({
                       {t('settings.gatewayUrl')}
                     </label>
                     <Input
+                      density={density}
                       id={urlInputId}
                       value={row.url}
                       disabled={saving}
@@ -311,6 +318,7 @@ export function GatewayDirectSubpage({
                       {t('settings.cloudRouteAddLabelPlaceholder')}
                     </label>
                     <Input
+                      density={density}
                       id={labelInputId}
                       value={row.label}
                       disabled={saving}
@@ -324,6 +332,7 @@ export function GatewayDirectSubpage({
                   <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
                     <span>{t('settings.gatewayQuickSchemeHint')}</span>
                     <Button
+                      density={density}
                       type="button"
                       variant="outline"
                       size="xs"
@@ -332,6 +341,7 @@ export function GatewayDirectSubpage({
                       http://
                     </Button>
                     <Button
+                      density={density}
                       type="button"
                       variant="outline"
                       size="xs"
@@ -345,6 +355,7 @@ export function GatewayDirectSubpage({
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <span className="text-caption text-warning">{t('settings.gatewayWsWarning')}</span>
                     <Button
+                      density={density}
                       type="button"
                       variant="outline"
                       size="xs"
@@ -365,10 +376,11 @@ export function GatewayDirectSubpage({
         </div>
       </div>
 
-      <div className="rounded-panel border border-border-subtle bg-card p-4">
+      <div>
         <SettingTwoColumn>
           <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-direct-subpage-user">
             <Input
+              density={density}
               id="gateway-direct-subpage-user"
               value={username}
               disabled={saving}
@@ -385,6 +397,7 @@ export function GatewayDirectSubpage({
           <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-direct-subpage-pass">
             <div className="hf-onboard-pass-wrap">
               <Input
+                density={density}
                 id="gateway-direct-subpage-pass"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
@@ -396,10 +409,11 @@ export function GatewayDirectSubpage({
                   setPassword(e.target.value);
                   setTestFeedback(null);
                 }}
-                className="pr-9 font-code"
+                className={density === 'mobile' ? 'pr-12 font-code' : 'pr-9 font-code'}
               />
               <button
                 type="button"
+                data-density={density}
                 className="hf-onboard-pass-eye"
                 aria-label={showPassword ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
                 onClick={() => setShowPassword((prev) => !prev)}
@@ -411,7 +425,7 @@ export function GatewayDirectSubpage({
         </SettingTwoColumn>
       </div>
 
-      <p className="px-1 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+      <p className="text-aux text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
 
       {testFeedback ? (
         <div
@@ -439,9 +453,10 @@ export function GatewayDirectSubpage({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className={hideBackHeader ? "flex flex-col gap-2" : "flex flex-wrap items-center justify-end gap-2"}>
         {hideBackHeader ? null : (
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size="sm"
@@ -454,6 +469,7 @@ export function GatewayDirectSubpage({
         )}
         {onTestConnection ? (
           <Button
+            density={density}
             type="button"
             variant="outline"
             size="sm"
@@ -467,6 +483,7 @@ export function GatewayDirectSubpage({
         ) : null}
         {allowOfflineReady ? (
           <Button
+            density={density}
             type="button"
             variant="outline"
             size="sm"
@@ -479,10 +496,11 @@ export function GatewayDirectSubpage({
           </Button>
         ) : null}
         <Button
+          density={density}
           type="submit"
           size="sm"
           disabled={saving || testing}
-          className={hideBackHeader && !onTestConnection && !allowOfflineReady ? 'hf-press w-full justify-center' : 'hf-press'}
+          className="hf-press"
           data-testid="gateway-form-save"
         >
           {saving ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveAndConnectBtn')}

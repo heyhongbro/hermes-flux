@@ -185,7 +185,7 @@ export const zhBot = {
   'bot.tabSkills': '技能',
   'bot.tabMcp': 'MCP',
   'bot.tabConstellation': '记忆',
-  'bot.galleryTitle': 'Bots',
+  'bot.galleryTitle': '智能体',
   'bot.gallerySearchPlaceholder': '搜索名称、ID 或模型...',
   'bot.galleryEmptySearch': '未找到匹配的智能体',
   'bot.galleryEmptySearchHint': '尝试调整名称、ID 或模型关键词，或清空搜索条件。',

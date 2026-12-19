@@ -376,7 +376,7 @@ export function ArtifactsPane({
       ) : snapshot.viewMode === 'grid' ? (
         <div
           data-testid="desktop-artifacts-grid"
-          className="grid grid-cols-2 gap-2 p-3"
+          className="grid grid-cols-2 gap-3 p-3"
         >
           {visible.map((item) => {
             const norm = normalizeWorkspacePath(item.path);
@@ -455,7 +455,7 @@ export function ArtifactsPane({
           })}
         </div>
       ) : (
-        <div data-testid="desktop-artifacts-list" className="flex flex-col">
+        <div data-testid="desktop-artifacts-list" className="flex flex-col gap-1 p-2">
           {visible.map((item) => {
             const norm = normalizeWorkspacePath(item.path);
             const isActive = activeNorm === norm;
@@ -484,7 +484,7 @@ export function ArtifactsPane({
                   }
                 }}
                 className={cn(
-                  'group box-border flex min-h-12 cursor-pointer items-center gap-2 border-b border-border-subtle px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+                  'group box-border flex min-h-14 cursor-pointer items-center gap-3 rounded-panel px-2 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
                   isSelected || isActive ? 'bg-card-active' : 'hover:bg-card-hover',
                 )}
               >
@@ -492,7 +492,7 @@ export function ArtifactsPane({
                   <SelectionCheckBadge checked={isSelected} placement="inline" size="sm" />
                 ) : null}
 
-                <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-inner border border-border-subtle bg-panel text-secondary-foreground">
+                <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-panel bg-secondary text-info">
                   {imgUrl ? (
                     <img
                       src={imgUrl}
@@ -501,13 +501,13 @@ export function ArtifactsPane({
                       loading="lazy"
                     />
                   ) : (
-                    renderArtifactKindIcon(item.kind, 13)
+                    renderArtifactKindIcon(item.kind, 17)
                   )}
                 </span>
 
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-aux font-medium text-foreground">{item.name}</span>
-                  <div className="flex items-center gap-2 text-micro text-muted-foreground">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="truncate text-body font-medium text-foreground">{item.name}</span>
+                  <div className="flex items-center gap-2 text-caption text-muted-foreground">
                     <span className="font-code">{item.extLabel}</span>
                     {item.timeLabel ? (
                       <>

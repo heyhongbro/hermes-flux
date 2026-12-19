@@ -17,7 +17,7 @@
  */
 
 import * as React from 'react';
-import { ChevronRight, Plus } from 'lucide-react';
+import { ChevronRight, Folder, Plus } from 'lucide-react';
 import type { FolderColorToken } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { Button } from './primitives/Button.js';
@@ -108,6 +108,7 @@ export function RailOrgContainerSection({
           onClick={onToggle}
           className="flex min-h-7 min-w-0 flex-1 items-center gap-2 text-left"
         >
+          <Folder size={14} aria-hidden="true" />
           <span className="truncate">{name}</span>
           <ChevronRight
             size={14}

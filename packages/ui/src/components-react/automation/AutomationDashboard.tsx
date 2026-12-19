@@ -170,7 +170,7 @@ export function AutomationDashboard({
         gateways={snapshot.gateways}
         selectedGatewayId={snapshot.selectedGatewayId}
         onSelectGateway={actions.onSelectGateway}
-        selectClassName="max-w-36"
+        selectClassName={isFullscreen ? "max-w-36" : "max-w-24"}
       />
 
       <Tooltip content={t('automation.refreshBtn')} placement="bottom">
@@ -262,17 +262,88 @@ export function AutomationDashboard({
           },
         ];
 
+  const scheduleSummary = metrics.active + ' ' + t('automation.kpiActive') + ' · ' + nextFireText;
   const utilityBar = (
     <FilterTabs
       value={activeTab}
       onChange={setTab}
       variant="underline"
-      ariaLabel={t('automation.title')}
+      className={isFullscreen ? 'w-auto shrink-0' : undefined}
+      ariaLabel={isFullscreen ? t('automation.title') : t('automation.title') + ' · ' + scheduleSummary}
+      trailing={isFullscreen ? undefined : (
+        <span data-testid="automation-schedule-summary" className="flux-schedule-summary text-caption tabular-nums text-muted-foreground">
+          {scheduleSummary}
+        </span>
+      )}
       options={[
         { id: 'jobs', label: t('automation.tabJobs'), count: jobs.length },
         { id: 'blueprints', label: t('automation.tabBlueprints'), count: blueprints.length },
       ]}
     />
+  );
+
+  const filters = (
+    <div className="flux-job-filters">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-card border border-border-subtle bg-input px-2 focus-within:border-border-strong">
+        <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <Input
+          variant="ghost"
+          size="xs"
+          data-testid="automation-search-input"
+          value={query}
+          placeholder={
+            activeTab === 'jobs'
+              ? t('automation.searchJobsPlaceholder')
+              : t('automation.searchBlueprintsPlaceholder')
+          }
+          aria-label={
+            activeTab === 'jobs'
+              ? t('automation.searchJobsPlaceholder')
+              : t('automation.searchBlueprintsPlaceholder')
+          }
+          onChange={(e) => setQuery(e.currentTarget.value)}
+          className="h-7 min-w-0 flex-1 px-0 text-caption"
+        />
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
+          <BotSelector
+            mode="filter"
+            variant="select"
+            triggerVariant="subtle"
+            size="sm"
+            align="end"
+            profiles={botSelectorProfiles}
+            value={snapshot.profileFilter || 'all'}
+            onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
+            includeAll
+            showCounts
+            allCount={jobs.length}
+            selectTestId="automation-profile-filter"
+            className="w-auto max-w-36 shrink-0"
+            contentClassName="w-56"
+          />
+        ) : null}
+        <Select
+          variant="subtle"
+          size="sm"
+          align="end"
+          data-testid={activeTab === 'jobs' ? 'automation-status-filter' : 'automation-category-filter'}
+          ariaLabel={activeTab === 'jobs' ? t('automation.filterAll') : t('automation.catAll')}
+          value={activeTab === 'jobs' ? statusFilter : categoryFilter}
+          groups={filterSelectGroups}
+          onChange={(val) => {
+            if (activeTab === 'jobs') {
+              setStatusFilter(val as CronStatusFilter);
+            } else {
+              setCategoryFilter(val as BlueprintCategoryFilter);
+            }
+          }}
+          className="w-auto max-w-28 shrink-0"
+          contentClassName="w-40"
+        />
+      </div>
+    </div>
   );
 
   const listBody = (
@@ -318,69 +389,6 @@ export function AutomationDashboard({
           </span>
         </div>
       ) : null}
-
-      {/* 统一线性检索筛选栏：左侧自适应搜索框 + 右侧智能体/状态筛选器 */}
-      <div className="flex items-center gap-2 border-b border-border-subtle bg-panel px-3 py-2">
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-card border border-border-subtle bg-input px-2 focus-within:border-border-strong">
-          <Search size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-          <Input
-            variant="ghost"
-            size="xs"
-            data-testid="automation-search-input"
-            value={query}
-            placeholder={
-              activeTab === 'jobs'
-                ? t('automation.searchJobsPlaceholder')
-                : t('automation.searchBlueprintsPlaceholder')
-            }
-            aria-label={
-              activeTab === 'jobs'
-                ? t('automation.searchJobsPlaceholder')
-                : t('automation.searchBlueprintsPlaceholder')
-            }
-            onChange={(e) => setQuery(e.currentTarget.value)}
-            className="h-7 min-w-0 flex-1 px-0 text-caption"
-          />
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {activeTab === 'jobs' && actions.onSelectProfileFilter && snapshot.profiles.length > 1 ? (
-            <BotSelector
-              mode="filter"
-              variant="select"
-              triggerVariant="subtle"
-              size="sm"
-              align="end"
-              profiles={botSelectorProfiles}
-              value={snapshot.profileFilter || 'all'}
-              onChange={(profileId) => actions.onSelectProfileFilter?.(profileId)}
-              includeAll
-              showCounts
-              allCount={jobs.length}
-              selectTestId="automation-profile-filter"
-              className="w-auto max-w-36 shrink-0"
-              contentClassName="w-56"
-            />
-          ) : null}
-          <Select
-            variant="subtle"
-            size="sm"
-            align="end"
-            data-testid={activeTab === 'jobs' ? 'automation-status-filter' : 'automation-category-filter'}
-            ariaLabel={activeTab === 'jobs' ? t('automation.filterAll') : t('automation.catAll')}
-            value={activeTab === 'jobs' ? statusFilter : categoryFilter}
-            groups={filterSelectGroups}
-            onChange={(val) => {
-              if (activeTab === 'jobs') {
-                setStatusFilter(val as CronStatusFilter);
-              } else {
-                setCategoryFilter(val as BlueprintCategoryFilter);
-              }
-            }}
-            className="w-auto max-w-28 shrink-0"
-            contentClassName="w-40"
-          />
-        </div>
-      </div>
 
       {/* 列表主体 */}
       {activeTab === 'jobs' ? (
@@ -434,7 +442,7 @@ export function AutomationDashboard({
         ) : filteredJobs.length === 0 ? (
           <EmptyState size="compact" title={t('automation.jobsSearchEmpty')} />
         ) : (
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1 p-2">
             {filteredJobs.map((job) => {
               const key = `${job.profile}::${job.jobId}`;
               return (
@@ -474,7 +482,7 @@ export function AutomationDashboard({
       ) : (
         <div
           className={cn(
-            isFullscreen ? 'grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3' : 'flex flex-col',
+            isFullscreen ? 'grid grid-cols-1 gap-3 p-3 md:grid-cols-2 xl:grid-cols-3' : 'flex flex-col gap-1 p-2',
           )}
         >
           {filteredBlueprints.map((bp) => (
@@ -533,13 +541,11 @@ export function AutomationDashboard({
       className="flux-automation-pod"
       leadingIcon={<Sparkles size={14} aria-hidden="true" />}
       title={t('automation.title')}
-      summary={
-        isFullscreen
-          ? t('automation.subtitle')
-          : `${metrics.active} ${t('automation.kpiActive')} · ${nextFireText}`
-      }
+      summary={isFullscreen ? t('automation.subtitle') : undefined}
       actions={headerActions}
-      utilityBar={utilityBar}
+      ariaLabel={t('automation.title')}
+      navigation={isFullscreen ? undefined : utilityBar}
+      utilityBar={isFullscreen ? <>{utilityBar}{filters}</> : filters}
     >
       {isFullscreen && activeTab === 'jobs' && selectedJob ? (
         <div className="flex min-h-0 flex-1">

@@ -55,6 +55,7 @@ export function OnboardingCloudAuthStep({
   onBack,
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
+  const density = isMobile && embeddedInSettings ? 'mobile' : 'desktop';
   const relay = snapshot.relayAccount;
   const [authMode, setAuthMode] = React.useState<'otp' | 'password'>('otp');
   const [otpStep, setOtpStep] = React.useState<'email' | 'verify'>('email');
@@ -190,6 +191,7 @@ export function OnboardingCloudAuthStep({
         <div className={hideBackButton ? 'flex items-center justify-center' : 'flex items-center justify-between gap-2'}>
           {hideBackButton ? null : (
             <Button
+              density={density}
               type="button"
               variant="ghost"
               size={isMobile ? 'default' : 'sm'}
@@ -218,6 +220,7 @@ export function OnboardingCloudAuthStep({
         <div className="hf-onboard-otp-row">
           {otpDigits.map((digit, idx) => (
             <Input
+              density={density}
               key={idx}
               ref={(el) => {
                 otpRefs.current[idx] = el;
@@ -267,6 +270,7 @@ export function OnboardingCloudAuthStep({
         {displayError ? <p className="text-center text-caption text-destructive">{displayError}</p> : null}
 
         <Button
+          density={density}
           type="button"
           variant="default"
           size="lg"
@@ -280,6 +284,7 @@ export function OnboardingCloudAuthStep({
 
         <div className="flex items-center justify-between text-caption">
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size={isMobile ? 'sm' : 'xs'}
@@ -293,6 +298,7 @@ export function OnboardingCloudAuthStep({
               : t('settings.cloudResendOtpBtn')}
           </Button>
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size={isMobile ? 'sm' : 'xs'}
@@ -314,6 +320,7 @@ export function OnboardingCloudAuthStep({
       <div className={hideBackButton ? 'flex items-center justify-center' : 'flex items-center justify-between gap-2'}>
         {hideBackButton ? null : (
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size={isMobile ? 'default' : 'sm'}
@@ -348,6 +355,7 @@ export function OnboardingCloudAuthStep({
               {t('settings.onboardAuthEmailLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-cloud-email"
               type="email"
               className={isMobile ? 'h-11 w-full' : 'h-10 w-full'}
@@ -367,6 +375,7 @@ export function OnboardingCloudAuthStep({
           {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
           <div className="flex flex-col gap-3 pt-2">
             <Button
+              density={density}
               type="submit"
               variant="default"
               size="lg"
@@ -377,6 +386,7 @@ export function OnboardingCloudAuthStep({
               {busy ? t('settings.cloudSendingOtpBtn') : t('settings.cloudSendOtpBtn')}
             </Button>
             <Button
+              density={density}
               type="button"
               variant="outline"
               size="lg"
@@ -398,6 +408,7 @@ export function OnboardingCloudAuthStep({
               {t('settings.onboardAuthEmailLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-cloud-email"
               type="email"
               className={isMobile ? 'h-11 w-full' : 'h-10 w-full'}
@@ -413,9 +424,10 @@ export function OnboardingCloudAuthStep({
             </label>
             <div className="hf-onboard-pass-wrap">
               <Input
+                density={density}
                 id="hf-onboard-cloud-password"
                 type={showPassword ? 'text' : 'password'}
-                className={isMobile ? 'h-11 w-full pr-10' : 'h-10 w-full pr-10'}
+                className={isMobile ? 'h-11 w-full pr-12' : 'h-10 w-full pr-10'}
                 value={password}
                 placeholder={t('settings.onboardAuthPassInputPlaceholder')}
                 data-testid="onboard-cloud-password-input"
@@ -423,6 +435,7 @@ export function OnboardingCloudAuthStep({
               />
               <button
                 type="button"
+                data-density={density}
                 className="hf-onboard-pass-eye"
                 aria-label={showPassword ? t('settings.cloudHidePassword') : t('settings.cloudShowPassword')}
                 onClick={() => setShowPassword((prev) => !prev)}
@@ -434,6 +447,7 @@ export function OnboardingCloudAuthStep({
           {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
           <div className="flex flex-col gap-3 pt-2">
             <Button
+              density={density}
               type="submit"
               variant="default"
               size="lg"
@@ -444,6 +458,7 @@ export function OnboardingCloudAuthStep({
               {t('settings.onboardAuthLoginBtn')}
             </Button>
             <Button
+              density={density}
               type="button"
               variant="outline"
               size="lg"

@@ -566,7 +566,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.ok(floatTopCheck.result.value.hubW >= 44 && floatTopCheck.result.value.hubH >= 44, 'Floating hub trigger must meet >=44x44 touch target');
   assert.ok(floatTopCheck.result.value.setW >= 44 && floatTopCheck.result.value.setH >= 44, 'Floating settings button must be >=44x44');
 
-  // 点开设置一级分级菜单 -> 进入 appearance 切换纯净浅白 -> 验证 jade-white (#F8F9FA = rgb(248, 249, 250)) -> 进入 providers 验证无溢出 -> 退出设置
+  // 点开设置一级分级菜单 -> 进入 appearance 切换纯净浅白 -> 验证 jade-white (#F2F3F5 = rgb(242, 243, 245)) -> 进入 providers 验证无溢出 -> 退出设置
   await send('Runtime.evaluate', {
     expression: `document.querySelector('[data-testid="mobile-settings-trigger"]')?.click()`,
   });
@@ -596,11 +596,27 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   await send('Runtime.evaluate', {
     expression: `document.querySelector('[data-testid="mobile-settings-row-appearance"]')?.click()`,
   });
-  await new Promise((r) => setTimeout(r, 120));
-  await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-segmented-value="light"], [data-appearance-opt="light"]')?.click()`,
-  });
-  await new Promise((r) => setTimeout(r, 150));
+  for (const [mode, theme] of [['dark','obsidian-gold'],['light','jade-white']]) {
+    const selected = await send('Runtime.evaluate', {
+      expression: `(async () => {
+        const selector = '[data-appearance-opt="${mode}"]';
+        const deadline = performance.now() + 3500;
+        let clicked = false;
+        while (performance.now() < deadline) {
+          const target = document.querySelector(selector);
+          if (target && !clicked) { target.click(); clicked = true; }
+          if (clicked && target?.getAttribute('aria-checked') === 'true'
+              && document.documentElement.dataset.theme === '${theme}'
+              && localStorage.getItem('hermes_flux_mobile_appearance') === '${mode}') return true;
+          await new Promise(requestAnimationFrame);
+        }
+        return false;
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    assert.equal(selected.result.value, true, 'Mobile theme must select and persist ' + mode);
+  }
 
   const crispWhiteCheck = await send('Runtime.evaluate', {
     expression: `(() => {
@@ -612,7 +628,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     returnByValue: true,
   });
   assert.equal(crispWhiteCheck.result.value.themeAttr, 'jade-white', 'Mobile light preference must resolve to neutral crisp jade-white instead of yellowish ayu-light');
-  assert.equal(crispWhiteCheck.result.value.shellBg, 'rgb(248, 249, 250)', 'Mobile shell background must compute to crisp #F8F9FA white');
+  assert.equal(crispWhiteCheck.result.value.shellBg, 'rgb(242, 243, 245)', 'Mobile shell background must compute to crisp #F2F3F5 white');
 
   // 返回根目录 -> 进入 providers -> 退回关闭设置
   await send('Runtime.evaluate', {
@@ -741,9 +757,9 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.equal(wizardCheck.role, 'region', 'MobileBotWizardSheet root must have role="region" instead of role="dialog"');
   assert.equal(wizardCheck.hasBackButton, true, 'MobileBotWizardSheet must render mobile-bot-wizard-back header button');
   assert.equal(wizardCheck.leakedDialogs, 0, 'MobileBotWizardSheet must render zero nested/portal dialogs or .m-bottom-sheet');
-  assert.equal(wizardCheck.pageBg, 'rgb(248, 249, 250)', 'jade-white fullpage background must use --background (#F8F9FA)');
+  assert.equal(wizardCheck.pageBg, 'rgb(242, 243, 245)', 'jade-white fullpage background must use --background (#F2F3F5)');
   assert.equal(wizardCheck.cardBg, 'rgb(255, 255, 255)', 'jade-white form card must use --card (#FFFFFF)');
-  assert.equal(wizardCheck.inputBg, 'rgb(248, 249, 250)', 'jade-white input must use --input (#F8F9FA)');
+  assert.equal(wizardCheck.inputBg, 'rgb(250, 250, 252)', 'jade-white input must use --input (#FAFAFC)');
   assert.ok(
     wizardCheck.pageBg !== wizardCheck.cardBg && wizardCheck.cardBg !== wizardCheck.inputBg,
     `3-layer jade-white contrast failed: page=${wizardCheck.pageBg}, card=${wizardCheck.cardBg}, input=${wizardCheck.inputBg}`,

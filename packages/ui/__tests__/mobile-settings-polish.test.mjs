@@ -381,7 +381,7 @@ test('MobileHomeScreen 默认单行模式隐藏列表副标题并用 32px 头像
       onClose: () => {},
     }),
   );
-  const chipButtons = findAll(appearanceMount.tree, (n) => n.props?.className === 'm-settings-chip-btn');
+  const chipButtons = findAll(appearanceMount.tree, (n) => n.type === 'button' && Boolean(n.props?.['data-activity-variant']));
   assert.equal(chipButtons.length, 3);
   chipButtons.forEach((btn) => btn.props.onClick());
   assert.deepEqual(activityVariants, ['surf-ribbon', 'torus-mesh', 'mobius-band']);

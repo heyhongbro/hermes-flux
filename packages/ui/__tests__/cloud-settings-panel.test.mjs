@@ -1276,10 +1276,11 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
       onBindRelay: () => {},
       onOpenCredentials: () => {},
       onOpenRemoveConfirm: () => {},
-      actions: makeActions({}),
+      actions: makeActions({ onToggleGatewayEnabled: assert.fail }),
     }),
   );
-  assert.match(mobileManageHtml, /rounded-window border border-border-subtle bg-card/, 'Mobile Manage uses iOS Inset Grouped cards');
+  assert.doesNotMatch(mobileManageHtml, /rounded-window border border-border-subtle bg-card/, 'Manage uses the flat settings layout');
+  assert.match(mobileManageHtml, /<button[^>]*data-density="mobile"[^>]*role="switch"|<button[^>]*role="switch"[^>]*data-density="mobile"/);
 
   const setDefaultCalls = [];
   const renameCalls = [];

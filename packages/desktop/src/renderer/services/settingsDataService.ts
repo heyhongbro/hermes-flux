@@ -36,7 +36,7 @@ import {
 } from '@hermes-flux/core';
 import {
   mountSettingsModal, mountGatewayOnboarding, applyConversationWidthMode, resolveConversationWidthMode,
-  saveConversationWidthMode, resolveFollowUpMode, saveFollowUpMode, safeSetItem, setLocale, messageKeyForVerdict,
+  saveConversationWidthMode, saveFontPreferences, resolveFollowUpMode, saveFollowUpMode, safeSetItem, setLocale, messageKeyForVerdict,
   type GatewayOnboardingMountHandle, type BotDetailTab, type SettingsSectionId, type SettingsSnapshot,
   type SettingsActions, type BotExitTarget, type StorageWriteFailure, type ToggleProviderAgentResult,
   type I18nKey, type FontPreferences, type ActivityIndicatorVariant, type ConversationOrgPrefs, type SkinId,
@@ -976,6 +976,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       },
       onFontPrefsChange: (prefs) => {
         deps.setFontPreferences(prefs);
+        saveFontPreferences(prefs);
         deps.applyFontPreferences(prefs);
         deps.render();
       },

@@ -550,9 +550,10 @@ export function MobileBotHubScreen({
             ) : null}
             <span className="m-bot-hub__model">{modelSummary}</span>
           </div>
-          <button
+          <Button
             type="button"
-            className="m-bot-hub__chat-btn"
+            density="mobile"
+            variant="secondary"
             data-testid="mobile-bot-open-chat"
             onClick={() => {
               const currentProfileGw = allProfiles.find((p) => p.name.toLowerCase() === current.id.toLowerCase())?.gatewayId;
@@ -561,7 +562,7 @@ export function MobileBotHubScreen({
           >
             <MessageSquare size={14} aria-hidden="true" />
             <span>{t('mobile.botHub.startChat')}</span>
-          </button>
+          </Button>
         </div>
 
         {/* 核心分组菜单 */}

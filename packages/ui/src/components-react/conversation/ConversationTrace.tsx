@@ -10,6 +10,11 @@ import { classifyTool } from './ToolCapsule.js';
 import { ToolOutput } from './ToolOutput.js';
 import type { ConversationToolVM } from './types.js';
 
+/** The host owns its stream anchors. Only group their visual presentation here. */
+export function TurnTrace({ children }: React.PropsWithChildren): React.ReactElement {
+  return <div className="flux-turn-trace">{children}</div>;
+}
+
 /** React-owned turn snapshots only. The existing live DOM patch hosts keep their own anchors. */
 export interface TraceStep extends Omit<CompactTraceStep, 'tools'> {
   thinking?: boolean;
@@ -103,10 +108,10 @@ export function ConversationTrace({ gatewayId, sessionId, turnId, steps, density
   return (
     <div key={JSON.stringify([gatewayId,sessionId,turnId])} className="flux-trace" data-density={density}>
       {steps.map(step => (
-        <React.Fragment key={step.id}>
+        <TurnTrace key={step.id}>
           <ThoughtBlock step={step} />
           <ToolCallGroup tools={step.tools} />
-        </React.Fragment>
+        </TurnTrace>
       ))}
     </div>
   );

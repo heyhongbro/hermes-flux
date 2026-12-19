@@ -186,9 +186,10 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           timestamp: '14:22',
         },
       ]);
+    assert.match(runningToolsHtml, /class="flux-turn-trace"[^>]*>[\s\S]*?data-status="running"/);
     assert.ok(runningToolsHtml.includes('conv-package'), '多工具必须渲染打包卡片');
     assert.ok(runningToolsHtml.includes('open'), '有正在执行的工具时卡片必须自动 open 展开');
-    assert.ok(runningToolsHtml.includes('Running'), '包含运行中工具时必须显示正在执行状态');
+    assert.ok(runningToolsHtml.includes('执行中'), '包含运行中工具时必须显示正在执行状态');
     assert.ok(runningToolsHtml.includes('npm test'), '卡片头部必须实时渲染当前正在执行的命令');
     assert.ok(!runningToolsHtml.includes('[object Object]'), '严禁泄露 [object Object] 裸文本');
 
@@ -205,8 +206,9 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           timestamp: '14:23',
         },
       ]);
-    assert.ok(failedToolsHtml.includes('1 failed'), '包含失败工具时必须展示失败汇总文案');
-    assert.ok(!failedToolsHtml.includes('<details class="conv-package" open'), '无运行态工具时严禁默认展开');
+    assert.ok(failedToolsHtml.includes('失败 1'), '包含失败工具时必须展示失败汇总文案');
+    assert.match(failedToolsHtml, /<details class="conv-package"[^>]*data-status="failed"/);
+    assert.doesNotMatch(failedToolsHtml, /<details class="conv-package"[^>]*\bopen\b/, '无运行态工具时严禁默认展开');
   });
 
   await t.test('4. 输入框自适应增高与 220px 上限', () => {

@@ -20,6 +20,7 @@ export interface RightInspectorShellProps {
   readonly mode?: 'docked' | 'fullscreen';
   readonly leadingIcon?: React.ReactNode;
   readonly title?: React.ReactNode;
+  readonly navigation?: React.ReactNode;
   readonly summary?: React.ReactNode;
   readonly backAction?: RightInspectorShellBackAction;
   readonly actions?: React.ReactNode;
@@ -49,6 +50,7 @@ export function RightInspectorShell({
   mode = 'docked',
   leadingIcon,
   title,
+  navigation,
   summary,
   backAction,
   actions,
@@ -73,7 +75,7 @@ export function RightInspectorShell({
       data-header-mode={headerMode}
       aria-label={ariaLabel}
       className={cn(
-        'box-border flex min-w-0 w-full flex-col overflow-hidden bg-card text-foreground',
+        'flux-inspector box-border flex min-w-0 w-full flex-col overflow-hidden bg-card text-foreground',
         height === 'full' ? 'min-h-0 flex-1 h-full' : 'h-auto max-h-full',
         bordered && 'rounded-panel border border-border-subtle',
         className,
@@ -86,30 +88,34 @@ export function RightInspectorShell({
             isFullscreen ? 'px-4' : 'px-3',
           )}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {backAction ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                data-testid={backAction.testId}
-                aria-label={backAction.ariaLabel}
-                onClick={backAction.onClick}
-              >
-                <ArrowLeft size={14} aria-hidden="true" />
-              </Button>
-            ) : leadingIcon ? (
-              <span className="inline-flex shrink-0 items-center text-secondary-foreground" aria-hidden="true">
-                {leadingIcon}
-              </span>
-            ) : null}
-            {title ? (
-              <h1 className="m-0 truncate text-body font-semibold text-foreground">{title}</h1>
-            ) : null}
-            {summary ? (
-              <span className="truncate text-caption text-muted-foreground">{summary}</span>
-            ) : null}
-          </div>
+          {navigation ? (
+            <div className="flux-inspector-nav">{navigation}</div>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {backAction ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  data-testid={backAction.testId}
+                  aria-label={backAction.ariaLabel}
+                  onClick={backAction.onClick}
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                </Button>
+              ) : leadingIcon ? (
+                <span className="inline-flex shrink-0 items-center text-info" aria-hidden="true">
+                  {leadingIcon}
+                </span>
+              ) : null}
+              {title ? (
+                <h1 className="m-0 truncate text-body font-semibold text-foreground">{title}</h1>
+              ) : null}
+              {summary ? (
+                <span className="truncate text-aux tabular-nums text-muted-foreground">{summary}</span>
+              ) : null}
+            </div>
+          )}
           {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
         </header>
       ) : headerMode === 'custom' && customHeader ? (

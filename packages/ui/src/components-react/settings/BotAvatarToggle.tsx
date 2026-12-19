@@ -84,6 +84,7 @@ export function BotAvatarToggle({
   badge = checked ? 'checked' : 'none',
   state = { kind: 'plain' },
   size = 'regular',
+  fluidLabel = false,
   dimmed = false,
   statusText,
   expandable,
@@ -98,6 +99,7 @@ export function BotAvatarToggle({
   badge?: BotAvatarBadge;
   state?: BotAvatarState;
   size?: 'regular' | 'compact';
+  fluidLabel?: boolean;
   dimmed?: boolean;
   /** 追加到可访问名称后的状态说明，例如"当前默认提供方"或错误原因。 */
   statusText?: string;
@@ -129,7 +131,7 @@ export function BotAvatarToggle({
             : 'font-medium text-secondary-foreground',
       ].join(' ')}
     >
-      {truncateProfileLabel(displayName, LABEL_MAX_UNITS)}
+      {fluidLabel ? displayName : truncateProfileLabel(displayName, LABEL_MAX_UNITS)}
     </span>
   );
   return (

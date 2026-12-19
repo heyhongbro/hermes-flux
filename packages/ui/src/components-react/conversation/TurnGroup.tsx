@@ -15,6 +15,7 @@
  *   memo 包裹，流式期间不因无关 props 重渲染；本组件只做结构编排，提取逻辑全部委托 Core 纯函数。
  */
 
+import { snapshot as snapshotDisclosure } from './toolDisclosure.js';
 import * as React from 'react';
 import {
   extractTurnDeliverables,
@@ -185,6 +186,35 @@ function toDeliverableInputs(messages: readonly ConversationMessageVM[]): Delive
   }));
 }
 
+// Settlement can move a call across message rows. Capture before React
+// removes any children, then restore on the existing turn before paint.
+class TurnSurface extends React.Component<React.PropsWithChildren<{
+  turnId: string;
+  last: boolean;
+  streaming: boolean;
+}>> {
+  private readonly host = React.createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: Readonly<TurnSurface['props']>) {
+    return previous.streaming && !this.props.streaming && previous.turnId === this.props.turnId && this.host.current
+      ? snapshotDisclosure(this.host.current) : null;
+  }
+
+  componentDidUpdate(_previous: unknown, _state: unknown, restore: ReturnType<typeof snapshotDisclosure> | null) {
+    if (this.host.current) restore?.(this.host.current);
+  }
+
+  render() {
+    const { turnId, last, streaming, children } = this.props;
+    return (
+      <div ref={this.host} className="conv-turn" data-conv-turn={turnId}
+        data-conv-turn-last={last ? 'true' : 'false'} data-conv-streaming={streaming ? 'true' : 'false'}>
+        {children}
+      </div>
+    );
+  }
+}
+
 export const TurnGroup = React.memo(function TurnGroup({
   messages,
   mode,
@@ -283,12 +313,7 @@ export const TurnGroup = React.memo(function TurnGroup({
     ) : null;
 
   return (
-    <div
-      className="conv-turn"
-      data-conv-turn={messages[0]?.id ?? ''}
-      data-conv-turn-last={isLastTurn ? 'true' : 'false'}
-      data-conv-streaming={isStreaming ? 'true' : 'false'}
-    >
+    <TurnSurface turnId={messages[0]?.id ?? ''} last={isLastTurn} streaming={isStreaming}>
       {renderedRows.map((row, index) => (
         <MessageRow
           key={row.message.id}
@@ -314,7 +339,7 @@ export const TurnGroup = React.memo(function TurnGroup({
           onOpenMediaLightbox={onOpenMediaLightbox}
         />
       ))}
-    </div>
+    </TurnSurface>
   );
 }, areEqual);
 

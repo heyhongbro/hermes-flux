@@ -10419,6 +10419,12 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   padding: 0;
 }
 
+.hf-onboard-pass-eye[data-density="mobile"] {
+  width: 44px;
+  height: 44px;
+  right: 0;
+}
+
 .hf-onboard-pass-eye:hover {
   background: var(--card-hover);
   color: var(--foreground);
@@ -10474,48 +10480,31 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   }
 }
 
-/* ═══ Apple HIG Gateway Settings Geometry & Motion Utilities ═══ */
+/* ═══ Flux 2.0 Gateway Settings ═══ */
 .hf-gw-pane {
   container-type: inline-size;
   container-name: hf-gw-pane;
 }
 
-.hf-gw-grouped-card {
-  border-radius: var(--radius-window);
-  border: 1px solid var(--border-subtle);
-  background: var(--card);
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
-
 .hf-gw-row-shell {
-  transition: background-color 140ms ease, opacity 140ms ease;
-}
-
-.hf-gw-row-shell + .hf-gw-row-shell {
-  border-top: 1px solid var(--border-subtle);
+  transition: opacity var(--duration-enter) ease;
 }
 
 .hf-gw-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 16px;
 }
 
 .hf-gw-row-body {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 44px;
   display: flex;
   align-items: center;
   gap: 12px;
   text-align: left;
-  background: transparent;
-  border: none;
-  padding: 2px 0;
-  margin: 0;
-  color: inherit;
+  padding: 4px 0;
   cursor: pointer;
 }
 
@@ -10530,7 +10519,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   flex-shrink: 0;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -10543,7 +10532,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 }
 
 .hf-gw-squircle--connected {
-  color: var(--foreground);
+  color: var(--info);
   background: var(--card-active);
   border-color: var(--border);
 }
@@ -10583,18 +10572,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   flex-shrink: 0;
 }
 
-.hf-gw-switch-divider {
-  width: 1px;
-  height: 18px;
-  background: var(--border-subtle);
-  flex-shrink: 0;
-}
-
 @container hf-gw-pane (max-width: 500px) {
-  .hf-gw-row {
-    align-items: flex-start;
-  }
-
   .hf-gw-actions--desktop {
     flex-wrap: wrap;
     justify-content: flex-end;

@@ -575,7 +575,7 @@ export function BotManagerView({
   return (
     <div data-bot-manager="true" className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
       {status.status === 'uninitialized' || status.status === 'fetching_list' ? (
-        <div className="flex flex-1 flex-col gap-5 overflow-hidden px-6 py-5" aria-busy="true">
+        <div className="flex flex-1 flex-col gap-5 overflow-hidden py-5" aria-busy="true">
           <div className="flex items-center justify-between gap-4">
             <Skeleton className="h-7 w-44 rounded-card" />
             <Skeleton className="h-8 w-56 rounded-card" />
@@ -590,7 +590,7 @@ export function BotManagerView({
 
       {status.status === 'list_error' ? (
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-12 text-center"
+          className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto py-12 text-center"
           role="alert"
         >
           <p className="text-body font-semibold text-foreground">{t('bot.loadFailedTitle')}</p>
@@ -602,7 +602,7 @@ export function BotManagerView({
       ) : null}
 
       {isEmptyRoster ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-12 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto py-12 text-center">
           <BotIcon aria-hidden="true" className="size-7 text-muted-foreground" />
           <p className="text-body font-semibold text-foreground">{t('bot.emptyRoster')}</p>
           <p className="max-w-96 text-caption text-muted-foreground">{t('bot.emptyRosterHint')}</p>
@@ -713,7 +713,7 @@ export function BotManagerView({
             {/* Bar 1 · 极简返回栏（仅留返回上一级） */}
             <div
               data-bot-studio-topbar="true"
-              className="flex h-11 shrink-0 items-center justify-between px-6"
+              className="flex h-11 shrink-0 items-center justify-between"
             >
               <Button
                 type="button"
@@ -736,7 +736,7 @@ export function BotManagerView({
 
             {showDetailError && status.status === 'detail_error' ? (
               <div
-                className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-6 py-12 text-center"
+                className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto py-12 text-center"
                 role="alert"
               >
                 <p className="text-body font-semibold text-foreground">{t('bot.loadFailed')}</p>
@@ -754,7 +754,7 @@ export function BotManagerView({
             ) : null}
 
             {showDetailLoading ? (
-              <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" aria-busy="true">
+              <div className="flex flex-1 flex-col gap-5 overflow-y-auto py-5" aria-busy="true">
                 <div className="flex items-center gap-4">
                   <Skeleton className="size-8 shrink-0 rounded-full" />
                   <div className="flex flex-1 flex-col gap-2">
@@ -789,7 +789,7 @@ export function BotManagerView({
                     selectTab(nextTab);
                     window.requestAnimationFrame(() => tabBtnRefs.current.get(nextTab)?.focus());
                   }}
-                  className="relative flex shrink-0 items-center gap-5 border-b border-border-subtle px-6"
+                  className="relative flex shrink-0 items-center gap-5 border-b border-border-subtle"
                 >
                   {tabLine ? (
                     <span
@@ -845,7 +845,7 @@ export function BotManagerView({
                     data-bot-tabpanel="basic"
                     className={
                       activeTab === 'basic'
-                        ? 'animate-panel-enter scrollbar-thin flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pb-20 pt-5'
+                        ? 'animate-panel-enter scrollbar-thin flex min-h-0 flex-1 flex-col gap-6 tall:gap-8 taller:gap-10 overflow-y-auto pb-20 pt-5'
                         : 'hidden'
                     }
                   >
@@ -1007,7 +1007,7 @@ export function BotManagerView({
                     data-settings-anchor="bot-soul"
                     className={
                       activeTab === 'soul'
-                        ? `animate-panel-enter flex min-h-0 flex-1 flex-col px-6 pt-4 ${
+                        ? `animate-panel-enter flex min-h-0 flex-1 flex-col pt-4 ${
                             dirty || showSaving ? 'pb-20' : 'pb-5'
                           }`
                         : 'hidden'
@@ -1118,7 +1118,7 @@ export function BotManagerView({
                     data-bot-tabpanel="toolsets"
                     className={
                       activeTab === 'toolsets'
-                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-4'
+                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden pt-4'
                         : 'hidden'
                     }
                   >
@@ -1164,7 +1164,7 @@ export function BotManagerView({
                     data-bot-tabpanel="skills"
                     className={
                       activeTab === 'skills'
-                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-4'
+                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden pt-4'
                         : 'hidden'
                     }
                   >
@@ -1228,7 +1228,7 @@ export function BotManagerView({
                     data-bot-tabpanel="mcp"
                     className={
                       activeTab === 'mcp'
-                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden px-6 pt-4'
+                        ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden pt-4'
                         : 'hidden'
                     }
                   >
@@ -1353,7 +1353,7 @@ export function BotManagerView({
                 </div>
 
                 {/* 底部悬浮胶囊保存条：仅存在草稿或保存中浮起，干净态平滑收起且按钮禁用 */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-6">
+                <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
                   <div
                     role="status"
                     data-bot-save-dock="true"

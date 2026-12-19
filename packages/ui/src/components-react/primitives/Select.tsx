@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronDown, ChevronsUpDown } from 'lucide-react';
 import type { VariantProps } from 'class-variance-authority';
+import { fluxSurface } from '../../tokens/flux.js';
 import { cn } from '../../lib/utils.js';
 import { selectTriggerVariants } from '../patterns/selectTrigger.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './Dialog.js';
@@ -52,6 +53,8 @@ export interface SelectProps extends VariantProps<typeof selectTriggerVariants> 
   renderValue?: (value: string, current: SelectOption | null) => React.ReactNode;
   /** 下拉面板宽度类，默认 w-72。 */
   contentClassName?: string;
+  /** Carry the local Flux palette through the desktop menu portal. */
+  menuTheme?: string;
   /** 下拉菜单水平对齐方向（靠右顶栏建议用 end）。 */
   align?: 'start' | 'center' | 'end';
   /** 触发器右侧指示图标：chevron（单向箭头）或 chevrons（双向切换箭头，Linear 风格）。 */
@@ -79,6 +82,7 @@ export function Select({
   renderOption,
   renderValue,
   contentClassName,
+  menuTheme,
   align = 'start',
   indicator = 'chevron',
   presentation = 'auto',
@@ -204,7 +208,7 @@ export function Select({
         {triggerButton}
       </MenuTrigger>
       {/* 下拉经 Radix Portal 挂到 body，用语义档位 z-menu 高于设置弹窗宿主 */}
-      <MenuContent align={align} className={cn('z-menu max-h-64 overflow-y-auto', contentClassName ?? 'w-72')}>
+      <MenuContent align={align} style={menuTheme ? fluxSurface(menuTheme, 'desktop') : undefined} className={cn('z-menu max-h-64 overflow-y-auto', contentClassName ?? 'w-72')}>
         <MenuRadioGroup
           className="flex flex-col gap-1"
           value={value}

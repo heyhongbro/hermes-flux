@@ -27,6 +27,7 @@ export type StreamRowKind =
   | 'other';
 
 export interface StreamRowProps {
+  disclosureId?: string;
   kind: StreamRowKind;
   presentation?: 'standard' | 'trace';
   label: string;
@@ -147,6 +148,7 @@ function ExpandChevron({ prefix }: { prefix: string }): React.ReactElement {
 }
 
 export function StreamRow({
+  disclosureId,
   kind,
   presentation = 'standard',
   label,
@@ -177,7 +179,7 @@ export function StreamRow({
   );
 
   const rowNode = expandable ? (
-    <details className={prefix} data-kind={kind} data-status={status} data-expandable="true">
+    <details className={prefix} data-kind={kind} data-status={status} data-expandable="true" data-tool-id={disclosureId}>
       <summary className={prefix + '__summary'}>{summary}</summary>
       {children}
     </details>

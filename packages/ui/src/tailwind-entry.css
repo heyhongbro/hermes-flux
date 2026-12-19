@@ -13,6 +13,8 @@
 @import "./styles/constellation.css";
 @import "./styles/automation.css";
 @import "./styles/trace.css";
+@import "./styles/appearance.css";
+@import "./styles/workspace.css";
 
 /* 只扫 React 组件目录。
    设计意图(Why)：Tailwind v4 默认自动检测会扫全仓，把 docs/prototypes 里的任意值 class

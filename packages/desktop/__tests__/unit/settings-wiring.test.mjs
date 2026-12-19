@@ -36,6 +36,7 @@ const source = [
 const leftRailDomain = fs.existsSync(LEFTRAIL_DOMAIN) ? fs.readFileSync(LEFTRAIL_DOMAIN, 'utf8') : '';
 const controller = fs.readFileSync(CONTROLLER, 'utf8');
 const settingsUi = [
+  fs.readFileSync(path.join(path.dirname(SETTINGS_UI), 'AppearanceSettingsPanel.tsx'), 'utf8'),
   fs.readFileSync(SETTINGS_UI, 'utf8'),
   fs.existsSync(GENERAL_UI) ? fs.readFileSync(GENERAL_UI, 'utf8') : '',
 ].join('\n');

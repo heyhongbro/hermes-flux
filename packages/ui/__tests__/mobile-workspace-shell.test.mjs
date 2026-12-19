@@ -1209,7 +1209,12 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     snapshot.settingsSubpage = 'appearance';
     view.rerender();
     findAll(view.tree, (n) => typeof n.props?.['data-segmented-value'] === 'string').forEach((b) => b.props.onClick());
-    findAll(view.tree, (n) => n.props?.className === 'm-settings-chip-btn').forEach((b) => b.props.onClick());
+    const themeChoices = findAll(view.tree, n => n.type === 'button' && n.props?.['data-appearance-opt']);
+    assert.deepEqual(themeChoices.map(n=>n.props['data-appearance-opt']), ['dark','light','system']);
+    themeChoices.forEach(b=>b.props.onClick());
+    const motions = findAll(view.tree, n => n.type === 'button' && n.props?.['data-activity-variant']);
+    assert.equal(motions.length, 3);
+    motions.forEach(b=>b.props.onClick());
     snapshot.settingsSubpage = 'gateway';
     view.rerender();
     findAll(view.tree, (n) => n.props?.className === 'm-settings-card m-settings-card--form')
@@ -3563,7 +3568,12 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     sSnapshot = { ...sSnapshot, locale: 'zh' };
     setView.rerender();
     findAll(setView.tree, (n) => typeof n.props?.['data-segmented-value'] === 'string').forEach((b) => b.props.onClick());
-    findAll(setView.tree, (n) => n.props?.className === 'm-settings-chip-btn').forEach((b) => b.props.onClick());
+    const themeChoices = findAll(setView.tree, n => n.type === 'button' && n.props?.['data-appearance-opt']);
+    assert.deepEqual(themeChoices.map(n=>n.props['data-appearance-opt']), ['dark','light','system']);
+    themeChoices.forEach(b=>b.props.onClick());
+    const motions = findAll(setView.tree, n => n.type === 'button' && n.props?.['data-activity-variant']);
+    assert.equal(motions.length, 3);
+    motions.forEach(b=>b.props.onClick());
     findAll(setView.tree, (n) => n.props?.['data-testid'] === 'mobile-settings-back')[0]?.props.onClick();
     assert.ok(log.some(([k, v]) => k === 'onSetAppearancePreference' && v === 'dark'));
     assert.ok(log.some(([k]) => k === 'settings.onFontPrefsChange'));

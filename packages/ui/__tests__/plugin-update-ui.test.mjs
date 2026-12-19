@@ -75,7 +75,7 @@ test('design system architectural invariants: no GatewayPluginUpdateCard, ::afte
   assert.match(desktopCss, /\.flux-floating-toast[\s\S]*width:\s*max-content/, 'toast must not shrink inside flex/viewport');
 });
 
-test('GatewayManageSubpage renders native plugin update section for Direct and Relay gateways using size=xs Button without density=mobile override', () => {
+test('GatewayManageSubpage renders native plugin update section for Direct and Relay gateways with mobile touch targets', () => {
   const gw = makeDirectGatewayWithUpdate('available');
   const html = renderToStaticMarkup(
     React.createElement(GatewayManageSubpage, {
@@ -97,10 +97,10 @@ test('GatewayManageSubpage renders native plugin update section for Direct and R
   assert.match(html, /a1b2c3d/, '40-char SHA must render as 7-char short SHA');
   assert.doesNotMatch(html, /va1b2c3d/, 'must never prefix commit SHAs with v');
 
-  // Verify no data-density="mobile" on compact size="xs" buttons inside embedded settings panel
   const updateBtnMatch = html.match(/<button[^>]*data-testid="gateway-plugin-update-btn"[^>]*>/);
   assert.ok(updateBtnMatch, 'must render update button');
-  assert.doesNotMatch(updateBtnMatch[0], /data-density="mobile"/, 'compact embedded panel button must stay visual 32px without data-density="mobile"');
+  assert.match(updateBtnMatch[0], /data-density="mobile"/);
+  assert.match(updateBtnMatch[0], /min-h-11/);
 
   // Verify consent modal, manual migration strip, and restart_manual_required strip
   const consentHtml = renderToStaticMarkup(

@@ -56,6 +56,7 @@ import {
   loadActivityIndicatorVariant, saveActivityIndicatorVariant, resolveActivityIndicatorVariant,
   type ActivityIndicatorVariant, setLocale, type FontPreferences,
   formatLeftRailTime,
+  replaceToolMarkup,
 } from '@hermes-flux/ui';
 import { createToolPatchQueue, revealMobileTraceContainers } from './toolPatchQueue.js';
 import { resolveColdStartFocus } from './coldStartFocus.js';
@@ -408,7 +409,7 @@ const toolPatchQueue = createToolPatchQueue({
     if (!shouldPatchStreamingTools({ isStreamingActive: isStreamingActiveForCurrentSession(), activeStreamingMessageId, messageId })) return true;
     const el = document.getElementById(`msg-tools-${messageId}`);
     if (!el) return false;
-    el.innerHTML = html;
+    replaceToolMarkup(el, html);
     revealMobileTraceContainers(el, html);
     return true;
   },

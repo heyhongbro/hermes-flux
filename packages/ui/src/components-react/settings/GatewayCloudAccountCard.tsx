@@ -17,7 +17,7 @@ export interface GatewayCloudAccountCardProps {
 }
 
 /**
- * Cloud account status / compact banner embedded at the top of Gateway Settings.
+ * Cloud account status below the unified gateway list.
  * - Signed out: single-row summary + compact Sign in / Register CTA on the right.
  * - Signed in: shows email + synced gateway summary + Devices / Sync / Logout (no plan, quota, or URL).
  */
@@ -31,23 +31,24 @@ export function GatewayCloudAccountCard({
   onOpenDevices,
   onLogout,
 }: GatewayCloudAccountCardProps): React.ReactElement {
+  const density = mobileSheet ? 'mobile' : 'desktop';
   const [logoutOpen, setLogoutOpen] = React.useState(false);
   const [busyLogout, setBusyLogout] = React.useState(false);
 
   if (relayAccount?.status === 'idle') {
     return (
       <div
-        className="hf-gw-cloud-card flex items-center gap-3 rounded-window border border-border-subtle bg-card px-4 py-3 shadow-card"
+        className="hf-gw-cloud-card flex items-center gap-3"
         data-testid="gateway-cloud-checking-card"
       >
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-card badge-tint-cloud">
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-panel badge-tint-cloud">
           <Cloud size={17} aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="text-body font-semibold text-foreground truncate">
             {t('settings.gatewayCloudPitchTitle')}
           </span>
-          <span className="inline-flex items-center gap-2 text-caption text-muted-foreground">
+          <span className="inline-flex items-center gap-2 text-aux text-muted-foreground">
             <RefreshCw size={12} className="shrink-0 animate-spin" aria-hidden="true" />
             <span>{t('settings.gatewayCloudCheckingStatus')}</span>
           </span>
@@ -61,18 +62,18 @@ export function GatewayCloudAccountCard({
   if (!signedIn) {
     return (
       <div
-        className="hf-gw-cloud-card flex flex-col gap-3 rounded-window border border-border-subtle bg-card px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between"
+        className="hf-gw-cloud-card flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
         data-testid="gateway-cloud-pitch-card"
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-card badge-tint-cloud">
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-panel badge-tint-cloud">
             <Cloud size={17} aria-hidden="true" />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="text-body font-semibold text-foreground truncate">
               {t('settings.gatewayCloudPitchTitle')}
             </span>
-            <span className="text-caption text-muted-foreground">
+            <span className="text-aux text-muted-foreground">
               {t('settings.gatewayCloudPitchCompact')}
             </span>
             {relayAccount?.error ? (
@@ -83,6 +84,7 @@ export function GatewayCloudAccountCard({
           </div>
         </div>
         <Button
+          density={density}
           type="button"
           variant="default"
           size="sm"
@@ -103,21 +105,18 @@ export function GatewayCloudAccountCard({
 
   return (
     <div
-      className="hf-gw-cloud-card flex flex-col gap-3 rounded-window border border-border-subtle bg-card px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between"
+      className="hf-gw-cloud-card flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
       data-testid="gateway-cloud-signedin-card"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-card badge-tint-cloud">
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-panel badge-tint-cloud">
           <Cloud size={17} aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="text-micro text-muted-foreground">
-            {t('settings.gatewayCloudAccountEyebrow')}
-          </span>
           <span className="truncate text-body font-semibold text-foreground" data-testid="gateway-cloud-email">
             {relayAccount?.email}
           </span>
-          <span className="text-caption text-muted-foreground tabular-nums" data-testid="gateway-cloud-summary">
+          <span className="text-aux text-muted-foreground tabular-nums" data-testid="gateway-cloud-summary">
             {t('settings.gatewayCloudSignedInSummary', {
               count: String(syncedGatewayCount),
               online: String(onlineRelayCount),
@@ -133,6 +132,7 @@ export function GatewayCloudAccountCard({
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:justify-end sm:pt-0">
         <Button
+          density={density}
           type="button"
           variant="outline"
           size="xs"
@@ -145,6 +145,7 @@ export function GatewayCloudAccountCard({
         </Button>
         <div className="flex items-center gap-2">
           <Button
+            density={density}
             type="button"
             variant="outline"
             size="xs"
@@ -161,6 +162,7 @@ export function GatewayCloudAccountCard({
             <span>{t('settings.relayRefreshBtn')}</span>
           </Button>
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size="xs"
@@ -190,6 +192,7 @@ export function GatewayCloudAccountCard({
         footer={
           <>
             <Button
+              density={density}
               type="button"
               variant="ghost"
               size="sm"
@@ -199,6 +202,7 @@ export function GatewayCloudAccountCard({
               {t('settings.cancel')}
             </Button>
             <Button
+              density={density}
               type="button"
               variant="destructive"
               size="sm"

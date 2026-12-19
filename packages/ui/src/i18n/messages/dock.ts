@@ -63,10 +63,10 @@ export const zhDock = {
   'dock.noticeClose': '关闭提示',
 
   // Tool Packages
-  'tool.executingSummary': 'Running ({running}/{total}) · {completed} completed',
-  'tool.completedWithFailed': '{completed} executed · {failed} failed',
-  'tool.completedAll': '{completed} executed',
-  'tool.packageTitle': 'Tool Executions ({count})',
+  'tool.executingSummary': '执行中 {running}/{total} · 已完成 {completed}',
+  'tool.completedWithFailed': '已完成 {completed} · 失败 {failed}',
+  'tool.completedAll': '已完成 {completed}',
+  'tool.packageTitle': '工具调用 · {count}',
   'tool.collapse': '收起 ▴',
   'tool.expand': '展开 ▾',
   // 工具名保持英文技术术语：它们是命令标识而不是自然语言，翻译后反而丢失可检索性

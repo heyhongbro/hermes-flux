@@ -5,7 +5,7 @@ import type { FluxDensity } from '../../tokens/flux.js';
 import { DEFAULT_FOLLOW_UP_MODE } from '../../tokens/followUpMode.js';
 import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
-import { SettingGroup, SettingRow, SettingSection } from './SettingRow.js';
+import { SettingGroup, SettingRow, SettingSection, settingsStack } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { PrivacyDiagnosticsPanel } from './PrivacyDiagnosticsPanel.js';
 import type { SettingsActions, SettingsSnapshot } from './settingsModel.js';
@@ -68,7 +68,7 @@ export function GeneralSettingsPanel({
     />
   );
   return (
-    <div data-general-settings={density} className={mobile ? 'flex flex-col gap-6 px-2 pt-2' : 'flex flex-col gap-6 tall:gap-8 taller:gap-10'}>
+    <div data-general-settings={density} className={settingsStack(density)}>
       <SettingSection anchorId="language" className="gap-3">
         <SettingsSectionHeading density={density} title={t(mobile ? 'mobile.settings.language' : 'settings.languageTitle')}
           action={mobile ? undefined : language} />

@@ -73,8 +73,8 @@ export function CronJobCard({
         }
       }}
       className={cn(
-        'group box-border flex w-full cursor-pointer flex-col gap-1 border-b border-border-subtle text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
-        isMobile ? 'min-h-14 px-4 py-3' : 'px-3 py-2',
+        'flux-job group box-border flex w-full cursor-pointer flex-col gap-2 rounded-panel text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+        isMobile ? 'min-h-14 px-3 py-4' : 'px-3 py-3',
         selected ? 'bg-card-active' : 'hover:bg-card-hover',
       )}
     >
@@ -161,7 +161,7 @@ export function CronJobCard({
       </div>
 
       {/* 第二行：故障优先 / 频率 + 倒计时 + Bot 标签 */}
-      <div className="flex min-w-0 items-center justify-between gap-2 pl-4 text-caption">
+      <div className="flex min-w-0 items-center justify-between gap-2 pl-4 text-aux">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {isErrorState ? (
             <span className="inline-flex min-w-0 items-center gap-1 text-destructive">
@@ -182,7 +182,7 @@ export function CronJobCard({
         </div>
 
         <span
-          className="inline-flex max-w-28 shrink-0 items-center gap-1 text-micro text-secondary-foreground"
+          className="inline-flex max-w-28 shrink-0 items-center gap-1 text-caption text-secondary-foreground"
           data-testid={isMobile ? 'mobile-cron-profile-pill' : 'cron-job-profile-pill'}
           title={profileLabel}
         >

@@ -873,26 +873,23 @@ async function createSeededGatewayNode(opts = {}) {
             replyOk({ ok: true, protocol: 'hermes-gateway-v1' });
             break;
           case 'profiles.list':
-            replyOk({
-              install_id: installId,
-              profiles: [
-                {
-                  name: 'default',
-                  display_name: 'Hermes Preview',
-                  is_default: true,
-                  model: activeModel,
-                  has_avatar: true,
-                },
-                {
-                  name: 'architect',
-                  display_name: '架构师 · Architect',
-                  is_default: false,
-                  model: 'claude-sonnet-4-5',
-                  has_avatar: true,
-                },
-              ],
-            });
+            replyOk({ install_id: installId, profiles: [
+              { name: 'default', display_name: 'Hermes Preview', is_default: true, model: activeModel, has_avatar: true },
+              { name: 'architect', display_name: '架构师 · Architect', is_default: false, model: 'claude-sonnet-4-5', has_avatar: true },
+            ] });
             break;
+          case 'profiles.describe': {
+            const architect = params.name === 'architect';
+            replyOk(architect || params.name === 'default' ? {
+              name: params.name,
+              description: architect ? '架构评审与技术方案' : '工作区助手',
+              soul: 'Read project context before suggesting changes.',
+              model: architect ? { provider: 'anthropic', default: 'claude-sonnet-4-5' } : { provider: activeProvider, default: activeModel },
+              toolsets: [{ name: 'file', label: 'Files', enabled: true, tool_count: 3 }],
+              skills: [], mcp_servers: [],
+            } : {});
+            break;
+          }
           case 'profiles.get_asset':
             replyOk({
               found: true,

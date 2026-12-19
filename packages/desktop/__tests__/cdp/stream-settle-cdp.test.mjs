@@ -197,6 +197,13 @@ test('流式收口：工具包唯一性与占位高度漂移的真实 Blink 验�
     assert.equal(r.patchNodeSurvived, false, '直写残留节点必须随旧外壳一起卸载，不得残留到收口态');
   });
 
+  for (const scenario of ['__desktopDetails', '__mobileDetails']) {
+    await t.test(scenario + ' keeps only the inspected call open across merged assistant rows', async () => {
+      const result = await runScenario(scenario);
+      assert.deepEqual(result, { count: 1, open: true, first: false });
+    });
+  }
+
   await t.test('2. 同 key 外壳对照实验：证明上述断言真的能杀死重复节点回归', async () => {
     const r = await runScenario('__runLegacySwap');
     assert.equal(r.shellFound, true, '对照外壳必须挂载');

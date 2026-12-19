@@ -21,6 +21,9 @@
 - **1. Talk is cheap. Prove it works. (`T0`–`T2` required / `T3` N/A)**:
   - Before (Red) / Minimal Proof:
   - After (Green):
+  <!-- Flux P3.4–P6 · 7 initial workspace failures plus 2 and 3 follow-up regressions → targeted checks green. Streaming disclosure 6/7 → 7/7. Cross-row desktop and phone merge 2 failing CDP scenarios → both passing. Mobile BOT chat 32px → 44px. Desktop 1024px chat with both rails 245px → 320px. Desktop and mobile CDP 13 passed, 0 skipped. -->
+  <!-- Flux P3.2 · appearance-settings-shared 0/7 → 7/7, keyboard + system font localization 8/9 → 9/9. Font writes 0/2 → 2/2 with partial storage failure. Desktop and mobile CDP 2/2. -->
+  <!-- Flux P3.3 · gateway-settings-layout 0/4 → 4/4, mobile password controls and long endpoints 4/6 → 6/6. Settings / onboarding 238 passed. Desktop settings and mobile bridge CDP 2/2. -->
   <!-- Flux P3.1 spacing · General group and shared gutter assertions 94/96 → 96/96. Chromium 1440×900 group gap 20 → 32px, row spacing 8 → 20px. -->
   <!-- Flux P3.1 · general-settings-shared.test.mjs 1/8 → 8/8. Dialog surface default and opt-in 8/9 → 9/9. Search by visible headings 9/10 → 10/10. -->
   <!-- Flux P0–P2 · flux-design-system.test.mjs 0/6 → 6/6. Chromium 390px tool action truncated → 1360/390/320px PASS via npm run verify:flux-gallery. -->

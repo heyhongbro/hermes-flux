@@ -253,3 +253,4 @@ export * from './motion/index.js';
 
 export * from './tokens/flux.js';
 export * from './components-react/conversation/ConversationTrace.js';
+export { replaceToolMarkup } from './components-react/conversation/toolDisclosure.js';

@@ -349,6 +349,7 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
   ]) {
     const trigMatch = html.match(new RegExp(`<button[^>]*id="${triggerId}"[^>]*>[\\s\\S]*?<\\/button>`));
     assert.ok(trigMatch, `必须渲染 ${triggerId}`);
+    assert.match(trigMatch[0], /data-rail-count="\d+"/);
     const titleIdx = trigMatch[0].indexOf(`>${label}<`);
     const chevronIdx = trigMatch[0].indexOf('flux-grouped-section__chevron');
     assert.ok(titleIdx > -1 && chevronIdx > titleIdx, `${triggerId} 箭头必须挪到标题右侧`);

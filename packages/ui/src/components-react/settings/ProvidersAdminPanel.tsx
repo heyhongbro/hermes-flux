@@ -1,4 +1,7 @@
 import * as React from 'react';
+import { ProviderVendorIcon } from '../patterns/ModelSelector.js';
+import { settingSectionGap, settingRowsGap } from './SettingRow.js';
+import type { FluxDensity } from '../../tokens/flux.js';
 import { Plus } from 'lucide-react';
 import {
   beginAttachFlow,
@@ -136,6 +139,7 @@ export function dispatchAgentBindingToggle(
  */
 export function AgentBindingGrid({
   view,
+  density = 'desktop',
   bots,
   busy,
   attachFlow,
@@ -147,6 +151,7 @@ export function AgentBindingGrid({
   onCancelAttach,
 }: {
   view: ProviderView;
+  density?: FluxDensity;
   bots: readonly SettingsBotRow[];
   busy: boolean;
   attachFlow: ProviderAttachFlow | null;
@@ -212,7 +217,7 @@ export function AgentBindingGrid({
     : null;
 
   return (
-    <div className="mt-3 flex flex-col gap-2 pt-3">
+    <div className="flux-provider-bindings flex min-w-0 flex-col gap-2">
       <BotAvatarGrid>
         {view.agents.map((agent) => {
           const bot = bots.find((item) => item.profile === agent.profile);
@@ -253,6 +258,7 @@ export function AgentBindingGrid({
               className={isAttachTarget && !attachBusy ? 'rounded-card ring-1 ring-border-strong' : undefined}
             >
               <BotAvatarToggle
+                fluidLabel={density === 'desktop'}
                 profile={agent.profile}
                 displayName={agent.displayName}
                 avatar={bot?.avatar}
@@ -294,6 +300,7 @@ export function AgentBindingGrid({
           >
             <div className="flex flex-wrap items-center gap-2">
               <Input
+                density={density}
                 type="password"
                 autoComplete="off"
                 data-testid="provider-attach-key-input"
@@ -305,6 +312,7 @@ export function AgentBindingGrid({
                 className="w-56 font-code"
               />
               <Button
+                density={density}
                 size="xs"
                 type="button"
                 data-testid="provider-attach-save-btn"
@@ -314,6 +322,7 @@ export function AgentBindingGrid({
                 {t('settings.providerAttachSaveAndEnable')}
               </Button>
               <Button
+                density={density}
                 variant="ghost"
                 size="xs"
                 type="button"
@@ -385,6 +394,7 @@ function ProviderRow({
   onDelete: () => void;
   onLogout: () => void;
 }): React.ReactElement {
+  const density = modelsOpensDialog ? 'desktop' : 'mobile';
   const isSubscription = view.kind === 'subscription';
   const detail = describeDetail(view);
   const hasActive = view.agents.some((agent) => agent.state === 'active');
@@ -412,16 +422,20 @@ function ProviderRow({
       bordered={false}
       specular={false}
       interactive
-      className="sm:-mx-3 flex flex-col"
+      className="flux-provider-row sm:-mx-3 flex flex-col gap-3"
+      data-density={density}
       data-provider-key={view.key}
     >
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <AvailabilityDot availability={view.availability} />
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="flux-resource-icon">
+            <ProviderVendorIcon providerSlug={view.id} providerName={view.name} size={20} />
+            <AvailabilityDot availability={view.availability} />
+          </span>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 truncate text-body font-medium text-foreground">{view.name}</span>
-              <span className="shrink-0 rounded-inner bg-popover px-1 text-micro text-muted-foreground">
+              <span className="min-w-0 truncate text-section font-semibold text-foreground">{view.name}</span>
+              <span className="shrink-0 rounded-inner bg-secondary px-2 py-1 text-caption text-muted-foreground">
                 {isSubscription ? t('settings.providerKindSubscription') : t('settings.providerKindCustom')}
               </span>
               {modelLabel ? (
@@ -449,6 +463,7 @@ function ProviderRow({
           <Tooltip content={t('settings.providerNoModels')} placement="bottom" disabled={view.models.length > 0}>
             <span className="inline-flex">
               <Button
+                density={density}
                 variant="ghost"
                 size="xs"
                 type="button"
@@ -463,6 +478,7 @@ function ProviderRow({
           </Tooltip>
           {isSubscription ? (
             <Button
+              density={density}
               variant="ghost"
               size="xs"
               type="button"
@@ -475,6 +491,7 @@ function ProviderRow({
           ) : (
             <>
               <Button
+                density={density}
                 variant="ghost"
                 size="xs"
                 type="button"
@@ -487,6 +504,7 @@ function ProviderRow({
               <Tooltip content={t('settings.providerDeleteBlockedShort')} placement="bottom" disabled={!hasActive}>
                 <span className="inline-flex">
                   <Button
+                    density={density}
                     variant="ghost"
                     size="xs"
                     type="button"
@@ -504,6 +522,7 @@ function ProviderRow({
       </div>
 
       <AgentBindingGrid
+        density={density}
         view={view}
         bots={bots}
         busy={busy || pending}
@@ -588,6 +607,7 @@ export function ProvidersAdminPanel({
   };
 }): React.ReactElement {
   const isMobileShell = Boolean(mobileShell);
+  const density = isMobileShell ? 'mobile' : 'desktop';
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<{ row: CustomEndpointRow; profiles: string[] } | null>(null);
   const [modelsProviderKey, setModelsProviderKey] = React.useState<string | null>(null);
@@ -939,12 +959,14 @@ export function ProvidersAdminPanel({
   }
 
   return (
-    <div className={cn('flex flex-col gap-4', isMobileShell && navDir === 'pop' && 'hf-nav-pop')}>
-      <section>
+    <div className={cn('flux-providers flex flex-col gap-4', isMobileShell && navDir === 'pop' && 'hf-nav-pop')}>
+      <section className={cn('flex flex-col', settingSectionGap(density))}>
         <SettingsSectionHeading
+          density={density}
+          meta={views?.length ? <span className="text-aux tabular-nums">{views.length}</span> : undefined}
           title={t('settings.providersTitle')}
           action={
-            <Button variant="outline" size="xs" type="button" data-testid="provider-add-btn" onClick={openAdd}>
+            <Button density={density} variant="outline" size="xs" type="button" data-testid="provider-add-btn" onClick={openAdd}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.providerAdd')}
             </Button>
@@ -967,7 +989,7 @@ export function ProvidersAdminPanel({
           emptyLabel={t('settings.providersEmpty')}
         >
           {(rows) => (
-            <div className="flex flex-col gap-2">
+            <div className={cn('flex flex-col', settingRowsGap(density) ?? 'gap-5')}>
               {rows.map((view) => {
                 const rowAttachFlow = activeFlow?.providerKey === view.key ? activeFlow : null;
                 const pending =

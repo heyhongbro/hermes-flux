@@ -39,7 +39,7 @@ export function SettingRow({
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
   htmlFor?: string;
   /**
    * 控件不是原生表单元素（如 Radix Switch 渲染为 button）时的整行激活回调。
@@ -171,17 +171,28 @@ export function SettingInset({
   );
 }
 
+export function settingsStack(density: FluxDensity): string {
+  return density === 'mobile' ? 'flex flex-col gap-6 px-2 pt-2' : 'flex flex-col gap-6 tall:gap-8 taller:gap-10';
+}
+
+export function settingSectionGap(density: FluxDensity): string {
+  return density === 'desktop' ? 'gap-3 tall:gap-4' : 'gap-2';
+}
+
+export function settingRowsGap(density: FluxDensity): string | undefined {
+  return density === 'desktop' ? 'gap-4 tall:gap-5 taller:gap-6' : undefined;
+}
+
 /** 2.0 偏好分组。桌面让行与行之间产生留白，移动端沿用行内触控高度。 */
 export function SettingGroup({ title, density, children }: {
   title: string;
   density: FluxDensity;
   children: React.ReactNode;
 }): React.ReactElement {
-  const desktop = density === 'desktop';
   return (
-    <SettingSection className={desktop ? 'gap-3 tall:gap-4' : 'gap-2'}>
+    <SettingSection className={settingSectionGap(density)}>
       <SettingsSectionHeading density={density} title={title} />
-      <SettingInset className={desktop ? 'gap-4 tall:gap-5 taller:gap-6' : undefined}>
+      <SettingInset className={settingRowsGap(density)}>
         {children}
       </SettingInset>
     </SettingSection>

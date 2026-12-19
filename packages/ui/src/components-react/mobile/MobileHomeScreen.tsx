@@ -18,7 +18,7 @@
 
 import * as React from 'react';
 import type { BackgroundWaitingSummary, GatewayConnectionPhase } from '@hermes-flux/core';
-import { Bot, CalendarClock, ChevronRight, Plus, Search, Settings } from 'lucide-react';
+import { Bot, CalendarClock, CheckCircle2, ChevronRight, Folder, MessagesSquare, Plus, Search, Settings, Users } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
@@ -160,7 +160,7 @@ function MobileContainerHeader({
       onPointerUp={clearTimer}
       onPointerCancel={clearTimer}
     >
-      <span className="m-section__title">{bucket.name}</span>
+      <span className="m-section__title"><Folder size={15} aria-hidden="true" />{bucket.name}</span>
       <span className="m-section__tail">
         <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
       </span>
@@ -474,6 +474,7 @@ export function MobileHomeScreen({
               >
                 <BotHubDotsIcon />
               </Button>
+              <span className="flux-mobile-heading">Hermes Flux</span>
 
               <div className="m-float-topbar__right m-no-swipe">
                 <Button
@@ -662,7 +663,7 @@ export function MobileHomeScreen({
             aria-expanded={botsSection.effectiveExpanded}
             onClick={() => onToggleSection('bots')}
           >
-            <span className="m-section__title">{t(botsSection.titleKey)}</span>
+            <span className="m-section__title"><Bot size={15} aria-hidden="true" />{t(botsSection.titleKey)}</span>
             <span className="m-section__tail">
               {botsSection.headerStatus ? (
                 <ActivityIndicator
@@ -751,7 +752,7 @@ export function MobileHomeScreen({
               aria-expanded={groupsSection.effectiveExpanded}
               onClick={() => onToggleSection('groups')}
             >
-              <span className="m-section__title">{t(groupsSection.titleKey)}</span>
+              <span className="m-section__title"><Users size={15} aria-hidden="true" />{t(groupsSection.titleKey)}</span>
               <span className="m-section__tail">
                 {groupsSection.headerStatus ? (
                   <ActivityIndicator
@@ -782,7 +783,7 @@ export function MobileHomeScreen({
             aria-expanded={sessionsSection.effectiveExpanded}
             onClick={() => onToggleSection('sessions')}
           >
-            <span className="m-section__title">{t(sessionsSection.titleKey)}</span>
+            <span className="m-section__title"><MessagesSquare size={15} aria-hidden="true" />{t(sessionsSection.titleKey)}</span>
             <span className="m-section__tail">
               <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
             </span>
@@ -815,7 +816,7 @@ export function MobileHomeScreen({
               aria-expanded={doneSection.effectiveExpanded}
               onClick={() => (onToggleDoneSection ?? (() => onToggleContainer?.('done')))()}
             >
-              <span className="m-section__title">{t(doneSection.titleKey)}</span>
+              <span className="m-section__title"><CheckCircle2 size={15} aria-hidden="true" />{t(doneSection.titleKey)}</span>
               <span className="m-section__tail">
                 <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
               </span>

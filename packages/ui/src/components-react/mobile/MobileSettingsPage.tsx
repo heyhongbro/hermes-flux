@@ -40,17 +40,14 @@ import {
   setProjectVisibility,
   type ConversationOrgPrefs,
 } from '../../tokens/conversationOrgPrefs.js';
-import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
-import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
-import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { EmptyState } from '../patterns/EmptyState.js';
-import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { fluxSurface } from '../../tokens/flux.js';
+import { AppearanceSettingsPanel } from '../settings/AppearanceSettingsPanel.js';
 import { GeneralSettingsPanel } from '../settings/GeneralSettingsPanel.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
@@ -94,34 +91,6 @@ const MOBILE_SKIN_LABEL_KEY: Record<
   light: 'mobile.settings.skinLight',
   system: 'mobile.settings.skinSystem',
 };
-
-const MOBILE_SKIN_OPTIONS: ReadonlyArray<{
-  id: MobileAppearancePreference;
-  labelKey: 'mobile.settings.skinDark' | 'mobile.settings.skinLight' | 'mobile.settings.skinSystem';
-}> = [
-  { id: 'dark', labelKey: MOBILE_SKIN_LABEL_KEY.dark },
-  { id: 'light', labelKey: MOBILE_SKIN_LABEL_KEY.light },
-  { id: 'system', labelKey: MOBILE_SKIN_LABEL_KEY.system },
-];
-
-const FONT_SIZE_OPTIONS: ReadonlyArray<{
-  id: FontPreferences['sizeScale'];
-  labelKey: 'settings.sizeSmall' | 'settings.sizeMedium' | 'settings.sizeLarge';
-}> = [
-  { id: 'small', labelKey: 'settings.sizeSmall' },
-  { id: 'medium', labelKey: 'settings.sizeMedium' },
-  { id: 'large', labelKey: 'settings.sizeLarge' },
-];
-
-const MOBILE_ACTIVITY_OPTIONS: ReadonlyArray<{
-  id: ActivityIndicatorVariant;
-  labelKey: I18nKey;
-  hintKey: I18nKey;
-}> = [
-  { id: 'surf-ribbon', labelKey: 'settings.activitySurfRibbon', hintKey: 'settings.activitySurfRibbonHint' },
-  { id: 'torus-mesh', labelKey: 'settings.activityTorusMesh', hintKey: 'settings.activityTorusMeshHint' },
-  { id: 'mobius-band', labelKey: 'settings.activityMobiusBand', hintKey: 'settings.activityMobiusBandHint' },
-];
 
 const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> = {
   general: 'mobile.settings.sectionGeneral',
@@ -402,83 +371,6 @@ export function MobileSettingsPage({
     </>
     );
   };
-
-  const renderAppearanceSubpage = (): React.ReactElement => (
-    <>
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.skinGroup')}</h2>
-        <SegmentedControl
-          density="mobile"
-          fullWidth
-          roleMode="radiogroup"
-          ariaLabel={t('mobile.settings.skinGroup')}
-          value={appearancePref}
-          onChange={onSetAppearancePreference}
-          options={MOBILE_SKIN_OPTIONS.map((opt) => ({
-            value: opt.id,
-            label: t(opt.labelKey),
-          }))}
-        />
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.fontSizeGroup')}</h2>
-        <SegmentedControl
-          density="mobile"
-          fullWidth
-          roleMode="radiogroup"
-          ariaLabel={t('mobile.settings.fontSizeGroup')}
-          value={snapshot.fontPrefs.sizeScale}
-          onChange={(sizeScale) =>
-            settingsActions.onFontPrefsChange({
-              ...snapshot.fontPrefs,
-              sizeScale,
-            })
-          }
-          options={FONT_SIZE_OPTIONS.map((opt) => ({
-            value: opt.id,
-            label: t(opt.labelKey),
-          }))}
-        />
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.activityGroup')}</h2>
-        <div className="m-settings-card m-settings-card--flush">
-          <div className="m-settings-activity-list" role="radiogroup" aria-label={t('mobile.settings.activityGroup')}>
-            {MOBILE_ACTIVITY_OPTIONS.map((opt) => {
-              const active = snapshot.activityVariant === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className="m-settings-chip-btn"
-                  data-active={active ? 'true' : 'false'}
-                  data-activity-variant={opt.id}
-                  onClick={() => settingsActions.onActivityVariantChange(opt.id)}
-                >
-                  <span
-                    className="activity-variant-preview m-settings-activity-preview"
-                    aria-hidden="true"
-                    data-activity-preview={opt.id}
-                  >
-                    <ActivityIndicator state="running" placement="inline" entityKind="session" variant={opt.id} />
-                  </span>
-                  <span className="m-settings-activity-text">
-                    <span className="m-settings-activity-title">{t(opt.labelKey)}</span>
-                    <span className="m-settings-activity-hint">{t(opt.hintKey)}</span>
-                  </span>
-                  {active ? <Check size={16} className="m-settings-activity-check" aria-hidden="true" /> : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-    </>
-  );
 
   const handleRenameProject = async (projectId: string): Promise<void> => {
     if (!settingsActions.onUpdateProject || projectBusy || !isSelectedSettingsGatewayConnected(snapshot)) {
@@ -875,7 +767,10 @@ export function MobileSettingsPage({
             onPreferencesChange={onSetConversationOrgPrefs} />
         );
       case 'appearance':
-        return renderAppearanceSubpage();
+        return (
+          <AppearanceSettingsPanel snapshot={snapshot} actions={settingsActions}
+            mobile={{preference: appearancePref, onChange: onSetAppearancePreference}} />
+        );
       case 'projects':
         return renderProjectsSubpage();
       case 'gateway':
@@ -899,7 +794,7 @@ export function MobileSettingsPage({
       className="m-settings-page m-no-swipe"
       data-flux-island=""
       data-open={open ? 'true' : 'false'}
-      style={subpage === 'general' ? fluxSurface(snapshot.theme, 'mobile') : undefined}
+      style={fluxSurface(snapshot.theme, 'mobile')}
       data-subpage={subpage || 'root'}
       aria-hidden={!open}
       role="dialog"
