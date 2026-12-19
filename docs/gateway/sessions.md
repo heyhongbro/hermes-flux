@@ -10,11 +10,11 @@
 | `session.archive` | `session_id` `session_key` `archived` `profile` | `archived` `session_key` | `packages/desktop/src/renderer/services/sessionOperationService.ts:672`<br>`packages/desktop/src/renderer/services/sessionOperationService.ts:675` | ✅ 0.22.5 |
 | `session.branch_whole` | `session_id` `profile` `name` `idempotency_key` | `session_id` `stored_session_id` `title` `parent` `message_count` `messages_omitted` `info` | `packages/core/src/session/handoffService.ts:91` | ✅ 0.22.5 |
 | `session.close` | `session_id` `profile` `reset_to_session_id` | `closed` `messages` | `packages/core/src/session/SessionLifecycleService.ts:171` | ✅ 0.22.5 |
-| `session.compress` | `session_id` `profile` `focus_topic` | `status` `removed` `before_messages` `after_messages` `before_tokens` `after_tokens` `summary` `usage` `info` `messages` `compressed` `lock_held` `message` `turn_isolation` `host_ack` | `packages/core/src/rpc/client.ts:1396`<br>`packages/core/src/session/interactiveService.ts:334` | Skipped: Context compression persistently rewrites session history and compaction nodes; explicitly skipped in offline probes and guarded by idle-guard unit tests and the contract allowlist. |
-| `session.context_breakdown` | `session_id` `profile` | `categories` `context_max` `context_percent` `context_used` `estimated_total` `context_estimated` `context_source` `model` `context_files` `prompt_cache` | `packages/core/src/rpc/client.ts:1385` | Skipped: Context breakdown requires session state with an active model; explicitly skipped in offline probes and guarded by the contract allowlist, Core parser, and status-bar component unit tests. |
+| `session.compress` | `session_id` `profile` `focus_topic` | `status` `removed` `before_messages` `after_messages` `before_tokens` `after_tokens` `summary` `usage` `info` `messages` `compressed` `lock_held` `message` `turn_isolation` `host_ack` | `packages/core/src/rpc/client.ts:1398`<br>`packages/core/src/session/interactiveService.ts:334` | Skipped: Context compression persistently rewrites session history and compaction nodes; explicitly skipped in offline probes and guarded by idle-guard unit tests and the contract allowlist. |
+| `session.context_breakdown` | `session_id` `profile` | `categories` `context_max` `context_percent` `context_used` `estimated_total` `context_estimated` `context_source` `model` `context_files` `prompt_cache` | `packages/core/src/rpc/client.ts:1387` | Skipped: Context breakdown requires session state with an active model; explicitly skipped in offline probes and guarded by the contract allowlist, Core parser, and status-bar component unit tests. |
 | `session.create` | `profile` `cols` `source` `cwd` `cwd_explicit` `messages` `parent_session_id` `title` `model` `provider` `reasoning_effort` `fast` `service_tier` `close_on_disconnect` `hidden` `room_plumbing` `follow_profile_config` `idempotency_key` `request_id` `row_cwd` `project_id` `base_url` `api_key` `toolsets` `reasoning` `max_turns` `ignore_rules` `yolo` `safe_mode` `ignore_user_config` `skills` `checkpoints` `accept_hooks` `pass_session_id` `editor` `run_budget` `verbose` `client_env` `client` | `session_id` `stored_session_id` `message_count` `messages` `info` | `packages/core/src/profile/profileService.ts:415`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:57`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:62`<br>`packages/desktop/src/renderer/services/sessionCreatePayload.ts:69` | ✅ 0.22.5 |
 | `session.delete` | `session_id` `profile` | `deleted` | `packages/core/src/session/SessionLifecycleService.ts:203`<br>`packages/core/src/session/SessionLifecycleService.ts:213` | ✅ 0.22.5 |
-| `session.events.since` | `session_id` `profile` `last_seen` `replay_epoch` `last_sequence` | `events` `latest_seq` `truncated` `count` `epoch` `open_requests` | `packages/core/src/rpc/client.ts:1236` | Skipped: 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护 |
+| `session.events.since` | `session_id` `profile` `last_seen` `replay_epoch` `last_sequence` | `events` `latest_seq` `truncated` `count` `epoch` `open_requests` | `packages/core/src/rpc/client.ts:1238` | Skipped: 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护 |
 | `session.interrupt` | `session_id` `profile` `expected_hosted_task_id` `resume` `execution_generation` `hold_queue` | `status` `interrupted` `turn_isolation` | `packages/core/src/session/SessionLifecycleService.ts:176`<br>`packages/core/src/session/interactiveService.ts:204`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:948` | ✅ 0.22.5 |
 | `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` `query` `cursor` | `sessions` | `packages/core/src/profile/profileService.ts:379`<br>`packages/core/src/rpc/clientChannelHelpers.ts:137` | ✅ 0.22.5 |
 | `session.mutate` | `session_id` `request_id` `expected_revision` `operation` `payload` `expected_generation` | `session_id` `operation` `revision` | `packages/core/src/session/interactiveService.ts:366` | Skipped: Canonical session compression mutates persisted session state with optimistic revision and execution_generation fences; explicitly skipped in offline probes and guarded by interactiveService unit tests and contract allowlist. |
@@ -76,7 +76,7 @@
 - Result type: `SessionCompressResult`
 - Live probe: Skipped — Context compression persistently rewrites session history and compaction nodes; explicitly skipped in offline probes and guarded by idle-guard unit tests and the contract allowlist.
 - Call sites:
-  - `packages/core/src/rpc/client.ts:1396`
+  - `packages/core/src/rpc/client.ts:1398`
   - `packages/core/src/session/interactiveService.ts:334`
 
 ### `session.context_breakdown`
@@ -85,7 +85,7 @@
 - Result type: `SessionContextBreakdownResult`
 - Live probe: Skipped — Context breakdown requires session state with an active model; explicitly skipped in offline probes and guarded by the contract allowlist, Core parser, and status-bar component unit tests.
 - Call sites:
-  - `packages/core/src/rpc/client.ts:1385`
+  - `packages/core/src/rpc/client.ts:1387`
 
 ### `session.create`
 
@@ -114,7 +114,7 @@
 - Result type: `SessionEventsSinceResult`
 - Live probe: Skipped — 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护
 - Call sites:
-  - `packages/core/src/rpc/client.ts:1236`
+  - `packages/core/src/rpc/client.ts:1238`
 
 ### `session.interrupt`
 
