@@ -113,6 +113,8 @@ const CONSUMPTION = {
       'components-react/mobile/MobileSubagentSheet.tsx',
       'components-react/mobile/MobileWorkspaceShell.tsx',
       'components-react/input-dock/InputDock.tsx',
+      'components-react/patterns/CollectionFilterBar.tsx',
+      'components-react/patterns/BatchActionBar.tsx',
     ],
   },
   Input: {
@@ -171,7 +173,12 @@ const CONSUMPTION = {
       'components-react/settings/SettingsModal.tsx',
       'components-react/automation/AutomationDashboard.tsx',
       'components-react/automation/BlueprintLaunchDialog.tsx',
+      'components-react/patterns/CollectionFilterBar.tsx',
     ],
+  },
+  Tabs: {
+    state: 'consumed',
+    consumers: ['components-react/patterns/FilterTabs.tsx'],
   },
   Textarea: { state: 'consumed', consumers: ['components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/mobile/MobileBotSubpage.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
   Badge: {
@@ -306,7 +313,9 @@ const CONSUMPTION = {
       'components-react/NewChatDialog.tsx',
       'components-react/learning/CognitiveSkillList.tsx',
       'components-react/inspector/ArtifactsPane.tsx',
+      'components-react/patterns/BatchActionBar.tsx',
       'components-react/patterns/ModalShell.tsx',
+      'components-react/conversation/TurnDeliverables.tsx',
       'components-react/settings/BotHeroCarousel.tsx',
       'components-react/settings/BotManagerView.tsx',
       'components-react/settings/SettingsModal.tsx',
@@ -370,7 +379,7 @@ test('primitives 消费守卫：登记表结构完整且状态合法', async (t)
     // 2026-11-13：BOT 能力矩阵接入逐项开关，Switch 由 pending 转正为 consumed。
     // 2026-11-19：设置中心三处弹窗收编 primitives/Dialog（焦点陷阱 + Esc 分层），Dialog 由 pending 转正。
     // 2026-11-20：Tooltip 微组件入库并由 LeftRail 新建按钮消费，Tooltip 登记为 consumed。
-    assert.deepEqual(consumed, ['ActivityIndicator', 'Badge', 'Button', 'Dialog', 'Input', 'ListRow', 'Menu', 'ReasoningDepthBar', 'Select', 'Skeleton', 'Stat', 'Surface', 'Switch', 'Textarea', 'Toolbar', 'Tooltip'], '已消费集合只增不减；若确有迁移请同步更新本断言并在 PR 里说明');
+    assert.deepEqual(consumed, ['ActivityIndicator', 'Badge', 'Button', 'Dialog', 'Input', 'ListRow', 'Menu', 'ReasoningDepthBar', 'Select', 'Skeleton', 'Stat', 'Surface', 'Switch', 'Tabs', 'Textarea', 'Toolbar', 'Tooltip'], '已消费集合只增不减；若确有迁移请同步更新本断言并在 PR 里说明');
   });
 });
 

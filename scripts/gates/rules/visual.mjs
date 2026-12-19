@@ -705,7 +705,7 @@ export const noPrimitiveCssOverride = {
     ctx.codeLines.forEach((line, i) => {
       const withoutNot = line.replace(/:not\([^)]*\)/g, '');
       const hit =
-        /\.hf-apple-switch(?:__thumb)?\b|\.m-toggle-switch(?:__thumb)?\b|\.m-settings-scope-select\b|\.m-(?:page-)?sheet-backdrop\b|\[data-atom\s*=|\[\s*role\s*=\s*["']switch["']\s*\]/.test(
+        /\.hf-apple-switch(?:__thumb)?\b|\.m-toggle-switch(?:__thumb)?\b|\.m-settings-scope-select\b|\.m-(?:page-)?sheet-backdrop\b|\[data-atom\s*=|\[\s*role\s*=\s*["'](?:switch|tablist|tab)["']\s*\]|\[data-tabs-glider/.test(
           withoutNot,
         );
       if (!hit) return;
@@ -715,7 +715,7 @@ export const noPrimitiveCssOverride = {
         line: i + 1,
         lineIdx: i,
         ruleId: 'visual/no-primitive-css-override',
-        message: '禁止通过 CSS 覆写原语/浮层外观（.hf-apple-switch / .m-toggle-switch / .m-settings-scope-select / .m-sheet-backdrop / [data-atom] / [role="switch"]）：改用原语自身 variant 或 density',
+        message: '禁止通过 CSS 覆写原语/浮层外观（.hf-apple-switch / .m-toggle-switch / .m-settings-scope-select / .m-sheet-backdrop / [data-atom] / [role="switch"|"tablist"|"tab"] / [data-tabs-glider]）：改用原语自身 variant 或 density',
         snippet: (ctx.rawLines[i] ?? '').trim().slice(0, 110),
       });
     });
@@ -723,7 +723,7 @@ export const noPrimitiveCssOverride = {
   },
 };
 
-const PRIMITIVE_TAG_RE = /<(Switch|Select|Button|Badge|Input|Surface)\b/g;
+const PRIMITIVE_TAG_RE = /<(Switch|Select|Button|Badge|Input|Surface|Tabs|TabsList|TabsTrigger|CollectionFilterBar|BatchActionBar|SelectionModeToggle|SelectionCheckBadge|MediaActionButtons)\b/g;
 const NON_COLOR_TEXT_SEG = /^(?:hero|title|section|body|aux|caption|micro|overline|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|truncate)$/;
 const NON_COLOR_BORDER_SEG = /^(?:0|none|collapse|separate|solid|dashed|dotted|double|hidden|t|b|l|r|x|y|s|e|\d+|[tblrxyse]-\d+)$/;
 
@@ -820,7 +820,18 @@ function readBalancedTagAttrs(src, startIdx) {
   return attrs;
 }
 
-const STRICT_COLOR_PRIMITIVES = new Set(['Switch', 'Select']);
+const STRICT_COLOR_PRIMITIVES = new Set([
+  'Switch',
+  'Select',
+  'Tabs',
+  'TabsList',
+  'TabsTrigger',
+  'CollectionFilterBar',
+  'BatchActionBar',
+  'SelectionModeToggle',
+  'SelectionCheckBadge',
+  'MediaActionButtons',
+]);
 const INCREMENTAL_COLOR_PRIMITIVES = new Set(['Button', 'Badge', 'Input', 'Surface']);
 
 export const noPrimitiveColorOverride = {

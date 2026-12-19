@@ -1,9 +1,6 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Check,
-  CheckSquare,
-  Download,
   FileCode2,
   FileText,
   Film,
@@ -15,7 +12,6 @@ import {
   Maximize2,
   Minimize2,
   Search,
-  Square,
   X,
 } from 'lucide-react';
 import {
@@ -39,6 +35,12 @@ import { createShellMountUpdater } from '../mount-shell-components.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Tooltip } from '../primitives/Tooltip.js';
+import {
+  BatchActionBar,
+  MediaActionButtons,
+  SelectionCheckBadge,
+  SelectionModeToggle,
+} from '../patterns/BatchActionBar.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
 import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
@@ -108,10 +110,22 @@ export function ArtifactsPane({
     return map;
   }, [snapshot.deliverables]);
 
+  const failedUrlsRef = React.useRef<Set<string>>(new Set());
+
+  React.useEffect(() => {
+    if (!snapshot.isOpen) {
+      failedUrlsRef.current.clear();
+    }
+  }, [snapshot.isOpen, actions.resolveMediaUrl]);
+
   React.useEffect(() => {
     if (!snapshot.isOpen || !actions.resolveMediaUrl) return;
     const pending = rows.filter(
-      (r) => r.kind === 'image' && !isDirectMediaUrl(r.previewUrl) && !resolvedUrls[r.path],
+      (r) =>
+        r.kind === 'image' &&
+        !isDirectMediaUrl(r.previewUrl) &&
+        !resolvedUrls[r.path] &&
+        !failedUrlsRef.current.has(r.path),
     );
     if (pending.length === 0) return;
 
@@ -124,9 +138,13 @@ export function ArtifactsPane({
             const url = await actions.resolveMediaUrl?.(item.path, item.gatewayId);
             if (url && isDirectMediaUrl(url) && !cancelled) {
               updates[item.path] = url;
+            } else if (!cancelled) {
+              failedUrlsRef.current.add(item.path);
             }
           // gate-degrade: 单张缩略图加载失败回退图标占位
-          } catch {}
+          } catch {
+            if (!cancelled) failedUrlsRef.current.add(item.path);
+          }
         }),
       );
       if (!cancelled && Object.keys(updates).length > 0) {
@@ -188,17 +206,14 @@ export function ArtifactsPane({
   const headerActions = (
     <div className="flex shrink-0 items-center gap-1">
       <Tooltip content={t('inspector.artifactsSelectMode')} placement="bottom">
-        <Button
-          type="button"
-          variant={snapshot.selectMode ? 'secondary' : 'ghost'}
-          size="icon-xs"
-          data-testid="desktop-artifacts-select-toggle"
-          aria-label={t('inspector.artifactsSelectMode')}
-          aria-pressed={snapshot.selectMode}
-          onClick={actions.onToggleSelectMode}
-        >
-          <CheckSquare size={14} aria-hidden="true" />
-        </Button>
+        <SelectionModeToggle
+          iconOnly
+          active={snapshot.selectMode}
+          onToggle={actions.onToggleSelectMode}
+          label={t('inspector.artifactsSelectMode')}
+          activeLabel={t('inspector.artifactsSelectMode')}
+          testId="desktop-artifacts-select-toggle"
+        />
       </Tooltip>
 
       <Tooltip
@@ -311,42 +326,26 @@ export function ArtifactsPane({
 
   const batchFooter =
     snapshot.selectMode && rows.length > 0 ? (
-      <div
-        data-testid="desktop-artifacts-batch-bar"
-        className="flex h-10 items-center justify-between gap-2 px-3 text-caption"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            data-testid="desktop-artifacts-select-all-btn"
-            onClick={actions.onToggleSelectAll}
-          >
-            {allVisibleSelected
-              ? t('inspector.artifactsClearSelect')
-              : t('inspector.artifactsSelectAll')}
-          </Button>
-          <span className="truncate font-code text-muted-foreground">
-            {t('inspector.artifactsSelectedCount', {
-              count: String(selectedItemsForDownload.length),
-            })}
-          </span>
-        </div>
-
-        <Button
-          type="button"
-          size="xs"
-          disabled={selectedItemsForDownload.length === 0}
-          data-testid="desktop-artifacts-batch-download-btn"
-          onClick={() => actions.onDownloadBatch(selectedItemsForDownload)}
-        >
-          <Download size={12} aria-hidden="true" />
-          {t('inspector.artifactsBatchDownload', {
-            count: String(selectedItemsForDownload.length),
-          })}
-        </Button>
-      </div>
+      <BatchActionBar
+        placement="footer"
+        density="desktop"
+        testId="desktop-artifacts-batch-bar"
+        selectAllTestId="desktop-artifacts-select-all-btn"
+        downloadTestId="desktop-artifacts-batch-download-btn"
+        selectedCount={selectedItemsForDownload.length}
+        totalCount={visible.length}
+        allSelected={allVisibleSelected}
+        onToggleSelectAll={actions.onToggleSelectAll}
+        selectAllLabel={t('inspector.artifactsSelectAll')}
+        clearSelectionLabel={t('inspector.artifactsClearSelect')}
+        selectedCountLabel={t('inspector.artifactsSelectedCount', {
+          count: String(selectedItemsForDownload.length),
+        })}
+        onDownload={() => actions.onDownloadBatch(selectedItemsForDownload)}
+        downloadLabel={t('inspector.artifactsBatchDownload', {
+          count: String(selectedItemsForDownload.length),
+        })}
+      />
     ) : undefined;
 
   return (
@@ -439,33 +438,17 @@ export function ArtifactsPane({
                 </div>
 
                 {snapshot.selectMode ? (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'absolute right-2 top-2 inline-flex size-5 items-center justify-center rounded-full border',
-                      isSelected
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border-strong bg-card text-muted-foreground',
-                    )}
-                  >
-                    {isSelected ? <Check size={11} /> : <Square size={10} />}
-                  </span>
+                  <SelectionCheckBadge checked={isSelected} placement="overlay" size="md" />
                 ) : (
-                  <Tooltip content={t('inspector.download')} placement="left">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="icon-xs"
-                      aria-label={`${t('inspector.download')} ${item.name}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleDownloadRow(item);
-                      }}
-                      className="absolute right-1 top-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                    >
-                      <Download size={12} aria-hidden="true" />
-                    </Button>
-                  </Tooltip>
+                  <MediaActionButtons
+                    variant="secondary"
+                    revealOnHover
+                    onDownload={() => handleDownloadRow(item)}
+                    downloadLabel={`${t('inspector.download')} ${item.name}`}
+                    downloadTooltip={t('inspector.download')}
+                    tooltipPlacement="left"
+                    className="absolute right-1 top-1"
+                  />
                 )}
               </div>
             );
@@ -506,17 +489,7 @@ export function ArtifactsPane({
                 )}
               >
                 {snapshot.selectMode ? (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'inline-flex size-4 shrink-0 items-center justify-center rounded-inner border',
-                      isSelected
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border-strong bg-transparent text-transparent',
-                    )}
-                  >
-                    <Check size={10} />
-                  </span>
+                  <SelectionCheckBadge checked={isSelected} placement="inline" size="sm" />
                 ) : null}
 
                 <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-inner border border-border-subtle bg-panel text-secondary-foreground">
@@ -546,21 +519,15 @@ export function ArtifactsPane({
                 </div>
 
                 {!snapshot.selectMode ? (
-                  <Tooltip content={t('inspector.download')} placement="left">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`${t('inspector.download')} ${item.name}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleDownloadRow(item);
-                      }}
-                      className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                    >
-                      <Download size={12} aria-hidden="true" />
-                    </Button>
-                  </Tooltip>
+                  <MediaActionButtons
+                    variant="ghost"
+                    revealOnHover
+                    onDownload={() => handleDownloadRow(item)}
+                    downloadLabel={`${t('inspector.download')} ${item.name}`}
+                    downloadTooltip={t('inspector.download')}
+                    tooltipPlacement="left"
+                    className="shrink-0"
+                  />
                 ) : null}
               </div>
             );

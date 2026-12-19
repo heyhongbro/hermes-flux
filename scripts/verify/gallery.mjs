@@ -285,6 +285,16 @@ const CENSUS = String.raw`(() => {
     }
   }
 
+  if (!root.querySelector('[data-tabs-glider="true"]')) {
+    issues.push({ dimension: 'pattern-mount', element: 'tabs-glider', text: '', detail: 'Gallery 缺少真实渲染的 [data-tabs-glider="true"]' });
+  }
+  if (!root.querySelector('[data-pattern="collection-filter-bar"]')) {
+    issues.push({ dimension: 'pattern-mount', element: 'collection-filter-bar', text: '', detail: 'Gallery 缺少 [data-pattern="collection-filter-bar"]' });
+  }
+  if (!root.querySelector('[data-pattern="batch-action-bar"]')) {
+    issues.push({ dimension: 'pattern-mount', element: 'batch-action-bar', text: '', detail: 'Gallery 缺少 [data-pattern="batch-action-bar"]' });
+  }
+
   return {
     issues,
     stats: {
@@ -293,6 +303,9 @@ const CENSUS = String.raw`(() => {
       toolbarHeight: toolbar ? Math.round(toolbar.getBoundingClientRect().height) : null,
       surfaces: root.querySelectorAll('[data-atom="surface"]').length,
       stats: root.querySelectorAll('[data-atom="stat"]').length,
+      tabsGliders: root.querySelectorAll('[data-tabs-glider="true"]').length,
+      collectionFilterBars: root.querySelectorAll('[data-pattern="collection-filter-bar"]').length,
+      batchActionBars: root.querySelectorAll('[data-pattern="batch-action-bar"]').length,
       fonts: { sans: sansStack.slice(0, 60), mono: monoStack.slice(0, 60) },
       // 记录关键槽位的真实解析结果：全为 undefined 说明宿主样式表没加载，
       // 此时"零违规"是假绿（所有 var() 都没有值，元素根本没有任何样式可违规）

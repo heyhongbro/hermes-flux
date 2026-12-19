@@ -73,6 +73,8 @@ export function Select({
   variant,
   size,
   density,
+  fit,
+  touchHalo,
   className,
   renderOption,
   renderValue,
@@ -87,6 +89,7 @@ export function Select({
   const current = options.find((option) => option.value === value) ?? null;
   const useSheet = presentation === 'sheet' || (presentation === 'auto' && density === 'mobile');
   const iconSizeClass = density === 'mobile' || size === 'default' || !size ? 'size-4' : 'size-3';
+  const triggerVariant = variant ?? 'field';
 
   const triggerBody = (
     <>
@@ -118,12 +121,13 @@ export function Select({
           type="button"
           id={id}
           data-atom="select"
+          data-variant={triggerVariant}
           data-testid={dataTestId}
           aria-label={ariaLabel}
           aria-expanded={sheetOpen}
           disabled={disabled}
           onClick={() => setSheetOpen(true)}
-          className={cn('group', selectTriggerVariants({ variant, size, density }), className)}
+          className={cn('group', selectTriggerVariants({ variant, size, density, fit, touchHalo }), className)}
         >
           {triggerBody}
         </button>
@@ -175,20 +179,29 @@ export function Select({
     );
   }
 
+  const triggerButton = (
+    <button
+      type="button"
+      id={id}
+      data-atom="select"
+      data-variant={triggerVariant}
+      data-testid={dataTestId}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      className={cn('group', selectTriggerVariants({ variant, size, density, fit, touchHalo }), className)}
+    >
+      {triggerBody}
+    </button>
+  );
+
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+    return triggerButton;
+  }
+
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          id={id}
-          data-atom="select"
-          data-testid={dataTestId}
-          aria-label={ariaLabel}
-          disabled={disabled}
-          className={cn('group', selectTriggerVariants({ variant, size, density }), className)}
-        >
-          {triggerBody}
-        </button>
+      <MenuTrigger asChild disabled={disabled}>
+        {triggerButton}
       </MenuTrigger>
       {/* 下拉经 Radix Portal 挂到 body，用语义档位 z-menu 高于设置弹窗宿主 */}
       <MenuContent align={align} className={cn('z-menu max-h-64 overflow-y-auto', contentClassName ?? 'w-72')}>
@@ -211,7 +224,7 @@ export function Select({
                   key={`${group.label}:${groupIndex}:${option.value}`}
                   value={option.value}
                   disabled={option.disabled}
-                  className="flex items-center gap-2"
+                  className={cn('flex items-center gap-2', density === 'mobile' && 'min-h-11')}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2">
                     {renderOption ? renderOption(option) : <span className="min-w-0 flex-1 truncate text-caption">{option.label}</span>}

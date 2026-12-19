@@ -102,6 +102,9 @@ export function createArtifactsMountController(deps: ArtifactsMountDeps): Artifa
       });
     },
     onDownloadBatch: (items: readonly DeliverableItem[]) => {
+      if (items.length === 0) return;
+      deps.fileViewerService.artifactsController.resetSelection();
+      deps.render();
       void deps.fileViewerService.downloadBatch(
         items.map((d) => ({
           path: d.path,

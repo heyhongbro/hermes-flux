@@ -11,7 +11,6 @@
 
 import * as React from 'react';
 import {
-  Check,
   ChevronRight,
   Download,
   FileCode2,
@@ -20,9 +19,7 @@ import {
   Globe,
   Image as ImageIcon,
   Inbox,
-  ListChecks,
   RotateCw,
-  Share2,
 } from 'lucide-react';
 import {
   extractTurnDeliverables,
@@ -33,6 +30,13 @@ import {
 import { formatDeliverableExtLabel, resolveDeliverableDisplayName } from '../../lib/deliverableViewModel.js';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
+import { Tooltip } from '../primitives/Tooltip.js';
+import {
+  BatchActionBar,
+  MediaActionButtons,
+  SelectionCheckBadge,
+  SelectionModeToggle,
+} from '../patterns/BatchActionBar.js';
 import type { ConversationMessageVM } from './types.js';
 import type { MediaLightboxItem } from './MediaLightbox.js';
 
@@ -42,6 +46,8 @@ export interface TurnDeliverablesProps {
   deliverables?: readonly DeliverableItem[];
   /** 回合完整图片列表，供点开图片卡片时传给 MediaLightbox 支持左右翻页 */
   allTurnImages?: readonly MediaLightboxItem[];
+  /** 触发尺寸与触控密度 */
+  density?: 'desktop' | 'mobile';
   isStreaming: boolean;
   /** 网关链路状态：从断连/重连恢复到 connected 时自动清理启动期 401 等瞬态失败并重新拉取缩略图 */
   connection?: 'connected' | 'connecting' | 'disconnected';
@@ -85,6 +91,7 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
   messages,
   deliverables: precomputed,
   allTurnImages,
+  density = 'desktop',
   isStreaming,
   connection,
   resolveMediaUrl,
@@ -297,86 +304,67 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
           <span>{t('conversation.deliverablesCount', { count: String(deliverables.length) })}</span>
         </span>
         {canBatch ? (
-          <Button
-            type="button"
-            variant={selectMode ? 'default' : 'secondary'}
-            size="xs"
-            className="conv-deliverables__select-btn"
-            data-testid="turn-deliverables-select-toggle"
-            aria-pressed={selectMode}
-            onClick={() => {
+          <SelectionModeToggle
+            active={selectMode}
+            density={density}
+            onToggle={() => {
               setSelectMode((prev) => {
                 if (prev) setSelectedKeys({});
                 return !prev;
               });
             }}
-          >
-            <ListChecks size={13} aria-hidden="true" />
-            <span>{selectMode ? t('conversation.deliverableSelectDone') : t('conversation.deliverableSelect')}</span>
-          </Button>
+            label={t('conversation.deliverableSelect')}
+            activeLabel={t('conversation.deliverableSelectDone')}
+            testId="turn-deliverables-select-toggle"
+            className="conv-deliverables__select-btn"
+          />
         ) : null}
       </div>
 
       {selectMode ? (
-        <div className="conv-deliverables__batch-bar" data-testid="turn-deliverables-batch-bar">
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="conv-deliverables__batch-link"
-            data-testid="turn-deliverables-select-all"
-            onClick={() => {
-              if (allSelected) {
-                setSelectedKeys({});
-              } else {
-                const next: Record<string, boolean> = {};
-                for (const d of deliverables) next[normalizeDeliverableKey(d.path)] = true;
-                setSelectedKeys(next);
-              }
-            }}
-          >
-            {allSelected ? t('conversation.deliverableClearSelection') : t('conversation.deliverableSelectAll')}
-          </Button>
-          <span className="conv-deliverables__batch-count">
-            {t('conversation.deliverableSelectedCount', { count: String(selectedItems.length) })}
-          </span>
-          <div className="conv-deliverables__batch-actions">
-            {onDownloadDeliverables ? (
-              <Button
-                type="button"
-                variant="default"
-                size="xs"
-                className="conv-deliverables__batch-btn"
-                data-testid="turn-deliverables-batch-download"
-                disabled={selectedItems.length === 0}
-                onClick={() => {
+        <BatchActionBar
+          placement="inline"
+          density={density}
+          className="conv-deliverables__batch-bar"
+          testId="turn-deliverables-batch-bar"
+          selectAllTestId="turn-deliverables-select-all"
+          downloadTestId="turn-deliverables-batch-download"
+          shareTestId="turn-deliverables-batch-share"
+          selectedCount={selectedItems.length}
+          totalCount={deliverables.length}
+          allSelected={allSelected}
+          onToggleSelectAll={() => {
+            if (allSelected) {
+              setSelectedKeys({});
+            } else {
+              const next: Record<string, boolean> = {};
+              for (const d of deliverables) next[normalizeDeliverableKey(d.path)] = true;
+              setSelectedKeys(next);
+            }
+          }}
+          selectAllLabel={t('conversation.deliverableSelectAll')}
+          clearSelectionLabel={t('conversation.deliverableClearSelection')}
+          selectedCountLabel={t('conversation.deliverableSelectedCount', { count: String(selectedItems.length) })}
+          selectedCountClassName="conv-deliverables__batch-count"
+          onDownload={
+            onDownloadDeliverables
+              ? () => {
                   onDownloadDeliverables(selectedItems);
                   setSelectMode(false);
                   setSelectedKeys({});
-                }}
-              >
-                <Download size={12} aria-hidden="true" />
-                <span>{t('conversation.deliverableBatchDownload')}</span>
-              </Button>
-            ) : null}
-            {onShareDeliverables ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                className="conv-deliverables__batch-btn"
-                data-testid="turn-deliverables-batch-share"
-                disabled={selectedItems.length === 0}
-                onClick={() => {
+                }
+              : undefined
+          }
+          downloadLabel={t('conversation.deliverableBatchDownload')}
+          onShare={
+            onShareDeliverables
+              ? () => {
                   onShareDeliverables(selectedItems);
-                }}
-              >
-                <Share2 size={12} aria-hidden="true" />
-                <span>{t('conversation.deliverableBatchShare')}</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
+                }
+              : undefined
+          }
+          shareLabel={t('conversation.deliverableBatchShare')}
+        />
       ) : null}
 
       <div className="conv-deliverables__cards" data-testid="turn-deliverables-list">
@@ -404,37 +392,44 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                   <div
                     key={img.id}
                     className="conv-deliverable-tile-wrap conv-deliverable-tile-wrap--failed"
+                    data-selected={isSelected ? 'true' : 'false'}
                     title={img.path}
+                    onClick={selectMode ? () => toggleItemSelected(img.path) : undefined}
                   >
                     <div className="conv-deliverable-tile conv-deliverable-tile--failed">
                       <ImageIcon size={20} className="conv-deliverable-file__icon" aria-hidden="true" />
                       <span className="conv-deliverable-tile__failed-name">{displayName}</span>
-                      <div className="conv-deliverable-tile__failed-actions">
-                        {resolveMediaUrl ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="xs"
-                            className="conv-deliverable-retry-btn"
-                            onClick={() => handleRetryMedia(img.path)}
-                          >
-                            <RotateCw size={12} aria-hidden="true" />
-                            <span>{t('conversation.deliverableRetry')}</span>
-                          </Button>
-                        ) : null}
-                        {onOpenFile ? (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="xs"
-                            className="conv-deliverable-retry-btn"
-                            onClick={() => onOpenFile(img.path, img.previewUrl)}
-                          >
-                            <span>{t('conversation.deliverableOpen')}</span>
-                          </Button>
-                        ) : null}
-                      </div>
+                      {!selectMode ? (
+                        <div className="conv-deliverable-tile__failed-actions">
+                          {resolveMediaUrl ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              className="conv-deliverable-retry-btn"
+                              onClick={() => handleRetryMedia(img.path)}
+                            >
+                              <RotateCw size={12} aria-hidden="true" />
+                              <span>{t('conversation.deliverableRetry')}</span>
+                            </Button>
+                          ) : null}
+                          {onOpenFile ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              className="conv-deliverable-retry-btn"
+                              onClick={() => onOpenFile(img.path, img.previewUrl)}
+                            >
+                              <span>{t('conversation.deliverableOpen')}</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
+                    {selectMode ? (
+                      <SelectionCheckBadge checked={isSelected} placement="overlay" size="md" />
+                    ) : null}
                   </div>
                 );
               }
@@ -511,28 +506,15 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                     </span>
                   </button>
                   {selectMode ? (
-                    <span
-                      className="conv-deliverable-tile__check"
-                      data-checked={isSelected ? 'true' : 'false'}
-                      aria-hidden="true"
-                    >
-                      {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
-                    </span>
+                    <SelectionCheckBadge checked={isSelected} placement="overlay" size="md" />
                   ) : onDownloadDeliverables || onDownloadMediaItem ? (
-                    <Button
-                      type="button"
+                    <MediaActionButtons
                       variant="secondary"
-                      size="icon-xs"
-                      className="conv-deliverable-tile__quick-dl rounded-full"
-                      aria-label={t('conversation.deliverableDownload')}
-                      title={t('conversation.deliverableDownload')}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        triggerSingleDownload(img, url);
-                      }}
-                    >
-                      <Download size={13} aria-hidden="true" />
-                    </Button>
+                      density={density}
+                      onDownload={() => triggerSingleDownload(img, url)}
+                      downloadLabel={t('conversation.deliverableDownload')}
+                      buttonClassName="conv-deliverable-tile__quick-dl rounded-full"
+                    />
                   ) : null}
                 </div>
               );
@@ -593,20 +575,14 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                   </span>
                 </button>
                 {selectMode ? (
-                  <span
-                    className="conv-deliverable-doc__check"
-                    data-checked={isSelected ? 'true' : 'false'}
-                    aria-hidden="true"
-                  >
-                    {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
-                  </span>
+                  <SelectionCheckBadge checked={isSelected} placement="inline" size="md" className="mr-3" />
                 ) : (
                   <div className="conv-deliverable-doc__actions">
                     {failed && retryVideoHandler ? (
                       <Button
                         type="button"
                         variant="secondary"
-                        size="xs"
+                        size={density === 'mobile' ? 'sm' : 'xs'}
                         className="conv-deliverable-retry-btn"
                         onClick={() => {
                           setExpandedVideos((prev) => ({ ...prev, [vid.id]: true }));
@@ -618,30 +594,32 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                       </Button>
                     ) : null}
                     {onShareDeliverables ? (
-                      <Button
-                        type="button"
+                      <MediaActionButtons
                         variant="ghost"
-                        size="icon-xs"
-                        className="conv-deliverable-doc__action-btn"
-                        title={t('conversation.deliverableShare')}
-                        aria-label={t('conversation.deliverableShare')}
-                        onClick={() => onShareDeliverables([vid])}
-                      >
-                        <Share2 size={13} aria-hidden="true" />
-                      </Button>
+                        density={density}
+                        onShare={() => onShareDeliverables([vid])}
+                        shareLabel={t('conversation.deliverableShare')}
+                        buttonClassName="conv-deliverable-doc__action-btn"
+                      />
                     ) : null}
                     {onOpenFile ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        className="conv-deliverable-doc__action-btn"
-                        data-testid="turn-deliverable-video-open"
-                        title={t('conversation.deliverableOpen')}
-                        onClick={() => onOpenFile(vid.path, url || vid.previewUrl)}
-                      >
-                        <Download size={13} aria-hidden="true" />
-                      </Button>
+                      <Tooltip content={t('conversation.deliverableOpen')} placement="top" disabled={density === 'mobile'}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size={density === 'mobile' ? 'icon-sm' : 'icon-xs'}
+                          className={
+                            density === 'mobile'
+                              ? "conv-deliverable-doc__action-btn relative after:pointer-events-auto after:absolute after:-inset-2 after:content-['']"
+                              : 'conv-deliverable-doc__action-btn'
+                          }
+                          data-testid="turn-deliverable-video-open"
+                          aria-label={t('conversation.deliverableOpen')}
+                          onClick={() => onOpenFile(vid.path, url || vid.previewUrl)}
+                        >
+                          <Download size={13} aria-hidden="true" />
+                        </Button>
+                      </Tooltip>
                     ) : null}
                   </div>
                 )}
@@ -725,48 +703,18 @@ export const TurnDeliverables = React.memo(function TurnDeliverables({
                     ) : null}
                   </button>
                   {selectMode ? (
-                    <span
-                      className="conv-deliverable-doc__check"
-                      data-checked={isSelected ? 'true' : 'false'}
-                      aria-hidden="true"
-                    >
-                      {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
-                    </span>
+                    <SelectionCheckBadge checked={isSelected} placement="inline" size="md" className="mr-3" />
                   ) : onDownloadDeliverables || onShareDeliverables ? (
-                    <div className="conv-deliverable-doc__actions">
-                      {onDownloadDeliverables ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          className="conv-deliverable-doc__action-btn"
-                          title={t('conversation.deliverableDownload')}
-                          aria-label={t('conversation.deliverableDownload')}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onDownloadDeliverables([file]);
-                          }}
-                        >
-                          <Download size={13} aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                      {onShareDeliverables ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          className="conv-deliverable-doc__action-btn"
-                          title={t('conversation.deliverableShare')}
-                          aria-label={t('conversation.deliverableShare')}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onShareDeliverables([file]);
-                          }}
-                        >
-                          <Share2 size={13} aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                    </div>
+                    <MediaActionButtons
+                      variant="ghost"
+                      density={density}
+                      onDownload={onDownloadDeliverables ? () => onDownloadDeliverables([file]) : undefined}
+                      downloadLabel={t('conversation.deliverableDownload')}
+                      onShare={onShareDeliverables ? () => onShareDeliverables([file]) : undefined}
+                      shareLabel={t('conversation.deliverableShare')}
+                      className="conv-deliverable-doc__actions"
+                      buttonClassName="conv-deliverable-doc__action-btn"
+                    />
                   ) : null}
                 </div>
               );

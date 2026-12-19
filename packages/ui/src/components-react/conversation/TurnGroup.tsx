@@ -270,6 +270,7 @@ export const TurnGroup = React.memo(function TurnGroup({
         messages={messages}
         deliverables={turnDeliverables}
         allTurnImages={turnImages}
+        density={compactTrace ? 'mobile' : 'desktop'}
         isStreaming={isStreaming}
         connection={connection}
         resolveMediaUrl={resolveMediaUrl}

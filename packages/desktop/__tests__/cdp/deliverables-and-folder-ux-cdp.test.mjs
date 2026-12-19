@@ -787,7 +787,7 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   assert.equal(inspectorReady, true, '点击检查舱按钮必须滑入 Inspector 屏');
 
   await cdp.evalVal(`(() => {
-    const segBtns = Array.from(document.querySelectorAll('.m-inspector__seg-btn'));
+    const segBtns = Array.from(document.querySelectorAll('[data-testid="mobile-inspector-pane"] [role="tab"]'));
     if (segBtns[0]) segBtns[0].click();
     return true;
   })()`);

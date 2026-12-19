@@ -3,8 +3,8 @@
  *
  * 【设计意图 (Why)】
  *   提供与桌面右栏同源的产出检视能力，并按竖屏体验极简化：
- *   1. 无顶栏，顶部悬浮单排四栏纯哑光分段胶囊（`成果物 | 变更 | 文件 | 记忆/成员`）占满全宽，
- *      支持任意空白区右滑或系统返回手势切回对话舞台；
+ *   1. 无顶栏，顶部悬浮单排四栏等分下划线 Tab（基于 primitives/Tabs：`成果物 | 变更 | 文件 | 记忆/成员`）占满全宽，
+ *      搭配可复用 CollectionFilterBar 轻量下拉菜单筛选，支持任意空白区右滑或系统返回手势切回对话舞台；
  *   2. `文件` Tab 直接与桌面 `InspectionPod` 对齐，复用 `@hermes-flux/core` 工作区文件树过滤与懒加载，
  *      点按目录展开、点按文件滑入全屏阅读器（支持代码/Markdown/图片预览、复制与导出下载）；
  *   3. `记忆` Tab（非群聊下）挂载对标官方 App 的认知星图 `MobileConstellationPanel`，
@@ -15,7 +15,6 @@
 
 import * as React from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Code,
@@ -30,7 +29,6 @@ import {
   FolderOpen,
   Globe,
   Image as ImageIcon,
-  ListChecks,
   RotateCw,
   Search,
   Share2,
@@ -61,6 +59,13 @@ import { MobileFloatingBackBar } from './MobileMenuPrimitives.js';
 import type { OpenFileItem } from '../../lib/inspectorViewHelpers.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
+import {
+  BatchActionBar,
+  MediaActionButtons,
+  SelectionCheckBadge,
+  SelectionModeToggle,
+} from '../patterns/BatchActionBar.js';
+import { CollectionFilterBar } from '../patterns/CollectionFilterBar.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
 import type { MobileInspectorArtifactItem, MobileInspectorReaderItem } from './types.js';
@@ -166,15 +171,33 @@ export function MobileInspectorScreen({
   const [artifactSelectMode, setArtifactSelectMode] = React.useState(false);
   const [selectedArtifactIds, setSelectedArtifactIds] = React.useState<Record<string, boolean>>({});
   const [artifactThumbUrls, setArtifactThumbUrls] = React.useState<Record<string, string>>({});
+  const failedThumbPathsRef = React.useRef<Set<string>>(new Set());
+  const focusKey =
+    activeFocus.type === 'session'
+      ? `session:${activeFocus.gatewayId ?? ''}:${activeFocus.sessionId}`
+      : activeFocus.type === 'group'
+        ? `group:${activeFocus.gatewayId ?? ''}:${activeFocus.roomId}`
+        : `bot:${activeFocus.gatewayId ?? ''}:${activeFocus.botName}`;
   const readerItemKey = `${readerItem?.kind ?? ''}:${readerItem?.filePath ?? ''}:${readerItem?.title ?? ''}`;
   React.useEffect(() => {
     setReaderViewMode('rendered');
   }, [readerItemKey]);
 
   React.useEffect(() => {
+    setArtifactSelectMode(false);
+    setSelectedArtifactIds((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setArtifactCategory('all');
+    failedThumbPathsRef.current.clear();
+  }, [focusKey]);
+
+  React.useEffect(() => {
+    failedThumbPathsRef.current.clear();
+  }, [resolveMediaUrl]);
+
+  React.useEffect(() => {
     if (artifacts.length === 0) {
       setArtifactSelectMode(false);
-      setSelectedArtifactIds({});
+      setSelectedArtifactIds((prev) => (Object.keys(prev).length === 0 ? prev : {}));
     }
   }, [artifacts.length]);
 
@@ -185,6 +208,7 @@ export function MobileInspectorScreen({
         a.kind === 'image' &&
         Boolean(a.path) &&
         !artifactThumbUrls[a.path!] &&
+        !failedThumbPathsRef.current.has(a.path!) &&
         !isDirectMobileMediaUrl(a.previewUrl),
     );
     if (pendingImages.length === 0) return;
@@ -193,11 +217,16 @@ export function MobileInspectorScreen({
       const targetPath = imgArt.path!;
       void resolveMediaUrl(targetPath)
         .then((resolved) => {
-          if (cancelled || !resolved || !isDirectMobileMediaUrl(resolved)) return;
+          if (cancelled) return;
+          if (!resolved || !isDirectMobileMediaUrl(resolved)) {
+            failedThumbPathsRef.current.add(targetPath);
+            return;
+          }
           setArtifactThumbUrls((prev) => (prev[targetPath] === resolved ? prev : { ...prev, [targetPath]: resolved }));
         })
         .catch(() => {
           // gate-degrade: 缩略图加载失败保留占位图标，不影响列表与灯箱打开
+          if (!cancelled) failedThumbPathsRef.current.add(targetPath);
         });
     }
     return () => {
@@ -419,11 +448,11 @@ export function MobileInspectorScreen({
       const imageCount = artifacts.filter((a) => a.kind === 'image').length;
       const videoCount = artifacts.filter((a) => a.kind === 'video').length;
       const docCount = artifacts.length - imageCount - videoCount;
-      const catChips: Array<{ id: 'all' | 'image' | 'doc' | 'video'; label: string; count?: number }> = [
-        { id: 'all', label: t('inspector.artifactsCatAll'), count: artifacts.length > 0 ? artifacts.length : undefined },
-        { id: 'image', label: t('inspector.artifactsCatImage'), count: imageCount > 0 ? imageCount : undefined },
-        { id: 'doc', label: t('inspector.artifactsCatDoc'), count: docCount > 0 ? docCount : undefined },
-        { id: 'video', label: t('inspector.artifactsCatVideo'), count: videoCount > 0 ? videoCount : undefined },
+      const filterOptions: Array<{ id: 'all' | 'image' | 'doc' | 'video'; label: string; count?: number }> = [
+        { id: 'all', label: t('inspector.artifactsCatAll'), count: artifacts.length },
+        ...(imageCount > 0 ? [{ id: 'image' as const, label: t('inspector.artifactsCatImage'), count: imageCount }] : []),
+        ...(docCount > 0 ? [{ id: 'doc' as const, label: t('inspector.artifactsCatDoc'), count: docCount }] : []),
+        ...(videoCount > 0 ? [{ id: 'video' as const, label: t('inspector.artifactsCatVideo'), count: videoCount }] : []),
       ];
 
       const toggleArtifactSelected = (id: string): void => {
@@ -474,33 +503,33 @@ export function MobileInspectorScreen({
       return (
         <div className="m-artifacts-pane" data-testid="mobile-artifacts-list" data-select-mode={artifactSelectMode ? 'true' : 'false'}>
           <div className="m-artifacts-toolbar m-no-swipe">
-            <FilterTabs
-              ariaLabel={t('mobile.inspector.tabArtifacts')}
-              variant="segmented"
-              density="mobile"
+            <CollectionFilterBar
               value={artifactCategory}
-              options={catChips}
+              defaultValue="all"
+              options={filterOptions}
               onChange={setArtifactCategory}
+              ariaLabel={t('mobile.inspector.tabArtifacts')}
+              resetAriaLabel={t('inspector.artifactsCatAll')}
+              presentation="menu"
+              density="mobile"
+              triggerTestId="mobile-artifacts-filter-trigger"
+              resetTestId="mobile-artifacts-filter-reset"
               className="min-w-0 flex-1"
               trailing={
                 onDownloadArtifacts || onShareArtifacts ? (
-                  <Button
-                    type="button"
-                    variant={artifactSelectMode ? 'secondary' : 'ghost'}
-                    size="sm"
-                    density="mobile"
-                    data-testid="mobile-artifacts-select-toggle"
-                    aria-pressed={artifactSelectMode}
-                    onClick={() => {
+                  <SelectionModeToggle
+                    active={artifactSelectMode}
+                    onToggle={() => {
                       setArtifactSelectMode((prev) => {
                         if (prev) setSelectedArtifactIds({});
                         return !prev;
                       });
                     }}
-                  >
-                    <ListChecks size={14} aria-hidden="true" />
-                    <span>{artifactSelectMode ? t('conversation.deliverableSelectDone') : t('conversation.deliverableSelect')}</span>
-                  </Button>
+                    label={t('conversation.deliverableSelect')}
+                    activeLabel={t('conversation.deliverableSelectDone')}
+                    density="mobile"
+                    testId="mobile-artifacts-select-toggle"
+                  />
                 ) : null
               }
             />
@@ -548,9 +577,7 @@ export function MobileInspectorScreen({
                             </span>
                           )}
                           {artifactSelectMode ? (
-                            <span className={`m-artifact-check ${isSelected ? 'is-checked' : ''}`} aria-hidden="true">
-                              {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
-                            </span>
+                            <SelectionCheckBadge checked={isSelected} placement="overlay" size="md" />
                           ) : null}
                         </button>
                       );
@@ -616,34 +643,20 @@ export function MobileInspectorScreen({
                               ) : null}
                             </span>
                             {artifactSelectMode ? (
-                              <span className={`m-artifact-check ${isSelected ? 'is-checked' : ''}`} aria-hidden="true">
-                                {isSelected ? <Check size={12} strokeWidth={2.5} /> : null}
-                              </span>
+                              <SelectionCheckBadge checked={isSelected} placement="inline" size="md" />
                             ) : null}
                           </button>
                           {!artifactSelectMode && (onDownloadArtifacts || onShareArtifacts) ? (
-                            <div className="m-artifact-doc__actions">
-                              {onDownloadArtifacts ? (
-                                <button
-                                  type="button"
-                                  className="m-artifact-doc__action"
-                                  aria-label={t('mobile.inspector.downloadFile')}
-                                  onClick={() => onDownloadArtifacts([art])}
-                                >
-                                  <Download size={15} aria-hidden="true" />
-                                </button>
-                              ) : null}
-                              {onShareArtifacts ? (
-                                <button
-                                  type="button"
-                                  className="m-artifact-doc__action"
-                                  aria-label={t('mobile.inspector.shareFile')}
-                                  onClick={() => onShareArtifacts([art])}
-                                >
-                                  <Share2 size={15} aria-hidden="true" />
-                                </button>
-                              ) : null}
-                            </div>
+                            <MediaActionButtons
+                              variant="ghost"
+                              density="mobile"
+                              onDownload={onDownloadArtifacts ? () => onDownloadArtifacts([art]) : undefined}
+                              downloadLabel={t('mobile.inspector.downloadFile')}
+                              downloadTestId="mobile-artifact-doc-download"
+                              onShare={onShareArtifacts ? () => onShareArtifacts([art]) : undefined}
+                              shareLabel={t('mobile.inspector.shareFile')}
+                              shareTestId="mobile-artifact-doc-share"
+                            />
                           ) : null}
                         </div>
                       );
@@ -655,56 +668,47 @@ export function MobileInspectorScreen({
           )}
 
           {artifactSelectMode ? (
-            <div className="m-artifacts-batch-bar m-no-swipe" data-testid="mobile-artifacts-batch-bar">
-              <button
-                type="button"
-                className="m-artifacts-batch-link"
-                data-testid="mobile-artifacts-select-all"
-                onClick={() => {
-                  if (allVisibleSelected) {
-                    setSelectedArtifactIds({});
-                  } else {
-                    const next: Record<string, boolean> = {};
-                    for (const a of visibleArtifacts) next[a.id] = true;
-                    setSelectedArtifactIds(next);
-                  }
-                }}
-              >
-                {allVisibleSelected ? t('conversation.deliverableClearSelection') : t('conversation.deliverableSelectAll')}
-              </button>
-              <div className="m-artifacts-batch-actions">
-                {onDownloadArtifacts ? (
-                  <button
-                    type="button"
-                    className="m-artifacts-batch-btn m-artifacts-batch-btn--primary"
-                    data-testid="mobile-artifacts-batch-download"
-                    disabled={selectedList.length === 0}
-                    onClick={() => {
+            <BatchActionBar
+              placement="sticky-bottom"
+              density="mobile"
+              className="m-no-swipe"
+              testId="mobile-artifacts-batch-bar"
+              selectAllTestId="mobile-artifacts-select-all"
+              downloadTestId="mobile-artifacts-batch-download"
+              shareTestId="mobile-artifacts-batch-share"
+              selectedCount={selectedList.length}
+              totalCount={visibleArtifacts.length}
+              allSelected={allVisibleSelected}
+              onToggleSelectAll={() => {
+                if (allVisibleSelected) {
+                  setSelectedArtifactIds({});
+                } else {
+                  const next: Record<string, boolean> = {};
+                  for (const a of visibleArtifacts) next[a.id] = true;
+                  setSelectedArtifactIds(next);
+                }
+              }}
+              selectAllLabel={t('conversation.deliverableSelectAll')}
+              clearSelectionLabel={t('conversation.deliverableClearSelection')}
+              onDownload={
+                onDownloadArtifacts
+                  ? () => {
                       onDownloadArtifacts(selectedList);
                       setArtifactSelectMode(false);
                       setSelectedArtifactIds({});
-                    }}
-                  >
-                    <Download size={14} aria-hidden="true" />
-                    <span>{t('mobile.inspector.batchDownload', { count: String(selectedList.length) })}</span>
-                  </button>
-                ) : null}
-                {onShareArtifacts ? (
-                  <button
-                    type="button"
-                    className="m-artifacts-batch-btn"
-                    data-testid="mobile-artifacts-batch-share"
-                    disabled={selectedList.length === 0}
-                    onClick={() => {
+                    }
+                  : undefined
+              }
+              downloadLabel={t('mobile.inspector.batchDownload', { count: String(selectedList.length) })}
+              onShare={
+                onShareArtifacts
+                  ? () => {
                       onShareArtifacts(selectedList);
-                    }}
-                  >
-                    <Share2 size={14} aria-hidden="true" />
-                    <span>{t('mobile.inspector.batchShare', { count: String(selectedList.length) })}</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
+                    }
+                  : undefined
+              }
+              shareLabel={t('mobile.inspector.batchShare', { count: String(selectedList.length) })}
+            />
           ) : null}
         </div>
       );
@@ -1082,7 +1086,10 @@ export function MobileInspectorScreen({
       <div className="m-inspector__seg-wrap m-no-swipe">
         <FilterTabs
           ariaLabel={t('mobile.inspector.tabFiles')}
-          variant="segmented"
+          variant="underline"
+          align="equal"
+          indicator="label"
+          hairline
           density="mobile"
           value={activeTab}
           options={tabs}
