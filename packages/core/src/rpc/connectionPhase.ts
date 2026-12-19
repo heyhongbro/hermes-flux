@@ -36,7 +36,7 @@ export type TitlebarConnectionStatus = 'connected' | 'partial' | 'reconnecting' 
 const COLD_START_BACKOFF_MS: readonly number[] = [1000, 2000, 4000, 8000, 15000];
 
 const RELAY_TRANSIENT_AUTH_PATTERN =
-  /\b(?:RELAY_TOKEN_EXPIRED|POP_DRAINING)\b|ticket expired|AUTH_FAILED:\s*ticket expired/i;
+  /\b(?:RELAY_TOKEN_EXPIRED|POP_DRAINING|DEVICE_SYNC_FAILED)\b|ticket expired|AUTH_FAILED:\s*ticket expired/i;
 
 const AUTH_ERROR_PATTERN =
   /\b40[13]\b|\b4003\b|\bDEVICE_REVOKED\b|unauthorized|forbidden|invalid credentials|invalid password|missing (?:username|password|credentials)|auth(?:entication)? failed|authentication|认证失败|鉴权失败|密码错误|用户名或密码|用户名与密码|缺少用户名|缺少密码|必须输入用户名|安全拦截|未下发\s*WebSocket\s*凭证|未下发会话\s*Cookie/i;
