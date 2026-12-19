@@ -50,11 +50,13 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await dialog.getByRole('button', { name: /English/i }).click();
       await expect(dialog.locator('#settings-dialog-title')).toContainText(/Settings/);
 
-      // 3. Appearance: 5 themes, 3 activity indicators, fonts, text size, conversation width
+      // 3. Appearance: exactly 2 themes, 3 activity indicators, fonts, text size, conversation width
       await dialog.locator('[data-settings-section="appearance"]').click();
-      for (const theme of ['ayu-dark', 'jade-white', 'warm-paper', 'ayu-light', 'obsidian-gold']) {
+      await expect(dialog.locator('[data-theme-option]')).toHaveCount(2);
+      for (const theme of ['jade-white', 'obsidian-gold']) {
         const card = dialog.locator(`[data-theme-option="${theme}"]`);
         await card.click();
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await expect(card).toHaveAttribute('aria-checked', 'true');
       }
       for (const variant of ['torus-mesh', 'mobius-band', 'surf-ribbon']) {
@@ -66,6 +68,8 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await wideBtn.click();
       await expect(wideBtn).toHaveAttribute('aria-pressed', 'true');
       await dialog.getByRole('button', { name: /^Large$|^大$/i }).first().click();
+
+      await expect(dialog.locator('[data-reading-preview]')).toHaveAttribute('data-reading-preview', 'large');
 
       // 4. Gateway manage & About links
       await dialog.locator('[data-settings-section="gateway"]').click();

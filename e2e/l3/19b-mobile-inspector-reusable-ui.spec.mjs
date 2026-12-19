@@ -371,15 +371,15 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
         expect(Math.abs(groupMetrics.gliderWidth - groupMetrics.labelWidth)).toBeLessThanOrEqual(4);
       }).toPass({ timeout: 5_000 });
 
-      // 9. Switch between obsidian-gold (Matte Dark) & jade-white (Pure White) -> verify Mobile Inspector A2 renders cleanly with zero overflow
+      // 9. Switch between obsidian-gold (Dark) & jade-white (Light) -> verify Mobile Inspector A2 renders cleanly with zero overflow
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
       await expect(shell).toHaveAttribute('data-active-pane', 'home');
       await page.getByTestId('mobile-settings-trigger').click();
       await page.getByTestId('mobile-settings-row-appearance').click();
-      await page.getByRole('radio', { name: /深邃哑光|Matte Dark/i }).click();
+      await page.getByRole('radio', { name: /^(深色|Dark)$/i }).click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'obsidian-gold');
-      await page.getByRole('radio', { name: /纯净浅白|Pure White/i }).click();
+      await page.getByRole('radio', { name: /^(浅色|Light)$/i }).click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'jade-white');
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
