@@ -1,0 +1,102 @@
+.flux-trace {
+  --trace-height: 32px;
+  color: var(--secondary-foreground);
+  font-size: var(--fs-body);
+  min-width: 0;
+}
+.flux-trace[data-density="mobile"] { --trace-height: 44px; }
+.flux-trace summary { -webkit-tap-highlight-color: transparent; }
+.flux-trace summary:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--trace-height);
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius-card);
+  padding-inline: 4px;
+}
+.flux-trace summary::-webkit-details-marker { display: none; }
+.flux-trace summary:hover { background: var(--card-hover); }
+.flux-trace summary:focus-visible { outline: 2px solid var(--ring); }
+.flux-trace summary svg { flex: none; }
+.flux-trace .flux-step__icon { display: flex; color: var(--muted-foreground); }
+.flux-trace .flux-step__expand { order: -1; transform: rotate(-90deg); }
+.flux-trace details[open] > summary > .flux-step__expand { transform: none; }
+.flux-trace-tools[open] > summary > svg:first-child { transform: rotate(90deg); }
+.flux-trace .flux-step__label { flex: none; font-weight: 500; }
+.flux-trace .flux-step__target {
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+.flux-trace .flux-step__meta, .flux-trace .flux-step__trailing, .flux-trace-count {
+  font-size: var(--fs-aux);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.flux-trace .flux-step__meta:empty { display: none; }
+.flux-trace-count { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.flux-trace-tools > summary { flex-wrap: wrap; }
+.flux-trace [data-status="failed"] .flux-step__trailing, .flux-trace [data-state="failed"],
+.flux-trace .conv-tool-output__error, .flux-trace .conv-tool-risk-box { color: var(--destructive); }
+.flux-trace [data-status="running"] .flux-step__trailing, .flux-trace [data-state="running"],
+.flux-trace [data-status="running"] .flux-step__icon { color: var(--info); }
+.flux-trace-body, .flux-trace-tools[data-trace-group="true"] > .flux-trace-items {
+  border-left: 1px solid var(--border);
+  margin: 4px 0 8px 12px;
+  padding-left: 12px;
+}
+.flux-trace-body { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.75; }
+.flux-trace-body strong { font-size: var(--fs-aux); font-weight: 500; color: var(--muted-foreground); }
+.flux-trace-body pre {
+  overflow: auto;
+  max-height: 240px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0 8px;
+  padding: 12px;
+  font: var(--fs-aux)/1.65 var(--font-mono, monospace);
+  background: var(--code);
+  border-radius: var(--radius-card);
+}
+.flux-trace-body p, .flux-trace-body dl, .flux-trace-body dd { margin: 4px 0; }
+.flux-trace .conv-diff__line--add { color: var(--success); }
+.flux-trace .conv-diff__line--del { color: var(--destructive); }
+.flux-trace .flux-trace-risk { color: var(--warning); }
+.flux-trace .flux-step[data-kind="thought"][open] > summary > .flux-step__target { visibility: hidden; }
+.flux-trace .flux-step__label { max-width: 42%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flux-trace .flux-step__trailing { max-width: 42%; overflow-wrap: anywhere; }
+.flux-trace .conv-match { display: flex; gap: 8px; flex-wrap: wrap; }
+.flux-trace .conv-match__path { color: var(--info); }
+.flux-trace[data-density="mobile"] .flux-step__summary { gap: 4px; }
+.flux-trace[data-density="mobile"] .flux-trace-items .flux-step__summary {
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0,1fr) auto;
+  gap: 0 4px;
+  padding-block: 8px;
+}
+.flux-trace[data-density="mobile"] .flux-step__expand { grid-column: 1; grid-row: 1; }
+.flux-trace[data-density="mobile"] .flux-step__icon { grid-column: 2; grid-row: 1; }
+.flux-trace[data-density="mobile"] .flux-step__label {
+  grid-column: 3;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.flux-trace[data-density="mobile"] .flux-trace-items .flux-step__meta { grid-column: 4; justify-self: end; }
+.flux-trace[data-density="mobile"] .flux-trace-items .flux-step__target {
+  grid-column: 3;
+  grid-row: 2;
+  font-size: var(--fs-aux);
+}
+.flux-trace[data-density="mobile"] .flux-step__trailing {
+  grid-column: 4;
+  grid-row: 2;
+  max-width: 80px;
+  text-align: right;
+}

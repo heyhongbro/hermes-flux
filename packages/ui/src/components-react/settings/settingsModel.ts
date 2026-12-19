@@ -181,16 +181,17 @@ export interface SettingsSearchEntry {
   id: string;
   sectionId: SettingsSectionId;
   labelKey: I18nKey;
+  aliasKey?: I18nKey;
 }
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.freeze([
-  { id: 'language', sectionId: 'general', labelKey: 'settings.languageLabel' },
+  { id: 'language', sectionId: 'general', labelKey: 'settings.languageTitle', aliasKey: 'settings.languageLabel' },
   { id: 'show-done-section', sectionId: 'general', labelKey: 'settings.showDoneSection' },
   { id: 'auto-reopen-on-send', sectionId: 'general', labelKey: 'settings.autoReopenOnSend' },
   { id: 'show-gateway-badge', sectionId: 'general', labelKey: 'settings.showGatewayBadge' },
   { id: 'show-row-subtitle', sectionId: 'general', labelKey: 'settings.showRowSubtitle' },
-  { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceLayout' },
-  { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpMode' },
+  { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceTitle', aliasKey: 'settings.presenceLayout' },
+  { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpTitle', aliasKey: 'settings.followUpMode' },
   { id: 'telemetry-opt-in', sectionId: 'general', labelKey: 'settings.privacyToggleLabel' },
   { id: 'theme', sectionId: 'appearance', labelKey: 'settings.themeTitle' },
   { id: 'activity', sectionId: 'appearance', labelKey: 'settings.activityTitle' },
@@ -231,7 +232,8 @@ export function filterSettingsEntries(
 ): SettingsSearchEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return entries.filter((entry) => translate(entry.labelKey).toLowerCase().includes(needle));
+  const matches = (key: I18nKey) => translate(key).toLowerCase().includes(needle);
+  return entries.filter(({ labelKey, aliasKey }) => matches(labelKey) || (aliasKey && matches(aliasKey)));
 }
 
 /** 网关数据的三态：显式区分"没数据"与"加载失败"。 */export type SettingsLoadable<T> =

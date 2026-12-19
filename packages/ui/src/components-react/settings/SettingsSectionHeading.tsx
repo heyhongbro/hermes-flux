@@ -1,4 +1,5 @@
 import * as React from 'react';
+import type { FluxDensity } from '../../tokens/flux.js';
 
 /**
  * 设置分区标题（唯一实现）。
@@ -22,16 +23,18 @@ export function SettingsSectionHeading({
   hint,
   meta,
   action,
+  density,
 }: {
   title: string;
   hint?: string;
   meta?: React.ReactNode;
+  density?: FluxDensity;
   action?: React.ReactNode;
 }): React.ReactElement {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-section font-semibold text-foreground">{title}</h3>
+        <h3 className={density === 'mobile' ? 'text-aux font-medium text-muted-foreground' : 'text-section font-semibold text-foreground'}>{title}</h3>
         {meta || action ? (
           <div className="flex shrink-0 items-center gap-2">
             {meta ? <span className="shrink-0 text-caption text-muted-foreground">{meta}</span> : null}

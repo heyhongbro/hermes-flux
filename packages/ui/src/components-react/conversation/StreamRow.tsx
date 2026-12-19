@@ -28,6 +28,7 @@ export type StreamRowKind =
 
 export interface StreamRowProps {
   kind: StreamRowKind;
+  presentation?: 'standard' | 'trace';
   label: string;
   /** 行内目标：命令、路径、摘要或 chips */
   target?: React.ReactNode;
@@ -126,10 +127,10 @@ export const STREAM_ROW_ICONS: Record<StreamRowKind, React.ReactElement> = {
   other: icon(<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />),
 };
 
-function ExpandChevron(): React.ReactElement {
+function ExpandChevron({ prefix }: { prefix: string }): React.ReactElement {
   return (
     <svg
-      className="conv-row__expand"
+      className={prefix + '__expand'}
       width="14"
       height="14"
       viewBox="0 0 24 24"
@@ -147,6 +148,7 @@ function ExpandChevron(): React.ReactElement {
 
 export function StreamRow({
   kind,
+  presentation = 'standard',
   label,
   target,
   meta,
@@ -158,37 +160,38 @@ export function StreamRow({
   action,
   children,
 }: StreamRowProps): React.ReactElement {
+  const prefix = presentation === 'trace' ? 'flux-step' : 'conv-row';
   const summary = (
     <>
-      <span className="conv-row__icon">{iconOverride ?? STREAM_ROW_ICONS[kind]}</span>
-      {expandable ? <ExpandChevron /> : null}
-      <span className="conv-row__label">{label}</span>
-      {meta ? <span className="conv-row__meta">{meta}</span> : null}
+      <span className={prefix + '__icon'}>{iconOverride ?? STREAM_ROW_ICONS[kind]}</span>
+      {expandable ? <ExpandChevron prefix={prefix} /> : null}
+      <span className={prefix + '__label'}>{label}</span>
+      {meta ? <span className={prefix + '__meta'}>{meta}</span> : null}
       {target ? (
-        <span className="conv-row__target" title={title}>
+        <span className={prefix + '__target'} title={title}>
           {target}
         </span>
       ) : null}
-      {trailing ? <span className="conv-row__trailing">{trailing}</span> : null}
+      {trailing ? <span className={prefix + '__trailing'}>{trailing}</span> : null}
     </>
   );
 
   const rowNode = expandable ? (
-    <details className="conv-row" data-kind={kind} data-status={status} data-expandable="true">
-      <summary className="conv-row__summary">{summary}</summary>
+    <details className={prefix} data-kind={kind} data-status={status} data-expandable="true">
+      <summary className={prefix + '__summary'}>{summary}</summary>
       {children}
     </details>
   ) : (
     // 不可展开的行不渲染展开箭头，hover 也不切换图标
-    <div className="conv-row" data-kind={kind} data-status={status} data-expandable="false">
-      <div className="conv-row__summary">{summary}</div>
+    <div className={prefix} data-kind={kind} data-status={status} data-expandable="false">
+      <div className={prefix + '__summary'}>{summary}</div>
     </div>
   );
 
   return (
-    <div className="conv-row-shell" data-has-action={action ? 'true' : 'false'}>
+    <div className={prefix + '-shell'} data-has-action={action ? 'true' : 'false'}>
       {rowNode}
-      {action ? <div className="conv-row__action">{action}</div> : null}
+      {action ? <div className={prefix + '__action'}>{action}</div> : null}
     </div>
   );
 }

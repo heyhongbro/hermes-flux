@@ -3793,3 +3793,16 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
     globalThis.window = origWindow;
   }
 });
+
+test('settings title and content use the same responsive gutters only in General', () => {
+  const gutter = 'xl:px-8 2xl:px-10';
+  for (const section of ['general', 'appearance']) {
+    const html = render({ section });
+    const header = html.match(/<header[^>]+>/)?.[0];
+    const content = html.split('</header>')[1]?.split('>')[0];
+    for (const tag of [header, content]) {
+      assert.ok(tag?.includes('px-6'), section);
+      assert.equal(tag.includes(gutter), section === 'general', section);
+    }
+  }
+});

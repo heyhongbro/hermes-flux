@@ -33,6 +33,8 @@ export function SegmentedControl<T extends string>({
   className?: string;
 }): React.ReactElement {
   const isMobile = density === 'mobile';
+  // Extend the 36px visual segment into the track's 4px top/bottom padding.
+  const mobileSegment = "relative h-9 text-aux after:absolute after:-inset-y-1 after:inset-x-0 after:content-['']";
   const trackRef = React.useRef<HTMLDivElement>(null);
   const btnRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const [glider, setGlider] = React.useState<{ left: number; width: number } | null>(null);
@@ -87,7 +89,7 @@ export function SegmentedControl<T extends string>({
               }}
               className={cn(
                 'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors disabled:pointer-events-none disabled:opacity-60',
-                isMobile ? 'h-9 text-aux' : 'h-9 text-caption',
+                isMobile ? mobileSegment : 'h-9 text-caption',
                 active
                   ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
                   : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
@@ -148,7 +150,7 @@ export function SegmentedControl<T extends string>({
             }}
             className={cn(
               'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 transition-colors disabled:pointer-events-none disabled:opacity-60',
-              isMobile ? 'h-9 text-aux' : 'h-7 text-caption',
+              isMobile ? mobileSegment : 'h-7 text-caption',
               fullWidth && 'flex-1',
               active
                 ? `${glider ? '' : 'bg-popover shadow-card '}font-medium text-foreground`

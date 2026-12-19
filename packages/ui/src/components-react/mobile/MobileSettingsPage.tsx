@@ -50,6 +50,8 @@ import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
+import { fluxSurface } from '../../tokens/flux.js';
+import { GeneralSettingsPanel } from '../settings/GeneralSettingsPanel.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
@@ -400,99 +402,6 @@ export function MobileSettingsPage({
     </>
     );
   };
-
-  const renderGeneralSubpage = (): React.ReactElement => (
-    <>
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.language')}</h2>
-        <div className="m-settings-card">
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.language')}</span>
-            <SegmentedControl
-              density="mobile"
-              className="m-settings-lang-pills"
-              ariaLabel={t('mobile.settings.language')}
-              value={snapshot.locale}
-              onChange={(locale) => settingsActions.onLocaleChange(locale)}
-              options={[
-                { value: 'zh', label: t('mobile.settings.langZh') },
-                { value: 'en', label: t('mobile.settings.langEn') },
-              ]}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.orgGroup')}</h2>
-        <div className="m-settings-card">
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.showDoneSection')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.showDoneSection}
-              aria-label={t('mobile.settings.showDoneSection')}
-              data-testid="mobile-org-show-done-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ showDoneSection: checked })}
-            />
-          </div>
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.autoReopenOnSend')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.autoReopenOnSend}
-              aria-label={t('mobile.settings.autoReopenOnSend')}
-              data-testid="mobile-org-auto-reopen-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ autoReopenOnSend: checked })}
-            />
-          </div>
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.showGatewayBadge')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.showGatewayBadge}
-              aria-label={t('mobile.settings.showGatewayBadge')}
-              data-testid="mobile-org-show-gateway-badge-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ showGatewayBadge: checked })}
-            />
-          </div>
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.showRowSubtitle')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.showRowSubtitle}
-              aria-label={t('mobile.settings.showRowSubtitle')}
-              data-testid="mobile-org-show-row-subtitle-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ showRowSubtitle: checked })}
-            />
-          </div>
-        </div>
-      </section>
-
-      {snapshot.telemetry || settingsActions.onTelemetryToggle ? (
-        <section className="m-settings-group">
-          <h2 className="m-settings-group__title">{t('settings.privacyTitle')}</h2>
-          <div className="m-settings-card">
-            <div className="m-settings-kv-row">
-              <div className="min-w-0 flex-1">
-                <div className="m-settings-kv-row__label">{t('settings.privacyToggleLabel')}</div>
-                <div className="m-settings-kv-row__sub">
-                  {t('settings.privacyToggleHint')}
-                </div>
-              </div>
-              <Switch
-                density="mobile"
-                checked={Boolean(snapshot.telemetry?.enabled)}
-                aria-label={t('settings.privacyToggleLabel')}
-                data-testid="mobile-telemetry-opt-in-switch"
-                onCheckedChange={(checked) => settingsActions.onTelemetryToggle?.(checked)}
-              />
-            </div>
-          </div>
-        </section>
-      ) : null}
-    </>
-  );
 
   const renderAppearanceSubpage = (): React.ReactElement => (
     <>
@@ -961,7 +870,10 @@ export function MobileSettingsPage({
   const renderContent = (): React.ReactElement => {
     switch (subpage) {
       case 'general':
-        return renderGeneralSubpage();
+        return (
+          <GeneralSettingsPanel density="mobile" snapshot={snapshot} actions={settingsActions}
+            onPreferencesChange={onSetConversationOrgPrefs} />
+        );
       case 'appearance':
         return renderAppearanceSubpage();
       case 'projects':
@@ -987,6 +899,7 @@ export function MobileSettingsPage({
       className="m-settings-page m-no-swipe"
       data-flux-island=""
       data-open={open ? 'true' : 'false'}
+      style={subpage === 'general' ? fluxSurface(snapshot.theme, 'mobile') : undefined}
       data-subpage={subpage || 'root'}
       aria-hidden={!open}
       role="dialog"

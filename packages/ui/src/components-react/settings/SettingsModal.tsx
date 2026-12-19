@@ -2,6 +2,8 @@ import * as React from 'react';
 import { Bot, Check, Cloud, ExternalLink, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import type { I18nKey } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
+import { fluxSurface } from '../../tokens/flux.js';
 import { SKINS, SKIN_ALIASES, type SkinId } from '../../tokens/skins.js';
 import { getUiFontSelectOptions, MONO_FONT_OPTIONS } from '../../tokens/fonts.js';
 import {
@@ -840,8 +842,10 @@ export function SettingsModal({
 
   if (!snapshot.isOpen) return null;
 
+  const wideGutter = snapshot.section === 'general' && 'xl:px-8 2xl:px-10';
   const visible = filterSettingsSections(SETTINGS_SECTIONS, query, (key) => t(key));
-  const entryHits = filterSettingsEntries(SETTINGS_SEARCH_ENTRIES, query, (key) => t(key));
+  const entryHits = filterSettingsEntries(SETTINGS_SEARCH_ENTRIES, query, (key) => t(key))
+    .filter(entry => entry.id !== 'telemetry-opt-in' || snapshot.telemetry || actions.onTelemetryToggle);
   const active = SETTINGS_SECTIONS.find((section) => section.id === snapshot.section) ?? SETTINGS_SECTIONS[0];
 
   /**
@@ -877,7 +881,7 @@ export function SettingsModal({
     scheduler.dispose();
     const schedule = scheduler.schedule;
     const scrollToAnchor = (attempts: number): void => {
-      const node = document.querySelector<HTMLElement>(`[data-settings-anchor="${entry.id}"]`);
+      const node = dialogRef.current?.querySelector<HTMLElement>(`[data-settings-anchor="${entry.id}"]`);
       if (!node) {
         if (attempts > 0) schedule(() => scrollToAnchor(attempts - 1), 60);
         return;
@@ -908,6 +912,7 @@ export function SettingsModal({
       <DialogContent
         portal={false}
         ref={dialogRef}
+        surface={snapshot.section === 'general' ? 'card' : 'popover'}
         data-testid="settings-dialog"
         overlayClassName="backdrop-blur-sm"
         onOpenAutoFocus={(event) => event.preventDefault()}
@@ -945,15 +950,16 @@ export function SettingsModal({
             event.preventDefault();
           }
         }}
-        className="flux-settings flex max-w-none gap-0 overflow-hidden rounded-window border-border-subtle bg-popover p-0"
+        className="flux-settings flex max-w-none gap-0 overflow-hidden rounded-window border-border-subtle p-0"
         style={{
+          ...(snapshot.section === 'general' && fluxSurface(snapshot.theme, 'desktop')),
           width: 'clamp(820px, 74vw, 1180px)',
           maxWidth: 'calc(100vw - 48px)',
           height: 'clamp(620px, 86vh, 960px)',
           maxHeight: 'calc(100vh - 48px)',
         }}
       >
-        {/* 扁平双栏：左栏与右内容区共用弹窗底色（bg-popover），不画 border-r 造第二层色块；
+        {/* 扁平双栏：左栏与右内容区共用弹窗底色，不画 border-r 造第二层色块；
             导航的可读性完全由 hover(--card-hover) 与选中(--card-active) 高亮承担。 */}
         <aside className="flex w-56 shrink-0 flex-col">
           <div className="px-4 pb-3 pt-4">
@@ -999,7 +1005,7 @@ export function SettingsModal({
                     selected ? 'bg-card-active text-foreground' : 'text-secondary-foreground hover:bg-card-hover hover:text-foreground'
                   }`}
                 >
-                  <Icon size={14} className="shrink-0" />
+                  <Icon size={14} className={selected && section.id === 'general' ? 'shrink-0 text-info' : 'shrink-0'} />
                   <span className="truncate">{t(section.titleKey)}</span>
                   {showGatewayPluginDot ? (
                     <span
@@ -1045,8 +1051,8 @@ export function SettingsModal({
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col">
-          <header className="flex shrink-0 items-center justify-between px-6 pb-2 pt-4">
-            <h2 className="text-section font-semibold text-foreground">{t(active.titleKey)}</h2>
+          <header className={cn('flex shrink-0 items-center justify-between px-6 pb-2 pt-4', wideGutter)}>
+            <h2 className={snapshot.section === 'general' ? 'text-title font-semibold text-foreground' : 'text-section font-semibold text-foreground'}>{t(active.titleKey)}</h2>
             <DialogDescription className="sr-only">{t(active.descKey)}</DialogDescription>
             <Tooltip content={t('settings.close')} placement="bottom">
               <Button
@@ -1061,7 +1067,7 @@ export function SettingsModal({
               </Button>
             </Tooltip>
           </header>
-          <div className={snapshot.section === 'agents' ? 'flex-1 min-h-0' : 'flex-1 overflow-y-auto px-6 py-4 scrollbar-thin'}>
+          <div className={snapshot.section === 'agents' ? 'flex-1 min-h-0' : cn('flex-1 overflow-y-auto px-6 py-4 scrollbar-thin', wideGutter)}>
             {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor, gatewayFocusRequest)}
           </div>
         </section>

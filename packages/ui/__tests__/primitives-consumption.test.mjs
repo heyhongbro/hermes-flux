@@ -286,7 +286,7 @@ const CONSUMPTION = {
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',
     ],
   },
-  ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
+  ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx', 'components-react/patterns/GatewayScope.tsx'] },
   Toolbar: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Stat: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   /**

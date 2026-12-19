@@ -3001,13 +3001,6 @@
   color: var(--foreground);
 }
 
-.m-settings-kv-row__sub {
-  margin-top: 2px;
-  font-size: var(--fs-caption);
-  line-height: 1.45;
-  color: var(--muted-foreground);
-}
-
 .m-settings-about-hero {
   display: flex;
   flex-direction: column;
@@ -3033,11 +3026,6 @@
 
 .m-bot-soul-meta {
   font-variant-numeric: tabular-nums;
-}
-
-.m-settings-lang-pills {
-  display: inline-flex;
-  gap: 8px;
 }
 
 .m-settings-chip-btn {

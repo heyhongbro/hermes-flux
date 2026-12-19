@@ -1,143 +1,110 @@
 import * as React from 'react';
-import { t } from '../../i18n/index.js';
-import { DEFAULT_CONVERSATION_ORG_PREFS } from '../../tokens/conversationOrgPrefs.js';
+import { t, type I18nKey } from '../../i18n/index.js';
+import { DEFAULT_CONVERSATION_ORG_PREFS, type ConversationOrgPrefs } from '../../tokens/conversationOrgPrefs.js';
+import type { FluxDensity } from '../../tokens/flux.js';
 import { DEFAULT_FOLLOW_UP_MODE } from '../../tokens/followUpMode.js';
 import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
-import { SettingInset, SettingRow, SettingSection } from './SettingRow.js';
+import { SettingGroup, SettingRow, SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { PrivacyDiagnosticsPanel } from './PrivacyDiagnosticsPanel.js';
 import type { SettingsActions, SettingsSnapshot } from './settingsModel.js';
 
+type Preference = keyof Pick<ConversationOrgPrefs,
+  'showDoneSection' | 'autoReopenOnSend' | 'showGatewayBadge' | 'showRowSubtitle'>;
+
+interface GeneralProps {
+  snapshot: SettingsSnapshot;
+  actions: SettingsActions;
+  density?: FluxDensity;
+  onPreferencesChange?: SettingsActions['onConversationOrgPrefsChange'];
+}
+
+interface PreferenceProps {
+  field: Preference;
+  anchorId: string;
+  mobileTestId: string;
+  prefs: ConversationOrgPrefs;
+  density: FluxDensity;
+  onChange?: GeneralProps['onPreferencesChange'];
+}
+
+function PreferenceRow({ field, anchorId, mobileTestId, prefs, density, onChange }: PreferenceProps) {
+  const mobile = density === 'mobile';
+  const labelKey: I18nKey = mobile ? `mobile.settings.${field}` : `settings.${field}`;
+  const label = t(labelKey);
+  const hintKey: I18nKey = `settings.${field}Desc`;
+  const apply = (checked: boolean) => onChange?.({ [field]: checked });
+  return (
+    <SettingRow density={density} anchorId={anchorId} label={label}
+      hint={mobile ? undefined : t(hintKey)} disabled={!onChange}
+      onLabelActivate={() => apply(!prefs[field])}>
+      <Switch density={density} aria-label={label} checked={prefs[field]}
+        disabled={!onChange} data-testid={mobile ? mobileTestId : undefined} onCheckedChange={apply} />
+    </SettingRow>
+  );
+}
+
 export function GeneralSettingsPanel({
   snapshot,
   actions,
-}: {
-  snapshot: SettingsSnapshot;
-  actions: SettingsActions;
-}): React.ReactElement {
-  const orgPrefs = snapshot.orgPrefs ?? DEFAULT_CONVERSATION_ORG_PREFS;
+  density = 'desktop',
+  onPreferencesChange = actions.onConversationOrgPrefsChange,
+}: GeneralProps): React.ReactElement {
+  const mobile = density === 'mobile';
+  const common = {
+    prefs: snapshot.orgPrefs ?? DEFAULT_CONVERSATION_ORG_PREFS,
+    density,
+    onChange: onPreferencesChange,
+  };
+  const language = (
+    <SegmentedControl density={density} fullWidth={mobile}
+      ariaLabel={t(mobile ? 'mobile.settings.language' : 'settings.languageTitle')}
+      value={snapshot.locale} onChange={actions.onLocaleChange}
+      options={[
+        { value: 'zh', label: t('settings.languageZh') },
+        { value: 'en', label: t('settings.languageEn') },
+      ]}
+    />
+  );
   return (
-    <div className="flex flex-col gap-6">
-      <SettingSection>
-        <SettingsSectionHeading title={t('settings.languageTitle')} hint={t('settings.languageHint')} />
-        <SettingInset>
-          <SettingRow label={t('settings.languageLabel')} anchorId="language">
-            <SegmentedControl
-              ariaLabel={t('settings.languageLabel')}
-              value={snapshot.locale}
-              onChange={(locale) => actions.onLocaleChange(locale)}
-              options={[
-                { value: 'zh', label: t('settings.languageZh') },
-                { value: 'en', label: t('settings.languageEn') },
-              ]}
-            />
-          </SettingRow>
-        </SettingInset>
+    <div data-general-settings={density} className={mobile ? 'flex flex-col gap-6 px-2 pt-2' : 'flex flex-col gap-6 tall:gap-8 taller:gap-10'}>
+      <SettingSection anchorId="language" className="gap-3">
+        <SettingsSectionHeading density={density} title={t(mobile ? 'mobile.settings.language' : 'settings.languageTitle')}
+          action={mobile ? undefined : language} />
+        {mobile && language}
       </SettingSection>
+      <SettingGroup density={density} title={t(mobile ? 'mobile.settings.orgGroup' : 'settings.orgGroupTitle')}>
+        <PreferenceRow {...common} field="showDoneSection" anchorId="show-done-section"
+          mobileTestId="mobile-org-show-done-switch" />
+        <PreferenceRow {...common} field="autoReopenOnSend" anchorId="auto-reopen-on-send"
+          mobileTestId="mobile-org-auto-reopen-switch" />
+        <PreferenceRow {...common} field="showGatewayBadge" anchorId="show-gateway-badge"
+          mobileTestId="mobile-org-show-gateway-badge-switch" />
+        <PreferenceRow {...common} field="showRowSubtitle" anchorId="show-row-subtitle"
+          mobileTestId="mobile-org-show-row-subtitle-switch" />
+      </SettingGroup>
 
-      <SettingSection>
-        <SettingsSectionHeading title={t('settings.orgGroupTitle')} />
-        <SettingInset>
-          <SettingRow
-            label={t('settings.showDoneSection')}
-            hint={t('settings.showDoneSectionDesc')}
-            anchorId="show-done-section"
-            onLabelActivate={() =>
-              actions.onConversationOrgPrefsChange?.({
-                showDoneSection: !orgPrefs.showDoneSection,
-              })
-            }
-          >
-            <Switch
-              checked={orgPrefs.showDoneSection}
-              aria-label={t('settings.showDoneSection')}
-              onCheckedChange={(checked) =>
-                actions.onConversationOrgPrefsChange?.({ showDoneSection: checked })
-              }
-            />
-          </SettingRow>
-          <SettingRow
-            label={t('settings.autoReopenOnSend')}
-            hint={t('settings.autoReopenOnSendDesc')}
-            anchorId="auto-reopen-on-send"
-            onLabelActivate={() =>
-              actions.onConversationOrgPrefsChange?.({
-                autoReopenOnSend: !orgPrefs.autoReopenOnSend,
-              })
-            }
-          >
-            <Switch
-              checked={orgPrefs.autoReopenOnSend}
-              aria-label={t('settings.autoReopenOnSend')}
-              onCheckedChange={(checked) =>
-                actions.onConversationOrgPrefsChange?.({ autoReopenOnSend: checked })
-              }
-            />
-          </SettingRow>
-          <SettingRow
-            label={t('settings.showGatewayBadge')}
-            hint={t('settings.showGatewayBadgeDesc')}
-            anchorId="show-gateway-badge"
-            onLabelActivate={() =>
-              actions.onConversationOrgPrefsChange?.({
-                showGatewayBadge: !orgPrefs.showGatewayBadge,
-              })
-            }
-          >
-            <Switch
-              checked={orgPrefs.showGatewayBadge}
-              aria-label={t('settings.showGatewayBadge')}
-              onCheckedChange={(checked) =>
-                actions.onConversationOrgPrefsChange?.({ showGatewayBadge: checked })
-              }
-            />
-          </SettingRow>
-          <SettingRow
-            label={t('settings.showRowSubtitle')}
-            hint={t('settings.showRowSubtitleDesc')}
-            anchorId="show-row-subtitle"
-            onLabelActivate={() =>
-              actions.onConversationOrgPrefsChange?.({
-                showRowSubtitle: !orgPrefs.showRowSubtitle,
-              })
-            }
-          >
-            <Switch
-              checked={orgPrefs.showRowSubtitle}
-              aria-label={t('settings.showRowSubtitle')}
-              onCheckedChange={(checked) =>
-                actions.onConversationOrgPrefsChange?.({ showRowSubtitle: checked })
-              }
-            />
-          </SettingRow>
-        </SettingInset>
-      </SettingSection>
-
-      <SettingSection>
-        <SettingsSectionHeading title={t('settings.presenceTitle')} hint={t('settings.presenceHint')} />
-        <SettingInset>
-          <SettingRow label={t('settings.presenceLayout')} anchorId="presence-layout">
+      {!mobile && (
+        <SettingGroup density={density} title={t('settings.conversationGroup')}>
+          <SettingRow density={density} label={t('settings.presenceTitle')}
+            hint={t('settings.presenceHint')} anchorId="presence-layout">
             <SegmentedControl
-              ariaLabel={t('settings.presenceLayout')}
+              ariaLabel={t('settings.presenceTitle')}
               value={snapshot.presenceLayout}
-              onChange={(layout) => actions.onPresenceLayoutChange(layout)}
+              onChange={actions.onPresenceLayoutChange}
               options={[
                 { value: 'stage', label: t('settings.presenceLayoutStage') },
                 { value: 'dock', label: t('settings.presenceLayoutDock') },
               ]}
             />
           </SettingRow>
-        </SettingInset>
-      </SettingSection>
-
-      <SettingSection>
-        <SettingsSectionHeading title={t('settings.followUpTitle')} hint={t('settings.followUpHint')} />
-        <SettingInset>
-          <SettingRow label={t('settings.followUpMode')} anchorId="follow-up-mode">
+          <SettingRow density={density} label={t('settings.followUpTitle')}
+            hint={t('settings.followUpHint')} anchorId="follow-up-mode">
             <SegmentedControl
-              ariaLabel={t('settings.followUpMode')}
+              ariaLabel={t('settings.followUpTitle')}
               value={snapshot.followUpMode ?? DEFAULT_FOLLOW_UP_MODE}
+              disabled={!actions.onFollowUpModeChange}
               onChange={(mode) => actions.onFollowUpModeChange?.(mode)}
               options={[
                 { value: 'steer', label: t('settings.followUpModeSteer') },
@@ -145,18 +112,11 @@ export function GeneralSettingsPanel({
               ]}
             />
           </SettingRow>
-        </SettingInset>
-      </SettingSection>
-
+        </SettingGroup>
+      )}
       {snapshot.telemetry || actions.onTelemetryToggle ? (
-        <PrivacyDiagnosticsPanel
-          enabled={Boolean(snapshot.telemetry?.enabled)}
-          anonIdShort={snapshot.telemetry?.anonIdShort}
-          recentSummaries={snapshot.telemetry?.recentSummaries}
-          onToggle={(enabled) => actions.onTelemetryToggle?.(enabled)}
-          onResetAnonId={actions.onTelemetryResetAnonId}
-          onExportDiagnostics={actions.onExportDiagnostics}
-        />
+        <PrivacyDiagnosticsPanel density={density} enabled={Boolean(snapshot.telemetry?.enabled)}
+          onToggle={actions.onTelemetryToggle} />
       ) : null}
     </div>
   );
