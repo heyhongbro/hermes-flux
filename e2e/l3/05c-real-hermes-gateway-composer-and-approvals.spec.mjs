@@ -96,9 +96,16 @@ async function createAndBindWorkspaceSessionDesktop(page, tag) {
       .catch(() => false);
 
     if (alreadyExists) {
-      const existingText = ((await existingWorkspaceCard.textContent()) || '').trim();
-      const firstLine = existingText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
-      if (firstLine) resolvedProjName = firstLine;
+      const nameNode = existingWorkspaceCard.getByTestId('settings-project-name').first();
+      const hasNameNode = (await nameNode.count()) > 0;
+      if (hasNameNode) {
+        const cleanName = ((await nameNode.textContent()) || '').trim();
+        if (cleanName) resolvedProjName = cleanName;
+      } else {
+        const existingText = ((await existingWorkspaceCard.textContent()) || '').trim();
+        const firstLine = existingText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+        if (firstLine) resolvedProjName = firstLine;
+      }
     } else {
       await page.getByTestId('settings-project-open-create-btn').click();
       const createDlg = page.getByTestId('create-project-dialog');
@@ -357,6 +364,7 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
 
       // Verify /compact alias normalization AND direct /compress execution
       for (const compressCmd of ['/compact', '/compress']) {
+        await waitTurnIdleDesktop(page);
         const closeBtn = page.locator('#dock-notice-close');
         if (await closeBtn.isVisible().catch(() => false)) {
           await closeBtn.click();
@@ -364,6 +372,7 @@ test.describe('L3 05c · Real Upstream Hermes Gateway Composer (Slash/Skill/@Fil
         const beforeResps = rpcTracker.getSlashResponseCount();
         rpcTracker.resetLastError();
         await input.fill(compressCmd);
+        await input.press('Escape');
         await page.locator('#dock-send-btn').click();
         await expect
           .poll(

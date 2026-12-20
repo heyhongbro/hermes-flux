@@ -3298,13 +3298,18 @@ test('工作台与左轨展示归通用页，网关项目独立分组且互不�
     projects: {
       status: 'ready',
       data: [
-        { id: 'prj-active', name: 'ActiveRepo', path: '/work/active', archived: false },
+        { id: 'prj-active', name: 'ActiveRepo', path: '/work/active', archived: false, additionalFolders: ['/work/extra'] },
         { id: 'prj-arch', name: 'ArchivedRepo', path: '/work/arch', archived: true },
       ],
     },
   });
   assert.ok(projectsHtml.includes('data-settings-anchor="projects-list"'));
   assert.ok(projectsHtml.includes('ActiveRepo'));
+  assert.match(
+    projectsHtml,
+    /data-testid="settings-project-name"[^>]*>ActiveRepo<\/span>/,
+    'project name element must expose dedicated testid separate from linked-folders badge and path',
+  );
   assert.equal(projectsHtml.includes('ArchivedRepo'), false, '项目列表应隐藏已归档项目');
   assert.equal(projectsHtml.includes('data-settings-anchor="show-done-section"'), false, '工作台与左轨展示开关严禁放进项目设置');
   assert.equal(projectsHtml.includes('data-settings-anchor="auto-reopen-on-send"'), false);

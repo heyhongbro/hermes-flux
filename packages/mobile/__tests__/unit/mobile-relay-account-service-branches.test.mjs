@@ -667,11 +667,12 @@ test('connectInstance, pin storage formats, reconnectActiveInstances, and RPC so
   assert.equal(cached.ok, true);
   assert.equal(cached.popId, 'pop_1');
 
-  // Already connected when activePopMeta was cleared (onTunnelInvalidated)
+  // onTunnelInvalidated clears activePopMeta and disposes the invalidated client so next connect mints a fresh ticket
   bridge.sessions.get('inst_legacy').config.onTunnelInvalidated();
-  const cachedNoMeta = await svc.connectInstance({ instanceId: 'inst_legacy' });
-  assert.equal(cachedNoMeta.ok, true);
-  assert.equal(cachedNoMeta.popId, undefined);
+  assert.equal(bridge.manager.getClient('inst_legacy'), undefined);
+  const reconnectedAfterInvalidation = await svc.connectInstance({ instanceId: 'inst_legacy' });
+  assert.equal(reconnectedAfterInvalidation.ok, true);
+  assert.equal(reconnectedAfterInvalidation.popId, 'pop_1');
 
   // Concurrent connectInstance shares inflight promise
   assignDelayResolve = () => {};

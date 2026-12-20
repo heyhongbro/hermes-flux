@@ -393,27 +393,109 @@ export function base64ToBytes(b64: string): Uint8Array {
   return Uint8Array.from(Buffer.from(padded, 'base64'));
 }
 
+const DEFAULT_GET_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
+interface RelayFetchResilienceConfig {
+  readonly retryDelaysMs: readonly number[];
+  readonly requestTimeoutMs: number;
+}
+
+const RESILIENCE_BY_FETCH = new WeakMap<typeof fetch, RelayFetchResilienceConfig>();
+
+function extractCauseDetail(err: unknown): string {
+  let cursor: unknown = err;
+  for (let depth = 0; depth < 2; depth += 1) {
+    if (!cursor || typeof cursor !== 'object' || !('cause' in cursor)) break;
+    const cause = (cursor as { cause?: unknown }).cause;
+    if (!cause || typeof cause !== 'object') break;
+    const code = typeof (cause as { code?: unknown }).code === 'string'
+      ? (cause as { code: string }).code.trim()
+      : '';
+    const message = typeof (cause as { message?: unknown }).message === 'string'
+      ? (cause as { message: string }).message.trim()
+      : '';
+    if (code && message && !message.includes(code)) return `${code}: ${message}`;
+    if (code) return code;
+    if (message) return message;
+    cursor = cause;
+  }
+  return '';
+}
+
+/** Format a relay control-plane fetch error with underlying transport cause code/message when present. */
+export function formatRelayFetchError(err: unknown): string {
+  if (err instanceof RelayAccountError) return err.message;
+  const msg = err instanceof Error ? err.message : String(err);
+  const detail = extractCauseDetail(err);
+  if (!detail || msg.includes(detail)) return msg;
+  return `${msg} (${detail})`;
+}
+
+/** Return true for transient transport/timeout errors safe to retry on idempotent GET requests. */
+export function isTransientRelayFetchError(err: unknown): boolean {
+  if (err instanceof RelayAccountError) return false;
+  if (err instanceof Error && err.name === 'RelayAccountError') return false;
+  if (err instanceof TypeError) return true;
+  if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) return true;
+  return /fetch failed|network|socket|timeout|econnreset|etimedout|enotfound|eai_again|econnrefused|und_err_/i.test(
+    formatRelayFetchError(err),
+  );
+}
+
+function delayMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
+}
+
 async function requestJson<T>(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
 ): Promise<T> {
-  const res = await fetchImpl(url, init);
-  const text = await res.text();
-  let parsed: Record<string, unknown> = {};
-  if (text) {
+  const cfg = RESILIENCE_BY_FETCH.get(fetchImpl);
+  const retryDelays = (init.method || 'GET').toUpperCase() === 'GET' ? (cfg?.retryDelaysMs ?? []) : [];
+  const timeoutMs = cfg?.requestTimeoutMs ?? 0;
+
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
     try {
-      parsed = JSON.parse(text) as Record<string, unknown>;
-    // gate-degrade: 非 JSON 响应按空对象处理并由状态码报错
-    } catch {
-      parsed = {};
+      const attemptInit: RequestInit =
+        timeoutMs > 0 && !init.signal && typeof AbortSignal?.timeout === 'function'
+          ? { ...init, signal: AbortSignal.timeout(timeoutMs) }
+          : init;
+      const res = await fetchImpl(url, attemptInit);
+      const text = await res.text();
+      let parsed: Record<string, unknown> = {};
+      if (text) {
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>;
+        // gate-degrade: 非 JSON 响应按空对象处理并由状态码报错
+        } catch {
+          parsed = {};
+        }
+      }
+      if (!res.ok) {
+        const code = typeof parsed.error === 'string' ? parsed.error : `HTTP_${res.status}`;
+        throw new RelayAccountError(`Relay control plane error (${res.status}): ${code}`, res.status, code, parsed);
+      }
+      return parsed as T;
+    } catch (err) {
+      if (err instanceof RelayAccountError) throw err;
+      if (attempt < retryDelays.length && isTransientRelayFetchError(err)) {
+        await delayMs(retryDelays[attempt]);
+        continue;
+      }
+      const formatted = formatRelayFetchError(err);
+      if (err instanceof Error && formatted === err.message) {
+        throw err;
+      }
+      throw new Error(formatted, { cause: err });
     }
   }
-  if (!res.ok) {
-    const code = typeof parsed.error === 'string' ? parsed.error : `HTTP_${res.status}`;
-    throw new RelayAccountError(`Relay control plane error (${res.status}): ${code}`, res.status, code, parsed);
-  }
-  return parsed as T;
+  throw new Error('Relay control plane request failed');
 }
 
 async function callControlPlane<T>(
@@ -440,9 +522,18 @@ async function callControlPlane<T>(
   return requestJson<T>(fetchImpl, `${base}${opts.path}`, init);
 }
 
-export function createRelayAccountClient(opts?: { fetchImpl?: typeof fetch }): RelayAccountClient {
-  const fetchImpl: typeof fetch =
+export function createRelayAccountClient(opts?: {
+  fetchImpl?: typeof fetch;
+  getRetryDelaysMs?: readonly number[];
+  requestTimeoutMs?: number;
+}): RelayAccountClient {
+  const baseFetch: typeof fetch =
     opts?.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  const fetchImpl: typeof fetch = (input, init) => baseFetch(input, init);
+  RESILIENCE_BY_FETCH.set(fetchImpl, {
+    retryDelaysMs: opts?.getRetryDelaysMs ?? DEFAULT_GET_RETRY_DELAYS_MS,
+    requestTimeoutMs: opts?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+  });
 
   return {
     async login(input) {
