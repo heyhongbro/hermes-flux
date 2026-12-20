@@ -16,7 +16,7 @@ import { Badge } from '../primitives/Badge.js';
 import { Switch } from '../primitives/Switch.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
-import { SettingSection, settingsStack, settingSectionGap } from './SettingRow.js';
+import { SettingInset, SettingSection, settingsStack, settingRowsGap, settingSectionGap } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ProvidersAdminPanel } from './ProvidersAdminPanel.js';
@@ -432,7 +432,7 @@ function AboutPanel({
             </span>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-4 text-body text-secondary-foreground">
+        <SettingInset className={cn('text-body text-secondary-foreground', settingRowsGap('desktop'))}>
           <span data-settings-anchor="about-platform">{t('settings.aboutPlatform', { platform: displayPlatform })}</span>
           <span data-settings-anchor="about-protocol">{t('settings.aboutProtocol')}</span>
           <a
@@ -467,7 +467,7 @@ function AboutPanel({
             <span>{t('settings.aboutGithub')}: heyhongbro/hermes-flux</span>
             <ExternalLink size={13} strokeWidth={1.85} aria-hidden="true" />
           </a>
-        </div>
+        </SettingInset>
       </Surface>
 
       <UpdatePanel update={snapshot.appUpdate} actions={actions} />

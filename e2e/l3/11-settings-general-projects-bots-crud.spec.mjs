@@ -77,6 +77,37 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await dialog.locator('[data-settings-section="about"]').click();
       await expect(page.getByTestId('settings-about-website')).toBeVisible();
       await expect(page.getByTestId('settings-about-github')).toBeVisible();
+      // A wider dialog must not turn the four desktop details into two columns.
+      for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 600 }]) {
+        await page.setViewportSize(viewport);
+        const rows = [
+          dialog.locator('[data-settings-anchor="about-platform"]'),
+          dialog.locator('[data-settings-anchor="about-protocol"]'),
+          dialog.getByTestId('settings-about-website'),
+          dialog.getByTestId('settings-about-github'),
+        ];
+        const version = dialog.locator('[data-settings-anchor="about-version"]').getByText(/^(Version |版本 )/);
+        await expect(version).toBeVisible();
+        await expect(async () => {
+          const heading = await version.boundingBox();
+          expect(heading).toBeTruthy();
+          let previousBottom = heading.y + heading.height;
+          let left;
+          for (const row of rows) {
+            const box = await row.boundingBox();
+            expect(box).toBeTruthy();
+            expect(box.height).toBeGreaterThan(0);
+            expect(box.y).toBeGreaterThan(previousBottom);
+            left ??= box.x;
+            expect(Math.abs(box.x - left)).toBeLessThan(1);
+            previousBottom = box.y + box.height;
+          }
+          const update = await dialog.getByTestId('settings-update-panel').boundingBox();
+          expect(update?.y).toBeGreaterThan(previousBottom);
+        }).toPass({ timeout: 2500 });
+        await dialog.getByTestId('settings-update-check-btn').click({ trial: true });
+      }
+
 
       guard.assertClean();
     } finally {

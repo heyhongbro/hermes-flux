@@ -21,6 +21,7 @@
 - **1. Talk is cheap. Prove it works. (`T0`–`T2` required / `T3` N/A)**:
   - Before (Red) / Minimal Proof:
   - After (Green):
+  <!-- Desktop About · update-panel 6/7 and desktop 11A failed with protocol sharing the platform row. Shared SettingInset → 7/7 and 11A passed, including row alignment and reachable updates at 1440×900 and 1024×600. -->
   <!-- Mobile geometry · 390px create-project form measured at x=32..394 during its 18px entrance. Wait for the real element animation to finish before the same overflow assertions. Five consecutive passes without retry. -->
   <!-- Flux Relay workspace · A registered offline Relay rendered the direct form. Added initial mount, transition, no owner and disabled peer cases, red → 29/29 renderer tests. L3 02/09B/10B failed 4/9 with only the focused-slot fix. After handling pool-before-selection and filtering disabled slots, 9/9 passed without retries. -->
   <!-- Android OS locale · CI timed out waiting for retired .m-settings-lang-pills. The shared language selector in WebView exposes two options with English active. Verified the explicit zh action and zh-CN document locale in mobile Chromium. Native restart checks retained. -->
