@@ -243,6 +243,7 @@ test('INV-STREAM-05: planRemoteUserPromptInsert 在插槽补全后二次执行�
     role: fc.constantFrom('user', 'assistant', 'system'),
     content: fc.string({ minLength: 0, maxLength: 20 }),
     displayKind: fc.constantFrom(undefined, 'hidden', 'user'),
+    toolCalls: fc.constantFrom(undefined, [{ id: 'tc-1' }]),
   });
 
   fc.assert(

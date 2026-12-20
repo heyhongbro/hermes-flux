@@ -575,4 +575,53 @@ test('LiveStreamSync 变异消杀全边界：游标换行、注册 defaults、of
     ),
     { kind: 'insert-before', insertIndex: 1 },
   );
+
+  // 8. 多步运行中回合重进防重复：跳过同回合内的工具/纯思考/时间戳匹配的中间助手行
+  assert.deepEqual(
+    planRemoteUserPromptInsert(
+      [
+        { id: 'u-a', rowId: 100, role: 'user', content: 'Prompt A', rawTimestamp: 10_000 },
+        { id: 'a-step1', rowId: 101, role: 'assistant', content: 'checking...', thought: 'step 1', toolCalls: [{ id: 't1' }], rawTimestamp: 11_000 },
+        { id: 'a-step2', rowId: 102, role: 'assistant', content: '', thought: 'step 2', rawTimestamp: 12_000 },
+        { id: 'a-step3', rowId: 103, role: 'assistant', content: 'partial step', toolCalls: [{ id: 't2' }], rawTimestamp: 13_000 },
+        { id: 'msg-live', role: 'assistant', content: '' },
+      ],
+      { assistantMessageId: 'msg-live', userText: 'Prompt A', turnStartedAtMs: 10_000 },
+    ),
+    { kind: 'already-present', existingIndex: 0 },
+  );
+  assert.deepEqual(
+    planRemoteUserPromptInsert(
+      [
+        { id: 'u-a', rowId: 100, role: 'user', content: 'Prompt A', rawTimestamp: 10_000 },
+        { id: 'a-text', rowId: 101, role: 'assistant', content: 'intermediate text', rawTimestamp: 10_500 },
+        { id: 'msg-live', role: 'assistant', content: '' },
+      ],
+      { assistantMessageId: 'msg-live', userText: 'Prompt A', turnStartedAtMs: 10_000 },
+    ),
+    { kind: 'already-present', existingIndex: 0 },
+  );
+  assert.deepEqual(
+    planRemoteUserPromptInsert(
+      [
+        { id: 'u-prev', role: 'user', content: '继续', rawTimestamp: 1_000 },
+        { id: 'a-prev', role: 'assistant', content: '已完成第一步', rawTimestamp: 2_000 },
+        { id: 'msg-live', role: 'assistant', content: '' },
+      ],
+      { assistantMessageId: 'msg-live', userText: '继续', turnStartedAtMs: 9_000 },
+    ),
+    { kind: 'insert-before', insertIndex: 2 },
+  );
+  assert.deepEqual(
+    planRemoteUserPromptInsert(
+      [
+        { id: 'u-old', role: 'user', content: 'Old', rawTimestamp: 1_000 },
+        { id: 'a-old', role: 'assistant', content: 'Old final', rawTimestamp: 2_000 },
+        { id: 'a-step1', role: 'assistant', content: '', thought: 'step 1', rawTimestamp: 9_100 },
+        { id: 'msg-live', role: 'assistant', content: '' },
+      ],
+      { assistantMessageId: 'msg-live', userText: 'New prompt', turnStartedAtMs: 9_000 },
+    ),
+    { kind: 'insert-before', insertIndex: 2 },
+  );
 });

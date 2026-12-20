@@ -25,7 +25,7 @@ export const TIER_2_EXCLUDED_MUTATIONS = Object.freeze(['StringLiteral', 'Regex'
 
 export const TIER_0_PATH_PATTERNS = Object.freeze([
   /^packages\/core\/src\/relay\/(?:noise|proto|tunnelManager|routeArbitrator|accountClient)\.ts$/,
-  /^packages\/desktop\/src\/main\/(?:secretStore|ipc|workspaceFs|previewProtocol|mediaStreamProtocol|relayHostBridge|relayAccountService)\.ts$/,
+  /^packages\/desktop\/src\/main\/(?:secretStore|ipc|workspaceFs|previewProtocol|mediaStreamProtocol|controlPlaneFetch|relayHostBridge|relayAccountService)\.ts$/,
   /^scripts\/signing\//,
   /^packages\/(?:desktop|mobile)\/scripts\/[^/]+-signing-config\.mjs$/,
   /^packages\/mobile\/src\/(?:capacitor-bridge|mobileRelayBridge|mobileRelayAccountService)\.ts$/,

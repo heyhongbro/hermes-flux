@@ -209,6 +209,19 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
     assert.ok(failedToolsHtml.includes('失败 1'), '包含失败工具时必须展示失败汇总文案');
     assert.match(failedToolsHtml, /<details class="conv-package"[^>]*data-status="failed"/);
     assert.doesNotMatch(failedToolsHtml, /<details class="conv-package"[^>]*\bopen\b/, '无运行态工具时严禁默认展开');
+
+    // 3.4 CSS 布局契约：长命令预览不得把「工具调用 · N」挤成竖排，也不得把「执行中 1/N」挤压截断
+    const convCss = fs.readFileSync(new URL('../../src/styles/conversation.css', import.meta.url), 'utf8');
+    const titleRule = /\.conv-package__title,\s*\.tool-package__title\s*\{([\s\S]*?)\}/.exec(convCss);
+    const cmdRule = /\.conv-package__cmd\s*\{([\s\S]*?)\}/.exec(convCss);
+    const statusRule = /\.conv-package__status,\s*\.tool-package__status\s*\{([\s\S]*?)\}/.exec(convCss);
+    assert.ok(titleRule && cmdRule && statusRule, '必须定义 conv-package 头部三段式布局规则');
+    assert.match(titleRule[1], /flex-shrink:\s*0/, '标题必须禁止收缩换行');
+    assert.match(titleRule[1], /white-space:\s*nowrap/, '标题必须单行显示');
+    assert.match(cmdRule[1], /flex:\s*1\s+1\s+0%/, '命令预览必须独占弹性中间列');
+    assert.match(cmdRule[1], /min-width:\s*0/, '命令预览必须允许收缩省略');
+    assert.match(statusRule[1], /flex:\s*0\s+0\s+auto/, '有命令时状态摘要必须固定宽度避免截断');
+    assert.match(statusRule[1], /margin-left:\s*auto/, '状态摘要必须右对齐');
   });
 
   await t.test('4. 输入框自适应增高与 220px 上限', () => {

@@ -160,6 +160,49 @@ export function shouldResetPersistentChannelCache<T extends { rowId?: number }>(
   );
 }
 
+function dedupeCommittedOptimisticTail<
+  T extends {
+    rowId?: number;
+    role?: string;
+    displayKind?: string;
+    content?: string;
+    thought?: string;
+    toolCalls?: readonly unknown[];
+  },
+>(committedSlice: readonly T[], uncommittedTail: readonly T[]): T[] {
+  if (committedSlice.length === 0 || uncommittedTail.length === 0) return [...uncommittedTail];
+  const committedUserTexts = new Set<string>();
+  let hasCommittedAssistant = false;
+  for (const m of committedSlice) {
+    if (m.role === 'user' && (m.displayKind ?? 'user') === 'user' && typeof m.content === 'string') {
+      const trimmed = m.content.trim();
+      if (trimmed) committedUserTexts.add(trimmed);
+    } else if (m.role === 'assistant') {
+      hasCommittedAssistant = true;
+    }
+  }
+  if (committedUserTexts.size === 0) return [...uncommittedTail];
+  return uncommittedTail.filter((m) => {
+    const isUncommitted = typeof m.rowId !== 'number' || m.rowId <= 0;
+    if (!isUncommitted) return true;
+    if (
+      m.role === 'user' &&
+      (m.displayKind ?? 'user') === 'user' &&
+      typeof m.content === 'string' &&
+      committedUserTexts.has(m.content.trim())
+    ) {
+      return false;
+    }
+    const isEmptyAssistant =
+      m.role === 'assistant' &&
+      !(m.content && m.content.trim()) &&
+      !(m.thought && m.thought.trim()) &&
+      !(Array.isArray(m.toolCalls) && m.toolCalls.length > 0);
+    if (isEmptyAssistant && hasCommittedAssistant) return false;
+    return true;
+  });
+}
+
 export function planSessionLoadMerge<
   T extends {
     id: string;
@@ -167,6 +210,7 @@ export function planSessionLoadMerge<
     rawTimestamp?: number;
     timestamp?: number | string;
     role?: string;
+    displayKind?: string;
     content?: string;
     thought?: string;
     toolCalls?: readonly unknown[];
@@ -233,10 +277,11 @@ export function planSessionLoadMerge<
         const middle = parsed.slice(matchedParsedIdx + 1);
         // 若断连重连后服务端已经持久化新行（middle.length > 0）且调用方确认当前无活跃流式回合，
         // 丢弃本地残留的无 rowId 临时行，避免同义消息双重气泡。
-        const uncommittedTail =
+        const rawUncommittedTail =
           options?.dropStaleUncommittedTail && middle.length > 0
             ? []
             : existing.slice(anyMatchExistingIdx + 1).filter((m) => typeof m.rowId !== 'number' || m.rowId <= 0);
+        const uncommittedTail = dedupeCommittedOptimisticTail(middle, rawUncommittedTail);
         return [...head, ...middle, ...uncommittedTail];
       }
       // 既无重合项且服务端末条持久行号严格高于本地缓存末尾，说明服务端已进入更新窗口
@@ -260,9 +305,18 @@ export function planSessionLoadMerge<
     }
     // 能对齐末尾且本地末尾还有未落盘尾部（例如刚发出的提问）
     if (matchIdx < existing.length - 1) {
-      // 检查 parsed 前面是否有更早历史需要拼接
+      // 检查 parsed 前面是否有更早历史需要拼接，并对已落盘的同文本乐观提问去重
       const { head, body } = resolveMergedHead(existing, parsed, matchKey);
-      return [...head, ...body, ...existing.slice(matchIdx + 1)];
+      let lastBodyUserIdx = -1;
+      for (let i = body.length - 1; i >= 0; i--) {
+        if (body[i]?.role === 'user' && (body[i]?.displayKind ?? 'user') === 'user') {
+          lastBodyUserIdx = i;
+          break;
+        }
+      }
+      const trailingTurn = lastBodyUserIdx >= 0 ? body.slice(lastBodyUserIdx) : [];
+      const tail = dedupeCommittedOptimisticTail(trailingTurn, existing.slice(matchIdx + 1));
+      return [...head, ...body, ...tail];
     }
     // 能对齐末尾且 matchIdx === existing.length - 1：
     //   - firstMatchIdx > 0：existing 保留了更早头部历史，拼接 head + parsed；

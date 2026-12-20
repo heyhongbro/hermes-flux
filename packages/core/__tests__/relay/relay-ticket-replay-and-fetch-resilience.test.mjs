@@ -11,6 +11,7 @@ import {
   encodeYamuxFrame,
   formatRelayFetchError,
   generateX25519KeyPairRaw,
+  isConnectPhaseRelayFetchError,
   isTransientRelayFetchError,
   NOISE_PROTOCOL_NAME,
   NoiseCipherState,
@@ -331,20 +332,186 @@ test('RED->GREEN: createRelayAccountClient retries transient GET fetch failed an
   );
   assert.equal(failGetAttempts, 3);
 
-  // 4. POST /v1/auth/login MUST NOT retry on transient fetch failed, but MUST preserve cause
+  // 4. Replay-safe POST /v1/auth/login retries transient fetch failed with identical idempotency-key
+  //    and splits attempt timeout (8s -> 12s), while NOT retrying HTTP 401 RelayAccountError
+  const seenLoginKeys = [];
   let postAttempts = 0;
   const postClient = createRelayAccountClient({
     getRetryDelaysMs: [0, 0],
-    fetchImpl: async () => {
+    fetchImpl: async (_url, init) => {
       postAttempts += 1;
+      seenLoginKeys.push(new Headers(init?.headers).get('idempotency-key'));
+      if (postAttempts === 1) {
+        throw makeUndiciFetchFailed();
+      }
+      return new Response(
+        JSON.stringify({ ok: true, user: { userId: 'u1' }, sessionToken: 'tok_retry', expiresAtMs: 999999 }),
+        { status: 200 },
+      );
+    },
+  });
+  const loginRes = await postClient.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c', password: 'pw' });
+  assert.equal(loginRes.sessionToken, 'tok_retry');
+  assert.equal(postAttempts, 2);
+  assert.ok(seenLoginKeys[0] && seenLoginKeys[0].length >= 8);
+  assert.equal(seenLoginKeys[0], seenLoginKeys[1]);
+
+  // 4b. Pre-send connect-phase error classifier
+  const makeConnectTimeout = () =>
+    Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+    });
+  assert.equal(isConnectPhaseRelayFetchError(makeConnectTimeout()), true);
+  assert.equal(isConnectPhaseRelayFetchError(new Error('net::ERR_CONNECTION_TIMED_OUT')), true);
+  assert.equal(isConnectPhaseRelayFetchError(makeUndiciFetchFailed()), false);
+  assert.equal(isConnectPhaseRelayFetchError(new RelayAccountError('bad', 500, 'HTTP_500')), false);
+  const fakeRelayErr = Object.assign(new Error('unauth'), { name: 'RelayAccountError' });
+  assert.equal(isConnectPhaseRelayFetchError(fakeRelayErr), false);
+  assert.equal(isTransientRelayFetchError(makeConnectTimeout()), true);
+  assert.equal(isTransientRelayFetchError(new Error('plain network blip')), true);
+
+  // 4b2. Idempotency-Key fallback when crypto.randomUUID is absent
+  const origCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { getRandomValues: (arr) => arr.fill(0xab) },
+    });
+    let key1 = '';
+    const fallbackClient1 = createRelayAccountClient({
+      mutationRetryDelaysMs: [],
+      fetchImpl: async (_url, init) => {
+        key1 = new Headers(init?.headers).get('idempotency-key') || '';
+        return new Response(JSON.stringify({ ok: true, preAuthKey: 'k', expiresAtMs: 999999, ttlSec: 60 }), { status: 200 });
+      },
+    });
+    await fallbackClient1.createPreAuthKey({ controlPlaneUrl: 'https://cloud.hermesflux.com', sessionToken: 't' });
+    assert.match(key1, /^idem_[0-9a-f]{32}$/);
+
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    let key2 = '';
+    const fallbackClient2 = createRelayAccountClient({
+      mutationRetryDelaysMs: [],
+      fetchImpl: async (_url, init) => {
+        key2 = new Headers(init?.headers).get('idempotency-key') || '';
+        return new Response(JSON.stringify({ ok: true, preAuthKey: 'k', expiresAtMs: 999999, ttlSec: 60 }), { status: 200 });
+      },
+    });
+    await fallbackClient2.createPreAuthKey({ controlPlaneUrl: 'https://cloud.hermesflux.com', sessionToken: 't' });
+    assert.match(key2, /^idem_[0-9a-f]{32}$/);
+  } finally {
+    if (origCryptoDesc) Object.defineProperty(globalThis, 'crypto', origCryptoDesc);
+  }
+
+  // 4c. Connect-only POST /v1/auth/otp/request retries UND_ERR_CONNECT_TIMEOUT, NOT post-send UND_ERR_SOCKET
+  let otpConnectAttempts = 0;
+  const otpConnectClient = createRelayAccountClient({
+    mutationRetryDelaysMs: [0, 0],
+    fetchImpl: async () => {
+      otpConnectAttempts += 1;
+      if (otpConnectAttempts === 1) throw makeConnectTimeout();
+      return new Response(JSON.stringify({ ok: true, expiresInSec: 300 }), { status: 200 });
+    },
+  });
+  const otpOk = await otpConnectClient.requestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c' });
+  assert.equal(otpOk.ok, true);
+  assert.equal(otpConnectAttempts, 2);
+
+  let otpSocketAttempts = 0;
+  const otpSocketClient = createRelayAccountClient({
+    mutationRetryDelaysMs: [0, 0],
+    fetchImpl: async () => {
+      otpSocketAttempts += 1;
       throw makeUndiciFetchFailed();
     },
   });
   await assert.rejects(
-    () => postClient.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c', password: 'pw' }),
+    () => otpSocketClient.requestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c' }),
     /UND_ERR_SOCKET.*other side closed/,
   );
-  assert.equal(postAttempts, 1);
+  assert.equal(otpSocketAttempts, 1);
+
+  // 4d. Replay-safe POST /v1/auth/pre-auth-keys retries UND_ERR_SOCKET & shares idempotency-key
+  let preAuthAttempts = 0;
+  const preAuthKeys = [];
+  const preAuthClient = createRelayAccountClient({
+    mutationRetryDelaysMs: [0, 0],
+    fetchImpl: async (_url, init) => {
+      preAuthAttempts += 1;
+      preAuthKeys.push(new Headers(init?.headers).get('idempotency-key'));
+      if (preAuthAttempts === 1) throw makeUndiciFetchFailed();
+      return new Response(JSON.stringify({ ok: true, preAuthKey: 'hf_pre_ok', expiresAtMs: 999999, ttlSec: 900 }), { status: 200 });
+    },
+  });
+  const preAuthRes = await preAuthClient.createPreAuthKey({ controlPlaneUrl: 'https://cloud.hermesflux.com', sessionToken: 'tok' });
+  assert.equal(preAuthRes.preAuthKey, 'hf_pre_ok');
+  assert.equal(preAuthAttempts, 2);
+  assert.equal(preAuthKeys[0], preAuthKeys[1]);
+
+  // 4e. getMe per-call maxRetries override caps retry count
+  let cappedGetAttempts = 0;
+  const cappedClient = createRelayAccountClient({
+    getRetryDelaysMs: [0, 0, 0],
+    fetchImpl: async () => {
+      cappedGetAttempts += 1;
+      throw makeUndiciFetchFailed();
+    },
+  });
+  await assert.rejects(
+    () => cappedClient.getMe({ controlPlaneUrl: 'https://cloud.hermesflux.com', sessionToken: 'tok', timeoutMs: 5_000, maxRetries: 1 }),
+    /UND_ERR_SOCKET/,
+  );
+  assert.equal(cappedGetAttempts, 2);
+
+  // 4f. Default requestOtp timeout & explicit requestTimeoutMs override
+  let seenOtpSignal = false;
+  const defaultTimeoutClient = createRelayAccountClient({
+    mutationRetryDelaysMs: [0, 0],
+    fetchImpl: async (_url, init) => {
+      seenOtpSignal = Boolean(init?.signal);
+      return new Response(JSON.stringify({ ok: true, expiresInSec: 300 }), { status: 200 });
+    },
+  });
+  await defaultTimeoutClient.requestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c' });
+  assert.equal(seenOtpSignal, true);
+  const customTimeoutClient = createRelayAccountClient({
+    requestTimeoutMs: 4_000,
+    mutationRetryDelaysMs: [],
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true, expiresInSec: 300 }), { status: 200 }),
+  });
+  assert.equal((await customTimeoutClient.requestOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c' })).ok, true);
+
+  // 4g. POST /v1/auth/login returning HTTP 401 MUST NOT retry
+  let loginUnauthAttempts = 0;
+  const loginUnauthClient = createRelayAccountClient({
+    mutationRetryDelaysMs: [0, 0],
+    fetchImpl: async () => {
+      loginUnauthAttempts += 1;
+      return new Response(JSON.stringify({ error: 'INVALID_CREDENTIALS' }), { status: 401 });
+    },
+  });
+  await assert.rejects(
+    () => loginUnauthClient.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c', password: 'wrong' }),
+    (err) => err instanceof RelayAccountError && err.status === 401,
+  );
+  assert.equal(loginUnauthAttempts, 1);
+
+  // 4h. verifyOtp retries connect error only and shares idempotency-key
+  const verifyKeys = [];
+  let verifyAttempts = 0;
+  const verifyClient = createRelayAccountClient({
+    mutationRetryDelaysMs: [0, 0],
+    fetchImpl: async (_url, init) => {
+      verifyAttempts += 1;
+      verifyKeys.push(new Headers(init?.headers).get('idempotency-key'));
+      if (verifyAttempts === 1) throw makeConnectTimeout();
+      return new Response(JSON.stringify({ ok: true, user: { userId: 'u1' }, sessionToken: 'tok_v', expiresAtMs: 999999 }), { status: 200 });
+    },
+  });
+  const verifyOk = await verifyClient.verifyOtp({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'a@b.c', code: '123456' });
+  assert.equal(verifyOk.sessionToken, 'tok_v');
+  assert.equal(verifyAttempts, 2);
+  assert.equal(verifyKeys[0], verifyKeys[1]);
 
   // 5. GET /v1/me returning HTTP 401 MUST NOT retry
   let authAttempts = 0;

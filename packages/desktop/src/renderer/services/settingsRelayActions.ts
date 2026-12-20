@@ -83,6 +83,7 @@ export function createSettingsRelayController(
   };
   let loadedOnce = false;
   let statusVersion = 0;
+  let authGeneration = 0;
   let refreshInFlight: Promise<void> | null = null;
   let bindingRequest = 0;
   let bindingCode: RelayBindingCodeView | null = null;
@@ -272,15 +273,21 @@ export function createSettingsRelayController(
     reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
   }
 
-  async function syncCloudInstancesToGateways(
+  interface ReconciledCloudSync {
+    readonly nextConfigs: GatewayInstanceConfig[];
+    readonly staleConfigs: GatewayInstanceConfig[];
+    readonly staleIds: string[];
+    readonly connectTargets: string[];
+  }
+
+  async function reconcileCloudInstancesLocally(
     instances: readonly RelayAccountInstance[],
     options: {
       autoConnect: boolean;
       onlyConnectNew?: boolean;
-      notifyToast?: boolean;
       reconnectInstanceId?: string;
     },
-  ): Promise<void> {
+  ): Promise<ReconciledCloudSync | null> {
     let nextConfigs = deps.getGatewayConfigs();
     const prevConfigIds = new Set(nextConfigs.map((c) => c.id));
     const activeInstanceIds = new Set(instances.map((i) => i.instanceId));
@@ -290,7 +297,7 @@ export function createSettingsRelayController(
         !activeInstanceIds.has(c.relay?.instanceId || c.id.replace(/^relay_/, '')),
     );
     const staleIds = staleConfigs.map((c) => c.id);
-    if (instances.length === 0 && staleIds.length === 0) return;
+    if (instances.length === 0 && staleIds.length === 0) return null;
 
     const state = deps.getState();
     if (
@@ -315,12 +322,6 @@ export function createSettingsRelayController(
     if (staleIds.length > 0) {
       const staleSet = new Set(staleIds);
       nextConfigs = nextConfigs.filter((c) => !staleSet.has(c.id));
-      const desktopApi = deps.getDesktopApi();
-      for (const stale of staleConfigs) {
-        if (stale.relay?.instanceId) {
-          await desktopApi?.relayDisconnectInstance?.(stale.relay.instanceId);
-        }
-      }
     }
 
     nextConfigs = await mergeCloudInstancesIntoConfigs(nextConfigs, instances);
@@ -342,36 +343,62 @@ export function createSettingsRelayController(
     const reconnectCfg = reconnectId ? nextConfigs.find((c) => c.id === reconnectId) : undefined;
     const reconnectTarget = reconnectCfg && reconnectCfg.enabled !== false ? [reconnectCfg.id] : [];
     const connectTargets = options.autoConnect ? filteredAutoConnectIds : reconnectTarget;
-    if (staleIds.length === 0 && connectTargets.length === 0) return;
+    if (staleIds.length === 0 && connectTargets.length === 0) return null;
 
-    if (nextConfigs.length === 0) {
+    if (
+      nextConfigs.length > 0 &&
+      (!state.settingsGatewayId || !nextConfigs.some((c) => c.id === state.settingsGatewayId)) &&
+      connectTargets.length > 0
+    ) {
+      state.settingsGatewayId = connectTargets[0];
+      state.settingsProfiles = { status: 'idle' };
+    }
+
+    return { nextConfigs, staleConfigs, staleIds, connectTargets };
+  }
+
+  async function applyGatewayConnectionsForReconciled(
+    reconciled: ReconciledCloudSync,
+    options?: { notifyToast?: boolean },
+  ): Promise<void> {
+    const desktopApi = deps.getDesktopApi();
+    for (const stale of reconciled.staleConfigs) {
+      if (stale.relay?.instanceId) {
+        await desktopApi?.relayDisconnectInstance?.(stale.relay.instanceId);
+      }
+    }
+    if (reconciled.nextConfigs.length === 0) {
       await deps.syncConfiguredGateways?.({
         configs: [],
-        disconnectIds: staleIds,
+        disconnectIds: reconciled.staleIds,
       });
-      resetStateForZeroGateways(state);
-    } else {
-      if (
-        (!state.settingsGatewayId || !nextConfigs.some((c) => c.id === state.settingsGatewayId)) &&
-        connectTargets.length > 0
-      ) {
-        state.settingsGatewayId = connectTargets[0];
-        state.settingsProfiles = { status: 'idle' };
-      }
-      if (deps.syncConfiguredGateways) {
-        await deps.syncConfiguredGateways({
-          configs: nextConfigs,
-          connectIds: connectTargets,
-          disconnectIds: staleIds,
-        });
-      } else if (connectTargets.length > 0) {
-        await deps.connect?.();
-      }
+      resetStateForZeroGateways(deps.getState());
+    } else if (deps.syncConfiguredGateways) {
+      await deps.syncConfiguredGateways({
+        configs: reconciled.nextConfigs,
+        connectIds: reconciled.connectTargets,
+        disconnectIds: reconciled.staleIds,
+      });
+    } else if (reconciled.connectTargets.length > 0) {
+      await deps.connect?.();
     }
-
-    if (options.notifyToast && connectTargets.length > 0) {
+    if (options?.notifyToast && reconciled.connectTargets.length > 0) {
       deps.showToast(deps.t('settings.relayAutoSyncToast'));
     }
+  }
+
+  async function syncCloudInstancesToGateways(
+    instances: readonly RelayAccountInstance[],
+    options: {
+      autoConnect: boolean;
+      onlyConnectNew?: boolean;
+      notifyToast?: boolean;
+      reconnectInstanceId?: string;
+    },
+  ): Promise<void> {
+    const reconciled = await reconcileCloudInstancesLocally(instances, options);
+    if (!reconciled) return;
+    await applyGatewayConnectionsForReconciled(reconciled, options);
   }
 
   async function hydrateCachedStatus(): Promise<void> {
@@ -455,14 +482,19 @@ export function createSettingsRelayController(
     await refreshStatus();
   }
 
-  async function pushLocalDirectToCloud(instances: readonly RelayAccountInstance[]): Promise<RelayAccountInstance[]> {
+  async function pushLocalDirectToCloud(
+    instances: readonly RelayAccountInstance[],
+    isCanceled?: () => boolean,
+  ): Promise<{ instances: RelayAccountInstance[]; pushed: boolean }> {
     const desktopApi = deps.getDesktopApi();
-    if (!desktopApi?.relayUpsertDirectInstance) return [...instances];
+    if (!desktopApi?.relayUpsertDirectInstance) return { instances: [...instances], pushed: false };
     const localDirect = deps.getGatewayConfigs().filter(
       (c) => c.routeKind !== 'relay' && !isRelaySyntheticUrl(c.url) && c.url.trim(),
     );
     let latestInstances = [...instances];
+    let pushed = false;
     for (const cfg of localDirect) {
+      if (isCanceled?.()) return { instances: latestInstances, pushed };
       const alreadyOnCloud = latestInstances.some(
         (inst) =>
           (cfg.installId && inst.installId === cfg.installId) ||
@@ -479,12 +511,14 @@ export function createSettingsRelayController(
             : [{ kind: cfg.routeKind === 'lan' ? 'lan' : 'custom-direct', url: cfg.url.trim(), enabled: true }],
         routePolicy: cfg.routePolicy ?? 'auto',
       });
+      if (isCanceled?.()) return { instances: latestInstances, pushed };
       if (res.ok && res.status) {
         applyStatusView(res.status);
         latestInstances = [...res.status.instances];
+        pushed = true;
       }
     }
-    return latestInstances;
+    return { instances: latestInstances, pushed };
   }
 
   const upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']> = async (input) => {
@@ -513,10 +547,38 @@ export function createSettingsRelayController(
     return { ok: true, ...(res.instanceId ? { instanceId: res.instanceId } : {}) };
   };
 
+  async function runPostAuthBackgroundSync(
+    runGen: number,
+    initialStatus: RelayAccountStatusView,
+    reconciled: ReconciledCloudSync | null,
+  ): Promise<void> {
+    const isCanceled = (): boolean => authGeneration !== runGen || snapshot.status !== 'signed_in';
+    const connectTask = reconciled
+      ? applyGatewayConnectionsForReconciled(reconciled, { notifyToast: true })
+      : Promise.resolve();
+    try {
+      const pushedRes = await pushLocalDirectToCloud(initialStatus.instances, isCanceled);
+      if (!isCanceled() && pushedRes.pushed) {
+        await reconcileCloudInstancesLocally(pushedRes.instances, { autoConnect: false });
+        deps.render();
+      }
+      await connectTask;
+      if (!isCanceled() && initialStatus.error) {
+        await refreshStatus({ onlyConnectNew: true });
+      }
+    // gate-degrade: 登录后后台同步异常仅记录日志不回滚已登录态
+    } catch (err) {
+      deps.bootLog.warn('Post-auth background sync failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   async function runAuthAndSync(
     authFn: () => Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>,
     fallbackErrorKey: I18nKey,
   ): Promise<{ ok: boolean; message?: string }> {
+    const runGen = ++authGeneration;
     statusVersion += 1;
     snapshot = { ...snapshot, busy: true, error: undefined };
     deps.render();
@@ -529,13 +591,12 @@ export function createSettingsRelayController(
       return { ok: false, message: msg };
     }
     applyStatusView(res.status);
-    loadedOnce = true;
-    const mergedInstances = await pushLocalDirectToCloud(res.status.instances);
-    await syncCloudInstancesToGateways(mergedInstances, {
+    loadedOnce = !res.status.error;
+    const reconciled = await reconcileCloudInstancesLocally(res.status.instances, {
       autoConnect: true,
-      notifyToast: true,
     });
     deps.render();
+    void runPostAuthBackgroundSync(runGen, res.status, reconciled);
     return { ok: true };
   }
 
@@ -843,6 +904,9 @@ export function createSettingsRelayController(
       },
 
       onRelayLogout: async () => {
+        authGeneration += 1;
+        statusVersion += 1;
+        bindingRequest += 1;
         const desktopApi = deps.getDesktopApi();
         await desktopApi?.relayLogout?.();
         const current = deps.getGatewayConfigs();

@@ -290,6 +290,7 @@ async function buildAll() {
     nodeModuleTask('src/main/secretStore.ts', 'dist/main/secretStore.mjs', null),
     nodeModuleTask('src/main/stateBackupStore.ts', 'dist/main/stateBackupStore.mjs', null),
     nodeModuleTask('src/main/appUpdater.ts', 'dist/main/appUpdater.mjs', ['@hermes-flux/core']),
+    nodeModuleTask('src/main/controlPlaneFetch.ts', 'dist/main/controlPlaneFetch.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/relayHostBridge.ts', 'dist/main/relayHostBridge.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/nodeBinaryWsTransport.ts', 'dist/main/nodeBinaryWsTransport.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/relayAccountService.ts', 'dist/main/relayAccountService.mjs', ['@hermes-flux/core']),

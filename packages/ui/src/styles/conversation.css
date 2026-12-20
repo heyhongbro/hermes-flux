@@ -1067,6 +1067,8 @@ details[open] > summary > .tool-row__expand {
    约束与规则(Rules)：所有 summary 内的一级文字统一 line-height: 20px。 */
 .conv-package__title,
 .tool-package__title {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-weight: 500;
   line-height: 20px;
   color: var(--secondary-foreground);
@@ -1074,10 +1076,8 @@ details[open] > summary > .tool-row__expand {
 
 .conv-package__status,
 .tool-package__status {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
+  margin-left: auto;
   white-space: nowrap;
   font-family: var(--conv-font-sans);
   font-size: var(--conv-label-size);
@@ -1085,9 +1085,17 @@ details[open] > summary > .tool-row__expand {
   color: var(--muted-foreground);
 }
 
+.conv-package__summary:not(:has(.conv-package__cmd)) .conv-package__status {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 运行中命令：等宽字体 + 更弱化，让用户一眼看到"在跑什么"而不与标题争抢
    【设计意图 (Why)】多工具打包后只显示"N 个工具执行中"，用户会失去对当前动作的感知。 */
 .conv-package__cmd {
+  flex: 1 1 0%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

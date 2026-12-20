@@ -108,7 +108,7 @@ const DESKTOP_E2E_PATTERNS = [
 ];
 
 const MACOS_E2E_PATTERNS = [
-  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
+  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater|controlPlaneFetch|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
   /^packages\/desktop\/src\/preload\//,
   /^packages\/desktop\/build\//,
   'packages/desktop/electron-builder.json',

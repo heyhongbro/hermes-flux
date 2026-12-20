@@ -1346,3 +1346,38 @@ test('TC-RLY-U-05 & TC-RLY-U-08: mobileRelayAccountService & capacitor-bridge ha
   assert.equal(mbEmpty.ok, false);
   assert.equal(mbEmpty.message, 'Relay 隧道连接失败');
 });
+
+test('mobile interactive login bounds getMe timeout and persists fresh deviceId on /v1/me timeout fallback', async () => {
+  const store = createMemorySecretStore();
+  let seenGetMe = null;
+  const svc = createMobileRelayAccountService({
+    relayBridge: {
+      manager: { getClient: () => null, disposeSession: () => false, clearPinnedGwKey: () => {} },
+      registerSession: () => { throw new Error('unused'); },
+      isRelayUrl: () => true,
+      disposeAll: () => {},
+    },
+    secretStore: store,
+    accountClient: createMockAccountClient({
+      async login() {
+        return {
+          ok: true,
+          user: { userId: 'u_mob_fast', email: 'mf@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          sessionToken: 'tok_mf',
+          expiresAtMs: Date.now() + 60_000,
+        };
+      },
+      async getMe(input) {
+        seenGetMe = input;
+        throw new Error('fetch failed (UND_ERR_CONNECT_TIMEOUT)');
+      },
+    }),
+  });
+
+  const out = await svc.login({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'mf@test.com', password: 'pw' });
+  assert.equal(out.ok, true);
+  assert.equal(seenGetMe?.timeoutMs, 5_000);
+  assert.equal(seenGetMe?.maxRetries, 1);
+  assert.match(out.status?.deviceId || '', /^[0-9a-f]{24}$/);
+  assert.match(out.status?.error || '', /UND_ERR_CONNECT_TIMEOUT/);
+});
