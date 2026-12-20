@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -10,6 +12,7 @@ import {
   setLocale,
   t,
 } from '../dist/index.js';
+import { MobileFloatingBackBar } from '../dist/components-react/mobile/MobileMenuPrimitives.js';
 import { ModelPickerDialog } from '../dist/components-react/settings/ModelPicker.js';
 import { FilterTabs } from '../dist/components-react/patterns/FilterTabs.js';
 import { findAll, findByTestId } from './helpers/reactHookDriver.mjs';
@@ -821,3 +824,56 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   );
   assert.ok(desktopCreateHtml.includes('role="dialog"'));
 }));
+
+test('MobileFloatingBackBar restores pointer-events: auto inside pointer-events: none floating header and uses mobile Button primitive', () => {
+  const cssPath = path.resolve(import.meta.dirname, '../src/styles/mobile-shell.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  const headerRule = css.match(/\.m-float-topbar,\s*\.m-float-back-bar\s*\{([^}]+)\}/);
+  assert.ok(headerRule, 'expected .m-float-back-bar CSS rule');
+  assert.match(headerRule[1], /pointer-events:\s*none/, '.m-float-back-bar must keep pointer-events: none so scrolled content underneath remains clickable');
+
+  const backBtnRule = css.match(/(?:^|\n)\.m-float-back-btn\s*\{([^}]+)\}/);
+  assert.ok(backBtnRule, 'expected .m-float-back-btn CSS rule');
+  assert.match(backBtnRule[1], /pointer-events:\s*auto/);
+  assert.match(backBtnRule[1], /flex-shrink:\s*0/);
+
+  const backBtnDisabledRule = css.match(/(?:^|\n)\.m-float-back-btn:disabled\s*\{([^}]+)\}/);
+  assert.ok(backBtnDisabledRule, 'expected .m-float-back-btn:disabled CSS rule');
+  assert.match(backBtnDisabledRule[1], /pointer-events:\s*none/);
+
+  let backCalls = 0;
+  const driver = createReducerHookDriver();
+  let backDisabled = false;
+  const view = driver.mount(() =>
+    React.createElement(MobileFloatingBackBar, {
+      title: 'Test',
+      backAriaLabel: 'Back',
+      backTestId: 'test-float-back',
+      backDisabled,
+      onBack: () => {
+        backCalls += 1;
+      },
+    }),
+  );
+
+  const enabledBtn = findByTestId(view.tree, 'test-float-back');
+  assert.ok(enabledBtn);
+  assert.equal(enabledBtn.props['data-density'], 'mobile');
+  assert.equal(enabledBtn.props.disabled, false);
+  const enabledCls = String(enabledBtn.props.className ?? '');
+  assert.ok(enabledCls.includes('m-float-back-btn'), enabledCls);
+  assert.ok(enabledCls.includes('pointer-events-auto'), enabledCls);
+  assert.ok(enabledCls.includes('min-h-11'), enabledCls);
+  enabledBtn.props.onClick();
+  assert.equal(backCalls, 1);
+
+  backDisabled = true;
+  view.rerender();
+  const disabledBtn = findByTestId(view.tree, 'test-float-back');
+  assert.ok(disabledBtn);
+  assert.equal(disabledBtn.props.disabled, true);
+  disabledBtn.props.onClick();
+  assert.equal(backCalls, 1);
+  view.unmount();
+});

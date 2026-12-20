@@ -74,6 +74,30 @@ const TAB_LABEL_KEYS: Record<BotDetailTab, I18nKey> = {
   mcp: 'bot.tabMcp',
   constellation: 'bot.tabConstellation',
 };
+const MemoBotTabPanel = React.memo(function MemoBotTabPanel({
+  tab,
+  anchorId,
+  className,
+  children,
+}: {
+  tab: BotDetailTab;
+  anchorId?: string;
+  className: string;
+  deps: readonly unknown[];
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <div role="tabpanel" data-bot-tabpanel={tab} data-settings-anchor={anchorId} className={className}>
+      {children}
+    </div>
+  );
+}, (prev, next) =>
+  prev.tab === next.tab &&
+  prev.anchorId === next.anchorId &&
+  prev.className === next.className &&
+  prev.deps.length === next.deps.length &&
+  prev.deps.every((v, i) => Object.is(v, next.deps[i])),
+);
 /**
  * BOT 配置中枢（方案 1：可展开头像微轨 + 专注分段台 + Studio SOUL 编辑器 + 200+ 能力控制台）。
  *
@@ -869,14 +893,14 @@ export function BotManagerView({
                 {/* 右侧工作台正文：保持挂载（非激活 hidden），保证锚点检索与 SSR 全覆盖 */}
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                   {/* Tab 1：基本信息（纯表单 + 图标化 ID 复制 + 所属网关） */}
-                  <div
-                    role="tabpanel"
-                    data-bot-tabpanel="basic"
+                  <MemoBotTabPanel
+                    tab="basic"
                     className={
                       activeTab === 'basic'
                         ? 'animate-panel-enter scrollbar-thin flex min-h-0 flex-1 flex-col gap-6 tall:gap-8 taller:gap-10 overflow-y-auto pb-20 pt-5'
                         : 'hidden'
                     }
+                    deps={[activeTab === 'basic', locked, activeId, draft.displayName, draft.description, draft.model, draft.isDefault, activeDetail.id, activeDetail.displayName, identityTitle, identityAvatarHtml, copyDone, copying, canResetAvatar, currentModelOffline, activeGatewayName]}
                   >
                     <div className="flex items-center gap-4">
                       <Tooltip content={t('bot.avatarUpload')} placement="bottom">
@@ -1007,12 +1031,11 @@ export function BotManagerView({
                         </div>
                       ) : null}
                     </div>
-                  </div>
+                  </MemoBotTabPanel>
                   {/* Tab 2：Studio 级 SOUL.md 编辑器 */}
-                  <div
-                    role="tabpanel"
-                    data-bot-tabpanel="soul"
-                    data-settings-anchor="bot-soul"
+                  <MemoBotTabPanel
+                    tab="soul"
+                    anchorId="bot-soul"
                     className={
                       activeTab === 'soul'
                         ? `animate-panel-enter flex min-h-0 flex-1 flex-col pt-4 ${
@@ -1020,6 +1043,7 @@ export function BotManagerView({
                           }`
                         : 'hidden'
                     }
+                    deps={[activeTab === 'soul', dirty, showSaving, preview, soulOverLimit, locked, draft.soul, soulLines, soulBytes, soulRatioPercent]}
                   >
                     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-border-subtle bg-code focus-within:border-border">
                       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 surface-raised px-3 py-2">
@@ -1119,16 +1143,16 @@ export function BotManagerView({
                         </span>
                       </div>
                     </div>
-                  </div>
+                  </MemoBotTabPanel>
                   {/* Tab 3：工具（直出一级菜单） */}
-                  <div
-                    role="tabpanel"
-                    data-bot-tabpanel="toolsets"
+                  <MemoBotTabPanel
+                    tab="toolsets"
                     className={
                       activeTab === 'toolsets'
                         ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden pt-4'
                         : 'hidden'
                     }
+                    deps={[activeTab === 'toolsets', activeDetail.toolsets, enabledToolsetsCount, filteredToolsets, draft.enabledToolsets, locked, capFilter, capQuery]}
                   >
                     {renderCapToolbar(
                       'toolsets',
@@ -1164,16 +1188,16 @@ export function BotManagerView({
                         />
                       </div>
                     </div>
-                  </div>
+                  </MemoBotTabPanel>
                   {/* Tab 4：技能（直出一级菜单 + 安装技能入口） */}
-                  <div
-                    role="tabpanel"
-                    data-bot-tabpanel="skills"
+                  <MemoBotTabPanel
+                    tab="skills"
                     className={
                       activeTab === 'skills'
                         ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden pt-4'
                         : 'hidden'
                     }
+                    deps={[activeTab === 'skills', activeDetail.skills, enabledSkillsCount, filteredSkills, enabledSkillIds, draft.disabledSkills, locked, capFilter, capQuery, Boolean(actions.onInstallSkill), Boolean(actions.onInspectSkill)]}
                   >
                     {renderCapToolbar(
                       'skills',
@@ -1227,16 +1251,16 @@ export function BotManagerView({
                         />
                       </div>
                     </div>
-                  </div>
+                  </MemoBotTabPanel>
                   {/* Tab 5：MCP（直出一级菜单 + 新增/测试/删除） */}
-                  <div
-                    role="tabpanel"
-                    data-bot-tabpanel="mcp"
+                  <MemoBotTabPanel
+                    tab="mcp"
                     className={
                       activeTab === 'mcp'
                         ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden pt-4'
                         : 'hidden'
                     }
+                    deps={[activeTab === 'mcp', activeDetail.mcpServers, enabledMcpCount, filteredMcp, draft.enabledMcpServers, locked, capFilter, capQuery, testingMcpId, removingMcp, mcpProbeOverrides, Boolean(actions.onAddMcpServer), Boolean(actions.onTestMcpServer), Boolean(actions.onRemoveMcpServer)]}
                   >
                     {renderCapToolbar(
                       'mcp',
@@ -1328,17 +1352,17 @@ export function BotManagerView({
                         />
                       </div>
                     </div>
-                  </div>
+                  </MemoBotTabPanel>
                   {/* Tab 6：记忆（单栏星图/列表双视图，点击进入只读二级详情页） */}
-                  <div
-                    role="tabpanel"
-                    data-bot-tabpanel="constellation"
-                    data-settings-anchor="bot-memory"
+                  <MemoBotTabPanel
+                    tab="constellation"
+                    anchorId="bot-memory"
                     className={
                       activeTab === 'constellation'
                         ? 'animate-panel-enter flex min-h-0 flex-1 flex-col overflow-hidden'
                         : 'hidden'
                     }
+                    deps={[activeTab === 'constellation', activeId, snapshot.learningState, actions.onLoadLearningGraph, actions.onLoadLearningDetail]}
                   >
                     <BotMemoryTab
                       targetProfile={activeId}
@@ -1354,7 +1378,7 @@ export function BotManagerView({
                         setDetailSubPage({ type: 'memory', nodeId, profile });
                       }}
                     />
-                  </div>
+                  </MemoBotTabPanel>
                 </div>
                 {/* 底部悬浮胶囊保存条：仅存在草稿或保存中浮起，干净态平滑收起且按钮禁用 */}
                 <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">

@@ -90,11 +90,11 @@ export function SegmentedControl<T extends string>({
                 if (!disabled) onChange(option.value);
               }}
               className={cn(
-                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors disabled:pointer-events-none disabled:opacity-60',
+                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
                 isMobile ? mobileSegment : 'h-9 text-caption',
                 active
                   ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
-                  : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
+                  : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
               )}
             >
               {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}
@@ -152,13 +152,13 @@ export function SegmentedControl<T extends string>({
               if (!disabled) onChange(option.value);
             }}
             className={cn(
-              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border border-transparent bg-transparent transition-colors disabled:pointer-events-none disabled:opacity-60',
+              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border border-transparent bg-transparent transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
               isMobile ? mobileSegment : 'h-7 text-caption',
               fullWidth && 'flex-1',
               !isMobile && !option.icon && !fullWidth ? 'px-5' : 'px-3',
               active
                 ? [!glider && selectedSurface, 'font-semibold text-info']
-                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
+                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
             )}
           >
             {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}

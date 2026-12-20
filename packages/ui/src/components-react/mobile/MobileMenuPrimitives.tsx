@@ -115,9 +115,12 @@ export function MobileFloatingBackBar({
 }: MobileFloatingBackBarProps): React.ReactElement {
   return (
     <header className="m-float-back-bar m-no-swipe">
-      <button
+      <Button
         type="button"
-        className="m-icon-btn m-float-back-btn"
+        variant="ghost"
+        size="icon"
+        density="mobile"
+        className="m-icon-btn m-float-back-btn pointer-events-auto shrink-0 rounded-full"
         data-testid={backTestId}
         aria-label={backAriaLabel}
         disabled={backDisabled}
@@ -126,7 +129,7 @@ export function MobileFloatingBackBar({
         }}
       >
         <ChevronLeft size={20} strokeWidth={2} />
-      </button>
+      </Button>
       {title ? <div className="m-float-back-bar__title">{title}</div> : <span className="m-float-back-bar__spacer" />}
       {rightAction ? <div className="m-float-back-bar__right">{rightAction}</div> : <span className="m-float-back-bar__spacer-end" />}
     </header>

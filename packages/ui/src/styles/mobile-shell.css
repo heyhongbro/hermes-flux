@@ -246,6 +246,17 @@
   pointer-events: auto;
 }
 
+.m-float-back-btn {
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.m-float-back-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .m-float-seg {
   display: inline-flex;
   align-items: center;

@@ -1404,34 +1404,33 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     }).catch(logBridgeDegrade);
   }
 
-  // 原生网络接口变化监听：精确捕捉 Wi-Fi <-> 5G / VPN 静默切换与断开恢复
+  // 原生网络接口变化监听：精确捕捉 Wi-Fi <-> 5G / VPN 静默切换与断开恢复（严格过滤同状态能力抖动）
   if (checkPlugin('Network') || overrides?.network) {
+    let previousConnected: boolean | null = null;
     let previousType = 'unknown';
-    void capNetwork
-      .getStatus()
-      .then((initial) => {
+    let observedChangeEvent = false;
+    void capNetwork.getStatus().then((initial) => {
+      if (!observedChangeEvent) {
+        previousConnected = Boolean(initial.connected);
         previousType = initial.connectionType || 'unknown';
-      })
-      .catch(logBridgeDegrade);
+      }
+    }).catch(logBridgeDegrade);
 
-    capNetwork
-      .addListener('networkStatusChange', (status) => {
-        const nextType = status.connectionType || 'unknown';
-        const prev = previousType;
-        previousType = nextType;
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('hermes-mobile-network-change', {
-              detail: {
-                connected: Boolean(status.connected),
-                connectionType: nextType,
-                previousType: prev,
-              },
-            }),
-          );
-        }
-      })
-      .catch(logBridgeDegrade);
+    capNetwork.addListener('networkStatusChange', (status) => {
+      observedChangeEvent = true;
+      const nextConnected = Boolean(status.connected);
+      const nextType = status.connectionType || 'unknown';
+      const prevConn = previousConnected;
+      const prevType = previousType;
+      previousConnected = nextConnected;
+      previousType = nextType;
+      if (prevConn !== null && prevConn === nextConnected && prevType === nextType) return;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('hermes-mobile-network-change', {
+          detail: { connected: nextConnected, connectionType: nextType, previousType: prevType },
+        }));
+      }
+    }).catch(logBridgeDegrade);
   }
 
   return bridge;

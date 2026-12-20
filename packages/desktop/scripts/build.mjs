@@ -334,6 +334,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/persistence/botActivityStore.ts', 'dist/renderer/persistence/botActivityStore.mjs'),
     nodeModuleTask('src/renderer/persistence/sessionDrafts.ts', 'dist/renderer/persistence/sessionDrafts.mjs', null),
     nodeModuleTask('src/renderer/services/settingsStorageHelpers.ts', 'dist/renderer/services/settingsStorageHelpers.mjs'),
+    nodeModuleTask('src/renderer/services/settingsSnapshotHelper.ts', 'dist/renderer/services/settingsSnapshotHelper.mjs'),
 
     // 各子领域控制器与管理器
     nodeModuleTask('src/renderer/completion/inputCompletion.ts', 'dist/renderer/completion/inputCompletion.mjs', ['@hermes-flux/ui', '@hermes-flux/core']),

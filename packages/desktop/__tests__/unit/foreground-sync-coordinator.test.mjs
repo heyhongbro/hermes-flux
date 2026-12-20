@@ -474,3 +474,81 @@ test('createActiveViewSyncAdapters: 全视图适配回调与群轮询基线映�
   assert.equal(hDispose.state.connectionPhase, 'syncing', 'dispose 后已结算同步不得写回 synced/connected');
   await hDispose.coordinator.syncOnResumeAlive({ force: true });
 });
+
+test('createForegroundSyncCoordinator: production defaults use 1200ms quietSyncDelayMs and 15000ms resumeAliveThrottleMs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let nowMs = 10_000;
+  let refreshCalls = 0;
+  let activeDeferred = createDeferred();
+  const state = {
+    gatewayConnected: true,
+    manualDisconnected: false,
+    connectionAuthError: false,
+    connectionPhase: 'connected',
+    activeFocus: { type: 'session', sessionId: 'sess-1' },
+    activeSessionId: 'sess-1',
+    isSettingsOpen: false,
+    inspectorCollapsed: true,
+    settingsSection: 'general',
+    messages: [],
+  };
+  const coord = createForegroundSyncCoordinator({
+    getState: () => state,
+    render: () => {},
+    fetchProfiles: async () => {},
+    fetchSessions: async () => {},
+    fetchGroupRooms: async () => {},
+    prefetchSlashCatalog: async () => {},
+    fetchModelOptions: async () => {},
+    fetchProjects: async () => {},
+    refreshActiveSession: async () => {
+      refreshCalls += 1;
+      await activeDeferred.promise;
+    },
+    refreshGroupRoomLog: async () => {},
+    openBotChat: async () => {},
+    getActiveViewContext: () => ({
+      isMobile: true,
+      mobilePane: 'stage',
+      homeTab: 'chats',
+      botSubpage: null,
+      settingsOpen: false,
+      settingsSubpage: null,
+    }),
+    hasUnsavedBotDrafts: () => false,
+    now: () => nowMs,
+  });
+
+  try {
+    const p1 = coord.syncOnResumeAlive();
+    t.mock.timers.tick(600);
+    assert.equal(state.connectionPhase, 'connected', '600ms 内不得闪烁 syncing');
+    t.mock.timers.tick(650);
+    assert.equal(state.connectionPhase, 'syncing', '超过默认 1200ms 后应切入 syncing');
+    activeDeferred.resolve();
+    await p1;
+    t.mock.timers.tick(1200);
+    assert.equal(state.connectionPhase, 'connected');
+    assert.equal(refreshCalls, 1);
+
+    activeDeferred = createDeferred();
+    activeDeferred.resolve();
+    nowMs += 5_000;
+    await coord.syncOnResumeAlive();
+    nowMs += 9_000;
+    await coord.syncOnResumeAlive();
+    assert.equal(refreshCalls, 1, '15000ms 节流窗口内不得重复同步');
+
+    nowMs += 1_500;
+    await coord.syncOnResumeAlive();
+    assert.equal(refreshCalls, 2, '超过 15000ms 后应允许再次同步');
+
+    nowMs += 500;
+    coord.onAppPause();
+    await coord.syncOnResumeAlive();
+    assert.equal(refreshCalls, 3, 'onAppPause 后应重置节流立即同步');
+  } finally {
+    coord.dispose();
+    t.mock.timers.reset();
+  }
+});

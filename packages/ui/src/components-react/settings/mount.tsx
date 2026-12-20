@@ -23,8 +23,10 @@ export function mountSettingsModal(
   host: HTMLElement,
   getSnapshot: () => SettingsSnapshot,
   actions: SettingsActions,
-): () => void {
-  const render = (): React.ReactElement => <SettingsModal snapshot={getSnapshot()} actions={actions} />;
+): (nextSnapshot?: SettingsSnapshot) => void {
+  const render = (snap?: SettingsSnapshot): React.ReactElement => (
+    <SettingsModal snapshot={snap ?? getSnapshot()} actions={actions} />
+  );
   const update = createShellMountUpdater(host, render(), (element) => createRoot(element));
-  return () => update(render());
+  return (nextSnapshot?: SettingsSnapshot) => update(render(nextSnapshot));
 }

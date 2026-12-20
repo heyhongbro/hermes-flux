@@ -5,14 +5,14 @@
  *   将断线重连 (`reconnected`)、冷启动连网 (`connected`) 与休眠/后台切回 (`resume-alive`)
  *   后的全视图无破坏数据刷新收敛为单一状态机：
  *   1. 单飞队列合并重复唤醒，并保证更强触发信号（reconnected > connected > resume-alive）不被吞掉；
- *   2. 300ms 静默门槛：热切屏探活极快完成时保持已连接态零闪烁；超过 300ms 或真正断线重连后
+ *   2. 1200ms 静默门槛：热切屏探活极快完成时保持已连接态零闪烁；超过 1200ms 或真正断线重连后
  *      进入 `syncing` 动效并展示 1100ms `synced` 确认微章；
  *   3. 视图感知刷新：仅静默更新用户当前驻留视图（对话流 / 群聊 / 离线直达 Bot / Bot Hub / 检查舱 / 设置），
  *      并在存在未保存草稿或正在编辑输入框时拒绝覆写用户输入。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. 旧实现断线重连后只拉列表而不刷当前会话，导致用户必须来回切屏才能看到新回复；
- *   2. 连续 focus / visibility / online 风暴下并发多次 sync 会交错写脏缓存，必须单飞退火与 3000ms 节流；
+ *   2. 连续 focus / visibility / online 风暴下并发多次 sync 会交错写脏缓存，必须单飞退火与 15000ms 节流；
  *   3. `synced` 闪烁定时器未加 `.unref?.()` 会在 Node 单测结束后挂死进程。
  *
  * 【约束与规则 (Rules)】
@@ -93,8 +93,8 @@ function defaultIsUserEditingInput(): boolean {
  * 创建前后台视图协同同步协调器。
  */
 export function createForegroundSyncCoordinator(deps: ForegroundSyncDeps): ForegroundSyncCoordinator {
-  const throttleMs = deps.resumeAliveThrottleMs ?? 3000;
-  const quietDelayMs = deps.quietSyncDelayMs ?? 300;
+  const throttleMs = deps.resumeAliveThrottleMs ?? 15_000;
+  const quietDelayMs = deps.quietSyncDelayMs ?? 1_200;
   const syncedFlashMs = deps.syncedFlashMs ?? 1100;
   const nowFn = deps.now ?? (() => Date.now());
   const editingCheck = deps.isUserEditingInput ?? defaultIsUserEditingInput;

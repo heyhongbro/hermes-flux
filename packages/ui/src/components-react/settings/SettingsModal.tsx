@@ -83,10 +83,22 @@ export function ProjectsPanel({
   const [savingProjectId, setSavingProjectId] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
+  const [refreshing, setRefreshing] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
 
   const isConnected = isSelectedSettingsGatewayConnected(snapshot);
   const projectsState = snapshot.projects ?? { status: 'ready' as const, data: [] };
+  const isRefreshing = refreshing || projectsState.status === 'loading';
+
+  const handleRefresh = async (): Promise<void> => {
+    if (!actions.onRefreshProjects || isRefreshing || !isConnected) return;
+    setRefreshing(true);
+    try {
+      await actions.onRefreshProjects();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleRename = async (projectId: string): Promise<void> => {
     if (!actions.onUpdateProject || savingProjectId || !isConnected) return;
@@ -144,10 +156,11 @@ export function ProjectsPanel({
                     variant="outline"
                     size="xs"
                     type="button"
-                    disabled={snapshot.busy || !isConnected}
-                    onClick={actions.onRefreshProjects}
+                    disabled={snapshot.busy || isRefreshing || !isConnected}
+                    aria-busy={isRefreshing || undefined}
+                    onClick={() => void handleRefresh()}
                   >
-                    <RefreshCw aria-hidden="true" size={12} />
+                    <RefreshCw aria-hidden="true" size={12} className={isRefreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />
                     {t('settings.refresh')}
                   </Button>
                 ) : null}
@@ -843,7 +856,7 @@ export function SettingsModal({
                   data-settings-section={section.id}
                   aria-current={selected ? 'page' : undefined}
                   onClick={() => actions.onSelectSection(section.id)}
-                  className={`flex h-9 items-center gap-2 rounded-card px-3 text-left text-body transition-colors ${
+                  className={`flex h-9 items-center gap-2 rounded-card px-3 text-left text-body transition-colors motion-reduce:transition-none active:bg-card-active ${
                     selected ? 'bg-card-active text-foreground' : 'text-secondary-foreground hover:bg-card-hover hover:text-foreground'
                   }`}
                 >
@@ -877,7 +890,7 @@ export function SettingsModal({
                         type="button"
                         data-settings-entry={entry.id}
                         onClick={() => jumpToEntry(entry)}
-                        className="flex h-8 items-center justify-between gap-2 rounded-card px-2 text-left text-body text-secondary-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                        className="flex h-8 items-center justify-between gap-2 rounded-card px-2 text-left text-body text-secondary-foreground transition-colors motion-reduce:transition-none hover:bg-card-hover hover:text-foreground active:bg-card-active"
                       >
                         <span className="truncate">{t(entry.labelKey)}</span>
                         {section ? (

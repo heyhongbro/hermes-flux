@@ -208,7 +208,8 @@ export function GatewaySettingsPanel({
   const [removeTarget, setRemoveTarget] = useState<SettingsGatewayItem | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const [togglingIds, setTogglingIds] = useState<Record<string, boolean>>({});
+  const [optimisticEnabled, setOptimisticEnabled] = useState<Record<string, boolean>>({});
+  const [reconnectingIds, setReconnectingIds] = useState<Record<string, boolean>>({});
   const [otpStepBack, setOtpStepBack] = useState<{ title: string; onBack: () => void } | null>(null);
   const [subModalBack, setSubModalBack] = useState<{ title: string; onBack: () => void } | null>(null);
 
@@ -454,14 +455,34 @@ export function GatewaySettingsPanel({
   };
 
   const handleToggleEnabled = async (item: SettingsGatewayItem, checked: boolean): Promise<void> => {
-    if (!actions.onToggleGatewayEnabled || togglingIds[item.id] || item.status === 'connecting') {
+    if (!actions.onToggleGatewayEnabled || Object.prototype.hasOwnProperty.call(optimisticEnabled, item.id) || item.status === 'connecting') {
       return;
     }
-    setTogglingIds((prev) => ({ ...prev, [item.id]: true }));
+    setOptimisticEnabled((prev) => ({ ...prev, [item.id]: checked }));
     try {
       await actions.onToggleGatewayEnabled(item.id, checked);
     } finally {
-      setTogglingIds((prev) => ({ ...prev, [item.id]: false }));
+      setOptimisticEnabled((prev) => {
+        if (!Object.prototype.hasOwnProperty.call(prev, item.id)) return prev;
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+    }
+  };
+
+  const handleReconnect = async (gatewayId: string): Promise<void> => {
+    if (!actions.onConnectGatewayInstance || reconnectingIds[gatewayId]) return;
+    setReconnectingIds((prev) => ({ ...prev, [gatewayId]: true }));
+    try {
+      await actions.onConnectGatewayInstance(gatewayId);
+    } finally {
+      setReconnectingIds((prev) => {
+        if (!prev[gatewayId]) return prev;
+        const next = { ...prev };
+        delete next[gatewayId];
+        return next;
+      });
     }
   };
 
@@ -653,10 +674,12 @@ export function GatewaySettingsPanel({
           {unifiedGateways.length > 0 ? (
             <div className={cn('hf-gw-list flex flex-col', settingRowsGap(density) ?? 'gap-4')} data-testid="gateway-list">
               {unifiedGateways.map((item) => {
-                const isEnabled = item.enabled !== false;
+                const hasOptimistic = Object.prototype.hasOwnProperty.call(optimisticEnabled, item.id);
+                const isToggling = hasOptimistic;
+                const isEnabled = hasOptimistic ? Boolean(optimisticEnabled[item.id]) : item.enabled !== false;
+                const isReconnecting = Boolean(reconnectingIds[item.id]);
                 const activeRoute = resolveActiveRouteDisplay(item);
                 const showDefaultBadge = unifiedGateways.length > 1 && Boolean(item.isDefault);
-                const isToggling = Boolean(togglingIds[item.id]);
                 const switchDisabled = !actions.onToggleGatewayEnabled || isToggling || item.status === 'connecting';
                 const statusTextClass = !isEnabled
                   ? 'text-muted-foreground'
@@ -715,10 +738,12 @@ export function GatewaySettingsPanel({
                         variant="outline"
                         size="xs"
                         className={compact ? 'hf-press' : 'hf-press shrink-0'}
-                        onClick={() => actions.onConnectGatewayInstance?.(item.id)}
+                        disabled={isReconnecting}
+                        aria-busy={isReconnecting || undefined}
+                        onClick={() => void handleReconnect(item.id)}
                         data-testid={`gateway-connect-btn-${item.id}`}
                       >
-                        {t('settings.gatewayReconnectBtn')}
+                        {isReconnecting ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
                       </Button>
                     );
                   }

@@ -29,7 +29,7 @@
 import type { AppState } from '../state/appState.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
-  DEFAULT_CACHE_GATEWAY_ID, ProfileService, formatModelDisplayName, projectBotRoster,
+  DEFAULT_CACHE_GATEWAY_ID, ProfileService, projectBotRoster,
   normalizeEndpointId, planBindingToggle, planProviderRemoval, draftForBindingAttach, classifyAttachWrite,
   type BotDraftState, type CompleteSlashResult, type GatewayInstanceConfig,
   type GatewayPoolHealthSummary, type GatewayRuntimeSlot, type HermesGatewayClient, type ProfilesConfigureParams,
@@ -59,6 +59,11 @@ import { attachPluginUpdatesToSettingsGateways, createGatewayPluginUpdateSetting
 import type { LearningService } from './learningService.js';
 import type { TelemetryService } from './telemetryService.js';
 import type { DesktopOnboardingChromeCallbacks } from '../renderCoordinatorTypes.js';
+import {
+  canRenderSettingsIslandDirectly,
+  createAvailableModelsMemo,
+  fingerprintSettingsSnapshot,
+} from './settingsSnapshotHelper.js';
 
 export interface GatewayConnectionTestResult {
   ok: boolean;
@@ -119,6 +124,7 @@ export interface SettingsDataDeps {
   readonly pluginUpdateService?: GatewayPluginUpdateService;
   readonly getPendingGatewayFocus?: () => SettingsSnapshot['pendingGatewayFocus'];
   readonly mountOnboarding?: typeof mountGatewayOnboarding;
+  readonly mountSettings?: typeof mountSettingsModal;
 }
 
 export interface SettingsDataService {
@@ -146,8 +152,17 @@ export interface SettingsDataService {
 export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataService {
   const profileService = new ProfileService();
 
-  let updateReactSettings: (() => void) | null = null;
+  let updateReactSettings: ((nextSnapshot?: SettingsSnapshot) => void) | null = null;
   let lastSettingsSnapshotJson = '';
+  const availableModelsMemo = createAvailableModelsMemo();
+  const renderSettingsSurface = (): void => {
+    const st = deps.getState();
+    if (canRenderSettingsIslandDirectly(st.isSettingsOpen, Boolean(st.confirmModal), desktopOnboardingVisible)) {
+      syncReactSettings();
+      return;
+    }
+    deps.render();
+  };
   let updateReactOnboarding: GatewayOnboardingMountHandle | null = null;
   let mountedOnboardingHost: HTMLElement | null = null;
   let lastOnboardingSnapshotJson = '';
@@ -329,7 +344,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     });
     providerAdminController = createProviderAdminController({
       rest,
-      render: () => deps.render(),
+      render: () => renderSettingsSurface(),
       describeError: (error) => deps.describeRpcError(error),
       getEndpoints: () => deps.getState().settingsCustomEndpoints,
       setEndpoints: (value) => { deps.getState().settingsCustomEndpoints = value; },
@@ -352,7 +367,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     try {
       if (state.settingsProviderViews.status !== 'ready') {
         state.settingsProviderViews = { status: 'loading' };
-        deps.render();
+        renderSettingsSurface();
       }
       const desktopApi = deps.getDesktopApi?.();
       const rest = createProviderAdminRest({
@@ -397,7 +412,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     } finally {
       if (gen === providerCatalogGen) providerCatalogInFlight = false;
     }
-    deps.render();
+    renderSettingsSurface();
   }
   function getSettingsController(): ReturnType<typeof createSettingsController> {
     if (settingsController) return settingsController;
@@ -410,7 +425,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         if (!client) return Promise.reject(new Error(deps.t('settings.loadFailed'))) as Promise<T>;
         return client.call<T>(method, params);
       },
-      render: () => deps.render(),
+      render: () => renderSettingsSurface(),
       translate: (key) => deps.t(key),
       describeError: (error) => deps.describeRpcError(error),
       getProfiles: () => state.settingsProfiles,
@@ -542,7 +557,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         if (!client) return Promise.reject(new Error(deps.t('settings.notConnected')));
         return profileService.setAsset(botId, 'avatar', dataUrl, client, { clear });
       },
-      render: () => deps.render(),
+      render: () => renderSettingsSurface(),
       translate: (key) => deps.t(key),
       describeError: (error) => deps.describeRpcError(error),
       notify: (message) => deps.showToast(message),
@@ -631,7 +646,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       await getBotManagementController().loadRoster(true);
       getBotManagementController().selectBot(botId, { immediate: true });
     },
-    render: deps.render,
+    render: renderSettingsSurface,
     notify: (msg) => deps.showToast(msg),
     translate: (key) => deps.t(key),
     describeError: deps.describeRpcError,
@@ -678,7 +693,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     if (state.botManagementBusy || botWizardController.getState().busy) return;
     if (state.isSettingsOpen && state.settingsSection === 'agents' && hasUnsavedBotDrafts()) {
       pendingBotExit = target;
-      deps.render();
+      renderSettingsSurface();
       return;
     }
     performSettingsExit(target);
@@ -699,13 +714,16 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       state.isSettingsOpen = false;
       requestedBotTab = null;
       if (target.chat) deps.openBotChat?.(target.chat.botId, target.chat.gatewayId);
-    } else if (target.kind === 'gateway') {
+      deps.render();
+      return;
+    }
+    if (target.kind === 'gateway') {
       applySettingsGatewaySwitch(target.gatewayId, target.botId);
     } else {
       state.settingsSection = target.section;
       ensureSettingsSectionData(target.section);
     }
-    deps.render();
+    renderSettingsSurface();
   }
   function openBotSettings(botId: string, options?: { tab?: BotDetailTab; gatewayId?: string }): void {
     const state = deps.getState();
@@ -754,24 +772,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           )
         : [];
 
-    const availableModels: SettingsSnapshot['botManagement']['availableModels'] = [];
-    const seenModels = new Set<string>();
-    if (state.settingsProviderViews.status === 'ready') {
-      for (const view of state.settingsProviderViews.data) {
-        if (view.availability !== 'active' && view.availability !== 'ready') continue;
-        for (const modelId of view.models) {
-          const key = `${view.id}\u0000${modelId}`;
-          if (seenModels.has(key)) continue;
-          seenModels.add(key);
-          availableModels.push({
-            id: modelId,
-            name: formatModelDisplayName(modelId, view.name),
-            provider: view.id,
-            providerName: view.name,
-          });
-        }
-      }
-    }
+    const availableModels = availableModelsMemo(state.settingsProviderViews);
 
     const detailAvatar = state.botManagementDetail
       ? resolveProfileAvatar(state.botManagementDetail.id) || state.botManagementDetail.avatar
@@ -985,7 +986,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         deps.render();
       },
       onConversationOrgPrefsChange: (patch) => deps.onOrgPrefsChange?.(patch),
-      onRefreshProjects: () => { void deps.fetchProjects?.(resolveSelectedGatewayId() || undefined); },
+      onRefreshProjects: () => deps.fetchProjects?.(resolveSelectedGatewayId() || undefined),
       onCreateProject: deps.createProject ? (p) => deps.createProject!(p, resolveSelectedGatewayId() || undefined) : undefined,
       onUpdateProject: deps.updateProject ? (id, patch) => deps.updateProject!(id, patch, resolveSelectedGatewayId() || undefined) : undefined,
       onDeleteProject: deps.deleteProject ? (id) => deps.deleteProject!(id, resolveSelectedGatewayId() || undefined) : undefined,
@@ -1000,7 +1001,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       onRefreshProfiles: () => { void getBotManagementController().loadRoster(true); },
       onScopeProfileChange: (profile) => {
         state.settingsScopedProfile = profile;
-        deps.render();
+        renderSettingsSurface();
       },
       onReloadProviders: () => {
         void reloadProviderCatalog();
@@ -1286,7 +1287,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           if (getGatewayConfigsFn().some((gw) => gw.id === gatewayId)) requestSettingsExit({ kind: 'gateway', gatewayId, botId });
           return;
         }
-        getBotManagementController().selectBot(botId);
+        getBotManagementController().selectBot(botId, { immediate: true });
       },
       onSaveBotConfig: (botId, options) => getBotManagementController().saveBot(botId, options),
       onResetBotDraft: (botId) => getBotManagementController().resetDraft(botId),
@@ -1312,7 +1313,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       },
       onCancelBotExit: () => {
         pendingBotExit = null;
-        deps.render();
+        renderSettingsSurface();
       },
       onRegisterBotDirtyGuard: (guard) => {
         botDirtyGuard = guard;
@@ -1369,6 +1370,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       ...createGatewayPluginUpdateSettingsActions(deps.pluginUpdateService),
       onCheckForUpdates: () => {
         const api = deps.getDesktopApi?.();
+        if (api?.checkForUpdates && state.appUpdate && state.appUpdate.status !== 'downloading') {
+          state.appUpdate = { ...state.appUpdate, status: 'checking', errorMessage: undefined };
+          renderSettingsSurface();
+        }
         void api?.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });
       },
       onDownloadUpdate: () => {
@@ -1387,7 +1392,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     if (!host) return;
     const state = deps.getState();
     if (!updateReactSettings) {
-      updateReactSettings = mountSettingsModal(host, getSettingsSnapshot, createSettingsActions());
+      updateReactSettings = (deps.mountSettings ?? mountSettingsModal)(host, getSettingsSnapshot, createSettingsActions());
       lastSettingsSnapshotJson = '';
     }
     if (!state.isSettingsOpen) {
@@ -1397,10 +1402,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       return;
     }
     const snapshot = getSettingsSnapshot();
-    const json = JSON.stringify(snapshot);
+    const json = fingerprintSettingsSnapshot(snapshot);
     if (json === lastSettingsSnapshotJson) return;
     lastSettingsSnapshotJson = json;
-    updateReactSettings();
+    updateReactSettings(snapshot);
   }
 
   const setWorkspaceObscured = (obscured: boolean): void => {

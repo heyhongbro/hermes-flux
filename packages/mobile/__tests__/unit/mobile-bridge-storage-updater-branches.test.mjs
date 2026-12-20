@@ -162,3 +162,101 @@ test('capacitor-bridge covers relay remoteUrl download and relayCheck failure in
   assert.equal(saveRes.success, false);
   assert.match(saveRes.error || '', /not logged in|Relay/i);
 });
+
+test('capacitor-bridge deduplicates unchanged networkStatusChange events and guards late initial getStatus race', async () => {
+  const prevWin = globalThis.window;
+  const prevCustomEvent = globalThis.CustomEvent;
+  const listeners = new Map();
+  const dispatched = [];
+
+  globalThis.CustomEvent = class FakeCustomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.detail = init.detail;
+    }
+  };
+  globalThis.window = {
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener: (type, fn) => {
+      listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn));
+    },
+    dispatchEvent: (ev) => {
+      for (const fn of [...(listeners.get(ev.type) ?? [])]) fn(ev);
+      return true;
+    },
+  };
+  globalThis.window.addEventListener('hermes-mobile-network-change', (ev) => {
+    dispatched.push(ev.detail);
+  });
+
+  try {
+    // Case A: normal init + duplicate suppression
+    let networkListenerA = null;
+    createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: (name) => name === 'Network',
+      network: {
+        getStatus: async () => ({ connected: true, connectionType: 'wifi' }),
+        addListener: async (_eventName, cb) => {
+          networkListenerA = cb;
+          return { remove: async () => {} };
+        },
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    networkListenerA?.({ connected: true, connectionType: 'wifi' });
+    networkListenerA?.({ connected: true, connectionType: 'wifi' });
+    assert.equal(dispatched.length, 0);
+
+    networkListenerA?.({ connected: true, connectionType: 'cellular' });
+    networkListenerA?.({ connected: true, connectionType: 'cellular' });
+    networkListenerA?.({ connected: false, connectionType: '' });
+    networkListenerA?.({ connected: false, connectionType: '' });
+    networkListenerA?.({ connected: true, connectionType: 'wifi' });
+    assert.deepEqual(dispatched, [
+      { connected: true, connectionType: 'cellular', previousType: 'wifi' },
+      { connected: false, connectionType: 'unknown', previousType: 'cellular' },
+      { connected: true, connectionType: 'wifi', previousType: 'unknown' },
+    ]);
+
+    // Case B: race where networkStatusChange fires BEFORE initial getStatus() resolves
+    dispatched.length = 0;
+    let resolveInitialStatus;
+    let networkListenerB = null;
+    createCapacitorPlatformBridge({
+      platform: 'ios',
+      isPluginAvailable: (name) => name === 'Network',
+      network: {
+        getStatus: () =>
+          new Promise((resolve) => {
+            resolveInitialStatus = resolve;
+          }),
+        addListener: async (_eventName, cb) => {
+          networkListenerB = cb;
+          return { remove: async () => {} };
+        },
+      },
+    });
+    await Promise.resolve();
+
+    networkListenerB?.({ connected: true, connectionType: 'cellular' });
+    assert.deepEqual(dispatched, [
+      { connected: true, connectionType: 'cellular', previousType: 'unknown' },
+    ]);
+
+    resolveInitialStatus?.({ connected: true, connectionType: 'wifi' });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    networkListenerB?.({ connected: true, connectionType: 'cellular' });
+    assert.equal(dispatched.length, 1);
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.CustomEvent = prevCustomEvent;
+  }
+});

@@ -65,7 +65,7 @@ function PreviewChoice({active, disabled, onSelect, className, children, ...attr
   return (
     <button type="button" role="radio" aria-checked={active} {...attrs}
       tabIndex={active ? 0 : -1} disabled={disabled} onClick={onSelect} onKeyDown={navigate}
-      className={cn('flex min-w-0 cursor-pointer items-center rounded-panel transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+      className={cn('flex min-w-0 cursor-pointer items-center rounded-panel transition-colors motion-reduce:transition-none active:bg-card-active disabled:cursor-not-allowed disabled:opacity-60',
         className, active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover')}>
       {children}
     </button>

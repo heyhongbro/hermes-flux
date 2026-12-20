@@ -206,6 +206,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let reactRightPodHost: HTMLElement | null = null;
   let reactNewChatHost: HTMLElement | null = null;
   let lastTitlebarSnapshotJson = '';
+  let lastRightPodSnapshotJson = '';
   let lastNewChatSnapshotJson = '';
   let lastPushedLeftRailSnapshot: LeftRailSnapshot | null = null;
   let lastLeftRailGatewayFingerprint = '';
@@ -656,8 +657,12 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (reactRightPodHost !== host) {
       updateReactRightPod = mountRightPod(host, deps.getRightPodSnapshot, deps.getRightPodActions());
       reactRightPodHost = host;
+      lastRightPodSnapshotJson = deps.getState().lang + snapshotFingerprint(deps.getRightPodSnapshot());
       return;
     }
+    const rightPodFp = deps.getState().lang + snapshotFingerprint(deps.getRightPodSnapshot());
+    if (rightPodFp === lastRightPodSnapshotJson) return;
+    lastRightPodSnapshotJson = rightPodFp;
     updateReactRightPod?.();
   }
 
@@ -1405,6 +1410,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     deps.clearDeliverables?.();
     updateReactRightPod = null;
     reactRightPodHost = null;
+    lastRightPodSnapshotJson = '';
     updateReactNewChat = null;
     reactNewChatHost = null;
     lastNewChatSnapshotJson = '';

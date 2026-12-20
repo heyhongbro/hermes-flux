@@ -817,7 +817,7 @@ export interface SettingsActions {
   /** 更新工作台显示「已完成」区 / 自动恢复进行中偏好。 */
   onConversationOrgPrefsChange?: (patch: Partial<ConversationOrgPrefs>) => void;
   /** 刷新网关原生项目列表。 */
-  onRefreshProjects?: () => void;
+  onRefreshProjects?: () => void | Promise<void>;
   /** 创建网关原生项目（projects.create）。 */
   onCreateProject?: (params: { name: string; path: string }) => Promise<SettingsActionResult>;
   /** 更新网关原生项目（projects.update）。 */

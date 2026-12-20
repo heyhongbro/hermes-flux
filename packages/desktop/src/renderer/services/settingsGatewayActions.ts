@@ -122,14 +122,22 @@ function resolveGatewayItemStatus(
   slotHealth: GatewayPoolHealthSummary['slots'][number] | undefined,
   singleLegacyState: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError'>,
   totalConfigs: number,
+  inFlightConnectingIds?: ReadonlySet<string>,
 ): SettingsGatewayStatus {
   if (cfg.enabled === false) return 'disabled';
   if (slotHealth) {
     if (slotHealth.connected) return 'connected';
     if (slotHealth.authError) return 'auth_error';
-    if (slotHealth.status === 'reconnecting' || slotHealth.status === 'syncing') return 'connecting';
+    if (
+      slotHealth.status === 'reconnecting' ||
+      slotHealth.status === 'syncing' ||
+      inFlightConnectingIds?.has(cfg.id)
+    ) {
+      return 'connecting';
+    }
     return 'offline';
   }
+  if (inFlightConnectingIds?.has(cfg.id)) return 'connecting';
   if (totalConfigs <= 1) {
     if (singleLegacyState.gatewayConnected) return 'connected';
     if (singleLegacyState.connectionAuthError) return 'auth_error';
@@ -147,11 +155,12 @@ export function buildSettingsGatewayItems(input: {
   profileNamesByGateway?: ReadonlyMap<string, string>;
   hasPasswordByGateway?: ReadonlyMap<string, boolean>;
   relayInstances?: readonly RelayAccountInstanceView[];
+  inFlightConnectingIds?: ReadonlySet<string>;
 }): SettingsGatewayItem[] {
-  const { configs, state, health, profileNamesByGateway, hasPasswordByGateway, relayInstances } = input;
+  const { configs, state, health, profileNamesByGateway, hasPasswordByGateway, relayInstances, inFlightConnectingIds } = input;
   return configs.map((cfg, index) => {
     const slotHealth = health?.slots.find((slot) => slot.gatewayId === cfg.id);
-    const status = resolveGatewayItemStatus(cfg, slotHealth, state, configs.length);
+    const status = resolveGatewayItemStatus(cfg, slotHealth, state, configs.length, inFlightConnectingIds);
     const effectiveError = slotHealth?.reason || (configs.length === 1 ? state.connectionReason : undefined);
     const latencyMs =
       slotHealth?.latencyMs ??
@@ -289,6 +298,7 @@ export function createSettingsGatewayController(
 ): SettingsGatewayController {
   const profileNamesByGateway = new Map<string, string>();
   const hasPasswordByGateway = new Map<string, boolean>();
+  const inFlightConnectingIds = new Set<string>();
 
   async function ensureSeedPrimaryConfig(configs: GatewayInstanceConfig[]): Promise<GatewayInstanceConfig[]> {
     if (configs.length > 0 || hasExplicitRegistryKey()) return configs;
@@ -345,6 +355,7 @@ export function createSettingsGatewayController(
         profileNamesByGateway,
         hasPasswordByGateway,
         relayInstances: deps.getRelayInstances?.(),
+        inFlightConnectingIds,
       });
     },
     getSelectedGatewayId: () => {
@@ -707,45 +718,59 @@ export function createSettingsGatewayController(
         const target = configs.find((c) => c.id === gatewayId);
         const nextConfigs = setGatewayEnabled(configs, gatewayId, enabled);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
-        if (!deps.syncConfiguredGateways && nextConfigs.length <= 1 && !enabled) {
-          deps.disconnect();
-        }
-        await deps.syncConfiguredGateways?.({
-          configs: nextConfigs,
-          connectIds: enabled ? [gatewayId] : [],
-          disconnectIds: enabled ? [] : [gatewayId],
-        });
-        if (!enabled && target?.routeKind === 'relay' && target.relay?.instanceId) {
-          await deps.getDesktopApi?.()?.relayDisconnectInstance?.(target.relay.instanceId);
-        } else if (!deps.syncConfiguredGateways && nextConfigs.length <= 1 && enabled) {
-          await deps.connect();
-        }
-        if (!enabled && areAllConfiguredGatewaysDisabled(nextConfigs)) {
-          const st = deps.getState();
-          st.connectionPhase = 'disabled';
-          st.connectionAuthError = false;
-          st.connectionReason = '';
-          st.connectionReconnectAttempt = 0;
-          st.gatewayConnecting = false;
-          st.gatewayConnected = false;
-          st.manualDisconnected = true;
+        if (enabled) {
+          inFlightConnectingIds.add(gatewayId);
         }
         deps.render();
+        try {
+          if (!deps.syncConfiguredGateways && nextConfigs.length <= 1 && !enabled) {
+            deps.disconnect();
+          }
+          await deps.syncConfiguredGateways?.({
+            configs: nextConfigs,
+            connectIds: enabled ? [gatewayId] : [],
+            disconnectIds: enabled ? [] : [gatewayId],
+          });
+          if (!enabled && target?.routeKind === 'relay' && target.relay?.instanceId) {
+            await deps.getDesktopApi?.()?.relayDisconnectInstance?.(target.relay.instanceId);
+          } else if (!deps.syncConfiguredGateways && nextConfigs.length <= 1 && enabled) {
+            await deps.connect();
+          }
+          if (!enabled && areAllConfiguredGatewaysDisabled(nextConfigs)) {
+            const st = deps.getState();
+            st.connectionPhase = 'disabled';
+            st.connectionAuthError = false;
+            st.connectionReason = '';
+            st.connectionReconnectAttempt = 0;
+            st.gatewayConnecting = false;
+            st.gatewayConnected = false;
+            st.manualDisconnected = true;
+          }
+        } finally {
+          inFlightConnectingIds.delete(gatewayId);
+          deps.render();
+        }
       },
 
       onConnectGatewayInstance: async (gatewayId: string) => {
-        const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
-        const missingSlot = Boolean(deps.getGatewaySlot) && !deps.getGatewaySlot?.(gatewayId);
-        if (deps.syncConfiguredGateways && (!deps.getGatewaySlot || missingSlot)) {
-          await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
-        } else if (deps.connectGatewayInstance) {
-          await deps.connectGatewayInstance(gatewayId);
-        } else if (deps.syncConfiguredGateways) {
-          await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
-        } else {
-          await deps.connect();
-        }
+        inFlightConnectingIds.add(gatewayId);
         deps.render();
+        try {
+          const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
+          const missingSlot = Boolean(deps.getGatewaySlot) && !deps.getGatewaySlot?.(gatewayId);
+          if (deps.syncConfiguredGateways && (!deps.getGatewaySlot || missingSlot)) {
+            await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
+          } else if (deps.connectGatewayInstance) {
+            await deps.connectGatewayInstance(gatewayId);
+          } else if (deps.syncConfiguredGateways) {
+            await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
+          } else {
+            await deps.connect();
+          }
+        } finally {
+          inFlightConnectingIds.delete(gatewayId);
+          deps.render();
+        }
       },
 
       onDisconnectGatewayInstance: (gatewayId: string) => {
