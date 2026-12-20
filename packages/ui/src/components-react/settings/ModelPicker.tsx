@@ -242,6 +242,7 @@ export function ModelPickerDialog({
   currentModel,
   busy = false,
   presentation = 'dialog',
+  pageDensity = 'mobile',
   onPick,
 }: {
   open: boolean;
@@ -253,6 +254,7 @@ export function ModelPickerDialog({
   currentModel?: string;
   busy?: boolean;
   presentation?: 'dialog' | 'page';
+  pageDensity?: 'desktop' | 'mobile';
   /** 传入后列表项可点击选择；省略时退化为只读模型列表展示。 */
   onPick?: (model: string, confirmExpensive: boolean) => Promise<{
     ok: boolean;
@@ -401,7 +403,7 @@ export function ModelPickerDialog({
 
         {showSearch ? (
           <ModelSearchBar
-            density="mobile"
+            density={pageDensity}
             value={query}
             onChange={setQuery}
             placeholder={t('settings.providerModelSearchPlaceholder')}
@@ -430,7 +432,7 @@ export function ModelPickerDialog({
         {confirmPending ? (
           <Button
             size="default"
-            density="mobile"
+            density={pageDensity}
             type="button"
             className="w-full justify-center"
             disabled={busy || pending}

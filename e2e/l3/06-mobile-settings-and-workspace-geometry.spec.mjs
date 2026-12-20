@@ -195,6 +195,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         noOverlapGroupSelectors: ['[data-testid="mobile-settings-providers"] .flex.flex-col.gap-2'],
       });
 
+      await page.getByTestId('provider-manage-fn').click();
       // Verify provider card edges align symmetrically inside panel (fixing `-mx-3` 24px right-edge shift)
       const alignment = await page.evaluate(() => {
         const panel = document.querySelector('[data-testid="mobile-settings-providers"]')?.getBoundingClientRect();
@@ -209,49 +210,26 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       expect(Math.abs(alignment.cardLeft - alignment.panelLeft)).toBeLessThanOrEqual(2);
       expect(Math.abs(alignment.cardRight - alignment.panelRight)).toBeLessThanOrEqual(2);
 
-      // Verify adaptive agent-grid (7 bots) fills full width without right-side empty strip across mobile viewports
-      const measureGrid = () =>
-        page.evaluate(() => {
-          const grid = document.querySelector('[data-provider-key="custom:fn"] .agent-grid');
-          if (!grid) return null;
-          const gr = grid.getBoundingClientRect();
-          const cells = Array.from(grid.children).map((el) => el.getBoundingClientRect());
-          const firstRowY = cells[0]?.top ?? 0;
-          const firstRowCols = cells.filter((r) => Math.abs(r.top - firstRowY) < 4);
-          const rightmostEdge = Math.max(...firstRowCols.map((r) => r.right));
-          const face = grid.querySelector('[data-avatar-face="true"]')?.getBoundingClientRect();
-          return {
-            totalCells: cells.length,
-            cols: firstRowCols.length,
-            gridRight: gr.right,
-            rightGap: Math.round((gr.right - rightmostEdge) * 10) / 10,
-            avatarWidth: face ? Math.round(face.width * 10) / 10 : 0,
-            avatarHeight: face ? Math.round(face.height * 10) / 10 : 0,
-          };
-        });
-
-      const grid390 = await measureGrid();
-      expect(grid390.totalCells).toBe(7);
-      expect(grid390.cols).toBe(4);
-      expect(grid390.rightGap).toBeLessThanOrEqual(4);
-      expect(grid390.avatarWidth).toBeGreaterThanOrEqual(40);
-
-      // Wider mobile viewport (430px): full-width fill + strictly larger adaptive avatar diameter
-      await page.setViewportSize({ width: 430, height: 932 });
-      const grid430 = await measureGrid();
-      expect(grid430.cols).toBe(4);
-      expect(grid430.rightGap).toBeLessThanOrEqual(4);
-      expect(grid430.avatarWidth).toBeGreaterThan(grid390.avatarWidth);
-      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
-
-      // Compact mobile viewport (320px): drops gracefully to 3 equal full-width columns without overflow
-      await page.setViewportSize({ width: 320, height: 740 });
-      const grid320 = await measureGrid();
-      expect(grid320.cols).toBe(3);
-      expect(grid320.rightGap).toBeLessThanOrEqual(4);
-      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
-
+      // Every binding is a separate full-width hit target, including narrow phones.
+      for (const width of [390,430,320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const rows = page.getByTestId('provider-access').locator('[data-agent-profile]');
+        await expect(rows).toHaveCount(7);
+        const bounds = await rows.evaluateAll(elements => elements.map(el => {
+          const box=el.getBoundingClientRect();
+          return { top:box.top, bottom:box.bottom, height:box.height, width:box.width,
+            parent:el.parentElement.clientWidth, avatar:el.querySelector('[data-avatar-face]').getBoundingClientRect().width };
+        }));
+        for (const [i,row] of bounds.entries()) {
+          expect(row.height).toBeGreaterThanOrEqual(44);
+          expect(Math.abs(row.width-row.parent)).toBeLessThanOrEqual(2);
+          expect(row.avatar).toBeGreaterThanOrEqual(35);
+          if(i) expect(row.top).toBeGreaterThanOrEqual(bounds[i-1].bottom);
+        }
+        await assertLayoutIntegrity(page,'.m-settings-page__scroll');
+      }
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId('mobile-settings-back').click();
 
       // Verify Add Provider Subscription/Custom, Edit Provider, View Models, and Create Project render as full-screen subpages
       await page
@@ -260,6 +238,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         .click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await page.getByTestId('provider-tab-subscription').click();
       await expect(page.locator('[data-subscription-id="qwen-cli"]')).toBeVisible({ timeout: 10_000 });
       await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]', {
         minTextWidthSelectors: [
@@ -269,11 +248,14 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         ],
       });
 
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-tab-custom').click();
       await expect(page.locator('#provider-endpoint-name')).toBeVisible({ timeout: 10_000 });
       await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]');
       await page.getByTestId('mobile-settings-back').click();
 
+      await page.getByTestId('mobile-settings-back').click();
+      await page.getByTestId('provider-manage-fn').click();
       await page.getByTestId('provider-row-edit-fn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
@@ -298,6 +280,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await assertLayoutIntegrity(page, '[data-testid="provider-models-page"]');
       await page.getByTestId('mobile-settings-back').click();
 
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('mobile-settings-row-projects').click();
       await page.getByTestId('mobile-projects-open-create-btn').click();

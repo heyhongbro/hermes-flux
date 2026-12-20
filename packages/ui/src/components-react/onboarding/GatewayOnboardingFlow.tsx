@@ -1,14 +1,7 @@
 import * as React from 'react';
-import { ArrowRight, Lock } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Cloud, Globe, Server, ShieldCheck, Waypoints, Zap } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
-import {
-  CloudBadgeSwiftIcon,
-  CloudRelayTopologyArt,
-  MultiDeviceSyncIcon,
-  RelayTunnelIcon,
-  ZeroKnowledgeShieldIcon,
-} from '../../icons/OnboardingIcons.js';
 import { Button } from '../primitives/Button.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import { GatewayOnboardingDirectForm } from './GatewayOnboardingDirectForm.js';
@@ -27,142 +20,50 @@ export interface GatewayOnboardingFlowProps {
   onDismissOnboarding?: () => void;
 }
 
-interface CloudValueHeroProps {
-  variant: 'desktop' | 'mobile';
-  relay: SettingsSnapshot['relayAccount'];
-  onOpenCloudEntry: () => void;
-}
+const benefits = [
+  [Globe, 'flow.noPublic'], [ShieldCheck, 'flow.encrypted'], [Zap, 'flow.fast'], [Waypoints, 'flow.edge'],
+] as const;
 
-function CloudValueHero({ variant, relay, onOpenCloudEntry }: CloudValueHeroProps): React.ReactElement {
-  const isMobile = variant === 'mobile';
-  const features = [
-    {
-      key: 'network',
-      tone: 'network' as const,
-      icon: <RelayTunnelIcon size={isMobile ? 18 : 20} />,
-      title: t('settings.cloudValueNatTitle'),
-      desc: t('settings.cloudValueNatDesc'),
-    },
-    {
-      key: 'sync',
-      tone: 'sync' as const,
-      icon: <MultiDeviceSyncIcon size={isMobile ? 18 : 20} />,
-      title: t('settings.cloudValueSyncTitle'),
-      desc: t('settings.cloudValueSyncDesc'),
-    },
-    {
-      key: 'security',
-      tone: 'security' as const,
-      icon: <ZeroKnowledgeShieldIcon size={isMobile ? 18 : 20} />,
-      title: t('settings.cloudValueE2eeTitle'),
-      desc: t('settings.cloudValueE2eeDesc'),
-    },
-  ];
-
-  const ctaButton = (
-    <Button
-      type="button"
-      variant="default"
-      size="lg"
-      className={`hf-onboard-cloud-cta w-full justify-center gap-2${isMobile ? ' h-11 px-4' : ''}`}
-      data-testid="onboard-cloud-entry-btn"
-      onClick={onOpenCloudEntry}
-    >
-      <span className="truncate">
-        {relay?.status === 'signed_in' && relay.email
-          ? t('settings.onboardCloudResumeBtn', { email: relay.email })
-          : t('settings.onboardCloudStartBtn')}
-      </span>
-      <ArrowRight size={16} className="hf-onboard-cta-arrow" aria-hidden="true" />
-    </Button>
-  );
-
-  const lockNote = (
-    <div className={`${isMobile ? '' : 'mt-3 '}flex items-center gap-2 text-caption text-muted-foreground`}>
-      <Lock size={12} className="shrink-0 text-success" aria-hidden="true" />
-      <span>{t('settings.onboardCloudArchNote')}</span>
+function Arrival({ onCloud, onDirect, mobile, signedIn }: {
+  onCloud: () => void; onDirect: () => void; mobile: boolean; signedIn?: string;
+}): React.ReactElement {
+  return (
+    <div className="flux-arrival">
+      <div className="flux-arrival-art" aria-hidden="true">
+        <svg viewBox="0 0 620 154" fill="none" className="flux-arrival-trails">
+          {Array.from({ length: 24 }, (_, i) => (
+            <path key={i} d={`M0 ${57+i*2} C108 ${148-i*5} 175 ${-48+i*4} 307 78 S464 ${184-i*5} 620 ${42+i*2}`}
+              stroke="currentColor" strokeWidth=".6" opacity={.07+.012*(24-i)} />
+          ))}
+          {[[127,62],[182,35],[231,48],[395,113],[473,94],[421,19],[115,118]].map(([x,y]) => (
+            <circle key={x} cx={x} cy={y} r="2" fill="currentColor" opacity=".65"/>
+          ))}
+        </svg>
+        <BrandSwiftMark variant="mark" motion="static" size={mobile ? 76 : 104} />
+      </div>
+      <div className="mb-7 text-center">
+        <h1>{t('flow.welcome')}</h1>
+        <p className="mt-2 text-body text-muted-foreground">{t('flow.choose')}</p>
+      </div>
+      <button type="button" className="flux-route" data-testid="onboard-cloud-entry-btn" onClick={onCloud}>
+        <span className="flux-route-title">
+          <span className="flux-route-icon"><Cloud aria-hidden size={20}/></span>
+          <strong>{t('flow.cloud')}</strong><ArrowUpRight size={18} aria-hidden/>
+        </span>
+        {signedIn ? <span className="mt-3 block text-caption">{t('settings.onboardCloudResumeBtn',{ email: signedIn })}</span> : null}
+        <span className="flux-benefits">{benefits.map(([Icon, key]) => <span key={key}><Icon size={16} aria-hidden/>{t(key)}</span>)}</span>
+      </button>
+      <button type="button" className="flux-route" data-testid={mobile ? 'onboard-mobile-tab-direct' : 'onboard-direct'} onClick={onDirect}>
+        <span className="flux-route-title">
+          <span className="flux-route-icon"><Server aria-hidden size={20}/></span>
+          <span><strong>{t('flow.direct')}</strong><span className="mt-1 block text-caption text-muted-foreground">{t('flow.address')}</span></span>
+          <ChevronRight size={18} aria-hidden/>
+        </span>
+      </button>
     </div>
   );
-
-  if (isMobile) {
-    return (
-      <>
-        <p className="hf-onboard-desc text-section font-semibold leading-snug text-foreground">
-          {t('settings.onboardMobileCloudHeadline')}
-        </p>
-        <div className="hf-onboard-topology-card">
-          <CloudRelayTopologyArt
-            deviceLabel={t('settings.onboardTopoDevice')}
-            relayLabel={t('settings.onboardTopoRelay')}
-            gatewayLabel={t('settings.onboardTopoGateway')}
-          />
-        </div>
-        <div className="hf-onboard-feature-list">
-          {features.map((feat) => (
-            <div key={feat.key} className="hf-onboard-feature-list-item">
-              <span className="hf-onboard-feature-icon hf-onboard-feature-icon--compact" data-tone={feat.tone}>
-                {feat.icon}
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-body font-semibold text-foreground">{feat.title}</span>
-                <span className="text-caption leading-snug text-muted-foreground">{feat.desc}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-        {ctaButton}
-        {lockNote}
-      </>
-    );
-  }
-
-  return (
-    <>
-      <div className="flex flex-1 flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <span className="hf-onboard-cloud-badge self-start">
-            <CloudBadgeSwiftIcon size={14} />
-            <span>{t('settings.onboardCloudNewBadge')}</span>
-          </span>
-          <h3 className="text-hero font-semibold text-foreground">{t('settings.onboardCloudCardTitle')}</h3>
-          <p className="hf-onboard-desc text-aux leading-relaxed text-secondary-foreground">
-            {t('settings.onboardCloudCardDesc')}
-          </p>
-        </div>
-
-        <div className="hf-onboard-topology-card">
-          <CloudRelayTopologyArt
-            deviceLabel={t('settings.onboardTopoDevice')}
-            relayLabel={t('settings.onboardTopoRelay')}
-            gatewayLabel={t('settings.onboardTopoGateway')}
-          />
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {features.map((feat) => (
-            <div key={feat.key} className="hf-onboard-feature-card">
-              <span className="hf-onboard-feature-icon" data-tone={feat.tone}>
-                {feat.icon}
-              </span>
-              <div className="flex flex-col gap-1">
-                <span className="text-body font-semibold text-foreground">{feat.title}</span>
-                <span className="text-caption leading-relaxed text-muted-foreground">{feat.desc}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-auto pt-4">{ctaButton}</div>
-      {lockNote}
-    </>
-  );
 }
 
-/**
- * 4-screen interactive Gateway & Hermes Flux Cloud onboarding flow
- * matching `docs/prototypes/cloud-flow-prototype.html`.
- */
 export function GatewayOnboardingFlow({
   snapshot,
   actions,
@@ -201,166 +102,41 @@ export function GatewayOnboardingFlow({
   const handleAuthenticated = React.useCallback((): void => {
     setScreen(cloudInstanceCount > 0 ? 'gateway-login' : 'plugin-wizard');
   }, [cloudInstanceCount]);
-
-  if (isMobile && (screen === 'connect' || screen === 'direct')) {
-    const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        setScreen('connect');
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        setScreen('direct');
-      }
-    };
-
-    return (
-      <div className="flex flex-col gap-3" data-testid="gateway-onboarding-flow" data-screen={screen}>
-        <div
-          role="tablist"
-          aria-label={t('settings.onboardMobileModeTabsAria')}
-          className="m-onboarding-tabs"
-          data-testid="onboard-mobile-mode-tabs"
-          data-active-tab={screen === 'direct' ? 'direct' : 'cloud'}
-          onKeyDown={handleTabKeyDown}
-        >
-          <button
-            id="hf-onboard-tab-cloud"
-            type="button"
-            role="tab"
-            className="m-onboarding-tab"
-            data-testid="onboard-mobile-tab-cloud"
-            data-tone="cloud"
-            aria-selected={screen === 'connect'}
-            aria-controls="hf-onboard-panel-cloud"
-            tabIndex={screen === 'connect' ? 0 : -1}
-            data-active={screen === 'connect' ? 'true' : 'false'}
-            onClick={() => setScreen('connect')}
-          >
-            <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabCloudTitle')}</span>
-            <span className="m-onboarding-tab__chip">{t('settings.onboardMobileTabRecommended')}</span>
-          </button>
-          <button
-            id="hf-onboard-tab-direct"
-            type="button"
-            role="tab"
-            className="m-onboarding-tab"
-            data-testid="onboard-mobile-tab-direct"
-            data-tone="direct"
-            aria-selected={screen === 'direct'}
-            aria-controls="hf-onboard-panel-direct"
-            tabIndex={screen === 'direct' ? 0 : -1}
-            data-active={screen === 'direct' ? 'true' : 'false'}
-            onClick={() => setScreen('direct')}
-          >
-            <span className="m-onboarding-tab__title">{t('settings.onboardMobileTabDirectTitle')}</span>
-          </button>
-          <span className="m-onboarding-tabs__rail" aria-hidden="true">
-            <span className="m-onboarding-tabs__bar" />
-          </span>
-        </div>
-
-        {screen === 'connect' ? (
-          <div
-            id="hf-onboard-panel-cloud"
-            role="tabpanel"
-            aria-labelledby="hf-onboard-tab-cloud"
-            className="hf-onboard-mobile-cloud-hero"
-            data-testid="onboard-mobile-cloud-panel"
-          >
-            <CloudValueHero variant="mobile" relay={relay} onOpenCloudEntry={handleOpenCloudEntry} />
-          </div>
-        ) : (
-          <div
-            id="hf-onboard-panel-direct"
-            role="tabpanel"
-            aria-labelledby="hf-onboard-tab-direct"
-            className="m-onboarding-page__panel"
-            data-testid="onboard-mobile-direct-screen"
-          >
-            <div className="flex flex-col gap-1">
-              <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
-              <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
-            </div>
-            <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} compact submitVariant="default" />
-            <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if (screen !== 'connect') {
-    const stepContent =
-      screen === 'cloud-auth' ? (
-        <OnboardingCloudAuthStep
-          snapshot={snapshot}
-          actions={actions}
-          isMobile={isMobile}
-          onBack={() => setScreen('connect')}
-          onAuthenticated={handleAuthenticated}
-        />
-      ) : screen === 'plugin-wizard' ? (
-        <OnboardingPluginWizardStep
-          snapshot={snapshot}
-          actions={actions}
-          onSkip={() => {
-            if (onDismissOnboarding) onDismissOnboarding();
-            else setScreen('connect');
-          }}
-          onSelectGatewayForLogin={(gwId) => {
-            setTargetGatewayId(gwId);
-            setScreen('gateway-login');
-          }}
-        />
-      ) : (
-        <OnboardingGatewayLoginStep
-          snapshot={snapshot}
-          actions={actions}
-          isMobile={isMobile}
-          initialTargetGatewayId={targetGatewayId}
-          onBindNew={() => setScreen('plugin-wizard')}
-        />
-      );
-
-    if (isMobile) {
-      return (
-        <div className="m-onboarding-page__panel" data-testid="gateway-onboarding-flow" data-screen={screen}>
-          {stepContent}
-        </div>
-      );
-    }
-
-    return (
-      <div className="hf-onboard-center-stage">
-        <div className="hf-onboard-center-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen={screen}>
-          {stepContent}
-        </div>
-      </div>
-    );
-  }
-
-
+  const density = isMobile ? 'mobile' : 'desktop';
+  const back = (): void => setScreen('connect');
+  const step = screen === 'cloud-auth' ? 0 : screen === 'plugin-wizard' ? 1 : 2;
+  const stages = ['flow.account', 'flow.gateway', 'flow.connect'] as const;
   return (
-    <div className="hf-onboard-split-card" data-flux-island="" data-testid="gateway-onboarding-flow" data-screen="connect">
-      <div className="hf-onboard-split-left">
-        <div className="hf-onboard-pane-inner hf-onboard-pane-inner--direct">
-          <div className="mb-4 flex items-center gap-3">
-            <BrandSwiftMark variant="badge" motion="static" size={40} />
-            <div className="flex flex-col">
-              <h2 className="text-title font-semibold text-foreground">{t('settings.onboardTitle')}</h2>
-              <p className="text-caption text-muted-foreground">{t('settings.onboardSubtitle')}</p>
-            </div>
-          </div>
-          <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} />
-          <p className="pt-4 text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+    <div className="flux-onboard" data-mobile={isMobile} data-flux-island="" data-testid="gateway-onboarding-flow" data-screen={screen}>
+      {screen === 'connect' ? (
+        <Arrival onCloud={handleOpenCloudEntry} onDirect={() => setScreen('direct')} mobile={isMobile} signedIn={relay?.status === 'signed_in' ? relay.email : undefined} />
+      ) : screen === 'direct' ? (
+        <div className="flux-onboard-step" data-testid={isMobile ? 'onboard-mobile-direct-screen' : 'onboard-direct-screen'}>
+          <Button type="button" variant="ghost" density={density} size="sm" className="self-start" data-testid="onboard-back-direct-btn" onClick={back}>
+            <ArrowLeft size={16} aria-hidden/>{t('flow.back')}
+          </Button>
+          <div><h1>{t('flow.direct')}</h1><p className="mt-2 text-body text-muted-foreground">{t('flow.address')}</p></div>
+          <GatewayOnboardingDirectForm snapshot={snapshot} actions={actions} compact={isMobile} submitVariant="default" />
+          <p className="text-center text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
         </div>
-      </div>
-
-      <div className="hf-onboard-split-right">
-        <div className="hf-onboard-pane-inner hf-onboard-pane-inner--cloud">
-          <CloudValueHero variant="desktop" relay={relay} onOpenCloudEntry={handleOpenCloudEntry} />
+      ) : (
+        <div className="flux-onboard-step">
+          <ol className="flux-progress">
+            {stages.map((label, i) => <li key={label} aria-current={i===step ? 'step' : undefined}><span>{i<step ? <Check size={14} aria-hidden/> : i+1}</span>{t(label)}</li>)}
+          </ol>
+          {screen === 'cloud-auth' ? (
+            <OnboardingCloudAuthStep snapshot={snapshot} actions={actions} isMobile={isMobile} onBack={back}
+              backLabel={t('settings.onboardMobileBackWelcome')} onAuthenticated={handleAuthenticated}/>
+          ) : screen === 'plugin-wizard' ? (
+            <OnboardingPluginWizardStep snapshot={snapshot} actions={actions} isMobile={isMobile}
+              onSkip={onDismissOnboarding ?? back} onSelectGatewayForLogin={(id) => { setTargetGatewayId(id); setScreen('gateway-login'); }}/>
+          ) : (
+            <OnboardingGatewayLoginStep snapshot={snapshot} actions={actions} isMobile={isMobile}
+              initialTargetGatewayId={targetGatewayId} onBindNew={() => setScreen('plugin-wizard')}/>
+          )}
+          {screen !== 'cloud-auth' ? <Button variant="ghost" type="button" density={density} onClick={back}>{t('settings.onboardMobileBackWelcome')}</Button> : null}
         </div>
-      </div>
+      )}
     </div>
   );
 }

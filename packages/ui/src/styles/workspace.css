@@ -19,19 +19,6 @@
 }
 
 .flux-settings [data-bot-view="gallery"] { container: roster / inline-size; }
-.flux-settings .flux-bot-entry {
-  min-height: 72px;
-  padding: 12px;
-  border-radius: var(--radius-panel);
-  transition: background-color var(--duration-fast) ease;
-}
-.flux-bot-entry:is(:hover,:focus-visible) { background: var(--card-hover); }
-.flux-bot-model { flex: 0 1 32%; }
-@container roster (max-width: 520px) {
-  .flux-bot-entry { flex-wrap: wrap; }
-  .flux-bot-entry > div:first-child { flex-basis: 100%; }
-  .flux-bot-model { flex: 1; margin-left: 52px; }
-}
 .flux-settings [data-bot-view="studio"] [role="tablist"] {
   min-height: 40px;
   overflow-x: auto;
@@ -40,28 +27,6 @@
 .flux-settings [data-bot-view="studio"] [role="tab"] { white-space: nowrap; }
 .flux-settings [data-bot-view="studio"] [role="tab"][aria-selected="true"] { color: var(--info); }
 
-.flux-provider-row[data-density="desktop"] .flux-provider-bindings { padding-left: 48px; }
-.flux-provider-row[data-density="desktop"] .agent-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr));
-  gap: 8px;
-}
-.flux-provider-row[data-density="desktop"] .agent-grid [data-agent-profile] {
-  width: 100%;
-  min-width: 0;
-  flex-direction: row;
-  gap: 12px;
-  padding: 8px;
-}
-.flux-provider-row[data-density="desktop"] .agent-grid [data-agent-profile] > span:last-child {
-  align-items: start;
-  min-width: 0;
-}
-.flux-provider-row[data-density="desktop"] .agent-grid [data-agent-profile] .truncate {
-  text-align: left;
-  font-size: var(--fs-aux);
-}
-.flux-provider-row[data-density="mobile"] .flux-provider-bindings { margin-top: 0; }
 .flux-providers .flux-resource-icon { color: var(--foreground); background: var(--secondary); }
 .flux-providers .flux-provider-row { border-radius: var(--radius-panel); }
 
@@ -182,7 +147,7 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 .input-card-box .composer-send:not(:disabled) { background: var(--primary); color: var(--primary-foreground); }
 .input-card-box .composer-send:disabled { background: var(--card-hover); }
 @media (prefers-reduced-motion: reduce) {
-  [data-flux-density] :is(.input-card-box.composer-dock,.flux-bot-entry) { transition: none; }
+  [data-flux-density] :is(.input-card-box.composer-dock,.flux-directory-line) { transition: none; }
 }
 
 /* Phone pages share a heading scale and an inset for text. No desktop height tiers. */

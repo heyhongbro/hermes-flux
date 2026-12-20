@@ -901,7 +901,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
     }),
   );
   assert.ok(hubHtml.includes('Beta Bot'));
-  assert.equal(hubHtml.includes('Alpha Bot'), false);
+  assert.ok(hubHtml.includes('Alpha Bot'));
 
   // MobileSettingsPage handleCreateProject guard when selectedGwConnected is false
   const createCalls = [];

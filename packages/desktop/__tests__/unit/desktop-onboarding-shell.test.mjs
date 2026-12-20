@@ -527,16 +527,9 @@ test('Desktop fullscreen onboarding CSS contract: hides titlebar & workspace des
   assert.ok(bodyRule);
   assert.match(bodyRule[1], /scroll-padding-top\s*:/);
 
-  // Full-bleed 50/50 split card without card box chrome
-  const splitRule = /\.hf-onboard-split-card\s*\{([^}]+)\}/.exec(convCss);
-  assert.ok(splitRule);
-  assert.match(splitRule[1], /width\s*:\s*100%/);
-  assert.match(splitRule[1], /grid-template-columns\s*:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
-  assert.match(splitRule[1], /border-radius\s*:\s*0/);
-  assert.match(splitRule[1], /border\s*:\s*none/);
-  assert.match(splitRule[1], /box-shadow\s*:\s*none/);
-
-  assert.match(convCss, /\.hf-onboard-center-stage\s*\{/);
+  assert.doesNotMatch(convCss, /\.hf-onboard-(?:split|center)-/);
+  assert.match(bodyRule[1], /overflow-y:\s*auto/);
+  assert.match(bodyRule[1], /width:\s*100%/);
   assert.doesNotMatch(convCss, /\.hf-onboard-url-combo\b/, '旧组合框样式 .hf-onboard-url-combo 应删除');
   assert.doesNotMatch(convCss, /\.hf-onboard-url-proto\b/, '旧协议下拉样式 .hf-onboard-url-proto 应删除');
 });

@@ -195,6 +195,7 @@ export interface GatewayScopeGuardProps {
   readonly onRelayReauthorizeDevice?: () => Promise<{ ok: boolean; message?: string } | void> | void;
   readonly relayBusy?: boolean;
   readonly onOpenGatewaySettings: (gatewayId?: string) => void;
+  readonly includeSingle?: boolean;
   readonly fillHeight?: boolean;
   readonly density?: 'desktop' | 'mobile';
   readonly children: React.ReactNode;
@@ -212,6 +213,7 @@ export function GatewayScopeGuard({
   relayBusy = false,
   onOpenGatewaySettings,
   fillHeight = false,
+  includeSingle = false,
   density = 'desktop',
   children,
 }: GatewayScopeGuardProps): React.ReactElement {
@@ -221,7 +223,7 @@ export function GatewayScopeGuard({
     setReauthError(null);
   }, [selectedIdForReset]);
 
-  if (!gateways || gateways.length < 2) {
+  if (!gateways?.length || (!includeSingle && gateways.length < 2)) {
     return <>{children}</>;
   }
   const selected = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];

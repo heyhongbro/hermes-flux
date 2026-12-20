@@ -39,6 +39,7 @@ import type { SettingsActionResult } from './settingsModel.js';
 export function SwitchDefaultProviderDialog({
   open,
   presentation = 'dialog',
+  pageDensity = 'mobile',
   onClose,
   onBusyChange,
   botProfile,
@@ -51,6 +52,7 @@ export function SwitchDefaultProviderDialog({
 }: {
   open: boolean;
   presentation?: 'dialog' | 'page';
+  pageDensity?: 'desktop' | 'mobile';
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
   botProfile: string;
@@ -66,7 +68,7 @@ export function SwitchDefaultProviderDialog({
   }) => Promise<SettingsActionResult & { confirmRequired?: boolean; step?: 'switch' | 'disable' }>;
 }): React.ReactElement | null {
   const isPage = presentation === 'page';
-  const controlDensity = isPage ? 'mobile' : 'desktop';
+  const controlDensity = isPage ? pageDensity : 'desktop';
   const groups = React.useMemo(
     () => (providerView ? collectReplacementModels(allViews, providerView.id, botProfile) : []),
     [allViews, providerView, botProfile],
@@ -322,7 +324,7 @@ export function SwitchDefaultProviderDialog({
                   onChange={setQuery}
                   placeholder={t('settings.providerModelSearchPlaceholder')}
                   disabled={pending || busy}
-                  density="mobile"
+                  density={pageDensity}
                 />
               </div>
             ) : null}
@@ -330,7 +332,7 @@ export function SwitchDefaultProviderDialog({
               <div className="px-3">
                 <FilterTabs
                   variant="underline"
-                  density="mobile"
+                  density={pageDensity}
                   value={effectiveProviderFilter ?? 'all'}
                   options={railItems.map((item) => ({
                     id: item.id,
@@ -404,7 +406,7 @@ export function SwitchDefaultProviderDialog({
         <div className="flex items-center gap-2 pt-1">
           <Button
             variant="ghost"
-            density="mobile"
+            density={pageDensity}
             type="button"
             data-testid="switch-default-cancel-btn"
             disabled={pending}
@@ -414,7 +416,7 @@ export function SwitchDefaultProviderDialog({
             {t('settings.cancel')}
           </Button>
           <Button
-            density="mobile"
+            density={pageDensity}
             type="button"
             data-testid="switch-default-confirm-btn"
             disabled={!selected || groups.length === 0 || pending || busy}

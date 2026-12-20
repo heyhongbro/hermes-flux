@@ -15,6 +15,7 @@ const MOCK_OPENAI_URL = (process.env.E2E_MOCK_OPENAI_URL || '').trim().replace(/
 async function connectDesktopRealGateway(page, baseUrl) {
   await page.goto(`${baseUrl}/?reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('onboard-direct').click();
   await page.getByTestId('onboard-direct-host').fill(REAL_GW_URL);
   await page.getByTestId('onboard-direct-user').fill(REAL_GW_USER);
   await page.getByTestId('onboard-direct-pass').fill(REAL_GW_PASSWORD);
@@ -91,6 +92,9 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
           timeout: 15_000,
         });
       }
+      await page.getByTestId('provider-next-model').click();
+      if (!MOCK_OPENAI_URL) await page.getByPlaceholder('gpt-5.4').fill('l3-mock-model');
+      await page.getByTestId('provider-next-bots').click();
       const makeDefaultSwitch = page.getByTestId('custom-endpoint-make-default-switch');
       if ((await makeDefaultSwitch.getAttribute('aria-checked')) === 'true') {
         await makeDefaultSwitch.click();
@@ -111,9 +115,10 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await settingsDlg.locator('[data-settings-section="providers"]').click();
       await expect(customRow).toBeVisible({ timeout: 15_000 });
 
-      // Edit -> Save -> Delete -> Confirm
+      await customRow.click();
       await page.getByTestId(`provider-row-edit-${providerSlug}`).click();
       await page.locator('#provider-endpoint-name').fill(`${providerName} v2`);
+      await page.getByTestId('provider-next-model').click();
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 15_000 });
       await expect(customRow).toContainText(`${providerName} v2`, { timeout: 15_000 });
@@ -316,6 +321,9 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
           timeout: 15_000,
         });
       }
+      await page.getByTestId('provider-next-model').click();
+      if (!MOCK_OPENAI_URL) await page.getByPlaceholder('gpt-5.4').fill('l3-mock-model');
+      await page.getByTestId('provider-next-bots').click();
       const makeDefaultSwitch = page.getByTestId('custom-endpoint-make-default-switch');
       if ((await makeDefaultSwitch.getAttribute('aria-checked')) === 'true') {
         await makeDefaultSwitch.click();
@@ -326,6 +334,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
 
       const mobRow = page.locator(`[data-provider-key="custom:${mobProvSlug}"]`);
       await expect(mobRow).toBeVisible({ timeout: 15_000 });
+      await mobRow.click();
       await page.getByTestId(`provider-row-delete-${mobProvSlug}`).click();
       await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible({ timeout: 10_000 });
       await page.locator('#btn-confirm-modal-ok').click();
@@ -391,6 +400,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(mobWiz).toHaveCount(0);
 
       // 3b. Bot Skills -> Seeded e2e-echo-skill Detail + Install Hub Full-Page
+      await page.locator('[data-bot-card="default"]').click();
       await page.getByTestId('mobile-bot-row-skills').click();
       const echoRow = page.locator('[data-bot-capability-row="e2e-echo-skill"]');
       await expect(echoRow).toBeVisible({ timeout: 15_000 });

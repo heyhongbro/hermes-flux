@@ -300,14 +300,16 @@ async function main() {
     await cdp1.evalJs('setTimeout(() => location.reload(), 20); true');
     await sleep(1500);
     try {
-      await waitSelector(cdp1, '[data-testid="onboard-direct-host"]', 'onboard direct host', 10_000);
+      await waitSelector(cdp1, '[data-testid="onboard-direct"]', 'onboard direct host', 10_000);
     // gate-degrade: CDP socket may reset during reload; reconnect cleanly
     } catch {
       await cdp1.close();
       cdp1 = await connectCdp(cdpPort1);
-      await waitSelector(cdp1, '[data-testid="onboard-direct-host"]', 'onboard direct host after reload');
+      await waitSelector(cdp1, '[data-testid="onboard-direct"]', 'onboard direct host after reload');
     }
 
+    await cdp1.evalJs(`document.querySelector('[data-testid="onboard-direct"]').click()`);
+    await waitSelector(cdp1, '[data-testid="onboard-direct-host"]', 'direct form');
     // Complete Desktop direct onboarding via real UI inputs & Connect click
     await cdp1.evalJs(`(() => {
       const setVal = (sel, val) => {

@@ -3809,9 +3809,6 @@
   display: flex;
   flex-direction: column;
   background-color: var(--background);
-  background-image:
-    radial-gradient(95% 55% at 88% 0%, color-mix(in srgb, var(--badge-ts-text) 14%, transparent) 0%, transparent 62%),
-    radial-gradient(80% 50% at 10% 100%, color-mix(in srgb, var(--badge-js-text) 8%, transparent) 0%, transparent 58%);
   overflow: hidden;
   overflow: clip;
 }

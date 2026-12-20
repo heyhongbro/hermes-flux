@@ -68,6 +68,7 @@ export interface GatewayConnectionTestResult {
 }
 
 export interface SettingsDataDeps {
+  readonly openBotChat?: (name: string, gatewayId?: string) => void;
   readonly getState: () => AppState;
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
@@ -224,7 +225,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
 
   const resolveSelectedGatewayId = (): string => gatewayController.getSelectedGatewayId();
   const resolveGatewayBucketKey = (gatewayId?: string): string => gatewayId || DEFAULT_CACHE_GATEWAY_ID;
-
   function resolveSettingsClient(): HermesGatewayClient | null {
     const gwId = resolveSelectedGatewayId();
     if (gwId && deps.getClientForGateway) {
@@ -232,7 +232,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     return deps.getGatewayClient();
   }
-
   function resolveSettingsGatewayUrl(): string {
     const state = deps.getState();
     const gwId = resolveSelectedGatewayId();
@@ -242,7 +241,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     return state.gatewayUrl;
   }
-
   function resolveSettingsTicket(): string {
     const gwId = resolveSelectedGatewayId();
     if (gwId && deps.getTicketForGateway) {
@@ -250,7 +248,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     return deps.getCurrentTicket() ?? '';
   }
-
   function isSettingsGatewayConnected(): boolean {
     const state = deps.getState();
     const gwId = resolveSelectedGatewayId();
@@ -312,16 +309,13 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const fallbackProfile = gatewayController.getProfileNameForGateway(gwId);
     return [{ profile: fallbackProfile, displayName: fallbackProfile }];
   };
-
   function subscriptionProfileName(): string {
     return botRoster()[0]?.profile || deps.getState().profileName || 'default';
   }
-
   function syncLocale(): void {
     const state = deps.getState();
     setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN');
   }
-
   function getProviderAdminController(): ReturnType<typeof createProviderAdminController> {
     if (providerAdminController) return providerAdminController;
     const desktopApi = deps.getDesktopApi?.();
@@ -405,7 +399,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     deps.render();
   }
-
   function getSettingsController(): ReturnType<typeof createSettingsController> {
     if (settingsController) return settingsController;
     const state = deps.getState();
@@ -433,7 +426,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     });
     return settingsController;
   }
-
   function getBotManagementController(): ReturnType<typeof createBotManagementController> {
     if (botManagementController) return botManagementController;
     const state = deps.getState();
@@ -646,8 +638,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   });
 
   const loadedGatewayBySection = new Map<string, string>();
-
-  function applySettingsGatewaySwitch(nextGatewayId: string): void {
+  function applySettingsGatewaySwitch(nextGatewayId: string, botId = ''): void {
     loadedGatewayBySection.clear();
     const state = deps.getState();
     const prevKey = resolveGatewayBucketKey(state.settingsGatewayId);
@@ -680,19 +671,18 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     state.learningState = { status: 'idle' };
     state.learningDetail = { status: 'idle' };
     lastSettingsSnapshotJson = '';
-    ensureSettingsSectionData(state.settingsSection, true);
+    ensureSettingsSectionData(botId ? 'agents' : state.settingsSection, true, botId);
   }
-
   function requestSettingsExit(target: BotExitTarget = { kind: 'close' }): void {
     const state = deps.getState();
-    if (state.settingsSection === 'agents' && hasUnsavedBotDrafts()) {
+    if (state.botManagementBusy || botWizardController.getState().busy) return;
+    if (state.isSettingsOpen && state.settingsSection === 'agents' && hasUnsavedBotDrafts()) {
       pendingBotExit = target;
       deps.render();
       return;
     }
     performSettingsExit(target);
   }
-
   function hasUnsavedBotDrafts(): boolean {
     const state = deps.getState();
     if (botDirtyGuard?.() === true || Object.keys(state.botDrafts).length > 0) return true;
@@ -701,24 +691,25 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     return false;
   }
-
   function performSettingsExit(target: BotExitTarget): void {
     const state = deps.getState();
     pendingBotExit = null;
+    if (target.kind !== 'gateway' && botWizardController.getState().open) botWizardController.close();
     if (target.kind === 'close') {
       state.isSettingsOpen = false;
       requestedBotTab = null;
+      if (target.chat) deps.openBotChat?.(target.chat.botId, target.chat.gatewayId);
     } else if (target.kind === 'gateway') {
-      applySettingsGatewaySwitch(target.gatewayId);
+      applySettingsGatewaySwitch(target.gatewayId, target.botId);
     } else {
       state.settingsSection = target.section;
       ensureSettingsSectionData(target.section);
     }
     deps.render();
   }
-
   function openBotSettings(botId: string, options?: { tab?: BotDetailTab; gatewayId?: string }): void {
     const state = deps.getState();
+    if (state.botManagementBusy || botWizardController.getState().busy) return;
     pendingBotExit = null;
     state.isSettingsOpen = true;
     state.settingsSection = 'agents';
@@ -747,7 +738,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     deps.render();
   }
-
   function getBotManagementSnapshot(): SettingsSnapshot['botManagement'] {
     const state = deps.getState();
     const roster: SettingsSnapshot['botManagement']['roster'] =
@@ -756,7 +746,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
             state.settingsProfiles.data.map((row) => ({
               name: row.name,
               displayName: row.displayName,
-              model: row.model || state.profiles.find((item) => item.name === row.name)?.model || '',
+              model: row.model || state.profiles.find((item) => item.name === row.name && (!item.gatewayId || item.gatewayId === resolveSelectedGatewayId()))?.model || '',
               avatar: resolveProfileAvatar(row.name),
               isDefault: row.isDefault,
             })),
@@ -807,7 +797,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       requestedTab: requestedBotTab,
     };
   }
-
   function getSettingsSnapshot(): SettingsSnapshot {
     const state = deps.getState();
     if (!state.isSettingsOpen) pendingBotExit = null;
@@ -865,6 +854,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       orgPrefs: state.orgPrefs,
       projects: state.settingsProjects,
       profiles: state.settingsProfiles,
+      botDirectory: state.profiles.flatMap((p) => p.gatewayId ? [{
+        gatewayId: p.gatewayId, id: p.name, displayName: p.displayName || p.name,
+        model: p.model || '', avatar: p.avatar, isDefault: Boolean(p.isDefault || p.name === 'default'), hasDraft: false,
+      }] : []),
       bots: botRoster(),
       botManagement: getBotManagementSnapshot(),
       learningState: state.learningState,
@@ -892,8 +885,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       ...(deps.telemetryService ? { telemetry: deps.telemetryService.getSnapshot() } : {}),
     };
   }
-
-  function ensureSettingsSectionData(section: SettingsSectionId, force = false): void {
+  function ensureSettingsSectionData(section: SettingsSectionId, force = false, botId = ''): void {
     if (section === 'gateway' || section === 'cloud') {
       void relayController.ensureLoaded(force);
       void deps.pluginUpdateService?.checkAllConnected({ force });
@@ -916,7 +908,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     if (section === 'agents') {
       if (gatewayChanged) {
         state.botManagementStatus = { status: 'uninitialized' };
-        state.botManagementActiveBotId = '';
+        state.botManagementActiveBotId = botId;
         state.botManagementDetail = undefined;
       }
       getBotManagementController().ensureLoaded(effectiveForce);
@@ -932,7 +924,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       void reloadProviderCatalog();
     }
   }
-
   function createSettingsActions(): SettingsActions {
     const state = deps.getState();
     return {
@@ -1290,13 +1281,19 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       onNotify: (message) => deps.showToast(message),
 
       onBotDraftChange: (botId, patch) => getBotManagementController().updateDraft(botId, patch),
-      onSelectBotSettle: (botId) => getBotManagementController().selectBot(botId),
+      onSelectBotSettle: (botId, gatewayId) => {
+        if (gatewayId && gatewayId !== resolveSelectedGatewayId()) {
+          if (getGatewayConfigsFn().some((gw) => gw.id === gatewayId)) requestSettingsExit({ kind: 'gateway', gatewayId, botId });
+          return;
+        }
+        getBotManagementController().selectBot(botId);
+      },
       onSaveBotConfig: (botId, options) => getBotManagementController().saveBot(botId, options),
       onResetBotDraft: (botId) => getBotManagementController().resetDraft(botId),
       onOpenBotWizard: (mode) => botWizardController.open(mode),
       onCloseBotWizard: () => botWizardController.close(),
       onBotWizardDraftChange: (patch) => botWizardController.patchDraft(patch),
-      onSubmitCreateBot: () => botWizardController.submit(),
+      onSubmitCreateBot: () => pendingBotExit ? Promise.resolve({ ok: false, message: deps.t('bot.saveFailed') }) : botWizardController.submit(),
       onRetryBotList: () => { void getBotManagementController().loadRoster(true); },
       onDismissBotError: () => getBotManagementController().dismissError(),
       onDismissBotConfirm: () => getBotManagementController().dismissConfirm(),
@@ -1319,6 +1316,10 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       },
       onRegisterBotDirtyGuard: (guard) => {
         botDirtyGuard = guard;
+      },
+      onOpenBotChat: (name, gatewayId) => {
+        if (gatewayId && gatewayId !== resolveSelectedGatewayId()) return;
+        requestSettingsExit({ kind: 'close', chat: { botId: name, gatewayId: gatewayId || resolveSelectedGatewayId() } });
       },
       onOpenAgent: (name) => {
         openBotSettings(name, { gatewayId: resolveSelectedGatewayId() || undefined });
@@ -1380,7 +1381,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       ...(deps.telemetryService ? { onTelemetryToggle: (enabled: boolean) => { void deps.telemetryService?.setEnabled(enabled); }, onTelemetryResetAnonId: () => { void deps.telemetryService?.resetAnonId(); }, onExportDiagnostics: () => { void deps.telemetryService?.exportDiagnostics(); } } : {}),
     };
   }
-
   function syncReactSettings(): void {
     if (typeof document === 'undefined') return;
     const host = document.getElementById('react-settings-host');
@@ -1419,7 +1419,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     updateReactOnboarding?.unmount?.();
     updateReactOnboarding = null; mountedOnboardingHost = null; lastOnboardingSnapshotJson = '';
   };
-
   function syncReactOnboarding(chrome?: DesktopOnboardingChromeCallbacks | null): void {
     deps.telemetryService?.syncPromptVisibility();
     if (typeof document === 'undefined') return;

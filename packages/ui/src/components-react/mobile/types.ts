@@ -320,7 +320,7 @@ export interface MobileWorkspaceActions {
   onSetAppearancePreference: (pref: MobileAppearancePreference) => void;
   onSetConversationOrgPrefs?: (patch: Partial<ConversationOrgPrefs>) => void;
   onRetryConnect?: () => void;
-  onOpenBotAutomation?: (botName: string) => void;
+  onOpenBotAutomation?: (botName: string, gatewayId?: string) => void;
   automationActions?: AutomationDashboardActions;
   settingsActions: SettingsActions;
 }

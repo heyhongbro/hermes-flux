@@ -45,6 +45,7 @@ test.describe('L3 08 · Opt-in Telemetry & Privacy Controls (Desktop + Mobile)',
       await expect(page.getByTestId('telemetry-consent-modal')).toHaveCount(0);
 
       // Connect direct gateway -> onboarding closes -> still NO consent modal; default-on startup ping delivers after 20s
+      await page.getByTestId('onboard-direct').click();
       await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill(gw.password);

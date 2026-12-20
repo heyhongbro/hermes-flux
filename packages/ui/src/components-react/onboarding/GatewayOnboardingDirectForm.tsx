@@ -250,9 +250,7 @@ export function GatewayOnboardingDirectForm({
           variant={submitVariant}
           size="lg"
           density={density}
-          className={`w-full${
-            submitVariant === 'default' ? ' hf-onboard-direct-submit' : ' hf-onboard-direct-secondary'
-          }`}
+          className="w-full"
           disabled={isBusy}
           data-testid="onboard-connect-btn"
         >

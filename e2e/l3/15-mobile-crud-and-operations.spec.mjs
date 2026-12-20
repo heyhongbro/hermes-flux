@@ -82,13 +82,16 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
 
       await page.getByTestId('provider-add-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
+      await page.getByTestId('provider-tab-subscription').click();
       await page.getByTestId('provider-sub-login-mob-sub').click();
       await expect(page.getByTestId('provider-login-dismiss')).toBeVisible({ timeout: 10_000 });
       await page.getByTestId('provider-login-dismiss').click();
       await page.getByTestId('mobile-settings-back').click();
 
+      await page.getByTestId('mobile-settings-back').click();
       const mobSubRow = page.locator('[data-provider-key="subscription:mob-sub"]');
       await expect(mobSubRow).toBeVisible({ timeout: 10_000 });
+      await mobSubRow.click();
       await page.getByTestId('provider-row-logout-mob-sub').click();
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(mobSubRow).toHaveCount(0, { timeout: 10_000 });
@@ -101,18 +104,22 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await page.locator('#provider-endpoint-url').fill('https://edge.example.com/v1');
       await page.locator('#provider-endpoint-key').fill('sk-edge-123');
       await page.getByTestId('provider-probe-btn').click();
+      await page.getByTestId('provider-next-model').click();
+      await page.getByTestId('provider-next-bots').click();
       await page.getByTestId('custom-endpoint-make-default-switch').click();
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 10_000 });
 
       const edgeRow = page.locator('[data-provider-key="custom:edge-proxy"]');
       await expect(edgeRow).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('provider-manage-edge-proxy').click();
       await page.getByTestId('provider-row-models-edge-proxy').click();
       await expect(page.getByTestId('provider-models-page')).toHaveAttribute('data-presentation', 'page');
       await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-row-edit-edge-proxy').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page');
       await page.locator('#provider-endpoint-name').fill('Edge Proxy v2');
+      await page.getByTestId('provider-next-model').click();
       await page.getByTestId('provider-save-btn').click();
       await expect(edgeRow).toContainText('Edge Proxy v2', { timeout: 10_000 });
 

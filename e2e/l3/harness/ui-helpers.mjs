@@ -258,6 +258,7 @@ export async function assertLayoutIntegrity(page, rootSelector, options = {}) {
 export async function connectFirstDirectGateway(page, baseUrl, gw) {
   await page.goto(`${baseUrl}/?reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
+  await page.getByTestId('onboard-direct').click();
   const hostInput = page.getByTestId('onboard-direct-host');
   await hostInput.fill(gw.baseUrl);
   await page.getByTestId('onboard-direct-user').fill(gw.username);

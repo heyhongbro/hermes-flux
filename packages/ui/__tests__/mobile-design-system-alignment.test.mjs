@@ -284,6 +284,8 @@ test('TC-L2-DS-01b · 全量 7 个移动端 full-page 组件多分支（正常 /
   );
   assert.ok(findAll(addMount.tree, (n) => n.props?.['data-pattern'] === 'empty-state').length >= 1, 'AddProviderDialog 空订阅应使用 EmptyState');
   assertL1SurfaceTree(addMount.tree, 'AddProviderDialog(page subscription empty)');
+  findByTestId(addMount.tree, 'provider-step-back').props.onClick();
+  addMount.rerender();
   findByTestId(addMount.tree, 'provider-tab-custom').props.onClick();
   addMount.rerender();
   assertL1SurfaceTree(addMount.tree, 'AddProviderDialog(page custom)');

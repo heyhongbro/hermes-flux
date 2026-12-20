@@ -302,9 +302,9 @@ export interface BotWizardView {
 
 /** 离场拦截的待执行目标（纯数据；真正的动作闭包由壳层持有）。 */
 export type BotExitTarget =
-  | { kind: 'close' }
+  | { kind: 'close'; chat?: { botId: string; gatewayId?: string } }
   | { kind: 'section'; section: SettingsSectionId }
-  | { kind: 'gateway'; gatewayId: string };
+  | { kind: 'gateway'; gatewayId: string; botId?: string };
 
 export type SettingsGatewayStatus = 'connected' | 'connecting' | 'offline' | 'disabled' | 'auth_error';
 
@@ -557,6 +557,7 @@ export interface RelayLoginDraft {
 }
 
 export interface SettingsSnapshot {
+  botDirectory?: Array<BotRosterEntry & { gatewayId: string }>;
   isOpen: boolean;
   section: SettingsSectionId;
   /** 多网关模式下已配置的全部网关实例（供「网关」管理页与作用域下拉 selector 消费）。 */
@@ -848,12 +849,13 @@ export interface SettingsActions {
   onPresenceLayoutChange: (layout: 'stage' | 'dock') => void;
   onFollowUpModeChange?: (mode: FollowUpMode) => void;
   onRefreshProfiles: () => void;
+  onOpenBotChat?: (name: string, gatewayId?: string) => void;
   onOpenAgent: (name: string) => void;
 
   /** 草稿实时写入（局部补丁；壳层负责与持久化快照深比较并清除空草稿）。 */
   onBotDraftChange: (botId: string, patch: Partial<BotDraftState>) => void;
   /** 选择器静止吸附后请求该 BOT 的完整详情（壳层做 160ms 防抖与令牌收敛）。 */
-  onSelectBotSettle: (botId: string) => void;
+  onSelectBotSettle: (botId: string, gatewayId?: string) => void;
   /** 原子保存当前草稿（profiles.configure + profiles.set_asset）。失败时草稿必须保留。 */
   onSaveBotConfig: (
     botId: string,

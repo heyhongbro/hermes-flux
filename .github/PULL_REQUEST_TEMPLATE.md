@@ -21,6 +21,7 @@
 - **1. Talk is cheap. Prove it works. (`T0`–`T2` required / `T3` N/A)**:
   - Before (Red) / Minimal Proof:
   - After (Green):
+  <!-- Flux mobile-responsive (null settings on first render) and settings-flat-layout (missing provider hover) failed in the scoped gate. Null-safe gateway comparison and interactive Surface restored both contracts, 14/14 passed. -->
   <!-- Desktop About · update-panel 6/7 and desktop 11A failed with protocol sharing the platform row. Shared SettingInset → 7/7 and 11A passed, including row alignment and reachable updates at 1440×900 and 1024×600. -->
   <!-- Mobile geometry · 390px create-project form measured at x=32..394 during its 18px entrance. Wait for the real element animation to finish before the same overflow assertions. Five consecutive passes without retry. -->
   <!-- Flux Relay workspace · A registered offline Relay rendered the direct form. Added initial mount, transition, no owner and disabled peer cases, red → 29/29 renderer tests. L3 02/09B/10B failed 4/9 with only the focused-slot fix. After handling pool-before-selection and filtering disabled slots, 9/9 passed without retries. -->
@@ -34,6 +35,7 @@
   <!-- Flux P3.1 spacing · General group and shared gutter assertions 94/96 → 96/96. Chromium 1440×900 group gap 20 → 32px, row spacing 8 → 20px. -->
   <!-- Flux P3.1 · general-settings-shared.test.mjs 1/8 → 8/8. Dialog surface default and opt-in 8/9 → 9/9. Search by visible headings 9/10 → 10/10. -->
   <!-- Flux 2.0 language CDP · Linux reported Search instead of the assumed Chinese startup label (82/83). With the browser preference checked first, the local settings suite passed 1/1, including zh → en → zh on the same search field. -->
+  <!-- Flux settings journeys · Seven initial UI failures in flux-settings-journeys and desktop-bot-studio, plus four focused failures for switching while saving, stale probe results, model navigation and SOUL preview. Two follow-up cases reproduced deferred chat navigation and a missing wizard confirmation. See desktop-bot-studio and multi-gateway-stage2-settings for the regression checks. Two independent reviews covered gateway scope, stale responses and both platforms. -->
   <!-- Flux 2.0 cutover · 6 initial failures (palette, CSS, legacy form and i18n) → passing. Locale-only stream updates, gateway feedback, retired exports, shared controls, gauge, mobile login density, highlighter and image failures reproduced separately. Initial theme before styles 0/1 → 1/1. Stale task handler removed, renderer submission verified via composer. See flux-cutover, gateway-onboarding-flow, conversationPush, interactive-stage-ui and imagePreprocessor tests. -->
   <!-- Flux P0–P2 · flux-design-system.test.mjs 0/6 → 6/6. Chromium 390px tool action truncated → 1360/390/320px PASS via npm run verify:flux-gallery. -->
 - **2. Avoid bug again. (`T0`–`T1` required / `T2` as needed / `T3` N/A)**: <!-- Unit / E2E / CI action solidified -->

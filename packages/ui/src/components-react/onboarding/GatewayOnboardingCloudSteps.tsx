@@ -55,7 +55,7 @@ export function OnboardingCloudAuthStep({
   onBack,
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
-  const density = isMobile && embeddedInSettings ? 'mobile' : 'desktop';
+  const density = isMobile ? 'mobile' : 'desktop';
   const relay = snapshot.relayAccount;
   const [authMode, setAuthMode] = React.useState<'otp' | 'password'>('otp');
   const [otpStep, setOtpStep] = React.useState<'email' | 'verify'>('email');
@@ -482,6 +482,7 @@ export interface OnboardingPluginWizardStepProps {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   hideSkipButton?: boolean;
+  isMobile?: boolean;
   onSkip: () => void;
   onSelectGatewayForLogin: (gatewayId: string) => void;
 }
@@ -491,6 +492,7 @@ export function OnboardingPluginWizardStep({
   snapshot,
   actions,
   hideSkipButton = false,
+  isMobile = false,
   onSkip,
   onSelectGatewayForLogin,
 }: OnboardingPluginWizardStepProps): React.ReactElement {
@@ -590,6 +592,7 @@ export function OnboardingPluginWizardStep({
             variant="ghost"
             size="sm"
             className="shrink-0 whitespace-nowrap"
+            density={isMobile ? "mobile" : "desktop"}
             data-testid="onboard-wizard-skip-btn"
             onClick={onSkip}
           >
@@ -599,6 +602,7 @@ export function OnboardingPluginWizardStep({
       </div>
 
       <CloudBindGatewaySection
+        density={isMobile ? "mobile" : "desktop"}
         activeBindingCode={activeBindingCode}
         bindingRemainingSec={bindingRemainingSec}
         codeBusy={codeBusy}

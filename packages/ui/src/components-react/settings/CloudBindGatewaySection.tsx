@@ -3,7 +3,7 @@ import { ChevronDown, Cloud, Copy, Terminal } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
-import { SettingRow, SettingSection } from './SettingRow.js';
+import { SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import type { RelayBindingCodeView } from './settingsModel.js';
 
@@ -23,6 +23,7 @@ export function maskPreAuthKey(key: string): string {
 }
 
 export interface CloudBindGatewaySectionProps {
+  density?: "mobile" | "desktop";
   activeBindingCode: RelayBindingCodeView | null;
   bindingRemainingSec: number;
   codeBusy: boolean;
@@ -56,6 +57,7 @@ export function CloudBindGatewaySection({
   copiedId,
   onCopy,
   showOnlineHint,
+  density = "desktop",
   hideHeading = false,
   hideGuidance = false,
   pollingHint,
@@ -64,7 +66,7 @@ export function CloudBindGatewaySection({
   const [manualOs, setManualOs] = React.useState<'unix' | 'win'>(() =>
     typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent || '') ? 'win' : 'unix',
   );
-  const [promptOpen, setPromptOpen] = React.useState(true);
+  const [promptOpen, setPromptOpen] = React.useState(false);
 
   const manualUnixInstall = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
   const manualWinInstall = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
@@ -144,23 +146,20 @@ export function CloudBindGatewaySection({
       )}
 
       <div className="flex flex-col gap-4" data-testid="cloud-bind-section">
-        <SettingRow
-          label={t('settings.cloudBindingCodeLabel')}
-          hint={
-            activeBindingCode
-              ? bindingRemainingSec > 0
-                ? t('settings.cloudBindingCodeValidity', { time: formatBindCountdownMmSs(bindingRemainingSec) })
-                : t('settings.cloudBindingCodeExpired')
-              : undefined
-          }
-        >
-          <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-body font-semibold">{t('settings.cloudBindingCodeLabel')}</strong>
+            {activeBindingCode ? <span className="text-caption text-muted-foreground">{bindingRemainingSec > 0
+              ? t('settings.cloudBindingCodeValidity', { time: formatBindCountdownMmSs(bindingRemainingSec) })
+              : t('settings.cloudBindingCodeExpired')}</span> : null}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {activeBindingCode ? (
               <div className="flex items-center gap-2">
-                <span className="font-code text-aux text-foreground" data-testid="cloud-binding-code-value">
+                <span className="font-code text-body text-foreground" data-testid="cloud-binding-code-value">
                   {maskPreAuthKey(activeBindingCode.preAuthKey)}
                 </span>
-                <Button
+                <Button density={density}
                   type="button"
                   variant="outline"
                   size="xs"
@@ -173,7 +172,7 @@ export function CloudBindGatewaySection({
                 </Button>
               </div>
             ) : null}
-            <Button
+            <Button density={density}
               type="button"
               variant={activeBindingCode ? 'ghost' : 'outline'}
               size="xs"
@@ -189,11 +188,11 @@ export function CloudBindGatewaySection({
                   : t('settings.cloudGenerateCodeBtn')}
             </Button>
           </div>
-        </SettingRow>
+        </div>
 
         {codeError ? <p className="text-caption text-destructive">{codeError}</p> : null}
 
-        <SegmentedControl
+        <SegmentedControl density={density}
           variant="tabs"
           ariaLabel={t('settings.cloudBindHeading')}
           value={bindTab}
@@ -223,7 +222,7 @@ export function CloudBindGatewaySection({
                   />
                   <span className="truncate">{t('settings.cloudBindAgentDesc')}</span>
                 </button>
-                <Button
+                <Button density={density}
                   type="button"
                   variant="outline"
                   size="xs"
@@ -250,7 +249,7 @@ export function CloudBindGatewaySection({
         ) : (
           <div className="flex flex-col gap-3" data-testid="cloud-bind-tab-manual">
             <div className="self-start">
-              <SegmentedControl
+              <SegmentedControl density={density}
                 variant="compact"
                 ariaLabel={t('settings.cloudBindTabManual')}
                 value={manualOs}
@@ -274,7 +273,7 @@ export function CloudBindGatewaySection({
                     {row.command}
                   </code>
                 </div>
-                <Button
+                <Button density={density}
                   type="button"
                   variant="ghost"
                   size="xs"

@@ -36,7 +36,8 @@ import { Textarea } from '../primitives/Textarea.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { CapabilitySection } from './BotCapabilityList.js';
 import { BotDetailSubpage, type BotSubpageTarget } from './BotDetailSubpage.js';
-import { BotGalleryView } from './BotGalleryView.js';
+import { BotWizardForm } from './BotWizardForm.js';
+import { BotGalleryView, useBotGalleryState } from './BotGalleryView.js';
 import { BotMemoryTab } from './BotMemoryTab.js';
 import {
   canResetBotAvatar,
@@ -56,11 +57,12 @@ import {
 } from './botPanelLogic.js';
 import { McpAddDialog } from './McpAddDialog.js';
 import { McpRemoveConfirmDialog } from './McpRemoveConfirmDialog.js';
-import { GroupedModelSelect } from './ModelPicker.js';
+import { BotModelPage } from './BotModelPage.js';
+import { SkillMarkdownView } from '../patterns/SkillMarkdownView.js';
+import { ModelVendorIcon } from '../patterns/ModelSelector.js';
 import { SettingField, SettingTwoColumn } from './SettingRow.js';
 import { SkillInstallDialog } from './SkillInstallDialog.js';
 import type { SettingsActions, SettingsSnapshot } from './settingsModel.js';
-
 const IDENTITY_AVATAR_SIZE = '100%';
 const MIN_SOUL_GUTTER_LINES = 14;
 const DETAIL_TABS: readonly BotDetailTab[] = ['basic', 'soul', 'toolsets', 'skills', 'mcp', 'constellation'];
@@ -72,7 +74,6 @@ const TAB_LABEL_KEYS: Record<BotDetailTab, I18nKey> = {
   mcp: 'bot.tabMcp',
   constellation: 'bot.tabConstellation',
 };
-
 /**
  * BOT 配置中枢（方案 1：可展开头像微轨 + 专注分段台 + Studio SOUL 编辑器 + 200+ 能力控制台）。
  *
@@ -107,35 +108,36 @@ export function BotManagerView({
   /** 设置项检索跳转传入的聚焦请求；变更时自动切换到所属 Tab 与能力分类。 */
   focusAnchor?: { anchorId: string; seq: number } | null;
 }): React.ReactElement {
+  const gallery = useBotGalleryState();
+  const [modelPage, setModelPage] = React.useState(false);
+  const [preview, setPreview] = React.useState(false);
+  const [target, setTarget] = React.useState<{ id: string; gatewayId?: string } | null>(null);
   const view = snapshot.botManagement;
+  const hasDirectory = Boolean(snapshot.botDirectory?.length);
+  const createBot = (): void => actions.onOpenBotWizard('blank');
   const status = view.status;
   const activeId = view.activeBotId;
   const activeDetail = view.activeDetail;
-
   const draft: BotDraftState | null =
     view.activeDraft ?? (activeDetail ? draftFromDetail(activeDetail) : null);
-
   const dirty = Boolean(activeDetail && draft && isBotDraftDirty(activeDetail, draft));
   const saving = status.status === 'saving';
   const [submitting, setSubmitting] = React.useState(false);
   const locked = saving || submitting || view.isBusy;
   const [copying, setCopying] = React.useState(false);
   const [copyDone, setCopyDone] = React.useState(false);
-
   const [viewMode, setViewMode] = React.useState<'gallery' | 'studio'>(() =>
     focusAnchor || view.requestedTab ? 'studio' : 'gallery',
   );
   const [activeTab, setActiveTab] = React.useState<BotDetailTab>('basic');
   const [capFilter, setCapFilter] = React.useState<BotCapFilterMode>('all');
   const [capQuery, setCapQuery] = React.useState('');
-
   const selectTab = (nextTab: BotDetailTab): void => {
     setActiveTab(nextTab);
     setCapFilter('all');
     setCapQuery('');
     setDetailSubPage(null);
   };
-
   const [mcpAddOpen, setMcpAddOpen] = React.useState(false);
   const [skillHubOpen, setSkillHubOpen] = React.useState(false);
   const [detailSubPage, setDetailSubPage] = React.useState<BotSubpageTarget | null>(null);
@@ -144,20 +146,19 @@ export function BotManagerView({
   const [mcpProbeOverrides, setMcpProbeOverrides] = React.useState<Record<string, McpTestResultView>>({});
   const [confirmRemoveMcp, setConfirmRemoveMcp] = React.useState<string | null>(null);
   const [removingMcp, setRemovingMcp] = React.useState(false);
-
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const uploadTargetRef = React.useRef<string | null>(null);
   const soulRef = React.useRef<HTMLTextAreaElement>(null);
   const soulGutterRef = React.useRef<HTMLDivElement>(null);
   const probeEpochRef = React.useRef(0);
-
   const tabBarRef = React.useRef<HTMLDivElement>(null);
   const tabBtnRefs = React.useRef<Map<BotDetailTab, HTMLButtonElement>>(new Map());
   const [tabLine, setTabLine] = React.useState<{ left: number; width: number } | null>(null);
-
   // 切换 BOT 时递增探活纪元并清除上一个 BOT 的行内探活临时覆盖与弹窗状态，防止慢响应串台。
   React.useEffect(() => {
     probeEpochRef.current += 1;
+    setModelPage(false);
+    setPreview(false);
     setMcpProbeOverrides({});
     setTestingMcpId(null);
     setConfirmRemoveMcp(null);
@@ -165,8 +166,8 @@ export function BotManagerView({
     setSkillHubOpen(false);
     setDetailSubPage(null);
     setBackConfirmOpen(false);
-  }, [activeId]);
-
+    return () => { probeEpochRef.current++; };
+  }, [activeId, snapshot.selectedGatewayId]);
   React.useEffect(() => {
     if (!detailSubPage || typeof document === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -189,28 +190,27 @@ export function BotManagerView({
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [detailSubPage, view.exitPrompt, backConfirmOpen, skillHubOpen, mcpAddOpen, confirmRemoveMcp]);
-
   // 设置检索命中 `bot-*` 锚点时，自动切换到对应扁平菜单。
   React.useEffect(() => {
     if (!focusAnchor) return;
     const target = resolveAnchorNavigation(focusAnchor.anchorId);
+    setTarget(null);
     setViewMode('studio');
     setDetailSubPage(null);
     setActiveTab(target.tab);
     setCapFilter('all');
     setCapQuery('');
   }, [focusAnchor]);
-
   // 外部直达入口（如右侧状态栏「记忆」按钮）请求切换目标页签。
   React.useEffect(() => {
     if (!view.requestedTab) return;
+    setTarget(null);
     setViewMode('studio');
     setDetailSubPage(null);
     setActiveTab(view.requestedTab.tab);
     setCapFilter('all');
     setCapQuery('');
   }, [view.requestedTab]);
-
   const bootstrapRequestedRef = React.useRef(false);
   React.useEffect(() => {
     if (bootstrapRequestedRef.current) return;
@@ -218,12 +218,10 @@ export function BotManagerView({
     bootstrapRequestedRef.current = true;
     actions.onSelectBotSettle(activeId);
   }, [status.status, activeDetail, activeId, actions]);
-
   React.useEffect(() => {
     actions.onRegisterBotDirtyGuard(() => dirty);
     return () => actions.onRegisterBotDirtyGuard(null);
   }, [actions, dirty]);
-
   const measureTabLine = React.useCallback((): void => {
     const activeBtn = tabBtnRefs.current.get(activeTab);
     if (!activeBtn || activeBtn.offsetWidth <= 0) {
@@ -233,7 +231,6 @@ export function BotManagerView({
     const next = { left: activeBtn.offsetLeft, width: activeBtn.offsetWidth };
     setTabLine((prev) => (prev && prev.left === next.left && prev.width === next.width ? prev : next));
   }, [activeTab]);
-
   React.useLayoutEffect(() => {
     measureTabLine();
     const bar = tabBarRef.current;
@@ -243,12 +240,10 @@ export function BotManagerView({
     for (const el of tabBtnRefs.current.values()) observer.observe(el);
     return () => observer.disconnect();
   }, [measureTabLine, activeDetail?.id]);
-
   const patchDraft = (patch: Partial<BotDraftState>): void => {
     if (!activeId || locked) return;
     actions.onBotDraftChange(activeId, patch);
   };
-
   const handleCopyId = async (): Promise<void> => {
     if (!activeId) return;
     setCopying(true);
@@ -263,19 +258,18 @@ export function BotManagerView({
       setCopying(false);
     }
   };
-
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-
     const targetBotId = uploadTargetRef.current ?? activeId;
     uploadTargetRef.current = null;
     if (!targetBotId) return;
-
     try {
+      const token = probeEpochRef.current;
       const dataUrl = await cropAvatarToDataUrl(file);
+      if (token !== probeEpochRef.current) return;
       actions.onBotDraftChange(targetBotId, { avatar: { kind: 'replace', dataUrl } });
     } catch (error) {
       const code = error instanceof AvatarProcessingError ? error.code : null;
@@ -288,7 +282,6 @@ export function BotManagerView({
       actions.onNotify(t(key));
     }
   };
-
   const handleRequestAvatarUpload = (botId: string): void => {
     if (locked || !botId) return;
     uploadTargetRef.current = botId;
@@ -297,12 +290,10 @@ export function BotManagerView({
       fileInputRef.current.click();
     }
   };
-
   const handleResetAvatar = (): void => {
     if (!activeId || locked) return;
     actions.onBotDraftChange(activeId, { avatar: { kind: 'clear' } });
   };
-
   const handleSave = async (options?: { confirmExpensive?: boolean }): Promise<void> => {
     if (!activeDetail || !draft || !dirty || locked) return;
     setSubmitting(true);
@@ -314,7 +305,6 @@ export function BotManagerView({
       setSubmitting(false);
     }
   };
-
   const handleTestMcp = async (name: string): Promise<void> => {
     if (!activeId || !actions.onTestMcpServer || testingMcpId) return;
     const epoch = probeEpochRef.current;
@@ -342,7 +332,6 @@ export function BotManagerView({
       }
     }
   };
-
   const handleConfirmRemoveMcp = async (): Promise<void> => {
     if (!activeId || !confirmRemoveMcp || !actions.onRemoveMcpServer || removingMcp) return;
     const targetName = confirmRemoveMcp;
@@ -371,7 +360,6 @@ export function BotManagerView({
       setRemovingMcp(false);
     }
   };
-
   const activeRosterAvatar = view.roster.find((item) => item.id === activeId)?.avatar;
   const effectiveAvatar = resolveBotAvatar(activeDetail?.avatar || activeRosterAvatar, draft ?? undefined);
   const canResetAvatar = canResetBotAvatar({
@@ -382,59 +370,38 @@ export function BotManagerView({
     locked,
     status: status.status,
   });
-
   const isEmptyRoster =
     status.status === 'empty_list' ||
     (view.roster.length === 0 &&
       status.status !== 'fetching_list' &&
       status.status !== 'uninitialized' &&
       status.status !== 'list_error');
-
   const showRoster =
     !isEmptyRoster &&
     view.roster.length > 0 &&
     status.status !== 'fetching_list' &&
     status.status !== 'list_error' &&
     status.status !== 'uninitialized';
-
+  const wrongTarget = target && (activeId !== target.id || (target.gatewayId && target.gatewayId !== snapshot.selectedGatewayId));
+  const showStudio = viewMode === 'studio' && !wrongTarget;
   const showForm =
     Boolean(activeDetail && draft) && status.status !== 'detail_error' && status.status !== 'loading_detail';
   const showDetailError = showRoster && status.status === 'detail_error';
   const showDetailLoading = showRoster && !showForm && !showDetailError;
   const showSaving = saving || submitting;
-
   const errorBanner = view.errorBanner;
   const confirmPending = view.confirmPending;
-
-  const modelGroups = React.useMemo(() => {
-    const groups = new Map<string, { id: string; name: string; models: Array<{ id: string; name: string }> }>();
-    for (const option of view.availableModels) {
-      const existing = groups.get(option.provider);
-      if (existing) {
-        existing.models.push({ id: option.id, name: option.name });
-        continue;
-      }
-      groups.set(option.provider, {
-        id: option.provider,
-        name: option.providerName || option.provider,
-        models: [{ id: option.id, name: option.name }],
-      });
-    }
-    return Array.from(groups.values());
-  }, [view.availableModels]);
-
   const currentModelOffline = Boolean(
     draft?.model && !view.availableModels.some((option) => option.id === draft.model),
   );
-
   const soulText = draft?.soul ?? '';
   const soulBytes = React.useMemo(() => computeSoulByteLength(soulText), [soulText]);
   const soulLines = React.useMemo(() => computeSoulLineCount(soulText), [soulText]);
   const soulOverLimit = isSoulOverLimit(soulBytes);
   const soulRatioPercent = Math.min(100, Math.max(soulBytes > 0 ? 4 : 0, Math.round((soulBytes / SOUL_SOFT_LIMIT_BYTES) * 100)));
-
   const insertSoulText = (text: string): void => {
     if (!draft || locked) return;
+    setPreview(false);
     const node = soulRef.current;
     const nextEdit = insertTextAtSelection(draft.soul, text, node?.selectionStart, node?.selectionEnd);
     patchDraft({ soul: nextEdit.value });
@@ -445,7 +412,6 @@ export function BotManagerView({
       next.setSelectionRange(nextEdit.caret, nextEdit.caret);
     });
   };
-
   const identityTitle = resolveBotDisplayTitle(activeDetail?.displayName ?? '', activeId, draft ?? undefined);
   const identityAvatarHtml = activeDetail
     ? renderBotAvatar(activeId, identityTitle, effectiveAvatar, IDENTITY_AVATAR_SIZE, 'circle')
@@ -454,7 +420,6 @@ export function BotManagerView({
     (snapshot.gateways ?? []).find((g) => g.id === snapshot.selectedGatewayId)?.name ??
     snapshot.gateways?.[0]?.name ??
     '';
-
   // 计算能力分组激活 ID 集合与统计值。
   const enabledSkillIds = React.useMemo(
     () =>
@@ -472,7 +437,6 @@ export function BotManagerView({
   const enabledMcpCount = activeDetail && draft
     ? countEnabledCapabilities(activeDetail.mcpServers, draft.enabledMcpServers)
     : 0;
-
   const filteredToolsets = React.useMemo(
     () =>
       activeDetail && draft
@@ -494,7 +458,6 @@ export function BotManagerView({
         : [],
     [activeDetail, draft, capFilter, capQuery],
   );
-
   const installedMcpNames = React.useMemo(
     () => new Set(activeDetail?.mcpServers.rows.map((row) => row.id) ?? []),
     [activeDetail?.mcpServers.rows],
@@ -503,7 +466,6 @@ export function BotManagerView({
     () => new Set(activeDetail?.skills.rows.map((row) => row.id) ?? []),
     [activeDetail?.skills.rows],
   );
-
   const mergeMcpProbeRow = (id: string) => {
     const base = activeDetail?.mcpServers.rows.find((item) => item.id === id);
     const probe = mcpProbeOverrides[id];
@@ -515,7 +477,6 @@ export function BotManagerView({
       toolCount: probe.ok ? probe.tools.length : base.toolCount,
     };
   };
-
   const renderCapToolbar = (
     tab: 'toolsets' | 'skills' | 'mcp',
     totalCount: number,
@@ -541,7 +502,6 @@ export function BotManagerView({
         </div>
         {rightAction}
       </div>
-
       <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t(TAB_LABEL_KEYS[tab])}>
         {(
           [
@@ -571,10 +531,81 @@ export function BotManagerView({
       </div>
     </div>
   );
-
+  const exitConfirmation = (
+      <ModalShell
+        open={Boolean(view.exitPrompt) || backConfirmOpen}
+        onOpenChange={(next) => {
+          if (!next) {
+            if (view.exitPrompt) { actions.onCancelBotExit(); if (wrongTarget) setViewMode('gallery'); }
+            setBackConfirmOpen(false);
+          }
+        }}
+        portal={false}
+        size="md"
+        maxHeight="sm"
+        scrollableBody={false}
+        showClose={false}
+        title={t('bot.discardConfirmTitle')}
+        description={t('bot.discardConfirmBody')}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onCancelBotExit(); if (wrongTarget) setViewMode('gallery'); } setBackConfirmOpen(false); }}>
+              {t('settings.cancel')}
+            </Button>
+            <Button variant="outline" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onConfirmBotExit('keep'); return; } setBackConfirmOpen(false); setDetailSubPage(null); setViewMode('gallery'); }}>
+              {t('bot.keepDraftBtn')}
+            </Button>
+            <Button variant="destructive" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onConfirmBotExit('discard'); return; } actions.onResetBotDraft(activeId); setBackConfirmOpen(false); setDetailSubPage(null); setViewMode('gallery'); }}>
+              {t('bot.discardBtn')}
+            </Button>
+          </>
+        }
+      >
+        {null}
+      </ModalShell>
+  );
+  if (modelPage && showStudio && draft) {
+    return <><BotModelPage snapshot={snapshot} actions={actions} model={draft.model} provider={draft.provider}
+      onClose={() => setModelPage(false)}
+      onApply={(model, provider) => { patchDraft({ model, provider }); setModelPage(false); }} />{exitConfirmation}</>;
+  }
+  if (view.wizard?.open || mcpAddOpen || skillHubOpen) {
+    return <section data-bot-manager="true" className="flux-flow-page h-full overflow-y-auto scrollbar-thin">
+      <div className="flex items-center gap-3">
+        <Button variant="ghost" size="sm" disabled={view.wizard?.busy}
+          onClick={() => { if (view.wizard?.open) actions.onCloseBotWizard(); setMcpAddOpen(false); setSkillHubOpen(false); }}>
+          <ArrowLeft size={16} />{t('flow.back')}
+        </Button>
+        <strong>{view.wizard?.open ? t('flow.newBot') : t(mcpAddOpen ? 'bot.tabMcp' : 'bot.tabSkills')}</strong>
+      </div>
+      {view.wizard?.open && <BotWizardForm settingsSnapshot={snapshot} settingsActions={actions} density="desktop" />}
+      <McpAddDialog
+        presentation="page" pageDensity="desktop"
+        open={mcpAddOpen}
+        targetProfile={activeId}
+        targetLabel={identityTitle || activeId}
+        installedNames={installedMcpNames}
+        onClose={() => setMcpAddOpen(false)}
+        onFetchCatalog={actions.onFetchMcpCatalog}
+        onAddServer={actions.onAddMcpServer}
+        onNotify={actions.onNotify}
+      />
+      <SkillInstallDialog
+        presentation="page" pageDensity="desktop"
+        open={skillHubOpen}
+        targetProfile={activeId}
+        installedNames={installedSkillNames}
+        onClose={() => setSkillHubOpen(false)}
+        onSearchSkills={actions.onSearchSkillsHub}
+        onInstallSkill={actions.onInstallSkill}
+        onNotify={actions.onNotify}
+      />
+      {exitConfirmation}
+    </section>;
+  }
   return (
     <div data-bot-manager="true" className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-      {status.status === 'uninitialized' || status.status === 'fetching_list' ? (
+      {!hasDirectory && (status.status === 'uninitialized' || status.status === 'fetching_list') ? (
         <div className="flex flex-1 flex-col gap-5 overflow-hidden py-5" aria-busy="true">
           <div className="flex items-center justify-between gap-4">
             <Skeleton className="h-7 w-44 rounded-card" />
@@ -587,8 +618,7 @@ export function BotManagerView({
           </div>
         </div>
       ) : null}
-
-      {status.status === 'list_error' ? (
+      {(!hasDirectory || viewMode === 'studio') && status.status === 'list_error' ? (
         <div
           className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto py-12 text-center"
           role="alert"
@@ -600,41 +630,42 @@ export function BotManagerView({
           </Button>
         </div>
       ) : null}
-
-      {isEmptyRoster ? (
+      {isEmptyRoster && (!hasDirectory || viewMode === 'studio') ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto py-12 text-center">
           <BotIcon aria-hidden="true" className="size-7 text-muted-foreground" />
           <p className="text-body font-semibold text-foreground">{t('bot.emptyRoster')}</p>
           <p className="max-w-96 text-caption text-muted-foreground">{t('bot.emptyRosterHint')}</p>
-          <Button type="button" size="sm" disabled>
+          <Button type="button" size="sm" onClick={createBot}>
             {t('bot.createFirst')}
           </Button>
         </div>
       ) : null}
-
-      {showRoster && viewMode === 'gallery' ? (
+      {wrongTarget && viewMode === 'studio' && showRoster && !view.exitPrompt && <p role="status" className="text-muted-foreground">{t('bot.loadFailed')}</p>}
+      {(showRoster || hasDirectory) && !showStudio ? (
         <BotGalleryView
           view={view}
           gateways={snapshot.gateways}
           selectedGatewayId={snapshot.selectedGatewayId}
-          onSelectGateway={actions.onSelectSettingsGateway}
+          onRelayReauthorizeDevice={actions.onRelayReauthorizeDevice} relayBusy={Boolean(snapshot.relayAccount?.busy)}
+          directory={snapshot.botDirectory} state={gallery} onCreate={createBot}
           onConnectGateway={actions.onConnectGatewayInstance}
           onToggleGatewayEnabled={actions.onToggleGatewayEnabled}
           onOpenGatewaySettings={(gatewayId) => {
             if (gatewayId) actions.onSelectSettingsGateway?.(gatewayId);
             actions.onSelectSection('gateway');
           }}
-          onSelectBot={(botId) => {
+          onSelectBot={(botId, gatewayId) => {
+            setTarget({ id: botId, gatewayId });
+            selectTab('basic');
             setDetailSubPage(null);
             setViewMode('studio');
-            if (botId !== activeId || !activeDetail) {
-              actions.onSelectBotSettle(botId);
+            if (gatewayId !== snapshot.selectedGatewayId || botId !== activeId || !activeDetail) {
+              actions.onSelectBotSettle(botId, gatewayId);
             }
           }}
         />
       ) : null}
-
-      {showRoster && viewMode === 'studio' ? (
+      {showRoster && showStudio ? (
         <div data-bot-view="studio" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {detailSubPage ? (
             <BotDetailSubpage
@@ -675,7 +706,6 @@ export function BotManagerView({
                 </Tooltip>
               </div>
             ) : null}
-
             {confirmPending ? (
               <div
                 role="status"
@@ -709,7 +739,6 @@ export function BotManagerView({
                 </div>
               </div>
             ) : null}
-
             {/* Bar 1 · 极简返回栏（仅留返回上一级） */}
             <div
               data-bot-studio-topbar="true"
@@ -732,8 +761,12 @@ export function BotManagerView({
                 <ArrowLeft aria-hidden="true" className="size-4" />
                 <span>{t('bot.studioBack')}</span>
               </Button>
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="truncate text-aux text-muted-foreground">{snapshot.gateways?.find(g => g.id === snapshot.selectedGatewayId)?.name}</span>
+              {actions.onOpenBotChat && <Button type="button" variant="outline" size="sm" disabled={locked || !showForm}
+                onClick={() => actions.onOpenBotChat?.(activeId, snapshot.selectedGatewayId)}>{t('flow.openChat')}</Button>}
             </div>
-
+            </div>
             {showDetailError && status.status === 'detail_error' ? (
               <div
                 className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto py-12 text-center"
@@ -752,7 +785,6 @@ export function BotManagerView({
                 </Button>
               </div>
             ) : null}
-
             {showDetailLoading ? (
               <div className="flex flex-1 flex-col gap-5 overflow-y-auto py-5" aria-busy="true">
                 <div className="flex items-center gap-4">
@@ -769,7 +801,6 @@ export function BotManagerView({
                 <Skeleton className="h-32 w-full rounded-card" />
               </div>
             ) : null}
-
             {showForm && draft && activeDetail ? (
               <>
                 {/* Bar 2 · 扁平一级菜单栏：基本信息 / 角色设定 / 工具 / 技能 / MCP / 记忆 */}
@@ -789,7 +820,7 @@ export function BotManagerView({
                     selectTab(nextTab);
                     window.requestAnimationFrame(() => tabBtnRefs.current.get(nextTab)?.focus());
                   }}
-                  className="relative flex shrink-0 items-center gap-5 border-b border-border-subtle"
+                  className="relative flex shrink-0 items-center gap-6 overflow-x-auto border-b border-border-subtle"
                 >
                   {tabLine ? (
                     <span
@@ -802,7 +833,6 @@ export function BotManagerView({
                       }}
                     />
                   ) : null}
-
                   {DETAIL_TABS.map((tab) => {
                     const active = activeTab === tab;
                     return (
@@ -818,7 +848,7 @@ export function BotManagerView({
                         aria-selected={active}
                         data-bot-tab={tab}
                         onClick={() => selectTab(tab)}
-                        className={`relative flex shrink-0 items-center whitespace-nowrap py-2 text-caption transition-colors ${
+                        className={`relative flex shrink-0 items-center whitespace-nowrap py-3 text-body transition-colors ${
                           active
                             ? 'font-semibold text-foreground'
                             : 'font-medium text-muted-foreground hover:text-foreground'
@@ -836,7 +866,6 @@ export function BotManagerView({
                     );
                   })}
                 </div>
-
                 {/* 右侧工作台正文：保持挂载（非激活 hidden），保证锚点检索与 SSR 全覆盖 */}
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                   {/* Tab 1：基本信息（纯表单 + 图标化 ID 复制 + 所属网关） */}
@@ -875,11 +904,10 @@ export function BotManagerView({
                           </button>
                         </span>
                       </Tooltip>
-
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
                         <div className="flex items-center gap-2" data-settings-anchor="bot-id">
                           <span className="text-body font-medium text-foreground">
-                            {t('bot.avatarSectionTitle')}
+                            {identityTitle}
                           </span>
                           <Tooltip content={`${copyDone ? t('bot.copied') : t('bot.copyId')}: ${activeId}`} placement="bottom">
                             <span className="inline-flex shrink-0">
@@ -920,12 +948,11 @@ export function BotManagerView({
                           ) : null}
                         </div>
                         <p className="text-caption text-muted-foreground">
-                          {t('bot.avatarSectionHint')}
+                          {activeId} · {t('bot.avatarSectionHint')}
                         </p>
                       </div>
                     </div>
-
-                    <SettingTwoColumn>
+                    <div className="flex flex-col gap-5">
                       <SettingField label={t('bot.nameLabel')} htmlFor="bot-display-name" anchorId="bot-name">
                         <Input
                           id="bot-display-name"
@@ -935,31 +962,15 @@ export function BotManagerView({
                           onChange={(event) => patchDraft({ displayName: event.target.value })}
                         />
                       </SettingField>
-
                       <SettingField label={t('bot.modelBinding')} anchorId="bot-model">
-                        <GroupedModelSelect
-                          id="bot-model"
-                          value={draft.model}
-                          provider={draft.provider}
-                          groups={modelGroups}
-                          currentModelOffline={currentModelOffline}
-                          disabled={locked || modelGroups.length === 0}
-                          ariaLabel={t('bot.modelBinding')}
-                          labels={{
-                            unbound: t('bot.modelUnbound'),
-                            offline: t('bot.modelOffline', { model: draft.model }),
-                            catalogUnavailable: t('bot.modelCatalogUnavailable'),
-                            searchPlaceholder: t('bot.modelSearchPlaceholder'),
-                            emptySearch: t('bot.modelEmptySearch'),
-                          }}
-                          onChange={(model, provider) => patchDraft({ model, provider })}
-                        />
-                        {modelGroups.length === 0 ? (
-                          <p className="text-caption text-muted-foreground">{t('bot.modelCatalogHint')}</p>
-                        ) : null}
+                        <Button id="bot-model" type="button" variant="outline" className="w-full justify-start gap-3" disabled={locked}
+                          onClick={() => setModelPage(true)}>
+                          {draft.model && <ModelVendorIcon modelId={draft.model} size={18}/>}
+                          <span className="flex-1 truncate text-left">{currentModelOffline ? t('bot.modelOffline', { model: draft.model }) : draft.model || t('bot.modelUnbound')}</span>
+                          <span className="text-caption">{t('flow.change')}</span>
+                        </Button>
                       </SettingField>
-                    </SettingTwoColumn>
-
+                    </div>
                     <SettingField label={t('bot.descLabel')} htmlFor="bot-description" anchorId="bot-desc">
                       <Textarea
                         id="bot-description"
@@ -970,7 +981,6 @@ export function BotManagerView({
                         onChange={(event) => patchDraft({ description: event.target.value })}
                       />
                     </SettingField>
-
                     <div className="flex flex-col divide-y divide-border-subtle border-t border-border-subtle">
                       <div className="flex items-center justify-between gap-4 py-4" data-settings-anchor="bot-default">
                         <div className="flex flex-col gap-1">
@@ -985,7 +995,6 @@ export function BotManagerView({
                           onCheckedChange={(next) => patchDraft({ isDefault: next })}
                         />
                       </div>
-
                       {activeGatewayName ? (
                         <div className="flex items-center justify-between gap-4 py-4">
                           <span className="text-body font-medium text-foreground">
@@ -999,7 +1008,6 @@ export function BotManagerView({
                       ) : null}
                     </div>
                   </div>
-
                   {/* Tab 2：Studio 级 SOUL.md 编辑器 */}
                   <div
                     role="tabpanel"
@@ -1016,7 +1024,9 @@ export function BotManagerView({
                     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-border-subtle bg-code focus-within:border-border">
                       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 surface-raised px-3 py-2">
                         <div className="flex items-center gap-2">
-                          <FileCode2 aria-hidden="true" className="size-4 text-primary" />
+                          <Button variant="outline" size="sm" type="button" data-testid="bot-soul-preview" aria-pressed={preview} onClick={() => setPreview(!preview)}>
+                            <FileCode2 size={16}/>{t(preview ? 'flow.edit' : 'flow.preview')}
+                          </Button>
                           <span className="font-code text-caption font-semibold text-foreground">SOUL.md</span>
                           {soulOverLimit ? (
                             <span role="alert" className="text-micro text-destructive">
@@ -1024,7 +1034,6 @@ export function BotManagerView({
                             </span>
                           ) : null}
                         </div>
-
                         <div className="flex flex-wrap items-center gap-1">
                           <Button
                             type="button"
@@ -1062,8 +1071,9 @@ export function BotManagerView({
                           </Menu>
                         </div>
                       </div>
-
-                      <div className="flex min-h-0 flex-1 overflow-hidden">
+                      {preview ? <div data-testid="bot-soul-rendered" className="min-h-0 flex-1 overflow-y-auto p-5">
+                        <SkillMarkdownView markdown={draft.soul} viewMode="rendered" surface="card" />
+                      </div> : <div className="flex min-h-0 flex-1 overflow-hidden">
                         <div
                           ref={soulGutterRef}
                           aria-hidden="true"
@@ -1091,8 +1101,7 @@ export function BotManagerView({
                           onChange={(event) => patchDraft({ soul: event.target.value })}
                           className="scrollbar-thin min-h-0 flex-1 resize-none rounded-none border-0 bg-code px-4 py-3 font-code text-aux leading-relaxed focus-visible:ring-0"
                         />
-                      </div>
-
+                      </div>}
                       <div className="flex shrink-0 items-center justify-between gap-3 surface-raised px-3 py-2 font-code text-caption text-muted-foreground">
                         <span>{t('bot.soulLines', { count: soulLines })}</span>
                         <span className="flex items-center gap-2">
@@ -1111,7 +1120,6 @@ export function BotManagerView({
                       </div>
                     </div>
                   </div>
-
                   {/* Tab 3：工具（直出一级菜单） */}
                   <div
                     role="tabpanel"
@@ -1157,7 +1165,6 @@ export function BotManagerView({
                       </div>
                     </div>
                   </div>
-
                   {/* Tab 4：技能（直出一级菜单 + 安装技能入口） */}
                   <div
                     role="tabpanel"
@@ -1221,7 +1228,6 @@ export function BotManagerView({
                       </div>
                     </div>
                   </div>
-
                   {/* Tab 5：MCP（直出一级菜单 + 新增/测试/删除） */}
                   <div
                     role="tabpanel"
@@ -1323,7 +1329,6 @@ export function BotManagerView({
                       </div>
                     </div>
                   </div>
-
                   {/* Tab 6：记忆（单栏星图/列表双视图，点击进入只读二级详情页） */}
                   <div
                     role="tabpanel"
@@ -1351,7 +1356,6 @@ export function BotManagerView({
                     />
                   </div>
                 </div>
-
                 {/* 底部悬浮胶囊保存条：仅存在草稿或保存中浮起，干净态平滑收起且按钮禁用 */}
                 <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center">
                   <div
@@ -1400,7 +1404,6 @@ export function BotManagerView({
           )}
         </div>
       ) : null}
-
       <input
         ref={fileInputRef}
         type="file"
@@ -1412,28 +1415,6 @@ export function BotManagerView({
           void handleFileChange(event);
         }}
       />
-
-      <McpAddDialog
-        open={mcpAddOpen}
-        targetProfile={activeId}
-        targetLabel={identityTitle || activeId}
-        installedNames={installedMcpNames}
-        onClose={() => setMcpAddOpen(false)}
-        onFetchCatalog={actions.onFetchMcpCatalog}
-        onAddServer={actions.onAddMcpServer}
-        onNotify={actions.onNotify}
-      />
-
-      <SkillInstallDialog
-        open={skillHubOpen}
-        targetProfile={activeId}
-        installedNames={installedSkillNames}
-        onClose={() => setSkillHubOpen(false)}
-        onSearchSkills={actions.onSearchSkillsHub}
-        onInstallSkill={actions.onInstallSkill}
-        onNotify={actions.onNotify}
-      />
-
       <McpRemoveConfirmDialog
         serverName={confirmRemoveMcp}
         busy={removingMcp}
@@ -1442,38 +1423,7 @@ export function BotManagerView({
           void handleConfirmRemoveMcp();
         }}
       />
-
-      <ModalShell
-        open={Boolean(view.exitPrompt) || backConfirmOpen}
-        onOpenChange={(next) => {
-          if (!next) {
-            if (view.exitPrompt) actions.onCancelBotExit();
-            setBackConfirmOpen(false);
-          }
-        }}
-        portal={false}
-        size="md"
-        maxHeight="sm"
-        scrollableBody={false}
-        showClose={false}
-        title={t('bot.discardConfirmTitle')}
-        description={t('bot.discardConfirmBody')}
-        footer={
-          <>
-            <Button variant="ghost" size="sm" type="button" onClick={() => { if (view.exitPrompt) actions.onCancelBotExit(); setBackConfirmOpen(false); }}>
-              {t('settings.cancel')}
-            </Button>
-            <Button variant="outline" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onConfirmBotExit('keep'); return; } setBackConfirmOpen(false); setDetailSubPage(null); setViewMode('gallery'); }}>
-              {t('bot.keepDraftBtn')}
-            </Button>
-            <Button variant="destructive" size="sm" type="button" onClick={() => { if (view.exitPrompt) { actions.onConfirmBotExit('discard'); return; } actions.onResetBotDraft(activeId); setBackConfirmOpen(false); setDetailSubPage(null); setViewMode('gallery'); }}>
-              {t('bot.discardBtn')}
-            </Button>
-          </>
-        }
-      >
-        {null}
-      </ModalShell>
+      {exitConfirmation}
     </div>
   );
 }

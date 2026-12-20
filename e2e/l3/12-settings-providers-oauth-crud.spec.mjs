@@ -62,6 +62,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await page.getByTestId('provider-add-btn').click();
       const addDialog = page.getByTestId('provider-add-dialog');
       await expect(addDialog).toBeVisible();
+      await page.getByTestId('provider-tab-subscription').click();
       await expect(page.getByTestId('provider-sub-login-fail-sub')).toBeVisible();
 
       // 1. External CLI copy button
@@ -99,7 +100,8 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       );
       await page.getByTestId('provider-login-dismiss').click();
       // Close AddProviderDialog via Esc or Close button
-      await page.keyboard.press('Escape');
+      await page.getByTestId('provider-step-back').click();
+      await page.getByTestId('provider-step-back').click();
       await expect(addDialog).toHaveCount(0);
 
       // Verify logged-in row renders in main list
@@ -107,9 +109,10 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await expect(approveRow).toBeVisible({ timeout: 10_000 });
 
       // 5. View Models dialog opens and shows subscription models
+      await page.getByTestId('provider-manage-approve-sub').click();
       await page.getByTestId('provider-row-models-approve-sub').click();
-      await expect(settingsDialog.getByText('approve-pro').or(settingsDialog.getByText('Approve Pro'))).toBeVisible();
-      await settingsDialog.getByRole('button', { name: /Close|关闭/i }).last().click();
+      await expect(settingsDialog.getByText('approve-pro').or(settingsDialog.getByText('Approve Pro')).first()).toBeVisible();
+      await page.getByTestId('provider-page-back').click();
       await expect(settingsDialog.getByTestId('provider-row-logout-approve-sub')).toBeVisible();
 
       // 6. Logout confirm modal: cancel preserves row, confirm logs out
@@ -207,6 +210,8 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await page.getByTestId('provider-probe-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toContainText(/3/);
 
+      await page.getByTestId('provider-next-model').click();
+      await page.getByTestId('provider-next-bots').click();
       // Toggle Researcher on then off in FanOutMemberList (keeps default only so step 2 tests auto env reveal),
       // and exercise makeDefault switch (starts checked=true -> off -> back on) before saving.
       const fanoutResearcher = page
@@ -231,6 +236,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       const corpRow = settingsDialog.locator('[data-provider-key="custom:corp-ai"]');
       await expect(corpRow).toBeVisible();
 
+      await page.getByTestId('provider-manage-corp-ai').click();
       // Delete button must be disabled while default bot uses corp-ai as active default
       await expect(page.getByTestId('provider-row-delete-corp-ai')).toBeDisabled();
 
@@ -241,6 +247,8 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
 
       // 3. Edit corp-ai: clear stored key? Wait — let's test Edit modal + save name/key flow on spare-ep first,
       // and test InlineStrip on spare-ep for researcher (where SPARE_EP_API_KEY is missing in /api/env/reveal!)
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-spare-ep').click();
       const spareRow = settingsDialog.locator('[data-provider-key="custom:spare-ep"]');
       await expect(spareRow).toBeVisible();
       await guard.allowExpectedHttpErrors(
@@ -268,10 +276,13 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await page.getByTestId('provider-row-edit-spare-ep').click();
       await expect(page.getByTestId('provider-add-dialog')).toBeVisible();
       await page.getByTestId('provider-clear-key-btn').click();
+      await page.getByTestId('provider-next-model').click();
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 10_000 });
 
       // 5. SwitchDefaultProviderDialog: click active 'default' bot avatar on corp-ai -> choose expensive model -> 2-step confirm
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-corp-ai').click();
       await corpRow.locator('[data-agent-profile="default"]').click();
       const switchDialog = page.getByTestId('switch-default-dialog');
       await expect(switchDialog).toBeVisible();
@@ -328,6 +339,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
 
       const grokRow = settingsDialog.locator('[data-provider-key="subscription:xai-oauth"]');
       await expect(grokRow).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('provider-manage-xai-oauth').click();
       await expect(grokRow.locator('[data-agent-state="active"] [data-agent-profile="default"]')).toBeVisible();
 
       // 退出当前默认使用的 Grok 订阅登录
@@ -351,6 +363,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
 
       await page.getByTestId('provider-add-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toBeVisible();
+      await page.getByTestId('provider-tab-subscription').click();
       await expect(page.getByTestId('provider-sub-login-xai-oauth')).toBeVisible();
 
       guard.assertClean();

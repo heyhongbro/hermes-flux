@@ -91,6 +91,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
   const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
+  const hubDetailBack = React.useRef<(() => void) | null>(null);
   const settingsNestedBackRef = React.useRef<(() => void) | null>(null);
   const [hasSettingsNestedBack, setHasSettingsNestedBack] = React.useState(false);
   const botNestedBackRef = React.useRef<(() => void) | null>(null);
@@ -263,7 +264,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           actions.onSelectPane(outcome.nextPane);
           break;
         case 'switchHomeTab':
-          actions.onSelectHomeTab(outcome.nextTab);
+          if (snapshot.homeTab === 'bots' && hubDetailBack.current) hubDetailBack.current();
+          else actions.onSelectHomeTab(outcome.nextTab);
           break;
       }
     };
@@ -425,6 +427,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           style={{ transform: trackTransform }}
         >
           <MobileHomeScreen
+            hubDetailBack={hubDetailBack}
             homeTab={snapshot.homeTab}
             model={snapshot.homeModel}
             allProfiles={snapshot.allProfiles}

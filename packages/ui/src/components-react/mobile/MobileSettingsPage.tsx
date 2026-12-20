@@ -692,7 +692,7 @@ export function MobileSettingsPage({
     wrapScope(
       <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-providers">
         <ProvidersAdminPanel
-          key={`providers-${resetEpoch}`}
+          key={`providers-${resetEpoch}-${snapshot.selectedGatewayId}`}
           snapshot={snapshot}
           actions={settingsActions}
           mobileShell={subpageNestedNav}

@@ -1135,6 +1135,8 @@ export async function runFeature(featureId) {
         return 'ok';
       })()`);
       if (String(injected) !== 'ok') throw new Error(`提供商状态注入失败: ${injected}`);
+      await session.waitFor('document.querySelector("[data-provider-key]") !== null', 8000, 'provider list');
+      await session.click('[data-provider-key]');
       await session.waitFor('document.querySelector("[data-agent-profile=aura]") !== null', 8000, 'aura avatar');
 
       console.log('  2. 未配置头像点击前不得有任何确认条，也不得写入配置...');

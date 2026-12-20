@@ -51,6 +51,53 @@ test.describe('L3 03 · Multi-Gateway Avatar Isolation & Disabled Entity Hiding'
       await expect(leftRail).toContainText('AlphaGW Active Session', { timeout: 15_000 });
       await expect(leftRail).toContainText('BetaGW Active Session', { timeout: 15_000 });
 
+      await page.locator('#rail-open-settings-btn').click();
+      const botDialog = page.getByTestId('settings-dialog');
+      await botDialog.locator('[data-settings-section="agents"]').click();
+      const cards = botDialog.locator('[data-bot-card="default"]');
+      await expect(cards).toHaveCount(2);
+      const beta = cards.filter({hasText:'Beta Node'});
+      const gid = await beta.getAttribute('data-bot-gateway');
+      expect(gid).toBeTruthy();
+      await page.getByTestId('bot-gw-tab-' + gid).click();
+      await expect(cards).toHaveCount(1);
+      await beta.click();
+      await expect(botDialog.locator('#bot-display-name')).toHaveValue(/BetaGW/);
+      await expect(botDialog.locator('[data-bot-studio-topbar]')).toContainText('Beta Node');
+      await botDialog.locator('[data-bot-back]').click();
+      await expect(cards).toHaveCount(1);
+      await page.getByTestId('bot-gw-tab-all').click();
+      await expect(cards).toHaveCount(2);
+      await cards.filter({hasText:'AlphaGW'}).click();
+      await expect(botDialog.locator('#bot-display-name')).toHaveValue(/AlphaGW/);
+      await closeSettingsDialog(page);
+
+      const mobile = await page.context().newPage();
+      const mobileErrors = attachPageErrorGuard(mobile);
+      try {
+        await mobile.setViewportSize({width:390,height:844});
+        await mobile.goto(live.baseUrl + '/?shell=mobile');
+        await mobile.getByTestId('mobile-hub-menu-trigger').click();
+        await mobile.getByTestId('mobile-hub-menu-bots').click();
+        const mobileCards = mobile.locator('[data-bot-card="default"]');
+        await expect(mobileCards).toHaveCount(2, {timeout:15000});
+        await mobile.getByTestId('bot-gw-tab-' + gid).click();
+        await expect(mobileCards).toHaveCount(1);
+        await mobileCards.click();
+        const hub = mobile.getByTestId('mobile-bot-hub');
+        await expect(hub.getByRole('heading',{name:/Default/})).toHaveText(/BetaGW/);
+        await expect(hub).toContainText('Beta Node');
+        await mobile.getByTestId('mobile-bots-back-btn').click();
+        await expect(mobileCards).toHaveCount(1);
+        await mobile.getByTestId('bot-gw-tab-all').click();
+        await expect(mobileCards).toHaveCount(2);
+        await mobileCards.filter({hasText:'AlphaGW'}).click();
+        await expect(hub.getByRole('heading',{name:/Default/})).toHaveText(/AlphaGW/);
+        mobileErrors.assertClean();
+      } finally {
+        await mobile.close();
+      }
+
       // Both gateways have a `default` bot row; both avatars must load properly and remain distinct
       const defaultBotImgs = leftRail.locator('[data-profile="default"] img');
       await expect(defaultBotImgs).toHaveCount(2, { timeout: 15_000 });

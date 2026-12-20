@@ -182,7 +182,7 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       // === Bots Manager CRUD ===
       await dialog.locator('[data-settings-section="agents"]').click();
       await expect(dialog.locator('[data-bot-view="gallery"]')).toBeVisible({ timeout: 10_000 });
-      await dialog.locator('[data-bot-view="gallery"] [data-bot-card]').first().click();
+      await dialog.locator('[data-bot-view="gallery"] [data-bot-card="default"]').click();
       await expect(dialog.locator('#bot-description')).toBeVisible({ timeout: 10_000 });
 
       // Edit description -> dirty save dock floats + dirty-guard exit prompt test

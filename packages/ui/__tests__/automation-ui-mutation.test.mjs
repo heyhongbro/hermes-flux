@@ -873,6 +873,8 @@ test('AutomationDashboard, MobileAutomationScreen, MobileBotHubScreen, MobileHom
     settingsActions: { onSelectBotSettle: () => {}, onOpenBotWizard: () => {} },
   };
   const vBot2 = d.mount(() => React.createElement(MobileBotHubScreen, baseHubProps));
+  collect(vBot2.tree, n => n.props?.['data-bot-card'] === 'default')[0].props.onClick();
+  vBot2.rerender();
   const autoRow = collect(vBot2.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-row-automation')[0];
   assert.ok(textOf(autoRow).includes('2'));
   autoRow.props.onClick();
@@ -880,6 +882,8 @@ test('AutomationDashboard, MobileAutomationScreen, MobileBotHubScreen, MobileHom
   vBot2.unmount();
 
   const vBot0 = d.mount(() => React.createElement(MobileBotHubScreen, { ...baseHubProps, botCronCount: 0, onOpenBotAutomation: undefined }));
+  collect(vBot0.tree, n => n.props?.['data-bot-card'] === 'default')[0].props.onClick();
+  vBot0.rerender();
   assert.equal(collect(vBot0.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-row-automation').length, 0);
   vBot0.unmount();
 
@@ -1134,7 +1138,9 @@ test('MobileWorkspaceShell effects, swipe locks & MobileHomeScreen fallback/hub 
     const vHomeBots = d.mount(() =>
       React.createElement(MobileHomeScreen, { ...baseHomeProps, homeTab: 'bots', automationSnapshot: activeSnap }),
     );
-    assert.ok(textOf(collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-row-automation')[0]).includes('2'));
+    collect(vHomeBots.tree, n => n.props?.['data-bot-card'] === 'default')[0].props.onClick();
+  vHomeBots.rerender();
+  assert.ok(textOf(collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-row-automation')[0]).includes('2'));
     collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bots-back-btn')[0].props.onClick();
     collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-create-trigger')[0].props.onClick();
     assert.equal(homeTabs.at(-1), 'chats');

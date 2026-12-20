@@ -254,6 +254,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
         const sc = document.querySelector('.m-settings-page__scroll');
         if (sc) sc.scrollTop = 180;
       });
+      await page.getByTestId('provider-manage-fn').click();
       await page.locator('[data-provider-key="custom:fn"] [data-agent-profile="default"]').click();
 
       const swPage = page.getByTestId('switch-default-dialog');
@@ -341,8 +342,10 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(swPage).toHaveCount(0, { timeout: 15_000 });
       await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
       await expect(page.getByTestId('provider-add-btn')).toBeVisible();
+      await page.getByTestId('provider-manage-alt').click();
       await expect(page.locator('[data-provider-key="custom:alt"] [data-agent-state="active"] [data-agent-profile="default"]')).toBeVisible({ timeout: 10_000 });
-      await expect(page.locator('[data-provider-key="custom:fn"] [data-agent-state="active"] [data-agent-profile="default"]')).toHaveCount(0);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('provider-manage-fn')).toHaveCount(0);
 
       expect(modelSetBodies.some((b) => Boolean(b?.confirm_expensive_model))).toBe(true);
       expect(
@@ -354,6 +357,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(page.getByTestId('mobile-settings-trigger')).toBeVisible({ timeout: 15_000 });
       await page.getByTestId('mobile-settings-trigger').click();
       await page.getByTestId('mobile-settings-row-providers').click();
+      await page.getByTestId('provider-manage-alt').click();
       await expect(page.locator('[data-provider-key="custom:alt"] [data-agent-state="active"] [data-agent-profile="default"]')).toBeVisible({ timeout: 15_000 });
 
       // 再打开切换到 beta 的切换页并派发 hermes-mobile-back，仅退出至提供商列表
@@ -366,12 +370,17 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
 
       // 校验 AddProviderDialog 订阅与自定义双 Tab 的全屏 L1 Surface 卡片规范
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-add-btn').click();
       const addPage = page.getByTestId('provider-add-dialog');
       await assertFullPageNoNestedDialog(page, addPage, '.m-settings-page');
+      await page.getByTestId('provider-tab-subscription').click();
       await assertMobileSurfaceCards(page, '[data-testid="provider-add-dialog"]', '.m-settings-page__scroll');
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-tab-custom').click();
       await assertMobileSurfaceCards(page, '[data-testid="provider-add-dialog"]', '.m-settings-page__scroll');
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('provider-tab-custom')).toBeVisible();
       await page.getByTestId('mobile-settings-back').click();
       await expect(addPage).toHaveCount(0);
       await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
@@ -432,7 +441,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
 
       // 2. 空白创建 ops-mob
       await page.getByTestId('mobile-bot-create-trigger').click();
-      const inputs = wiz.locator('.m-settings-card--form input');
+      const inputs = wiz.locator('input[type=text]');
       await inputs.nth(0).fill('ops-mob');
       await inputs.nth(1).fill('Ops Mobile');
       await page.getByTestId('mobile-bot-wizard-submit').click();
@@ -446,8 +455,8 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       // 3. 克隆创建 ops-clone
       await page.getByTestId('mobile-bot-create-trigger').click();
       await wiz.locator('[data-segmented-value="clone"]').click();
-      await wiz.locator('.m-settings-card--form input').nth(0).fill('ops-clone');
-      await wiz.locator('.m-settings-card--form input').nth(1).fill('Ops Clone');
+      await wiz.locator('input[type=text]').nth(0).fill('ops-clone');
+      await wiz.locator('input[type=text]').nth(1).fill('Ops Clone');
       await page.getByTestId('mobile-bot-wizard-submit').click();
       await expect(wiz).toHaveCount(0, { timeout: 15_000 });
       expect(gw.getRequestCounts().rpcCalls.filter((m) => m === 'profiles.create').length).toBeGreaterThanOrEqual(2);
@@ -478,6 +487,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
     try {
       await connectMobileDirect(page, live.baseUrl, gw);
       await openMobileBotHub(page);
+      await page.locator('[data-bot-card="default"]').click();
 
       // 1. Skills 子页制造脏草稿，先正断言 SaveBar 可见
       await page.getByTestId('mobile-bot-row-skills').click();
@@ -617,6 +627,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
     try {
       await connectMobileDirect(page, live.baseUrl, gw);
       await openMobileBotHub(page);
+      await page.locator('[data-bot-card="default"]').click();
 
       // 先在 skills 子页改一个开关制造脏草稿，再切去 memory 并先正断言 SaveBar 存在
       await page.getByTestId('mobile-bot-row-skills').click();

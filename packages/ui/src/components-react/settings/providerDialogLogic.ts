@@ -113,8 +113,16 @@ export function formReducer(state: ProviderFormState, action: ProviderFormAction
         selectedProfiles: action.enabledProfiles,
         makeDefault: false,
       };
-    case 'field':
-      return { ...state, draft: { ...state.draft, ...action.patch }, error: '', warning: '', notice: '' };
+    case 'field': {
+      const patch = action.patch;
+      const draft = { ...state.draft, ...patch };
+      const connectionChanged = !patch.models && ('baseUrl' in patch || 'apiKey' in patch || 'id' in patch);
+      if (connectionChanged) {
+        if (state.probe?.kind === 'ok' && state.probe.models.includes(draft.model)) draft.model = '';
+        draft.models = [];
+      }
+      return { ...state, draft, ...(connectionChanged ? { probe: undefined, probePending: false } : {}), error: '', warning: '', notice: '' };
+    }
     case 'toggleProfile': {
       const next = state.selectedProfiles.includes(action.profile)
         ? state.selectedProfiles.filter((item) => item !== action.profile)

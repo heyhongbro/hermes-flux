@@ -49,7 +49,6 @@ import { AvatarProcessingError, cropAvatarToDataUrl } from '../../utils/cropAvat
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
-import { Select } from '../primitives/Select.js';
 import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
 import { EmptyState } from '../patterns/EmptyState.js';
@@ -60,7 +59,7 @@ import {
   ProviderVendorIcon,
   type HorizontalSourceRailItem,
 } from '../patterns/ModelSelector.js';
-import { SegmentedControl } from '../patterns/SegmentedControl.js';
+import { BotWizardForm } from '../settings/BotWizardForm.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import {
   canResetBotAvatar,
@@ -78,6 +77,7 @@ import {
 } from '../settings/botPanelLogic.js';
 import { McpAddDialog } from '../settings/McpAddDialog.js';
 import { McpRemoveConfirmDialog } from '../settings/McpRemoveConfirmDialog.js';
+import { SkillMarkdownView } from '../patterns/SkillMarkdownView.js';
 import { SkillDetailDialog } from '../settings/SkillDetailDialog.js';
 import { SkillInstallDialog } from '../settings/SkillInstallDialog.js';
 import type { MobileBotSubpage } from './mobileShellModel.js';
@@ -95,7 +95,7 @@ export interface MobileBotSubpagePanelProps {
   settingsSnapshot: SettingsSnapshot;
   settingsActions: SettingsActions;
   onBack: () => void;
-  onOpenBotChat: (botName: string) => void;
+  onOpenBotChat: (botName: string, gatewayId?: string) => void;
   onOpenProviders: () => void;
   onOpenGateway?: () => void;
   learningState?: LearningLoadState;
@@ -174,6 +174,7 @@ export function MobileBotSubpagePanel({
   } | null>(null);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = React.useState(false);
   const soulRef = React.useRef<HTMLTextAreaElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const onNestedBackStateChangeRef = React.useRef(onNestedBackStateChange);
@@ -228,6 +229,7 @@ export function MobileBotSubpagePanel({
 
   React.useEffect(() => {
     probeEpochRef.current += 1;
+    setPreview(false);
     setCapQuery('');
     setCapFilter('all');
     setModelQuery('');
@@ -242,13 +244,14 @@ export function MobileBotSubpagePanel({
     setRemovingMcp(false);
     removingMcpRef.current = false;
     setConstellationNestedNav(null);
-  }, [subpage, activeId]);
+  }, [subpage, activeId, settingsSnapshot.selectedGatewayId]);
 
   React.useEffect(() => {
     probeEpochRef.current += 1;
     setMcpOverrides({});
     setTestingMcpId(null);
-  }, [activeId]);
+    return () => { probeEpochRef.current++; };
+  }, [activeId, settingsSnapshot.selectedGatewayId]);
 
   const patchDraft = (patch: Partial<BotDraftState>): void => {
     if (!activeId || saving) return;
@@ -271,7 +274,9 @@ export function MobileBotSubpagePanel({
     input.value = '';
     if (!file || !activeId) return;
     try {
+      const token = probeEpochRef.current;
       const dataUrl = await cropAvatarFn(file);
+      if (token !== probeEpochRef.current) return;
       patchDraft({ avatar: { kind: 'replace', dataUrl } });
     } catch (err) {
       const code = err instanceof AvatarProcessingError ? err.code : null;
@@ -287,6 +292,7 @@ export function MobileBotSubpagePanel({
 
   const insertSoulText = (snippet: string): void => {
     if (!draft || saving) return;
+    setPreview(false);
     const node = soulRef.current;
     const nextEdit = insertTextAtSelection(draft.soul, snippet, node?.selectionStart, node?.selectionEnd);
     patchDraft({ soul: nextEdit.value });
@@ -959,7 +965,9 @@ export function MobileBotSubpagePanel({
               {t('bot.soulTemplateReviewer')}
             </Button>
           </div>
-          <Textarea
+          <Button type="button" density="mobile" variant="outline" data-testid="bot-soul-preview" aria-pressed={preview}
+            onClick={() => setPreview(!preview)}>{t(preview ? 'flow.edit' : 'flow.preview')}</Button>
+          {preview ? <SkillMarkdownView markdown={draft.soul} viewMode="rendered" surface="card" /> : <Textarea
             ref={soulRef}
             rows={14}
             aria-label={t('bot.soulEditorLabel')}
@@ -967,7 +975,7 @@ export function MobileBotSubpagePanel({
             disabled={saving}
             onChange={(e) => patchDraft({ soul: e.target.value })}
             className="font-code text-aux leading-relaxed"
-          />
+          />}
           <div className="m-settings-kv-row m-bot-soul-meta">
             <span className="m-settings-field__label">{t('bot.soulLines', { count: soulLines })}</span>
             <span className={overLimit ? 'm-settings-test-msg' : 'm-settings-field__label'}>
@@ -1157,7 +1165,7 @@ export function MobileBotSubpagePanel({
               className="w-full"
               onClick={() => {
                 onBack();
-                onOpenBotChat(activeId);
+                onOpenBotChat(activeId, settingsSnapshot.selectedGatewayId);
               }}
             >
               {t('mobile.botHub.openBotChat')}
@@ -1221,7 +1229,7 @@ export function MobileBotWizardSheet({
   settingsSnapshot,
   settingsActions,
 }: MobileBotWizardSheetProps): React.ReactElement | null {
-  const { wizard, roster } = settingsSnapshot.botManagement;
+  const { wizard } = settingsSnapshot.botManagement;
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -1231,7 +1239,6 @@ export function MobileBotWizardSheet({
   }, [wizard.open]);
 
   if (!wizard.open) return null;
-  const draft = wizard.draft;
   const closeWizard = (): void => {
     if (!wizard.busy) settingsActions.onCloseBotWizard();
   };
@@ -1255,133 +1262,7 @@ export function MobileBotWizardSheet({
       />
 
       <div ref={scrollRef} className="m-bot-subpage__scroll">
-        <SegmentedControl
-          density="mobile"
-          fullWidth
-          disabled={wizard.busy}
-          roleMode="radiogroup"
-          ariaLabel={t('mobile.botHub.wizardTitle')}
-          value={draft.mode}
-          onChange={(mode) => {
-            if (mode === 'blank') {
-              settingsActions.onBotWizardDraftChange({ mode: 'blank' });
-            } else {
-              settingsActions.onBotWizardDraftChange({
-                mode: 'clone',
-                cloneFrom: draft.cloneFrom || roster[0]?.id || '',
-              });
-            }
-          }}
-          options={[
-            { value: 'blank', label: t('mobile.botHub.wizardBlank') },
-            { value: 'clone', label: t('mobile.botHub.wizardClone') },
-          ]}
-        />
-
-        <div className="m-settings-card m-settings-card--form">
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.idLabel')}</span>
-            <Input
-              type="text"
-              density="mobile"
-              disabled={wizard.busy}
-              value={draft.name}
-              placeholder={t('bot.idPlaceholder')}
-              onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
-            />
-          </label>
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
-            <Input
-              type="text"
-              density="mobile"
-              disabled={wizard.busy}
-              value={draft.displayName}
-              placeholder={t('bot.namePlaceholder')}
-              onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
-            />
-          </label>
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.descLabel')}</span>
-            <Input
-              type="text"
-              density="mobile"
-              disabled={wizard.busy}
-              value={draft.description}
-              placeholder={t('bot.descPlaceholder')}
-              onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
-            />
-          </label>
-
-          {draft.mode === 'clone' && roster.length > 0 ? (
-            <>
-              <div className="m-settings-field">
-                <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
-                <Select
-                  density="mobile"
-                  disabled={wizard.busy}
-                  ariaLabel={t('bot.cloneFrom')}
-                  value={draft.cloneFrom}
-                  groups={[
-                    {
-                      label: '',
-                      options: roster.map((item) => ({
-                        value: item.id,
-                        label: item.displayName || item.id,
-                      })),
-                    },
-                  ]}
-                  onChange={(next) => settingsActions.onBotWizardDraftChange({ cloneFrom: next })}
-                />
-              </div>
-              <div className="m-settings-kv-row">
-                <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
-                <Switch
-                  density="mobile"
-                  disabled={wizard.busy}
-                  checked={draft.cloneChannels}
-                  onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ cloneChannels: next })}
-                />
-              </div>
-              <div className="m-settings-kv-row">
-                <span className="m-settings-kv-row__label">{t('bot.mirrorCredentials')}</span>
-                <Switch
-                  density="mobile"
-                  disabled={wizard.busy}
-                  checked={draft.mirrorCredentials}
-                  onCheckedChange={(next) => settingsActions.onBotWizardDraftChange({ mirrorCredentials: next })}
-                />
-              </div>
-            </>
-          ) : null}
-
-          {wizard.error ? <div className="m-settings-test-msg" role="alert">{wizard.error}</div> : null}
-        </div>
-
-        <div className="flex flex-col-reverse gap-2 pt-2">
-          <Button
-            type="button"
-            variant="outline"
-            density="mobile"
-            data-testid="mobile-bot-wizard-cancel"
-            disabled={wizard.busy}
-            className="w-full"
-            onClick={closeWizard}
-          >
-            {t('common.cancel')}
-          </Button>
-          <Button
-            type="button"
-            variant="default"
-            density="mobile"
-            data-testid="mobile-bot-wizard-submit"
-            disabled={wizard.busy}
-            className="w-full"
-            onClick={() => void settingsActions.onSubmitCreateBot()}
-          >
-            {wizard.busy ? t('bot.wizardCreating') : t('mobile.botHub.wizardSubmit')}
-          </Button>
-        </div>
+        <BotWizardForm settingsSnapshot={settingsSnapshot} settingsActions={settingsActions} density="mobile" />
       </div>
     </aside>
   );

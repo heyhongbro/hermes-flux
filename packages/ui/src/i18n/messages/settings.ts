@@ -1268,7 +1268,7 @@ export const enSettings = {
   'settings.onboardDirectUserPlaceholder': 'Optional if auth disabled',
   'settings.onboardDirectPassLabel': 'Password',
   'settings.onboardDirectPassPlaceholder': 'Optional if auth disabled',
-  'settings.onboardDirectCustomNameToggle': 'Display Name (Optional)',
+  'settings.onboardDirectCustomNameToggle': 'Display name (optional)',
   'settings.onboardDirectCustomNamePlaceholder': 'e.g. Office Host (auto-detected if empty)',
   'settings.onboardDirectConnectBtn': 'Connect Gateway',
   'settings.onboardLocalCredNotice': 'All connection credentials stay encrypted locally and are never uploaded.',

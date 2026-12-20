@@ -1,3 +1,4 @@
+import { MobileBotOverview } from '../dist/components-react/mobile/MobileBotHubScreen.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
@@ -832,7 +833,7 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
   assert.match(mobileFallbackHtml, /data-testid="mobile-automation-screen"/);
 
   const botHubHtml = renderToStaticMarkup(
-    React.createElement(MobileBotHubScreen, {
+    React.createElement(MobileBotOverview, { current: {displayName:'default',model:'',id:'default'},
       allProfiles: [{ name: 'default', displayName: 'Default' }],
       activeBotName: 'default',
       gatewayConnected: true,

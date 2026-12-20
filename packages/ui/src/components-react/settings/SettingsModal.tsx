@@ -399,7 +399,7 @@ function ProvidersPanel({
 }): React.ReactElement {
   return (
     <div data-settings-anchor="providers-list" className="flex flex-col">
-      <ProvidersAdminPanel snapshot={snapshot} actions={actions} />
+      <ProvidersAdminPanel key={snapshot.selectedGatewayId} snapshot={snapshot} actions={actions} />
     </div>
   );
 }

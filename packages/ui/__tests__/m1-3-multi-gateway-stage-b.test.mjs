@@ -1,3 +1,4 @@
+import { MobileBotOverview } from '../dist/components-react/mobile/MobileBotHubScreen.js';
 /**
  * M1.3 Stage B UI Parity Tests
  * (packages/ui/__tests__/m1-3-multi-gateway-stage-b.test.mjs)
@@ -901,7 +902,7 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
   const hubOpenCalls = [];
   const hubDriver = createReactDriver();
   try {
-    const hubTree = hubDriver.render(React.createElement(MobileBotHubScreen, {
+    const hubTree = hubDriver.render(React.createElement(MobileBotOverview, { current: {displayName:'coder',model:'',id:'coder'},
       allProfiles: [{ name: 'coder', displayName: 'Coder', gatewayId: 'gw-b' }],
       activeBotName: 'coder', gatewayConnected: true, connectionPhase: 'connected', modelDetails: [],
       settingsSnapshot: {
@@ -919,7 +920,7 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
   }
   const hubMissDriver = createReactDriver();
   try {
-    const missTree = hubMissDriver.render(React.createElement(MobileBotHubScreen, {
+    const missTree = hubMissDriver.render(React.createElement(MobileBotOverview, { current: {displayName:'orphan',model:'',id:'orphan'},
       allProfiles: [],
       activeBotName: 'orphan', gatewayConnected: true, connectionPhase: 'connected', modelDetails: [],
       settingsSnapshot: {

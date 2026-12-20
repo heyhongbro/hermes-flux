@@ -632,7 +632,7 @@ async function withDomGlobals(fn) {
   }
 }
 
-test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部改为全屏新页面且桌面端保持 Dialog', () => withDomGlobals(async () => {
+test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部改为全屏新页面且桌面端使用同一流程', () => withDomGlobals(async () => {
   setLocale('zh-CN');
   const driver = createReducerHookDriver();
   const nestedBackCalls = [];
@@ -659,7 +659,7 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   view.rerender();
 
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
-  const viewModelsBtn = findByTestId(view.tree, 'provider-row-models-fn');
+  const viewModelsBtn = findByTestId(view.tree, 'provider-manage-fn');
   assert.equal(viewModelsBtn.props['aria-haspopup'], undefined, '移动端查看模型按钮不得声明 aria-haspopup=dialog');
 
   // 1. 添加提供商 -> 全屏页面
@@ -690,11 +690,16 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   // 点击顶部返回键退回提供商列表
   findByTestId(view.tree, 'mobile-settings-back').props.onClick();
   view.rerender();
+  assert.ok(findByTestId(view.tree, 'provider-tab-custom'));
+  findByTestId(view.tree, 'mobile-settings-back').props.onClick();
+  view.rerender();
   assert.equal(findByTestId(view.tree, 'provider-add-dialog'), null);
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
   assert.equal(nestedBackCalls[nestedBackCalls.length - 1], null);
 
   // 2. 编辑提供商 -> 全屏页面
+  findByTestId(view.tree, 'provider-manage-fn').props.onClick();
+  view.rerender();
   findByTestId(view.tree, 'provider-row-edit-fn').props.onClick();
   view.rerender();
   const editPage = findByTestId(view.tree, 'provider-add-dialog');
@@ -706,12 +711,14 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
     t('settings.editTitle'),
   );
   assert.ok(textContent(editPage).includes(t('settings.customEndpointMembersHint', { count: 2 })));
+  findByTestId(view.tree, 'provider-next-model').props.onClick();
+  view.rerender();
   findByTestId(view.tree, 'provider-save-btn').props.onClick();
   await flushMicrotasks();
   view.rerender();
   assert.equal(savedPayloads.length, 1);
-  assert.equal(findByTestId(view.tree, 'provider-add-dialog'), null, '保存编辑后应返回提供商列表');
-  assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
+  assert.equal(findByTestId(view.tree, 'provider-add-dialog'), null, '保存编辑后应返回提供方详情');
+  assert.ok(findByTestId(view.tree, 'provider-row-models-fn'));
 
   // 3. 查看模型 -> 全屏页面 + 搜索过滤 + 系统返回退回列表
   findByTestId(view.tree, 'provider-row-models-fn').props.onClick();
@@ -742,6 +749,8 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   modelsBack();
   view.rerender();
   assert.equal(findByTestId(view.tree, 'provider-models-page'), null);
+  nestedBackCalls.at(-1)();
+  view.rerender();
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
   view.unmount();
 
@@ -799,7 +808,7 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
       actions: makeActions(),
     }),
   );
-  assert.ok(desktopProvidersHtml.includes('aria-haspopup="dialog"'));
+  assert.ok(desktopProvidersHtml.includes('data-testid="provider-manage-fn"'));
 
   const desktopCreateHtml = renderToStaticMarkup(
     React.createElement(CreateProjectDialog, {

@@ -1223,6 +1223,7 @@ gatewayPluginUpdateService = createGatewayPluginUpdateService({
   onStateChange: () => render(), showToast, t,
 });
 const settingsDataService = createSettingsDataService({
+  openBotChat,
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewaySlot: (gw) => multiGateway.runtime.getSlot(gw),
   getGatewayUrlForGateway: (gw) => multiGateway.coordinator.getGatewayUrl(gw),
