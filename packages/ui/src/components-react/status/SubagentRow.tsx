@@ -9,6 +9,7 @@
 import * as React from 'react';
 import {
   CheckCircle2,
+  ChevronRight,
   Circle,
   Clock,
   Loader2,
@@ -98,6 +99,7 @@ export function SubagentRow({
           title={rowTooltip}
         >
           {innerContent}
+          <ChevronRight className="status-row__chevron" size={14} aria-hidden="true" />
         </button>
       ) : (
         <div className="status-row__main status-row__main--readonly" title={rowTooltip}>

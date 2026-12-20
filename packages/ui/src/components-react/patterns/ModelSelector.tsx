@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Check, ChevronsUpDown, Search, X } from 'lucide-react';
+import { Check, ChevronsUpDown, Layers, Search, X } from 'lucide-react';
 import { resolveProviderVendorId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
@@ -8,6 +8,7 @@ import { describeModelVendorIcon, describeVendorIcon, type VendorIconDescriptor 
 import { presentModel, type ModelPresentation } from '../../lib/modelPresentation.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
+import { Select } from '../primitives/Select.js';
 import { Input } from '../primitives/Input.js';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../primitives/Menu.js';
 
@@ -128,8 +129,15 @@ export function ProviderVendorIcon({
     label: providerName || providerSlug,
     size,
   });
+  if (suppressBadge && icon.variant === 'badge') {
+    return <Layers size={size} className={className} aria-hidden="true" />;
+  }
   return <VendorIconView icon={icon} className={className} suppressBadge={suppressBadge} title={title} />;
 }
+
+export const modelOptionState = (selected: boolean): string => selected
+  ? 'bg-card-active ring-1 ring-inset ring-primary-border focus:bg-card-active'
+  : 'hover:bg-card-hover';
 
 /** 一行模型：图标 + 可读名 + 可选副标签 + 选中勾选，供设置/浮层/切换弹窗全端共用。 */
 export function ModelOptionRow({
@@ -139,6 +147,7 @@ export function ModelOptionRow({
   selected,
   pending,
   meta,
+  grouped = false,
   iconSize = 15,
   size = 'compact',
 }: {
@@ -149,6 +158,7 @@ export function ModelOptionRow({
   pending?: boolean;
   meta?: string;
   iconSize?: number;
+  grouped?: boolean;
   size?: 'compact' | 'comfortable';
 }): React.ReactElement {
   const view: ModelPresentation = presentModel(modelId, providerName);
@@ -156,12 +166,12 @@ export function ModelOptionRow({
   return (
     <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <ModelVendorIcon modelId={modelId} providerName={providerName} size={iconSize} />
+        {!grouped ? <ModelVendorIcon modelId={modelId} providerName={providerName} size={iconSize} /> : null}
         <span
           className={cn(
             'min-w-0 flex-1 truncate text-foreground',
             nameClass,
-            selected && 'font-semibold',
+            selected && 'text-info font-semibold',
           )}
         >
           {view.name}
@@ -178,7 +188,7 @@ export function ModelOptionRow({
             </span>
           ) : null}
           {pending || selected ? (
-            <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" strokeWidth={2} />
+            <Check aria-hidden="true" className="size-4 shrink-0 text-info" strokeWidth={2.5} />
           ) : null}
         </span>
       ) : null}
@@ -199,6 +209,32 @@ export interface ModelSearchBarProps {
 }
 
 /** 统一内陷式模型搜索栏（供所有模型选择下拉与弹框复用）。 */
+export function ModelProviderFilter({ providers, value, onChange }: {
+  providers: readonly { id: string; label: string }[];
+  value: string | null;
+  onChange: (provider: string | null) => void;
+}): React.ReactElement {
+  const all = t('dock.allProviders');
+  return (
+    <Select
+      data-testid="model-provider-filter"
+      size="sm"
+      fit="auto"
+      align="end"
+      variant="ghost"
+      className="max-w-32 gap-1 px-0"
+      contentClassName="model-provider-menu w-56"
+      ariaLabel={all}
+      value={value ?? ''}
+      groups={[{ label: '', options: [
+        { value: '', label: all },
+        ...providers.map(({ id, label }) => ({ value: id, label })),
+      ] }]}
+      onChange={next => onChange(next || null)}
+    />
+  );
+}
+
 export function ModelSearchBar({
   value,
   onChange,
@@ -217,7 +253,7 @@ export function ModelSearchBar({
         'flex items-center gap-2 px-3',
         isMobile
           ? 'rounded-card border border-border bg-input focus-within:border-border-strong focus-within:ring-1 focus-within:ring-ring/30'
-          : 'rounded-panel surface-inset',
+          : 'rounded-card border border-border bg-input focus-within:border-ring',
       )}
       onKeyDown={onKeyDown}
     >
@@ -705,7 +741,7 @@ export function ModelSelector({
                           }}
                           className={cn(
                             'flex min-h-12 w-full items-center gap-2 rounded-card px-3 text-left transition-colors',
-                            active ? 'bg-card-active' : 'hover:bg-card-hover',
+                            modelOptionState(active),
                           )}
                         >
                           <ModelOptionRow
@@ -739,25 +775,24 @@ export function ModelSelector({
       }}
     >
       <MenuTrigger asChild>{triggerNode}</MenuTrigger>
-      <MenuContent align="start" className="z-menu w-96 p-2">
-        {railItems.length > 0 && !needle ? (
-          <div className="pb-2">
-            <HorizontalSourceRail
-              items={railItems}
-              activeId={effectiveGroupId}
-              onSelect={(id) => setActiveGroupId(id)}
-              density="desktop"
-              ariaLabel={ariaLabel}
-            />
-          </div>
-        ) : null}
+      <MenuContent align="start" className="z-menu w-96 border-border-strong p-2">
         <div
           className="pb-2"
           onKeyDown={(event) => handleModelSearchKeyDown(event, { closeMenu: () => setOpen(false) })}
         >
           {searchBar}
         </div>
-        <div className="flex max-h-64 flex-col gap-1 overflow-y-auto scrollbar-thin">
+        {railItems.length > 0 && !needle ? (
+          <div className="mb-1 flex items-center justify-between border-b border-border">
+            <span className="text-aux font-medium">{t('dock.allModels')}</span>
+            <ModelProviderFilter
+              providers={railItems.slice(1)}
+              value={effectiveGroupId === 'all' ? null : effectiveGroupId}
+              onChange={id => setActiveGroupId(id ?? 'all')}
+            />
+          </div>
+        ) : null}
+        <div className="flex max-h-80 flex-col overflow-y-auto scrollbar-thin">
           {filteredGroups.length === 0 ? (
             <p className="px-3 py-4 text-center text-caption text-muted-foreground">
               {t('settings.providerModelSearchEmpty')}
@@ -774,13 +809,14 @@ export function ModelSelector({
                 {group.models.map((modelId) => (
                   <MenuItem
                     key={`${group.id}:${modelId}`}
-                    className="min-h-10 rounded-panel px-2"
+                    className={cn('model-group-option rounded-card px-2', filteredGroups.length > 1 && 'pl-8', modelOptionState(modelId === value))}
                     onSelect={() => onChange(modelId, group.id)}
                   >
                     <ModelOptionRow
                       modelId={modelId}
                       providerName={group.label}
                       selected={modelId === value}
+                      grouped={filteredGroups.length > 1}
                     />
                   </MenuItem>
                 ))}

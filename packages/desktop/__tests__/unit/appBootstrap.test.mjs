@@ -182,7 +182,8 @@ test('AppBootstrap: RIGHT_RAIL_WIDTH 默认 640px，restoreRailWidths 与双击�
 
     // 状态栏 / 子Agent 独立变量与夹取边界验证
     assert.equal(STATUS_RAIL_WIDTH.min, 264);
-    assert.equal(STATUS_RAIL_WIDTH.defaultValue, 288);
+    assert.equal(STATUS_RAIL_WIDTH.defaultValue, 352);
+    assert.equal(clampStatusRailWidth('288'), 288);
     assert.equal(clampStatusRailWidth('120'), 264);
     assert.equal(clampStatusRailWidth('900'), 400);
     assert.equal(SUBAGENT_RAIL_WIDTH.min, 360);
@@ -196,8 +197,8 @@ test('AppBootstrap: RIGHT_RAIL_WIDTH 默认 640px，restoreRailWidths 与双击�
     globalThis.document.getElementById = (id) =>
       id === 'flux-inspector-pod' ? { dataset: { podMode: 'status' } } : null;
     handle.ondblclick({ stopPropagation() {} });
-    assert.equal(rootProps.get('--rail-w-status'), '288px');
-    assert.equal(store.get('hermes_flux_rail_w_status'), '288');
+    assert.equal(rootProps.get('--rail-w-status'), '352px');
+    assert.equal(store.get('hermes_flux_rail_w_status'), '352');
 
     globalThis.document.getElementById = (id) =>
       id === 'flux-inspector-pod' ? { dataset: { podMode: 'subagent' } } : null;

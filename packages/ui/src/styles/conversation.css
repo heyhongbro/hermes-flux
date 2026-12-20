@@ -1169,6 +1169,23 @@ details[open] > summary > .tool-row__expand {
   line-height: 1.35;
 }
 
+.conv-markdown.skill-document {
+  font-size: calc(var(--fs-body) + 2px);
+  line-height: 1.65;
+}
+
+.conv-markdown.skill-document > :first-child {
+  margin-top: 12px;
+}
+
+.conv-markdown.skill-document h1 {
+  font-size: var(--fs-hero);
+}
+
+.conv-markdown.skill-document h2 {
+  font-size: var(--fs-title);
+}
+
 .conv-markdown h1,
 .assistant-content.prose-block h1 {
   font-size: 1.15em;
@@ -2355,40 +2372,33 @@ details[open] > summary > .tool-row__expand {
   font-size: var(--fs-caption, 11px);
 }
 
-/*
- * 模型下拉外壳：向上弹出，宽幅 460px 充分舒展模型名与能力标签，搜索固定头部，列表独立滚动。
- * 【防范的历史坑】外壳不得 `overflow: hidden` —— 思考级联要挂到面板左右外侧。
- * 【规则】描边与输入舱同源（--border），浮层高度由 --shadow-window 表达；
- *   宽度用 min(460px, calc(100vw - 64px)) 兼顾桌面舒展与窄屏不左溢。
- */
-.model-dropdown-menu {
+/* 不透明浮层保证文本对比度。模型列表单独滚动，思考深度固定在列表外。 */
+.model-dropdown-menu,
+.composer-popper {
   position: absolute;
-  right: 0;
   bottom: calc(100% + 8px);
-  z-index: 200;
-  width: min(460px, calc(100vw - 64px));
-  max-width: calc(100vw - 24px);
   box-sizing: border-box;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius-window) + 4px);
+  border-radius: var(--radius-window);
   background: var(--popover);
-  box-shadow:
-    0 24px 60px -14px color-mix(in oklab, var(--background) 82%, transparent),
-    var(--shadow-window),
-    var(--specular-line);
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  box-shadow: var(--shadow-window), var(--specular-line);
   user-select: none;
 }
 
-[data-theme="jade-white"] .model-dropdown-menu,
-[data-appearance="light"] .model-dropdown-menu {
-  background: var(--popover);
-  box-shadow:
-    0 20px 48px -14px color-mix(in srgb, var(--foreground) 12%, transparent),
-    0 4px 12px color-mix(in srgb, var(--foreground) 5%, transparent),
-    var(--specular-line);
+.model-group-option {
+  min-height: 34px;
+}
+
+.model-group-option[aria-selected="true"] {
+  background: color-mix(in srgb, var(--info) 13%, var(--popover));
+}
+
+.model-dropdown-menu {
+  right: 0;
+  z-index: 200;
+  width: min(390px, calc(100vw - 64px));
+  max-width: calc(100vw - 24px);
 }
 
 /* 全端统一顶部可横滑源轨：支持滚轮转横滑、指针拖拽与动态左右渐隐遮罩 */
@@ -2482,9 +2492,9 @@ details[open] > summary > .tool-row__expand {
 
 .model-source-rail__pill.is-active,
 .model-source-rail__scroll > .model-dropdown__tab.is-active {
-  border-color: var(--foreground);
-  background: var(--foreground);
-  color: var(--background);
+  border-color: var(--primary-border);
+  background: var(--card-active);
+  color: var(--info);
   font-weight: 600;
 }
 
@@ -2499,8 +2509,8 @@ details[open] > summary > .tool-row__expand {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 12px 8px;
+  position: relative;
   color: var(--muted-foreground);
 }
 
@@ -2511,28 +2521,16 @@ details[open] > summary > .tool-row__expand {
   gap: 8px;
   min-width: 0;
   height: 32px;
-  padding: 0 11px;
-  border-radius: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   background: var(--input);
-  background: color-mix(in srgb, var(--background) 58%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--background) 40%, transparent);
   color: var(--muted-foreground);
-  transition: background 120ms ease;
-}
-
-[data-theme="jade-white"] .model-dropdown__search-box,
-[data-appearance="light"] .model-dropdown__search-box {
-  background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
-  box-shadow: none;
+  transition: border-color 120ms ease;
 }
 
 .model-dropdown__search-box:focus-within {
-  background: color-mix(in srgb, var(--background) 72%, transparent);
-}
-
-[data-theme="jade-white"] .model-dropdown__search-box:focus-within,
-[data-appearance="light"] .model-dropdown__search-box:focus-within {
-  background: color-mix(in srgb, var(--card-active) 46%, var(--popover));
+  border-color: var(--ring);
 }
 
 .model-dropdown__search-box:focus-within > svg {
@@ -2556,75 +2554,51 @@ details[open] > summary > .tool-row__expand {
   color: var(--muted-foreground);
 }
 
-.model-dropdown__tabs {
-  display: inline-flex;
+.model-dropdown__tabs,
+.model-dropdown__views {
+  display: flex;
   align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding: 3px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--background) 58%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--background) 38%, transparent);
-  flex-shrink: 0;
+  gap: 16px;
 }
 
-[data-theme="jade-white"] .model-dropdown__tabs,
-[data-appearance="light"] .model-dropdown__tabs {
-  background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
-  box-shadow: none;
+.model-dropdown__tabs {
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
 }
 
 .model-dropdown__tab {
-  height: 26px;
-  padding: 0 9px;
-  border: none;
-  border-radius: 7px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted-foreground);
-  font-family: var(--font-sans);
-  font-size: var(--fs-caption, 11px);
-  font-weight: 500;
+  font-size: var(--fs-aux);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.model-dropdown__tab:hover {
+.model-dropdown__tab:hover,
+.model-dropdown__tab.is-active {
   color: var(--foreground);
 }
 
 .model-dropdown__tab.is-active {
-  background: var(--card);
-  color: var(--foreground);
-  box-shadow: var(--shadow-card);
+  border-bottom-color: var(--info);
 }
 
 .model-dropdown__refresh {
-  display: inline-grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: none;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--background) 58%, transparent);
-  color: var(--muted-foreground);
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  position: absolute;
+  right: 16px;
 }
 
-[data-theme="jade-white"] .model-dropdown__refresh,
-[data-appearance="light"] .model-dropdown__refresh {
-  background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
-}
-
-.model-dropdown__refresh:hover {
-  background: var(--card-hover);
-  color: var(--foreground);
+.model-dropdown__search-box {
+  padding-right: 36px;
 }
 
 .model-dropdown__list {
-  max-height: min(300px, 44vh);
+  max-height: clamp(80px, 100dvh - 382px, 312px);
   padding: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2632,8 +2606,8 @@ details[open] > summary > .tool-row__expand {
 
 .model-dropdown__reasoning-wrap {
   position: relative;
-  padding: 8px 12px 10px;
-  border-top: 1px solid var(--border-subtle);
+  padding: 8px 16px 10px;
+  border-top: 1px solid var(--border);
 }
 
 /* ==========================================================================
@@ -2655,10 +2629,18 @@ details[open] > summary > .tool-row__expand {
   gap: 8px;
 }
 
+.reasoning-scrub__value {
+  flex-shrink: 0;
+  color: var(--info);
+  font-size: var(--fs-aux);
+  font-weight: 600;
+}
+
 .reasoning-scrub__title {
-  font-size: var(--fs-caption, 11px);
-  font-weight: 500;
-  color: var(--muted-foreground);
+  flex-shrink: 0;
+  font-size: var(--fs-aux);
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 .reasoning-scrub__hint {
@@ -2694,6 +2676,7 @@ details[open] > summary > .tool-row__expand {
 }
 
 .reasoning-scrub__core {
+  order: 1;
   position: relative;
   z-index: 2;
   flex-shrink: 0;
@@ -2732,6 +2715,7 @@ details[open] > summary > .tool-row__expand {
 }
 
 .reasoning-scrub__stop {
+  transform: translateX(-50%);
   position: absolute;
   top: 0;
   padding: 0;
@@ -2746,29 +2730,11 @@ details[open] > summary > .tool-row__expand {
   transition: color 140ms ease;
 }
 
-/* 5 档文字坐标严格对齐轨道 0% / 25% / 50% / 75% / 100% 刻度，消除 Repeat(5, 1fr) 的 30%/70% 偏移 */
-.reasoning-scrub__stop:nth-child(1) {
-  left: 0;
+.reasoning-scrub__stop:first-child {
   transform: translateX(0);
 }
 
-.reasoning-scrub__stop:nth-child(2) {
-  left: 25%;
-  transform: translateX(-50%);
-}
-
-.reasoning-scrub__stop:nth-child(3) {
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.reasoning-scrub__stop:nth-child(4) {
-  left: 75%;
-  transform: translateX(-50%);
-}
-
-.reasoning-scrub__stop:nth-child(5) {
-  left: 100%;
+.reasoning-scrub__stop:last-child {
   transform: translateX(-100%);
 }
 
@@ -2777,7 +2743,7 @@ details[open] > summary > .tool-row__expand {
 }
 
 .reasoning-scrub__stop.is-active {
-  color: var(--foreground);
+  color: var(--info);
   font-weight: 600;
 }
 
@@ -2877,6 +2843,30 @@ details[open] > summary > .tool-row__expand {
   transition: transform 140ms ease, box-shadow 160ms ease;
 }
 
+.reasoning-scrub[data-track-style="solid"] {
+  gap: 2px;
+}
+
+.reasoning-scrub[data-track-style="solid"] .reasoning-scrub__hairline {
+  height: 8px;
+  border-color: var(--border-strong);
+  background: var(--border);
+  box-shadow: none;
+}
+
+.reasoning-scrub[data-track-style="solid"] .reasoning-scrub__tick,
+.reasoning-scrub[data-track-style="solid"] .reasoning-scrub__fill::after {
+  display: none;
+}
+
+.reasoning-scrub[data-track-style="solid"] .reasoning-scrub__fill,
+.reasoning-scrub[data-track-style="solid"] .reasoning-scrub__needle {
+  border: none;
+  background: var(--info);
+  box-shadow: none;
+  animation: none;
+}
+
 .reasoning-scrub__track.is-dragging .reasoning-scrub__needle {
   transform: translate(-50%, -50%) scale(1.16);
 }
@@ -2893,7 +2883,8 @@ details[open] > summary > .tool-row__expand {
   height: 18px;
   padding: 0 5px;
   border-radius: var(--radius-inner);
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  border: 1px solid var(--border-strong);
+  background: transparent;
   color: var(--secondary-foreground);
   font-family: var(--font-mono);
   font-size: var(--fs-micro, 10px);
@@ -3105,55 +3096,21 @@ details[open] > summary > .tool-row__expand {
   color: var(--foreground);
 }
 
-/*
- * / 与 @ 浮层：共用一套行高、内距、底部键盘提示。
- * 【规则】命令名与文件名一律主前景色（深色白字、浅色黑字），不进 accent 蓝。
- * 【规则】外壳描边与输入舱同一条发丝线（--border），不抬到 --border-strong：
- *   浮层级靠 --shadow-window 表达，边框抬重会让浅色下出现「一圈更黑的灰框」。
- */
-/* ==========================================================================
-   12. 斜杠命令 (/) 与智能引用 (@) 补全浮层
-   设计意图(Why)：对标现代极客终端与 IDE 补全体验（参考现代极客浮层视觉），
-   弹窗拓宽至 580px 充分舒展，命令名与说明紧凑衔接（不再两端分散被截断），
-   单行采用 34px 高度与 6px 圆角高亮胶囊，字体排版对比清晰。
-   【规则】外壳描边与输入舱同一条发丝线（--border），不抬到 --border-strong：
-     浮层级靠 --shadow-window 表达，边框抬重会让浅色下出现「一圈更黑的灰框」。
-   ========================================================================== */
+/* / 与 @ 的候选项采用两行布局，列表可滚动，快捷键保留在底部。 */
 .composer-popper {
-  position: absolute;
-  bottom: calc(100% + 8px);
+  container: composer-menu / inline-size;
   left: 12px;
   z-index: 100;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius-window) + 4px);
-  background: var(--popover);
-  background: color-mix(in oklab, var(--popover) 82%, transparent);
-  box-shadow:
-    0 24px 60px -14px color-mix(in oklab, var(--background) 82%, transparent),
-    var(--shadow-window),
-    var(--specular-line);
-  user-select: none;
-  backdrop-filter: blur(20px) saturate(165%);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
-}
-
-[data-theme="jade-white"] .composer-popper,
-[data-appearance="light"] .composer-popper {
-  background: color-mix(in srgb, var(--popover) 95%, transparent);
-  box-shadow:
-    0 20px 48px -14px color-mix(in srgb, var(--foreground) 12%, transparent),
-    0 4px 12px color-mix(in srgb, var(--foreground) 5%, transparent),
-    var(--specular-line);
 }
 
 .composer-slash-popper,
 .composer-mention-popper {
-  width: min(560px, calc(100% - 24px));
+  width: min(460px, calc(100% - 24px));
   max-width: calc(100vw - 32px);
 }
 
 .composer-popper__head {
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3168,13 +3125,16 @@ details[open] > summary > .tool-row__expand {
 }
 
 .composer-popper__head-title {
+  color: var(--foreground);
+  font-weight: 600;
+  font-size: var(--fs-aux);
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
 .composer-popper__prefix {
-  color: var(--foreground);
+  color: var(--info);
   font-family: var(--font-mono);
   font-weight: 600;
 }
@@ -3194,7 +3154,7 @@ details[open] > summary > .tool-row__expand {
  *   下作为 Firefox 兜底（严禁用 `@supports not selector(::-webkit-scrollbar)`，Chromium 下为真）。
  */
 .composer-popper__list {
-  max-height: 288px;
+  max-height: min(324px, 44vh);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px;
@@ -3272,40 +3232,23 @@ details[open] > summary > .tool-row__expand {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 46px;
-  padding: 7px 10px;
-  border-radius: 10px;
+  min-height: 52px;
+  padding: 6px 10px;
+  border-radius: var(--radius-card);
   color: var(--foreground);
   font-family: var(--font-sans);
   cursor: pointer;
-  transition: background 110ms ease, color 110ms ease;
-}
-
-.composer-popper__row + .composer-popper__row {
-  margin-top: 2px;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 .composer-popper__row:hover {
   background: var(--card-hover);
 }
 
+.composer-popper__list:not(:has(.is-active)) .composer-popper__row:first-child,
 .composer-popper__row.is-active {
-  background: var(--card-active);
-}
-
-[data-theme="jade-white"] .composer-popper__row:hover,
-[data-appearance="light"] .composer-popper__row:hover {
-  background: color-mix(in srgb, var(--card-active) 18%, var(--popover));
-}
-
-[data-theme="jade-white"] .composer-popper__row.is-active,
-[data-appearance="light"] .composer-popper__row.is-active {
-  background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
-}
-
-[data-theme="jade-white"] .composer-popper__row.is-active .composer-popper__glyph,
-[data-appearance="light"] .composer-popper__row.is-active .composer-popper__glyph {
-  background: var(--card);
+  background: color-mix(in srgb, var(--info) 13%, var(--popover));
+  box-shadow: inset 0 0 0 1px var(--primary-border);
 }
 
 .composer-popper__glyph {
@@ -3313,32 +3256,29 @@ details[open] > summary > .tool-row__expand {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--background) 56%, transparent);
-  color: var(--secondary-foreground);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--info) 12%, var(--card));
+  color: var(--info);
 }
 
-[data-theme="jade-white"] .composer-popper__glyph,
-[data-appearance="light"] .composer-popper__glyph {
-  background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
+.mention-item-option:not([data-type="file"]) .composer-popper__glyph {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--success) 12%, var(--card));
+  color: var(--success);
 }
 
-.composer-popper__row.is-active .composer-popper__glyph {
-  color: var(--foreground);
+.composer-popper__skill {
+  border: 1px solid var(--border);
+  padding: 2px 6px;
+  border-radius: var(--radius-inner);
+  color: var(--muted-foreground);
+  font-size: var(--fs-caption);
 }
 
-.composer-popper__avatar {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-panel);
-  background: transparent;
-  color: var(--secondary-foreground);
-  font-size: var(--fs-caption, 11px);
-  font-weight: 600;
+.composer-popper__enter-hint {
+  color: var(--info);
 }
 
 .composer-popper__body {
@@ -3354,7 +3294,7 @@ details[open] > summary > .tool-row__expand {
   text-overflow: ellipsis;
   color: var(--foreground);
   font-family: var(--font-sans);
-  font-size: var(--fs-aux, 12px);
+  font-size: var(--fs-body);
   font-weight: 500;
   line-height: 1.3;
   white-space: nowrap;
@@ -3374,7 +3314,7 @@ details[open] > summary > .tool-row__expand {
   white-space: nowrap;
   color: var(--muted-foreground);
   font-family: var(--font-sans);
-  font-size: var(--fs-caption, 11px);
+  font-size: var(--fs-aux);
   line-height: 1.35;
 }
 
@@ -3388,12 +3328,14 @@ details[open] > summary > .tool-row__expand {
   transition: opacity 100ms ease;
 }
 
+.composer-popper__list:not(:has(.is-active)) .composer-popper__row:first-child .composer-popper__enter-hint,
 .composer-popper__row:hover .composer-popper__enter-hint,
 .composer-popper__row.is-active .composer-popper__enter-hint {
   opacity: 1;
 }
 
 .composer-popper__foot {
+  min-height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3415,6 +3357,29 @@ details[open] > summary > .tool-row__expand {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+@container composer-menu (max-width: 300px) {
+  .composer-popper__foot {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .composer-popper__hints {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .composer-popper__hint-item,
+  .composer-popper__enter {
+    gap: 2px;
+  }
+
+  .composer-popper__row {
+    gap: 6px;
+    padding-inline: 6px;
+  }
 }
 
 /* ==========================================================================
@@ -4343,17 +4308,14 @@ details[open] > summary > .tool-row__expand {
   transition: background 80ms ease, color 80ms ease;
 }
 
-/*
- * 选中行：实底 + 主前景色，不用 accent。
- * 【防范的历史坑】浅色低对比强调色曾导致12px 文字压白底只有约 2.6:1；
- *   而且浮层里的命令名/文件名一律主前景色，模型行用蓝色会与整套语言冲突。
- */
 .model-option.active {
-  background: var(--card-active);
+  background: color-mix(in srgb, var(--info) 13%, var(--popover));
+  box-shadow: inset 0 0 0 1px var(--primary-border);
 }
 
 .model-option.active .model-option__name {
-  font-weight: 600;
+  color: var(--info);
+  font-weight: 500;
 }
 
 .model-option:not(.active):not(.is-locked):hover,
@@ -4363,20 +4325,8 @@ details[open] > summary > .tool-row__expand {
 }
 
 .model-option:not(.is-locked):focus-visible {
-  background: var(--card-hover);
-  outline: none;
-}
-
-[data-theme="jade-white"] .model-option:not(.active):not(.is-locked):hover,
-[data-appearance="light"] .model-option:not(.active):not(.is-locked):hover,
-[data-theme="jade-white"] .model-option:not(.is-locked):focus-visible,
-[data-appearance="light"] .model-option:not(.is-locked):focus-visible {
-  background: color-mix(in srgb, var(--card-active) 18%, var(--popover));
-}
-
-[data-theme="jade-white"] .model-option.active,
-[data-appearance="light"] .model-option.active {
-  background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
 }
 
 [data-theme="jade-white"] .model-option.active .model-option__icon-well,
@@ -4387,12 +4337,12 @@ details[open] > summary > .tool-row__expand {
 /*
  * 模型选择器的行内骨架。
  * 【规则】模板只输出语义类名，行高/内距/字阶/省略策略全部在这里定义一次：
- *   与斜杠/@ 补全浮层对齐 34px 行高 + 6px 胶囊圆角 + 10px 左右内距，消除两套浮层视觉割裂。
+ *   模型行保留能力标记和收藏操作，键盘选中状态与命令浮层一致。
  */
 .model-picker-section + .model-picker-section,
 .model-picker-section + .model-provider-group,
 .model-provider-group + .model-provider-group {
-  margin-top: 8px;
+  margin-top: 0;
 }
 
 .model-picker-section__head {
@@ -4430,15 +4380,24 @@ details[open] > summary > .tool-row__expand {
   user-select: none;
 }
 
-.model-provider-group-header__line {
+.model-provider-group-header__title {
   flex: 1;
-  min-width: 16px;
-  height: 1px;
-  background: var(--border-subtle);
+}
+
+.model-provider-group-header[data-collapsed="false"]:not(:hover):not(:focus-visible) .provider-accordion-arrow {
+  visibility: hidden;
+}
+
+.model-provider-items .model-option__icon-well {
+  display: none;
+}
+
+.model-provider-items .model-option {
+  padding-left: 30px;
 }
 
 .model-provider-items {
-  margin-top: 4px;
+  margin-top: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -4447,7 +4406,7 @@ details[open] > summary > .tool-row__expand {
 .model-picker-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
 }
 
 .model-provider-group-header__title {
@@ -4476,8 +4435,8 @@ details[open] > summary > .tool-row__expand {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 40px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 4px 10px;
   border-radius: var(--radius-card, 6px);
   color: var(--foreground);
   font-size: var(--fs-aux, 12px);
@@ -4515,15 +4474,16 @@ details[open] > summary > .tool-row__expand {
 }
 
 .model-option__fav {
+  order: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--radius-inner, 4px);
   color: var(--muted-foreground);
-  opacity: 0.3;
+  opacity: 1;
   cursor: pointer;
   transition: opacity 120ms ease, color 120ms ease, background 120ms ease;
 }
@@ -4540,7 +4500,7 @@ details[open] > summary > .tool-row__expand {
 
 .model-option__fav.is-on {
   opacity: 1;
-  color: var(--foreground);
+  color: var(--warning);
 }
 
 .model-option__check-slot {
@@ -4604,7 +4564,7 @@ details[open] > summary > .tool-row__expand {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--foreground);
+  color: var(--info);
 }
 
 

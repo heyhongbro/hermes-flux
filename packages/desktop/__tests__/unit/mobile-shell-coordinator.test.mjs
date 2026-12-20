@@ -456,6 +456,7 @@ test('MobileShellCoordinator 全部动作回调与 Bot 终身工位删除物理�
           providerName: 'CPA Gateway',
           name: 'Gemini 3 Flash',
           displayName: 'Gemini 3 Flash',
+          capabilities: { reasoning: true, reasoning_efforts: ['medium'] },
           unavailable: false,
         },
         {
@@ -478,6 +479,7 @@ test('MobileShellCoordinator 全部动作回调与 Bot 终身工位删除物理�
       providerName: 'CPA Gateway',
       name: 'Gemini 3 Flash',
       displayName: 'Gemini 3 Flash',
+      reasoningEfforts: ['medium'],
       unavailable: false,
     },
     {

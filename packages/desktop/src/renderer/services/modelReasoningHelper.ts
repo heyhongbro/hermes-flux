@@ -20,7 +20,9 @@ export const GATEWAY_REASONING_EFFORT_MAP: Readonly<Record<string, string>> = {
   none: 'off',
   off: 'off',
   low: 'low',
-  medium: 'high',
+  minimal: 'minimal',
+  medium: 'medium',
+  xhigh: 'xhigh',
   high: 'high',
   max: 'max',
 };
@@ -34,8 +36,7 @@ export function findModelCatalogEntry(
   const cleanModel = model.trim();
   if (!cleanModel || !Array.isArray(catalog)) return undefined;
   if (provider) {
-    const exact = catalog.find((e) => e.id === cleanModel && e.providerSlug === provider);
-    if (exact) return exact;
+    return catalog.find((e) => e.id === cleanModel && e.providerSlug === provider);
   }
   return catalog.find((e) => e.id === cleanModel);
 }
@@ -51,7 +52,8 @@ export function resolveSwitchModelReasoning(
   savedReasoning: AppState['reasoningLevel'] | undefined;
   nextReasoning: AppState['reasoningLevel'];
 } {
-  const catalogEntry = findModelCatalogEntry(state.modelCatalog, model, provider);
+  const catalogEntry = findModelCatalogEntry(state.modelCatalog, model, provider || state.currentProvider)
+    ?? (!provider ? findModelCatalogEntry(state.modelCatalog, model) : undefined);
   const effectiveProvider = provider || catalogEntry?.providerSlug || state.currentProvider;
   const capability = resolveModelReasoningCapability(catalogEntry);
   const reasoningKey = buildModelReasoningKey(effectiveProvider, model);

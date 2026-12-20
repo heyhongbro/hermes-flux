@@ -1,14 +1,14 @@
 import * as React from 'react';
+import { AtSign, BookOpen, Bot, CornerDownLeft, FileText, Slash, Terminal } from 'lucide-react';
 import { t } from '../../i18n/index.js';
-import { normalizeReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
+import { resolveEffectiveReasoningLevel } from '../../lib/reasoningDepthScrubber.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { ReasoningDepthBar } from '../primitives/ReasoningDepthBar.js';
-import { ModelVendorIcon, ProviderVendorIcon, VendorIcon } from '../patterns/ModelSelector.js';
+import { ModelProviderFilter, ModelVendorIcon, ProviderVendorIcon, VendorIcon } from '../patterns/ModelSelector.js';
 import {
   APPROVAL_MODES,
   formatContextLength,
-  mountHorizontalSourceRailDom,
   normalizeApprovalMode,
   reasoningLevelLabel,
   resolveComposerPrimaryAction,
@@ -358,15 +358,27 @@ export function DockComposerBadges({ badges }: { badges?: ComposerBadgeItem[] })
   );
 }
 
+function PickerHints(): React.ReactElement {
+  return (
+    <div className="composer-popper__foot">
+      <div className="composer-popper__hints">
+        <span className="composer-popper__hint-item"><kbd className="composer-kbd">↑</kbd><kbd className="composer-kbd">↓</kbd> {t('dock.popperNavigate')}</span>
+        <span className="composer-popper__enter"><kbd className="composer-kbd">Enter</kbd> {t('dock.popperSelect')}</span>
+      </div>
+      <span className="composer-popper__hint-item"><kbd className="composer-kbd">Esc</kbd> {t('dock.popperClose')}</span>
+    </div>
+  );
+}
+
 export function DockSlashPopper({ items, open = false }: { items?: SlashCommandOption[]; open?: boolean }): React.ReactElement | null {
   if (!open || !items || items.length === 0) return null;
   return (
     <div className="composer-slash-popper composer-popper">
       <div className="composer-popper__head">
         <span className="composer-popper__head-title">
-          <span className="composer-popper__prefix" aria-hidden="true">/</span> {t('dock.slashHeader')}
+          <span className="composer-popper__prefix" aria-hidden="true"><Slash size={16} /></span> {t('dock.slashHeader')}
         </span>
-        <span className="composer-popper__count">{items.length}</span>
+        <span className="composer-popper__count">{t('dock.matchCount', { count: String(items.length) })}</span>
       </div>
       <div className="composer-popper__list">
         {items.map((cmd, idx) => (
@@ -380,39 +392,18 @@ export function DockSlashPopper({ items, open = false }: { items?: SlashCommandO
             tabIndex={0}
           >
             <span className={`composer-popper__glyph${cmd.isSkill ? ' is-skill' : ''}`} aria-hidden="true">
-              {cmd.isSkill ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
-                </svg>
-              ) : (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" aria-hidden="true">
-                  <path d="M15 4 9 20" />
-                </svg>
-              )}
+              {cmd.isSkill ? <BookOpen size={16} /> : <Terminal size={16} />}
             </span>
             <span className="composer-popper__body">
               <span className="composer-popper__name">{cmd.name}</span>
               {cmd.description ? <span className="composer-popper__desc">{cmd.description}</span> : null}
             </span>
-            <kbd className="composer-kbd composer-popper__enter-hint" aria-hidden="true">↵</kbd>
+            {cmd.isSkill ? <span className="composer-popper__skill">{t('dock.skillLabel')}</span> : null}
+            <CornerDownLeft size={14} className="composer-popper__enter-hint" aria-hidden="true" />
           </div>
         ))}
       </div>
-      <div className="composer-popper__foot">
-        <div className="composer-popper__hints">
-          <span className="composer-popper__hint-item"><kbd className="composer-kbd">↑↓</kbd> {t('dock.popperNavigate')}</span>
-          <span className="composer-popper__enter">
-            <kbd className="composer-kbd">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M20 5v6a2 2 0 0 1-2 2H5" />
-                <path d="m9 9-4 4 4 4" />
-              </svg>
-            </kbd>{' '}
-            {t('dock.popperSelect')}
-          </span>
-        </div>
-        <span className="composer-popper__hint-item"><kbd className="composer-kbd">Esc</kbd> {t('dock.popperClose')}</span>
-      </div>
+      <PickerHints />
     </div>
   );
 }
@@ -423,9 +414,9 @@ export function DockMentionPopper({ items, open = false }: { items?: MentionRefe
     <div className="composer-mention-popper composer-popper">
       <div className="composer-popper__head">
         <span className="composer-popper__head-title">
-          <span className="composer-popper__prefix" aria-hidden="true">@</span> {t('dock.mentionHeader')}
+          <span className="composer-popper__prefix" aria-hidden="true"><AtSign size={16} /></span> {t('dock.mentionHeader')}
         </span>
-        <span className="composer-popper__count">{items.length}</span>
+        <span className="composer-popper__count">{t('dock.matchCount', { count: String(items.length) })}</span>
       </div>
       <div className="composer-popper__list">
         {items.map((m, idx) => {
@@ -440,7 +431,7 @@ export function DockMentionPopper({ items, open = false }: { items?: MentionRefe
               tabIndex={0}
             >
               <span className="composer-popper__glyph" aria-hidden="true">
-                {isFile ? <FileGlyph /> : <span className="composer-popper__avatar">{m.name.slice(0, 1)}</span>}
+                {isFile ? <FileText size={16} /> : <Bot size={16} />}
               </span>
               <span className="composer-popper__body">
                 <span className="composer-popper__name">{m.name}</span>
@@ -450,108 +441,48 @@ export function DockMentionPopper({ items, open = false }: { items?: MentionRefe
                   </span>
                 ) : null}
               </span>
-              <kbd className="composer-kbd composer-popper__enter-hint" aria-hidden="true">↵</kbd>
+              <CornerDownLeft size={14} className="composer-popper__enter-hint" aria-hidden="true" />
             </div>
           );
         })}
       </div>
-      <div className="composer-popper__foot">
-        <div className="composer-popper__hints">
-          <span className="composer-popper__hint-item"><kbd className="composer-kbd">↑↓</kbd> {t('dock.popperNavigate')}</span>
-          <span className="composer-popper__enter">
-            <kbd className="composer-kbd">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M20 5v6a2 2 0 0 1-2 2H5" />
-                <path d="m9 9-4 4 4 4" />
-              </svg>
-            </kbd>{' '}
-            {t('dock.popperSelect')}
-          </span>
-        </div>
-        <span className="composer-popper__hint-item"><kbd className="composer-kbd">Esc</kbd> {t('dock.popperClose')}</span>
-      </div>
+      <PickerHints />
     </div>
   );
 }
 
 export function DockModelSourceRail({ props }: { props: InputDockProps }): React.ReactElement {
   const allDetails = resolveModelPickerRows(props);
-  const favorites = new Set(props.favoriteModels || []);
-  const recents = props.recentModels || [];
-  const favCount = allDetails.filter((d) => favorites.has(d.id)).length;
-  const recentCount = recents.filter((id) => allDetails.some((d) => d.id === id)).length;
-
-  const providerBuckets: Array<{ slug: string; name: string; count: number }> = [];
-  const seen = new Map<string, { slug: string; name: string; count: number }>();
+  const providers = new Map<string, string>();
   for (const row of allDetails) {
     const slug = row.provider || 'OTHER';
-    let bucket = seen.get(slug);
-    if (!bucket) {
-      bucket = { slug, name: row.providerName || slug, count: 0 };
-      seen.set(slug, bucket);
-      providerBuckets.push(bucket);
-    }
-    bucket.count += 1;
+    providers.set(slug, row.providerName || slug);
   }
-
-  const activeTab = props.modelFilterTab ?? 'all';
-  const activeProvider = activeTab === 'all' ? (props.modelProviderFilter ?? null) : null;
-  const allActive = activeTab === 'all' && !activeProvider;
-
+  const activeTab = props.modelSearchQuery?.trim() ? 'all' : (props.modelFilterTab ?? 'all');
+  const tabs = [
+    ['all', t('dock.allModels')], ['fav', t('dock.favorites')], ['recent', t('dock.recents')],
+  ] as const;
   return (
-    <div className="model-source-rail">
-      <div className="model-source-rail__scroll" role="tablist" aria-label={t('dock.selectModel')}>
-        <button
-          type="button"
-          className={`model-dropdown__tab${allActive ? ' is-active' : ''}`}
-          data-model-tab="all"
-          role="tab"
-          aria-selected={allActive}
-        >
-          <span>{t('dock.allModels')}</span>
-          <span className="model-source-rail__count">{allDetails.length}</span>
-        </button>
-        <button
-          type="button"
-          className={`model-dropdown__tab${activeTab === 'fav' ? ' is-active' : ''}`}
-          data-model-tab="fav"
-          role="tab"
-          aria-selected={activeTab === 'fav'}
-        >
-          <span>{t('dock.favorites')}</span>
-          <span className="model-source-rail__count">{favCount}</span>
-        </button>
-        <button
-          type="button"
-          className={`model-dropdown__tab${activeTab === 'recent' ? ' is-active' : ''}`}
-          data-model-tab="recent"
-          role="tab"
-          aria-selected={activeTab === 'recent'}
-        >
-          <span>{t('dock.recents')}</span>
-          <span className="model-source-rail__count">{recentCount}</span>
-        </button>
-        {providerBuckets.length > 1
-          ? providerBuckets.map((b) => {
-              const isActive = activeProvider === b.slug;
-              return (
-                <button
-                  key={b.slug}
-                  type="button"
-                  className={`model-source-rail__pill${isActive ? ' is-active' : ''}`}
-                  data-provider-filter={b.slug}
-                  aria-pressed={isActive}
-                >
-                  <ProviderVendorIcon providerSlug={b.slug} providerName={b.name} size={12} className="" suppressBadge />
-                  <span>{b.name}</span>
-                  <span className="model-source-rail__count">{b.count}</span>
-                </button>
-              );
-            })
-          : null}
+    <div className="model-dropdown__tabs">
+      <div className="model-dropdown__views" role="tablist" aria-label={t('dock.selectModel')}>
+        {tabs.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`model-dropdown__tab${activeTab === key ? ' is-active' : ''}`}
+            data-model-tab={key}
+            role="tab"
+            aria-selected={activeTab === key}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      <div className="model-source-rail__fade model-source-rail__fade--left" aria-hidden="true" />
-      <div className="model-source-rail__fade model-source-rail__fade--right" aria-hidden="true" />
+      <ModelProviderFilter
+        providers={Array.from(providers, ([id, label]) => ({ id, label }))}
+        value={props.modelProviderFilter ?? null}
+        onChange={provider => props.onProviderFilterChange?.(provider)}
+      />
     </div>
   );
 }
@@ -564,13 +495,15 @@ function ModelBadge({ text, variant }: { text: string; variant: 'model-option__b
 function ModelItemRow({
   item,
   selectedModel,
+  currentProvider,
   isFav,
 }: {
   item: ModelPickerRow;
   selectedModel: string;
+  currentProvider?: string;
   isFav: boolean;
 }): React.ReactElement {
-  const isSelected = item.id === selectedModel;
+  const isSelected = item.id === selectedModel && (!currentProvider || item.provider === currentProvider);
   const contextBadge = item.contextLength ? formatContextLength(item.contextLength) : '';
   const locked = Boolean(item.unavailable);
   const lockHint = locked ? (item.providerWarning || t('dock.modelUnavailable')) : item.id;
@@ -627,10 +560,11 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
   const favorites = new Set(props.favoriteModels || []);
   const recents = props.recentModels || [];
   const activeTab = query ? 'all' : (props.modelFilterTab ?? 'all');
-  const providerFilter = !query && activeTab === 'all' ? (props.modelProviderFilter || null) : null;
+  const providerFilter = props.modelProviderFilter || null;
   const collapsedSet = query || providerFilter ? new Set<string>() : new Set(props.collapsedProviders || []);
 
   const filtered = allDetails.filter((d) => {
+    if (providerFilter && (d.provider || 'OTHER') !== providerFilter) return false;
     if (query) {
       return (
         d.id.toLowerCase().includes(query) ||
@@ -638,9 +572,6 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
         d.provider.toLowerCase().includes(query) ||
         d.providerName.toLowerCase().includes(query)
       );
-    }
-    if (providerFilter) {
-      return (d.provider || 'OTHER') === providerFilter;
     }
     return true;
   });
@@ -652,16 +583,16 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
     providerGroups[p].push(d);
   }
 
-  const favoriteItems = allDetails.filter((d) => favorites.has(d.id));
+  const favoriteItems = filtered.filter((d) => favorites.has(d.id));
   const recentItems = recents
-    .map((rId) => allDetails.find((d) => d.id === rId))
+    .map((rId) => filtered.find((d) => d.id === rId))
     .filter((d): d is NonNullable<typeof d> => Boolean(d));
 
   if (activeTab === 'fav') {
     return favoriteItems.length > 0 ? (
       <div className="model-picker-section" role="group" aria-label={t('dock.favorites')}>
         {favoriteItems.map((item) => (
-          <ModelItemRow key={`fav-tab-${item.provider}-${item.id}`} item={item} selectedModel={props.selectedModel} isFav />
+          <ModelItemRow key={`fav-tab-${item.provider}-${item.id}`} item={item} selectedModel={props.selectedModel} currentProvider={props.currentProvider} isFav />
         ))}
       </div>
     ) : (
@@ -676,7 +607,7 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
           <ModelItemRow
             key={`recent-tab-${item.provider}-${item.id}`}
             item={item}
-            selectedModel={props.selectedModel}
+            selectedModel={props.selectedModel} currentProvider={props.currentProvider}
             isFav={favorites.has(item.id)}
           />
         ))}
@@ -688,47 +619,11 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
 
   return (
     <>
-      {!query && favoriteItems.length > 0 ? (
-        <div className="model-picker-section" role="group" aria-label={t('dock.favorites')}>
-          <div className="model-picker-section__head">
-            <span className="model-picker-section__icon" aria-hidden="true">
-              <StarGlyph filled />
-            </span>
-            <span>{t('dock.favorites')}</span>
-          </div>
-          {favoriteItems.map((item) => (
-            <ModelItemRow key={`fav-${item.provider}-${item.id}`} item={item} selectedModel={props.selectedModel} isFav />
-          ))}
-        </div>
-      ) : null}
-
-      {!query && recentItems.length > 0 ? (
-        <div className="model-picker-section" role="group" aria-label={t('dock.recents')}>
-          <div className="model-picker-section__head">
-            <span className="model-picker-section__icon" aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 7v5l3 2" />
-              </svg>
-            </span>
-            <span>{t('dock.recents')}</span>
-          </div>
-          {recentItems.map((item) => (
-            <ModelItemRow
-              key={`recent-${item.provider}-${item.id}`}
-              item={item}
-              selectedModel={props.selectedModel}
-              isFav={favorites.has(item.id)}
-            />
-          ))}
-        </div>
-      ) : null}
-
       {Object.keys(providerGroups).length > 0 ? (
         Object.entries(providerGroups).map(([providerSlug, models]) => {
           const displayName = models[0]?.providerName || providerSlug;
           const isCollapsed = collapsedSet.has(providerSlug);
-          const searchForcedOpen = Boolean(query);
+          const searchForcedOpen = Boolean(query || providerFilter);
           return (
             <div key={providerSlug} className="model-provider-group" data-provider={providerSlug}>
               <div
@@ -742,11 +637,9 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
                 aria-disabled={searchForcedOpen}
               >
                 <span className="model-provider-group-header__title">
-                  <ProviderVendorIcon providerSlug={providerSlug} providerName={displayName} size={13} className="" suppressBadge />
+                  <ProviderVendorIcon providerSlug={providerSlug} providerName={displayName} size={13} suppressBadge />
                   <span>{displayName}</span>
-                  <span className="model-provider-group-header__count">({models.length})</span>
                 </span>
-                <span className="model-provider-group-header__line" aria-hidden="true" />
                 <span className="provider-accordion-arrow" aria-hidden="true">
                   {isCollapsed ? (
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -769,7 +662,7 @@ export function DockModelPickerTree({ props }: { props: InputDockProps }): React
                   <ModelItemRow
                     key={`${providerSlug}-${item.id}`}
                     item={item}
-                    selectedModel={props.selectedModel}
+                    selectedModel={props.selectedModel} currentProvider={props.currentProvider}
                     isFav={favorites.has(item.id)}
                   />
                 ))}
@@ -799,8 +692,8 @@ export function InputDock(props: InputDockProps): React.ReactElement {
   const phase: ComposerPhase = isStreaming ? 'running' : 'idle';
   const primary = resolveComposerPrimaryAction(phase);
   const approval = normalizeApprovalMode(props.approvalMode);
-  const levelLabel = reasoningLevelLabel(normalizeReasoningScrubLevel(props.reasoningLevel));
   const capability = resolveDockModelCapability(props);
+  const levelLabel = reasoningLevelLabel(resolveEffectiveReasoningLevel(props.reasoningLevel, capability));
   const modelLabel = resolveDockModelLabel(props);
   const selectedRow = props.selectedModel
     ? (() => {
@@ -819,7 +712,6 @@ export function InputDock(props: InputDockProps): React.ReactElement {
 
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
-  const railMountRef = React.useRef<HTMLDivElement | null>(null);
   const [localHasDraft, setLocalHasDraft] = React.useState(false);
 
   React.useEffect(() => {
@@ -841,12 +733,6 @@ export function InputDock(props: InputDockProps): React.ReactElement {
       el.value = '';
     }
   }, [props.modelSearchQuery, modelMenuOpen]);
-
-  React.useEffect(() => {
-    const mount = railMountRef.current;
-    if (!mount) return;
-    mountHorizontalSourceRailDom(mount.querySelector<HTMLElement>('.model-source-rail'));
-  });
 
   const onCommittedRef = React.useRef(props.onCommitted);
   onCommittedRef.current = props.onCommitted;
@@ -1016,10 +902,6 @@ export function InputDock(props: InputDockProps): React.ReactElement {
                 role="listbox"
                 aria-label={t('dock.selectModel')}
               >
-                <div ref={railMountRef} id="model-source-rail-mount">
-                  <DockModelSourceRail props={props} />
-                </div>
-
                 <div className="model-dropdown__search">
                   <div className="model-dropdown__search-box">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -1054,6 +936,9 @@ export function InputDock(props: InputDockProps): React.ReactElement {
                   </Button>
                 </div>
 
+                <div id="model-source-rail-mount">
+                  <DockModelSourceRail props={props} />
+                </div>
                 <div id="model-picker-scroll-list" className="model-dropdown__list" role="listbox" aria-label={t('dock.selectModel')}>
                   <DockModelPickerTree props={props} />
                 </div>
@@ -1061,9 +946,11 @@ export function InputDock(props: InputDockProps): React.ReactElement {
                 <div className="model-dropdown__reasoning-wrap">
                   <ReasoningDepthBar
                     id="dock-reasoning-scrubber"
+                    trackStyle="solid"
                     active={modelMenuOpen}
                     className="model-dropdown__reasoning"
                     level={props.reasoningLevel}
+                    efforts={capability.efforts}
                     supported={capability.supported}
                     canDisable={capability.canDisable}
                     onChange={props.onSelectReasoningLevel ?? noopScrubChange}

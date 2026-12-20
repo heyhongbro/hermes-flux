@@ -267,6 +267,7 @@ test('模型选择器接线 - 图标替换 emoji', async (t) => {
     // `cpa` 判不出厂商：标题右侧已经写着 cpa，左侧不再补一个 C 方块
     assert.ok(html.includes('model-provider-group-header'), '分组结构必须存在');
     const headerSection = html.slice(html.indexOf('model-provider-group-header'), html.indexOf('model-provider-items'));
+    assert.match(headerSection, /lucide-layers/, '自定义提供方使用通用图标对齐分组标题');
     assert.ok(!headerSection.includes('vendor-icon--badge'), '分组标题不得出现首字母冗余徽标');
   });
 

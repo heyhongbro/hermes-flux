@@ -3,10 +3,11 @@
  */
 
 import * as React from 'react';
-import { Brain, ChevronDown, ChevronRight, CircleDashed, Database, Network } from 'lucide-react';
+import { Activity, Brain, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { isSyntheticSubagentId, type SubagentTaskState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
+import { Button } from '../primitives/Button.js';
 import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 import { ContextBreakdownDrawer } from './ContextBreakdownDrawer.js';
 import { SubagentRow } from './SubagentRow.js';
@@ -19,6 +20,16 @@ import {
 import type { RightPodActions, RightPodSnapshot } from './types.js';
 
 const DEFAULT_VISIBLE_ROWS = 3;
+
+function exactTokens(tokens: number): string {
+  return String(Math.round(tokens)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function taskSubtitle(task: SubagentTaskState, description?: string): string | undefined {
+  const tokens = (task.tokensInput ?? 0) + (task.tokensOutput ?? 0);
+  if (!tokens) return description;
+  return [description, formatTokenShort(tokens)].filter(Boolean).join(' · ');
+}
 
 function sortSubagentTasks(subagents: readonly SubagentTaskState[]): {
   active: SubagentTaskState[];
@@ -116,11 +127,17 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
   return (
     <RightInspectorShell
       height="auto"
-      headerMode="custom"
+      title={t('statusPod.heading')}
+      leadingIcon={<Activity size={16} aria-hidden="true" />}
+      actions={(
+        <Button variant="ghost" size="icon-xs" aria-label={t('statusPod.close')} onClick={actions.onClose}>
+          <X size={16} aria-hidden="true" />
+        </Button>
+      )}
       data-testid="session-status-panel"
       className="status-pod-window"
-      bodyClassName="flex flex-col gap-1"
-      customHeader={(
+      bodyClassName="flex flex-col"
+    >
       <header className="sp-section status-zone status-zone--top" data-mode={snapshot.conversationMode}>
         <div className="sp-env-row sp-env-row--agent" data-testid="status-agent-row">
           <span
@@ -197,8 +214,6 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
           </div>
         ) : null}
       </header>
-      )}
-    >
 
       {/* 中区：单行子 Agent 列表或群聊成员活跃列表 */}
       <section
@@ -259,14 +274,11 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
               onClick={() => setSubagentsExpanded((prev) => !prev)}
             >
               <div className="sp-sub-head-left">
-                <span className="sp-env-icon" aria-hidden="true">
-                  <Network size={14} strokeWidth={1.8} />
-                </span>
                 <span>{t('statusPod.subagentsHeading')}</span>
               </div>
               <div className="sp-sub-head-right">
                 {active.length + terminal.length > 0 ? (
-                  <span className="sp-sub-count">{active.length + terminal.length}</span>
+                  <span className="sp-sub-count">{t('statusPod.subagentsSummaryBadge', { active: String(active.length), total: String(totalSubagents) })}</span>
                 ) : null}
                 <svg
                   className="sp-sub-chevron"
@@ -295,7 +307,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
                     <div className="status-row-list">
                       {active.map((task) => {
                         const meta = statusMetaForLifecycle(task.lifecycleStatus);
-                        const subtitle = task.currentActionText || task.lastTool || undefined;
+                        const subtitle = taskSubtitle(task, task.currentActionText || task.lastTool);
                         return (
                           <SubagentRow
                             key={task.subagentId}
@@ -318,7 +330,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
 
                       {visibleTerminal.map((task) => {
                         const meta = statusMetaForLifecycle(task.lifecycleStatus);
-                        const subtitle = task.error || task.summary || task.lastTool || undefined;
+                        const subtitle = taskSubtitle(task, task.error || task.summary || task.lastTool);
                         return (
                           <SubagentRow
                             key={task.subagentId}
@@ -356,12 +368,30 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
         )}
       </section>
 
-      {/* 下区（仅非群聊）：紧凑单行上下文条（点击展开构成明细） */}
+      {/* 下区（仅非群聊）：会话用量与可展开的上下文构成 */}
       {!isGroupRoom ? (
         <footer className="sp-section sp-section--bottom status-zone status-zone--bottom" data-testid="status-usage-zone">
           {scope?.usageError ? <div className="status-inline-warn">{scope.usageError}</div> : null}
 
-          {ctxUsed !== null && ctxMax !== null && ctxMax > 0 ? (
+          {usage ? (
+            <div className="sp-usage" data-testid="status-usage-strip">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-body font-semibold">{t('statusPod.usage')}</h2>
+                <span className="text-caption text-muted-foreground">{t('statusPod.currentSession')}</span>
+              </div>
+              <dl className="sp-usage-strip">
+                <div><dt>{t('statusPod.inputTokens')}</dt><dd title={String(usage.input)}>{formatTokenShort(usage.input)}</dd></div>
+                <div><dt>{t('statusPod.outputTokens')}</dt><dd title={String(usage.output)}>{formatTokenShort(usage.output)}</dd></div>
+                {usage.cacheHitPct !== null && Number.isFinite(usage.cacheHitPct) ? (
+                  <div data-testid="status-cache-row">
+                    <dt>{t('statusPod.cacheHit')}</dt><dd>{Math.round(usage.cacheHitPct)}%</dd>
+                  </div>
+                ) : null}
+              </dl>
+            </div>
+          ) : null}
+
+          {usage && ctxUsed !== null && ctxMax !== null && ctxMax > 0 ? (
             <button
               type="button"
               className="sp-ctx-trigger"
@@ -372,23 +402,20 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
             >
               <div className="sp-ctx-head">
                 <span className="sp-ctx-title">
-                  <span className="sp-env-icon" aria-hidden="true">
-                    <CircleDashed size={14} strokeWidth={1.8} className="sp-ctx-icon" />
-                  </span>
                   <span className="sp-ctx-label">{t('statusPod.contextWindow')}</span>
-                </span>
-                <span className="sp-ctx-meta">
-                  <span className="sp-ctx-pct" data-testid="status-context-percent">{clampedPct}%</span>
-                  <span className="sp-ctx-nums" data-testid="status-context-readout">
-                    {formatTokenShort(ctxUsed)} / {formatTokenShort(ctxMax)}
-                  </span>
                   <ChevronDown
-                    size={12}
+                    size={14}
                     strokeWidth={2}
                     className="sp-ctx-chevron"
                     data-expanded={breakdownOpen ? 'true' : undefined}
                     aria-hidden="true"
                   />
+                </span>
+                <span className="sp-ctx-meta">
+                  <span className="sp-ctx-nums" data-testid="status-context-readout">
+                    {exactTokens(ctxUsed)} / {exactTokens(ctxMax)}
+                  </span>
+                  <span className="sp-ctx-pct" data-testid="status-context-percent">{clampedPct}%</span>
                 </span>
               </div>
 
@@ -410,6 +437,10 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
                   />
                 ) : null}
               </div>
+              <div className="sp-ctx-foot">
+                <span>{t('statusPod.compressionsCount', { count: String(usage.compressions) })}</span>
+                {thresholdPct !== null ? <span>{t('statusPod.thresholdLabel', { pct: String(Math.round(thresholdPct)) })}</span> : null}
+              </div>
             </button>
           ) : (
             <div
@@ -420,18 +451,6 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
               {scope?.isLazy ? t('statusPod.contextLazySleeping') : t('statusPod.contextUnavailable')}
             </div>
           )}
-
-          {typeof usage?.cacheHitPct === 'number' && Number.isFinite(usage.cacheHitPct) ? (
-            <div className="sp-cache-row" data-testid="status-cache-row">
-              <span className="sp-ctx-title">
-                <span className="sp-env-icon" aria-hidden="true">
-                  <Database size={14} strokeWidth={1.8} className="sp-ctx-icon" />
-                </span>
-                <span className="sp-ctx-label">{t('statusPod.cacheShort')}</span>
-              </span>
-              <span className="sp-ctx-pct">{Math.round(usage.cacheHitPct)}%</span>
-            </div>
-          ) : null}
 
           {breakdownOpen && scope ? (
             <ContextBreakdownDrawer

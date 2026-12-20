@@ -90,7 +90,7 @@ test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Po
     assert.ok(openHtml.includes('packages/core/src/rpc.ts'), '包含文件项');
     assert.ok(openHtml.includes('架构师王工'), '包含 Agent 项');
     assert.ok(openHtml.includes('composer-popper__glyph'), '文件项走矢量图标');
-    assert.ok(openHtml.includes('composer-popper__avatar'), 'Agent 项走首字母头像');
+    assert.ok(openHtml.includes('lucide-bot'), 'Agent 项显示 BOT 图标');
 
     assert.equal(renderMentionPopper(items, false), '');
   });

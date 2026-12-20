@@ -821,6 +821,7 @@ export interface MobileModelPickerItem {
   contextLabel?: string;
   reasoningSupported: boolean;
   reasoningCanDisable: boolean;
+  reasoningEfforts?: readonly string[];
 }
 
 export type SwipeLockAxis = 'none' | 'horizontal' | 'vertical';
@@ -977,6 +978,7 @@ export function buildMobileModelPickerItems(
     contextLength?: number;
     reasoningSupported?: boolean;
     reasoningCanDisable?: boolean;
+    reasoningEfforts?: readonly string[];
   }>,
   selectedModel: string,
   currentProvider?: string,
@@ -1012,6 +1014,7 @@ export function buildMobileModelPickerItems(
       contextLabel,
       reasoningSupported: detail.reasoningSupported !== false,
       reasoningCanDisable: detail.reasoningCanDisable !== false,
+      ...(detail.reasoningEfforts ? { reasoningEfforts: detail.reasoningEfforts } : {}),
     });
   }
 

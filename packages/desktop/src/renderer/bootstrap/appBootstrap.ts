@@ -47,7 +47,7 @@ import {
 
 export const LEFT_RAIL_WIDTH = { min: 264, max: 480, defaultValue: 264 } as const;
 export const RIGHT_RAIL_WIDTH = { min: 380, defaultValue: 640 } as const;
-export const STATUS_RAIL_WIDTH = { min: 264, max: 400, defaultValue: 288 } as const;
+export const STATUS_RAIL_WIDTH = { min: 264, max: 400, defaultValue: 352 } as const;
 export const SUBAGENT_RAIL_WIDTH = { min: 360, max: 560, defaultValue: 420 } as const;
 export const INSPECTOR_TREE_WIDTH = { min: 200, max: 520, defaultValue: 280 } as const;
 export const INSPECTOR_TREE_STORAGE_KEY = 'hermes_flux_inspector_tree_w';

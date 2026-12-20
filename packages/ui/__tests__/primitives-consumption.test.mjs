@@ -54,6 +54,7 @@ const CONSUMPTION = {
       'components-react/patterns/ModalShell.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/patterns/RightInspectorShell.tsx',
+      'components-react/status/SessionStatusPanel.tsx',
       'components-react/inspector/ArtifactsPane.tsx',
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/UpdatePanel.tsx',
@@ -170,6 +171,7 @@ const CONSUMPTION = {
   Select: {
     state: 'consumed',
     consumers: [
+      'components-react/patterns/ModelSelector.tsx',
       'components-react/NewChatDialog.tsx',
       'components-react/patterns/BotSelector.tsx',
       'components-react/patterns/GatewaySwitcher.tsx',

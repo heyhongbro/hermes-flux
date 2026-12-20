@@ -52,6 +52,7 @@ export interface MobileModelOption {
   contextLength?: number;
   reasoningSupported?: boolean;
   reasoningCanDisable?: boolean;
+  reasoningEfforts?: readonly string[];
 }
 
 export interface MobileInspectorReaderItem {

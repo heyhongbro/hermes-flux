@@ -748,7 +748,7 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   })()`);
 
   assert.equal(statusGeom.podMode, 'status');
-  assert.ok(Math.abs(statusGeom.podRect.width - 288) <= 4, `状态栏默认宽度应为 ~288px，实测 ${statusGeom.podRect.width}`);
+  assert.ok(Math.abs(statusGeom.podRect.width - 352) <= 4, `状态栏默认宽度应为 ~352px，实测 ${statusGeom.podRect.width}`);
   assert.ok(
     statusGeom.winRect.height < statusGeom.podRect.height - 40,
     `状态卡片必须按内容自适应高度不得占满全屏留黑洞：window=${statusGeom.winRect.height}, pod=${statusGeom.podRect.height}`,

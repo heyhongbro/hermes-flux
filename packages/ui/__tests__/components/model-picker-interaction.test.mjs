@@ -5,13 +5,8 @@
  *   1. provider 分组必须能真正折叠/展开：DOM 要带可被宿主读取的状态（`data-collapsed` / `aria-expanded`），
  *      且折叠只影响该分组自身；
  *   2. 搜索必须无视折叠——否则命中的模型被折叠起来，用户会以为「搜不到」；
- *   3. 「思考等级」已从输入舱 footer 下沉为模型行右侧的二级级联：footer 不得再残留入口，
- *      级联面板必须完整列出等级并标出当前值；
- *   4. 每行要有二级菜单的可发现性提示。
- *
- * 【为什么这些断言必须存在】
- *   折叠与级联都由桌面端事件绑定驱动，UI 只产出字符串。字符串漏了 `data-provider`
- *   或 `aria-expanded`，点击就静默失效——不报错、不破图，只能靠断言锁住。
+ *   3. 思考深度固定在模型列表下方，按模型能力显示档位，显示值与当前选择一致。
+ *   4. 搜索、收藏与提供方切换保留宿主事件绑定所需的语义标记。
  */
 
 import test from 'node:test';
@@ -131,11 +126,24 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
     assert.ok(!html.includes('id="model-reasoning-cascade"'), '悬空侧边二级级联必须已由底部推拉条取代');
   });
 
-  await t.test('推拉区完整列出五档并标出当前值', () => {
+  await t.test('只展示当前提供商支持的档位，禁用关闭并清除失效选项', () => {
+    const modelCatalog = ['a', 'b'].map(providerSlug => ({
+      ...CATALOG[0], providerSlug, capabilities: { reasoning: true, can_disable_reasoning: false,
+        reasoning_efforts: providerSlug === 'a' ? ['high'] : ['xhigh', 'medium', 'minimal', 'medium', 'unknown'] },
+    }));
+    const html = renderInputDock({ ...baseProps, selectedModel: CATALOG[0].id, currentProvider: 'b', modelCatalog, modelMenuOpen: true, reasoningLevel: 'high' });
+    assert.deepEqual([...html.matchAll(/class="reasoning-scrub__stop(?: is-active)?" data-level="([^"]+)"/g)].map(m => m[1]), ['none', 'default', 'minimal', 'medium', 'xhigh']);
+    assert.match(html, /aria-valuemin="1" aria-valuemax="4" aria-valuenow="1"/);
+    assert.match(html, /disabled="" class="reasoning-scrub__stop" data-level="none"/);
+  });
+
+  await t.test('推拉区完整列出通用档位并标出当前值', () => {
     const html = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: 'max' });
     assert.ok(html.includes('id="dock-reasoning-scrubber"'), '思考深度推拉区必须挂在模型下拉底部');
     assert.ok(html.includes('role="slider"'), '推拉轨道必须声明 slider 角色');
-    for (const level of ['none', 'default', 'low', 'high', 'max']) {
+    assert.match(html, /id="model-picker-scroll-list"[\s\S]*class="model-dropdown__reasoning-wrap"[\s\S]*id="dock-reasoning-scrubber"/);
+    assert.match(html, /class="reasoning-scrub__value"[^>]*>(最高|Max)</);
+    for (const level of ['none', 'default', 'low', 'medium', 'high', 'max']) {
       assert.ok(html.includes(`data-level="${level}"`), `缺少等级 ${level}`);
     }
     const activeStop = html.match(/class="reasoning-scrub__stop is-active"[^>]*data-level="([^"]+)"/);
@@ -182,7 +190,7 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
     const css = fs.readFileSync(new URL('../../src/styles/conversation.css', import.meta.url), 'utf8');
     // 【规则】选中行用实底 + 主前景色，不用 accent：ayu-light 的 accent 压白底只有 2.6:1，
     //   且浮层里命令名/文件名一律主前景色，模型行用蓝色会与整套语言冲突。
-    assert.match(css, /\.model-option\.active\s*\{[^}]*background:\s*var\(--card-active\)/, '选中态底色必须由 CSS 定义');
+    assert.match(css, /\.model-option\.active\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--info\) 13%/, '选中态底色必须由 CSS 定义');
     assert.match(
       css,
       /\.model-option:not\(\.active\):not\(\.is-locked\):hover[\s\S]{0,80}background:\s*var\(--card-hover\)/,
@@ -198,7 +206,7 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
 
     const dock = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, favoriteModels: ['anthropic/claude-opus-5'], recentModels: ['grok-4.20'] });
     assert.ok(dock.includes('role="slider"'), '底部思考深度推拉区必须是 slider');
-    assert.ok(dock.includes('aria-valuemin="0"') && dock.includes('aria-valuemax="4"'), 'slider 必须声明 0..4 范围');
+    assert.ok(dock.includes('aria-valuemin="0"') && dock.includes('aria-valuemax="5"'), 'slider 必须声明 0..5 范围');
     // 【ARIA 树完整性】option 不能悬空，祖先必须是 listbox，分组容器必须是 group
     assert.match(dock, /id="model-picker-scroll-list"[^>]*role="listbox"/, '列表容器必须是 listbox');
     const providerGroups = dock.match(/class="model-provider-items"[^>]*>/g) ?? [];
@@ -206,13 +214,16 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
     providerGroups.forEach((tag, i) => {
       assert.ok(tag.includes('role="group"') && tag.includes('aria-label='), `第 ${i + 1} 个 provider 容器缺 role="group" 或 aria-label`);
     });
-    const sections = dock.match(/class="model-picker-section"[^>]*>/g) ?? [];
-    assert.equal(sections.length, 2, '收藏与最近区必须存在');
-    sections.forEach((tag, i) => {
-      assert.ok(tag.includes('role="group"') && tag.includes('aria-label='), `收藏/最近第 ${i + 1} 区缺 role="group" 或 aria-label`);
-    });
+    assert.equal((dock.match(/class="model-picker-section"/g) ?? []).length, 0, '全部列表按提供方分组，收藏和最近不重复展示');
+    assert.ok(dock.indexOf('id="dock-model-search-input"') < dock.indexOf('data-model-tab="all"'));
+    assert.match(dock, /data-testid="model-provider-filter"/);
+    assert.doesNotMatch(dock, /model-source-rail__pill/);
+    for (const modelFilterTab of ['fav', 'recent']) {
+      const list = renderModelPickerTree({ ...baseProps, modelCatalog: CATALOG, modelFilterTab, favoriteModels: [CATALOG[0].id], recentModels: [CATALOG[0].id] });
+      assert.match(list, /class="model-picker-section" role="group" aria-label=/);
+    }
     const stops = dock.match(/class="reasoning-scrub__stop(?:\s+is-active)?"[^>]*>/g) ?? [];
-    assert.equal(stops.length, 5, '推拉区必须完整输出 5 个可点击档位按钮');
+    assert.equal(stops.length, 6, '推拉区必须完整输出 6 个可点击档位按钮');
   });
 
   await t.test('renderInputDock 的 div 开闭标签必须严格配对（净深度 === 0）', () => {
@@ -268,19 +279,26 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
     );
   });
 
-  await t.test('思考等级历史别名必须归一，五档永不全暗', () => {
+  await t.test('思考等级历史别名必须归一，当前档位始终可见', () => {
     const activeOf = (level) => {
       const html = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: level });
       return [...html.matchAll(/class="reasoning-scrub__stop is-active"[^>]*data-level="([^"]+)"/g)].map((m) => m[1]);
     };
     assert.deepEqual(activeOf('off'), ['none'], 'off 必须归一到 none');
-    assert.deepEqual(activeOf('medium'), ['high'], 'medium 必须归一到 high');
+    assert.deepEqual(activeOf('medium'), ['medium'], 'medium 独立于 high');
     assert.deepEqual(activeOf('none'), ['none']);
     assert.deepEqual(activeOf('max'), ['max']);
-    assert.deepEqual(activeOf(''), ['default'], '空串必须回退 default，不得五档全暗');
+    assert.deepEqual(activeOf(''), ['default'], '空串必须回退 default，不得全部暗淡');
   });
 
-  await t.test('顶部视图胶囊支持全部/收藏/最近筛选与空态兜底', () => {
+  await t.test('下划线标签支持全部/收藏/最近筛选与空态兜底', () => {
+    const providerResults = renderInputDock({
+      ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true,
+      modelFilterTab: 'fav', modelSearchQuery: 'grok', modelProviderFilter: 'xai-oauth',
+    });
+    assert.match(providerResults, /data-model-tab="all"[^>]*aria-selected="true"/);
+    assert.match(providerResults, /data-model="grok-4\.20"/);
+    assert.doesNotMatch(providerResults, /data-model="deepseek-v4\.1-flash"/);
     const dockFav = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, modelFilterTab: 'fav' });
     assert.match(dockFav, /data-model-tab="all"[^>]*aria-selected="false"/);
     assert.match(dockFav, /class="model-dropdown__tab is-active"[^>]*data-model-tab="fav"[^>]*aria-selected="true"/);
@@ -288,10 +306,11 @@ test('思考深度推拉区 - 48px 极简推拉条内嵌于模型下拉底部', 
 
     const dockAll = renderInputDock({ ...baseProps, modelCatalog: CATALOG, modelMenuOpen: true, reasoningLevel: 'max' });
     assert.match(dockAll, /class="model-dropdown__tab is-active"[^>]*data-model-tab="all"[^>]*aria-selected="true"/);
+    assert.match(dockAll, /data-track-style="solid"/);
     assert.match(dockAll, /class="reasoning-scrub__fill"\s+style="width:\s*100%;?"/);
     assert.match(dockAll, /class="reasoning-scrub__needle"\s+style="left:\s*100%;?"/);
-    for (let i = 0; i <= 4; i += 1) {
-      assert.match(dockAll, new RegExp(`data-tick="${i}"[^>]*style="left:\\s*${i * 25}%;?"`));
+    for (let i = 0; i <= 5; i += 1) {
+      assert.match(dockAll, new RegExp(`data-tick="${i}"[^>]*style="left:\\s*${i * 20}%;?"`));
     }
     assert.match(dockAll, /class="reasoning-scrub__stop is-active"[^>]*data-level="max"[^>]*aria-pressed="true"/);
     assert.match(dockAll, /class="reasoning-scrub__stop"[^>]*data-level="none"[^>]*aria-pressed="false"/);

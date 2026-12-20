@@ -13,6 +13,7 @@ import { ModalShell } from '../patterns/ModalShell.js';
 import {
   HorizontalSourceRail,
   ModelOptionRow,
+  modelOptionState,
   ModelSearchBar,
   ProviderVendorIcon,
   type HorizontalSourceRailItem,
@@ -293,7 +294,7 @@ export function SwitchDefaultProviderDialog({
                   className={cn(
                     'flex w-full items-center gap-2 rounded-card px-3 text-left transition-colors disabled:opacity-60',
                     isPage ? 'min-h-11' : 'min-h-10',
-                    active ? 'bg-card-active font-medium text-foreground' : 'hover:bg-card-hover',
+                    modelOptionState(active),
                   )}
                 >
                   <ModelOptionRow

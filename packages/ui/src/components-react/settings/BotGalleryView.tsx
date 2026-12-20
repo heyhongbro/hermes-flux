@@ -73,8 +73,8 @@ export function BotGalleryView({
       <div className="flex items-center gap-3">
         <Input density={density} data-bot-gallery-search="true" aria-label={t('flow.search')}
           placeholder={t('flow.search')} value={query} onChange={event => setQuery(event.target.value)} />
-        {onCreate && <Button type="button" density={density} className="shrink-0 whitespace-nowrap" data-testid="bot-create" onClick={onCreate}>
-          <Plus size={16} />{t('flow.newBot')}
+        {onCreate && <Button type="button" variant="outline" size="xs" density={density} className="shrink-0 whitespace-nowrap" data-testid="bot-create" onClick={onCreate}>
+          <Plus size={14} aria-hidden="true" />{t('flow.newBot')}
         </Button>}
       </div>
       {gateways.length > 1 && (

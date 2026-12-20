@@ -31,6 +31,7 @@ import {
   getMountedReasoningDepthScrubber,
   mountReasoningDepthScrubber,
   mountHorizontalSourceRailDom,
+  normalizeReasoningScrubLevel,
   reasoningLevelLabel,
   renderModelPickerTree,
   renderModelSourceRail,
@@ -869,10 +870,9 @@ export class InputDockController {
    * 应用某个思考等级
    */
   public pickReasoningLevel(item: HTMLElement): void {
-    const LEVELS: ReadonlySet<string> = new Set(['default', 'none', 'low', 'high', 'max']);
     const raw = item.getAttribute('data-level');
-    if (!raw || !LEVELS.has(raw)) return;
-    const level = raw as AppState['reasoningLevel'];
+    const level = normalizeReasoningScrubLevel(raw);
+    if (level !== raw) return;
     this.reasoningScrubberHandle?.setLevel(level);
     if (typeof document !== 'undefined') {
       const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
@@ -922,7 +922,6 @@ export class InputDockController {
         e.stopPropagation();
         if (tab === 'all' || tab === 'fav' || tab === 'recent') {
           this.modelFilterTab = tab;
-          this.modelProviderFilter = null;
           this.updateModelDropdownSubtree();
         }
       };
@@ -1068,7 +1067,8 @@ export class InputDockController {
     if (!state.modelMenuOpen || !target || typeof document === 'undefined') return;
     const dropdown = document.getElementById('dock-model-dropdown');
     const trigger = document.getElementById('dock-model-selector-btn');
-    if (dropdown?.contains(target) || trigger?.contains(target)) return;
+    if (dropdown?.contains(target) || trigger?.contains(target) ||
+        (target as Element).closest?.('.model-provider-menu')) return;
     this.closeModelMenu();
   }
 

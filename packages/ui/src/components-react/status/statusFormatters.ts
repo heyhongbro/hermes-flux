@@ -18,7 +18,7 @@ export function formatTokenShort(tokens: number): string {
     return Number.isInteger(val) ? `${val}M` : `${val.toFixed(1)}M`;
   }
   if (tokens >= 1_000) {
-    const val = Math.round(tokens / 1_000);
+    const val = Math.round(tokens / 100) / 10;
     return `${val}K`;
   }
   return String(Math.round(tokens));

@@ -101,7 +101,7 @@
   /* 拖拽把手唯一几何真值源：左右把手共用同一宽度，杜绝两套实现各写各的。 */
   --geo-resize-handle: 6px;
   --geo-inspector-pod: 410px;
-  --rail-w-status: 288px;
+  --rail-w-status: 352px;
   --rail-w-subagent: 420px;
   --inspector-tree-w: 280px;
   --geo-statusbar: 0px;
@@ -482,7 +482,7 @@ html[data-platform="web"] .titlebar-right {
   --geo-titlebar-right-offset: var(--rail-w-right, 420px);
 }
 .flux-titlebar[data-inspector-collapsed="false"][data-right-pod-mode="status"] {
-  --geo-titlebar-right-offset: var(--rail-w-status, 288px);
+  --geo-titlebar-right-offset: var(--rail-w-status, 352px);
 }
 .flux-titlebar[data-inspector-collapsed="false"][data-right-pod-mode="subagent"] {
   --geo-titlebar-right-offset: var(--rail-w-subagent, 420px);

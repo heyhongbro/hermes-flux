@@ -137,7 +137,8 @@ test('模型选择器交互接线守卫', async (t) => {
       dropdownSource.indexOf('function scheduleHideModelCascade'),
     );
     assert.ok(pickBlock.length > 0, '必须保留 pickReasoningLevel 入口');
-    assert.ok(pickBlock.includes('LEVELS.has(raw)'), 'data-level 必须过白名单再断言类型，禁止裸 as');
+    assert.match(pickBlock, /const level = normalizeReasoningScrubLevel\(raw\);\s*if \(level !== raw\) return;[\s\S]*switchReasoning\(level\)/, '必须先经过共享档位白名单，拒绝归一化后不一致的输入');
+    assert.doesNotMatch(pickBlock, /raw\s+as\b/, '禁止对未经校验的 data-level 直接断言类型');
   });
 
   await t.test('7. 关闭、选模型与 dispose 均须销毁推拉动画句柄防止后台空转', () => {

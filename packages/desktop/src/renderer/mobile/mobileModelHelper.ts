@@ -12,6 +12,7 @@ export function buildMobileSnapshotModelDetails(state: AppState): MobileWorkspac
       displayName: d.displayName,
       unavailable: d.unavailable,
       ...(d.contextLength !== undefined ? { contextLength: d.contextLength } : {}),
+      ...(d.capabilities?.reasoning_efforts ? { reasoningEfforts: d.capabilities.reasoning_efforts } : {}),
       ...(d.capabilities?.reasoning === false ? { reasoningSupported: false } : {}),
       ...(d.capabilities?.can_disable_reasoning === false ? { reasoningCanDisable: false } : {}),
     }));
