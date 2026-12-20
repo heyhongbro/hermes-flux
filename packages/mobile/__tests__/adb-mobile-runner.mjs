@@ -312,13 +312,13 @@ function assertVisibleMobileLocaleCopy(info, expectedDocLang) {
   if (expectedDocLang === 'zh-CN') {
     assert.match(
       info.ctaText,
-      /登录 \/ 注册 Hermes Flux Cloud/,
+      /^通过 Flux Cloud 连接/,
       `Expected Chinese CTA text, got: ${JSON.stringify(info)}`,
     );
   } else {
     assert.match(
       info.ctaText,
-      /Sign in or Register — Flux Cloud/,
+      /^Connect via Flux Cloud/,
       `Expected English CTA text, got: ${JSON.stringify(info)}`,
     );
   }

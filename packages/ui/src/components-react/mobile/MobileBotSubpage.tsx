@@ -1262,7 +1262,9 @@ export function MobileBotWizardSheet({
       />
 
       <div ref={scrollRef} className="m-bot-subpage__scroll">
-        <BotWizardForm settingsSnapshot={settingsSnapshot} settingsActions={settingsActions} density="mobile" />
+        <div className="m-settings-card m-settings-card--form">
+          <BotWizardForm settingsSnapshot={settingsSnapshot} settingsActions={settingsActions} density="mobile" />
+        </div>
       </div>
     </aside>
   );
