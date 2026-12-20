@@ -497,6 +497,8 @@ test('GatewayManageSubpage covers directEndpoints fallback, persist error/throw,
       await flushMicrotasks();
       mounted.rerender();
 
+      findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
+      mounted.rerender();
       // Remove last direct endpoint on a relay gateway -> nextEndpoints becomes [] -> nextPrimaryUrl uses gateway.url (line 185) & routeRes fails (line 220)
       findByTestId(mounted.tree, 'gateway-manage-del-addr-ep1').props.onClick();
       await flushMicrotasks();
@@ -573,6 +575,12 @@ test('GatewayManageSubpage covers directEndpoints fallback, persist error/throw,
       await flushMicrotasks();
       mounted.rerender();
 
+      assert.ok(findByTestId(mounted.tree, 'gateway-add-address-dialog'));
+      modalBack.onBack();
+      mounted.rerender();
+      assert.ok(findByTestId(mounted.tree, 'gateway-manage-add-address-btn'));
+      modalBack.onBack();
+      mounted.rerender();
       // Set default when isDefault is already true (line 404) & fail (line 410) & throw (line 412)
       gw = { ...gw, isDefault: true };
       mounted.rerender();
@@ -788,6 +796,8 @@ test('GatewaySettingsPanel covers focusRequest, mobileShell nestedNav, reauth/re
     assert.equal(scroller.scrollTop, 0);
     assert.ok(findByTestId(mounted.tree, 'gateway-manage-subpage-gw_ts'));
 
+    findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
+    mounted.rerender();
     // Open add-address dialog inside manage -> triggers subModalBack in mobileShell (line 307), then close it via nav onBack
     findByTestId(mounted.tree, 'gateway-manage-add-address-btn').props.onClick();
     mounted.rerender();
@@ -865,6 +875,9 @@ test('GatewaySettingsPanel covers focusRequest, mobileShell nestedNav, reauth/re
     navCalls[navCalls.length - 1].onBack();
     mounted.rerender();
 
+    assert.ok(findByTestId(mounted.tree, 'gateway-add-choice-page'));
+    navCalls.at(-1).onBack();
+    mounted.rerender();
     // Open devices subpage (lines 327, 528) & test onRevokeDevice when onRelayRevokeDevice undefined vs defined
     findByTestId(mounted.tree, 'gateway-open-devices-btn').props.onClick();
     mounted.rerender();

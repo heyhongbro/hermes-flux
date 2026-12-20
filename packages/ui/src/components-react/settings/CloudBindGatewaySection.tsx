@@ -24,6 +24,7 @@ export function maskPreAuthKey(key: string): string {
 
 export interface CloudBindGatewaySectionProps {
   density?: "mobile" | "desktop";
+  showBothMethods?: boolean;
   activeBindingCode: RelayBindingCodeView | null;
   bindingRemainingSec: number;
   codeBusy: boolean;
@@ -58,6 +59,7 @@ export function CloudBindGatewaySection({
   onCopy,
   showOnlineHint,
   density = "desktop",
+  showBothMethods = false,
   hideHeading = false,
   hideGuidance = false,
   pollingHint,
@@ -68,6 +70,7 @@ export function CloudBindGatewaySection({
   );
   const [promptOpen, setPromptOpen] = React.useState(false);
 
+  const codeUnavailable = !activeBindingCode || bindingRemainingSec <= 0 || codeBusy;
   const manualUnixInstall = 'curl -fsSL https://www.hermesflux.com/install-relay.sh | sh';
   const manualWinInstall = 'irm https://www.hermesflux.com/install-relay.ps1 | iex';
   const manualUpCommand = activeBindingCode
@@ -162,8 +165,9 @@ export function CloudBindGatewaySection({
                 <Button density={density}
                   type="button"
                   variant="outline"
-                  size="xs"
+                  size={showBothMethods ? "default" : "xs"}
                   className="shrink-0 whitespace-nowrap"
+                  disabled={codeUnavailable}
                   data-testid="cloud-copy-code-btn"
                   onClick={() => void onCopy('binding-code', activeBindingCode.preAuthKey)}
                 >
@@ -192,7 +196,9 @@ export function CloudBindGatewaySection({
 
         {codeError ? <p className="text-caption text-destructive">{codeError}</p> : null}
 
-        <SegmentedControl density={density}
+        {showBothMethods ? (
+          <h3 className="text-section font-semibold">{t('settings.gatewayMobileAgent')}</h3>
+        ) : <SegmentedControl density={density}
           variant="tabs"
           ariaLabel={t('settings.cloudBindHeading')}
           value={bindTab}
@@ -201,18 +207,20 @@ export function CloudBindGatewaySection({
             { value: 'agent', label: t('settings.cloudBindTabAgent'), icon: <Cloud size={13} /> },
             { value: 'manual', label: t('settings.cloudBindTabManual'), icon: <Terminal size={13} /> },
           ]}
-        />
+        />}
 
-        {bindTab === 'agent' ? (
+        {showBothMethods || bindTab === 'agent' ? (
           <div className="flex flex-col gap-3" data-testid="cloud-bind-tab-agent">
             <div
               className="overflow-hidden rounded-panel border border-border-subtle bg-code/70"
+              data-pairing-guide={showBothMethods || undefined}
               data-testid="cloud-bind-agent-code-card"
             >
               <div className="flex items-center justify-between gap-3 border-b border-border-subtle bg-card/50 px-3 py-2">
                 <button
                   type="button"
                   className="inline-flex min-w-0 flex-1 items-center gap-2 text-left text-caption text-muted-foreground hover:text-foreground"
+                  aria-expanded={promptOpen}
                   onClick={() => setPromptOpen((prev) => !prev)}
                 >
                   <ChevronDown
@@ -224,17 +232,17 @@ export function CloudBindGatewaySection({
                 </button>
                 <Button density={density}
                   type="button"
-                  variant="outline"
-                  size="xs"
+                  variant={showBothMethods ? "default" : "outline"}
+                  size={showBothMethods ? "default" : "xs"}
                   className="hf-press shrink-0 whitespace-nowrap"
-                  disabled={!activeBindingCode}
+                  disabled={codeUnavailable}
                   data-testid="cloud-copy-agent-prompt-btn"
                   onClick={() => void onCopy('agent-prompt', agentPromptText)}
                 >
                   <Copy size={12} aria-hidden="true" />
                   {copiedId === 'agent-prompt'
                     ? t('settings.cloudBindingCodeCopied')
-                    : t('settings.cloudBindAgentCopyBtn')}
+                    : t(showBothMethods ? 'settings.gatewayMobileCopy' : 'settings.cloudBindAgentCopyBtn')}
                 </Button>
               </div>
               <div className="hf-collapse-grid" data-open={promptOpen ? 'true' : 'false'}>
@@ -246,38 +254,42 @@ export function CloudBindGatewaySection({
               </div>
             </div>
           </div>
-        ) : (
+        ) : null}
+        {showBothMethods || bindTab === 'manual' ? (
           <div className="flex flex-col gap-3" data-testid="cloud-bind-tab-manual">
-            <div className="self-start">
-              <SegmentedControl density={density}
+            {showBothMethods && <h3 className="text-section font-semibold">{t('settings.gatewayMobileManual')}</h3>}
+            <div className={showBothMethods ? "min-w-0" : "self-start"}>
+              <SegmentedControl density={density} fullWidth={showBothMethods}
                 variant="compact"
                 ariaLabel={t('settings.cloudBindTabManual')}
                 value={manualOs}
                 onChange={(val) => setManualOs(val as 'unix' | 'win')}
                 options={[
-                  { value: 'unix', label: t('settings.cloudBindOsMacLinux') },
-                  { value: 'win', label: t('settings.cloudBindOsWindows') },
+                  { value: 'unix', label: showBothMethods ? 'macOS/Linux' : t('settings.cloudBindOsMacLinux') },
+                  { value: 'win', label: showBothMethods ? 'Windows' : t('settings.cloudBindOsWindows') },
                 ]}
               />
             </div>
             {manualCommandRows.map((row, idx) => (
               <div
                 key={row.id}
-                className={`flex items-center justify-between gap-2 py-2${idx < manualCommandRows.length - 1 ? ' border-b border-border-subtle' : ''}`}
+                data-pair-command={showBothMethods || undefined}
+                className={`${showBothMethods ? "grid" : "flex justify-between"} items-center gap-2 py-2${idx < manualCommandRows.length - 1 ? ' border-b border-border-subtle' : ''}`}
               >
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className={showBothMethods ? "contents" : "flex min-w-0 flex-1 flex-col gap-1"}>
                   <span className="text-caption text-muted-foreground">{row.label}</span>
                   <code
-                    className={`${row.wrap ? 'break-all' : 'truncate'} font-code text-caption text-foreground`}
+                    className={`${showBothMethods || row.wrap ? 'break-all' : 'truncate'} font-code text-caption text-foreground`}
                   >
-                    {row.command}
+                    {showBothMethods && activeBindingCode ? row.command.replace(activeBindingCode.preAuthKey, maskPreAuthKey(activeBindingCode.preAuthKey)) : row.command}
                   </code>
                 </div>
                 <Button density={density}
                   type="button"
                   variant="ghost"
-                  size="xs"
+                  size={showBothMethods ? "default" : "xs"}
                   className="shrink-0 whitespace-nowrap"
+                  disabled={codeUnavailable && (row.command === manualUpCommand || row.command === manualWinUpCommand)}
                   data-testid={row.testId}
                   onClick={() => void onCopy(row.id, row.command)}
                 >
@@ -287,7 +299,7 @@ export function CloudBindGatewaySection({
               </div>
             ))}
           </div>
-        )}
+        ) : null}
 
         {hideGuidance ? null : (
           <p className="text-caption text-muted-foreground" data-testid="cloud-bind-guidance">

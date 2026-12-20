@@ -457,6 +457,8 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
 
       const createdRealMcpRow = page.locator(`[data-bot-capability-row="${realMcpName}"]`);
       await expect(createdRealMcpRow).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId(`mobile-mcp-detail-${realMcpName}`).click();
+      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
       await createdRealMcpRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
       const realMcpRemove = page.locator('[data-mcp-remove-dialog="true"]');
       await expect(realMcpRemove).toBeVisible({ timeout: 10_000 });

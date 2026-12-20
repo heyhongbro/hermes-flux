@@ -22,6 +22,7 @@
   - Before (Red) / Minimal Proof:
   - After (Green):
   <!-- Flux mobile-responsive (null settings on first render) and settings-flat-layout (missing provider hover) failed in the scoped gate. Null-safe gateway comparison and interactive Surface restored both contracts, 14/14 passed. -->
+  <!-- Gateway mobile V2 · Missing address page and pairing commands 5/7. Three late-result and merged-identity cases failed before the fix, then all 17 targeted controller/layout cases passed. L3 06 reproduced scroll interception of Back and verifies address → details → list. -->
   <!-- Flux native shell · Electron and Android expected retired locale copy. Both locale assertions pass on the built zh/en previews. Repacked mobile CDP failed the retired empty-state selector and missing wizard card. Restored the shared form surface and exercised real list taps, detail identity and return. npm run test:mobile:cdp passed 1/1. -->
   <!-- Desktop About · update-panel 6/7 and desktop 11A failed with protocol sharing the platform row. Shared SettingInset → 7/7 and 11A passed, including row alignment and reachable updates at 1440×900 and 1024×600. -->
   <!-- Mobile geometry · 390px create-project form measured at x=32..394 during its 18px entrance. Wait for the real element animation to finish before the same overflow assertions. Five consecutive passes without retry. -->

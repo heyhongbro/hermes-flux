@@ -63,7 +63,7 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await page.getByTestId('mobile-settings-trigger').click();
       await page.getByTestId('mobile-settings-row-gateway').click();
       await page.getByTestId('gateway-add-btn').click();
-      const choiceDlg = page.getByTestId('gateway-add-choice-dialog');
+      const choiceDlg = page.getByTestId('gateway-add-choice-page');
       if (await choiceDlg.isVisible().catch(() => false)) {
         await page.getByTestId('gateway-choice-local-btn').click();
       }

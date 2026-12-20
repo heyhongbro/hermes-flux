@@ -217,7 +217,7 @@ export function GatewayDirectSubpage({
       )}
 
       <div>
-        <SettingField label={t('settings.gatewayNameLabel')} htmlFor="gateway-direct-subpage-name">
+        <SettingField label={hideBackHeader ? t('settings.onboardDirectCustomNameToggle') : t('settings.gatewayNameLabel')} htmlFor="gateway-direct-subpage-name">
           <Input
             density={density}
             id="gateway-direct-subpage-name"
@@ -453,7 +453,7 @@ export function GatewayDirectSubpage({
         </div>
       ) : null}
 
-      <div className={hideBackHeader ? "flex flex-col gap-2" : "flex flex-wrap items-center justify-end gap-2"}>
+      <div className={hideBackHeader ? "flux-gw-submit flex flex-wrap gap-2" : "flex flex-wrap items-center justify-end gap-2"}>
         {hideBackHeader ? null : (
           <Button
             density={density}

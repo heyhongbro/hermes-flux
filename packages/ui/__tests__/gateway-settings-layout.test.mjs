@@ -103,12 +103,89 @@ test('multiple addresses keep the pinned route, URL and touch actions together o
     cloudSignedIn: false, canRemove: true, actions: {}, onBack: assert.fail, onBindRelay: assert.fail,
     onOpenCredentials: assert.fail, onOpenRemoveConfirm: assert.fail,
   }));
-  assert.ok(html.includes(label));
-  assert.ok(html.includes(item.url));
+  assert.ok(html.includes('gateway-open-addresses'));
+  const mounted=createHookDriver({}).mount(()=>React.createElement(GatewayManageSubpage,{
+    gateway:{...item,endpoints,routePolicy:'pinned:desk'},mobileSheet:true, hideBackHeader:true, actions:{},cloudSignedIn:true,
+    onBack:assert.fail,onBindRelay:assert.fail,onOpenCredentials:assert.fail,onOpenRemoveConfirm:assert.fail,
+  }));
+  const get=id=>findAll(mounted.tree,n=>n.props?.['data-testid']===id);
+  assert.equal(get('gateway-manage-add-address-btn').length,0);
+  get('gateway-open-addresses')[0].props.onClick();
+  mounted.rerender();
+  assert.ok(findAll(mounted.tree,n=>n.props?.children===label).length);
+  assert.equal(get('gateway-manage-add-address-btn').length,1);
+
   for (const id of ['desk', 'other']) {
-    assert.ok(html.includes('gateway-manage-pin-addr-' + id));
-    assert.ok(html.includes('gateway-manage-edit-addr-' + id));
-    assert.ok(html.includes('gateway-manage-del-addr-' + id));
+    assert.equal(get('gateway-manage-pin-addr-'+id).length,1);
+    assert.equal(get('gateway-manage-edit-addr-'+id).length,1);
+    assert.equal(get('gateway-manage-del-addr-'+id).length,1);
   }
-  assert.match(html, /class="[^"]*break-all[^"]*">https:\/\/studio\.example</);
+  assert.ok(findAll(mounted.tree,n=>n.props?.children===item.url && n.props?.className?.includes('break-all')).length);
+  mounted.unmount();
+});
+
+test('mobile pairing presents both methods, refresh changes both copy payloads', async()=>{
+ const {CloudBindGatewaySection}=await import('../dist/components-react/settings/CloudBindGatewaySection.js');
+ const copies=[];
+ let key='demo-previous', remaining=60;
+ const {SegmentedControl}=await import('../dist/components-react/patterns/SegmentedControl.js');
+ const mounted=createHookDriver({}, {shallowComponents:[SegmentedControl]}).mount(()=>React.createElement(CloudBindGatewaySection,{
+   density:'mobile',showBothMethods:true,bindTab:'agent',activeBindingCode:{preAuthKey:key},bindingRemainingSec:remaining,
+   onCopy:(id,text)=>copies.push([id,text]),onBindTabChange:assert.fail,
+ }));
+ try {
+   const get=id=>findAll(mounted.tree,n=>n.props?.['data-testid']===id)[0];
+   for(const code of ['demo-previous','demo-next']){
+     key=code;mounted.rerender();
+     for(const id of ['cloud-copy-agent-prompt-btn','cloud-copy-up-btn']){
+       assert.ok(get(id),id);get(id).props.onClick();
+       assert.ok(copies.at(-1)[1].includes(code));
+     }
+   }
+   assert.equal(copies.length,4);
+   assert.ok(!copies[3][1].includes('demo-previous'));
+   findAll(mounted.tree,n=>n.type===SegmentedControl)[0].props.onChange('win');
+   mounted.rerender();
+   get('cloud-copy-win-up-btn').props.onClick();
+   assert.equal(copies.at(-1)[1], "'demo-next' | hermes-flux-relay up --auth-key-stdin");
+   remaining=0;
+   mounted.rerender();
+   for (const id of ['cloud-copy-agent-prompt-btn','cloud-copy-win-up-btn','cloud-copy-code-btn']) {
+     assert.equal(get(id).props.disabled,true,id);
+   }
+ }finally{mounted.unmount()}
+});
+
+test('mobile pairing opens credentials for the merged direct gateway after discovery', async()=>{
+  const {OnboardingPluginWizardStep}=await import('../dist/components-react/onboarding/GatewayOnboardingCloudSteps.js');
+  const driver=createHookDriver({}, {shallowComponents:[Switch,OnboardingPluginWizardStep]});
+  const view=driver.mount(()=>React.createElement(GatewaySettingsPanel,{snapshot:data,actions:{},gateway:binding,mobileShell:{onNestedNavChange:()=>{}}}));
+  const byId=id=>findAll(view.tree,n=>n.props?.['data-testid']===id);
+  try{
+    byId('gateway-add-btn')[0].props.onClick();view.rerender();
+    byId('gateway-choice-relay-btn')[0].props.onClick();view.rerender();
+    findAll(view.tree,n=>n.type===OnboardingPluginWizardStep)[0].props.onSelectGatewayForLogin('relay_one');
+    view.rerender();
+    assert.equal(byId('gateway-reauth-form-local').length,1);
+    assert.equal(byId('gateway-reauth-form-two').length,0);
+  }finally{view.unmount()}
+});
+
+test('a direct save resolving after back cannot dismiss the next pairing sheet',async()=>{
+  let nav;
+  const driver=createHookDriver({}, {shallowComponents:[Switch,GatewayDirectSubpage]});
+  const view=driver.mount(()=>React.createElement(GatewaySettingsPanel,{snapshot:data,actions:{onAddGateway:async()=>({ok:true})},gateway:binding,mobileShell:{onNestedNavChange:v=>{nav=v}}}));
+  const byId=id=>findAll(view.tree,n=>n.props?.['data-testid']===id);
+  try{
+    byId('gateway-add-btn')[0].props.onClick();view.rerender();
+    byId('gateway-choice-local-btn')[0].props.onClick();view.rerender();
+    const direct=findAll(view.tree,n=>n.type===GatewayDirectSubpage)[0].props;
+    const pending=direct.onSubmit({url:item.url});
+    nav.onBack();view.rerender();
+    byId('gateway-choice-relay-btn')[0].props.onClick();view.rerender();
+    assert.equal(byId('gateway-relay-subpage').length,1);
+    assert.equal((await pending).ok,true);
+    direct.onBack();view.rerender();
+    assert.equal(byId('gateway-relay-subpage').length,1);
+  }finally{view.unmount()}
 });

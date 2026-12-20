@@ -985,3 +985,18 @@ test('TC-RLY-U-09: onRelayReauthorizeDevice applies signed-out status on SESSION
 
   assert.ok(renders >= 2);
 });
+
+test('pairing code from a closed guide cannot replace the newest code', async()=>{
+  const requests=[];
+  const controller=createSettingsRelayController({
+    render(){}, t:key=>key,
+    getDesktopApi:()=>({relayCreatePreAuthKey:()=>new Promise(resolve=>requests.push(resolve))}),
+  });
+  const first=controller.actions.onRelayCreateBindingCode(300);
+  const next=controller.actions.onRelayCreateBindingCode(300);
+  requests[1]({ok:true,preAuthKey:'demo-current',ttlSec:300});
+  assert.equal((await next).ok,true);
+  requests[0]({ok:true,preAuthKey:'demo-stale',ttlSec:300});
+  assert.equal((await first).ok,false);
+  assert.equal(controller.getSnapshot().bindingCode.preAuthKey,'demo-current');
+});

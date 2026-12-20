@@ -116,23 +116,33 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         noOverlapGroupSelectors: ['[data-testid="gateway-list"]'],
       });
 
-      // 3. Open Add Gateway choice modal -> both multi-line card buttons must expand cleanly (>= 60px tall, zero overlap, inside dialog)
+      // 3. Open Add Gateway choice page -> both multi-line card buttons must expand cleanly (>= 60px tall, zero overlap, inside page)
       await page.getByTestId('gateway-add-btn').click();
-      const choiceDlg = page.getByTestId('gateway-add-choice-dialog');
+      const choiceDlg = page.getByTestId('gateway-add-choice-page');
       await expect(choiceDlg).toBeVisible();
-      await assertLayoutIntegrity(page, '[data-testid="gateway-add-choice-dialog"]', {
-        noOverlapGroupSelectors: ['[data-testid="gateway-add-choice-dialog"] .grid'],
+      await assertLayoutIntegrity(page, '[data-testid="gateway-add-choice-page"]', {
+        noOverlapGroupSelectors: ['[data-testid="gateway-add-choice-page"] .grid'],
       });
       const choiceBoxes = await page.evaluate(() => {
         const relay = document.querySelector('[data-testid="gateway-choice-relay-btn"]')?.getBoundingClientRect();
         const local = document.querySelector('[data-testid="gateway-choice-local-btn"]')?.getBoundingClientRect();
-        const dlg = document.querySelector('[data-testid="gateway-add-choice-dialog"]')?.getBoundingClientRect();
+        const dlg = document.querySelector('[data-testid="gateway-add-choice-page"]')?.getBoundingClientRect();
         return { relay, local, dlg };
       });
       expect(choiceBoxes.relay.height).toBeGreaterThanOrEqual(60);
       expect(choiceBoxes.local.height).toBeGreaterThanOrEqual(60);
       expect(choiceBoxes.relay.bottom).toBeLessThanOrEqual(choiceBoxes.local.top + 1);
       expect(choiceBoxes.local.bottom).toBeLessThanOrEqual(choiceBoxes.dlg.bottom + 1);
+
+      await page.getByTestId('gateway-choice-relay-btn').click();
+      const guide = page.getByTestId('gateway-binding-guide');
+      await expect(guide).toBeVisible();
+      await expect(guide.getByTestId('cloud-copy-agent-prompt-btn')).toBeVisible();
+      await expect(guide.getByTestId('cloud-copy-unix-btn').or(guide.getByTestId('cloud-copy-win-btn'))).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await page.keyboard.press('Escape');
+      await expect(guide).toHaveCount(0);
+      await expect(choiceDlg).toBeVisible();
 
       // 4. Enter Direct Gateway Add subpage -> single top-left back bar (no duplicate subpage back btn) + full-width submit + 2nd endpoint row
       await page.getByTestId('gateway-choice-local-btn').click();
@@ -162,6 +172,13 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await expect(page.getByTestId('gateway-manage-enable-row')).toBeVisible();
       await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll');
+
+      await page.getByTestId('gateway-open-addresses').click();
+      await expect(page.getByTestId('gateway-manage-add-address-btn')).toBeVisible();
+      await expect(page.getByTestId('gateway-manage-enable-switch')).toHaveCount(0);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText('MobB');
 
       // Tapping unified top-left back button pops subpage back to Gateway list (not Settings root!)
       await page.getByTestId('mobile-settings-back').click();
@@ -234,7 +251,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       // Verify Add Provider Subscription/Custom, Edit Provider, View Models, and Create Project render as full-screen subpages
       await page
         .getByTestId('mobile-settings-providers')
-        .getByRole('button', { name: /添加提供商|Add provider/i })
+        .getByTestId('provider-add-btn')
         .click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);

@@ -581,10 +581,12 @@ export function OnboardingPluginWizardStep({
     <div className="flex flex-col gap-4" data-testid="onboard-plugin-wizard">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {isMobile && hideSkipButton ? <p className="text-body">{t('settings.gatewayMobileBindHint')}</p> : <>
           <h3 className="text-title font-semibold text-foreground">{t('settings.cloudBindHeading')}</h3>
           <p className="text-caption text-muted-foreground">
             {t('settings.onboardWizardSubtitle', { email: relay?.email || '' })}
           </p>
+          </>}
         </div>
         {hideSkipButton ? null : (
           <Button
@@ -602,6 +604,7 @@ export function OnboardingPluginWizardStep({
       </div>
 
       <CloudBindGatewaySection
+        showBothMethods={Boolean(isMobile && hideSkipButton)}
         density={isMobile ? "mobile" : "desktop"}
         activeBindingCode={activeBindingCode}
         bindingRemainingSec={bindingRemainingSec}
@@ -646,6 +649,7 @@ export function OnboardingPluginWizardStep({
             variant="default"
             size="sm"
             className="shrink-0 whitespace-nowrap"
+            density={isMobile ? 'mobile' : 'desktop'}
             data-testid="onboard-discovered-login-btn"
             onClick={() => onSelectGatewayForLogin(`relay_${discovered.instanceId}`)}
           >

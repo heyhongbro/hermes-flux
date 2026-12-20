@@ -84,6 +84,7 @@ export function createSettingsRelayController(
   let loadedOnce = false;
   let statusVersion = 0;
   let refreshInFlight: Promise<void> | null = null;
+  let bindingRequest = 0;
   let bindingCode: RelayBindingCodeView | null = null;
 
   function getActiveBindingCode(): RelayBindingCodeView | null {
@@ -95,7 +96,9 @@ export function createSettingsRelayController(
 
   function applyStatusView(view: RelayAccountStatusView): void {
     statusVersion += 1;
-    if (!view.loggedIn) {
+    if (!view.loggedIn || view.user?.email !== snapshot.email ||
+        (view.controlPlaneUrl || DEFAULT_RELAY_CONTROL_PLANE_URL) !== snapshot.controlPlaneUrl) {
+      bindingRequest += 1;
       bindingCode = null;
     }
     const devices: readonly RelayDeviceView[] | undefined = view.devices
@@ -633,7 +636,9 @@ export function createSettingsRelayController(
         }
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
+        const request = ++bindingRequest;
         const res = await createPreAuthKey(ttlSec !== undefined ? { ttlSec } : undefined);
+        if (request !== bindingRequest) return { ok: false, message: deps.t('settings.cloudCreateCodeFailed') };
         if (!res.ok || !res.preAuthKey) {
           const msg = res.error || deps.t('settings.cloudCreateCodeFailed');
           snapshot = { ...snapshot, busy: false, error: msg };
@@ -870,6 +875,7 @@ export function createSettingsRelayController(
           }
         }
         statusVersion += 1;
+        bindingRequest += 1;
         bindingCode = null;
         loadedOnce = true;
         snapshot = {

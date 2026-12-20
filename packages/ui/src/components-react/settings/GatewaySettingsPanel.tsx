@@ -223,10 +223,11 @@ export function GatewaySettingsPanel({
   }, []);
 
   useEffect(() => {
+    if (!cloudSignedIn && subpage?.kind === 'add-relay') setSubpage(null);
     if (!cloudSignedIn || subpage !== null) {
       setAddChoiceOpen(false);
     }
-  }, [cloudSignedIn, subpage]);
+  }, [cloudSignedIn, subpage, setSubpage]);
 
   useEffect(() => {
     if (reauthTarget) {
@@ -283,6 +284,11 @@ export function GatewaySettingsPanel({
     }
   }, [focusRequest, unifiedGateways, setSubpage]);
 
+  const returnToChoices = React.useCallback(() => {
+    setSubpage(null);
+    setAddChoiceOpen(true);
+  }, [setSubpage]);
+
   const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
   nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
 
@@ -290,7 +296,7 @@ export function GatewaySettingsPanel({
     const notify = nestedNavCallbackRef.current;
     if (!notify) return;
     if (addChoiceOpen) {
-      notify({ title: t('settings.gatewayAddChoiceTitle'), onBack: () => setAddChoiceOpen(false) });
+      notify({ title: t('settings.gatewayMobileAdd'), onBack: () => setAddChoiceOpen(false) });
       return;
     }
     if (reauthTarget) {
@@ -336,9 +342,15 @@ export function GatewaySettingsPanel({
     } else if (subpage.kind === 'cloud-auth') {
       title = t('settings.gatewayCloudPitchTitle');
     }
+    if (cloudSignedIn && (subpage.kind === 'add-relay' || subpage.kind === 'add-direct')) {
+      notify({ title: subpage.kind === 'add-relay' ? t('settings.gatewayMobileAdd') : title, onBack: returnToChoices });
+      return;
+    }
     notify({ title, onBack: () => setSubpage(null) });
   }, [
     subpage,
+    cloudSignedIn,
+    returnToChoices,
     unifiedGateways,
     isMobileShell,
     addChoiceOpen,
@@ -497,14 +509,15 @@ export function GatewaySettingsPanel({
           </div>
         )}
         <OnboardingPluginWizardStep
+          isMobile={isMobileShell}
           snapshot={snapshot}
           actions={actions}
           hideSkipButton
           onSkip={() => setSubpage(null)}
           onSelectGatewayForLogin={(gatewayId) => {
-            const matched = unifiedGateways.find(
-              (item) => item.id === gatewayId || item.relayInstanceId === gatewayId,
-            );
+            const instanceId = gatewayId.replace(/^relay_/, '');
+            const matched = unifiedGateways.find(item => item.relayInstanceId === instanceId)
+              ?? unifiedGateways.find(item => item.id === gatewayId);
             setSubpage(null);
             if (matched) {
               setReauthTarget(matched);
@@ -518,17 +531,13 @@ export function GatewaySettingsPanel({
       <div key="subpage-add-direct" className="hf-nav-push">
         <GatewayDirectSubpage
           hideBackHeader={isMobileShell}
-          onBack={() => setSubpage(null)}
+          onBack={() => setSubpageState(current => current === subpage ? null : current)}
           onTestConnection={actions.onTestGatewayInstance}
           onSubmit={async (nextDraft) => {
             if (!actions.onAddGateway) {
               return { ok: false, message: t('settings.loadFailed') };
             }
-            const res = await actions.onAddGateway(nextDraft);
-            if (res.ok) {
-              setSubpage(null);
-            }
-            return res;
+            return actions.onAddGateway(nextDraft);
           }}
         />
       </div>
@@ -899,7 +908,7 @@ export function GatewaySettingsPanel({
                   onClick={() => setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' })}
                 >
                   <Cloud size={14} aria-hidden="true" />
-                  <span>{t('settings.gatewayAddRelayTitle')}</span>
+                  <span>{t(isMobileShell ? 'settings.gatewayMobileCloud' : 'settings.gatewayAddRelayTitle')}</span>
                 </Button>
                 <Button
                   density={density}
@@ -911,7 +920,7 @@ export function GatewaySettingsPanel({
                   onClick={() => setSubpage({ kind: 'add-direct' })}
                 >
                   <Plus size={14} aria-hidden="true" />
-                  <span>{t('settings.gatewayAddLocalTitle')}</span>
+                  <span>{t(isMobileShell ? 'settings.gatewayMobileDirect' : 'settings.gatewayAddLocalTitle')}</span>
                 </Button>
               </div>
             </div>
@@ -1048,25 +1057,70 @@ export function GatewaySettingsPanel({
     );
   }
 
-  return (
-    <div ref={panelRef} data-gateway-settings={density} className="hf-gw-pane flex flex-col gap-4" data-testid="gateway-settings-panel">
-      {body}
-
-      {/* Signed-in Add Gateway 2-option picker dialog */}
-      <ModalShell
-        open={Boolean(addChoiceOpen && !subpage)}
-        onOpenChange={setAddChoiceOpen}
-        portal={false}
-        mobileSheet={isMobileShell}
-        size="md"
-        maxHeight="md"
-        scrollableBody={!isMobileShell}
-        showClose={false}
-        data-testid="gateway-add-choice-dialog"
-        title={t('settings.gatewayAddChoiceTitle')}
-        description={t('settings.gatewayAddChoiceDesc')}
+  const credentialActions = reauthTarget ? (
+    <>
+      <Button
+        density={density}
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={reauthSubmitting}
+        onClick={() => setReauthTarget(null)}
       >
-        <div className="grid grid-cols-1 gap-3">
+        {t('settings.cancel')}
+      </Button>
+      <Button
+        density={density}
+        type="submit"
+        variant="default"
+        size="sm"
+        disabled={reauthSubmitting}
+        data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
+      >
+        {t('settings.gatewayReauthSubmit')}
+      </Button>
+    </>
+  ) : null;
+  const credentialFields = reauthTarget ? (
+    <div className="flex flex-col gap-3">
+      <SettingField label={t('settings.gatewayUsername')}>
+        <Input
+          density={density}
+          value={reauthUser}
+          onChange={(e) => setReauthUser(e.target.value)}
+          placeholder={t('gateway.onboardingOptionalPlaceholder')}
+          data-testid={`gateway-reauth-username-${reauthTarget.id}`}
+        />
+      </SettingField>
+      <SettingField label={t('settings.gatewayPassword')}>
+        <div className="hf-onboard-pass-wrap">
+          <Input
+            density={density}
+            type={showReauthPass ? 'text' : 'password'}
+            value={reauthPass}
+            onChange={(e) => setReauthPass(e.target.value)}
+            placeholder={t('gateway.onboardingOptionalPlaceholder')}
+            data-testid={`gateway-reauth-password-${reauthTarget.id}`}
+            className={density === 'mobile' ? 'pr-12 font-code' : 'pr-9 font-code'}
+          />
+          <button
+            type="button"
+            data-density={density}
+            className="hf-onboard-pass-eye"
+            aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
+            onClick={() => setShowReauthPass((prev) => !prev)}
+          >
+            {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+          </button>
+        </div>
+      </SettingField>
+      {reauthError ? (
+        <p className="text-aux text-destructive">{gatewayFeedback(reauthError)}</p>
+      ) : null}
+    </div>
+  ) : null;
+  const choices = (
+    <div className="grid grid-cols-1 gap-3">
           <button
             type="button"
             data-card-option="true"
@@ -1082,7 +1136,7 @@ export function GatewaySettingsPanel({
             </div>
             <div className="min-w-0">
               <div className="text-body font-semibold text-foreground">
-                {t('settings.gatewayAddRelayTitle')}
+                {t(isMobileShell ? 'settings.gatewayMobileCloud' : 'settings.gatewayAddRelayTitle')}
               </div>
               <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
                 {t('settings.gatewayAddRelayDesc')}
@@ -1105,7 +1159,7 @@ export function GatewaySettingsPanel({
             </div>
             <div className="min-w-0">
               <div className="text-body font-semibold text-foreground">
-                {t('settings.gatewayAddLocalTitle')}
+                {t(isMobileShell ? 'settings.gatewayMobileDirect' : 'settings.gatewayAddLocalTitle')}
               </div>
               <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
                 {t('settings.gatewayAddLocalDesc')}
@@ -1113,10 +1167,50 @@ export function GatewaySettingsPanel({
             </div>
           </button>
         </div>
+  );
+  return (
+    <div ref={panelRef} data-gateway-settings={density} className="hf-gw-pane flex flex-col gap-4" data-testid="gateway-settings-panel">
+      {isMobileShell && reauthTarget ? (
+        <div className="flex flex-col gap-4" data-testid="gateway-reauth-dialog">
+          <p className="text-aux text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+          <form className="flex flex-col gap-4" data-testid={`gateway-reauth-form-${reauthTarget.id}`} onSubmit={handleSubmitReauth}>
+            {credentialFields}
+            <div className="flex flex-wrap justify-end gap-2">{credentialActions}</div>
+          </form>
+        </div>
+      ) : isMobileShell && (addChoiceOpen || subpage?.kind === 'add-relay') ? (
+        <div data-testid="gateway-add-choice-page" className="flex flex-col gap-4">
+          <h3 className="text-title font-semibold">{t('settings.gatewayMobileChoose')}</h3>
+          {choices}
+        </div>
+      ) : body}
+      {isMobileShell && subpage?.kind === 'add-relay' && cloudSignedIn && (
+        <ModalShell open portal={false} mobileSheet scrollableBody bodyClassName="px-3"
+          data-testid="gateway-binding-guide" title={t('settings.gatewayMobileCloud')}
+          onOpenChange={open => { if (!open) returnToChoices(); }}>
+          {body}
+        </ModalShell>
+      )}
+
+      {/* Signed-in Add Gateway 2-option picker dialog */}
+      <ModalShell
+        open={Boolean(!isMobileShell && addChoiceOpen && !subpage)}
+        onOpenChange={setAddChoiceOpen}
+        portal={false}
+        mobileSheet={isMobileShell}
+        size="md"
+        maxHeight="md"
+        scrollableBody={!isMobileShell}
+        showClose={false}
+        data-testid="gateway-add-choice-dialog"
+        title={t('settings.gatewayAddChoiceTitle')}
+        description={t('settings.gatewayAddChoiceDesc')}
+      >
+        {choices}
       </ModalShell>
 
       {/* Credentials / Re-auth dialog */}
-      {reauthTarget ? (
+      {!isMobileShell && reauthTarget ? (
         <ModalShell
           open
           onOpenChange={(open) => {
@@ -1135,67 +1229,9 @@ export function GatewaySettingsPanel({
           description={t('settings.gatewayCredentialsSection')}
           onSubmit={handleSubmitReauth}
           formTestId={`gateway-reauth-form-${reauthTarget.id}`}
-          footer={
-            <>
-              <Button
-                density={density}
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={reauthSubmitting}
-                onClick={() => setReauthTarget(null)}
-              >
-                {t('settings.cancel')}
-              </Button>
-              <Button
-                density={density}
-                type="submit"
-                variant="default"
-                size="sm"
-                disabled={reauthSubmitting}
-                data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
-              >
-                {t('settings.gatewayReauthSubmit')}
-              </Button>
-            </>
-          }
+          footer={credentialActions}
         >
-          <div className="flex flex-col gap-3">
-            <SettingField label={t('settings.gatewayUsername')}>
-              <Input
-                density={density}
-                value={reauthUser}
-                onChange={(e) => setReauthUser(e.target.value)}
-                placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                data-testid={`gateway-reauth-username-${reauthTarget.id}`}
-              />
-            </SettingField>
-            <SettingField label={t('settings.gatewayPassword')}>
-              <div className="hf-onboard-pass-wrap">
-                <Input
-                  density={density}
-                  type={showReauthPass ? 'text' : 'password'}
-                  value={reauthPass}
-                  onChange={(e) => setReauthPass(e.target.value)}
-                  placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                  data-testid={`gateway-reauth-password-${reauthTarget.id}`}
-                  className={density === 'mobile' ? 'pr-12 font-code' : 'pr-9 font-code'}
-                />
-                <button
-                  type="button"
-                  data-density={density}
-                  className="hf-onboard-pass-eye"
-                  aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
-                  onClick={() => setShowReauthPass((prev) => !prev)}
-                >
-                  {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                </button>
-              </div>
-            </SettingField>
-            {reauthError ? (
-              <p className="text-aux text-destructive">{gatewayFeedback(reauthError)}</p>
-            ) : null}
-          </div>
+          {credentialFields}
         </ModalShell>
       ) : null}
 

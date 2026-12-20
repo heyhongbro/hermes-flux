@@ -587,6 +587,8 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(saveBar).toHaveCount(1);
 
       // 2b. McpRemoveConfirmDialog 全屏确认页 -> Cancel 保留 -> Confirm 删除
+      await page.getByTestId('mobile-mcp-detail-github').click();
+      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
       await addedGhRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
       const mcpRemove = page.locator('[data-mcp-remove-dialog="true"]');
       await assertFullPageNoNestedDialog(page, mcpRemove, '.m-bot-subpage');
@@ -596,9 +598,13 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
 
       await mcpRemove.locator('button').first().click();
       await expect(mcpRemove).toHaveCount(0);
+      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
+      await page.getByTestId('mobile-bot-subpage-back').click();
       await expect(addedGhRow).toBeVisible();
       await expect(saveBar).toHaveCount(1);
 
+      await page.getByTestId('mobile-mcp-detail-github').click();
+      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
       await addedGhRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
       await expect(mcpRemove).toBeVisible();
       await mcpRemove.locator('button').nth(1).click();

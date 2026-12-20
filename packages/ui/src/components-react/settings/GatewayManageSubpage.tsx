@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Check,
   ChevronLeft,
+  ChevronRight,
+  Smartphone,
   Cloud,
   Copy,
   Download,
@@ -129,6 +131,7 @@ export function GatewayManageSubpage({
     prevPolicy: RelayRoutePolicyView;
   } | null>(null);
 
+  const [addressesOpen, setAddressesOpen] = React.useState(false);
   const savedNameRef = React.useRef(gateway.name);
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -201,11 +204,13 @@ export function GatewayManageSubpage({
         title: editingEpId ? t('settings.gatewayEditAddressDialogTitle') : t('settings.gatewayAddressDialogTitle'),
         onBack: closeAddrDialog,
       });
+    } else if (addressesOpen) {
+      onSubModalBackChange({ title: t('settings.gatewayAddressesHeading'), onBack: () => setAddressesOpen(false) });
     } else {
       onSubModalBackChange(null);
     }
     return () => onSubModalBackChange(null);
-  }, [addAddrOpen, editingEpId, closeAddrDialog, onSubModalBackChange]);
+  }, [addAddrOpen, editingEpId, closeAddrDialog, onSubModalBackChange, addressesOpen]);
 
   const directEndpoints: readonly RelayEndpointView[] = React.useMemo(() => {
     if (gateway.endpoints && gateway.endpoints.length > 0) return gateway.endpoints;
@@ -574,6 +579,7 @@ export function GatewayManageSubpage({
         </div>
       )}
 
+      {!addressesOpen && <>
       {/* Telemetry Summary Hero Card */}
       <section
         data-testid={`gateway-manage-telemetry-${gateway.id}`}
@@ -591,7 +597,7 @@ export function GatewayManageSubpage({
               />
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="truncate text-section font-semibold text-foreground">{gateway.name}</span>
+              <span className="break-words text-section font-semibold text-foreground">{mobileSheet ? t('settings.gatewayMobileStatus') : gateway.name}</span>
               <span
                 className={`text-caption ${
                   gateway.status === 'connected' && isEnabled
@@ -684,6 +690,15 @@ export function GatewayManageSubpage({
           </div>
         </div>
 
+        {mobileSheet && (
+          <div className="flux-gw-route" aria-hidden="true">
+            <Smartphone size={18} />
+            <span />
+            {gateway.activeRouteKind === 'relay' || (!gateway.activeRouteKind && gateway.routeKind === 'relay') ? <Cloud size={18} /> : <Network size={18} />}
+            <span />
+            <Globe size={18} />
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-3 border-t border-border-subtle pt-3 sm:grid-cols-4">
           <div className="flex flex-col gap-1">
             <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
@@ -818,6 +833,15 @@ export function GatewayManageSubpage({
         ) : null}
       </section>
 
+      {mobileSheet && (
+        <Button variant="outline" density="mobile" type="button" data-testid="gateway-open-addresses"
+          onClick={() => setAddressesOpen(true)}>
+          <Network size={16} /><span className="min-w-0 flex-1 text-left">{t('settings.gatewayAddressesHeading')}</span>
+          {directEndpoints.length}<ChevronRight size={16} />
+        </Button>
+      )}
+      </>}
+      {(!mobileSheet || addressesOpen) && <>
       {/* Multi-Address Direct Routes + Route Policy */}
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
@@ -924,7 +948,7 @@ export function GatewayManageSubpage({
                         aria-label={t('settings.gatewayConnected')}
                       />
                     ) : null}
-                    <span className="max-w-full truncate rounded-full bg-secondary px-2 text-caption font-medium text-secondary-foreground">
+                    <span className="max-w-full break-all rounded-full bg-secondary px-2 text-caption font-medium text-secondary-foreground">
                       {ep.label || t(endpointKindLabelKey(ep.kind))}
                     </span>
                     {isPinned ? (
@@ -985,6 +1009,8 @@ export function GatewayManageSubpage({
         ) : null}
       </section>
 
+      </>}
+      {!addressesOpen && <>
       {gateway.pluginUpdate?.installed ? (() => {
         const pu = gateway.pluginUpdate;
         const currentLabel = formatPluginVersionOrRef(
@@ -1111,6 +1137,15 @@ export function GatewayManageSubpage({
       })() : null}
 
       {/* Credentials & Cloud Relay Link */}
+      {mobileSheet ? (
+        <Button variant="outline" density="mobile" type="button" data-testid="gateway-manage-credentials-btn"
+          onClick={onOpenCredentials}>
+          <KeyRound size={16} />
+          <span className="min-w-0 flex-1 text-left">{t('settings.gatewayCredentialsSection')}</span>
+          {gateway.username && <span className="max-w-24 truncate text-aux">{gateway.username}</span>}
+          <ChevronRight size={16} />
+        </Button>
+      ) : (
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <span className="text-aux font-semibold text-foreground">
@@ -1168,6 +1203,7 @@ export function GatewayManageSubpage({
           </div>
         </div>
       </section>
+      )}
 
       {canRemove ? (
         <div className="border-t border-border-subtle pt-4 sm:flex sm:justify-end">
@@ -1186,6 +1222,7 @@ export function GatewayManageSubpage({
         </div>
       ) : null}
 
+      </>}
       {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
 
       <ModalShell

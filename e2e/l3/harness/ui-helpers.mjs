@@ -283,7 +283,7 @@ export async function closeSettingsDialog(page) {
 
 export async function addLocalGatewayInSettings(page, gw, displayName) {
   await page.getByTestId('gateway-add-btn').click();
-  const choice = page.getByTestId('gateway-add-choice-dialog');
+  const choice = page.getByTestId('gateway-add-choice-dialog').or(page.getByTestId('gateway-add-choice-page'));
   const direct = page.getByTestId('gateway-direct-subpage');
   await expect(choice.or(direct)).toBeVisible();
   if (await choice.isVisible()) {
