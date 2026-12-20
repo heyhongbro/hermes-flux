@@ -7,6 +7,7 @@ import {
   EyeOff,
   Lock,
   Plus,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { t } from '../../i18n/index.js';
@@ -16,6 +17,7 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { CloudBindGatewaySection } from '../settings/CloudBindGatewaySection.js';
+import { MobileCloudBindPage } from '../settings/GatewayMobileSubpages.js';
 import type {
   RelayBindingCodeView,
   SettingsActions,
@@ -485,6 +487,7 @@ export interface OnboardingPluginWizardStepProps {
   isMobile?: boolean;
   onSkip: () => void;
   onSelectGatewayForLogin: (gatewayId: string) => void;
+  onHeaderActionChange?: (action: React.ReactNode) => void;
 }
 
 /** Screen 3: Reuses Settings' CloudBindGatewaySection + online Gateway auto-discovery. */
@@ -495,6 +498,7 @@ export function OnboardingPluginWizardStep({
   isMobile = false,
   onSkip,
   onSelectGatewayForLogin,
+  onHeaderActionChange,
 }: OnboardingPluginWizardStepProps): React.ReactElement {
   const relay = snapshot.relayAccount;
   const [bindTab, setBindTab] = React.useState<'agent' | 'manual'>('agent');
@@ -576,6 +580,56 @@ export function OnboardingPluginWizardStep({
       setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1600);
     }
   };
+
+  const canGenCode = Boolean(actions.onRelayCreateBindingCode);
+  const handleGenRef = React.useRef(handleGenerateCode);
+  handleGenRef.current = handleGenerateCode;
+
+  React.useEffect(() => {
+    if (!onHeaderActionChange) return;
+    if (isMobile && hideSkipButton) {
+      onHeaderActionChange(
+        <Button
+          density="mobile"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hf-press"
+          disabled={codeBusy || !canGenCode}
+          aria-label={t('settings.cloudRegenerateCodeBtn')}
+          data-testid="gateway-mobile-regenerate-code-btn"
+          onClick={() => void handleGenRef.current()}
+        >
+          <RefreshCw size={17} className={codeBusy ? 'animate-spin' : undefined} aria-hidden="true" />
+        </Button>,
+      );
+    } else {
+      onHeaderActionChange(null);
+    }
+    return () => onHeaderActionChange(null);
+  }, [onHeaderActionChange, isMobile, hideSkipButton, codeBusy, canGenCode]);
+
+  if (isMobile && hideSkipButton) {
+    return (
+      <div data-testid="onboard-plugin-wizard">
+        <MobileCloudBindPage
+          activeBindingCode={activeBindingCode}
+          bindingRemainingSec={bindingRemainingSec}
+          codeBusy={codeBusy}
+          codeError={codeError}
+          canGenerateCode={canGenCode}
+          onGenerateBindingCode={() => void handleGenerateCode()}
+          bindTab={bindTab}
+          onBindTabChange={setBindTab}
+          copiedId={copiedId}
+          onCopy={(id, text) => void handleCopy(id, text)}
+          discovered={discovered ?? null}
+          onSelectGatewayForLogin={onSelectGatewayForLogin}
+          hasHeaderHost={Boolean(onHeaderActionChange)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-plugin-wizard">

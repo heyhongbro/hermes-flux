@@ -1,10 +1,7 @@
 import * as React from 'react';
 import {
-  AlertTriangle,
   Check,
   ChevronLeft,
-  ChevronRight,
-  Smartphone,
   Cloud,
   Copy,
   Download,
@@ -36,6 +33,8 @@ import { Switch } from '../primitives/Switch.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { InlineStrip } from './InlineStrip.js';
+import { GatewayPluginUpdateDialogs, MobileGatewayManageView } from './GatewayMobileViews.js';
+import { MobileDirectAddressesPage, MobileDirectAddressFormPage } from './GatewayMobileSubpages.js';
 import { settingsStack, SettingField, SettingRow, SettingSection, SettingTwoColumn } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import {
@@ -57,7 +56,8 @@ export interface GatewayManageSubpageProps {
   hideBackHeader?: boolean;
   mobileSheet?: boolean;
   relayBusy?: boolean;
-  onSubModalBackChange?: (modalBack: { title: string; onBack: () => void } | null) => void;
+  onSubModalBackChange?: (modalBack: { title: string; onBack: () => void; rightAction?: React.ReactNode } | null) => void;
+  onRenameActionChange?: (action: React.ReactNode) => void;
   onBack: () => void;
   onBindRelay: () => void;
   onOpenCredentials: () => void;
@@ -98,6 +98,7 @@ export function GatewayManageSubpage({
   mobileSheet = false,
   relayBusy = false,
   onSubModalBackChange,
+  onRenameActionChange,
   onBack,
   onBindRelay,
   onOpenCredentials,
@@ -118,6 +119,7 @@ export function GatewayManageSubpage({
   const [addrKind, setAddrKind] = React.useState<RelayEndpointView['kind']>('lan');
   const [addrLabel, setAddrLabel] = React.useState('');
   const [addrUrl, setAddrUrl] = React.useState('');
+  const [addrPinnedDraft, setAddrPinnedDraft] = React.useState(false);
   const [authNeeded, setAuthNeeded] = React.useState(false);
   const [addrUser, setAddrUser] = React.useState(gateway.username ?? '');
   const [addrPass, setAddrPass] = React.useState('');
@@ -132,6 +134,7 @@ export function GatewayManageSubpage({
   } | null>(null);
 
   const [addressesOpen, setAddressesOpen] = React.useState(false);
+  const [renameOpen, setRenameOpen] = React.useState(false);
   const savedNameRef = React.useRef(gateway.name);
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -197,6 +200,7 @@ export function GatewayManageSubpage({
     setAddAddrOpen(false);
   }, []);
 
+  const openAddRef = React.useRef<() => void>(() => {});
   React.useEffect(() => {
     if (!onSubModalBackChange) return;
     if (addAddrOpen) {
@@ -205,12 +209,45 @@ export function GatewayManageSubpage({
         onBack: closeAddrDialog,
       });
     } else if (addressesOpen) {
-      onSubModalBackChange({ title: t('settings.gatewayAddressesHeading'), onBack: () => setAddressesOpen(false) });
+      onSubModalBackChange({
+        title: mobileSheet ? t('settings.gatewayMobileDirectAddrRow') : t('settings.gatewayAddressesHeading'),
+        onBack: () => setAddressesOpen(false),
+        ...(mobileSheet ? {
+          rightAction: (
+            <Button density="mobile" type="button" variant="ghost" size="icon-sm" className="hf-press" disabled={busy} aria-label={t('settings.gatewayAddressAddBtn')} data-testid="gateway-manage-add-address-btn" onClick={() => openAddRef.current()}>
+              <Plus size={19} aria-hidden="true" />
+            </Button>
+          ),
+        } : {}),
+      });
     } else {
       onSubModalBackChange(null);
     }
     return () => onSubModalBackChange(null);
-  }, [addAddrOpen, editingEpId, closeAddrDialog, onSubModalBackChange, addressesOpen]);
+  }, [addAddrOpen, editingEpId, closeAddrDialog, onSubModalBackChange, addressesOpen, mobileSheet, busy]);
+
+  React.useEffect(() => {
+    if (!onRenameActionChange) return;
+    if (mobileSheet && !addressesOpen) {
+      onRenameActionChange(
+        <Button
+          density="mobile"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hf-press"
+          aria-label={t('settings.gatewayRenameLabel')}
+          data-testid="gateway-mobile-rename-btn"
+          onClick={() => setRenameOpen(true)}
+        >
+          <Pencil size={18} aria-hidden="true" />
+        </Button>,
+      );
+    } else {
+      onRenameActionChange(null);
+    }
+    return () => onRenameActionChange(null);
+  }, [onRenameActionChange, mobileSheet, addressesOpen]);
 
   const directEndpoints: readonly RelayEndpointView[] = React.useMemo(() => {
     if (gateway.endpoints && gateway.endpoints.length > 0) return gateway.endpoints;
@@ -342,6 +379,7 @@ export function GatewayManageSubpage({
     setAddrPass('');
     setShowAddrPass(false);
     setAddrUser(gateway.username ?? '');
+    setAddrPinnedDraft(false);
     setAddAddrOpen(true);
   };
 
@@ -356,8 +394,10 @@ export function GatewayManageSubpage({
     setAddrPass('');
     setShowAddrPass(false);
     setAddrUser(gateway.username ?? '');
+    setAddrPinnedDraft(gateway.routePolicy === `pinned:${ep.id}`);
     setAddAddrOpen(true);
   };
+  openAddRef.current = openAddAddressDialog;
 
   const submitAddress = async (allowOffline = false): Promise<void> => {
     if (busy) return;
@@ -431,11 +471,16 @@ export function GatewayManageSubpage({
         authNeeded && (effectivePass || effectiveUser !== (gateway.username ?? ''))
           ? { username: effectiveUser, password: effectivePass }
           : undefined;
-      const res = await persistEndpointsAndPolicy(
-        nextEndpoints,
-        gateway.routePolicy ?? 'auto',
-        credsOverride,
-      );
+      const prevPolicy = gateway.routePolicy ?? 'auto';
+      const nextPolicy: RelayRoutePolicyView =
+        mobileSheet && editingEpId
+          ? addrPinnedDraft
+            ? (`pinned:${editingEpId}` as RelayRoutePolicyView)
+            : prevPolicy === `pinned:${editingEpId}`
+              ? 'auto'
+              : prevPolicy
+          : prevPolicy;
+      const res = await persistEndpointsAndPolicy(nextEndpoints, nextPolicy, credsOverride);
       if (res.ok) {
         setAddrUrl('');
         setAddrLabel('');
@@ -559,6 +604,134 @@ export function GatewayManageSubpage({
             ? 'hf-gw-squircle hf-gw-squircle--error'
             : 'hf-gw-squircle';
 
+  const pluginSummary = (() => {
+    const pu = gateway.pluginUpdate;
+    if (!pu?.installed) return null;
+    const currentLabel = formatPluginVersionOrRef(
+      pu.currentVersion ?? pu.currentSha,
+      t('settings.pluginUpdateUnknownVersion'),
+    );
+    const targetRaw = pu.updateTarget ?? pu.latestVersion ?? pu.latestSha;
+    const targetLabel = formatPluginVersionOrRef(targetRaw, currentLabel);
+    const pluginBusy = pu.phase === 'checking' || pu.phase === 'updating' || pu.phase === 'restarting' || pu.phase === 'reconnecting';
+    const manualCmd = pu.manualCommand || resolveManualPluginUpdateCommand({ provenanceClass: pu.provenanceClass, reason: pu.reason, pinnedSha: targetRaw, restartOnly: pu.phase === 'restart_manual_required' });
+    const badgeVariant: 'default' | 'secondary' | 'outline' | 'destructive' = pu.phase === 'scan_blocked' || pu.phase === 'failed' ? 'destructive' : pu.phase === 'up_to_date' || pu.phase === 'updated' ? 'outline' : 'secondary';
+    const STATUS_KEYS: Record<typeof pu.phase, string> = {
+      idle: 'settings.pluginUpdateStatusUpToDate', available: 'settings.pluginUpdateStatusAvailable', checking: 'settings.pluginUpdateStatusChecking',
+      updating: 'settings.pluginUpdateStatusUpdating', restarting: 'settings.pluginUpdateStatusRestarting', reconnecting: 'settings.pluginUpdateStatusReconnecting',
+      updated: 'settings.pluginUpdateStatusUpdated', restart_manual_required: 'settings.pluginUpdateStatusRestartManual',
+      manual_required: 'settings.pluginUpdateStatusManualRequired', consent_required: 'settings.pluginUpdateStatusConsentRequired',
+      scan_caution: 'settings.pluginUpdateStatusScanCaution', scan_blocked: 'settings.pluginUpdateStatusScanBlocked',
+      failed: 'settings.pluginUpdateStatusFailed', up_to_date: 'settings.pluginUpdateStatusUpToDate',
+    };
+    const statusText = t(STATUS_KEYS[pu.phase] as Parameters<typeof t>[0], { target: targetLabel });
+    const showManualStrip = pu.phase === 'manual_required' || pu.phase === 'restart_manual_required' || (pu.phase === 'failed' && !pu.autoUpdateSupported);
+    const showErrorStrip = pu.phase === 'scan_blocked' || (pu.phase === 'failed' && pu.autoUpdateSupported);
+    const manualHint =
+      pu.phase === 'restart_manual_required'
+        ? pu.errorMessage || t('settings.pluginUpdateRestartManualHint')
+        : pu.needsFixing === 'min_hermes' || pu.minHermes
+          ? t('settings.pluginUpdateHintMinHermes', { version: pu.minHermes || '' })
+          : pu.provenanceClass === 'manual'
+            ? t('settings.pluginUpdateHintManual')
+            : pu.provenanceClass === 'self_cloned'
+              ? pu.reason && /linked to/i.test(pu.reason)
+                ? pu.reason
+                : t('settings.pluginUpdateHintSelfCloned')
+              : pu.provenanceClass === 'pinned'
+                ? t('settings.pluginUpdateHintPinned', { ref: formatPluginVersionOrRef(pu.currentSha, currentLabel) })
+                : pu.needsFixing
+                  ? pu.reason || pu.needsFixing
+                  : t('settings.pluginUpdateHintLegacy');
+    const versionHint =
+      pu.updateAvailable && targetRaw
+        ? t('settings.pluginUpdateVersionTransition', { current: currentLabel, latest: targetLabel })
+        : currentLabel;
+    const isActionablePhase =
+      Boolean(pu.updateAvailable) ||
+      pluginBusy ||
+      showManualStrip ||
+      showErrorStrip;
+    const actionButtons = (
+      <div className="flex flex-wrap items-center gap-3">
+        <Button density={density} type="button" variant="outline" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-check-btn" onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}>
+          <RefreshCw size={12} className={pu.phase === 'checking' ? 'animate-spin' : undefined} aria-hidden="true" />
+          <span>{pu.phase === 'checking' ? t('settings.pluginUpdateStatusChecking') : t('settings.pluginUpdateBtnCheck')}</span>
+        </Button>
+        {pu.phase === 'restart_manual_required' ? (
+          <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-restart-btn" onClick={() => void actions.onRestartGatewayAfterPluginUpdate?.(gateway.id)}>
+            <RefreshCw size={12} aria-hidden="true" />
+            <span>{t('settings.pluginUpdateBtnRestart')}</span>
+          </Button>
+        ) : (pu.updateAvailable || pluginBusy || pu.phase === 'failed') && pu.autoUpdateSupported ? (
+          <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-update-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id)}>
+            <Download size={12} aria-hidden="true" />
+            <span>{pluginBusy ? statusText : t('settings.pluginUpdateBtnUpdate')}</span>
+          </Button>
+        ) : null}
+      </div>
+    );
+    const stripNode = showManualStrip || showErrorStrip ? (
+      <InlineStrip
+        testId={showErrorStrip ? 'gateway-plugin-error-strip' : 'gateway-plugin-manual-strip'}
+        surface="raised"
+        title={showErrorStrip ? (pu.phase === 'scan_blocked' ? t('settings.pluginUpdateScanBlockedTitle') : t('settings.pluginUpdateStatusFailed')) : statusText}
+        titleId={showErrorStrip ? 'gateway-plugin-error-title' : 'gateway-plugin-manual-title'}
+        hint={showErrorStrip ? pu.errorMessage || t('settings.pluginUpdateFailedGeneric') : manualHint}
+      >
+        {pu.phase === 'scan_blocked' ? (
+          (pu.scanFindings?.length ?? 0) > 0 ? (
+            <ul data-testid="gateway-plugin-scan-findings" className="flex flex-col gap-2 text-caption text-foreground">
+              {pu.scanFindings!.map((finding, idx) => (
+                <li key={`${finding.code ?? 'finding'}-${idx}`} className="rounded-card border border-border-subtle bg-card px-3 py-2">
+                  <div className="font-semibold">
+                    {finding.severity ? `${finding.severity} · ` : ''}{finding.category ?? finding.code ?? 'Notice'}
+                    {finding.path ? ` · ${finding.path}${finding.line ? `:${finding.line}` : ''}` : ''}
+                  </div>
+                  <p className="mt-1 text-muted-foreground">{finding.message}</p>
+                </li>
+              ))}
+            </ul>
+          ) : null
+        ) : (
+          <>
+            <code data-testid="gateway-plugin-manual-cmd" className="block overflow-x-auto rounded-card border border-border-subtle bg-card px-3 py-2 font-code text-caption text-foreground select-all">
+              {manualCmd}
+            </code>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button density={density} type="button" variant="outline" size="xs" data-testid="gateway-plugin-copy-cmd-btn" onClick={() => void handleCopyPluginCmd(manualCmd)}>
+                {pluginCmdCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                <span>{pluginCmdCopied ? t('settings.pluginUpdateBtnCopied') : t('settings.pluginUpdateBtnCopy')}</span>
+              </Button>
+            </div>
+          </>
+        )}
+      </InlineStrip>
+    ) : null;
+    const mobileBadge = <Badge variant={badgeVariant} data-testid="gateway-plugin-status-badge">{statusText}</Badge>;
+    const mobileInlineSlot = isActionablePhase ? (
+      <div className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-code text-aux text-muted-foreground">{versionHint}</span>
+          {mobileBadge}
+        </div>
+        {actionButtons}
+        {stripNode}
+      </div>
+    ) : null;
+    return {
+      currentLabel,
+      versionHint,
+      badgeVariant,
+      statusText,
+      pluginBusy,
+      actionButtons,
+      stripNode,
+      mobileBadge,
+      mobileInlineSlot,
+    };
+  })();
+
   return (
     <div className={settingsStack(density) + ' pb-6'} data-testid={`gateway-manage-subpage-${gateway.id}`}>
       {hideBackHeader ? null : (
@@ -579,7 +752,80 @@ export function GatewayManageSubpage({
         </div>
       )}
 
-      {!addressesOpen && <>
+      {mobileSheet && addAddrOpen ? (
+        <MobileDirectAddressFormPage
+          editingEp={editingEpId ? directEndpoints.find((ep) => ep.id === editingEpId) ?? null : null}
+          addrKind={addrKind} addrUrl={addrUrl} addrLabel={addrLabel} addrUser={addrUser} addrPass={addrPass}
+          showAddrPass={showAddrPass} authNeeded={authNeeded} allowOfflineAddr={allowOfflineAddr}
+          isAddrCleartext={Boolean(isAddrCleartext)} dialogError={dialogError} busy={busy}
+          canPinRoute={directEndpoints.length > 1 || hasRelay} addrPinnedDraft={addrPinnedDraft}
+          disableDelete={busy || (directEndpoints.length <= 1 && !hasRelay)}
+          onAddrKindChange={setAddrKind}
+          onAddrUrlChange={(val) => { setAddrUrl(val); setDialogError(null); setAllowOfflineAddr(false); }}
+          onAddrLabelChange={setAddrLabel}
+          onAddrUserChange={(val) => { setAddrUser(val); setDialogError(null); }}
+          onAddrPassChange={(val) => { setAddrPass(val); setDialogError(null); }}
+          onToggleShowPass={() => setShowAddrPass((prev) => !prev)}
+          onPinnedDraftChange={setAddrPinnedDraft}
+          onSubmit={(e) => void handleAddAddressSubmit(e)}
+          onSaveOffline={() => void submitAddress(true)}
+          onDeleteEditing={() => {
+            const ep = directEndpoints.find((e) => e.id === editingEpId);
+            if (!ep) return;
+            void handleRemoveAddress(ep).then(() => closeAddrDialog());
+          }}
+        />
+      ) : mobileSheet && addressesOpen ? (
+        <MobileDirectAddressesPage
+          hasRelay={hasRelay} isConnected={gateway.status === 'connected'} isEnabled={isEnabled}
+          activeEndpointUrl={gateway.activeEndpointUrl || gateway.url} activeRouteKind={gateway.activeRouteKind}
+          directEndpoints={directEndpoints} routePolicy={gateway.routePolicy ?? 'auto'}
+          normalizedPolicy={normalizedPolicy} policyDescKey={policyDescKey} busy={busy}
+          hasHeaderHost={Boolean(onSubModalBackChange)} undoDelete={undoDelete}
+          normalizeUrl={normalizeEndpointUrl}
+          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
+          onUndoDelete={() => void handleUndoRemoveAddress()}
+          onAddAddress={openAddAddressDialog}
+          onEditAddress={openEditAddressDialog}
+        />
+      ) : mobileSheet ? (
+        <MobileGatewayManageView
+          gateway={gateway}
+          cloudSignedIn={cloudSignedIn}
+          canRemove={canRemove}
+          showDefaultOption={showDefaultOption}
+          relayBusy={relayBusy}
+          hasRelay={hasRelay}
+          directEndpointCount={directEndpoints.length}
+          formattedVersion={formattedVersion}
+          isEnabled={isEnabled}
+          probing={probing}
+          probeNotice={probeNotice}
+          busy={busy}
+          nameDraft={nameDraft}
+          savingName={savingName}
+          savedNotice={savedNotice}
+          renameOpen={renameOpen}
+          showInlineRenameFallback={!onRenameActionChange}
+          pluginSummaryLabel={pluginSummary?.currentLabel ?? (hasRelay ? '—' : t('settings.gatewayMobilePluginUnbound'))}
+          pluginInlineSlot={pluginSummary?.mobileInlineSlot ?? null}
+          pluginSheetStatusBadge={pluginSummary?.mobileBadge ?? null}
+          pluginChecking={Boolean(pluginSummary?.pluginBusy)}
+          onRenameOpenChange={setRenameOpen}
+          onNameDraftChange={handleNameChange}
+          onSaveName={() => handleSaveName()}
+          onOpenAddresses={() => setAddressesOpen(true)}
+          onOpenCredentials={onOpenCredentials}
+          onOpenRemoveConfirm={onOpenRemoveConfirm}
+          onBindRelay={onBindRelay}
+          onReprobe={handleReprobe}
+          onSetDefault={handleSetDefault}
+          onError={setErrorMsg}
+          actions={actions}
+        />
+      ) : null}
+
+      {!mobileSheet && !addressesOpen && <>
       {/* Telemetry Summary Hero Card */}
       <section
         data-testid={`gateway-manage-telemetry-${gateway.id}`}
@@ -597,7 +843,7 @@ export function GatewayManageSubpage({
               />
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="break-words text-section font-semibold text-foreground">{mobileSheet ? t('settings.gatewayMobileStatus') : gateway.name}</span>
+              <span className="break-words text-section font-semibold text-foreground">{gateway.name}</span>
               <span
                 className={`text-caption ${
                   gateway.status === 'connected' && isEnabled
@@ -690,15 +936,6 @@ export function GatewayManageSubpage({
           </div>
         </div>
 
-        {mobileSheet && (
-          <div className="flux-gw-route" aria-hidden="true">
-            <Smartphone size={18} />
-            <span />
-            {gateway.activeRouteKind === 'relay' || (!gateway.activeRouteKind && gateway.routeKind === 'relay') ? <Cloud size={18} /> : <Network size={18} />}
-            <span />
-            <Globe size={18} />
-          </div>
-        )}
         <div className="grid grid-cols-2 gap-3 border-t border-border-subtle pt-3 sm:grid-cols-4">
           <div className="flex flex-col gap-1">
             <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
@@ -832,16 +1069,8 @@ export function GatewayManageSubpage({
           </div>
         ) : null}
       </section>
-
-      {mobileSheet && (
-        <Button variant="outline" density="mobile" type="button" data-testid="gateway-open-addresses"
-          onClick={() => setAddressesOpen(true)}>
-          <Network size={16} /><span className="min-w-0 flex-1 text-left">{t('settings.gatewayAddressesHeading')}</span>
-          {directEndpoints.length}<ChevronRight size={16} />
-        </Button>
-      )}
       </>}
-      {(!mobileSheet || addressesOpen) && <>
+      {!mobileSheet && <>
       {/* Multi-Address Direct Routes + Route Policy */}
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
@@ -1010,142 +1239,35 @@ export function GatewayManageSubpage({
       </section>
 
       </>}
-      {!addressesOpen && <>
-      {gateway.pluginUpdate?.installed ? (() => {
-        const pu = gateway.pluginUpdate;
-        const currentLabel = formatPluginVersionOrRef(
-          pu.currentVersion ?? pu.currentSha,
-          t('settings.pluginUpdateUnknownVersion'),
-        );
-        const targetRaw = pu.updateTarget ?? pu.latestVersion ?? pu.latestSha;
-        const targetLabel = formatPluginVersionOrRef(targetRaw, currentLabel);
-        const pluginBusy = pu.phase === 'checking' || pu.phase === 'updating' || pu.phase === 'restarting' || pu.phase === 'reconnecting';
-        const manualCmd = pu.manualCommand || resolveManualPluginUpdateCommand({ provenanceClass: pu.provenanceClass, reason: pu.reason, pinnedSha: targetRaw, restartOnly: pu.phase === 'restart_manual_required' });
-        const badgeVariant: 'default' | 'secondary' | 'outline' | 'destructive' = pu.phase === 'scan_blocked' || pu.phase === 'failed' ? 'destructive' : pu.phase === 'up_to_date' || pu.phase === 'updated' ? 'outline' : 'secondary';
-        const STATUS_KEYS: Record<typeof pu.phase, string> = {
-          idle: 'settings.pluginUpdateStatusUpToDate', available: 'settings.pluginUpdateStatusAvailable', checking: 'settings.pluginUpdateStatusChecking',
-          updating: 'settings.pluginUpdateStatusUpdating', restarting: 'settings.pluginUpdateStatusRestarting', reconnecting: 'settings.pluginUpdateStatusReconnecting',
-          updated: 'settings.pluginUpdateStatusUpdated', restart_manual_required: 'settings.pluginUpdateStatusRestartManual',
-          manual_required: 'settings.pluginUpdateStatusManualRequired', consent_required: 'settings.pluginUpdateStatusConsentRequired',
-          scan_caution: 'settings.pluginUpdateStatusScanCaution', scan_blocked: 'settings.pluginUpdateStatusScanBlocked',
-          failed: 'settings.pluginUpdateStatusFailed', up_to_date: 'settings.pluginUpdateStatusUpToDate',
-        };
-        const statusText = t(STATUS_KEYS[pu.phase] as Parameters<typeof t>[0], { target: targetLabel });
-        const showManualStrip = pu.phase === 'manual_required' || pu.phase === 'restart_manual_required' || (pu.phase === 'failed' && !pu.autoUpdateSupported);
-        const showErrorStrip = pu.phase === 'scan_blocked' || (pu.phase === 'failed' && pu.autoUpdateSupported);
-        const manualHint =
-          pu.phase === 'restart_manual_required'
-            ? pu.errorMessage || t('settings.pluginUpdateRestartManualHint')
-            : pu.needsFixing === 'min_hermes' || pu.minHermes
-              ? t('settings.pluginUpdateHintMinHermes', { version: pu.minHermes || '' })
-              : pu.provenanceClass === 'manual'
-                ? t('settings.pluginUpdateHintManual')
-                : pu.provenanceClass === 'self_cloned'
-                  ? pu.reason && /linked to/i.test(pu.reason)
-                    ? pu.reason
-                    : t('settings.pluginUpdateHintSelfCloned')
-                  : pu.provenanceClass === 'pinned'
-                    ? t('settings.pluginUpdateHintPinned', { ref: formatPluginVersionOrRef(pu.currentSha, currentLabel) })
-                    : pu.needsFixing
-                      ? pu.reason || pu.needsFixing
-                      : t('settings.pluginUpdateHintLegacy');
-        const versionHint =
-          pu.updateAvailable && targetRaw
-            ? t('settings.pluginUpdateVersionTransition', { current: currentLabel, latest: targetLabel })
-            : currentLabel;
-        const actionButtons = (
-          <div className="flex flex-wrap items-center gap-3">
-            <Button density={density} type="button" variant="outline" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-check-btn" onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}>
-              <RefreshCw size={12} className={pu.phase === 'checking' ? 'animate-spin' : undefined} aria-hidden="true" />
-              <span>{pu.phase === 'checking' ? t('settings.pluginUpdateStatusChecking') : t('settings.pluginUpdateBtnCheck')}</span>
-            </Button>
-            {pu.phase === 'restart_manual_required' ? (
-              <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-restart-btn" onClick={() => void actions.onRestartGatewayAfterPluginUpdate?.(gateway.id)}>
-                <RefreshCw size={12} aria-hidden="true" />
-                <span>{t('settings.pluginUpdateBtnRestart')}</span>
-              </Button>
-            ) : (pu.updateAvailable || pluginBusy || pu.phase === 'failed') && pu.autoUpdateSupported ? (
-              <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-update-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id)}>
-                <Download size={12} aria-hidden="true" />
-                <span>{pluginBusy ? statusText : t('settings.pluginUpdateBtnUpdate')}</span>
-              </Button>
-            ) : null}
-          </div>
-        );
-        return (
-          <SettingSection anchorId="gateway-plugin-update">
-            <SettingsSectionHeading
-              title={t('settings.pluginUpdateTitle')}
-              hint={t('settings.pluginUpdateHint')}
-              meta={<Badge variant={badgeVariant} data-testid="gateway-plugin-status-badge">{statusText}</Badge>}
-            />
-            <div className="flex flex-col gap-3">
-              {hideBackHeader ? (
-                <div className="py-2">
-                  <SettingField
-                    label={t('settings.pluginUpdatePluginName')}
-                    meta={<span className="font-code text-caption text-muted-foreground">{versionHint}</span>}
-                  >
-                    {actionButtons}
-                  </SettingField>
-                </div>
-              ) : (
-                <SettingRow label={t('settings.pluginUpdatePluginName')} hint={versionHint}>
-                  {actionButtons}
-                </SettingRow>
-              )}
-              {showManualStrip || showErrorStrip ? (
-                <InlineStrip
-                  testId={showErrorStrip ? 'gateway-plugin-error-strip' : 'gateway-plugin-manual-strip'}
-                  surface="raised"
-                  title={showErrorStrip ? (pu.phase === 'scan_blocked' ? t('settings.pluginUpdateScanBlockedTitle') : t('settings.pluginUpdateStatusFailed')) : statusText}
-                  titleId={showErrorStrip ? 'gateway-plugin-error-title' : 'gateway-plugin-manual-title'}
-                  hint={showErrorStrip ? pu.errorMessage || t('settings.pluginUpdateFailedGeneric') : manualHint}
+      {!mobileSheet && !addressesOpen && <>
+      {pluginSummary ? (
+        <SettingSection anchorId="gateway-plugin-update">
+          <SettingsSectionHeading
+            title={t('settings.pluginUpdateTitle')}
+            hint={t('settings.pluginUpdateHint')}
+            meta={<Badge variant={pluginSummary.badgeVariant} data-testid="gateway-plugin-status-badge">{pluginSummary.statusText}</Badge>}
+          />
+          <div className="flex flex-col gap-3">
+            {hideBackHeader ? (
+              <div className="py-2">
+                <SettingField
+                  label={t('settings.pluginUpdatePluginName')}
+                  meta={<span className="font-code text-caption text-muted-foreground">{pluginSummary.versionHint}</span>}
                 >
-                  {pu.phase === 'scan_blocked' ? (
-                    (pu.scanFindings?.length ?? 0) > 0 ? (
-                      <ul data-testid="gateway-plugin-scan-findings" className="flex flex-col gap-2 text-caption text-foreground">
-                        {pu.scanFindings!.map((finding, idx) => (
-                          <li key={`${finding.code ?? 'finding'}-${idx}`} className="rounded-card border border-border-subtle bg-card px-3 py-2">
-                            <div className="font-semibold">
-                              {finding.severity ? `${finding.severity} · ` : ''}{finding.category ?? finding.code ?? 'Notice'}
-                              {finding.path ? ` · ${finding.path}${finding.line ? `:${finding.line}` : ''}` : ''}
-                            </div>
-                            <p className="mt-1 text-muted-foreground">{finding.message}</p>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null
-                  ) : (
-                    <>
-                      <code data-testid="gateway-plugin-manual-cmd" className="block overflow-x-auto rounded-card border border-border-subtle bg-card px-3 py-2 font-code text-caption text-foreground select-all">
-                        {manualCmd}
-                      </code>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Button density={density} type="button" variant="outline" size="xs" data-testid="gateway-plugin-copy-cmd-btn" onClick={() => void handleCopyPluginCmd(manualCmd)}>
-                          {pluginCmdCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                          <span>{pluginCmdCopied ? t('settings.pluginUpdateBtnCopied') : t('settings.pluginUpdateBtnCopy')}</span>
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </InlineStrip>
-              ) : null}
-            </div>
-          </SettingSection>
-        );
-      })() : null}
+                  {pluginSummary.actionButtons}
+                </SettingField>
+              </div>
+            ) : (
+              <SettingRow label={t('settings.pluginUpdatePluginName')} hint={pluginSummary.versionHint}>
+                {pluginSummary.actionButtons}
+              </SettingRow>
+            )}
+            {pluginSummary.stripNode}
+          </div>
+        </SettingSection>
+      ) : null}
 
       {/* Credentials & Cloud Relay Link */}
-      {mobileSheet ? (
-        <Button variant="outline" density="mobile" type="button" data-testid="gateway-manage-credentials-btn"
-          onClick={onOpenCredentials}>
-          <KeyRound size={16} />
-          <span className="min-w-0 flex-1 text-left">{t('settings.gatewayCredentialsSection')}</span>
-          {gateway.username && <span className="max-w-24 truncate text-aux">{gateway.username}</span>}
-          <ChevronRight size={16} />
-        </Button>
-      ) : (
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <span className="text-aux font-semibold text-foreground">
@@ -1203,7 +1325,6 @@ export function GatewayManageSubpage({
           </div>
         </div>
       </section>
-      )}
 
       {canRemove ? (
         <div className="border-t border-border-subtle pt-4 sm:flex sm:justify-end">
@@ -1225,55 +1346,26 @@ export function GatewayManageSubpage({
       </>}
       {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
 
+      {!mobileSheet ? (
       <ModalShell
         open={addAddrOpen}
-        onOpenChange={(next) => {
-          if (!busy && !next) {
-            closeAddrDialog();
-          }
-        }}
-        portal={false}
-        mobileSheet={mobileSheet}
-        size="md"
-        maxHeight="none"
-        scrollableBody={false}
-        showClose={false}
+        onOpenChange={(next) => { if (!busy && !next) closeAddrDialog(); }}
+        portal={false} mobileSheet={false} size="md" maxHeight="none" scrollableBody={false} showClose={false}
         data-testid="gateway-add-address-dialog"
         title={editingEpId ? t('settings.gatewayEditAddressDialogTitle') : t('settings.gatewayAddressDialogTitle')}
         description={t('settings.gatewayAddressesHint')}
         onSubmit={(e) => void handleAddAddressSubmit(e)}
         footer={
           <>
-            <Button
-              density={density}
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={closeAddrDialog}
-            >
+            <Button density="desktop" type="button" variant="ghost" size="sm" disabled={busy} onClick={closeAddrDialog}>
               {t('settings.cancel')}
             </Button>
             {allowOfflineAddr ? (
-              <Button
-                density={density}
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy || !addrUrl.trim()}
-                data-testid="gateway-add-addr-save-offline-btn"
-                onClick={() => void submitAddress(true)}
-              >
+              <Button density="desktop" type="button" variant="outline" size="sm" disabled={busy || !addrUrl.trim()} data-testid="gateway-add-addr-save-offline-btn" onClick={() => void submitAddress(true)}>
                 {t('settings.gatewaySaveOfflineBtn')}
               </Button>
             ) : null}
-            <Button
-              density={density}
-              type="submit"
-              size="sm"
-              disabled={busy || !addrUrl.trim()}
-              data-testid="gateway-add-addr-submit-btn"
-            >
+            <Button density="desktop" type="submit" size="sm" disabled={busy || !addrUrl.trim()} data-testid="gateway-add-addr-submit-btn">
               {busy ? t('gateway.onboardingConnecting') : t('settings.gatewaySaveBtn')}
             </Button>
           </>
@@ -1282,10 +1374,7 @@ export function GatewayManageSubpage({
         <div className="flex flex-col gap-3">
           <div className="min-w-0 max-w-full overflow-x-auto">
             <SegmentedControl
-              density={density}
-              variant="compact"
-              ariaLabel={t('settings.gatewayAddressDialogTitle')}
-              value={addrKind}
+              density="desktop" variant="compact" ariaLabel={t('settings.gatewayAddressDialogTitle')} value={addrKind}
               options={[
                 { value: 'lan', label: t('settings.gatewayAddressKindLan') },
                 { value: 'tailscale', label: t('settings.gatewayAddressKindTailscale') },
@@ -1296,67 +1385,35 @@ export function GatewayManageSubpage({
             />
           </div>
           <Input
-            density={density}
-            value={addrUrl}
-            disabled={busy}
-            placeholder={t('settings.cloudRouteAddPlaceholder')}
-            data-testid="gateway-add-addr-url-input"
-            onChange={(e) => {
-              setAddrUrl(e.target.value);
-              setDialogError(null);
-              setAllowOfflineAddr(false);
-            }}
-            className="font-code"
+            density="desktop" value={addrUrl} disabled={busy} placeholder={t('settings.cloudRouteAddPlaceholder')}
+            data-testid="gateway-add-addr-url-input" className="font-code"
+            onChange={(e) => { setAddrUrl(e.target.value); setDialogError(null); setAllowOfflineAddr(false); }}
           />
-          {isAddrCleartext ? (
-            <p className="text-micro text-warning">{t('settings.gatewayCleartextWarning')}</p>
-          ) : null}
+          {isAddrCleartext ? <p className="text-micro text-warning">{t('settings.gatewayCleartextWarning')}</p> : null}
           <Input
-            density={density}
-            value={addrLabel}
-            disabled={busy}
-            placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
+            density="desktop" value={addrLabel} disabled={busy} placeholder={t('settings.cloudRouteAddLabelPlaceholder')}
             onChange={(e) => setAddrLabel(e.target.value)}
           />
           {authNeeded ? (
             <SettingTwoColumn>
               <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-add-addr-username">
                 <Input
-                  density={density}
-                  id="gateway-add-addr-username"
-                  value={addrUser}
-                  disabled={busy}
-                  placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                  autoComplete="off"
-                  data-testid="gateway-add-addr-username-input"
-                  onChange={(e) => {
-                    setAddrUser(e.target.value);
-                    setDialogError(null);
-                  }}
-                  className="font-code"
+                  density="desktop" id="gateway-add-addr-username" value={addrUser} disabled={busy}
+                  placeholder={t('gateway.onboardingOptionalPlaceholder')} autoComplete="off"
+                  data-testid="gateway-add-addr-username-input" className="font-code"
+                  onChange={(e) => { setAddrUser(e.target.value); setDialogError(null); }}
                 />
               </SettingField>
               <SettingField label={t('settings.gatewayPassword')} htmlFor="gateway-add-addr-password">
                 <div className="hf-onboard-pass-wrap">
                   <Input
-                    density={density}
-                    id="gateway-add-addr-password"
-                    type={showAddrPass ? 'text' : 'password'}
-                    value={addrPass}
-                    disabled={busy}
-                    placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                    autoComplete="new-password"
-                    data-testid="gateway-add-addr-password-input"
-                    onChange={(e) => {
-                      setAddrPass(e.target.value);
-                      setDialogError(null);
-                    }}
-                    className={density === 'mobile' ? 'pr-12 font-code' : 'pr-9 font-code'}
+                    density="desktop" id="gateway-add-addr-password" type={showAddrPass ? 'text' : 'password'}
+                    value={addrPass} disabled={busy} placeholder={t('gateway.onboardingOptionalPlaceholder')}
+                    autoComplete="new-password" data-testid="gateway-add-addr-password-input" className="pr-9 font-code"
+                    onChange={(e) => { setAddrPass(e.target.value); setDialogError(null); }}
                   />
                   <button
-                    type="button"
-                    data-density={density}
-                    className="hf-onboard-pass-eye"
+                    type="button" data-density="desktop" className="hf-onboard-pass-eye"
                     aria-label={showAddrPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
                     onClick={() => setShowAddrPass((prev) => !prev)}
                   >
@@ -1367,88 +1424,20 @@ export function GatewayManageSubpage({
             </SettingTwoColumn>
           ) : null}
           {dialogError ? (
-            <p
-              role="alert"
-              data-testid="gateway-add-addr-error"
-              className="rounded-card border badge-tint-destructive px-3 py-2 text-aux"
-            >
+            <p role="alert" data-testid="gateway-add-addr-error" className="rounded-card border badge-tint-destructive px-3 py-2 text-aux">
               {dialogError}
             </p>
           ) : null}
         </div>
       </ModalShell>
-
-      {gateway.pluginUpdate?.phase === 'consent_required' ? (
-        <ModalShell
-          open
-          onOpenChange={(next) => { if (!next) actions.onCancelGatewayPluginConfirm?.(gateway.id); }}
-          portal={false}
-          mobileSheet={mobileSheet}
-          size="md"
-          data-testid="gateway-plugin-consent-dialog"
-          title={t('settings.pluginUpdateConsentTitle')}
-          description={t('settings.pluginUpdateConsentDesc', {
-            target: formatPluginVersionOrRef(
-              gateway.pluginUpdate.consent?.sha ??
-                gateway.pluginUpdate.updateTarget ??
-                gateway.pluginUpdate.latestVersion,
-              t('settings.pluginUpdateUnknownVersion'),
-            ),
-          })}
-          footer={
-            <>
-              <Button density={density} type="button" variant="ghost" size="sm" data-testid="gateway-plugin-consent-cancel-btn" onClick={() => actions.onCancelGatewayPluginConfirm?.(gateway.id)}>
-                {t('settings.pluginUpdateBtnCancel')}
-              </Button>
-              <Button density={density} type="button" size="sm" data-testid="gateway-plugin-consent-confirm-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id, { acceptCapabilities: true })}>
-                {t('settings.pluginUpdateBtnConfirmCapabilities')}
-              </Button>
-            </>
-          }
-        >
-          <ul className="flex flex-col gap-2 font-code text-caption text-foreground">
-            {(gateway.pluginUpdate.consent?.deltaLines ?? []).map((line) => (
-              <li key={line} className="rounded-card border border-border-subtle bg-card px-3 py-2">{line}</li>
-            ))}
-          </ul>
-        </ModalShell>
       ) : null}
 
-      {gateway.pluginUpdate?.phase === 'scan_caution' ? (
-        <ModalShell
-          open
-          onOpenChange={(next) => { if (!next) actions.onCancelGatewayPluginConfirm?.(gateway.id); }}
-          portal={false}
-          mobileSheet={mobileSheet}
-          size="md"
-          leading={<AlertTriangle size={16} className="text-warning" aria-hidden="true" />}
-          data-testid="gateway-plugin-scan-dialog"
-          title={t('settings.pluginUpdateScanCautionTitle')}
-          description={t('settings.pluginUpdateScanCautionDesc')}
-          footer={
-            <>
-              <Button density={density} type="button" variant="ghost" size="sm" data-testid="gateway-plugin-scan-cancel-btn" onClick={() => actions.onCancelGatewayPluginConfirm?.(gateway.id)}>
-                {t('settings.pluginUpdateBtnCancel')}
-              </Button>
-              <Button density={density} type="button" variant="destructive" size="sm" data-testid="gateway-plugin-scan-force-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id, { acceptCapabilities: true, force: true })}>
-                {t('settings.pluginUpdateBtnForceUpdate')}
-              </Button>
-            </>
-          }
-        >
-          <ul className="flex flex-col gap-2 text-caption text-foreground">
-            {(gateway.pluginUpdate.scanFindings ?? []).map((finding, idx) => (
-              <li key={`${finding.code ?? 'finding'}-${idx}`} className="rounded-card border border-border-subtle bg-card px-3 py-2">
-                <div className="font-semibold">
-                  {finding.severity ? `${finding.severity} · ` : ''}{finding.category ?? finding.code ?? 'Notice'}
-                  {finding.path ? ` · ${finding.path}${finding.line ? `:${finding.line}` : ''}` : ''}
-                </div>
-                <p className="mt-1 text-muted-foreground">{finding.message}</p>
-              </li>
-            ))}
-          </ul>
-        </ModalShell>
-      ) : null}
+      <GatewayPluginUpdateDialogs
+        gateway={gateway}
+        density={density}
+        mobileSheet={mobileSheet}
+        actions={actions}
+      />
     </div>
   );
 }

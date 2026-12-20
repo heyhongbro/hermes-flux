@@ -16,6 +16,8 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
       outline: 'border-border bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
       ghost: 'bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
       destructive: 'btn-tint-destructive',
+      link: 'bg-transparent text-info hover:bg-card-hover active:bg-card-active',
+      'ghost-destructive': 'bg-transparent text-destructive hover:bg-card-hover active:bg-card-active',
     },
     /*
      * 【设计意图 (Why)】xs 档服务"贴在密集行内的确认动作"（行内确认条、行内表单），

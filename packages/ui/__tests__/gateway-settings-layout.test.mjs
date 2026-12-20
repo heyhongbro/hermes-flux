@@ -104,7 +104,7 @@ test('multiple addresses keep the pinned route, URL and touch actions together o
     onOpenCredentials: assert.fail, onOpenRemoveConfirm: assert.fail,
   }));
   assert.ok(html.includes('gateway-open-addresses'));
-  const mounted=createHookDriver({}).mount(()=>React.createElement(GatewayManageSubpage,{
+  const mounted=createHookDriver({}, {shallowComponents:[Switch]}).mount(()=>React.createElement(GatewayManageSubpage,{
     gateway:{...item,endpoints,routePolicy:'pinned:desk'},mobileSheet:true, hideBackHeader:true, actions:{},cloudSignedIn:true,
     onBack:assert.fail,onBindRelay:assert.fail,onOpenCredentials:assert.fail,onOpenRemoveConfirm:assert.fail,
   }));
@@ -116,11 +116,16 @@ test('multiple addresses keep the pinned route, URL and touch actions together o
   assert.equal(get('gateway-manage-add-address-btn').length,1);
 
   for (const id of ['desk', 'other']) {
-    assert.equal(get('gateway-manage-pin-addr-'+id).length,1);
     assert.equal(get('gateway-manage-edit-addr-'+id).length,1);
-    assert.equal(get('gateway-manage-del-addr-'+id).length,1);
+    assert.equal(get('gateway-manage-pin-addr-'+id).length,0);
+    assert.equal(get('gateway-manage-del-addr-'+id).length,0);
   }
   assert.ok(findAll(mounted.tree,n=>n.props?.children===item.url && n.props?.className?.includes('break-all')).length);
+  get('gateway-manage-edit-addr-desk')[0].props.onClick();
+  mounted.rerender();
+  assert.equal(get('gateway-address-subpage').length,1);
+  assert.equal(get('gateway-manage-pin-addr-desk').length,1);
+  assert.equal(get('gateway-manage-del-addr-desk').length,1);
   mounted.unmount();
 });
 

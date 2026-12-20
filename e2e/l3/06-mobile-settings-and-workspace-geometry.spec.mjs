@@ -135,13 +135,16 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       expect(choiceBoxes.local.bottom).toBeLessThanOrEqual(choiceBoxes.dlg.bottom + 1);
 
       await page.getByTestId('gateway-choice-relay-btn').click();
-      const guide = page.getByTestId('gateway-binding-guide');
-      await expect(guide).toBeVisible();
-      await expect(guide.getByTestId('cloud-copy-agent-prompt-btn')).toBeVisible();
-      await expect(guide.getByTestId('cloud-copy-unix-btn').or(guide.getByTestId('cloud-copy-win-btn'))).toBeVisible();
+      const relayPage = page.getByTestId('gateway-relay-subpage');
+      await expect(relayPage).toBeVisible();
+      await expect(page.getByTestId('gateway-binding-guide')).toHaveCount(0);
+      await expect(relayPage.getByTestId('cloud-copy-agent-prompt-btn')).toBeVisible();
+      await expect(relayPage.getByTestId('cloud-bind-tab-manual')).toHaveCount(0);
+      await relayPage.locator('[data-segmented-value="manual"]').click();
+      await expect(relayPage.getByTestId('cloud-copy-unix-btn').or(relayPage.getByTestId('cloud-copy-win-btn'))).toBeVisible();
       await assertNoHorizontalOverflow(page);
-      await page.keyboard.press('Escape');
-      await expect(guide).toHaveCount(0);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(relayPage).toHaveCount(0);
       await expect(choiceDlg).toBeVisible();
 
       // 4. Enter Direct Gateway Add subpage -> single top-left back bar (no duplicate subpage back btn) + full-width submit + 2nd endpoint row
@@ -168,7 +171,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await mobBRow.locator('[data-testid^="gateway-manage-btn-"]').click();
       await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toBeVisible();
       await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
-      await expect(page.locator('.m-float-back-bar__title')).toHaveText('MobB');
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText(/网关详情|Gateway details/i);
       await expect(page.getByTestId('gateway-manage-enable-row')).toBeVisible();
       await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll');
@@ -176,9 +179,14 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('gateway-open-addresses').click();
       await expect(page.getByTestId('gateway-manage-add-address-btn')).toBeVisible();
       await expect(page.getByTestId('gateway-manage-enable-switch')).toHaveCount(0);
+      await page.getByTestId('gateway-manage-add-address-btn').click();
+      await expect(page.getByTestId('gateway-address-subpage')).toBeVisible();
+      await expect(page.getByTestId('gateway-add-address-dialog')).toHaveCount(0);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('gateway-address-subpage')).toHaveCount(0);
       await page.getByTestId('mobile-settings-back').click();
       await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
-      await expect(page.locator('.m-float-back-bar__title')).toHaveText('MobB');
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText(/网关详情|Gateway details/i);
 
       // Tapping unified top-left back button pops subpage back to Gateway list (not Settings root!)
       await page.getByTestId('mobile-settings-back').click();

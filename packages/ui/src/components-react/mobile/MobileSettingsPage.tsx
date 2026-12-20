@@ -128,7 +128,9 @@ export function MobileSettingsPage({
     title: string;
     onBack: () => void;
     backDisabled?: boolean;
+    rightAction?: React.ReactNode;
   } | null>(null);
+  const [rootHeaderAction, setRootHeaderAction] = React.useState<React.ReactNode>(null);
   const [resetEpoch, setResetEpoch] = React.useState(0);
   const wasOpenRef = React.useRef(open);
   const createProjectBusyRef = React.useRef(false);
@@ -155,6 +157,7 @@ export function MobileSettingsPage({
   React.useEffect(() => {
     if (!open || !supportsChildNestedNav) {
       setNestedNav(null);
+      setRootHeaderAction(null);
     }
     if (!open || subpage !== 'projects') {
       createProjectBusyRef.current = false;
@@ -162,7 +165,12 @@ export function MobileSettingsPage({
     }
   }, [open, subpage, supportsChildNestedNav]);
 
-  const activeNestedNav: { title: string; onBack: () => void; backDisabled?: boolean } | null = React.useMemo(() => {
+  const activeNestedNav: {
+    title: string;
+    onBack: () => void;
+    backDisabled?: boolean;
+    rightAction?: React.ReactNode;
+  } | null = React.useMemo(() => {
     if (!open) return null;
     if (subpage === 'projects' && createProjectOpen) {
       return {
@@ -195,7 +203,7 @@ export function MobileSettingsPage({
   }, [open, subpage, hasActiveNestedNav]);
 
   const subpageNestedNav = React.useMemo(
-    () => ({ onNestedNavChange: setNestedNav }),
+    () => ({ onNestedNavChange: setNestedNav, onHeaderActionChange: setRootHeaderAction }),
     [],
   );
 
@@ -814,6 +822,7 @@ export function MobileSettingsPage({
         }}
         backAriaLabel={t('mobile.settings.backAria')}
         backTestId="mobile-settings-back"
+        rightAction={activeNestedNav ? activeNestedNav.rightAction : rootHeaderAction}
       />
 
       <div ref={scrollRef} className="m-settings-page__scroll">{renderContent()}</div>

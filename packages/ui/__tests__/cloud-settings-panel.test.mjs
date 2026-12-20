@@ -1224,7 +1224,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
     }),
   );
   assert.match(mobileGatewayHtml, /data-testid="gateway-active-route-gw_direct_1"/);
-  assert.match(mobileGatewayHtml, /Relay/);
+  assert.match(mobileGatewayHtml, /云端中继|Relay/);
   assert.doesNotMatch(mobileGatewayHtml, /gateway-remove-btn-gw_direct_1/, 'Mobile list hides trash icon in favor of Manage subpage');
 
   // 5b. GatewayManageSubpage renders 云服务 icon badge, 直连 ×2, and Set Default action when >=2 gateways

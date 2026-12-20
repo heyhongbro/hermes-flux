@@ -11,6 +11,7 @@ import {
   Monitor,
   Network,
   Plus,
+  Smartphone,
   Wifi,
 } from 'lucide-react';
 import {
@@ -34,6 +35,7 @@ import {
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { settingsStack, settingSectionGap, settingRowsGap, SettingField, SettingInset, SettingSection, SettingTwoColumn } from './SettingRow.js';
 import { GatewayCloudAccountCard } from './GatewayCloudAccountCard.js';
+import { MobileGatewayAddChoiceView, MobileGatewayListCard } from './GatewayMobileViews.js';
 import { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
 import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
@@ -183,7 +185,8 @@ export function GatewaySettingsPanel({
   actions: SettingsActions;
   gateway: GatewayFormBinding;
   mobileShell?: {
-    onNestedNavChange: (nav: { title: string; onBack: () => void } | null) => void;
+    onNestedNavChange: (nav: { title: string; onBack: () => void; rightAction?: React.ReactNode } | null) => void;
+    onHeaderActionChange?: (action: React.ReactNode) => void;
   };
   focusRequest?: { gatewayId?: string; anchorId: string; seq: number } | null;
 }): React.ReactElement {
@@ -211,9 +214,12 @@ export function GatewaySettingsPanel({
   const [optimisticEnabled, setOptimisticEnabled] = useState<Record<string, boolean>>({});
   const [reconnectingIds, setReconnectingIds] = useState<Record<string, boolean>>({});
   const [otpStepBack, setOtpStepBack] = useState<{ title: string; onBack: () => void } | null>(null);
-  const [subModalBack, setSubModalBack] = useState<{ title: string; onBack: () => void } | null>(null);
+  const [subModalBack, setSubModalBack] = useState<{ title: string; onBack: () => void; rightAction?: React.ReactNode } | null>(null);
+  const [manageRenameAction, setManageRenameAction] = useState<React.ReactNode>(null);
+  const [relayBindAction, setRelayBindAction] = useState<React.ReactNode>(null);
 
   const panelRef = useRef<HTMLDivElement>(null);
+  const openedAddFromChoicesRef = useRef<boolean>(false);
 
   const setSubpage = React.useCallback((next: GatewaySubpage): void => {
     setNavDir(next ? 'push' : 'pop');
@@ -225,10 +231,10 @@ export function GatewaySettingsPanel({
 
   useEffect(() => {
     if (!cloudSignedIn && subpage?.kind === 'add-relay') setSubpage(null);
-    if (!cloudSignedIn || subpage !== null) {
+    if ((!isMobileShell && !cloudSignedIn) || subpage !== null) {
       setAddChoiceOpen(false);
     }
-  }, [cloudSignedIn, subpage, setSubpage]);
+  }, [cloudSignedIn, subpage, setSubpage, isMobileShell]);
 
   useEffect(() => {
     if (reauthTarget) {
@@ -292,6 +298,31 @@ export function GatewaySettingsPanel({
 
   const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
   nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
+  const headerActionCallbackRef = React.useRef(mobileShell?.onHeaderActionChange);
+  headerActionCallbackRef.current = mobileShell?.onHeaderActionChange;
+
+  useEffect(() => {
+    const notifyHeader = headerActionCallbackRef.current;
+    if (!notifyHeader) return;
+    if (isMobileShell && !subpage && !addChoiceOpen && !reauthTarget && !removeTarget && cloudSignedIn) {
+      notifyHeader(
+        <Button
+          density="mobile"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hf-press"
+          aria-label={t('settings.gatewaySubpageDevices')}
+          data-testid="gateway-open-devices-btn"
+          onClick={() => setSubpage({ kind: 'devices' })}
+        >
+          <Smartphone size={18} aria-hidden="true" />
+        </Button>,
+      );
+      return;
+    }
+    notifyHeader(null);
+  }, [isMobileShell, subpage, addChoiceOpen, reauthTarget, removeTarget, cloudSignedIn, setSubpage]);
 
   useEffect(() => {
     const notify = nestedNavCallbackRef.current;
@@ -331,23 +362,30 @@ export function GatewaySettingsPanel({
       return;
     }
     let title = t('settings.gatewayManageBtn');
+    let rightAction: React.ReactNode = undefined;
     if (subpage.kind === 'manage') {
       const target = unifiedGateways.find((item) => item.id === subpage.gatewayId);
-      title = target?.name || t('settings.gatewayManageBtn');
+      title = isMobileShell ? t('settings.gatewayMobileDetailTitle') : target?.name || t('settings.gatewayManageBtn');
+      if (isMobileShell && manageRenameAction) {
+        rightAction = manageRenameAction;
+      }
     } else if (subpage.kind === 'add-direct') {
       title = t('settings.gatewaySubpageAddDirect');
     } else if (subpage.kind === 'add-relay') {
-      title = t('settings.gatewaySubpageAddRelay');
+      title = isMobileShell ? t('settings.gatewayMobileCloud') : t('settings.gatewaySubpageAddRelay');
+      if (isMobileShell && relayBindAction) {
+        rightAction = relayBindAction;
+      }
     } else if (subpage.kind === 'devices') {
       title = t('settings.gatewaySubpageDevices');
     } else if (subpage.kind === 'cloud-auth') {
       title = t('settings.gatewayCloudPitchTitle');
     }
-    if (cloudSignedIn && (subpage.kind === 'add-relay' || subpage.kind === 'add-direct')) {
-      notify({ title: subpage.kind === 'add-relay' ? t('settings.gatewayMobileAdd') : title, onBack: returnToChoices });
+    if (isMobileShell && openedAddFromChoicesRef.current && (subpage.kind === 'add-relay' || subpage.kind === 'add-direct')) {
+      notify({ title, onBack: returnToChoices, ...(rightAction ? { rightAction } : {}) });
       return;
     }
-    notify({ title, onBack: () => setSubpage(null) });
+    notify({ title, onBack: () => setSubpage(null), ...(rightAction ? { rightAction } : {}) });
   }, [
     subpage,
     cloudSignedIn,
@@ -361,12 +399,15 @@ export function GatewaySettingsPanel({
     removing,
     otpStepBack,
     subModalBack,
+    manageRenameAction,
+    relayBindAction,
     setSubpage,
   ]);
 
   useEffect(() => {
     return () => {
       nestedNavCallbackRef.current?.(null);
+      headerActionCallbackRef.current?.(null);
     };
   }, []);
 
@@ -378,7 +419,7 @@ export function GatewaySettingsPanel({
   };
 
   const handleOpenAdd = (): void => {
-    if (cloudSignedIn) {
+    if (isMobileShell || cloudSignedIn) {
       setAddChoiceOpen(true);
     } else {
       setSubpage({ kind: 'add-direct' });
@@ -534,6 +575,7 @@ export function GatewaySettingsPanel({
           snapshot={snapshot}
           actions={actions}
           hideSkipButton
+          onHeaderActionChange={isMobileShell ? setRelayBindAction : undefined}
           onSkip={() => setSubpage(null)}
           onSelectGatewayForLogin={(gatewayId) => {
             const instanceId = gatewayId.replace(/^relay_/, '');
@@ -595,8 +637,12 @@ export function GatewaySettingsPanel({
             mobileSheet={isMobileShell}
             relayBusy={Boolean(relayAccount?.busy)}
             onSubModalBackChange={setSubModalBack}
+            onRenameActionChange={isMobileShell ? setManageRenameAction : undefined}
             onBack={() => setSubpage(null)}
-            onBindRelay={() => setSubpage({ kind: 'add-relay' })}
+            onBindRelay={() => {
+              openedAddFromChoicesRef.current = false;
+              setSubpage({ kind: 'add-relay' });
+            }}
             onOpenCredentials={() => setReauthTarget(manageTarget)}
             onOpenRemoveConfirm={() => setRemoveTarget(manageTarget)}
             actions={actions}
@@ -624,6 +670,7 @@ export function GatewaySettingsPanel({
             syncedGatewayCount={unifiedGateways.length}
             onlineRelayCount={onlineRelayCount}
             mobileSheet={isMobileShell}
+            hideMobileDevicesButton={Boolean(mobileShell?.onHeaderActionChange)}
             onOpenCloudLogin={() => setSubpage({ kind: 'cloud-auth' })}
             onRefresh={() => actions.onRelayRefreshInstances?.()}
             onOpenDevices={() => setSubpage({ kind: 'devices' })}
@@ -659,7 +706,7 @@ export function GatewaySettingsPanel({
               <Button
                 density={density}
                 type="button"
-                variant="outline"
+                variant={isMobileShell ? 'link' : 'outline'}
                 size="xs"
                 className="hf-press"
                 onClick={handleOpenAdd}
@@ -671,7 +718,75 @@ export function GatewaySettingsPanel({
             ) : null}
           />
 
-          {unifiedGateways.length > 0 ? (
+          {unifiedGateways.length > 0 && isMobileShell ? (
+            <MobileGatewayListCard
+              gateways={unifiedGateways}
+              optimisticEnabled={optimisticEnabled}
+              canToggleEnabled={Boolean(actions.onToggleGatewayEnabled)}
+              onSelectGateway={(gatewayId) => setSubpage({ kind: 'manage', gatewayId })}
+              onToggleEnabled={(item, checked) => void handleToggleEnabled(item, checked)}
+              gatewayFeedback={gatewayFeedback}
+              renderRecoveryAction={(item, isEnabled) => {
+                if (!isEnabled) return null;
+                const isReconnecting = Boolean(reconnectingIds[item.id]);
+                if (item.status === 'auth_error') {
+                  if (isRelayDeviceIdentityError(item.error) && actions.onRelayReauthorizeDevice) {
+                    return (
+                      <Button
+                        density="mobile"
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        className="hf-press"
+                        disabled={Boolean(relayAccount?.busy)}
+                        onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                        data-testid="relay-reauthorize-device-btn"
+                      >
+                        <KeyRound size={12} aria-hidden="true" />
+                        <span>
+                          {relayAccount?.busy
+                            ? t('settings.cloudDeviceReauthorizingBtn')
+                            : t('settings.cloudDeviceReauthorizeBtn')}
+                        </span>
+                      </Button>
+                    );
+                  }
+                  return (
+                    <Button
+                      density="mobile"
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="hf-press"
+                      onClick={() => setReauthTarget(item)}
+                      data-testid={`gateway-reauth-btn-${item.id}`}
+                    >
+                      <KeyRound size={12} aria-hidden="true" />
+                      <span>{t('settings.gatewayEnterCredentials')}</span>
+                    </Button>
+                  );
+                }
+                if (item.status === 'offline') {
+                  return (
+                    <Button
+                      density="mobile"
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="hf-press"
+                      disabled={isReconnecting}
+                      aria-busy={isReconnecting || undefined}
+                      onClick={() => void handleReconnect(item.id)}
+                      data-testid={`gateway-connect-btn-${item.id}`}
+                    >
+                      {isReconnecting ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
+                    </Button>
+                  );
+                }
+                return null;
+              }}
+            />
+          ) : unifiedGateways.length > 0 ? (
             <div className={cn('hf-gw-list flex flex-col', settingRowsGap(density) ?? 'gap-4')} data-testid="gateway-list">
               {unifiedGateways.map((item) => {
                 const hasOptimistic = Object.prototype.hasOwnProperty.call(optimisticEnabled, item.id);
@@ -930,7 +1045,10 @@ export function GatewaySettingsPanel({
                   size="sm"
                   className="hf-press"
                   data-testid="gateway-empty-connect-cloud-btn"
-                  onClick={() => setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' })}
+                  onClick={() => {
+                    openedAddFromChoicesRef.current = false;
+                    setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' });
+                  }}
                 >
                   <Cloud size={14} aria-hidden="true" />
                   <span>{t(isMobileShell ? 'settings.gatewayMobileCloud' : 'settings.gatewayAddRelayTitle')}</span>
@@ -942,7 +1060,10 @@ export function GatewaySettingsPanel({
                   size="sm"
                   className="hf-press"
                   data-testid="gateway-empty-add-direct-btn"
-                  onClick={() => setSubpage({ kind: 'add-direct' })}
+                  onClick={() => {
+                    openedAddFromChoicesRef.current = false;
+                    setSubpage({ kind: 'add-direct' });
+                  }}
                 >
                   <Plus size={14} aria-hidden="true" />
                   <span>{t(isMobileShell ? 'settings.gatewayMobileDirect' : 'settings.gatewayAddLocalTitle')}</span>
@@ -1203,19 +1324,20 @@ export function GatewaySettingsPanel({
             <div className="flex flex-wrap justify-end gap-2">{credentialActions}</div>
           </form>
         </div>
-      ) : isMobileShell && (addChoiceOpen || subpage?.kind === 'add-relay') ? (
-        <div data-testid="gateway-add-choice-page" className="flex flex-col gap-4">
-          <h3 className="text-title font-semibold">{t('settings.gatewayMobileChoose')}</h3>
-          {choices}
-        </div>
+      ) : isMobileShell && addChoiceOpen ? (
+        <MobileGatewayAddChoiceView
+          onSelectRelay={() => {
+            openedAddFromChoicesRef.current = true;
+            setAddChoiceOpen(false);
+            setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' });
+          }}
+          onSelectDirect={() => {
+            openedAddFromChoicesRef.current = true;
+            setAddChoiceOpen(false);
+            setSubpage({ kind: 'add-direct' });
+          }}
+        />
       ) : body}
-      {isMobileShell && subpage?.kind === 'add-relay' && cloudSignedIn && (
-        <ModalShell open portal={false} mobileSheet scrollableBody bodyClassName="px-3"
-          data-testid="gateway-binding-guide" title={t('settings.gatewayMobileCloud')}
-          onOpenChange={open => { if (!open) returnToChoices(); }}>
-          {body}
-        </ModalShell>
-      )}
 
       {/* Signed-in Add Gateway 2-option picker dialog */}
       <ModalShell

@@ -4078,7 +4078,7 @@
 
 /* Mobile gateway settings */
 [data-gateway-settings="mobile"] {
-  .hf-gw-cloud-card, .hf-gw-list, [data-testid^="gateway-manage-subpage-"] > section,
+  .hf-gw-cloud-card,
   [data-testid^="gateway-direct-endpoint-row-"] {
     padding: 16px;
     border: 1px solid var(--border-subtle);
@@ -4086,27 +4086,20 @@
     background: var(--card);
     min-width: 0;
   }
-  .hf-gw-list { padding-block: 0; gap: 0; }
-  .hf-gw-row-shell { padding-block: 12px; }
-  .hf-gw-row-shell + .hf-gw-row-shell { border-top: 1px solid var(--border); }
-  [data-testid="gateway-add-choice-page"] [data-card-option] { flex-direction: column; padding: 20px; gap: 16px; }
-  [data-testid="gateway-add-choice-page"] [data-card-option] .text-caption { font-size: 14px; }
-  [data-testid^="gateway-manage-subpage-"] > section[data-testid^="gateway-manage-telemetry-"] {
-    background: linear-gradient(125deg, color-mix(in srgb, var(--info) 10%, var(--card)), var(--card) 80%);
+  .hf-gw-mobile-hero {
+    background:
+      radial-gradient(
+        circle at 50% 62%,
+        color-mix(in srgb, var(--info) 14%, transparent) 0%,
+        transparent 62%
+      ),
+      var(--card);
   }
-  .flux-gw-route {
-    display: flex;
-    align-items: center;
-    color: var(--info);
-    padding-block: 8px;
-  }
-  .flux-gw-route svg { box-sizing: content-box; padding: 8px; border-radius: 50%; background: var(--background); }
-  .flux-gw-route span { flex: 1; border-top: 1px dashed var(--info); opacity: .6; }
   .flux-gw-submit { position: sticky; bottom: 0; padding-block: 12px; background: var(--background); z-index: 1; }
   .flux-gw-submit > button { flex: 1 1 auto; }
 }
 [data-pairing-guide="true"] > div:first-child { flex-flow: column; align-items: stretch; padding: 12px; }
-[data-pairing-guide="true"] [aria-expanded] { min-height: 44px; font-size: 14px; }
+[data-pairing-guide="true"] [aria-expanded] { min-height: 44px; font-size: var(--fs-aux); }
 [data-pairing-guide="true"] [aria-expanded] span { white-space: normal; text-align: left; }
 [data-pairing-guide="true"] pre { overflow-wrap: anywhere; }
 
