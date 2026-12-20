@@ -1,3 +1,4 @@
+import { gatewayFeedback } from '../../i18n/gatewayFeedback.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -781,7 +782,7 @@ export function GatewaySettingsPanel({
                                 item.status === 'auth_error' ? 'text-destructive' : 'text-muted-foreground',
                               )}
                             >
-                              {item.error}
+                              {gatewayFeedback(item.error)}
                             </span>
                           ) : null}
                         </div>
@@ -1035,7 +1036,7 @@ export function GatewaySettingsPanel({
                       testResult.ok ? 'text-success' : 'text-destructive'
                     }`}
                   >
-                    {testResult.message ||
+                    {gatewayFeedback(testResult.message) ||
                       (testResult.ok ? t('settings.testOk') : t('settings.testFailed'))}
                   </p>
                 ) : null}
@@ -1192,7 +1193,7 @@ export function GatewaySettingsPanel({
               </div>
             </SettingField>
             {reauthError ? (
-              <p className="text-aux text-destructive">{reauthError}</p>
+              <p className="text-aux text-destructive">{gatewayFeedback(reauthError)}</p>
             ) : null}
           </div>
         </ModalShell>

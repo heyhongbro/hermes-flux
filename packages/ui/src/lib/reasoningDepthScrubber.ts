@@ -1,3 +1,4 @@
+import { fluxAppearance } from '../tokens/flux.js';
 /**
  * 极简克制 48px 思考深度推拉引擎（方案 A · 极细游标光针 + 38px 腕表级缩微星核）
  *
@@ -323,7 +324,7 @@ export function computeNeuralRingPoint(
   };
 }
 
-/** 判定当前宿主页面是否处于暗色皮肤（自动适配全部 5 套皮肤与移动端外观）。 */
+/** 判定当前宿主页面是否处于暗色皮肤（自动适配深浅两套主题与移动端外观）。 */
 export function detectDarkThemeSurface(doc: Document | undefined = typeof document !== 'undefined' ? document : undefined): boolean {
   if (!doc || !doc.documentElement) return true;
   const root = doc.documentElement;
@@ -331,10 +332,7 @@ export function detectDarkThemeSurface(doc: Document | undefined = typeof docume
   if (variant === 'light') return false;
   if (variant === 'dark') return true;
   const theme = root.getAttribute('data-theme') || '';
-  if (theme === 'jade-white' || theme === 'suet-jade' || theme === 'warm-paper' || theme === 'ayu-light') {
-    return false;
-  }
-  return true;
+  return fluxAppearance(theme) === 'dark';
 }
 
 function formatRgba(r: number, g: number, b: number, alpha: number): string {

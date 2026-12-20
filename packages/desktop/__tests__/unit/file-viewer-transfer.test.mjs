@@ -307,7 +307,7 @@ test('fileViewerTransfer: 单文件下载提示、批量下载与系统分享完
     await h6.downloadFile('blob');
     assert.equal(createdAnchors.at(-1)?.tag, 'a');
     assert.equal(createdAnchors.at(-1)?.href, 'blob:http://localhost/b1');
-    assert.equal(dlBtn.style.color, 'var(--accent)');
+    assert.equal(dlBtn.style.color, 'var(--primary)');
     pendingTimeoutFn?.();
     assert.equal(dlBtn.style.color, '');
 

@@ -2,499 +2,145 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
-import http from 'node:http';
-import {
-  ensureCdpTestPrerequisites,
-  launchCdpBrowser,
-  waitForCdpTarget,
-} from './cdp-browser-launcher.mjs';
+import esbuild from 'esbuild';
+import { chromium, expect } from '@playwright/test';
+import { ensureCdpTestPrerequisites } from './cdp-browser-launcher.mjs';
 
-test('Hermes Flux Advanced Systems - Live Headless Browser CDP Physical Test', async (t) => {
-  const browser = await ensureCdpTestPrerequisites(t);
-  if (!browser) return;
-
-  // 1. Static HTTP Server with dynamic port allocation (port 0)
-  const rootDir = path.resolve('.');
-  const server = http.createServer((req, res) => {
-    let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
-    if (reqPath === '/') reqPath = '/packages/desktop/__tests__/cdp/advanced-systems-harness.html';
-    const filePath = path.join(rootDir, reqPath);
-
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      res.writeHead(404);
-      res.end('Not Found');
-      return;
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const mimeTypes = {
-      '.html': 'text/html; charset=utf-8',
-      '.js': 'application/javascript; charset=utf-8',
-      '.mjs': 'application/javascript; charset=utf-8',
-      '.css': 'text/css; charset=utf-8',
-      '.json': 'application/json; charset=utf-8',
-    };
-    res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
-    fs.createReadStream(filePath).pipe(res);
+test('Flux 2.0 production components in Chromium', async t => {
+  const prereq = await ensureCdpTestPrerequisites(t);
+  if (!prereq) return;
+  const bundle = await esbuild.build({
+    entryPoints: [path.join(import.meta.dirname, 'advanced-systems.jsx')],
+    platform: 'browser', bundle: true, write: false, define: { 'process.env.NODE_ENV': '"production"' },
   });
-
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const serverPort = server.address().port;
-
-  // 2. Launch browser in Headless Mode with remote debugging port and clean os.tmpdir()
-  const browserInstance = await launchCdpBrowser({
-    executablePath: browser.executablePath,
-    url: `http://127.0.0.1:${serverPort}/packages/desktop/__tests__/cdp/advanced-systems-harness.html`,
-    userDataDirPrefix: 'edge-cdp-adv',
-  });
-
-  let ws = null;
-
-  t.after(async () => {
-    try { server.close(); } catch {}
-    await browserInstance.close(ws);
-  });
-
-  // 3. Wait for CDP Port
-  const pageTarget = await waitForCdpTarget({
-    cdpPort: browserInstance.cdpPort,
-    predicate: (target) => target.url.includes('advanced-systems-harness.html'),
-  });
-  assert.ok(pageTarget, 'Must find exact advanced-systems-harness.html page target');
-  const wsUrl = pageTarget.webSocketDebuggerUrl;
-  assert.ok(wsUrl, 'CDP WebSocket URL must be valid');
-
-  ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
-  });
-
-  let msgId = 1;
-  const cdpCall = (method, params = {}) => {
-    return new Promise((resolve, reject) => {
-      const id = msgId++;
-      const handler = (evt) => {
-        const msg = JSON.parse(evt.data);
-        if (msg.id === id) {
-          ws.removeEventListener('message', handler);
-          if (msg.error) reject(new Error(msg.error.message));
-          else resolve(msg.result);
-        }
-      };
-      ws.addEventListener('message', handler);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  };
-
-  // Wait for harness ready
-  for (let attempt = 0; attempt < 25; attempt++) {
-    await new Promise((r) => setTimeout(r, 200));
-    const chk = await cdpCall('Runtime.evaluate', {
-      expression: 'Boolean(window.__harnessReady)',
-      returnByValue: true,
-    });
-    if (chk.result.value === true) break;
+  const browser = await chromium.launch({ executablePath: prereq.executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.setDefaultTimeout(4000);
+  await page.setContent(fs.readFileSync(path.join(import.meta.dirname, 'advanced-systems-harness.html'), 'utf8'));
+  for (const file of ['styles', 'tailwind', 'conversation', 'status-pod', 'mobile-shell']) {
+    await page.addStyleTag({ path: path.resolve(import.meta.dirname, '../../dist/renderer', file + '.css') });
   }
-
-  // ==========================================
-  // Test Case 1: Subagent Delegation Card & Steering Interaction
-  // ==========================================
-  await t.test('CDP verify WorkerDelegationCard live rendering and interrupt interaction', async () => {
-    const cardInfo = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const card = document.querySelector('.worker-delegation-card');
-          const title = card?.querySelector('span[style*="font-weight: 600"]')?.textContent.trim();
-          const tag = card?.querySelector('span[style*="border-radius: 4px"]')?.textContent.trim();
-          const btnInterrupt = card?.querySelector('.subagent-btn-interrupt');
-          const btnInspect = card?.querySelector('.subagent-btn-inspect');
-          return {
-            hasCard: Boolean(card),
-            title,
-            tag,
-            hasInterrupt: Boolean(btnInterrupt),
-            hasInspect: Boolean(btnInspect),
-            interruptHeight: btnInterrupt?.offsetHeight || 0,
-            inspectHeight: btnInspect?.offsetHeight || 0
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const info = cardInfo.result.value;
-    assert.equal(info.hasCard, true);
-    assert.equal(info.title, 'CDP实时死锁分析任务');
-    assert.equal(info.tag, '@arch-wang');
-    assert.equal(info.hasInterrupt, true);
-    assert.equal(info.hasInspect, true);
-    // 物理触控热区验证 (HIG/Android 44pt/48dp)
-    assert.ok(info.interruptHeight >= 44, `Interrupt button height must be >= 44px, got ${info.interruptHeight}`);
-    assert.ok(info.inspectHeight >= 44, `Inspect button height must be >= 44px, got ${info.inspectHeight}`);
-
-    // Click interrupt button via physical DOM dispatch
-    const clickRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          document.querySelector('.subagent-btn-interrupt').click();
-          return {
-            status: window.cdpState.subagentTask.status,
-            events: window.cdpState.lastEvents,
-            interruptBtnGone: document.querySelector('.subagent-btn-interrupt') === null
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const clickData = clickRes.result.value;
-    assert.equal(clickData.status, 'interrupted');
-    assert.ok(clickData.events.includes('subagent_interrupted'));
-    assert.equal(clickData.interruptBtnGone, true, '中断后终态卡片必须剥离中断按钮');
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  const show = async name => {
+    const mobile = name === 'mobile' || name === 'composer';
+    await page.setViewportSize({width: mobile ? 390 : 960, height: 844});
+    await page.evaluate(({ name, mobile }) => {
+      document.documentElement.dataset.platform = mobile ? 'android' : 'win32';
+      document.documentElement.dataset.shell = mobile ? 'mobile' : 'desktop';
+      window.showScenario(name);
+    }, {name, mobile});
+  };
+  const events = () => page.evaluate(() => window.events);
+  const target = async locator => {
+    await expect(locator).toBeVisible();
+    const box = await locator.boundingBox();
+    assert.ok(box.height >= 44 && box.width >= 44, JSON.stringify(box));
+  };
+  await t.test('worker row inspect and interrupt update the lifecycle', async () => {
+    await show('row');
+    await page.getByRole('button', { name: /CDP实时死锁分析任务/ }).click();
+    await page.getByRole('button').last().click();
+    await expect(page.getByRole('button')).toHaveCount(1);
+    await expect(page.getByRole('button')).toContainText('completed');
+    assert.deepEqual(await events(), ['inspect', 'interrupt']);
   });
-
-  // ==========================================
-  // Test Case 2: Subagent Live Terminal Stream & Steer Input (with Token Color & Touch Assertions)
-  // ==========================================
-  await t.test('CDP verify SubagentTerminalView log channel rendering & live steering dispatch', async () => {
-    // 验证日志通道着色与输入控件物理高度
-    const steerRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const terminalSlot = document.getElementById('subagent-terminal-slot');
-          const input = terminalSlot.querySelector('.subagent-steer-input');
-          const btnSteer = terminalSlot.querySelector('.subagent-btn-steer');
-          const steerInputHeight = input?.offsetHeight || 0;
-          const steerBtnHeight = btnSteer?.offsetHeight || 0;
-
-          input.value = '切换为读写锁细粒度探测';
-          btnSteer.click();
-
-          const logElements = Array.from(terminalSlot.querySelectorAll('.subagent-terminal-stream > div'));
-          const logChannelColors = logElements.map(el => {
-            const tagSpan = el.querySelector('span[style*="font-weight: 600"]');
-            return {
-              tag: tagSpan?.textContent.trim(),
-              color: window.getComputedStyle(tagSpan).color
-            };
-          });
-
-          return {
-            steerInputHeight,
-            steerBtnHeight,
-            logsCount: logElements.length,
-            logChannelColors,
-            lastLog: logElements[logElements.length - 1]?.textContent.trim(),
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1]
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const steerData = steerRes.result.value;
-    // 物理热区断言
-    assert.ok(steerData.steerInputHeight >= 44, `Steer input height must be >= 44px, got ${steerData.steerInputHeight}`);
-    assert.ok(steerData.steerBtnHeight >= 44, `Steer button height must be >= 44px, got ${steerData.steerBtnHeight}`);
-
-    assert.equal(steerData.logsCount, 5, 'Must now have 5 log entries in terminal');
-    assert.ok(steerData.lastLog.includes('[SYSTEM]'));
-    assert.ok(steerData.lastLog.includes('切换为读写锁细粒度探测'));
-    assert.equal(steerData.lastEvent, 'subagent_steered:切换为读写锁细粒度探测');
-
-    // 验证通道标签已成功被 CSS 引擎着色 (非全透明)
-    assert.ok(steerData.logChannelColors.length >= 5);
-    for (const c of steerData.logChannelColors) {
-      assert.notEqual(c.color, 'rgba(0, 0, 0, 0)', `Log channel ${c.tag} color must not be transparent`);
+  await t.test('steering dispatch appends a visible, readable log entry', async () => {
+    await show('detail');
+    const instruction = '切换为读写锁细粒度探测';
+    await page.getByTestId('subagent-steer-input').fill(instruction);
+    await page.getByTestId('subagent-steer-submit').click();
+    const logs = page.getByTestId('subagent-tail-list');
+    await expect(logs).toContainText(instruction);
+    assert.equal(await logs.evaluate(el => el.childElementCount), 5);
+    assert.ok(await logs.evaluate(el => Array.from(el.children).every(line => getComputedStyle(line).color !== 'rgba(0, 0, 0, 0)')));
+    assert.deepEqual(await events(), [['work-1', instruction]]);
+  });
+  await t.test('choosing a bot submits the canonical profile once', async () => {
+    await show('solo');
+    await page.getByRole('button', {name:/架构老王/}).click();
+    await expect(page.getByTestId('closed')).toBeVisible();
+    const payloads = await events();
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].agent, 'arch-wang');
+    assert.equal(payloads[0].mode, 'solo');
+  });
+  await t.test('mobile composer sends once with the room context still visible', async () => {
+    await show('composer');
+    await expect(page.getByRole('list')).toContainText('会议种子背景备忘录');
+    const text = '同意，请安全审计专家复核。';
+    await page.getByRole('textbox').fill(text);
+    const send = page.getByRole('button', { name: '发送消息' });
+    await send.click();
+    await expect(page.getByRole('listitem')).toHaveCount(3);
+    assert.deepEqual(await events(), [text]);
+  });
+  await t.test('group dialog dismiss, cancel and two-member submission', async () => {
+    await show('group');
+    await expect(page.getByTestId('new-chat-dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('closed').waitFor({state:'attached'});
+    assert.deepEqual(await events(), []);
+    await show('group');
+    await page.getByRole('button', { name: '取消' }).click();
+    await page.getByTestId('closed').waitFor({state:'attached'});
+    assert.deepEqual(await events(), []);
+    await show('group');
+    const submit = page.getByTestId('new-chat-submit-btn');
+    await expect(submit).toBeDisabled();
+    await page.getByRole('checkbox', {name:/架构老王/}).click();
+    await expect(submit).toBeDisabled();
+    await page.getByRole('checkbox', {name:/张工/}).click();
+    await submit.click();
+    await page.getByTestId('closed').waitFor({state:'attached'});
+    const [payload] = await events();
+    assert.equal(payload.mode, 'group');
+    assert.deepEqual(payload.members, ['arch-wang', 'fe-zhang']);
+  });
+  await t.test('file tree preserves root, folder hierarchy and files', async () => {
+    await show('tree');
+    await expect(page.getByText('/opt/hermes-flux', { exact: true })).toBeAttached();
+    await expect(page.getByRole('button', { name: 'packages', exact: true })).toHaveAttribute('aria-expanded', 'true');
+    for (const name of ['core','ui','desktop','package.json']) {
+      await expect(page.getByRole('button', { name, exact: true })).toBeAttached();
     }
   });
-
-  // ==========================================
-  // Test Case 3: Bot Profile Card & Forever Chat Entry
-  // ==========================================
-  await t.test('CDP verify BotProfileCard rendering and entering Canonical Forever Chat', async () => {
-    const botRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const card = document.querySelector('.bot-profile-card');
-          const name = card?.querySelector('span[style*="font-weight: 600"]')?.textContent.trim();
-          const btn = card?.querySelector('.bot-btn-enter-forever-chat');
-          btn.click();
-          return {
-            hasCard: Boolean(card),
-            name,
-            btnHeight: btn?.offsetHeight || 0,
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1]
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const botData = botRes.result.value;
-    assert.equal(botData.hasCard, true);
-    assert.equal(botData.name, '架构老王');
-    assert.ok(botData.btnHeight >= 44, `Bot enter button height must be >= 44px, got ${botData.btnHeight}`);
-    assert.equal(botData.lastEvent, 'entered_forever_chat:sess-bot-forever-chat');
+  await t.test('isolated advice is read-only and completed workers can quote to main', async () => {
+    await show('btw');
+    await expect(page.getByText('@arch-wang')).toBeVisible();
+    await expect(page.getByText('建议在写锁获取前增加超时断路器')).toBeVisible();
+    await expect(page.getByRole('textbox')).toHaveCount(0);
+    await show('quote');
+    await page.getByTestId('subagent-quote-btn').click();
+    assert.match((await events())[0], /建议在写锁获取前增加超时断路器/);
   });
-
-  // ==========================================
-  // Test Case 4: Multi-Agent Group Room View & Seed Memo Card
-  // ==========================================
-  await t.test('CDP verify GroupRoomView seed memo card and message submission', async () => {
-    const groupRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const memoCard = document.querySelector('.group-seed-memo-card');
-          const memoText = memoCard?.textContent.trim();
-          const input = document.querySelector('.group-chat-input');
-          const btnSend = document.querySelector('.group-btn-send');
-          const groupInputHeight = input?.offsetHeight || 0;
-          const groupSendBtnHeight = btnSend?.offsetHeight || 0;
-
-          input.value = '同意，请安全审计专家复核。';
-          btnSend.click();
-
-          return {
-            hasSeedMemo: Boolean(memoCard),
-            memoTextSnippet: memoText?.slice(0, 50),
-            entriesCount: window.cdpState.groupEntries.length,
-            groupInputHeight,
-            groupSendBtnHeight,
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1]
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const gData = groupRes.result.value;
-    assert.equal(gData.hasSeedMemo, true);
-    assert.ok(gData.memoTextSnippet.includes('会议种子背景备忘录'));
-    assert.equal(gData.entriesCount, 3);
-    assert.ok(gData.groupInputHeight >= 44, `Group input height must be >= 44px, got ${gData.groupInputHeight}`);
-    assert.ok(gData.groupSendBtnHeight >= 44, `Group send button height must be >= 44px, got ${gData.groupSendBtnHeight}`);
-    assert.equal(gData.lastEvent, 'group_sent:同意，请安全审计专家复核。');
+  await t.test('mentions route to delegation, isolated advice or group broadcast', async () => {
+    const kinds = await page.evaluate(() => ['scratchpad','bot_forever_chat','group_room'].map(mode =>
+      window.resolveMentionRoute('@arch-wang 分析死锁', mode, ['arch-wang','fe-zhang']).kind));
+    assert.deepEqual(kinds, ['subagent_delegation','btw_isolated_capsule','group_broadcast_mention']);
   });
-
-  // ==========================================
-  // Test Case 5: 4-Stage Group Promotion Dialog (Overlay Close, Cancel & Confirm Branches)
-  // ==========================================
-  await t.test('CDP verify GroupPromotionDialog modal open, overlay close, cancel and confirmation', async () => {
-    // 5.1 测试点击遮罩层背景关闭分支
-    const overlayRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          window.openPromotionDialog();
-          const overlay = document.querySelector('.group-promotion-dialog-overlay');
-          // 模拟点击半透明遮罩背景
-          overlay.click();
-          return {
-            isClosed: document.querySelector('.group-promotion-dialog-overlay') === null,
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1]
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-    assert.equal(overlayRes.result.value.isClosed, true, 'Clicking overlay background must dismiss promotion dialog');
-    assert.equal(overlayRes.result.value.lastEvent, 'promotion_cancelled_via_overlay');
-
-    // 5.2 测试点击取消按钮分支与触控高度
-    const cancelRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          window.openPromotionDialog();
-          const btnCancel = document.querySelector('.group-dialog-btn-cancel');
-          const cancelHeight = btnCancel?.offsetHeight || 0;
-          btnCancel.click();
-          return {
-            cancelHeight,
-            isClosed: document.querySelector('.group-promotion-dialog-overlay') === null,
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1]
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-    assert.ok(cancelRes.result.value.cancelHeight >= 44, `Cancel button height must be >= 44px, got ${cancelRes.result.value.cancelHeight}`);
-    assert.equal(cancelRes.result.value.isClosed, true, 'Clicking cancel button must dismiss promotion dialog');
-    assert.equal(cancelRes.result.value.lastEvent, 'promotion_cancelled');
-
-    // 5.3 测试多选专家并确认分支
-    const confirmRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          window.openPromotionDialog();
-          const overlay = document.querySelector('.group-promotion-dialog-overlay');
-          const btnConfirm = document.querySelector('.group-dialog-btn-confirm');
-          const confirmHeight = btnConfirm?.offsetHeight || 0;
-          const checkboxes = Array.from(document.querySelectorAll('.group-member-checkbox'));
-          // Check arch-wang and fe-zhang
-          checkboxes.forEach(cb => {
-            if (cb.value === 'arch-wang' || cb.value === 'fe-zhang') {
-              cb.checked = true;
-            }
-          });
-          btnConfirm.click();
-          return {
-            confirmHeight,
-            hasOverlayBefore: Boolean(overlay),
-            checkboxCount: checkboxes.length,
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1],
-            isClosedAfter: document.querySelector('.group-promotion-dialog-overlay') === null
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const dData = confirmRes.result.value;
-    assert.ok(dData.confirmHeight >= 44, `Confirm button height must be >= 44px, got ${dData.confirmHeight}`);
-    assert.equal(dData.hasOverlayBefore, true);
-    assert.equal(dData.checkboxCount, 3);
-    assert.equal(dData.lastEvent, 'promoted_to_group:arch-wang,fe-zhang');
-    assert.equal(dData.isClosedAfter, true, 'Dialog must be destroyed after confirm');
+  await t.test('mobile subagent sheet respects viewport, touch and safe area', async () => {
+    await show('mobile');
+    const sheet = page.getByTestId('mobile-subagent-sheet');
+    const close = sheet.getByRole('button', { name: '关闭' });
+    const interrupt = page.getByTestId('mobile-subagent-interrupt-btn');
+    await target(close);
+    await target(interrupt);
+    await interrupt.click();
+    assert.deepEqual(await events(), ['stop']);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await interrupt.evaluate(el => innerHeight - el.getBoundingClientRect().bottom >= 12));
+    await close.click();
+    await expect(sheet).toHaveCount(0);
   });
-
-  // ==========================================
-  // Test Case 6: Project Workspace Tree Viewer
-  // ==========================================
-  await t.test('CDP verify ProjectTreeViewer node rendering and root path display', async () => {
-    const treeRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const items = Array.from(document.querySelectorAll('.project-tree-item')).map(el => ({
-            path: el.dataset.path,
-            isDir: el.dataset.isDir === 'true',
-            text: el.textContent.trim()
-          }));
-          const title = document.querySelector('.project-tree-viewer span[title]')?.getAttribute('title');
-          return {
-            items,
-            title
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const tData = treeRes.result.value;
-    assert.equal(tData.title, '/opt/hermes-flux');
-    assert.ok(tData.items.length >= 4);
-    assert.equal(tData.items[0].path, '/packages');
-    assert.equal(tData.items[0].isDir, true);
-    assert.ok(tData.items.some(i => i.path === '/package.json' && i.isDir === false));
+  await t.test('locale changes refresh a mounted code block without modifying user text', async () => {
+    await show('markdown');
+    await expect(page.getByRole('button', {name: '复制'})).toHaveCount(1);
+    await page.evaluate(() => window.switchLanguage('en-US'));
+    await expect(page.getByRole('button', {name: 'Copy'})).toHaveCount(1);
+    await expect(page.getByText('const count = 2;')).toBeAttached();
   });
-
-  // ==========================================
-  // Test Case 7: BTW Isolated Advice Capsule Quote
-  // ==========================================
-  await t.test('CDP verify BtwCapsule read-only advice and quote-to-composer trigger', async () => {
-    const btwRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const capsule = document.querySelector('.btw-isolated-capsule');
-          const tag = capsule?.dataset.targetProfile;
-          const quoteBtn = capsule?.querySelector('.btw-btn-quote');
-          quoteBtn.click();
-          return {
-            hasCapsule: Boolean(capsule),
-            tag,
-            quoteBtnHeight: quoteBtn?.offsetHeight || 0,
-            lastEvent: window.cdpState.lastEvents[window.cdpState.lastEvents.length - 1]
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const bData = btwRes.result.value;
-    assert.equal(bData.hasCapsule, true);
-    assert.equal(bData.tag, 'arch-wang');
-    assert.ok(bData.quoteBtnHeight >= 44, `Quote button height must be >= 44px, got ${bData.quoteBtnHeight}`);
-    assert.ok(bData.lastEvent.includes('btw_quoted:建议在写锁获取前增加超时断路器'));
-  });
-
-  // ==========================================
-  // Test Case 8: Live Agent Mention Routing In-Browser Verification
-  // ==========================================
-  await t.test('CDP verify live Agent Router multi-mode triage inside browser engine', async () => {
-    const routeRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          const r1 = window.resolveMentionRoute('@arch-wang 分析死锁', 'scratchpad', ['arch-wang', 'fe-zhang']);
-          const r2 = window.resolveMentionRoute('@arch-wang 这个接口改动大吗', 'bot_forever_chat', ['arch-wang', 'fe-zhang']);
-          const r3 = window.resolveMentionRoute('@sec-auditor 检查Token', 'group_room', ['arch-wang', 'sec-auditor']);
-          return { r1, r2, r3 };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const { r1, r2, r3 } = routeRes.result.value;
-    assert.equal(r1.kind, 'subagent_delegation');
-    assert.equal(r2.kind, 'btw_isolated_capsule');
-    assert.equal(r3.kind, 'group_broadcast_mention');
-  });
-
-  // ==========================================
-  // Test Case 9: Mobile Viewport Simulation & Safe Area Insets Probe (Pixel 8: 390x844 DPR=3)
-  // ==========================================
-  await t.test('CDP verify Mobile Viewport Emulation, touch heatmaps and Safe Area Insets', async () => {
-    // 9.1 通过 CDP 协议模拟移动端视口 (Pixel 8)
-    await cdpCall('Emulation.setDeviceMetricsOverride', {
-      width: 390,
-      height: 844,
-      deviceScaleFactor: 3,
-      mobile: true,
-      screenOrientation: { angle: 0, type: 'portraitPrimary' }
-    });
-
-    const mobileRes = await cdpCall('Runtime.evaluate', {
-      expression: `
-        (() => {
-          // 显示移动端 BottomSheet 容器
-          const sheetSlot = document.getElementById('subagent-mobile-sheet-slot');
-          sheetSlot.style.display = 'block';
-
-          const docWidth = document.documentElement.scrollWidth;
-          const winWidth = window.innerWidth;
-          const closeBtn = sheetSlot.querySelector('.subagent-btn-close-sheet');
-          const closeBtnHeight = closeBtn?.offsetHeight || 0;
-          const closeBtnWidth = closeBtn?.offsetWidth || 0;
-
-          // 读取底部输入舱的计算内边距 (包含 safe-area 避让)
-          const bottomDock = sheetSlot.querySelector('div[style*="env(safe-area-inset-bottom)"]');
-          const computedPaddingBottom = bottomDock ? window.getComputedStyle(bottomDock).paddingBottom : '0px';
-
-          return {
-            docWidth,
-            winWidth,
-            hasHorizontalScroll: docWidth > winWidth,
-            hasCloseBtn: Boolean(closeBtn),
-            closeBtnHeight,
-            closeBtnWidth,
-            computedPaddingBottom
-          };
-        })()
-      `,
-      returnByValue: true,
-    });
-
-    const mData = mobileRes.result.value;
-    // 移动端不变量 1：严禁产生横向溢出滚动
-    assert.equal(mData.hasHorizontalScroll, false, `Mobile viewport has horizontal scroll: doc=${mData.docWidth}, win=${mData.winWidth}`);
-    // 移动端不变量 2：移动端专属 Sheet 关闭按钮必须存在且 >= 44x44
-    assert.equal(mData.hasCloseBtn, true);
-    assert.ok(mData.closeBtnHeight >= 44, `Close button height must be >= 44px, got ${mData.closeBtnHeight}`);
-    assert.ok(mData.closeBtnWidth >= 44, `Close button width must be >= 44px, got ${mData.closeBtnWidth}`);
-    // 移动端不变量 3：安全区底部内边距必须有效生效 (>= 12px)
-    const pbNum = parseFloat(mData.computedPaddingBottom) || 0;
-    assert.ok(pbNum >= 12, `Safe area bottom padding must be >= 12px, got ${pbNum}`);
-
-    // 重置设备仿真
-    await cdpCall('Emulation.clearDeviceMetricsOverride');
-  });
+  assert.deepEqual(errors, []);
 });

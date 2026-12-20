@@ -29,9 +29,11 @@ export interface ConversationPushInput {
    *   不推送就会把骨架永久钉在屏幕上，或者让已经落地的历史继续被骨架盖住。
    */
   messagesPhaseChanged?: boolean;
+  localeChanged?: boolean;
 }
 
 export function decideConversationPush(input: ConversationPushInput): boolean {
+  if (input.localeChanged) return true;
   if (input.force) return true;
   if (input.justStoppedStreaming) return true;
   if (input.loadingOlderChanged) return true;

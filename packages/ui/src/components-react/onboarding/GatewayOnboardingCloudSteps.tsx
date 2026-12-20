@@ -669,6 +669,7 @@ export function OnboardingGatewayLoginStep({
   initialTargetGatewayId,
   onBindNew,
 }: OnboardingGatewayLoginStepProps): React.ReactElement {
+  const density = isMobile ? 'mobile' : 'desktop';
   const relay = snapshot.relayAccount;
   const cloudGateways: SettingsGatewayItem[] = React.useMemo(() => {
     const items = (snapshot.gateways ?? []).filter((g) => g.routeKind === 'relay' || g.id.startsWith('relay_'));
@@ -705,7 +706,7 @@ export function OnboardingGatewayLoginStep({
     return (
       <div className="flex flex-col items-center gap-4 py-4 text-center" data-testid="onboard-gateway-login-empty">
         <span className="text-body font-semibold text-foreground">{t('settings.cloudGatewaysEmpty')}</span>
-        <Button type="button" variant="default" onClick={onBindNew}>
+        <Button density={density} type="button" variant="default" onClick={onBindNew}>
           {t('settings.onboardGwLoginBindNew')}
         </Button>
       </div>
@@ -760,7 +761,7 @@ export function OnboardingGatewayLoginStep({
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-gateway-login">
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="ghost" size="sm" data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
+        <Button density={density} type="button" variant="ghost" size="sm" data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
           <Plus size={14} aria-hidden="true" />
           <span>{t('settings.onboardGwLoginBindNew')}</span>
         </Button>
@@ -784,7 +785,7 @@ export function OnboardingGatewayLoginStep({
                   key={gw.id}
                   type="button"
                   data-testid={`onboard-gw-select-${gw.id}`}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-3 text-left transition-colors ${
+                  className={`flex min-h-11 w-full items-center justify-between gap-2 px-3 py-3 text-left transition-colors ${
                     selected ? 'bg-card-active' : 'hover:bg-card-hover'
                   }`}
                   onClick={() => {
@@ -847,6 +848,7 @@ export function OnboardingGatewayLoginStep({
               {t('settings.onboardGwLoginUserLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-gw-user"
               value={username}
               placeholder="admin"
@@ -859,6 +861,7 @@ export function OnboardingGatewayLoginStep({
               {t('settings.onboardGwLoginPassLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-gw-pass"
               type="password"
               value={password}
@@ -869,6 +872,7 @@ export function OnboardingGatewayLoginStep({
           </div>
           {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
           <Button
+            density={density}
             type="button"
             variant="default"
             disabled={busy}
@@ -878,6 +882,7 @@ export function OnboardingGatewayLoginStep({
             {t('settings.onboardGwLoginSubmitBtn')}
           </Button>
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size="sm"

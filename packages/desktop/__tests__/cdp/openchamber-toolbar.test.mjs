@@ -281,7 +281,7 @@ test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
     });
 
     assert.equal(res.result.value.openedPath, 'package.json', 'Clicking open-external must target current active file (switched in earlier test)');
-    assert.equal(res.result.value.feedbackColor, 'var(--accent)', 'Button must apply visual accent feedback upon click');
+    assert.equal(res.result.value.feedbackColor, 'var(--primary)', 'Button must apply visual accent feedback upon click');
   });
 
   await t.test('CDP verify heavy conversation load without runningToolTimers leak', async () => {

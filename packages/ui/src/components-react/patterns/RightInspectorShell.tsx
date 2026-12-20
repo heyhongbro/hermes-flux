@@ -39,7 +39,7 @@ export interface RightInspectorShellProps {
  * 右侧侧栏统一壳体（定时任务 / 成果物 / 状态 / 子 Agent 共用唯一L1表面契约）。
  *
  * 【设计意图 (Why)】
- *   锁定 `bg-card`（在 5 套皮肤包括 ayu-dark / ayu-light 下均与 `--background` 拉开 L0->L1 层次）、
+ *   锁定 `bg-card`（在 深浅两套主题 下均与 `--background` 拉开 L0->L1 层次）、
  *   `rounded-panel` (8px)、`1px border-border-subtle` 与 40px 顶栏 + 最多一层 36px 工具条，
  *   消除右侧栏各 Tab 圆角、顶栏高度与嵌套框线割裂。
  */

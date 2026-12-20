@@ -14,7 +14,7 @@ import { escapeHtml } from '../../utils/html.js';
 import { renderMarkdownCore, formatInlineCodeOrLink as formatInlineCodeOrLinkLib, highlightCodeSyntax as highlightCodeSyntaxLib, type RenderMarkdownOptions } from '../../lib/markdown.js';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { detectWebsocketScheme, type GatewayConnectionPhase, type MessageAttachmentItem, type MessageDisplayKind, type MessageDisplayMetadata } from '@hermes-flux/core';
+import { type GatewayConnectionPhase, type MessageAttachmentItem, type MessageDisplayKind, type MessageDisplayMetadata } from '@hermes-flux/core';
 import { ToolBlocks } from '../../components-react/conversation/ToolCapsule.js';
 import type { DataPhase } from '../../components-react/loadPhase.js';
 import { renderBrandSwiftHtml } from '../../icons/BrandMark.js';
@@ -110,14 +110,14 @@ export function renderContextGauge(usage?: ContextGaugeUsage): string {
   const formatTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(0)}k` : `${n}`);
 
   // 色阶计算：<70% 暗银灰，70-90% 琥珀暖金，>90% 高对比高亮
-  let colorVar = 'var(--text-muted)';
-  let bgVar = 'var(--bg-panel)';
+  let colorVar = 'var(--muted-foreground)';
+  let bgVar = 'var(--panel)';
   if (percent >= 90) {
-    colorVar = 'var(--text-main)';
-    bgVar = 'var(--bg-card-active)';
+    colorVar = 'var(--foreground)';
+    bgVar = 'var(--card-active)';
   } else if (percent >= 70) {
-    colorVar = 'var(--accent)';
-    bgVar = 'var(--accent-subtle)';
+    colorVar = 'var(--warning)';
+    bgVar = 'var(--primary-subtle)';
   }
 
   return `
@@ -133,12 +133,12 @@ export function renderContextGauge(usage?: ContextGaugeUsage): string {
       background: ${bgVar};
       border: 1px solid var(--border-subtle);
       border-radius: 12px;
-      font-size: 10.5px;
+      font-size: var(--fs-caption);
       font-family: var(--font-mono);
       color: ${colorVar};
       user-select: none;
       backdrop-filter: blur(8px);
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+      box-shadow: var(--shadow-card);
     ">
       <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: ${colorVar};"></span>
       <span>${formatTokens(usage.used)} / ${formatTokens(usage.max)}</span>
@@ -194,7 +194,7 @@ export function renderConversationCanvas(props: MiddlePodProps): string {
     return `
       <div class="content-fluid-canvas conv-canvas" data-conv-layer="canvas">
         ${renderContextGauge(props.contextUsage)}
-        <div style="max-width: 480px; margin: 120px auto 0; text-align: center; color: var(--text-muted); font-size: var(--chat-text-meta); display: flex; flex-direction: column; align-items: center; gap: 12px;">
+        <div style="max-width: 480px; margin: 120px auto 0; text-align: center; color: var(--muted-foreground); font-size: var(--chat-text-meta); display: flex; flex-direction: column; align-items: center; gap: 12px;">
           ${renderBrandSwiftHtml({ variant: 'mark', motion: 'fly', size: 64, idPrefix: 'flux-conn' })}
           <span>${t('conversation.connecting')}</span>
         </div>
@@ -215,7 +215,7 @@ export function renderConversationCanvas(props: MiddlePodProps): string {
     return `
       <div class="content-fluid-canvas conv-canvas" data-conv-layer="canvas">
         ${renderContextGauge(props.contextUsage)}
-        ${renderGatewayOnboarding(props)}
+        <div class="gateway-onboarding-card"><div id="react-onboarding-host"></div></div>
       </div>
     `;
   }
@@ -255,7 +255,7 @@ export function renderConversationCanvas(props: MiddlePodProps): string {
  */
 export function renderSideAgentCapsule(capsule: SideAgentCapsuleView): string {
   const statusTone =
-    capsule.status === 'done' ? 'var(--success)' : capsule.status === 'failed' || capsule.status === 'expired' ? 'var(--text-muted)' : 'var(--accent)';
+    capsule.status === 'done' ? 'var(--success)' : capsule.status === 'failed' || capsule.status === 'expired' ? 'var(--muted-foreground)' : 'var(--primary)';
   const statusText =
     capsule.status === 'pending'
       ? t('capsule.pending')
@@ -265,27 +265,27 @@ export function renderSideAgentCapsule(capsule: SideAgentCapsuleView): string {
           ? t('capsule.failed')
           : t('capsule.expired');
   return `
-    <div class="side-agent-capsule" data-capsule-id="${capsule.id}" data-capsule-status="${capsule.status}" style="
+    <div class="side-agent-capsule" data-capsule-id="${escapeHtml(capsule.id)}" data-capsule-status="${capsule.status}" style="
       align-self: flex-start;
       max-width: 560px;
       margin-top: 6px;
       padding: 8px 12px;
-      background: var(--bg-panel);
-      border: 1px solid var(--border-medium);
+      background: var(--panel);
+      border: 1px solid var(--border);
       border-left: 3px solid ${statusTone};
       border-radius: 8px;
       display: flex;
       flex-direction: column;
       gap: 5px;
     ">
-      <div style="display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted);">
-        <strong style="color: var(--text-main); font-size: 11.5px;">@${escapeHtml(capsule.profile)}</strong>
-        <span style="padding: 1px 6px; background: var(--bg-card); border-radius: 8px; border: 1px solid var(--border-subtle);">${capsule.kind === 'btw' ? t('capsule.btwTag') : t('capsule.delegationTag')}</span>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: var(--fs-caption); color: var(--muted-foreground);">
+        <strong style="color: var(--foreground); font-size: var(--fs-aux);">@${escapeHtml(capsule.profile)}</strong>
+        <span style="padding: 1px 6px; background: var(--card); border-radius: 8px; border: 1px solid var(--border-subtle);">${capsule.kind === 'btw' ? t('capsule.btwTag') : t('capsule.delegationTag')}</span>
         <span style="margin-left: auto; color: ${statusTone};">${statusText}</span>
       </div>
-      ${capsule.question ? `<div style="font-size: 11.5px; color: var(--text-muted);">“${escapeHtml(capsule.question)}”</div>` : ''}
-      ${capsule.answer ? `<div class="capsule-answer prose-block" style="font-size: 12.5px; color: var(--text-main);">${renderMarkdown(capsule.answer)}</div>` : ''}
-      ${capsule.notice ? `<div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(capsule.notice)}</div>` : ''}
+      ${capsule.question ? `<div style="font-size: var(--fs-aux); color: var(--muted-foreground);">“${escapeHtml(capsule.question)}”</div>` : ''}
+      ${capsule.answer ? `<div class="capsule-answer prose-block" style="font-size: var(--fs-body); color: var(--foreground);">${renderMarkdown(capsule.answer)}</div>` : ''}
+      ${capsule.notice ? `<div style="font-size: var(--fs-caption); color: var(--muted-foreground);">${escapeHtml(capsule.notice)}</div>` : ''}
     </div>
   `;
 }
@@ -340,191 +340,6 @@ export function renderMiddlePod(props: MiddlePodProps): string {
   `;
 }
 
-function renderGatewayOnboarding(props: MiddlePodProps): string {
-  const wsScheme = detectWebsocketScheme(props.gatewayUrl || '');
-  const convertScheme = wsScheme === 'wss' ? 'https://' : 'http://';
-  return `
-    <div class="gateway-onboarding-card" style="
-      max-width: 600px;
-      margin: 40px auto 0;
-      background: var(--bg-card);
-      border: 1px solid var(--border-medium);
-      border-radius: 16px;
-      padding: 32px;
-      box-shadow: var(--shadow-window);
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    ">
-      <div id="react-onboarding-host"></div>
-      <div class="gateway-onboarding-legacy-fallback">
-      <!-- Header -->
-      <div style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px;">
-        <div style="margin-bottom: 4px; display: flex; align-items: center; justify-content: center;">
-          ${renderBrandSwiftHtml({ variant: 'badge', motion: 'static', size: 64, idPrefix: 'flux-onboard' })}
-        </div>
-        <h2 style="font-size: 19px; font-weight: 700; color: var(--text-main); margin: 0; letter-spacing: -0.01em;">${t('gateway.onboardingTitle')}</h2>
-        <p style="font-size: 12.5px; color: var(--text-secondary); margin: 0; line-height: 1.55; max-width: 440px;">
-          ${t('gateway.onboardingDesc')}
-        </p>
-      </div>
-
-      <!-- Form Inputs -->
-      <div style="display: flex; flex-direction: column; gap: 14px;">
-        <!-- Gateway URL -->
-        <div style="display: flex; flex-direction: column; gap: 6px;">
-          <div style="display: flex; justify-content: space-between; align-items: baseline;">
-            <label style="font-size: 11.5px; font-weight: 600; color: var(--text-secondary);">${t('gateway.onboardingUrlLabel')}</label>
-            <span style="font-size: 10.5px; color: var(--text-muted); font-family: var(--font-mono);">${t('gateway.urlHint')}</span>
-          </div>
-          <input type="text" id="onboarding-gateway-url" value="${escapeHtml(props.gatewayUrl || '')}" placeholder="${t('gateway.urlPlaceholder')}" style="
-            width: 100%;
-            height: 38px;
-            background: var(--bg-panel);
-            border: 1px solid var(--border-medium);
-            border-radius: 8px;
-            padding: 0 12px;
-            font-size: 12.5px;
-            font-family: var(--font-mono);
-            color: var(--text-main);
-            outline: none;
-            box-sizing: border-box;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-          "/>
-          <div id="onboarding-ws-warning" style="
-            display: ${wsScheme ? 'flex' : 'none'};
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            padding-top: 4px;
-            font-size: 11.5px;
-            color: var(--warning);
-          ">
-            <span id="onboarding-ws-warning-text">${t('settings.gatewayWsWarning')}</span>
-            <button type="button" id="btn-convert-ws-url" style="
-              flex-shrink: 0;
-              height: 26px;
-              padding: 0 10px;
-              border-radius: 6px;
-              background: transparent;
-              border: 1px solid var(--border-medium);
-              color: var(--text-main);
-              font-size: 11px;
-              font-weight: 500;
-              cursor: pointer;
-            ">${t('settings.gatewayConvertWsBtn', { scheme: convertScheme })}</button>
-          </div>
-        </div>
-
-        <!-- Gateway Auth: Username & Password -->
-        <div id="onboarding-section-dashboard" style="display: flex; flex-direction: column; gap: 10px;">
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-            <div style="display: flex; flex-direction: column; gap: 6px;">
-              <label style="font-size: 11.5px; font-weight: 600; color: var(--text-secondary);">${t('gateway.onboardingUsernameLabel')}</label>
-              <input type="text" id="onboarding-username" value="${escapeHtml(props.username || '')}" placeholder="${escapeHtml(t('gateway.onboardingOptionalPlaceholder'))}" style="
-                width: 100%;
-                height: 36px;
-                background: var(--bg-panel);
-                border: 1px solid var(--border-medium);
-                border-radius: 8px;
-                padding: 0 12px;
-                font-size: 12px;
-                font-family: var(--font-mono);
-                color: var(--text-main);
-                outline: none;
-                box-sizing: border-box;
-              "/>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 6px;">
-              <label style="font-size: 11.5px; font-weight: 600; color: var(--text-secondary);">${t('gateway.onboardingPasswordLabel')}</label>
-              <input type="password" id="onboarding-password" value="${escapeHtml(props.password || '')}" placeholder="${escapeHtml(t('gateway.onboardingOptionalPlaceholder'))}" style="
-                width: 100%;
-                height: 36px;
-                background: var(--bg-panel);
-                border: 1px solid var(--border-medium);
-                border-radius: 8px;
-                padding: 0 12px;
-                font-size: 12px;
-                font-family: var(--font-mono);
-                color: var(--text-main);
-                outline: none;
-                box-sizing: border-box;
-              "/>
-            </div>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- Test Status Feedback -->
-      <div id="onboarding-test-feedback" style="
-        display: ${props.testStatus ? 'flex' : 'none'};
-        align-items: center;
-        gap: 8px;
-        padding: 10px 14px;
-        border-radius: 8px;
-        background: color-mix(in oklab, ${props.testStatus?.ok ? 'var(--success)' : 'var(--destructive)'} 12%, transparent);
-        border: 1px solid color-mix(in oklab, ${props.testStatus?.ok ? 'var(--success)' : 'var(--destructive)'} 30%, transparent);
-        color: ${props.testStatus?.ok ? 'var(--success)' : 'var(--destructive)'};
-        font-size: 12px;
-      ">
-        <span>${props.testStatus?.ok ? '✓' : '✕'}</span>
-        <span>${escapeHtml(props.testStatus?.message || '')}</span>
-      </div>
-
-      <!-- Action Buttons -->
-      <div style="display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 6px;">
-        <button id="btn-test-connection" style="
-          height: 36px;
-          padding: 0 16px;
-          border-radius: 8px;
-          background: var(--bg-panel);
-          border: 1px solid var(--border-medium);
-          color: var(--text-main);
-          font-size: 12.5px;
-          font-weight: 500;
-          cursor: pointer;
-        ">${t('settings.testConnection')}</button>
-
-        <button id="btn-save-and-connect" style="
-          height: 36px;
-          padding: 0 20px;
-          border-radius: 8px;
-          background: var(--accent);
-          border: none;
-          color: var(--primary-foreground);
-          font-size: 12.5px;
-          font-weight: 700;
-          cursor: pointer;
-          box-shadow: 0 1px 8px var(--accent-glow);
-        ">${props.gatewayConnecting ? t('gateway.onboardingConnecting') : `${t('settings.saveAndConnect')} ↗`}</button>
-      </div>
-
-      <!-- Cloud Remote Access Entry -->
-      <div style="border-top: 1px solid var(--border-subtle); padding-top: 16px; display: flex; flex-direction: column; gap: 6px;">
-        <button type="button" id="btn-open-cloud-settings" style="
-          width: 100%;
-          display: flex;
-          flex-direction: column;
-          align-items: flex-start;
-          gap: 4px;
-          padding: 10px 12px;
-          border-radius: 8px;
-          background: transparent;
-          border: 1px solid var(--border-subtle);
-          color: var(--text-main);
-          text-align: left;
-          cursor: pointer;
-        ">
-          <span style="font-size: 12.5px; font-weight: 600; color: var(--text-main);">${t('gateway.onboardingCloudEntry')}</span>
-          <span style="font-size: 11px; color: var(--text-secondary);">${t('gateway.onboardingCloudHint')}</span>
-        </button>
-      </div>
-      </div>
-    </div>
-  `;
-}
-
 function renderWelcomeEmptyState(): string {
   return `
     <div style="
@@ -535,11 +350,11 @@ function renderWelcomeEmptyState(): string {
       flex-direction: column;
       align-items: center;
       gap: 16px;
-      color: var(--text-muted);
+      color: var(--muted-foreground);
     ">
       ${renderBrandSwiftHtml({ variant: 'badge', motion: 'glide', size: 76, idPrefix: 'flux-welcome' })}
-      <h3 style="font-size: 17px; font-weight: 700; color: var(--text-main); margin: 0; letter-spacing: -0.01em;">${t('chat.welcomeTitle')}</h3>
-      <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin: 0; max-width: 480px;">
+      <h3 style="font-size: var(--fs-title); font-weight: 700; color: var(--foreground); margin: 0; letter-spacing: -0.01em;">${t('chat.welcomeTitle')}</h3>
+      <p style="font-size: var(--fs-body); color: var(--secondary-foreground); line-height: 1.6; margin: 0; max-width: 480px;">
         ${t('chat.welcomeSub')}
       </p>
     </div>

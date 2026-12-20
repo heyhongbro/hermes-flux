@@ -33,6 +33,7 @@
   <!-- Flux P3.3 · gateway-settings-layout 0/4 → 4/4, mobile password controls and long endpoints 4/6 → 6/6. Settings / onboarding 238 passed. Desktop settings and mobile bridge CDP 2/2. -->
   <!-- Flux P3.1 spacing · General group and shared gutter assertions 94/96 → 96/96. Chromium 1440×900 group gap 20 → 32px, row spacing 8 → 20px. -->
   <!-- Flux P3.1 · general-settings-shared.test.mjs 1/8 → 8/8. Dialog surface default and opt-in 8/9 → 9/9. Search by visible headings 9/10 → 10/10. -->
+  <!-- Flux 2.0 cutover · 6 initial failures (palette, CSS, legacy form and i18n) → passing. Locale-only stream updates, gateway feedback, retired exports, shared controls, gauge, mobile login density, highlighter and image failures reproduced separately. Initial theme before styles 0/1 → 1/1. Stale task handler removed, renderer submission verified via composer. See flux-cutover, gateway-onboarding-flow, conversationPush, interactive-stage-ui and imagePreprocessor tests. -->
   <!-- Flux P0–P2 · flux-design-system.test.mjs 0/6 → 6/6. Chromium 390px tool action truncated → 1360/390/320px PASS via npm run verify:flux-gallery. -->
 - **2. Avoid bug again. (`T0`–`T1` required / `T2` as needed / `T3` N/A)**: <!-- Unit / E2E / CI action solidified -->
 - **3. Cross review (`T0`–`T1` required / `T2`–`T3` N/A)**: <!-- Dual full-context review completed -->

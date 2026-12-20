@@ -89,7 +89,7 @@ function isReasoningLevelRecord(raw: unknown): raw is Record<string, AppState['r
 
 export interface AppState {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
-  theme: 'obsidian-gold' | 'suet-jade' | 'jade-white' | 'warm-paper' | 'ayu-light' | 'ayu-dark';
+  theme: ReturnType<typeof resolveSkinId>;
   lang: 'zh' | 'en';
   isMaximized: boolean;
   isFullScreen?: boolean;

@@ -42,7 +42,6 @@ import {
   saveSingleGatewaySecret,
 } from '../../dist/renderer/gateway/gatewayRegistryStore.mjs';
 import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
-import { createOnboardingController } from '../../dist/renderer/events/onboardingController.mjs';
 import { createGatewayEventDispatcher } from '../../dist/renderer/gateway/gatewayEventDispatcher.mjs';
 import { createAppBootstrap } from '../../dist/renderer/bootstrap/appBootstrap.mjs';
 import { createMockDispatcherDeps } from './helpers/gatewayDispatcherHarness.mjs';
@@ -685,7 +684,7 @@ test('M1.1: 明文密码清洗迁移、saveSingleGatewaySecret 与四入口无�
   }
 });
 
-test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥安全集成', async () => {
+test('M1.1: React onboarding / gatewayEventDispatcher / appBootstrap 密钥安全集成', async () => {
   const savedDoc = globalThis.document;
   const savedStorage = globalThis.localStorage;
   const hadDoc = 'document' in globalThis;
@@ -699,100 +698,42 @@ test('M1.1: onboardingController / gatewayEventDispatcher / appBootstrap 密钥�
       removeItem: (k) => lsMap.delete(k),
     };
 
-    const inputs = {
-      'onboarding-gateway-url': { value: ' http://127.0.0.1:9119 ' },
-      'onboarding-username': { value: 'bob' },
-      'onboarding-password': { value: 'ob-secret' },
-      'onboarding-profile-name': { value: 'coder' },
-      'onboarding-ws-warning': { style: { display: 'none' } },
-      'btn-convert-ws-url': { textContent: '' },
-      'btn-open-cloud-settings': {},
-      'btn-test-connection': { innerText: 'Test Connection' },
-      'btn-save-and-connect': {},
-    };
-    const mockDoc = {
-      getElementById: (id) => inputs[id] ?? null,
-      querySelectorAll: () => [],
-    };
-    globalThis.document = mockDoc;
-
     const obSecrets = [];
-    let cloudOpened = 0;
+    const draft = { name: 'Office', url: 'http://127.0.0.1:9119/api', username: 'bob', password: 'ob-secret' };
     const obState = { gatewayUrl: '', username: '', password: '', profileName: '', testStatus: null };
-    const obCtrl = createOnboardingController({
+    const saveFromForm = (storeOk) => createSettingsGatewayController({
       getState: () => obState,
-      render: () => {},
-      connect: () => {},
-      testConnection: async () => ({ ok: true, latency: 5 }),
-      switchApproval: async () => {},
+      getGatewayConfigs: () => [],
+      saveGatewayConfigs: configs => {
+        globalThis.localStorage.setItem('configs', JSON.stringify(configs));
+        return { ok: true };
+      },
+      testConnection: async (url, user, pass) => {
+        assert.deepEqual([url, user, pass], [draft.url, draft.username, draft.password]);
+        return { ok: true, latency: 5 };
+      },
       getDesktopApi: () => ({
         setGatewaySecret: async (k, v) => {
           obSecrets.push([k, v]);
-          return true;
+          return storeOk;
         },
         deleteGatewaySecret: async () => true,
       }),
-      t: (k) => k,
-      onOpenCloudSettings: () => {
-        cloudOpened += 1;
-      },
-    });
-    obCtrl.bindDomEvents(mockDoc);
-    inputs['onboarding-gateway-url'].oninput();
-    inputs['onboarding-username'].oninput();
-    inputs['onboarding-password'].oninput();
-    inputs['onboarding-profile-name'].oninput();
-    assert.equal(obState.password, 'ob-secret');
-    assert.equal(lsMap.has('hermes_flux_password'), false);
-    assert.equal(lsMap.has('hermes_aura_password'), false);
-
-    // ws:// URL toggles warning and btn-convert-ws-url converts to http://
-    inputs['onboarding-gateway-url'].value = 'ws://127.0.0.1:9119/api';
-    inputs['onboarding-gateway-url'].oninput();
-    assert.equal(inputs['onboarding-ws-warning'].style.display, 'flex');
-    inputs['btn-convert-ws-url'].onclick();
-    assert.equal(inputs['onboarding-gateway-url'].value, 'http://127.0.0.1:9119/api');
-    assert.equal(obState.gatewayUrl, 'http://127.0.0.1:9119/api');
-    assert.equal(lsMap.get('hermes_flux_gateway_url'), 'http://127.0.0.1:9119/api');
-    assert.equal(inputs['onboarding-ws-warning'].style.display, 'none');
-
-    // btn-open-cloud-settings triggers callback
-    inputs['btn-open-cloud-settings'].onclick();
-    assert.equal(cloudOpened, 1);
-
-    // Missing #onboarding-profile-name silently defaults profileName to 'default'
-    delete inputs['onboarding-profile-name'];
-    obState.profileName = '';
-    obCtrl.bindDomEvents(mockDoc);
+      render: () => {}, t: k => k, bootLog: { warn() {} },
+    }).actions.onAddGateway(draft);
+    assert.equal((await saveFromForm(true)).ok, true);
     assert.equal(obState.profileName, 'default');
-
-    await inputs['btn-test-connection'].onclick();
+    assert.equal(obState.gatewayUrl, draft.url);
+    assert.equal(obState.password, draft.password);
+    assert.ok(obSecrets.some(([k, v]) => isCredentialRef(k) && parseCredentialRecord(v)?.material.password === draft.password));
     assert.equal(lsMap.has('hermes_flux_password'), false);
     assert.equal(lsMap.has('hermes_aura_password'), false);
-    assert.ok(
-      obSecrets.some(([k, v]) => isCredentialRef(k) && parseCredentialRecord(v)?.material.password === 'ob-secret'),
-    );
-
-    await inputs['btn-save-and-connect'].onclick();
-    await flushMicrotasks();
-
-    // Onboarding 写 Vault 返回 false 时告警不抛错
-    const obFailCtrl = createOnboardingController({
-      getState: () => ({ gatewayUrl: 'http://127.0.0.1:9119', username: '', password: '', profileName: '', testStatus: null }),
-      render: () => {},
-      connect: () => {},
-      testConnection: async () => ({ ok: true, latency: 5 }),
-      switchApproval: async () => {},
-      getDesktopApi: () => ({
-        setGatewaySecret: async () => false,
-        deleteGatewaySecret: async () => true,
-      }),
-      t: (k) => k,
-    });
-    obFailCtrl.bindDomEvents(mockDoc);
-    inputs['onboarding-gateway-url'].oninput();
-    inputs['onboarding-password'].oninput();
-    await flushMicrotasks();
+    assert.ok(!JSON.stringify([...lsMap]).includes(draft.password));
+    const previousWrites = obSecrets.length;
+    obState.gatewayUrl = '';
+    await saveFromForm(false);
+    assert.ok(obSecrets.length > previousWrites);
+    assert.ok(!JSON.stringify([...lsMap]).includes(draft.password));
 
     // saveSingleGatewaySecret 写入 non-empty secret 且不落明文密码到 localStorage
     const dispSecrets = [];
@@ -1138,7 +1079,8 @@ test('M1.1: 源码静态安全守卫 — 禁无条件 9222 与禁 localStorage �
   assert.doesNotMatch(mainIndexSrc, /^\s*app\.commandLine\.appendSwitch\('remote-debugging-port',\s*'9222'\)/m);
 
   const rendererFiles = [
-    'src/renderer/events/onboardingController.ts',
+    'src/renderer/services/settingsGatewayActions.ts',
+    '../ui/src/components-react/onboarding/GatewayOnboardingDirectForm.tsx',
     'src/renderer/gateway/gatewayEventDispatcher.ts',
     'src/renderer/services/settingsStorageHelpers.ts',
   ];

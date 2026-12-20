@@ -37,6 +37,7 @@ const CONSUMPTION = {
   Button: {
     state: 'consumed',
     consumers: [
+      'components-react/patterns/StaticControls.tsx',
       'components-react/RailEntityRow.tsx',
       'components-react/RailOrgContainers.tsx',
       'components-react/RailBrandFooter.tsx',
@@ -119,6 +120,7 @@ const CONSUMPTION = {
   Input: {
     state: 'consumed',
     consumers: [
+      'components-react/patterns/StaticControls.tsx',
       'components-react/RailEntityRow.tsx',
       'components-react/GroupedLeftRail.tsx',
       'components-react/learning/CognitiveSkillList.tsx',

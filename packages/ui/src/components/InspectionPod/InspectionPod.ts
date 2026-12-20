@@ -1,3 +1,4 @@
+import { renderInspectorSearch } from '../../components-react/patterns/StaticControls.js';
 /**
  * Hermes Flux Streamlined Inspection Pod (v5.0)
  *
@@ -281,7 +282,7 @@ export function renderInspectionPod(props: InspectionPodProps): string {
               searchOpen && !isNonPreview && currentFile
                 ? `<div id="inspector-search-container" class="inspector-search-bar">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--muted-foreground); flex-shrink: 0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input id="inspector-search-input" class="inspector-search-input" type="text" placeholder="${t('inspector.searchPlaceholder')}" value="${escapeInspectorHtml(searchQuery)}" />
+                    ${renderInspectorSearch(searchQuery)}
                     <button type="button" id="btn-close-search" class="icon-btn" title="${t('inspector.closeSearch')}">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                     </button>

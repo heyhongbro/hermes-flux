@@ -3,12 +3,13 @@
   "version": "0.1.4",
   "type": "module",
   "private": true,
-  "description": "Hermes Flux UI Component Layer & Design System (Director Masterpiece v3.0)",
+  "description": "Flux Design System 2.0 and shared client components",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
   "exports": {
     ".": "./dist/index.js",
+    "./skins": "./dist/tokens/skins.js",
     "./copy-feedback": "./dist/lib/messageCopyFeedback.js"
   },
   "scripts": {

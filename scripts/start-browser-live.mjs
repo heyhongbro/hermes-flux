@@ -1070,6 +1070,7 @@ async function start() {
   <title>Hermes Flux — 桌面壳浏览器直跑模式</title>
   <link rel="icon" type="image/svg+xml" href="/icons/brand/hermes-flux-icon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/brand/favicon-32.png">
+  <script src="/packages/desktop/dist/renderer/initialTheme.js?v=${t}"></script>
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/styles.css?v=${t}">
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/conversation.css?v=${t}">
   <link rel="stylesheet" href="/packages/desktop/dist/renderer/status-pod.css?v=${t}">
@@ -1419,9 +1420,6 @@ async function start() {
           // 网关地址与用户名只能由用户在连接面板填写，首次启动不注入任何默认值
           if (!localStorage.getItem('hermes_flux_profile')) {
             localStorage.setItem('hermes_flux_profile', 'default');
-          }
-          if (!localStorage.getItem('hermes_flux_theme')) {
-            localStorage.setItem('hermes_flux_theme', 'obsidian-gold');
           }
           // 默认进入随窗口大小弹性自适应模式
           const oldW = localStorage.getItem('hermes_flux_rail_w_left');

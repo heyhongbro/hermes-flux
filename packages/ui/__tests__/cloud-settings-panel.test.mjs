@@ -848,10 +848,8 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
     gatewayUrl: 'wss://gw.example.com:9119',
     messages: [],
   });
-  assert.ok(onboardHtml.includes('id="onboarding-ws-warning"'));
-  assert.ok(onboardHtml.includes('id="btn-convert-ws-url"'));
-  assert.ok(onboardHtml.includes('id="btn-open-cloud-settings"'));
-  assert.ok(onboardHtml.includes('9119'));
+  assert.match(onboardHtml, /id="react-onboarding-host"/);
+  assert.doesNotMatch(onboardHtml, /btn-open-cloud-settings|onboarding-ws-warning|btn-convert-ws-url|9119/);
   assert.equal(onboardHtml.includes('onboarding-profile'), false);
 
   // 5. Verify zero occurrences of "Hermes" + " Cloud" (without Flux) in packages/ui/src & __tests__

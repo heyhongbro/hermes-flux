@@ -61,18 +61,7 @@
   --conv-hover-bg: color-mix(in oklab, var(--foreground) 4%, transparent);
 }
 
-/* Ayu 主题行内代码专属色（对标 OpenChamber ayu-dark / ayu-light markdown.inlineCode） */
-[data-theme="ayu-dark"] .conversation-pod,
-[data-theme="ayu-dark"] .middle-conversation-pod,
-[data-theme="ayu-dark"] #conversation-stream {
-  --conv-inline-code-color: var(--hl-string);
-}
 
-[data-theme="ayu-light"] .conversation-pod,
-[data-theme="ayu-light"] .middle-conversation-pod,
-[data-theme="ayu-light"] #conversation-stream {
-  --conv-inline-code-color: color-mix(in oklab, var(--hl-string) 65%, var(--foreground));
-}
 
 /* 对话区列宽三档切换：窄 (48rem) / 较宽 (72rem) / 全宽 (100%)，默认较宽居中 */
 :root[data-chat-layout="narrow"],
@@ -2266,10 +2255,7 @@ details[open] > summary > .tool-row__expand {
   white-space: nowrap;
 }
 
-/* 【规则】分隔符是文字而非线条：必须用文字色 Token。
-   实测 --border-strong 在五套皮肤上只有 1.57~3.37:1（ayu-light 3.37），
-   它本质是半透明描边色，语义上不属于文字，复用会让「模型名 / 等级」的斜杠几乎消失。
-   --muted-foreground 实测 5.33~10.48:1，五套皮肤全部过 AA。 */
+
 .composer-ctrl__sep {
   flex-shrink: 0;
   color: var(--muted-foreground);
@@ -2397,9 +2383,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-dropdown-menu,
-[data-theme="suet-jade"] .model-dropdown-menu,
-[data-theme="warm-paper"] .model-dropdown-menu,
-[data-theme="ayu-light"] .model-dropdown-menu,
 [data-appearance="light"] .model-dropdown-menu {
   background: var(--popover);
   box-shadow:
@@ -2538,9 +2521,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-dropdown__search-box,
-[data-theme="suet-jade"] .model-dropdown__search-box,
-[data-theme="warm-paper"] .model-dropdown__search-box,
-[data-theme="ayu-light"] .model-dropdown__search-box,
 [data-appearance="light"] .model-dropdown__search-box {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
   box-shadow: none;
@@ -2551,9 +2531,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-dropdown__search-box:focus-within,
-[data-theme="suet-jade"] .model-dropdown__search-box:focus-within,
-[data-theme="warm-paper"] .model-dropdown__search-box:focus-within,
-[data-theme="ayu-light"] .model-dropdown__search-box:focus-within,
 [data-appearance="light"] .model-dropdown__search-box:focus-within {
   background: color-mix(in srgb, var(--card-active) 46%, var(--popover));
 }
@@ -2592,9 +2569,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-dropdown__tabs,
-[data-theme="suet-jade"] .model-dropdown__tabs,
-[data-theme="warm-paper"] .model-dropdown__tabs,
-[data-theme="ayu-light"] .model-dropdown__tabs,
 [data-appearance="light"] .model-dropdown__tabs {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
   box-shadow: none;
@@ -2640,9 +2614,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-dropdown__refresh,
-[data-theme="suet-jade"] .model-dropdown__refresh,
-[data-theme="warm-paper"] .model-dropdown__refresh,
-[data-theme="ayu-light"] .model-dropdown__refresh,
 [data-appearance="light"] .model-dropdown__refresh {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
@@ -3168,9 +3139,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .composer-popper,
-[data-theme="suet-jade"] .composer-popper,
-[data-theme="warm-paper"] .composer-popper,
-[data-theme="ayu-light"] .composer-popper,
 [data-appearance="light"] .composer-popper {
   background: color-mix(in srgb, var(--popover) 95%, transparent);
   box-shadow:
@@ -3326,25 +3294,16 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .composer-popper__row:hover,
-[data-theme="suet-jade"] .composer-popper__row:hover,
-[data-theme="warm-paper"] .composer-popper__row:hover,
-[data-theme="ayu-light"] .composer-popper__row:hover,
 [data-appearance="light"] .composer-popper__row:hover {
   background: color-mix(in srgb, var(--card-active) 18%, var(--popover));
 }
 
 [data-theme="jade-white"] .composer-popper__row.is-active,
-[data-theme="suet-jade"] .composer-popper__row.is-active,
-[data-theme="warm-paper"] .composer-popper__row.is-active,
-[data-theme="ayu-light"] .composer-popper__row.is-active,
 [data-appearance="light"] .composer-popper__row.is-active {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
 
 [data-theme="jade-white"] .composer-popper__row.is-active .composer-popper__glyph,
-[data-theme="suet-jade"] .composer-popper__row.is-active .composer-popper__glyph,
-[data-theme="warm-paper"] .composer-popper__row.is-active .composer-popper__glyph,
-[data-theme="ayu-light"] .composer-popper__row.is-active .composer-popper__glyph,
 [data-appearance="light"] .composer-popper__row.is-active .composer-popper__glyph {
   background: var(--card);
 }
@@ -3362,9 +3321,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .composer-popper__glyph,
-[data-theme="suet-jade"] .composer-popper__glyph,
-[data-theme="warm-paper"] .composer-popper__glyph,
-[data-theme="ayu-light"] .composer-popper__glyph,
 [data-appearance="light"] .composer-popper__glyph {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
@@ -3621,7 +3577,7 @@ details[open] > summary > .tool-row__expand {
 .conv-handoff-pill:hover {
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
   color: var(--foreground);
-  border-color: var(--border-medium);
+  border-color: var(--border);
 }
 
 .conv-handoff-pill__dot {
@@ -3802,9 +3758,6 @@ details[open] > summary > .tool-row__expand {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel, 8px);
   background: var(--popover);
-  /* 浮层遮蔽用 --shadow-window：语义就是「模态弹窗与主浮层」，且五个皮肤都不带描边。
-     --shadow-card 在 warm-paper / ayu-light 的真值里带 `0 0 0 1px` 描边，
-     与 border 并存会叠成两像素双线；受光线同理只能是 box-shadow 片段。 */
   box-shadow: var(--shadow-window), var(--specular-line);
   transform: translateY(-50%);
   overflow: hidden;
@@ -4392,7 +4345,7 @@ details[open] > summary > .tool-row__expand {
 
 /*
  * 选中行：实底 + 主前景色，不用 accent。
- * 【防范的历史坑】ayu-light 的 accent 是 #4AA8C8，12px 文字压白底只有约 2.6:1；
+ * 【防范的历史坑】浅色低对比强调色曾导致12px 文字压白底只有约 2.6:1；
  *   而且浮层里的命令名/文件名一律主前景色，模型行用蓝色会与整套语言冲突。
  */
 .model-option.active {
@@ -4415,30 +4368,18 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-option:not(.active):not(.is-locked):hover,
-[data-theme="suet-jade"] .model-option:not(.active):not(.is-locked):hover,
-[data-theme="warm-paper"] .model-option:not(.active):not(.is-locked):hover,
-[data-theme="ayu-light"] .model-option:not(.active):not(.is-locked):hover,
 [data-appearance="light"] .model-option:not(.active):not(.is-locked):hover,
 [data-theme="jade-white"] .model-option:not(.is-locked):focus-visible,
-[data-theme="suet-jade"] .model-option:not(.is-locked):focus-visible,
-[data-theme="warm-paper"] .model-option:not(.is-locked):focus-visible,
-[data-theme="ayu-light"] .model-option:not(.is-locked):focus-visible,
 [data-appearance="light"] .model-option:not(.is-locked):focus-visible {
   background: color-mix(in srgb, var(--card-active) 18%, var(--popover));
 }
 
 [data-theme="jade-white"] .model-option.active,
-[data-theme="suet-jade"] .model-option.active,
-[data-theme="warm-paper"] .model-option.active,
-[data-theme="ayu-light"] .model-option.active,
 [data-appearance="light"] .model-option.active {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
 
 [data-theme="jade-white"] .model-option.active .model-option__icon-well,
-[data-theme="suet-jade"] .model-option.active .model-option__icon-well,
-[data-theme="warm-paper"] .model-option.active .model-option__icon-well,
-[data-theme="ayu-light"] .model-option.active .model-option__icon-well,
 [data-appearance="light"] .model-option.active .model-option__icon-well {
   background: var(--card);
 }
@@ -4569,9 +4510,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 [data-theme="jade-white"] .model-option__icon-well,
-[data-theme="suet-jade"] .model-option__icon-well,
-[data-theme="warm-paper"] .model-option__icon-well,
-[data-theme="ayu-light"] .model-option__icon-well,
 [data-appearance="light"] .model-option__icon-well {
   background: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
@@ -4956,7 +4894,7 @@ details[open] > summary > .tool-row__expand {
    *   去压内容」——这条判定标准写在文件上方「唯一豁免」注释里。
    *
    * 【描边必须用 --border 而不是 --border-subtle (Rules)】stage 的底板会落在
-   *   onboarding 卡片（`--bg-card`，与 `--card` 同一真值）之上：`--border-subtle`
+   *   onboarding 卡片（`--card`，与 `--card` 同一真值）之上：`--border-subtle`
    *   在白底/深底上都只有 ~1.1:1，胶囊进入卡片区域后轮廓直接消失，读作「药丸被切断」。
    *   `--border`（深色 0.09 / 浅色 0.14）是能跨皮肤保住轮廓的最轻一档。
    *   禁止改用 `--panel`：它与 `--card` 只差 1.05:1，比描边方案更糊。
@@ -8866,13 +8804,13 @@ html[data-page-hidden="true"] .conn-pill *,
 }
 
 .conv-deliverable-doc__badge--doc {
-  background: color-mix(in srgb, var(--success, var(--accent)) 14%, transparent);
-  color: var(--success, var(--accent));
+  background: color-mix(in srgb, var(--success, var(--primary)) 14%, transparent);
+  color: var(--success, var(--primary));
 }
 
 .conv-deliverable-doc__badge--video {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
 }
 
 .conv-deliverable-doc__body {
@@ -10045,16 +9983,6 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   width: 100%;
 }
 
-.gateway-onboarding-legacy-fallback {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.gateway-onboarding-card[data-react-mounted="true"] > .gateway-onboarding-legacy-fallback {
-  display: none !important;
-}
-
 .hf-onboard-desktop-page {
   position: fixed;
   inset: 0;
@@ -10209,8 +10137,8 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   z-index: 1;
 }
 
-:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .hf-onboard-split-right,
-:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .hf-onboard-mobile-cloud-hero {
+:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"]) .hf-onboard-split-right,
+:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"]) .hf-onboard-mobile-cloud-hero {
   background-color: color-mix(in srgb, var(--popover) 74%, var(--sidebar));
   background-image:
     radial-gradient(115% 80% at 96% 0%, color-mix(in srgb, var(--badge-ts-text) 14%, transparent) 0%, transparent 58%),
@@ -10263,7 +10191,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   box-shadow: var(--shadow-card);
 }
 
-:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .hf-onboard-topology-card {
+:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"]) .hf-onboard-topology-card {
   background: color-mix(in srgb, var(--popover) 84%, transparent);
 }
 
@@ -10274,7 +10202,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   overflow: hidden;
 }
 
-:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .hf-onboard-feature-list {
+:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"]) .hf-onboard-feature-list {
   background: color-mix(in srgb, var(--popover) 86%, transparent);
   border-color: color-mix(in srgb, var(--border) 88%, transparent);
 }
@@ -10302,7 +10230,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   transition: border-color 160ms ease, background-color 160ms ease;
 }
 
-:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .hf-onboard-feature-card {
+:is([data-variant="light"], [data-appearance="light"], [data-theme="jade-white"]) .hf-onboard-feature-card {
   background: color-mix(in srgb, var(--popover) 84%, transparent);
   border-color: color-mix(in srgb, var(--border) 88%, transparent);
 }

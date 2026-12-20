@@ -93,8 +93,8 @@ function buildPreviewHtml() {
     <div class="panel-label">DARK · obsidian-gold · data-appearance=dark</div>
     ${tree}
   </section>
-  <section class="panel" data-theme="ayu-light" data-appearance="light" id="panel-light">
-    <div class="panel-label">LIGHT · ayu-light · data-appearance=light</div>
+  <section class="panel" data-theme="jade-white" data-appearance="light" id="panel-light">
+    <div class="panel-label">LIGHT · jade-white · data-appearance=light</div>
     ${tree}
   </section>
   <script>window.__fluxState = { preview: 'model-vendor-icons' };</script>

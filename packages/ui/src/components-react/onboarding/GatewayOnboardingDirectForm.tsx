@@ -1,3 +1,4 @@
+import { gatewayFeedback } from '../../i18n/gatewayFeedback.js';
 import * as React from 'react';
 import { Info } from 'lucide-react';
 import { convertWsToHttpUrl, detectWebsocketScheme } from '@hermes-flux/core';
@@ -74,7 +75,7 @@ export function GatewayOnboardingDirectForm({
   const profileName = snapshot.gateway.profileName || 'default';
   const isBusy = connecting || snapshot.gateway.status === 'connecting';
   const density = compact ? 'mobile' : 'desktop';
-  const feedbackMsg = validationErrorKey ? t(validationErrorKey) : serverError;
+  const feedbackMsg = validationErrorKey ? t(validationErrorKey) : gatewayFeedback(serverError);
 
   const handleConvertWs = (): void => {
     const converted = convertWsToHttpUrl(url.trim());

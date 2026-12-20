@@ -51,6 +51,6 @@ test('InspectorController 领域行为测试', async (t) => {
     assert.ok(saveFilePayload);
     assert.equal(saveFilePayload.fileName, 'test.md');
     assert.equal(saveFilePayload.content, '# Hello');
-    assert.equal(fakeBtn.style.color, 'var(--accent)');
+    assert.equal(fakeBtn.style.color, 'var(--primary)');
   });
 });

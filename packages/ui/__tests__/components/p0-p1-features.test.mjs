@@ -5,7 +5,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
-import { renderNewTaskModal } from '../../dist/components/TaskModal/NewTaskModal.js';
+import { NewChatDialog } from '../../dist/components-react/NewChatDialog.js';
 import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
 import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
 import { BotManagerView } from '../../dist/components-react/settings/BotManagerView.js';
@@ -231,7 +231,8 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
   });
 
   await t.test('5. 新建任务弹窗: 单选与多选 Agent 真实头像渲染、Workspace 下拉选择与标题自动生成', () => {
-    const modalHtml = renderNewTaskModal({
+    const renderDialog = initialMode => renderToStaticMarkup(React.createElement(NewChatDialog, { actions: {}, snapshot: {
+      initialMode, gatewayConnected: true, selectedProjectId: 'proj-1',
       isOpen: true,
       selectedProfile: 'default',
       profiles: [
@@ -252,21 +253,22 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           path: '/workspace/shop',
         },
       ],
-    });
+    }}));
+    const modalHtml = renderDialog("solo");
+    const groupHtml = renderDialog("group");
 
     // 5.1 智能体头像变异断言：若删除头像代码，用例必须变红！
     assert.ok(modalHtml.includes('data:image/png;base64,arch-avatar-bytes'), '必须真实渲染指定 Agent 的图片头像');
-    assert.ok(modalHtml.includes('modal-agent-option'), '必须渲染智能体选择列表');
+    assert.ok(modalHtml.includes('data-new-chat-bot="arch-wang"'), '必须渲染智能体选择列表');
 
     // 5.2 群聊多选模式下的头像渲染
-    assert.ok(modalHtml.includes('modal-group-member-checkbox'), '必须包含群聊多选勾选框');
+    assert.ok(groupHtml.includes('data-new-chat-member="arch-wang"') && groupHtml.includes('arch-avatar-bytes'), '必须包含群聊多选勾选框');
 
     // 5.3 Workspace 下拉选择
-    assert.ok(modalHtml.includes('modal-project-select'), '必须包含项目/工作区选择下拉框');
+    assert.ok(modalHtml.includes('new-chat-project-select'), '必须包含项目/工作区选择下拉框');
     assert.ok(modalHtml.includes('电商重构工程'), '必须渲染候选工作区名称');
 
-    // 5.4 标题留空智能自动命名提示
-    assert.ok(modalHtml.includes('留空将根据首轮对话自动生成'), '必须包含标题自动生成友好提示');
+    assert.doesNotMatch(modalHtml + groupHtml, /new-chat-title-input|modal-task-title-input/);
   });
 
   await t.test('6. 项目甲板入口拔除后，左轨不再渲染项目卡片层（防死层复活）', () => {

@@ -8,6 +8,10 @@
  *   2. 一行一词条，禁止同行压缩：同行压缩会污染 diff 并掩盖漏译。
  */
 export const zhDock = {
+  'dock.imageSizeError': '图片文件超出 10MB 限制（当前大小：{size}MB）',
+  'dock.imageReadError': '读取图片文件失败',
+  'dock.imageDecodeError': '解码图片数据失败',
+  'dock.canvasError': '获取 Canvas 渲染上下文失败',
   // Input Dock
   'dock.placeholder': '规划、构建或提问。 @ 提及，/ 命令',
   'dock.placeholderDisabled': '正在连接网关...',
@@ -103,6 +107,10 @@ export const zhDock = {
 };
 
 export const enDock = {
+  'dock.imageSizeError': 'Image exceeds the 10 MB limit ({size} MB)',
+  'dock.imageReadError': 'Could not read the image file',
+  'dock.imageDecodeError': 'Could not decode the image',
+  'dock.canvasError': 'Could not initialize the canvas',
   'dock.placeholder': 'Plan, build, or ask. @ to mention, / for commands',
   'dock.placeholderDisabled': 'Connecting to gateway...',
   'dock.enterBotChatFailed': 'Failed to enter Bot [{name}] workspace: {error}',

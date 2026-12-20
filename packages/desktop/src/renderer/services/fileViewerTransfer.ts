@@ -164,7 +164,7 @@ export function createFileViewerTransferHelper(deps: FileViewerTransferDeps): Fi
     if (typeof document === 'undefined') return;
     const btnDownload = document.getElementById('btn-file-download');
     if (btnDownload) {
-      btnDownload.style.color = 'var(--accent)';
+      btnDownload.style.color = 'var(--primary)';
       setTimeout(() => {
         btnDownload.style.color = '';
       }, 1200);

@@ -32,7 +32,6 @@ import { createDesktopStreamViewport, streamSettleState } from './viewport/deskt
 import { PromptNavigatorManager } from './navigation/promptNavigatorManager.js';
 import { createLeftRailController } from './events/leftRailController.js';
 import { createPresenceController } from './events/presenceController.js';
-import { createOnboardingController } from './events/onboardingController.js';
 import { createTitlebarController } from './titlebarController.js';
 import {
   createAppBootstrap,
@@ -1348,7 +1347,6 @@ function bindEvents(): void {
   conversationStreamController.bindDomEvents();
   modalInteractionController.bindDomEvents();
   if (renderCoordinator.isMobileShellActive()) return;
-  onboardingController.bindDomEvents();
   inputDockController.bindDomEvents();
   const attachBtn = document.getElementById('dock-attach-file-btn');
   if (attachBtn) attachBtn.onclick = () => inputDockController.openBrowserFilePicker();
@@ -1400,14 +1398,6 @@ const conversationStreamController = createConversationStreamController({
   isSessionEnterPending: () => streamViewportManager?.isSessionEnterPending() ?? false,
   cancelSessionEnter: () => streamViewportManager?.cancelSessionEnter(),
   STICK_TO_BOTTOM_THRESHOLD_PX, MESSAGE_WINDOW_CAPACITY,
-});
-
-const onboardingController = createOnboardingController({
-  getState: () => state, render: () => render(), connect: () => { void connect(state.gatewayUrl.trim() || undefined); },
-  syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
-  testConnection: (url, user, pass) => testConnection(url, user, pass),
-  getDesktopApi: () => desktopApi, t,
-  onOpenCloudSettings: () => { state.isSettingsOpen = true; state.settingsSection = 'gateway'; ensureSettingsSectionData('gateway', true); render(); },
 });
 
 const handleCopyMessage = (btn: HTMLElement) => conversationStreamController.handleCopyMessage(btn);

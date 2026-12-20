@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 /**
  * Image Preprocessor & Clipboard Utility (packages/ui/src/utils/imagePreprocessor.ts)
  *
@@ -28,17 +29,17 @@ export const MAX_DIMENSION_LIMIT = 2048; // 长边最大 2048px
  */
 export async function preprocessImageFile(file: File): Promise<PreprocessedImageResult> {
   if (file.size > MAX_IMAGE_SIZE_BYTES) {
-    throw new Error(`图片文件超出 10MB 限制（当前大小：${(file.size / 1024 / 1024).toFixed(1)}MB）`);
+    throw new Error(t('dock.imageSizeError', { size: (file.size / 1024 / 1024).toFixed(1) }));
   }
 
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('读取图片文件失败'));
+    reader.onerror = () => reject(new Error(t('dock.imageReadError')));
     reader.onload = () => {
       // SAFETY: [invariant] reader.readAsDataURL 保证 result 在成功加载后恒为 string
       const dataUrl = reader.result as string;
       const img = new Image();
-      img.onerror = () => reject(new Error('解码图片数据失败'));
+      img.onerror = () => reject(new Error(t('dock.imageDecodeError')));
       img.onload = () => {
         let width = img.naturalWidth || img.width;
         let height = img.naturalHeight || img.height;
@@ -72,7 +73,7 @@ export async function preprocessImageFile(file: File): Promise<PreprocessedImage
           canvas.height = height;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            throw new Error('获取 Canvas 渲染上下文失败');
+            throw new Error(t('dock.canvasError'));
           }
 
           ctx.drawImage(img, 0, 0, width, height);

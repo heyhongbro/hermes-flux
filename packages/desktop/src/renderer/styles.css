@@ -160,63 +160,38 @@
 
 /* ═══ AUTO-GENERATED SKIN TABLE — 唯一真值源 packages/ui/src/tokens/skins.ts — 手改无效 ═══ */
 [data-theme="obsidian-gold"] {
-  --background: #0E0F13;
-  --bg-window: #0E0F13;
-  --card: #1B1C23;
-  --bg-card: #1B1C23;
-  --card-hover: #22242D;
-  --bg-card-hover: #22242D;
-  --card-active: #292B37;
-  --bg-card-active: #292B37;
-  --popover: #1B1C23;
-  --bg-elevated: #1B1C23;
-  --sidebar: #131419;
-  --bg-rail: #131419;
-  --panel: #16171D;
-  --bg-panel: #16171D;
-  --input: #131419;
-  --bg-input: #131419;
-  --code: #0E0F13;
-  --bg-code: #0E0F13;
+  --background: #0f1012;
+  --card: #191a1e;
+  --card-hover: #202126;
+  --card-active: #282a37;
+  --popover: #25262c;
+  --sidebar: #131418;
+  --panel: #16171b;
+  --input: #141519;
+  --code: #111216;
   --backdrop: rgba(20, 21, 28, 0.90);
-  --bg-backdrop: rgba(20, 21, 28, 0.90);
   --secondary: #16171D;
   --muted: #1B1C23;
-  --foreground: #E8E9EC;
-  --text-main: #E8E9EC;
-  --secondary-foreground: #9CA3AF;
-  --text-secondary: #9CA3AF;
-  --muted-foreground: #8E949E;
-  --text-muted: #8E949E;
+  --foreground: #f3f3f5;
+  --secondary-foreground: #cbccd3;
+  --muted-foreground: #a1a3ae;
   --faint: #3E4148;
-  --text-faint: #3E4148;
-  --primary: #FFFFFF;
-  --accent: #FFFFFF;
+  --primary: #eeeef2;
   --primary-hover: #E5E7EB;
-  --accent-hover: #E5E7EB;
   --primary-dim: #9CA3AF;
-  --accent-dim: #9CA3AF;
   --primary-glow: rgba(255, 255, 255, 0.12);
-  --accent-glow: rgba(255, 255, 255, 0.12);
-  --primary-subtle: rgba(255, 255, 255, 0.06);
-  --accent-subtle: rgba(255, 255, 255, 0.06);
-  --primary-border: rgba(255, 255, 255, 0.20);
-  --accent-border: rgba(255, 255, 255, 0.20);
-  --primary-foreground: #0E0F13;
-  --accent-text: #0E0F13;
-  --ring: rgba(255, 255, 255, 0.30);
-  --success: #10B981;
-  --jade-pulse: #10B981;
+  --primary-subtle: #262836;
+  --primary-border: #595c86;
+  --primary-foreground: #16171b;
+  --ring: #adb4ff;
+  --success: #6ec9ae;
   --success-glow: rgba(16, 185, 129, 0.20);
-  --jade-glow: rgba(16, 185, 129, 0.20);
-  --warning: #F59E0B;
-  --info: #60A5FA;
-  --destructive: #EF4444;
-  --danger-color: #EF4444;
-  --border: rgba(255, 255, 255, 0.09);
-  --border-medium: rgba(255, 255, 255, 0.09);
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --warning: #f3bb74;
+  --info: #adb4ff;
+  --destructive: #ff938b;
+  --border: #38393f;
+  --border-subtle: #292a30;
+  --border-strong: #51525f;
   --shadow-window: 0 8px 32px rgba(0, 0, 0, 0.45);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.25);
   --shadow-dock: 0 6px 24px rgba(0, 0, 0, 0.35);
@@ -226,8 +201,8 @@
   --hl-number: #D1D5DB;
   --hl-type: #A78BFA;
   --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
-  --theme-thumb-color: #1B1C23;
-  --chat-user-message-bg: #1C1E26;
+  --theme-thumb-color: #191a1e;
+  --chat-user-message-bg: #25262d;
   --badge-ts-bg: rgba(59, 130, 246, 0.16);
   --badge-ts-text: #60A5FA;
   --badge-ts-border: rgba(59, 130, 246, 0.35);
@@ -244,65 +219,39 @@
   --badge-css-text: #C084FC;
   --badge-css-border: rgba(168, 85, 247, 0.35);
 }
-[data-theme="jade-white"],
-[data-theme="suet-jade"] {
-  --background: #F8F9FA;
-  --bg-window: #F8F9FA;
-  --card: #FFFFFF;
-  --bg-card: #FFFFFF;
-  --card-hover: #F1F3F6;
-  --bg-card-hover: #F1F3F6;
-  --card-active: #E5E7EB;
-  --bg-card-active: #E5E7EB;
-  --popover: #FFFFFF;
-  --bg-elevated: #FFFFFF;
-  --sidebar: #F1F3F6;
-  --bg-rail: #F1F3F6;
-  --panel: #FFFFFF;
-  --bg-panel: #FFFFFF;
-  --input: #F8F9FA;
-  --bg-input: #F8F9FA;
-  --code: #F1F3F5;
-  --bg-code: #F1F3F5;
+[data-theme="jade-white"] {
+  --background: #f2f3f5;
+  --card: #ffffff;
+  --card-hover: #f5f5f8;
+  --card-active: #eaeaf5;
+  --popover: #ffffff;
+  --sidebar: #fafafc;
+  --panel: #f6f7fa;
+  --input: #fafafc;
+  --code: #f6f7fa;
   --backdrop: rgba(248, 249, 250, 0.85);
-  --bg-backdrop: rgba(248, 249, 250, 0.85);
   --secondary: #F1F3F6;
   --muted: #FFFFFF;
-  --foreground: #111827;
-  --text-main: #111827;
-  --secondary-foreground: #4B5563;
-  --text-secondary: #4B5563;
-  --muted-foreground: #616873;
-  --text-muted: #616873;
+  --foreground: #18191f;
+  --secondary-foreground: #393b46;
+  --muted-foreground: #626470;
   --faint: #D1D5DB;
-  --text-faint: #D1D5DB;
-  --primary: #0D7A5E;
-  --accent: #0D7A5E;
-  --primary-hover: #0B6850;
-  --accent-hover: #0B6850;
-  --primary-dim: #095743;
-  --accent-dim: #095743;
-  --primary-glow: rgba(13, 122, 94, 0.14);
-  --accent-glow: rgba(13, 122, 94, 0.14);
-  --primary-subtle: rgba(13, 122, 94, 0.08);
-  --accent-subtle: rgba(13, 122, 94, 0.08);
-  --primary-border: rgba(13, 122, 94, 0.25);
-  --accent-border: rgba(13, 122, 94, 0.25);
-  --primary-foreground: #FFFFFF;
-  --accent-text: #FFFFFF;
-  --ring: #0D7A5E;
-  --success: #047857;
-  --jade-pulse: #047857;
+  --primary: #272832;
+  --primary-hover: #363742;
+  --primary-dim: #50515d;
+  --primary-glow: rgba(39,40,50,0.12);
+  --primary-subtle: #eeeefd;
+  --primary-border: #bdbce6;
+  --primary-foreground: #ffffff;
+  --ring: #5956c2;
+  --success: #117059;
   --success-glow: rgba(16, 185, 129, 0.25);
-  --jade-glow: rgba(16, 185, 129, 0.25);
-  --warning: #B45309;
-  --info: #2563EB;
-  --destructive: #DC2626;
-  --danger-color: #DC2626;
-  --border: rgba(0, 0, 0, 0.10);
-  --border-medium: rgba(0, 0, 0, 0.10);
-  --border-subtle: rgba(0, 0, 0, 0.06);
-  --border-strong: rgba(0, 0, 0, 0.20);
+  --warning: #925310;
+  --info: #5956c2;
+  --destructive: #b63832;
+  --border: #dcdde4;
+  --border-subtle: #e9eaef;
+  --border-strong: #b7b9c6;
   --shadow-window: 0 12px 36px rgba(0, 0, 0, 0.10);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.05);
   --shadow-dock: 0 8px 24px rgba(0, 0, 0, 0.08);
@@ -312,8 +261,8 @@
   --hl-number: #8250DF;
   --hl-type: #8250DF;
   --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
-  --theme-thumb-color: #FFFFFF;
-  --chat-user-message-bg: #F3F5F7;
+  --theme-thumb-color: #ffffff;
+  --chat-user-message-bg: #eeeef4;
   --badge-ts-bg: rgba(37, 99, 235, 0.08);
   --badge-ts-text: #1D4ED8;
   --badge-ts-border: rgba(37, 99, 235, 0.24);
@@ -329,261 +278,6 @@
   --badge-css-bg: rgba(147, 51, 234, 0.08);
   --badge-css-text: #7E22CE;
   --badge-css-border: rgba(147, 51, 234, 0.24);
-}
-[data-theme="warm-paper"] {
-  --background: #F9F9F8;
-  --bg-window: #F9F9F8;
-  --card: #FFFFFF;
-  --bg-card: #FFFFFF;
-  --card-hover: #ECEBE5;
-  --bg-card-hover: #ECEBE5;
-  --card-active: #E3E1DA;
-  --bg-card-active: #E3E1DA;
-  --popover: #FFFFFF;
-  --bg-elevated: #FFFFFF;
-  --sidebar: #F4F4F1;
-  --bg-rail: #F4F4F1;
-  --panel: #FFFFFF;
-  --bg-panel: #FFFFFF;
-  --input: #FFFFFF;
-  --bg-input: #FFFFFF;
-  --code: #F6F8FA;
-  --bg-code: #F6F8FA;
-  --backdrop: rgba(249, 249, 248, 0.90);
-  --bg-backdrop: rgba(249, 249, 248, 0.90);
-  --secondary: #EEEDE8;
-  --muted: #FFFFFF;
-  --foreground: #1F2328;
-  --text-main: #1F2328;
-  --secondary-foreground: #57606A;
-  --text-secondary: #57606A;
-  --muted-foreground: #57626F;
-  --text-muted: #57626F;
-  --faint: #AFB8C1;
-  --text-faint: #AFB8C1;
-  --primary: #1F2328;
-  --accent: #1F2328;
-  --primary-hover: #32383F;
-  --accent-hover: #32383F;
-  --primary-dim: #57606A;
-  --accent-dim: #57606A;
-  --primary-glow: rgba(31, 35, 40, 0.12);
-  --accent-glow: rgba(31, 35, 40, 0.12);
-  --primary-subtle: rgba(31, 35, 40, 0.055);
-  --accent-subtle: rgba(31, 35, 40, 0.055);
-  --primary-border: rgba(31, 35, 40, 0.20);
-  --accent-border: rgba(31, 35, 40, 0.20);
-  --primary-foreground: #FFFFFF;
-  --accent-text: #FFFFFF;
-  --ring: rgba(31, 35, 40, 0.28);
-  --success: #047857;
-  --jade-pulse: #047857;
-  --success-glow: rgba(16, 185, 129, 0.40);
-  --jade-glow: rgba(16, 185, 129, 0.40);
-  --warning: #B45309;
-  --info: #2563EB;
-  --destructive: #DC2626;
-  --danger-color: #DC2626;
-  --border: rgba(31, 35, 40, 0.14);
-  --border-medium: rgba(31, 35, 40, 0.14);
-  --border-subtle: rgba(31, 35, 40, 0.08);
-  --border-strong: rgba(31, 35, 40, 0.22);
-  --shadow-window: 0 20px 50px -10px rgba(31, 35, 40, 0.08);
-  --shadow-card: 0 1px 3px rgba(31, 35, 40, 0.05);
-  --shadow-dock: 0 12px 32px -4px rgba(31, 35, 40, 0.06), 0 2px 8px rgba(31, 35, 40, 0.04);
-  --hl-comment: #6E7781;
-  --hl-string: #0A3069;
-  --hl-keyword: #116329;
-  --hl-number: #953800;
-  --hl-type: #953800;
-  --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
-  --theme-thumb-color: #FFFFFF;
-  --chat-user-message-bg: #FFFFFF;
-  --badge-ts-bg: rgba(37, 99, 235, 0.08);
-  --badge-ts-text: #1D4ED8;
-  --badge-ts-border: rgba(37, 99, 235, 0.24);
-  --badge-js-bg: rgba(217, 119, 6, 0.08);
-  --badge-js-text: #B45309;
-  --badge-js-border: rgba(217, 119, 6, 0.24);
-  --badge-py-bg: rgba(2, 132, 199, 0.08);
-  --badge-py-text: #0369A1;
-  --badge-py-border: rgba(2, 132, 199, 0.24);
-  --badge-html-bg: rgba(234, 88, 12, 0.08);
-  --badge-html-text: #C2410C;
-  --badge-html-border: rgba(234, 88, 12, 0.24);
-  --badge-css-bg: rgba(147, 51, 234, 0.08);
-  --badge-css-text: #7E22CE;
-  --badge-css-border: rgba(147, 51, 234, 0.24);
-}
-[data-theme="ayu-light"] {
-  --background: #FDFAF4;
-  --bg-window: #FDFAF4;
-  --card: #FAF6ED;
-  --bg-card: #FAF6ED;
-  --card-hover: #EFE9DC;
-  --bg-card-hover: #EFE9DC;
-  --card-active: #E6DFD0;
-  --bg-card-active: #E6DFD0;
-  --popover: #FAF6ED;
-  --bg-elevated: #FAF6ED;
-  --sidebar: #F7F3EB;
-  --bg-rail: #F7F3EB;
-  --panel: #FDFAF4;
-  --bg-panel: #FDFAF4;
-  --input: #FCF9F3;
-  --bg-input: #FCF9F3;
-  --code: #FCF9F3;
-  --bg-code: #FCF9F3;
-  --backdrop: rgba(253, 250, 244, 0.92);
-  --bg-backdrop: rgba(253, 250, 244, 0.92);
-  --secondary: #F7F3EB;
-  --muted: #FAF6ED;
-  --foreground: #24292F;
-  --text-main: #24292F;
-  --secondary-foreground: #4F5964;
-  --text-secondary: #4F5964;
-  --muted-foreground: #57606A;
-  --text-muted: #57606A;
-  --faint: #C6BFAF;
-  --text-faint: #C6BFAF;
-  --primary: #AD622D;
-  --accent: #AD622D;
-  --primary-hover: #995525;
-  --accent-hover: #995525;
-  --primary-dim: #85491F;
-  --accent-dim: #85491F;
-  --primary-glow: rgba(173, 98, 45, 0.14);
-  --accent-glow: rgba(173, 98, 45, 0.14);
-  --primary-subtle: rgba(173, 98, 45, 0.08);
-  --accent-subtle: rgba(173, 98, 45, 0.08);
-  --primary-border: rgba(173, 98, 45, 0.24);
-  --accent-border: rgba(173, 98, 45, 0.24);
-  --primary-foreground: #FFFFFF;
-  --accent-text: #FFFFFF;
-  --ring: rgba(173, 98, 45, 0.28);
-  --success: #5FB978;
-  --jade-pulse: #5FB978;
-  --success-glow: rgba(95, 185, 120, 0.35);
-  --jade-glow: rgba(95, 185, 120, 0.35);
-  --warning: #A64A08;
-  --info: #2563EB;
-  --destructive: #B4343B;
-  --danger-color: #B4343B;
-  --border: #ECE5D9;
-  --border-medium: #ECE5D9;
-  --border-subtle: #E6DDCF;
-  --border-strong: #B09F8F;
-  --shadow-window: 0 20px 50px -10px rgba(27, 35, 43, 0.08);
-  --shadow-card: 0 1px 3px rgba(27, 35, 43, 0.05);
-  --shadow-dock: 0 12px 32px -4px rgba(27, 35, 43, 0.07), 0 2px 8px rgba(27, 35, 43, 0.03);
-  --hl-comment: #77818D;
-  --hl-string: #7FAD00;
-  --hl-keyword: #4AA8C8;
-  --hl-number: #EF7D71;
-  --hl-type: #ED982E;
-  --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.85);
-  --theme-thumb-color: #FDFAF4;
-  --chat-user-message-bg: #FFF7E5;
-  --badge-ts-bg: rgba(74, 168, 200, 0.08);
-  --badge-ts-text: #2F9BCE;
-  --badge-ts-border: rgba(74, 168, 200, 0.28);
-  --badge-js-bg: rgba(237, 152, 46, 0.08);
-  --badge-js-text: #ED982E;
-  --badge-js-border: rgba(237, 152, 46, 0.28);
-  --badge-py-bg: rgba(47, 155, 206, 0.08);
-  --badge-py-text: #2F9BCE;
-  --badge-py-border: rgba(47, 155, 206, 0.28);
-  --badge-html-bg: rgba(239, 125, 113, 0.08);
-  --badge-html-text: #EF7D71;
-  --badge-html-border: rgba(239, 125, 113, 0.28);
-  --badge-css-bg: rgba(123, 60, 218, 0.08);
-  --badge-css-text: #7B3CDA;
-  --badge-css-border: rgba(123, 60, 218, 0.28);
-}
-[data-theme="ayu-dark"] {
-  --background: #0F1419;
-  --bg-window: #0F1419;
-  --card: #17202A;
-  --bg-card: #17202A;
-  --card-hover: #1E252D;
-  --bg-card-hover: #1E252D;
-  --card-active: #252E38;
-  --bg-card-active: #252E38;
-  --popover: #17202A;
-  --bg-elevated: #17202A;
-  --sidebar: #18222C;
-  --bg-rail: #18222C;
-  --panel: #0F1419;
-  --bg-panel: #0F1419;
-  --input: #141C25;
-  --bg-input: #141C25;
-  --code: #141C25;
-  --bg-code: #141C25;
-  --backdrop: rgba(15, 20, 25, 0.92);
-  --bg-backdrop: rgba(15, 20, 25, 0.92);
-  --secondary: #18222C;
-  --muted: #17202A;
-  --foreground: #D6DAE0;
-  --text-main: #D6DAE0;
-  --secondary-foreground: #A3ADBA;
-  --text-secondary: #A3ADBA;
-  --muted-foreground: #8D96A2;
-  --text-muted: #8D96A2;
-  --faint: #415063;
-  --text-faint: #415063;
-  --primary: #3FB7E3;
-  --accent: #3FB7E3;
-  --primary-hover: #389FC5;
-  --accent-hover: #389FC5;
-  --primary-dim: #5BC1E7;
-  --accent-dim: #5BC1E7;
-  --primary-glow: rgba(63, 183, 227, 0.25);
-  --accent-glow: rgba(63, 183, 227, 0.25);
-  --primary-subtle: rgba(63, 183, 227, 0.14);
-  --accent-subtle: rgba(63, 183, 227, 0.14);
-  --primary-border: rgba(63, 183, 227, 0.26);
-  --accent-border: rgba(63, 183, 227, 0.26);
-  --primary-foreground: #0F1419;
-  --accent-text: #0F1419;
-  --ring: rgba(63, 183, 227, 0.25);
-  --success: #78D05C;
-  --jade-pulse: #78D05C;
-  --success-glow: rgba(120, 208, 92, 0.22);
-  --jade-glow: rgba(120, 208, 92, 0.22);
-  --warning: #E4A75C;
-  --info: #60A5FA;
-  --destructive: #F58572;
-  --danger-color: #F58572;
-  --border: #292C30;
-  --border-medium: #292C30;
-  --border-subtle: #2B3440;
-  --border-strong: #56647C;
-  --shadow-window: 0 16px 40px rgba(0, 0, 0, 0.55);
-  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.28);
-  --shadow-dock: 0 16px 40px rgba(0, 0, 0, 0.55);
-  --hl-comment: #A3ADBA;
-  --hl-string: #B1C74A;
-  --hl-keyword: #3FB7E3;
-  --hl-number: #F2856F;
-  --hl-type: #E4A75C;
-  --specular-line: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
-  --theme-thumb-color: #17202A;
-  --chat-user-message-bg: #1D2935;
-  --badge-ts-bg: rgba(59, 130, 246, 0.16);
-  --badge-ts-text: #60A5FA;
-  --badge-ts-border: rgba(59, 130, 246, 0.35);
-  --badge-js-bg: rgba(245, 158, 11, 0.16);
-  --badge-js-text: #FBBF24;
-  --badge-js-border: rgba(245, 158, 11, 0.35);
-  --badge-py-bg: rgba(56, 189, 248, 0.16);
-  --badge-py-text: #38BDF8;
-  --badge-py-border: rgba(56, 189, 248, 0.35);
-  --badge-html-bg: rgba(249, 115, 22, 0.16);
-  --badge-html-text: #FB923C;
-  --badge-html-border: rgba(249, 115, 22, 0.35);
-  --badge-css-bg: rgba(168, 85, 247, 0.16);
-  --badge-css-text: #C084FC;
-  --badge-css-border: rgba(168, 85, 247, 0.35);
 }
 /* ═══ END AUTO-GENERATED SKIN TABLE ═══ */
 
@@ -1587,22 +1281,6 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
   gap: 8px;
 }
 
-.inspector-search-input {
-  flex: 1;
-  background: var(--input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-inner);
-  padding: 4px 8px;
-  font-size: var(--fs-aux);
-  color: var(--foreground);
-  outline: none;
-  font-family: var(--font-mono);
-}
-
-.inspector-search-input:focus {
-  border-color: var(--border);
-}
-
 .inspector-content-pane {
   flex: 1;
   min-height: 0;
@@ -1747,8 +1425,8 @@ html[data-rail-resizing="inspector-tree"] .inspector-file-tree-pane {
 }
 
 .inspector-candidate-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .inspector-download-cta-btn {
@@ -1953,7 +1631,7 @@ html[data-rail-resizing] webview {
   color: var(--secondary-foreground);
   flex-shrink: 0;
 }
-.flux-context-menu .ctx-item-icon--accent {
+.flux-context-menu .ctx-item-icon--primary {
   color: var(--primary);
 }
 .flux-context-menu .ctx-item-icon--danger {
@@ -1970,76 +1648,14 @@ html[data-rail-resizing] webview {
   background: var(--border-subtle);
   margin: 4px 8px;
 }
-.flux-confirm-close {
-  background: transparent;
-  color: var(--muted-foreground);
-  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
-}
-.flux-confirm-close:hover {
-  background: var(--card-hover);
-  color: var(--foreground);
-}
-.flux-confirm-cancel {
-  background: transparent;
-  color: var(--secondary-foreground);
-  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
-}
-.flux-confirm-cancel:hover {
-  background: var(--card-hover);
-  color: var(--foreground);
-}
-.flux-confirm-ok {
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--primary) 24%, transparent);
-  color: color-mix(in srgb, var(--primary) 50%, var(--foreground));
-  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
-}
-.flux-confirm-ok:hover {
-  background: color-mix(in srgb, var(--primary) 22%, transparent);
-}
-.flux-confirm-ok--danger {
-  background: color-mix(in srgb, var(--destructive) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--destructive) 22%, transparent);
-  color: color-mix(in srgb, var(--destructive) 62%, var(--foreground));
-}
-.flux-confirm-ok--danger:hover {
-  background: color-mix(in srgb, var(--destructive) 20%, transparent);
-}
-.flux-confirm-input {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-subtle);
-  background: var(--input);
-  color: var(--foreground);
-  font-size: var(--fs-body);
-  outline: none;
-  user-select: text;
-  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
-}
-.flux-confirm-input::placeholder {
-  color: var(--muted-foreground);
-}
-.flux-confirm-input:focus-visible {
-  border-color: var(--border-strong);
-  box-shadow: 0 0 0 2px var(--ring);
-}
-
 /* Animations */
 [data-appearance="light"],
-[data-theme="warm-paper"],
-[data-theme="jade-white"],
-[data-theme="ayu-light"] {
+[data-theme="jade-white"] {
   --flux-activity-ink: #2563EB;
   --flux-activity-ink-done: #1D4ED8;
   --flux-activity-ink-soft: rgba(37, 99, 235, 0.14);
   --flux-activity-ink-label: #2563EB;
 
-  /* 网关标识色板的浅色极性回落（与上方 :root 六档一一对应，档位语义不得错位）。
-     设计意图(Why)：深色系亮色在浅底上会塌到 4.5:1 以下（实测 warm-paper --panel #EEEDE8
-     上原亮蓝仅 4.41:1），因此浅色皮肤整组切换为加深色；逐档已对照
-     jade-white / warm-paper / ayu-light 的 --sidebar / --panel / --card 核算 ≥ AA 4.5:1。 */
   --flux-gw-tint-1: #1D4ED8;
   --flux-gw-tint-2: #047857;
   --flux-gw-tint-3: #92400E;
@@ -2069,7 +1685,7 @@ button {
 }
 
 .session-item:hover {
-  background: var(--bg-card-hover) !important;
+  background: var(--card-hover) !important;
 }
 
 .session-item:hover .btn-delete-session {
@@ -2080,8 +1696,8 @@ button {
    focus-within:ring-1 ring-primary/50），这里不再覆盖边框色，避免两套聚焦语言打架 */
 
 .tool-file-link:hover {
-  color: var(--accent-hover) !important;
-  text-decoration-color: var(--accent) !important;
+  color: var(--primary-hover) !important;
+  text-decoration-color: var(--primary) !important;
 }
 
 /* ==========================================================================
@@ -2310,8 +1926,8 @@ button {
 
 /* 微距操作栏纯图标按钮温润反馈 */
 .msg-action-btn:hover {
-  color: var(--text-main) !important;
-  background: var(--bg-card-active) !important;
+  color: var(--foreground) !important;
+  background: var(--card-active) !important;
 }
 
 /* ==========================================================================
@@ -2339,15 +1955,14 @@ button {
 .session-item.active,
 .rail-group-item.active,
 .rail-grouped-bot-row.active {
-  background: var(--bg-card-active, var(--card-active)) !important;
+  background: var(--card-active) !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
 
 [data-theme="jade-white"] .session-item.active,
-[data-theme="suet-jade"] .session-item.active,
 [data-variant="light"] .session-item.active {
-  background: var(--bg-card-active) !important;
+  background: var(--card-active) !important;
   border: none !important;
   box-shadow: none !important;
 }
@@ -2356,30 +1971,27 @@ button {
    设计意图(Why)：搜索框是"随手可用的过滤器"，不是侧栏里的一块白板；
      常驻边框/底色会在 264px 宽的抽屉里形成第二个视觉焦点，压过会话标题。
      交互语言与参考实现一致：静止态只有放大镜 + 占位文案，聚焦后才浮出 1px 描边。
-   防范的历史坑(Pitfall)：这里曾按皮肤分三条 `!important` 补丁强刷 `--bg-card` 白底 +
+   防范的历史坑(Pitfall)：这里曾按皮肤分三条 `!important` 补丁强刷 `--card` 白底 +
      `--border-subtle` 边框，与"静止态无边框"直接对冲——只要补丁还在，浅色皮肤永远变不回通透态。
    约束与规则(Rules)：描边只在 :focus 出现，且必须走 --border 系列 Token，禁止新增皮肤补丁；
      内部元素禁止再用 `!important` 覆盖该输入的 background/border。 */
 
 /* 中间对话区与右主块在浅色模式下统一底色，消融顶栏、对话区与常驻右竖栏间的一切分割缝 */
 [data-theme="jade-white"] .flux-main-block,
-[data-theme="suet-jade"] .flux-main-block,
 [data-variant="light"] .flux-main-block {
-  --stage-canvas: var(--bg-card);
+  --stage-canvas: var(--card);
 }
 
 [data-theme="jade-white"] #conversation-stream:not(.m-stage__stream),
 [data-theme="jade-white"] .middle-conversation-pod,
-[data-theme="suet-jade"] #conversation-stream:not(.m-stage__stream),
-[data-theme="suet-jade"] .middle-conversation-pod,
 [data-variant="light"] #conversation-stream:not(.m-stage__stream),
 [data-variant="light"] .middle-conversation-pod {
-  background: #FFFFFF;
+  background: var(--stage-canvas);
 }
 
 /* Code block wrapper light-mode fidelity */
 .code-block-wrapper {
-  background: var(--bg-code) !important;
+  background: var(--code) !important;
   border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent) !important;
   /* 代码块只用细边框表达边界，禁止卡片阴影：阴影会让每段代码像贴在纸上的便利贴 */
   box-shadow: none !important;
@@ -2391,81 +2003,37 @@ button {
 
 /* Micro pill option buttons in Input Dock */
 .micro-pill-option {
-  background: var(--bg-panel) !important;
+  background: var(--panel) !important;
   border: 1px solid var(--border-subtle) !important;
-  color: var(--text-main) !important;
+  color: var(--foreground) !important;
 }
 .micro-pill-option:hover {
-  background: var(--bg-card-hover) !important;
+  background: var(--card-hover) !important;
 }
 
 /* Window caption hover in light mode */
 [data-theme="jade-white"] .win-cap-btn:hover,
-[data-theme="suet-jade"] .win-cap-btn:hover,
 [data-variant="light"] .win-cap-btn:hover {
   background: rgba(15, 23, 42, 0.06) !important;
-  color: var(--text-main) !important;
+  color: var(--foreground) !important;
 }
 
 /* Blockquote & tables in light mode */
 blockquote {
-  border-left: 3px solid var(--accent) !important;
-  background: var(--accent-subtle) !important;
-  color: var(--text-secondary) !important;
+  border-left: 3px solid var(--primary) !important;
+  background: var(--primary-subtle) !important;
+  color: var(--secondary-foreground) !important;
 }
 
 
 /* Specific component tuning for Warm Paper mode (matching reference image) */
-[data-theme="warm-paper"] #flux-left-rail,
-[data-theme="warm-paper"] .flux-left-rail {
-  background: var(--bg-rail) !important;
-}
-
-[data-theme="warm-paper"] .flux-main-block {
-  --stage-canvas: var(--bg-card);
-}
-
-[data-theme="warm-paper"] #conversation-stream:not(.m-stage__stream),
-[data-theme="warm-paper"] .middle-conversation-pod {
-  background: var(--bg-card) !important;
-}
-
-[data-theme="warm-paper"] .session-item.active {
-  background: var(--bg-card-active) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
 
 /* 抽屉搜索框的静止/聚焦两态由 LeftRail 的 utility 类单点表达（透明 → 1px --border），
    此处不得再按皮肤挂 `!important` 补丁：那会让"静止态无边框"在浅色皮肤上永远失效。 */
 
-/* Specific component tuning for Ayu Light mode (Exact match with OpenChamber ayu-light.json) */
-[data-theme="ayu-light"] #flux-left-rail,
-[data-theme="ayu-light"] .flux-left-rail {
-  background: var(--bg-rail) !important;
-}
 
-[data-theme="ayu-light"] .flux-main-block {
-  --stage-canvas: var(--bg-window);
-}
-
-[data-theme="ayu-light"] #conversation-stream:not(.m-stage__stream),
-[data-theme="ayu-light"] .middle-conversation-pod {
-  background: var(--bg-window) !important;
-}
-
-[data-theme="ayu-light"] .session-item.active {
-  background: var(--bg-card-active) !important;
-  border: none !important;
-  box-shadow: none !important;
-}
 
 /* 抽屉搜索框样式见上方同源说明，此处不再挂皮肤补丁。 */
-
-[data-theme="ayu-light"] .user-bubble {
-  background: var(--chat-user-message-bg, var(--bg-card)) !important;
-  border-color: var(--border-subtle) !important;
-}
 
 /* 输入舱的表面、边框与聚焦态统一由 conversation.css 的语义 Token 接管，
    皮肤差异只允许来自 --input / --border 等 slot，禁止在此处 !important 覆写。 */
@@ -2545,10 +2113,7 @@ blockquote {
 }
 
 /* 浅色主题下的精致微调（对标 Linear / VS Code 现代浅色 Tooltip） */
-[data-theme="jade-white"] .flux-global-tooltip,
-[data-theme="suet-jade"] .flux-global-tooltip,
-[data-theme="warm-stone"] .flux-global-tooltip,
-[data-theme="ayu-light"] .flux-global-tooltip {
+[data-theme="jade-white"] .flux-global-tooltip {
   --flux-tooltip-bg: #1F2328;
   --flux-tooltip-fg: #F6F8FA;
   --flux-tooltip-border: rgba(255, 255, 255, 0.14);
@@ -2556,8 +2121,7 @@ blockquote {
 }
 
 /* 深色主题下的精致微调 */
-[data-theme="obsidian-gold"] .flux-global-tooltip,
-[data-theme="deepsea-submersible"] .flux-global-tooltip {
+[data-theme="obsidian-gold"] .flux-global-tooltip {
   --flux-tooltip-bg: #1B1D24;
   --flux-tooltip-fg: #ECEEF2;
   --flux-tooltip-border: rgba(255, 255, 255, 0.12);

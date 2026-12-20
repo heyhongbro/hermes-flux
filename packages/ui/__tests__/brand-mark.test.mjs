@@ -407,10 +407,8 @@ test('业务场景集成与变异杀伤：全分支覆盖 Conversation / MiddleP
   assert.ok(!tplConn.includes('⚡'));
 
   const tplOnboard = renderConversationCanvas({ gatewayConnected: false, messages: [] });
-  assert.ok(tplOnboard.includes('id="flux-onboard-lowerWing"'));
-  assert.ok(tplOnboard.includes('data-brand-variant="badge"'));
-  assert.ok(tplOnboard.includes('data-brand-motion="static"'), '引导卡必须使用 static 静置态');
-  assert.ok(tplOnboard.includes('FLUX</text>'));
+  assert.match(tplOnboard, /id="react-onboarding-host"/);
+  assert.doesNotMatch(tplOnboard, /flux-onboard-lowerWing/);
 
   const tplWelcome = renderConversationCanvas({ gatewayConnected: true, messages: [], messagesPhase: 'ready' });
   assert.ok(tplWelcome.includes('data-brand-variant="badge"'));

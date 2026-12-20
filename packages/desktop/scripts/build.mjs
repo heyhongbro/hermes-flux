@@ -202,6 +202,17 @@ async function buildAll() {
       external: ['electron'],
       sourcemap: true,
     },
+    // Restore the theme before styles load, without bundling the React app.
+    {
+      entryPoints: [path.join(rootDir, 'src/renderer/initialTheme.ts')],
+      outfile: path.join(rootDir, 'dist/renderer/initialTheme.js'),
+      platform: 'browser',
+      format: 'iife',
+      target: 'es2022',
+      bundle: true,
+      minify: true,
+      sourcemap: true,
+    },
     // 3. Build Renderer Script
     {
       entryPoints: [path.join(rootDir, 'src/renderer/index.ts')],
@@ -449,7 +460,6 @@ async function buildAll() {
     nodeModuleTask('src/renderer/titlebarController.ts', 'dist/renderer/titlebarController.mjs'),
     nodeModuleTask('src/renderer/bootstrap/appBootstrap.ts', 'dist/renderer/bootstrap/appBootstrap.mjs'),
     nodeModuleTask('src/renderer/events/conversationStreamController.ts', 'dist/renderer/events/conversationStreamController.mjs'),
-    nodeModuleTask('src/renderer/events/onboardingController.ts', 'dist/renderer/events/onboardingController.mjs'),
     nodeModuleTask('src/renderer/stream/tokenStreamWriter.ts', 'dist/renderer/stream/tokenStreamWriter.mjs'),
     nodeModuleTask('src/renderer/stream/streamDomOwnership.ts', 'dist/renderer/stream/streamDomOwnership.mjs'),
   ];

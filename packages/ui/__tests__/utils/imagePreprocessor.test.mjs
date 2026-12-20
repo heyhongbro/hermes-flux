@@ -25,10 +25,10 @@ test('imagePreprocessor - 图片预处理与 10MB 门限安全拦截', async (t)
     try {
       globalThis.FileReader = class MockFileReader {
         readAsDataURL() {
-          setTimeout(() => {
+          queueMicrotask(() => {
             this.result = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
             this.onload?.();
-          }, 0);
+          });
         }
       };
 
@@ -36,7 +36,7 @@ test('imagePreprocessor - 图片预处理与 10MB 门限安全拦截', async (t)
         constructor() {
           this.naturalWidth = 800;
           this.naturalHeight = 600;
-          setTimeout(() => this.onload?.(), 0);
+          queueMicrotask(() => this.onload?.());
         }
       };
 
@@ -68,10 +68,10 @@ test('imagePreprocessor - 图片预处理与 10MB 门限安全拦截', async (t)
     try {
       globalThis.FileReader = class MockFileReader {
         readAsDataURL() {
-          setTimeout(() => {
+          queueMicrotask(() => {
             this.result = 'data:image/png;base64,mock-raw-huge-data';
             this.onload?.();
-          }, 0);
+          });
         }
       };
 
@@ -79,7 +79,7 @@ test('imagePreprocessor - 图片预处理与 10MB 门限安全拦截', async (t)
         constructor() {
           this.naturalWidth = 4096;
           this.naturalHeight = 2048;
-          setTimeout(() => this.onload?.(), 0);
+          queueMicrotask(() => this.onload?.());
         }
       };
 
@@ -125,4 +125,27 @@ test('imagePreprocessor - 图片预处理与 10MB 门限安全拦截', async (t)
       globalThis.URL = originalURL;
     }
   });
+});
+
+test('image errors follow the active locale, including FileReader, decoder and canvas failures', async t => {
+  const { getLocale, setLocale } = await import('../../dist/i18n/index.js');
+  const prev = getLocale();
+  const env = ['FileReader','Image','document'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  t.after(() => {
+    for (const [key, desc] of env) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete globalThis[key];
+    }
+    setLocale(prev);
+  });
+  setLocale('en-US');
+  await assert.rejects(preprocessImageFile({size: MAX_IMAGE_SIZE_BYTES * 2}), /10 MB.*20\.0 MB/);
+  globalThis.FileReader = class { readAsDataURL() { this.onerror(); } };
+  await assert.rejects(preprocessImageFile({size: 2}), /read the image/);
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/png;base64,A'; this.onload(); } };
+  globalThis.Image = class { set src(value) { this.onerror(); } };
+  await assert.rejects(preprocessImageFile({size: 2}), /decode the image/);
+  globalThis.Image = class { set src(value) { this.naturalWidth = 5000; this.naturalHeight = 800; this.onload(); } };
+  globalThis.document = { createElement: () => ({getContext: () => null}) };
+  await assert.rejects(preprocessImageFile({size: 2}), /canvas/);
 });

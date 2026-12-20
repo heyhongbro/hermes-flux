@@ -25,6 +25,7 @@ import type { AppState } from './state/appState.js';
 import type { StreamAnchor } from './viewport/streamViewportManager.js';
 
 export interface RenderMessagesSnapshot {
+  lang: string;
   sessionId: string;
   gatewayId?: string;
   count: number;

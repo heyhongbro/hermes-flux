@@ -234,15 +234,15 @@
 }
 
 /* 浅色皮肤下主操作按钮收敛为中性深灰，避免白底配刺眼绿按钮。 */
-:is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary {
+:is([data-variant="light"], [data-theme="jade-white"]) .btn-tint-primary {
   background-color: color-mix(in oklab, var(--foreground) 72%, var(--background));
   color: var(--card);
   border-color: transparent;
 }
-:is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary:hover {
+:is([data-variant="light"], [data-theme="jade-white"]) .btn-tint-primary:hover {
   background-color: color-mix(in oklab, var(--foreground) 84%, var(--background));
 }
-:is([data-variant="light"], [data-theme="jade-white"], [data-theme="suet-jade"], [data-theme="warm-paper"], [data-theme="ayu-light"]) .btn-tint-primary:active {
+:is([data-variant="light"], [data-theme="jade-white"]) .btn-tint-primary:active {
   background-color: color-mix(in oklab, var(--foreground) 92%, var(--background));
 }
 
@@ -643,9 +643,6 @@
 }
 
 [data-theme="jade-white"] .surface-glass,
-[data-theme="suet-jade"] .surface-glass,
-[data-theme="warm-paper"] .surface-glass,
-[data-theme="ayu-light"] .surface-glass,
 [data-appearance="light"] .surface-glass {
   background-color: var(--popover);
   box-shadow:
@@ -661,9 +658,6 @@
 }
 
 [data-theme="jade-white"] .surface-inset,
-[data-theme="suet-jade"] .surface-inset,
-[data-theme="warm-paper"] .surface-inset,
-[data-theme="ayu-light"] .surface-inset,
 [data-appearance="light"] .surface-inset {
   background-color: var(--secondary);
   background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
@@ -688,9 +682,6 @@
 }
 
 [data-theme="jade-white"] .surface-tactile-card,
-[data-theme="suet-jade"] .surface-tactile-card,
-[data-theme="warm-paper"] .surface-tactile-card,
-[data-theme="ayu-light"] .surface-tactile-card,
 [data-appearance="light"] .surface-tactile-card {
   background-color: var(--card);
   border-color: var(--border-subtle);
@@ -698,59 +689,35 @@
 }
 
 [data-theme="jade-white"] .surface-tactile-card:hover,
-[data-theme="suet-jade"] .surface-tactile-card:hover,
-[data-theme="warm-paper"] .surface-tactile-card:hover,
-[data-theme="ayu-light"] .surface-tactile-card:hover,
 [data-appearance="light"] .surface-tactile-card:hover {
   background-color: color-mix(in srgb, var(--card-active) 18%, var(--popover));
 }
 
 [data-theme="jade-white"] .surface-tactile-card[data-current="true"],
-[data-theme="suet-jade"] .surface-tactile-card[data-current="true"],
-[data-theme="warm-paper"] .surface-tactile-card[data-current="true"],
-[data-theme="ayu-light"] .surface-tactile-card[data-current="true"],
 [data-appearance="light"] .surface-tactile-card[data-current="true"] {
   background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
   border-color: transparent;
   box-shadow: none;
 }
 
-/* 浅色系三套皮肤（jade-white / warm-paper / ayu-light）：浮层悬停与选中底色对齐左轨轻盈感 */
+
 [data-theme="jade-white"] .surface-glass .hover\:bg-card-hover:hover,
-[data-theme="suet-jade"] .surface-glass .hover\:bg-card-hover:hover,
-[data-theme="warm-paper"] .surface-glass .hover\:bg-card-hover:hover,
-[data-theme="ayu-light"] .surface-glass .hover\:bg-card-hover:hover,
 [data-appearance="light"] .surface-glass .hover\:bg-card-hover:hover,
 [data-theme="jade-white"] .surface-glass [role="menuitem"][data-highlighted],
-[data-theme="suet-jade"] .surface-glass [role="menuitem"][data-highlighted],
-[data-theme="warm-paper"] .surface-glass [role="menuitem"][data-highlighted],
-[data-theme="ayu-light"] .surface-glass [role="menuitem"][data-highlighted],
 [data-appearance="light"] .surface-glass [role="menuitem"][data-highlighted] {
   background-color: color-mix(in srgb, var(--card-active) 18%, var(--popover));
 }
 
 [data-theme="jade-white"] .surface-glass .bg-card-active,
-[data-theme="suet-jade"] .surface-glass .bg-card-active,
-[data-theme="warm-paper"] .surface-glass .bg-card-active,
-[data-theme="ayu-light"] .surface-glass .bg-card-active,
 [data-appearance="light"] .surface-glass .bg-card-active,
 [data-theme="jade-white"] .surface-glass [role="option"][aria-selected="true"],
-[data-theme="suet-jade"] .surface-glass [role="option"][aria-selected="true"],
-[data-theme="warm-paper"] .surface-glass [role="option"][aria-selected="true"],
-[data-theme="ayu-light"] .surface-glass [role="option"][aria-selected="true"],
 [data-appearance="light"] .surface-glass [role="option"][aria-selected="true"] {
   background-color: color-mix(in srgb, var(--card-active) 34%, var(--popover));
 }
 
 [data-theme="jade-white"] .surface-glass .bg-card-active .surface-inset,
-[data-theme="suet-jade"] .surface-glass .bg-card-active .surface-inset,
-[data-theme="warm-paper"] .surface-glass .bg-card-active .surface-inset,
-[data-theme="ayu-light"] .surface-glass .bg-card-active .surface-inset,
 [data-appearance="light"] .surface-glass .bg-card-active .surface-inset,
 [data-theme="jade-white"] .surface-tactile-card[data-current="true"] .surface-inset,
-[data-theme="suet-jade"] .surface-tactile-card[data-current="true"] .surface-inset,
-[data-theme="warm-paper"] .surface-tactile-card[data-current="true"] .surface-inset,
-[data-theme="ayu-light"] .surface-tactile-card[data-current="true"] .surface-inset,
 [data-appearance="light"] .surface-tactile-card[data-current="true"] .surface-inset {
   background-color: var(--card);
   box-shadow: none;

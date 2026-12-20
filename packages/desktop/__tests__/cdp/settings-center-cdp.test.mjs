@@ -228,6 +228,8 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   // 语言：切到通用页点 English 后导航文案必须真的变成英文
   await evaluate('document.querySelector("[data-settings-section=general]").click()');
   await waitFor('document.querySelector("[data-settings-anchor=language]") !== null', '通用页加载');
+  const railLabel = () => evaluate('document.querySelector("#session-search-input").placeholder');
+  assert.equal(await railLabel(), '搜索');
   await evaluate('document.querySelector("[data-segmented-value=en]").click()');
   await waitFor(
     'document.querySelector("[data-settings-section=appearance]").textContent.trim() === "Appearance"',
@@ -235,6 +237,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
   );
   const langPersisted = await evaluate('localStorage.getItem("hermes_flux_lang")');
   assert.equal(langPersisted, 'en');
+  await waitFor('document.querySelector("#session-search-input").placeholder === "Search"', '已挂载的左栏同步英文');
   assert.equal(await evaluate('document.documentElement.lang'), 'en-US');
 
   // 切回中文，避免影响后续截图与断言
@@ -243,6 +246,7 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
     'document.querySelector("[data-settings-section=appearance]").textContent.trim() === "外观"',
     '导航文案切回中文',
   );
+  await waitFor('document.querySelector("#session-search-input").placeholder === "搜索"', '已挂载的左栏恢复中文');
 
   // 提供商页：没有网关时必须出现显式失败告警（role="alert"），而不是空屏或假卡片
   await evaluate('document.querySelector("[data-settings-section=providers]").click()');

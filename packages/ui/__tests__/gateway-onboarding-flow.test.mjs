@@ -336,7 +336,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
     gatewayConnecting: false,
     gatewayUrl: '',
     username: '',
-    password: '',
+    password: 'cutover-hidden-password',
     profileName: 'default',
     messages: [],
     messagesPhase: 'ready',
@@ -344,8 +344,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
     dockHtml: '',
   });
   assert.ok(html.includes('id="react-onboarding-host"'));
-  assert.ok(html.includes('class="gateway-onboarding-legacy-fallback"'));
-  assert.ok(html.includes('id="btn-open-cloud-settings"'));
+  assert.doesNotMatch(html, /gateway-onboarding-legacy-fallback|btn-open-cloud-settings|cutover-hidden-password|<input\b/);
 
   const actions = {
     onNotify: () => {},

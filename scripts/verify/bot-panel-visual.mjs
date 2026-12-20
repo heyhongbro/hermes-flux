@@ -196,7 +196,7 @@ async function getDialogScrollBundle() {
             const interactiveSnap = {
               isOpen: true,
               section: 'agents',
-              theme: 'ayu-light',
+              theme: 'jade-white',
               locale: 'zh',
               fontPrefs: { uiFont: 'geist-sans', monoFont: 'jetbrains-mono', sizeScale: 'medium' },
               activityVariant: 'surf-ribbon',
@@ -378,13 +378,13 @@ function startServer() {
       return;
     }
     if (urlPath === '/dialog-scroll') {
-      const theme = (request.url || '').includes('kind=interactive') ? 'ayu-light' : 'obsidian-gold';
+      const theme = (request.url || '').includes('kind=interactive') ? 'jade-white' : 'obsidian-gold';
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       response.end(`<!DOCTYPE html><html lang="zh-CN" data-theme="${theme}"><head><meta charset="UTF-8"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/conversation.css"><link rel="stylesheet" href="/tailwind.css"></head><body><div id="root"></div><script>window.__scrollErrs=[];window.addEventListener('error',e=>window.__scrollErrs.push(e.message));window.addEventListener('unhandledrejection',e=>window.__scrollErrs.push(String(e.reason)));</script><script defer src="/dialog-scroll.js"></script></body></html>`);
       return;
     }
-    if (urlPath === '/' || urlPath === '/light' || urlPath === '/ayu-light') {
-      const skin = urlPath === '/light' ? 'jade-white' : urlPath === '/ayu-light' ? 'ayu-light' : 'obsidian-gold';
+    if (urlPath === '/' || urlPath === '/light' || urlPath === '/jade-white') {
+      const skin = urlPath === '/' ? 'obsidian-gold' : 'jade-white';
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       response.end(html(skin));
       return;
@@ -712,10 +712,10 @@ try {
     path.join(OUT_DIR, 'bot-panel-light-capabilities.png'),
   );
   const ayuLight = await capture(
-    `http://127.0.0.1:${port}/ayu-light`,
-    path.join(OUT_DIR, 'bot-panel-ayu-light.png'),
+    `http://127.0.0.1:${port}/jade-white`,
+    path.join(OUT_DIR, 'bot-panel-jade-white.png'),
     null,
-    path.join(OUT_DIR, 'bot-panel-ayu-light-skills.png'),
+    path.join(OUT_DIR, 'bot-panel-jade-white-skills.png'),
   );
   const skillScroll = await capture(`http://127.0.0.1:${port}/dialog-scroll?kind=skill`, null, null, null);
   const mcpScroll = await capture(`http://127.0.0.1:${port}/dialog-scroll?kind=mcp`, null, null, null);
@@ -820,7 +820,7 @@ try {
       throw new Error(`模型下拉 Esc 分层失败: ${JSON.stringify(afterEsc.result.value)}`);
     }
 
-    // 2. 切到「技能」Tab：断言 Switch 绝对不是蓝色（ayu-light #4AA8C8 为 rgb(74, 168, 200)）+ 技能简介可见 + 打开详情
+    // 2. 切到「技能」Tab：断言 Switch 绝对不是蓝色+ 技能简介可见 + 打开详情
     await sendInt('Runtime.evaluate', { expression: `document.querySelector('[data-bot-tab="skills"]')?.click()`, returnByValue: true });
     await new Promise((r) => setTimeout(r, 250));
     const skillsCheck = await sendInt('Runtime.evaluate', {

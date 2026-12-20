@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 
 import { createCapacitorPlatformBridge } from '../../../mobile/dist/capacitor-bridge.mjs';
 import { createAppBootstrap } from '../../dist/renderer/bootstrap/appBootstrap.mjs';
-import { createOnboardingController } from '../../dist/renderer/events/onboardingController.mjs';
 import { gcOrphanGatewayCredentials } from '../../dist/renderer/gateway/gatewayPurgeService.mjs';
 import {
   clearRuntimeGatewaySecrets,
@@ -413,66 +412,70 @@ test('首次保存无预存配置时落盘 credentialRef 免遭孤儿 GC 清理�
   assert.equal(loadGatewayConfigs(storage)[0].credentialRef, undefined);
 });
 
-test('onboardingController 点击 btn-save-and-connect 直接持久化 URL 与凭据并支持冷启动恢复', async () => {
+test('React onboarding saves the Android connection and restores credentials at cold start', async () => {
   await withGlobalOverrides(async () => {
+    delete globalThis.document;
     clearRuntimeGatewaySecrets();
+
     const fileStore = new Map();
     const filesystem = createPersistentFilesystem(fileStore);
     const lsMap = new Map();
-    globalThis.localStorage = createPersistentLocalStorage(lsMap);
-
-    const elements = new Map([
-      ['onboarding-gateway-url', { value: 'http://192.168.1.50:9119' }],
-      ['onboarding-username', { value: 'ob-user' }],
-      ['onboarding-password', { value: 'ob-pass' }],
-      ['onboarding-profile-name', { value: 'ob-profile' }],
-      ['btn-save-and-connect', {}],
-    ]);
-    const doc = { getElementById: (id) => elements.get(id) ?? null };
-    globalThis.document = doc;
+    const storage = createPersistentLocalStorage(lsMap);
+    globalThis.localStorage = storage;
 
     const bridge1 = createCapacitorPlatformBridge({ platform: 'android', filesystem });
-    const obState = {
+    const state1 = {
       gatewayUrl: '',
       username: '',
       password: '',
       profileName: 'default',
-      testStatus: undefined,
+      settingsGatewayId: '',
+      gatewayConnected: false,
+      gatewayConnecting: false,
+      gatewayLatencyMs: 0,
     };
-    let connectCalled = 0;
-    const ctrl = createOnboardingController({
-      getState: () => obState,
-      render: () => {},
-      connect: () => {
-        connectCalled += 1;
-      },
-      testConnection: async () => ({ ok: true, latency: 10 }),
-      switchApproval: async () => {},
+    const connections = [];
+    const controller = createSettingsGatewayController({
+      getState: () => state1,
+      getGatewayConfigs: () => loadGatewayConfigs(storage),
+      saveGatewayConfigs: (cfgs) => saveGatewayConfigs(cfgs, storage),
       getDesktopApi: () => bridge1,
+      testConnection: async () => ({ ok: true, latency: 5 }),
+      syncConfiguredGateways: async ({ connectIds }) => connections.push(...connectIds),
+      disconnect: () => {},
+      render: () => {},
       t: (k) => k,
+      bootLog: { warn: () => {} },
+      showToast: () => {},
+      runBusy: async (task) => task(),
     });
-    ctrl.bindDomEvents(doc);
-    await elements.get('btn-save-and-connect').onclick();
-    await flushAsync();
 
-    assert.equal(connectCalled, 1);
-    assert.equal(lsMap.get('hermes_flux_gateway_url'), 'http://192.168.1.50:9119');
-    assert.equal(lsMap.get('hermes_flux_username'), 'ob-user');
-    assert.equal(lsMap.get('hermes_flux_profile'), 'ob-profile');
+    const addRes = await controller.actions.onAddGateway({
+      name: 'Office',
+      url: 'http://192.168.1.50:9119',
+      username: 'ob-user',
+      password: 'ob-pass',
+      profileName: 'ob-profile',
+    });
+    assert.equal(addRes.ok, true);
+    assert.deepEqual(connections, [addRes.gatewayId]);
+    assert.ok(!JSON.stringify([...lsMap]).includes('ob-pass'));
 
-    delete globalThis.document;
     clearRuntimeGatewaySecrets();
     const bridge2 = createCapacitorPlatformBridge({ platform: 'android', filesystem });
+    const savedCfg = loadGatewayConfigs(storage)[0];
+    assert.equal(savedCfg.url, 'http://192.168.1.50:9119');
+    assert.equal(savedCfg.username, 'ob-user');
     const bootState = {
       theme: 'obsidian-gold',
       lang: 'zh',
       platform: 'android',
       gatewayConnected: false,
       gatewayConnecting: false,
-      gatewayUrl: lsMap.get('hermes_flux_gateway_url') ?? '',
-      username: lsMap.get('hermes_flux_username') ?? '',
+      gatewayUrl: savedCfg?.url ?? '',
+      username: savedCfg?.username ?? '',
       password: '',
-      profileName: lsMap.get('hermes_flux_profile') ?? 'default',
+      profileName: 'ob-profile',
       messages: [],
       availableModels: [],
       modelCatalog: [],

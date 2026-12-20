@@ -115,6 +115,15 @@ const HIGHLIGHT_LINE_LIMIT = 1200;
 const cssVariablesTheme = createCssVariablesTheme({
   name: 'css-variables',
   variablePrefix: '--shiki-',
+  variableDefaults: {
+    foreground: 'var(--foreground)', background: 'var(--code)',
+    'token-keyword': 'var(--hl-keyword)', 'token-comment': 'var(--hl-comment)',
+    'token-string': 'var(--hl-string)', 'token-string-expression': 'var(--hl-string)',
+    'token-constant': 'var(--hl-number)', 'token-function': 'var(--hl-type)',
+    'token-parameter': 'var(--foreground)', 'token-punctuation': 'var(--secondary-foreground)',
+    'token-link': 'var(--info)', 'token-changed': 'var(--warning)',
+    'token-inserted': 'var(--success)', 'token-deleted': 'var(--destructive)',
+  },
   fontStyle: true,
 });
 

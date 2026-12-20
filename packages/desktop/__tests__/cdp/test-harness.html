@@ -5,36 +5,14 @@
   <title>OpenChamber File Bar CDP Test Harness</title>
   <link rel="stylesheet" href="../../dist/renderer/styles.css">
   <style>
-    :root {
-      --bg-window: #090A0F;
-      --bg-rail: #0E1015;
-      --bg-panel: #111318;
-      --bg-card: #151720;
-      --bg-card-hover: #1B1E29;
-      --bg-card-active: #222634;
-      --bg-elevated: #1F2230;
-      --bg-input: #12141A;
-      --bg-code: #0A0B10;
-      --accent: #00E5FF;
-      --accent-hover: #33EBFF;
-      --accent-subtle: rgba(0, 229, 255, 0.12);
-      --accent-border: rgba(0, 229, 255, 0.35);
-      --text-main: #F8FAFC;
-      --text-secondary: #94A3B8;
-      --text-muted: #64748B;
-      --border-subtle: rgba(255, 255, 255, 0.08);
-      --border-medium: rgba(255, 255, 255, 0.14);
-      --font-sans: system-ui, -apple-system, sans-serif;
-      --font-mono: "JetBrains Mono", monospace;
-    }
     body {
       margin: 0;
       padding: 0;
       width: 100vw;
       height: 100vh;
       display: flex;
-      background: var(--bg-window);
-      color: var(--text-main);
+      background: var(--background);
+      color: var(--foreground);
       font-family: var(--font-sans);
       overflow: hidden;
     }
@@ -143,7 +121,7 @@
       if (btnOpenExt) {
         btnOpenExt.onclick = () => {
           window.testState.lastOpenedExternal = window.testState.activeFilePath;
-          btnOpenExt.style.color = 'var(--accent)';
+          btnOpenExt.style.color = 'var(--primary)';
         };
       }
 

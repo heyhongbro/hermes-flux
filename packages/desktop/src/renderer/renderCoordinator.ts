@@ -177,6 +177,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   >();
 
   let lastSeenLoadingOlder = false;
+  let lastSeenLocale: string | undefined;
   let lastSeenMessagesPhase: DataPhase = 'ready';
   let lastSeenStreaming = false;
   let lastSeenVerifiedPaths: readonly string[] | undefined = undefined;
@@ -538,6 +539,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (typeof document === 'undefined') return;
     const host = document.getElementById('react-message-list-host');
     const state = deps.getState();
+    const localeChanged = lastSeenLocale !== state.lang;
+    lastSeenLocale = state.lang;
     if (!host) {
       reactMessageList?.unmount();
       reactMessageList = null;
@@ -585,6 +588,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     lastSeenSubagentWritten = nextSubagent;
 
     const shouldPush = decideConversationPush({
+      localeChanged,
       prevIds: renderedMessageIds,
       nextIds: currentIds,
       justStoppedStreaming,
@@ -632,7 +636,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
   function syncTitlebar(): void {
     if (!updateReactTitlebar) return;
-    const fingerprint = snapshotFingerprint(deps.getTitlebarSnapshot());
+    const fingerprint = deps.getState().lang + snapshotFingerprint(deps.getTitlebarSnapshot());
     if (fingerprint !== lastTitlebarSnapshotJson) {
       lastTitlebarSnapshotJson = fingerprint;
       updateReactTitlebar();
@@ -714,7 +718,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       updateReactNewChat();
       return;
     }
-    const json = snapshotFingerprint(buildSnapshot());
+    const json = state.lang + snapshotFingerprint(buildSnapshot());
     if (json === lastNewChatSnapshotJson) return;
     lastNewChatSnapshotJson = json;
     updateReactNewChat();
@@ -764,7 +768,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     syncRightPod();
     if (updateReactLeftRail) {
       const snapshot = deps.getLeftRailSnapshot();
-      const gwKey = buildLeftRailFooterFingerprint(deps.getTitlebarSnapshot(), deps.getState().appUpdate);
+      const gwKey = deps.getState().lang + buildLeftRailFooterFingerprint(deps.getTitlebarSnapshot(), deps.getState().appUpdate);
       if (snapshot !== lastPushedLeftRailSnapshot || gwKey !== lastLeftRailGatewayFingerprint) {
         lastPushedLeftRailSnapshot = snapshot; lastLeftRailGatewayFingerprint = gwKey;
         updateReactLeftRail();
@@ -896,6 +900,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const currentLastMsg = state.messages.length > 0 ? state.messages[state.messages.length - 1] : null;
     const preserveShell = shouldPreserveConversationShell(state, deps.isGatewayEnabled);
     const currentMessagesSnapshot: RenderMessagesSnapshot = {
+      lang: state.lang,
       preserveShell,
       sessionId: resolveActiveViewportKey(state),
       gatewayId: resolveFocusedGatewayId(state) || '',
@@ -949,10 +954,11 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       (lastMessagesSnapshot.gatewayId ?? '') === (currentMessagesSnapshot.gatewayId ?? '') &&
       lastMessagesSnapshot.count === currentMessagesSnapshot.count;
 
+    const languageChanged = lastMessagesSnapshot?.lang !== state.lang;
     const structureDirty = canvasStructureDirty;
     const messagesChanged =
-      (structureDirty || !inOngoingStreamingTurn) &&
-      (structureDirty ||
+      (structureDirty || languageChanged || !inOngoingStreamingTurn) &&
+      (structureDirty || languageChanged ||
         !lastMessagesSnapshot ||
         lastMessagesSnapshot.sessionId !== currentMessagesSnapshot.sessionId ||
         (lastMessagesSnapshot.gatewayId ?? '') !== (currentMessagesSnapshot.gatewayId ?? '') ||
@@ -1144,7 +1150,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
 
       const existingDock = root.querySelector('.input-dock-container');
-      const dockChanged = hasDockSnapshotChanged(lastInputDockSnapshot, currentDockSnapshot);
+      const dockChanged = languageChanged || hasDockSnapshotChanged(lastInputDockSnapshot, currentDockSnapshot);
 
       const applyInputDockUpdate = (): void => {
         if (deps.syncReactInputDock) {

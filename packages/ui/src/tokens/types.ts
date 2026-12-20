@@ -1,4 +1,4 @@
-export type ThemeMode = 'obsidian-gold' | 'jade-white' | 'warm-paper' | 'ayu-light' | 'ayu-dark';
+export type ThemeMode = import('./skins.js').SkinId;
 
 export interface UIState {
   theme: ThemeMode;

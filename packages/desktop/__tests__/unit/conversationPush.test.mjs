@@ -90,3 +90,9 @@ test('相位未变化时仍是原判定：不得因新字段存在而放大推�
     false
   );
 });
+
+test('switching locale refreshes unchanged messages exactly when needed', () => {
+  const current = { prevIds: ids('a'), nextIds: ['a'], justStoppedStreaming: false, force: false };
+  assert.equal(decideConversationPush({ ...current, localeChanged: true }), true);
+  assert.equal(decideConversationPush({ ...current, localeChanged: false }), false);
+});
