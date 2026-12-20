@@ -2,6 +2,8 @@
 
 桌面、手机和浏览器预览共用这一套规范。先找现成组件，缺少状态就扩展共享组件，最后接入真实页面。每项改动同时评审桌面和手机。
 
+[查看设计评审与视觉稿归档](./previews/README.md)。下载整个目录后可离线打开 [预览首页](./previews/index.html)。
+
 ## 选组件
 
 代码从 [packages/ui/src/components-react](../../packages/ui/src/components-react) 开始找。内部按文件导入，例如 `../primitives/Button.js`。业务模块不跨目录引用设置页私有组件。跨页面模式放在 `patterns/`，平台只处理导航、数据和设备能力。
