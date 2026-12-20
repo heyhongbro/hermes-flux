@@ -392,28 +392,7 @@ export function MobileHomeScreen({
 
   return (
     <section className="m-pane m-home" aria-label={t('mobile.section.sessions')}>
-      {homeTab === 'bots' ? (
-        <MobileFloatingBackBar
-          title={t('mobile.botHub.title')}
-          backAriaLabel={t('automation.backToChatsAria')}
-          backTestId="mobile-bots-back-btn"
-          onBack={() => hubDetailBack?.current ? hubDetailBack.current() : onSelectHomeTab('chats')}
-          rightAction={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              density="mobile"
-              className="m-float-circle-btn rounded-full"
-              data-testid="mobile-bot-create-trigger"
-              aria-label={t('mobile.home.createBotAria')}
-              onClick={() => settingsActions.onOpenBotWizard('blank')}
-            >
-              <Plus size={20} strokeWidth={1.95} />
-            </Button>
-          }
-        />
-      ) : homeTab === 'automation' ? (
+      {homeTab === 'bots' ? null : homeTab === 'automation' ? (
         <MobileFloatingBackBar
           title={t('automation.title')}
           backAriaLabel={t('automation.backToChatsAria')}
@@ -477,7 +456,6 @@ export function MobileHomeScreen({
               >
                 <BotHubDotsIcon />
               </Button>
-              <span className="flux-mobile-heading">Hermes Flux</span>
 
               <div className="m-float-topbar__right m-no-swipe">
                 <Button
@@ -601,6 +579,7 @@ export function MobileHomeScreen({
       {homeTab === 'bots' ? (
         <MobileBotHubScreen
           detailBack={hubDetailBack}
+          onBackToChats={() => onSelectHomeTab('chats')}
           allProfiles={allProfiles}
           activeBotName={activeBotName}
           gatewayConnected={gatewayConnected}

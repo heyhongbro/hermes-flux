@@ -698,7 +698,7 @@ export function MobileSettingsPage({
           mobileShell={subpageNestedNav}
         />
       </div>,
-      { hideSwitcher: Boolean(nestedNav) },
+      { hideSwitcher: Boolean(nestedNav) || Boolean(snapshot.gateways?.some(g => g.id === snapshot.selectedGatewayId && g.status === 'connected')) },
     );
 
   const renderAboutSubpage = (): React.ReactElement => (
@@ -801,7 +801,7 @@ export function MobileSettingsPage({
       aria-label={activeTitle}
     >
       <MobileFloatingBackBar
-        title={activeTitle}
+        title={subpage === 'providers' && !activeNestedNav ? t('mobile.settings.title') : activeTitle}
         backDisabled={Boolean(activeNestedNav?.backDisabled)}
         onBack={() => {
           if (activeNestedNav) {

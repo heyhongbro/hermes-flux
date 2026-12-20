@@ -404,6 +404,15 @@
   flex-shrink: 0;
 }
 
+.m-bot-hub > .m-float-back-bar,
+.m-home:has(> .m-bot-hub) > .m-float-back-bar,
+.m-settings-page > .m-float-back-bar,
+.m-bot-subpage > .m-float-back-bar {
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--background);
+}
+
 .m-float-back-bar__title {
   flex: 1;
   min-width: 0;
@@ -555,6 +564,12 @@
   white-space: nowrap;
   font-size: var(--fs-section);
   font-weight: 500;
+}
+
+.m-bot-hub .m-menu-row__title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .m-menu-row__badge {
@@ -2772,7 +2787,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   touch-action: pan-y;
-  padding: calc(env(safe-area-inset-top, 0px) + 68px) 14px calc(var(--m-bottom-inset) + 84px);
+  padding: calc(env(safe-area-inset-top, 0px) + 80px) 20px calc(var(--m-bottom-inset) + 20px);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -2978,7 +2993,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   touch-action: pan-y;
-  padding: calc(env(safe-area-inset-top, 0px) + 68px) 14px calc(var(--m-bottom-inset) + 84px);
+  padding: calc(env(safe-area-inset-top, 0px) + 80px) 20px calc(var(--m-bottom-inset) + 20px);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -2989,6 +3004,9 @@
 .m-bot-hub__scroll > * {
   flex-shrink: 0;
 }
+
+.m-bot-hub__scroll > .flux-directory { flex: 1 1 auto; }
+.m-bot-hub__scroll > .flux-directory > .scrollbar-thin:last-child { padding-bottom: 0; }
 
 .m-bot-hub__empty,
 .m-bot-subpage__empty {
@@ -3002,15 +3020,18 @@
   gap: 12px;
 }
 
-.m-bot-hero {
+.m-bot-identity {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  text-align: center;
   gap: 8px;
-  padding: 6px 0 4px;
-  overflow: hidden;
-  flex-shrink: 0;
+  margin-bottom: 20px;
+}
+
+.m-bot-chat-footer {
+  flex: none;
+  padding: 12px 20px calc(var(--m-bottom-inset) + 20px);
+  background: var(--background);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .m-bot-carousel-viewport {
@@ -3084,19 +3105,24 @@
 }
 
 .m-bot-hub__name {
-  margin: 4px 0 0;
-  font-size: var(--fs-hero);
-  font-weight: 700;
+  margin: 0;
+  font-size: var(--fs-section);
+  font-weight: 600;
   color: var(--foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m-bot-hub__meta {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 4px;
   font-size: var(--fs-aux);
   color: var(--muted-foreground);
 }
+.m-bot-hub__meta svg { flex-shrink: 0; }
 
 .m-bot-hub__badge {
   display: inline-flex;
@@ -3111,14 +3137,16 @@
 }
 
 .m-bot-hub__model {
-  font-family: var(--font-mono);
   font-size: var(--fs-caption);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .m-bot-hub__menus {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
 
 .m-bot-banner {
@@ -3157,21 +3185,18 @@
 }
 
 .m-bot-save-bar {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: calc(var(--m-bottom-inset) + 12px);
-  z-index: 30;
-  padding: 6px 8px 6px 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: var(--popover);
-  box-shadow: var(--shadow-dock);
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  padding: 12px 20px calc(var(--m-bottom-inset) + 20px);
   gap: 8px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--background);
 }
+
+.m-bot-chat-footer:has(+ .m-bot-save-bar) { padding-bottom: 12px; }
+.m-bot-hub__scroll:has(+ .m-bot-chat-footer),
+.m-bot-subpage__scroll:has(+ .m-bot-save-bar) { padding-bottom: 20px; }
 
 .m-bot-save-bar__notice {
   font-size: var(--fs-aux);
@@ -3182,10 +3207,10 @@
 }
 
 .m-bot-save-bar__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .m-bot-save-bar__reset,
@@ -3223,8 +3248,8 @@
 
 .m-bot-identity-avatar-btn {
   position: relative;
-  width: 64px;
-  height: 64px;
+  width: 52px;
+  height: 52px;
   padding: 0;
   border: none;
   border-radius: var(--radius-pill);
@@ -3299,10 +3324,19 @@
   font-size: var(--fs-aux);
 }
 
+.m-bot-templates[open] { flex-basis: 100%; }
+.m-bot-document {
+  min-height: 320px;
+  border: 1px solid var(--border-subtle);
+  background: var(--card);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
 .m-bot-cap-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 20px;
 }
 
 .m-bot-cap-toolbar__top {
@@ -3360,9 +3394,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 52px;
-  padding: 10px 14px;
+  gap: 8px;
+  min-height: 72px;
+  padding: 12px 0;
+}
+
+.m-bot-subpage__scroll > .m-menu-card:has(.m-bot-cap-row) {
+  overflow: visible;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .m-bot-cap-row + .m-bot-cap-row::before {
@@ -3376,6 +3417,8 @@
 }
 
 .m-bot-cap-row__main {
+  min-height: 44px;
+  justify-content: center;
   flex: 1;
   min-width: 0;
   border: none;
@@ -3407,9 +3450,35 @@
 
 .m-bot-cap-row__right {
   display: inline-flex;
+  overflow: clip;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.m-bot-subpage[data-presentation="page"] .m-bot-subpage__scroll {
+  padding-bottom: 0;
+}
+.m-bot-subpage[data-presentation="page"] .flux-flow-page {
+  min-height: 100%;
+  padding-block: 0;
+}
+.m-bot-subpage[data-presentation="page"] .flux-flow-actions {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 12px 0 calc(var(--m-bottom-inset) + 20px);
+  background: var(--background);
+}
+.m-bot-subpage__scroll > .m-settings-card--form {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  gap: 20px;
 }
 
 .m-bot-model-opt__body {
@@ -3421,7 +3490,8 @@
 }
 
 .m-bot-model-opt {
-  gap: 10px;
+  min-height: 68px;
+  gap: 12px;
 }
 
 .m-bot-model-opt[data-active="true"] {
@@ -3823,13 +3893,14 @@
 }
 
 .m-onboarding-page__brand {
+  margin-right: auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
 .m-onboarding-page__brand-name {
-  font-size: var(--fs-title);
+  font-size: var(--fs-body);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--foreground);

@@ -1002,6 +1002,14 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     const driver = createReactHookDriver();
     const view = driver.mount(() => React.createElement(MobileWorkspaceShell, { snapshot, actions }));
 
+    for (const className of ['m-pane m-home', 'm-pane m-stage flux-middle-pod']) {
+      const pane = findAll(view.tree, node => node.props?.className === className)[0];
+      assert.ok(pane);
+      const brand = findAll(pane, node => node.props?.className === 'flux-mobile-heading' ||
+        node.props?.children === 'Hermes Flux');
+      assert.equal(brand.length, 0, className);
+    }
+
     // 1. 首屏操作：设置 / 搜索 / 新建 / 分区折叠 / Bot与普通会话打开&长按
     const homeSettingsBtn = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-settings-trigger')[0];
     homeSettingsBtn.props.onClick();
@@ -2400,7 +2408,11 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     assert.ok(log.some(([k, v]) => k === 'onSelectHomeTab' && v === 'bots'));
     snapshot.homeTab = 'bots';
     homeView.rerender();
-    findAll(homeView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-create-trigger')[0]?.props.onClick();
+    const createBot = findAll(homeView.tree, n => n.props?.['data-testid'] === 'mobile-bot-create-trigger')[0];
+    assert.equal(createBot.props['data-variant'], 'outline');
+    assert.equal(createBot.props['data-density'], 'mobile');
+    assert.match(createBot.props.className, /\bpx-3\b/);
+    createBot.props.onClick();
     assert.ok(log.some(([k, v]) => k === 'settings.onOpenBotWizard' && v === 'blank'));
     homeView.unmount();
 
@@ -2452,7 +2464,15 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       hubView.rerender();
     };
     assert.equal(findAll(hubView.tree, n => n.props?.['data-bot-card']).length, hubState.settingsSnapshot.botManagement.roster.length);
+    assert.equal(findAll(hubView.tree, n => n.props?.['data-testid'] === 'mobile-bot-list-title').length, 1);
     openBot('default');
+    assert.equal(findAll(hubView.tree, n => n.props?.className === 'm-bot-hero').length, 0);
+    const overviewRows = findAll(hubView.tree, n => n.props?.['data-testid']?.startsWith('mobile-bot-row-'));
+    assert.deepEqual(overviewRows.slice(0, 5).map(row => row.props['data-testid']), [
+      'mobile-bot-row-identity', 'mobile-bot-row-model', 'mobile-bot-row-soul', 'mobile-bot-row-toolsets', 'mobile-bot-row-skills',
+    ]);
+    const footer = findAll(hubView.tree, n => n.props?.className === 'm-bot-chat-footer')[0];
+    assert.equal(findAll(footer, n => n.props?.['data-testid'] === 'mobile-bot-open-chat').length, 1);
     assert.ok(log.some(([k]) => k === 'onHapticSelection'));
     assert.ok(log.some(([k,v]) => k === 'settings.onSelectBotSettle' && v === 'default'));
     findAll(hubView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-open-chat')[0]?.props.onClick();
@@ -2733,6 +2753,14 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       };
 
       // identity 子页全动作
+      const subControl = id => findAll(subView.tree, n => n.props?.['data-testid'] === id)[0];
+      subControl('mobile-identity-model').props.onClick();
+      subView.rerender();
+      assert.ok(subControl('mobile-model-context'));
+      subControl('mobile-bot-subpage-back').props.onClick();
+      subView.rerender();
+      assert.ok(subControl('mobile-identity-model'));
+      assert.equal(subControl('mobile-model-context'), undefined);
       findAll(subView.tree, (n) => n.props?.className === 'm-bot-identity-avatar-btn')[0]?.props.onClick();
       findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-avatar-reset')[0]?.props.onClick();
       const copyBtn = findAll(subView.tree, (n) => n.props?.className === 'm-bot-identity-avatar-row').flatMap((r) =>
@@ -2831,6 +2859,8 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       };
       subView.rerender();
+      assert.equal(findAll(subView.tree, n => n.props?.['data-testid'] === 'mobile-model-context').length, 1);
+      assert.equal(findAll(subView.tree, n => String(n.props?.className || '').includes('model-source-rail')).length, 0);
       const emptyProvActive = findAll(subView.tree, (n) => n.props?.className === 'm-menu-row m-bot-model-opt' && n.props?.['data-active'] === 'true');
       assert.equal(emptyProvActive.length, 2, 'Empty draft.provider highlights matching model ID across providers');
 
@@ -2849,7 +2879,21 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       const scopedProvActive = findAll(subView.tree, (n) => n.props?.className === 'm-menu-row m-bot-model-opt' && n.props?.['data-active'] === 'true');
       assert.equal(scopedProvActive.length, 1, 'Explicit draft.provider highlights only the matching provider row');
 
-      findAll(subView.tree, (n) => n.props?.className === 'm-menu-row m-bot-model-opt')[1]?.props.onClick();
+      const pickOpenAI = () => findAll(subView.tree, n => n.props?.['data-provider'] === 'openai' && n.props?.['data-model'] === 'openai/gpt-4o')[0].props.onClick();
+      const patchCount = () => log.filter(([k]) => k === 'settings.onBotDraftChange').length;
+      const beforeChoice = patchCount();
+      pickOpenAI();
+      subView.rerender();
+      assert.equal(patchCount(), beforeChoice);
+      subControl('mobile-bot-save-reset').props.onClick();
+      subView.rerender();
+      assert.equal(patchCount(), beforeChoice);
+      assert.equal(subControl('mobile-bot-save-submit').props.disabled, true);
+      pickOpenAI();
+      subView.rerender();
+      assert.equal(subControl('mobile-bot-save-submit').props.disabled, false);
+      subControl('mobile-bot-save-submit').props.onClick();
+      assert.equal(patchCount(), beforeChoice + 1);
       findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-manage-providers')[0]?.props.onClick();
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.model === 'openai/gpt-4o' && patch.provider === 'openai'));
       assert.ok(log.some(([k, v]) => k === 'onOpenSettingsSubpage' && v === 'providers'));
@@ -2876,6 +2920,7 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       };
       subView.rerender();
+      assert.equal(findAll(subView.tree, n => n.type === 'summary').length, 1);
       findAll(subView.tree, (n) => n.props?.['data-soul-chip'] === 'true').forEach((b) => b.props.onClick());
       findAll(subView.tree, (n) => n.props?.['aria-label'] === 'SOUL.md 提示词')[0]?.props.onChange({
         target: { value: 'updated soul' },
@@ -2940,6 +2985,11 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       clickSwitch(subView.tree, '开关 MCP 服务器 fs');
       curSnapshot = { ...curSnapshot, botManagement: { ...curSnapshot.botManagement, activeDetail: { ...curSnapshot.botManagement.activeDetail, mcpServers: { ...curSnapshot.botManagement.activeDetail.mcpServers, authoritative: false } } } };
       subView.rerender();
+      const openService = () => {
+        findAll(subView.tree, n => n.props?.['data-testid'] === 'mobile-mcp-detail-mcp1')[0].props.onClick();
+        subView.rerender();
+      };
+      openService();
       const notifyCountBeforeMcp = log.filter(([k]) => k === 'settings.onNotify').length;
       const testBtn = findAll(subView.tree, (n) => n.props?.['aria-label'] === '测试连通')[0];
       await testBtn?.props.onClick(); await testBtn?.props.onClick(); await testBtn?.props.onClick(); await testBtn?.props.onClick();
@@ -2953,10 +3003,12 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
           mcpNotifies.some((m) => m === t('bot.mcpTestOauthNeeded', { name: 'mcp1' })),
       );
 
+      clickBack(); subView.rerender();
       findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-cap-action')[0]?.props.onClick();
       subView.rerender();
       assert.ok(findAll(subView.tree, (n) => n.props?.['data-mcp-add-dialog'] === 'true')[0]);
       clickBack(); subView.rerender();
+      openService();
       let rmTrigger = findAll(subView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
       assert.ok(rmTrigger, 'MCP remove trigger must exist in MobileBotSubpage');
       rmTrigger.props.onClick(); subView.rerender();
@@ -3506,8 +3558,8 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     assert.equal(/var\(--panel\)/.test(mobileCss), false, 'mobile-shell.css must not use var(--panel) inside white cards');
     assert.equal(/data-variant="light"/.test(mobileCss), false, 'mobile-shell.css must align to data-appearance="light"');
     const saveBarBlock = mobileCss.match(/\.m-bot-save-bar\s*\{[\s\S]*?\}/)?.[0] || '';
-    assert.ok(saveBarBlock.includes('position: absolute;'), '.m-bot-save-bar must use position: absolute inside 100vw containers');
-    assert.ok(saveBarBlock.includes('z-index: 30;'), '.m-bot-save-bar must keep z-index: 30 below z-50 dialogs');
+    assert.match(saveBarBlock, /flex: none;/, '底栏不受滚动内容挤压');
+    assert.doesNotMatch(saveBarBlock, /position:\s*(fixed|absolute)/, '操作栏要在文档流内为末行预留空间');
     const settingsPageBlock = mobileCss.match(/\.m-settings-page,\s*\r?\n\.m-bot-subpage\s*\{[\s\S]*?\}/)?.[0] || '';
     const botSubpageBlock = mobileCss.match(/\}\s*\r?\n\.m-bot-subpage\s*\{([\s\S]*?)\}/)?.[1] || '';
     const tailwindCss = fs.readFileSync(path.resolve(import.meta.dirname, '../src/tailwind-entry.css'), 'utf8');
@@ -4448,6 +4500,9 @@ test('移动端会话组织：扁平顶层分类、零内联完成钮、长按�
       settingsActions: actions.settingsActions,
     }),
   );
+  assert.doesNotMatch(homeHtml, /flux-mobile-heading|>Hermes Flux</);
+  assert.match(homeHtml, /data-testid="mobile-hub-menu-trigger"/);
+  assert.match(homeHtml, /data-testid="mobile-new-chat-trigger"/);
   assert.ok(homeHtml.includes('LiveMobile'));
   assert.ok(homeHtml.includes('紧急修复'));
   assert.equal(homeHtml.includes('OldMobile'), false, '已归档项目不可展示在首页');

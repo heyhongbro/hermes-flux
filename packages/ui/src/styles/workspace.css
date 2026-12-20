@@ -151,16 +151,6 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 }
 
 /* Phone pages share a heading scale and an inset for text. No desktop height tiers. */
-.m-shell .flux-mobile-heading {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--fs-title);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .m-shell .m-home .m-section__header { min-height: 44px; font-size: var(--fs-aux); }
 .m-shell .m-section__title { display: inline-flex; align-items: center; gap: 8px; }
 .m-shell .m-section__title svg { flex-shrink: 0; }
@@ -168,18 +158,16 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 .m-shell .m-entity-row__body { gap: 4px; }
 .m-shell .m-entity-row__time { font-size: var(--fs-caption); }
 .m-shell .m-entity-row__subtitle { line-height: 1.5; }
-.m-shell .m-bot-hero { gap: 12px; padding-block: 12px; }
-.m-shell .m-bot-hub__name { font-size: var(--fs-hero); letter-spacing: -0.02em; }
-.m-shell .m-bot-hub__menus { gap: 24px; }
-.m-shell .m-menu-card, .m-shell .m-settings-card--flush {
-  border: none;
-  background: transparent;
-  box-shadow: none;
+.m-shell .m-settings-card--flush { border: none; background: transparent; box-shadow: none; }
+.m-shell .m-menu-row { padding: 12px 16px; min-height: 60px; }
+.m-shell .m-menu-row + .m-menu-row::before { left: 0; right: 0; }
+.m-shell .m-menu-row__icon, .m-bot-cap-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 36px; height: 36px; border-radius: var(--radius-card);
+  background: var(--secondary); color: var(--secondary-foreground);
 }
-.m-shell .m-menu-row { padding-inline: 8px; min-height: 56px; border-radius: var(--radius-panel); }
-.m-shell .m-menu-row + .m-menu-row::before { display: none; }
-.m-shell .m-menu-row__icon { color: var(--info); }
-.m-shell .m-menu-group__title { font-weight: 500; }
+.m-shell .m-menu-group { gap: 8px; }
+.m-shell .m-menu-group__title { padding: 0; font-weight: 500; }
 .m-shell .m-settings-group__header { min-height: 44px; }
 .m-shell .m-settings-about-hero { gap: 12px; padding-block: 24px; }
 .m-shell .m-stage .m-composer {

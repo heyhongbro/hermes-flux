@@ -1142,7 +1142,10 @@ test('MobileWorkspaceShell effects, swipe locks & MobileHomeScreen fallback/hub 
   vHomeBots.rerender();
   assert.ok(textOf(collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-row-automation')[0]).includes('2'));
     collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bots-back-btn')[0].props.onClick();
+    vHomeBots.rerender();
+    assert.ok(collect(vHomeBots.tree, n => n.props?.['data-bot-card'] === 'default').length);
     collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-create-trigger')[0].props.onClick();
+    collect(vHomeBots.tree, (n) => n.props?.['data-testid'] === 'mobile-bots-back-btn')[0].props.onClick();
     assert.equal(homeTabs.at(-1), 'chats');
     assert.deepEqual(wizardCalls, ['blank']);
     vHomeBots.unmount();

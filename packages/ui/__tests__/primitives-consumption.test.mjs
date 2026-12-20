@@ -37,6 +37,7 @@ const CONSUMPTION = {
   Button: {
     state: 'consumed',
     consumers: [
+      'components-react/mobile/MobileOnboardingScreen.tsx',
       'components-react/patterns/StaticControls.tsx',
       'components-react/RailEntityRow.tsx',
       'components-react/RailOrgContainers.tsx',
@@ -187,7 +188,7 @@ const CONSUMPTION = {
     state: 'consumed',
     consumers: ['components-react/patterns/FilterTabs.tsx'],
   },
-  Textarea: { state: 'consumed', consumers: ['components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/mobile/MobileBotSubpage.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
+  Textarea: { state: 'consumed', consumers: ['components-react/settings/BotWizardForm.tsx', 'components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/mobile/MobileBotSubpage.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
   Badge: {
     state: 'consumed',
     consumers: [

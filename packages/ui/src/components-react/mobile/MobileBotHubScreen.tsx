@@ -4,8 +4,10 @@ import {
   Blocks,
   Brain,
   CalendarClock,
-  Cpu,
-  FileCode2,
+  Box,
+  Feather,
+  Monitor,
+  Plus,
   MessageSquare,
   Plug,
   UserRound,
@@ -30,12 +32,13 @@ import {
   resolveShortModelName,
   type MobileBotSubpage,
 } from './mobileShellModel.js';
-import { MobileBotSaveBar, MobileMenuCard, MobileMenuGroup, MobileMenuRow } from './MobileMenuPrimitives.js';
+import { MobileFloatingBackBar, MobileBotSaveBar, MobileMenuCard, MobileMenuGroup, MobileMenuRow } from './MobileMenuPrimitives.js';
 import type { MobileModelOption } from './types.js';
 
 export interface MobileBotHubScreenProps {
   allProfiles: LeftRailProfile[];
   activeBotName: string;
+  onBackToChats?: () => void;
   detailBack?: React.MutableRefObject<(() => void) | null>;
   gatewayConnected: boolean;
   connectionPhase?: GatewayConnectionPhase;
@@ -99,13 +102,24 @@ export function MobileBotHubScreen(props: MobileBotHubScreenProps): React.ReactE
   const showOfflineBanner =
     !gatewayConnected && (connectionPhase === undefined || connectionPhase === 'unconfigured');
 
+  const navigation = (
+    <MobileFloatingBackBar
+      title={t(current ? 'mobile.botHub.overview' : 'mobile.settings.title')}
+      backAriaLabel={t(current ? 'mobile.botHub.backList' : 'automation.backToChatsAria')}
+      backTestId="mobile-bots-back-btn"
+      onBack={() => current ? setTarget(null) : props.onBackToChats?.()}
+    />
+  );
+
   if (!current) {
     return (
       <div className="m-bot-hub flux-settings" data-flux-island="" data-testid="mobile-bot-hub">
+        {navigation}
         <div className="m-bot-hub__scroll flex min-h-0 flex-col">
           {showOfflineBanner && <Button className="m-home__offline-banner" density="mobile" variant="outline" onClick={onOpenSettingsGateway}>{t('mobile.botHub.offlineHint')}</Button>}
           {view.status.status === 'list_error' && <Button density="mobile" variant="outline" onClick={settingsActions.onRetryBotList}>{t('bot.retry')}</Button>}
           {!roster.length && !settingsSnapshot.botDirectory?.length && !settingsSnapshot.gateways?.length ? <p>{t('mobile.botHub.emptyBots')}</p> : <BotGalleryView view={{ ...view, roster }} state={gallery} density="mobile"
+            onCreate={() => settingsActions.onOpenBotWizard('blank')}
             directory={settingsSnapshot.botDirectory ?? allProfiles.flatMap(p => p.gatewayId ? [{ ...toFallbackRoster([p], { status: 'idle' })[0], gatewayId: p.gatewayId }] : [])}
             gateways={settingsSnapshot.gateways} selectedGatewayId={selectedGatewayId}
             onRelayReauthorizeDevice={settingsActions.onRelayReauthorizeDevice} relayBusy={Boolean(settingsSnapshot.relayAccount?.busy)}
@@ -125,7 +139,7 @@ export function MobileBotHubScreen(props: MobileBotHubScreenProps): React.ReactE
     );
   }
 
-  return <MobileBotOverview {...props} current={current} />;
+  return <>{navigation}<MobileBotOverview {...props} current={current} /></>;
 }
 
 export function MobileBotOverview({
@@ -143,6 +157,8 @@ export function MobileBotOverview({
   const dirty = Boolean(detail && draft && isBotDraftDirty(detail, draft));
   const saving = view.status.status === 'saving' || view.isBusy;
 
+  const gateway = settingsSnapshot.gateways?.find(g => g.id === selectedGatewayId);
+  const gatewayName = gateway?.name;
   const currentAvatar = resolveBotAvatar(detail?.avatar || current.avatar, draft ?? undefined);
   const currentTitle = resolveBotDisplayTitle(detail?.displayName || current.displayName, current.id, draft ?? undefined);
   const boundModelId = draft?.model ?? current.model ?? '';
@@ -257,28 +273,22 @@ export function MobileBotOverview({
           </div>
         ) : null}
 
-        <div className="m-bot-hero">
-            <span data-testid="mobile-bot-current" className="size-16 overflow-hidden rounded-full"
-              dangerouslySetInnerHTML={{ __html: renderBotAvatar(current.id, currentTitle, currentAvatar, '100%', 'circle') }} />
-            <span className="text-caption text-muted-foreground">{settingsSnapshot.gateways?.find(g => g.id === selectedGatewayId)?.name}</span>
-            <h2 className="m-bot-hub__name">{currentTitle}</h2>
-          <div className="m-bot-hub__meta">
-            {(draft?.isDefault ?? current.isDefault) ? (
-              <Badge variant="secondary">{t('bot.defaultBadge')}</Badge>
-            ) : null}
-            <span className="m-bot-hub__model">{modelSummary}</span>
+        <div className="m-bot-identity">
+          <span data-testid="mobile-bot-current" className="size-14 shrink-0 overflow-hidden rounded-panel"
+            dangerouslySetInnerHTML={{ __html: renderBotAvatar(current.id, currentTitle, currentAvatar, '100%', 'circle') }} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h2 className="m-bot-hub__name" title={currentTitle}>{currentTitle}</h2>
+              {(draft?.isDefault ?? current.isDefault) && <Badge variant="secondary">{t('bot.defaultBadge')}</Badge>}
+            </div>
+            <div className="m-bot-hub__meta">
+              {gatewayName && <><Monitor size={14} aria-hidden="true" /><span className="truncate" title={gatewayName}>{gatewayName}</span></>}
+              <span className="m-bot-hub__model" title={modelSummary}>{modelSummary}</span>
+            </div>
           </div>
-          <Button
-            type="button"
-            density="mobile"
-            variant="secondary"
-            data-testid="mobile-bot-open-chat"
-            onClick={() => {
-              onOpenBotChat(current.id, selectedGatewayId || allProfiles.find(p => p.name === current.id)?.gatewayId);
-            }}
-          >
-            <MessageSquare size={14} aria-hidden="true" />
-            <span>{t('mobile.botHub.startChat')}</span>
+          <Button type="button" variant="ghost" size="icon" density="mobile" data-testid="mobile-bot-create-trigger"
+            aria-label={t('mobile.home.createBotAria')} onClick={() => settingsActions.onOpenBotWizard('blank')}>
+            <Plus size={18} aria-hidden="true" />
           </Button>
         </div>
 
@@ -287,25 +297,24 @@ export function MobileBotOverview({
           <MobileMenuGroup>
             <MobileMenuCard>
               <MobileMenuRow
-                icon={<Cpu size={18} strokeWidth={1.85} />}
+                icon={<UserRound size={18} strokeWidth={1.85} />}
+                title={t('mobile.botHub.rowIdentity')}
+                testId="mobile-bot-row-identity"
+                onClick={() => onSelectBotSubpage('identity')}
+              />
+              <MobileMenuRow
+                icon={<Box size={18} strokeWidth={1.85} />}
                 title={t('mobile.botHub.rowModel')}
                 summary={modelSummary}
                 testId="mobile-bot-row-model"
                 onClick={() => onSelectBotSubpage('model')}
               />
               <MobileMenuRow
-                icon={<FileCode2 size={18} strokeWidth={1.85} />}
+                icon={<Feather size={18} strokeWidth={1.85} />}
                 title={t('mobile.botHub.rowSoul')}
                 summary={soulSummary}
                 testId="mobile-bot-row-soul"
                 onClick={() => onSelectBotSubpage('soul')}
-              />
-              <MobileMenuRow
-                icon={<UserRound size={18} strokeWidth={1.85} />}
-                title={t('mobile.botHub.rowIdentity')}
-                summary={current.id}
-                testId="mobile-bot-row-identity"
-                onClick={() => onSelectBotSubpage('identity')}
               />
             </MobileMenuCard>
           </MobileMenuGroup>
@@ -313,18 +322,18 @@ export function MobileBotOverview({
           <MobileMenuGroup title={t('mobile.botHub.groupIntegrations')}>
             <MobileMenuCard>
               <MobileMenuRow
-                icon={<Blocks size={18} strokeWidth={1.85} />}
-                title={t('mobile.botHub.rowSkills')}
-                summary={skillsSummary}
-                testId="mobile-bot-row-skills"
-                onClick={() => onSelectBotSubpage('skills')}
-              />
-              <MobileMenuRow
                 icon={<Wrench size={18} strokeWidth={1.85} />}
                 title={t('mobile.botHub.rowToolsets')}
                 summary={toolsetsSummary}
                 testId="mobile-bot-row-toolsets"
                 onClick={() => onSelectBotSubpage('toolsets')}
+              />
+              <MobileMenuRow
+                icon={<Blocks size={18} strokeWidth={1.85} />}
+                title={t('mobile.botHub.rowSkills')}
+                summary={skillsSummary}
+                testId="mobile-bot-row-skills"
+                onClick={() => onSelectBotSubpage('skills')}
               />
               <MobileMenuRow
                 icon={<Plug size={18} strokeWidth={1.85} />}
@@ -336,12 +345,11 @@ export function MobileBotOverview({
             </MobileMenuCard>
           </MobileMenuGroup>
 
-          <MobileMenuGroup title={t('mobile.botHub.groupWork')}>
+          <MobileMenuGroup>
             <MobileMenuCard>
               <MobileMenuRow
                 icon={<Brain size={18} strokeWidth={1.85} />}
                 title={t('mobile.botHub.rowMemory')}
-                summary={t('mobile.botHub.memoryProtectedSummary')}
                 testId="mobile-bot-row-memory"
                 onClick={() => onSelectBotSubpage('memory')}
               />
@@ -365,6 +373,22 @@ export function MobileBotOverview({
         </div>
       </div>
 
+      <div className="m-bot-chat-footer">
+          <Button
+            type="button"
+            density="mobile"
+            variant="default"
+            className="w-full"
+            disabled={Boolean(settingsSnapshot.gateways?.length && gateway?.status !== 'connected')}
+            data-testid="mobile-bot-open-chat"
+            onClick={() => {
+              onOpenBotChat(current.id, selectedGatewayId || allProfiles.find(p => p.name === current.id)?.gatewayId);
+            }}
+          >
+            <MessageSquare size={14} aria-hidden="true" />
+            <span>{t('flow.openChat')}</span>
+          </Button>
+      </div>
       <MobileBotSaveBar
         dirty={dirty}
         saving={saving}

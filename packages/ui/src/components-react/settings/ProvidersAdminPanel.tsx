@@ -2,7 +2,8 @@ import * as React from 'react';
 import { ProviderVendorIcon } from '../patterns/ModelSelector.js';
 import { settingSectionGap, settingRowsGap } from './SettingRow.js';
 import type { FluxDensity } from '../../tokens/flux.js';
-import { ArrowLeft, ChevronRight, Plus } from 'lucide-react';
+import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
+import { ArrowLeft, ChevronRight, Info, Plus, Search } from 'lucide-react';
 import {
   beginAttachFlow,
   isAttachFlowBusy,
@@ -711,7 +712,7 @@ export function ProvidersAdminPanel({
       return;
     }
     if (managed) {
-      notify({ title: managed.name, onBack: () => { setManagedKey(null); setNavDir('pop'); } });
+      notify({ title: t('flow.configure'), onBack: () => { setManagedKey(null); setNavDir('pop'); } });
       return;
     }
     notify(null);
@@ -918,6 +919,7 @@ export function ProvidersAdminPanel({
     return outcome;
   };
 
+  const selectedGateway = snapshot.gateways?.find(g => g.id === snapshot.selectedGatewayId);
   const matches = (v: ProviderView): boolean => [v.name, v.id, ...v.models].some(value => value.toLowerCase().includes(query.trim().toLowerCase()));
   const backButton = (onBack: () => void): React.ReactNode => isMobileShell ? null : (
     <Button variant="ghost" type="button" size="sm" className="self-start" onClick={onBack} data-testid="provider-page-back">
@@ -981,7 +983,22 @@ export function ProvidersAdminPanel({
     <div className={cn('flux-providers flex flex-col gap-4', isMobileShell && navDir === 'pop' && 'hf-nav-pop')}>
       <section className={cn('flex flex-col', settingSectionGap(density))}>
         {managed ? backButton(() => setManagedKey(null)) : <>
-        <SettingsSectionHeading
+        {isMobileShell ? (
+          <div className="flex items-start justify-between gap-2" data-testid="mobile-provider-heading">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-title font-semibold">{t('mobile.botHub.providers')}</h1>
+              {(snapshot.gateways?.length ?? 0) > 1 && selectedGateway ? (
+                <div data-testid="settings-gateway-scope-bar">
+                  <GatewaySwitcher density="mobile" variant="toolbar" gateways={snapshot.gateways}
+                    selectedGatewayId={snapshot.selectedGatewayId} onSelectGateway={actions.onSelectSettingsGateway} />
+                </div>
+              ) : <p className="mt-1 truncate text-aux text-muted-foreground">{selectedGateway?.name}</p>}
+            </div>
+            <Button density="mobile" size="sm" data-testid="provider-add-btn" onClick={openAdd}>
+              <Plus size={16} aria-hidden="true" />{t('mobile.botHub.addProvider')}
+            </Button>
+          </div>
+        ) : <SettingsSectionHeading
           density={density}
           meta={views?.length ? <span className="text-aux tabular-nums">{views.length}</span> : undefined}
           title={t('settings.providersTitle')}
@@ -991,10 +1008,13 @@ export function ProvidersAdminPanel({
               {t('settings.providerAdd')}
             </Button>
           }
-        />
+        />}
 
-        <Input type="search" density={density} value={query} onChange={event => setQuery(event.target.value)}
+        <div className="relative flex items-center">
+          {isMobileShell && <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 text-muted-foreground" />}
+          <Input type="search" density={density} className={isMobileShell ? 'pl-9' : undefined} value={query} onChange={event => setQuery(event.target.value)}
           aria-label={t('flow.providerSearch')} placeholder={t('flow.providerSearch')} />
+        </div>
         </>}
         {failures.length > 0 ? (
           <div className="mb-2 flex flex-col gap-1">
@@ -1014,22 +1034,27 @@ export function ProvidersAdminPanel({
         >
           {(rows) => (
             <div className="flex flex-col">
+              {isMobileShell && !managed && !query.trim() && (
+                <p className="mb-2 text-aux text-muted-foreground">
+                  {t('mobile.botHub.providerCount', { count: rows.filter(v => v.availability === 'active' || v.availability === 'ready').length })}
+                </p>
+              )}
               {rows.map((view) => {
               if (managed && view.key !== managed.key) return null;
               if (!managed) {
                 if (!matches(view)) return null;
                 const enabled = view.agents.filter(a => a.state === 'active' || a.state === 'ready').length;
                 return (
-                  <button type="button" className="flux-catalog-row" key={view.key} data-provider-key={view.key}
+                  <button type="button" className="flux-catalog-row" data-density={density} key={view.key} data-provider-key={view.key}
                     data-testid={`provider-manage-${view.id}`} onClick={() => { setNavDir('push'); setManagedKey(view.key); }}>
                     <span className="flux-resource-icon"><ProviderVendorIcon providerSlug={view.id} providerName={view.name} size={20} />
                       <AvailabilityDot availability={view.availability}/></span>
-                    <span className="min-w-0 flex-1"><strong className="block truncate">{view.name}{describeDetail(view) && ' · ' + describeDetail(view)}</strong>
+                    <span className="min-w-0 flex-1"><strong className="block truncate">{view.name}{!isMobileShell && describeDetail(view) && ' · ' + describeDetail(view)}</strong>
                       <small className="mt-1 block text-caption text-muted-foreground">
                         {t(view.kind === 'subscription' ? 'settings.providerKindSubscription' : 'settings.providerKindCustom')} · {t('settings.providerModels',{ count:view.models.length })}
                       </small>
                     </span>
-                    <span className="text-caption text-muted-foreground">{view.agents.length ? t('settings.providerBindingScopeCount',{ enabled,total:view.agents.length }) : t('settings.providerBindingScopeAll')}</span>
+                    <span className="text-caption text-muted-foreground">{view.agents.length && (!isMobileShell || enabled !== view.agents.length) ? t('settings.providerBindingScopeCount',{ enabled,total:view.agents.length }) : t('settings.providerBindingScopeAll')}</span>
                     <ChevronRight size={16} aria-hidden/>
                   </button>
                 );
@@ -1093,6 +1118,11 @@ export function ProvidersAdminPanel({
             </div>
           )}
         </LoadBoundary>
+        {isMobileShell && !managed && (
+          <p className="flex items-start gap-2 rounded-panel bg-secondary p-4 text-aux leading-relaxed">
+            <Info size={16} aria-hidden="true" className="mt-1 shrink-0 text-info" />{t('mobile.botHub.providerScope')}
+          </p>
+        )}
       </section>
 
     </div>

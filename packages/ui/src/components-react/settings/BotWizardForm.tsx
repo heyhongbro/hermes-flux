@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
+import { Textarea } from '../primitives/Textarea.js';
 import { Input } from '../primitives/Input.js';
 import { Button } from '../primitives/Button.js';
 import { Select } from '../primitives/Select.js';
@@ -23,9 +24,10 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
   };
   return (
     <div className="flux-flow-page">
+      {density === 'mobile' && <h1 className="text-title font-semibold" data-testid="mobile-wizard-title">{t('flow.newBot')}</h1>}
       {gateways.length > 1 && <div className="flex flex-col gap-2 text-aux">
         <span>{t('flow.target')}</span>
-        <GatewaySwitcher gateways={gateways} selectedGatewayId={selectedGatewayId} variant="bar" density={density}
+        <GatewaySwitcher gateways={gateways} selectedGatewayId={selectedGatewayId} variant={density === 'mobile' ? 'segments' : 'bar'} density={density}
           onSelectGateway={wizard.busy ? undefined : gatewayId => {
             if (gatewayId === selectedGatewayId) return;
             settingsActions.onBotWizardDraftChange({ cloneFrom: '' });
@@ -57,40 +59,6 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
       />
 
       <div className="flex flex-col gap-5">
-        <label className="flex flex-col gap-2 text-aux">
-          <span className="m-settings-field__label">{t('bot.idLabel')}</span>
-          <Input
-            type="text"
-            density={density}
-            disabled={wizard.busy}
-            value={draft.name}
-            placeholder={t('bot.idPlaceholder')}
-            onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
-          />
-        </label>
-        <label className="flex flex-col gap-2 text-aux">
-          <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
-          <Input
-            type="text"
-            density={density}
-            disabled={wizard.busy}
-            value={draft.displayName}
-            placeholder={t('bot.namePlaceholder')}
-            onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
-          />
-        </label>
-        <label className="flex flex-col gap-2 text-aux">
-          <span className="m-settings-field__label">{t('bot.descLabel')}</span>
-          <Input
-            type="text"
-            density={density}
-            disabled={wizard.busy}
-            value={draft.description}
-            placeholder={t('bot.descPlaceholder')}
-            onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
-          />
-        </label>
-
         {draft.mode === 'clone' && roster.length > 0 ? (
           <>
             <div className="flex flex-col gap-2 text-aux">
@@ -132,6 +100,43 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
             </div>
           </>
         ) : null}
+        <label className="flex flex-col gap-2 text-aux">
+          <span className="m-settings-field__label">{t('bot.idLabel')}</span>
+          <Input
+            type="text"
+            density={density}
+            disabled={wizard.busy}
+            value={draft.name}
+            placeholder={t('bot.idPlaceholder')}
+            onChange={(e) => settingsActions.onBotWizardDraftChange({ name: e.target.value })}
+          />
+          {density === 'mobile' && <small className="text-caption text-muted-foreground">{t('bot.idError')}</small>}
+        </label>
+        <label className="flex flex-col gap-2 text-aux">
+          <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
+          <Input
+            type="text"
+            density={density}
+            disabled={wizard.busy}
+            value={draft.displayName}
+            placeholder={t('bot.namePlaceholder')}
+            onChange={(e) => settingsActions.onBotWizardDraftChange({ displayName: e.target.value })}
+          />
+        </label>
+        <label className="flex flex-col gap-2 text-aux">
+          <span className="m-settings-field__label">{t('bot.descLabel')}</span>
+          {density === 'mobile' ? (
+            <Textarea rows={3} disabled={wizard.busy} value={draft.description} placeholder={t('bot.descPlaceholder')}
+              onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })} />
+          ) : <Input
+            type="text"
+            density={density}
+            disabled={wizard.busy}
+            value={draft.description}
+            placeholder={t('bot.descPlaceholder')}
+            onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })}
+          />}
+        </label>
 
         {wizard.error ? <div className="m-settings-test-msg" role="alert">{wizard.error}</div> : null}
       </div>
@@ -139,7 +144,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
       <div className="flux-flow-actions">
         <Button
           type="button"
-          variant="outline"
+          variant={density === 'mobile' ? 'ghost' : 'outline'}
           density={density}
           data-testid="mobile-bot-wizard-cancel"
           disabled={wizard.busy}
@@ -155,7 +160,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
           disabled={wizard.busy || Boolean(settingsSnapshot.botManagement.exitPrompt) || offline || !draft.name.trim() || (draft.mode === 'clone' && !roster.some(r => r.id === draft.cloneFrom))}
           onClick={() => void settingsActions.onSubmitCreateBot()}
         >
-          {wizard.busy ? t('bot.wizardCreating') : t('mobile.botHub.wizardSubmit')}
+          {wizard.busy ? t('bot.wizardCreating') : t('bot.wizardSubmit')}
         </Button>
       </div>
     </div>

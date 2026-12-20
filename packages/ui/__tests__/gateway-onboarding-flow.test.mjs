@@ -388,6 +388,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders bo
   );
   assert.ok(standaloneHtml.includes('mobile-onboarding-page'));
   assert.ok(standaloneHtml.includes('mobile-onboarding-settings-btn'));
+  assert.ok(standaloneHtml.includes('mobile-onboarding-language'));
   assert.ok(standaloneHtml.includes('Hermes Flux'));
   assert.ok(!standaloneHtml.includes('m-home__offline-banner'));
 
@@ -1049,3 +1050,16 @@ test('Cloud onboarding CTA buttons follow native btn-tint-primary without gradie
 });
 
 
+
+test('mobile onboarding switches to the other interface language', () => {
+  const changes = [];
+  for (const locale of ['zh', 'en']) {
+    const tree = MobileOnboardingScreen({
+      settingsSnapshot: { locale },
+      settingsActions: { onLocaleChange: next => changes.push(next) },
+      onOpenSettings() {},
+    });
+    findByTestId(tree, 'mobile-onboarding-language').props.onClick();
+  }
+  assert.deepEqual(changes, ['en', 'zh']);
+});

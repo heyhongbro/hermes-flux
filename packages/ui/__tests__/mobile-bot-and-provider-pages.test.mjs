@@ -194,7 +194,10 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   let latestNestedBack = null;
   const toggleAgentCheckbox = (mounted, profile = 'default') => {
     const row = findAll(mounted.tree, n => n.props?.['data-testid']?.startsWith('provider-manage-'))[0];
-    if (row) { row.props.onClick(); mounted.rerender(); }
+    if (row) {
+      row.props.onClick();
+      mounted.rerender();
+    }
     const tree = mounted.tree;
     const labelNode = findAll(tree, (n) => n.props?.['data-agent-profile'] === profile)[0];
     findAll(labelNode, (n) => n.type === 'input')[0].props.onChange();
@@ -229,6 +232,8 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   // 预置滚动偏移并点击 active bot 头像进入 SwitchDefaultProviderDialog 全屏页
   const scrollBox = findAll(pageView.tree, (n) => String(n.props?.className ?? '').includes('m-settings-page__scroll'))[0];
   scrollBox.props.ref.current.scrollTop = 180;
+  assert.ok(findByTestId(pageView.tree, 'mobile-provider-heading'));
+  assert.ok(textContent(pageView.tree).includes(t('mobile.botHub.providerScope')));
   toggleAgentCheckbox(pageView, 'default');
   pageView.rerender();
 
@@ -608,11 +613,24 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
   const mcpRowText = () => textContent(findAll(subMount.tree, (n) => n.props?.['data-bot-capability-row'] === 'mcp1')[0]);
   assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
   assert.ok(mcpRowText().includes(t('bot.mcpUnknown')));
+  assert.equal(findAll(subMount.tree, n => n.props?.['aria-label'] === t('bot.mcpRemoveBtn')).length, 0);
+  const openService = () => {
+    findByTestId(subMount.tree, 'mobile-mcp-detail-mcp1').props.onClick();
+    subMount.rerender();
+    assert.ok(findByTestId(subMount.tree, 'mobile-mcp-service'));
+    assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
+  };
+  openService();
+  latestNested();
+  subMount.rerender();
+  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
+  openService();
   // 注入 mcpOverrides['mcp1'] -> 状态更新为 online
   await findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpTestBtn'))[0].props.onClick();
   await flushMicrotasks();
   subMount.rerender();
   assert.ok(mcpRowText().includes(t('bot.mcpOnline')));
+  assert.ok(textContent(findByTestId(subMount.tree, 'mobile-mcp-tools')).includes('t1'));
   // 发起第二次未决探活，随后打开移除确认页并完成删除，验证删除清理 mcpOverrides 且丢弃迟到探活结果
   const lateProbePromise = findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpTestBtn'))[0].props.onClick();
   subMount.rerender();
@@ -633,11 +651,11 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
   assert.ok(textContent(rmBtns[1]).includes(t('bot.mcpRemoveBtn')));
   assert.ok(String(rmBtns[0].props.className).includes('min-h-11') && String(rmBtns[1].props.className).includes('min-h-11'));
 
-  // 点击取消无副作用退回并恢复 SaveBar 与原 mcpOverrides
+  // 取消删除后回到服务详情，保留探测结果
   rmBtns[0].props.onClick();
   subMount.rerender();
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true').length, 0);
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
+  assert.ok(findByTestId(subMount.tree, 'mobile-mcp-service'));
   assert.ok(mcpRowText().includes(t('bot.mcpOnline')));
 
   // 再次点删除：挂起期间锁定所有出口 -> 失败留页发通知 -> 成功退回并清理 Overrides 与 probeEpochRef
@@ -1225,6 +1243,8 @@ test('TC-L2-BOT-06 · MobileBotWizardSheet 全屏化表单、busy 锁定与 Mobi
   );
   const wizRoot = findByTestId(wizMount.tree, 'mobile-bot-wizard-sheet');
   assert.ok(wizRoot);
+  assert.ok(textContent(wizRoot).includes(t('bot.idError')));
+  assert.ok(findByTestId(wizRoot, 'mobile-wizard-title'));
   assert.equal(wizRoot.type, 'aside');
   assert.ok(String(wizRoot.props.className).includes('m-bot-subpage'));
   assert.equal(wizRoot.props['data-presentation'], 'page');
@@ -1402,6 +1422,8 @@ test('TC-L2-BOT-07 · 切换 subpage / activeId / 退出子页时清理全部嵌
 
   // 切回 mcp，发起在途 mcpRemove 后切换 activeId，校验复位且旧 promise settle 不重锁
   curSubpage = 'mcp';
+  subMount.rerender();
+  findByTestId(subMount.tree, 'mobile-mcp-detail-mcp1').props.onClick();
   subMount.rerender();
   findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0].props.onClick();
   subMount.rerender();

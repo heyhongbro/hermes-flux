@@ -1,6 +1,6 @@
 import { ModelVendorIcon } from '../patterns/ModelSelector.js';
 import * as React from 'react';
-import { Bot as BotIcon, ChevronRight, Plus } from 'lucide-react';
+import { Bot as BotIcon, ChevronRight, Monitor, Plus, Search } from 'lucide-react';
 import { isBotDraftDirty } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
@@ -70,10 +70,22 @@ export function BotGalleryView({
   const mobile = density === 'mobile';
   return (
     <div data-bot-view="gallery" className="flux-directory" data-density={density}>
-      <div className="flex items-center gap-3">
-        <Input density={density} data-bot-gallery-search="true" aria-label={t('flow.search')}
+      {mobile && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 data-testid="mobile-bot-list-title" className="text-title font-semibold">{t('flow.bots')}</h1>
+            {gateways.length > 0 && <p className="text-aux text-muted-foreground">{t('flow.from', { count: gateways.length })}</p>}
+          </div>
+          {onCreate && <Button type="button" variant="outline" size="sm" density="mobile" className="shrink-0" data-testid="mobile-bot-create-trigger" onClick={onCreate}>
+            <Plus size={14} aria-hidden="true" />{t('flow.newBot')}
+          </Button>}
+        </div>
+      )}
+      <div className="relative flex items-center gap-3">
+        {mobile && <Search size={16} className="pointer-events-none absolute left-3 text-muted-foreground" aria-hidden="true" />}
+        <Input density={density} className={mobile ? 'pl-9' : undefined} data-bot-gallery-search="true" aria-label={t('flow.search')}
           placeholder={t('flow.search')} value={query} onChange={event => setQuery(event.target.value)} />
-        {onCreate && <Button type="button" variant="outline" size="xs" density={density} className="shrink-0 whitespace-nowrap" data-testid="bot-create" onClick={onCreate}>
+        {!mobile && onCreate && <Button type="button" variant="outline" size="xs" density={density} className="shrink-0 whitespace-nowrap" data-testid="bot-create" onClick={onCreate}>
           <Plus size={14} aria-hidden="true" />{t('flow.newBot')}
         </Button>}
       </div>
@@ -81,7 +93,7 @@ export function BotGalleryView({
         <div data-bot-gateway-scope="true" className="flex overflow-x-auto scrollbar-thin">
           <SegmentedControl density={density} ariaLabel={t('bot.galleryAllGateways')} roleMode="radiogroup"
             value={filter} onChange={setScope}
-            options={[{ value: 'all', label: t('bot.galleryAllGateways') + ' · ' + entries.size, testId: 'bot-gw-tab-all' },
+            options={[{ value: 'all', label: t(mobile ? 'flow.all' : 'bot.galleryAllGateways') + ' · ' + entries.size, testId: 'bot-gw-tab-all' },
               ...gateways.map(gw => ({ value: gw.id, label: gw.name + ' · ' + Array.from(entries.values()).filter(row => row.gatewayId === gw.id).length, testId: 'bot-gw-tab-' + gw.id }))]} />
         </div>
       )}
@@ -119,19 +131,23 @@ export function BotGalleryView({
                     <span data-bot-avatar="true" className="size-10 aspect-square shrink-0 overflow-hidden rounded-full"
                       dangerouslySetInnerHTML={{ __html: renderBotAvatar(item.id, name, resolveBotAvatar(item.avatar, draft), '100%', 'circle') }} />
                     <span className="min-w-0">
-                      <span className="flex items-center gap-2">
+                      <span className="flux-directory-identity flex items-center gap-2">
                         <strong className="truncate font-medium">{name}</strong>
-                        {(draft?.isDefault ?? item.isDefault) && <small className="flux-directory-badge">{t('bot.defaultBadge')}</small>}
+                        {(draft?.isDefault ?? item.isDefault) && <small className="flux-directory-badge">{t(mobile ? 'flow.primary' : 'bot.defaultBadge')}</small>}
                         {dirty && <span aria-label={t('bot.unsavedDot')} className="size-2 rounded-full bg-warning" />}
                       </span>
+                      {mobile && <span data-bot-model={item.id} className="mt-1 block truncate text-caption text-muted-foreground" title={modelTitle}>{modelTitle}</span>}
                       {!mobile && name !== item.id && <span className="block truncate text-caption text-muted-foreground">{item.id}</span>}
                     </span>
                   </span>
-                  <span className="truncate text-aux text-muted-foreground" title={source}>{source}{offline && ' · ' + t('flow.wait')}</span>
-                  <span data-bot-model={item.id} className="flex min-w-0 items-center gap-2 text-aux text-secondary-foreground">
+                  <span className="flex min-w-0 items-center gap-1 text-aux text-muted-foreground" title={source}>
+                    {mobile && source && <Monitor size={14} aria-hidden="true" className="shrink-0" />}
+                    <span className="truncate">{source}{offline && ' · ' + t('flow.wait')}</span>
+                  </span>
+                  {!mobile && <span data-bot-model={item.id} className="flex min-w-0 items-center gap-2 text-aux text-secondary-foreground">
                     {model && <ModelVendorIcon modelId={model} size={16} />}
                     <span className="truncate" title={modelTitle}>{modelTitle}</span>
-                  </span>
+                  </span>}
                   <ChevronRight size={16} className="text-muted-foreground" />
                 </button>
               );

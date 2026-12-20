@@ -37,7 +37,18 @@
 
 .flux-flow-page,.flux-directory {display:flex; flex-direction:column; min-width:0; gap:20px; padding-block:12px 24px}
 .flux-directory {flex:1; min-height:0; gap:16px; padding-bottom:0; container-type:inline-size}
-.flux-directory[data-density=mobile] {padding-top:4px; gap:12px}
+.flux-directory[data-density=mobile] {padding-top:0; gap:12px}
+.flux-directory[data-density=mobile] button.flux-directory-line {
+  grid-template-columns:minmax(0,1fr) minmax(0,26%) 16px;
+  gap:8px; padding:16px 0; min-height:72px;
+}
+.flux-directory[data-density=mobile] .flux-directory-line > span:first-child {grid-column:auto;gap:8px}
+.flux-directory[data-density=mobile] .flux-directory-line > span:nth-child(2) {padding-left:0;justify-content:flex-end}
+.flux-directory[data-density=mobile] .flux-directory-line > svg {grid-row:auto}
+.flux-directory[data-density=mobile] .flux-directory-badge {font-size:var(--fs-micro);padding:0 4px}
+@container (max-width:320px) {
+  .flux-directory[data-density=mobile] .flux-directory-identity {flex-wrap:wrap;gap:4px}
+}
 .flux-flow-progress {appearance:none; width:100%; height:3px; border:0; border-radius:var(--radius-card); overflow:hidden; background:var(--border); accent-color:var(--primary)}
 .flux-flow-progress::-webkit-progress-bar {background:var(--border)}
 .flux-flow-progress::-webkit-progress-value {background:var(--primary)}
