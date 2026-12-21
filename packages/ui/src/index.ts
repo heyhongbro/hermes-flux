@@ -91,7 +91,12 @@ export {
   type ArtifactsCategoryFilter,
   type ArtifactsViewMode,
 } from './lib/inspectorViewHelpers.js';
-export * from './components/ContextMenu/ContextMenu.js';
+export {
+  ContextMenu,
+  type ContextMenuProps,
+  type ContextMenuFolderOption,
+  type ContextMenuViewProps,
+} from './components-react/ContextMenu.js';
 export * from './lib/globalTooltip.js';
 export * from './lib/autoHideScrollbars.js';
 export * from './lib/reasoningDepthScrubber.js';
@@ -237,7 +242,7 @@ export {
 export * from './components-react/learning/index.js';
 export * from './components-react/automation/index.js';
 export { ConfirmModal, type ConfirmModalProps } from './components-react/ConfirmModal.js';
-export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal } from './components-react/mount-shell-components.js';
+export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';
 

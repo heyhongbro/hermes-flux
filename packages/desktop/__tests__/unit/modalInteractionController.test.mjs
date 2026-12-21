@@ -470,52 +470,16 @@ test('ModalInteractionController 领域行为测试', async (t) => {
     assert.equal(escCtx.getState().sessionContextMenu, undefined);
     assert.equal(escCtrl.handleGlobalEscape(), false);
 
-    // 2. bindDomEvents ContextMenu 方向键与 Esc（ConfirmModal 焦点陷阱已迁入 React ConfirmModal）
-    const mockFocusCalls = [];
-    const makeBtn = (id) => ({
-      id,
-      focus: () => { mockFocusCalls.push(id); mockDoc.activeElement = btnMap[id]; },
-    });
-    const ctxItem0 = makeBtn('ctx-item-0');
-    const ctxItem1 = makeBtn('ctx-item-1');
-    ctxItem0.dataset = { action: 'rename' };
-    ctxItem1.dataset = { action: 'delete' };
-
-    const ctxBtns = [ctxItem0, ctxItem1];
-    const contextMenuEl = {
-      contains: (el) => ctxBtns.includes(el),
-      onkeydown: null,
-    };
-    const btnMap = {
-      'ctx-item-0': ctxItem0,
-      'ctx-item-1': ctxItem1,
-      'session-context-menu': contextMenuEl,
-    };
-    const mockDoc = {
-      activeElement: null,
-      getElementById: (id) => btnMap[id] || null,
-      querySelectorAll: (sel) => (sel === '#session-context-menu .ctx-item' ? ctxBtns : []),
-    };
-
+    // 2. React ContextMenu props 快照与动作/关闭回调透传（焦点陷阱与夹紧已迁入 React 组件）
     const domCtx = createMockDeps({
       sessionContextMenu: { x: 10, y: 20, targetType: 'session', targetId: 's1', targetName: 'S1' },
     });
     const domCtrl = createModalInteractionController(domCtx.deps);
-    domCtrl.bindDomEvents(mockDoc);
-
-    // ContextMenu 自动聚焦首项并支持 ArrowDown / ArrowUp / Home / End / Escape
-    assert.equal(mockFocusCalls.includes('ctx-item-0'), true);
-    mockDoc.activeElement = ctxItem0;
-    contextMenuEl.onkeydown({ key: 'ArrowDown', preventDefault: () => {} });
-    assert.equal(mockDoc.activeElement, ctxItem1);
-    contextMenuEl.onkeydown({ key: 'ArrowUp', preventDefault: () => {} });
-    assert.equal(mockDoc.activeElement, ctxItem0);
-    contextMenuEl.onkeydown({ key: 'End', preventDefault: () => {} });
-    assert.equal(mockDoc.activeElement, ctxItem1);
-    contextMenuEl.onkeydown({ key: 'Home', preventDefault: () => {} });
-    assert.equal(mockDoc.activeElement, ctxItem0);
-    contextMenuEl.onkeydown({ key: 'Escape', preventDefault: () => {}, stopPropagation: () => {} });
+    const menuProps = domCtrl.getContextMenuProps();
+    assert.equal(menuProps.menu?.targetId, 's1');
+    menuProps.onClose?.();
     assert.equal(domCtx.getState().sessionContextMenu, undefined);
+    assert.equal(domCtrl.getContextMenuProps().menu, null);
 
     // handleGlobalEnter 在取消/关闭按钮聚焦时让位（返回 false），仅在非取消按钮时触发确认
     const enterCtx = createMockDeps({
@@ -583,23 +547,13 @@ test('ModalInteractionController 领域行为测试', async (t) => {
     assert.equal(promptState.getState().confirmModal, undefined);
     assert.equal(promptCtrl.getConfirmModalProps().isOpen, false);
 
-    // 3. 右键菜单超出视口右下边缘时自动向内夹紧
-    const clampCtx = createMockDeps({});
-    const clampCtrl = createModalInteractionController(clampCtx.deps);
-    const clampMenuEl = {
-      style: { left: '950px', top: '760px' },
-      contains: () => false,
-      getBoundingClientRect: () => ({ width: 200, height: 180 }),
-      onkeydown: null,
-    };
-    const clampDoc = {
-      defaultView: { innerWidth: 1000, innerHeight: 800 },
-      activeElement: null,
-      getElementById: (id) => (id === 'session-context-menu' ? clampMenuEl : null),
-      querySelectorAll: () => [],
-    };
-    clampCtrl.bindDomEvents(clampDoc);
-    assert.equal(clampMenuEl.style.left, '792px');
-    assert.equal(clampMenuEl.style.top, '612px');
+    // 3. ContextMenu onSelectAction 通过 getContextMenuProps 分发动作并清空菜单状态
+    const actionCtx = createMockDeps({
+      sessionContextMenu: { x: 950, y: 760, targetType: 'session', targetId: 's-act', targetName: 'S' },
+    });
+    const actionCtrl = createModalInteractionController(actionCtx.deps);
+    actionCtrl.getContextMenuProps().onSelectAction?.('pin');
+    assert.equal(actionCtx.getState().sessionContextMenu, undefined);
+    assert.deepEqual(actionCtx.calls.pinSession, ['s-act']);
   });
 });

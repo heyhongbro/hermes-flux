@@ -147,7 +147,7 @@ test('connection feedback follows the active locale, including an already open l
 });
 
 test('retired templates cannot ship beside their React replacements', () => {
-  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal"];
+  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal","ContextMenu/ContextMenu"];
   const entry = fs.readFileSync(path.join(root, 'packages/ui/src/index.ts'), 'utf8');
   for (const file of files) {
     assert.ok(!entry.includes('components/' + file + '.js'), file);

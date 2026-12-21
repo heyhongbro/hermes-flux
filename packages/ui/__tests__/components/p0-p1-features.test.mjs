@@ -7,7 +7,7 @@ import { LeftRail } from '../../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
 import { NewChatDialog } from '../../dist/components-react/NewChatDialog.js';
 import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
-import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
+import { renderContextMenuHtml as renderContextMenu } from '../../dist/components-react/contextMenuStaticRender.js';
 import { BotManagerView } from '../../dist/components-react/settings/BotManagerView.js';
 
 /** 左轨 React 岛的测试渲染入口，统一使用 GroupedLeftRail。 */

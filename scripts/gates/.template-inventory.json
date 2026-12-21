@@ -9,9 +9,6 @@
     "packages/ui/src/components/Bot/BotProfileCard.ts": [
       "renderBotProfileCard"
     ],
-    "packages/ui/src/components/ContextMenu/ContextMenu.ts": [
-      "renderContextMenu"
-    ],
     "packages/ui/src/components/Group/GroupPromotionDialog.ts": [
       "renderGroupPromotionDialog"
     ],

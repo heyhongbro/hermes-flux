@@ -23,9 +23,10 @@
 import {
   type ConfirmModalProps,
   type ContextMenuProps,
+  type ContextMenuViewProps,
   type I18nKey,
   mountConfirmModal,
-  renderContextMenu,
+  mountContextMenu,
 } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 
@@ -91,6 +92,8 @@ export class ModalInteractionController {
   private boundDoc: Document | null = null;
   private confirmModalHost: HTMLElement | null = null;
   private updateReactConfirmModal: (() => void) | null = null;
+  private contextMenuHost: HTMLElement | null = null;
+  private updateReactContextMenu: (() => void) | null = null;
 
   constructor(private readonly deps: ModalInteractionDeps) {
     const state = this.deps.getState();
@@ -477,15 +480,22 @@ export class ModalInteractionController {
   }
 
   /**
-   * 生成右键上下文菜单的完整 HTML 模板
+   * 构造传给 React `ContextMenu` 的受控属性快照。
    */
-  public renderContextMenuHtml(): string {
+  public getContextMenuProps(): ContextMenuViewProps {
     const state = this.deps.getState();
-    return renderContextMenu(state.sessionContextMenu);
+    return {
+      menu: state.sessionContextMenu ?? null,
+      onSelectAction: (action) => this.handleContextMenuAction(action),
+      onClose: () => {
+        this.deps.commitState({ sessionContextMenu: undefined });
+        this.deps.requestRender();
+      },
+    };
   }
 
   /**
-   * 局部增量同步弹窗与右键菜单 DOM 子树（ConfirmModal 已收编至 React #react-confirm-modal-host，新建会话已收编至 #react-newchat-host）
+   * 局部增量同步弹窗与右键菜单 DOM 子树（ConfirmModal 已收编至 React #react-confirm-modal-host，ContextMenu 已收编至 #react-context-menu-host，新建会话已收编至 #react-newchat-host）
    */
   public updateModals(root: HTMLElement): void {
     if (typeof document === 'undefined') return;
@@ -513,81 +523,36 @@ export class ModalInteractionController {
       }
     }
 
-    // 3. Context Menu
-    const existingMenu = document.getElementById('session-context-menu');
-    const nextMenuHtml = this.renderContextMenuHtml();
-    if (existingMenu) {
-      if (nextMenuHtml) existingMenu.outerHTML = nextMenuHtml;
-      else existingMenu.remove();
-    } else if (nextMenuHtml) {
-      root.insertAdjacentHTML('beforeend', nextMenuHtml);
+    // 2. Context Menu (React persistent host)
+    let menuHost = document.getElementById('react-context-menu-host');
+    if (!menuHost && state.sessionContextMenu) {
+      menuHost = document.createElement('div');
+      menuHost.id = 'react-context-menu-host';
+      menuHost.setAttribute('data-flux-island', '');
+      menuHost.style.display = 'contents';
+      root.appendChild(menuHost);
+    }
+    if (this.contextMenuHost && (!menuHost || this.contextMenuHost !== menuHost || !this.contextMenuHost.isConnected)) {
+      this.updateReactContextMenu = null;
+      this.contextMenuHost = null;
+    }
+    if (menuHost && menuHost.isConnected) {
+      if (!this.updateReactContextMenu || this.contextMenuHost !== menuHost) {
+        this.updateReactContextMenu = mountContextMenu(menuHost, () => this.getContextMenuProps());
+        this.contextMenuHost = menuHost;
+      } else {
+        this.updateReactContextMenu();
+      }
     }
   }
 
   /**
-   * 绑定右键菜单与快速删除 DOM 事件（ConfirmModal 事件与焦点陷阱由 React 组件托管）
+   * 绑定快速删除按钮 DOM 事件（ConfirmModal 与 ContextMenu 事件、夹紧与焦点管理由 React 组件托管）
    */
   public bindDomEvents(doc: Document = document): void {
     this.boundDoc = doc;
 
-    // 4. 右键菜单动作委托与键盘方向键导航
-    const contextMenuEl = doc.getElementById('session-context-menu');
-    const contextMenuItems = Array.from(doc.querySelectorAll<HTMLElement>('#session-context-menu .ctx-item'));
-    contextMenuItems.forEach((el) => {
-      el.onclick = (e) => {
-        e.stopPropagation();
-        const action = el.dataset.action;
-        if (action) {
-          this.handleContextMenuAction(action);
-        }
-      };
-    });
-    if (contextMenuEl) {
-      const win = doc.defaultView;
-      if (win && typeof contextMenuEl.getBoundingClientRect === 'function') {
-        const rect = contextMenuEl.getBoundingClientRect();
-        const rawLeft = Number.parseFloat(contextMenuEl.style.left || '');
-        const rawTop = Number.parseFloat(contextMenuEl.style.top || '');
-        if (win.innerWidth > 0 && rect.width > 0 && Number.isFinite(rawLeft)) {
-          const maxLeft = Math.max(8, win.innerWidth - rect.width - 8);
-          contextMenuEl.style.left = `${Math.round(Math.min(Math.max(8, rawLeft), maxLeft))}px`;
-        }
-        if (win.innerHeight > 0 && rect.height > 0 && Number.isFinite(rawTop)) {
-          const maxTop = Math.max(8, win.innerHeight - rect.height - 8);
-          contextMenuEl.style.top = `${Math.round(Math.min(Math.max(8, rawTop), maxTop))}px`;
-        }
-      }
-      if (contextMenuItems.length > 0 && !contextMenuEl.contains(doc.activeElement)) {
-        contextMenuItems[0].focus({ preventScroll: true });
-      }
-      contextMenuEl.onkeydown = (e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.deps.commitState({ sessionContextMenu: undefined });
-          this.deps.requestRender();
-          return;
-        }
-        if (contextMenuItems.length === 0) return;
-        const currentIndex = contextMenuItems.indexOf(doc.activeElement as HTMLElement);
-        let nextIndex = -1;
-        if (e.key === 'ArrowDown') {
-          nextIndex = currentIndex >= 0 ? (currentIndex + 1) % contextMenuItems.length : 0;
-        } else if (e.key === 'ArrowUp') {
-          nextIndex = currentIndex > 0 ? currentIndex - 1 : contextMenuItems.length - 1;
-        } else if (e.key === 'Home') {
-          nextIndex = 0;
-        } else if (e.key === 'End') {
-          nextIndex = contextMenuItems.length - 1;
-        }
-        if (nextIndex >= 0) {
-          e.preventDefault();
-          contextMenuItems[nextIndex].focus({ preventScroll: true });
-        }
-      };
-    }
-
-    // 5. 快速删除按钮
+    // 快速删除按钮
     doc.querySelectorAll('.btn-delete-session').forEach((btn) => {
       const el = btn as HTMLElement;
       el.onclick = (e) => {

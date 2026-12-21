@@ -10,6 +10,7 @@ import type { RightPodActions, RightPodSnapshot } from './status/types.js';
 import { InteractivePromptHost, type InteractivePromptHostProps } from './interactive/InteractivePromptHost.js';
 import { BackgroundPromptTopPill, type BackgroundPromptTopPillProps } from './interactive/BackgroundPromptTopPill.js';
 import { ConfirmModal, type ConfirmModalProps } from './ConfirmModal.js';
+import { ContextMenu, type ContextMenuViewProps } from './ContextMenu.js';
 
 export type { RightPodActions, RightPodSnapshot };
 export type InteractivePromptHostSnapshot = InteractivePromptHostProps;
@@ -123,6 +124,17 @@ export function mountConfirmModal(
   createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
 ): () => void {
   const render = (): React.ReactElement => <ConfirmModal {...getProps()} />;
+  const update = createUpdater(host, render(), createRootForHost);
+  return () => update(render());
+}
+
+/** 全局右键上下文菜单持久挂载桥（仅挂载 #react-context-menu-host）。 */
+export function mountContextMenu(
+  host: HTMLElement,
+  getProps: () => ContextMenuViewProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <ContextMenu {...getProps()} />;
   const update = createUpdater(host, render(), createRootForHost);
   return () => update(render());
 }

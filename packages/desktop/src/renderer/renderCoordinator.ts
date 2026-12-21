@@ -1099,7 +1099,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
         <div id="react-newchat-host" data-flux-island style="display: contents;"></div>
 
-        ${deps.modalInteractionController.renderContextMenuHtml()}
+        <div id="react-context-menu-host" data-flux-island="" style="display: contents;"></div>
 
         <div id="react-confirm-modal-host" data-flux-island="" style="display: contents;"></div>
       `;
