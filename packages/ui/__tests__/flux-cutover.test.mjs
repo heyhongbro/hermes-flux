@@ -147,7 +147,7 @@ test('connection feedback follows the active locale, including an already open l
 });
 
 test('retired templates cannot ship beside their React replacements', () => {
-  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar"];
+  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal"];
   const entry = fs.readFileSync(path.join(root, 'packages/ui/src/index.ts'), 'utf8');
   for (const file of files) {
     assert.ok(!entry.includes('components/' + file + '.js'), file);
@@ -167,16 +167,18 @@ test('retired templates cannot ship beside their React replacements', () => {
 });
 
 test('static islands use the shared input and confirmation button contracts', async () => {
-  const { renderConfirmModal } = await import('../dist/components/Modal/ConfirmModal.js');
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { ConfirmModal } = await import('../dist/components-react/ConfirmModal.js');
   for (const isDanger of [true, false]) {
-    const html = renderConfirmModal({ isOpen: true, isDanger, inputLabel: 'A < B', inputDefaultValue: '"><script>' });
+    const html = renderToStaticMarkup(createElement(ConfirmModal, { isOpen: true, title: '', message: '', isDanger, inputLabel: 'A < B', inputDefaultValue: '"><script>' }));
     assert.equal((html.match(/<button[^>]*min-h-11/g) ?? []).length, 3);
     assert.match(html, /<input[^>]*min-h-11/);
     assert.match(html, /aria-label="A &lt; B"/);
     assert.doesNotMatch(html, /<script>/);
     assert.ok(html.includes(isDanger ? 'btn-tint-destructive' : 'btn-tint-primary'));
   }
-  for (const file of ['Modal/ConfirmModal', 'InspectionPod/InspectionPod', 'MiddlePod/MiddlePod']) {
+  for (const file of ['InspectionPod/InspectionPod', 'MiddlePod/MiddlePod']) {
     const code = fs.readFileSync(path.join(root, 'packages/ui/src/components', file + '.ts'), 'utf8');
     assert.doesNotMatch(code, /<input\b|<select\b|font-size:\s*\d+(?:\.\d+)?px/);
   }

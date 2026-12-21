@@ -47,7 +47,7 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
       getElementById: () => null,
       querySelector: () => null,
       querySelectorAll: () => [],
-      createElement: () => ({ style: {} }),
+      createElement: () => ({ style: {}, setAttribute() {}, dataset: {}, isConnected: false }),
       documentElement: { style: { setProperty: () => {} }, dataset: {} },
     };
   }
@@ -131,6 +131,7 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
       getAttribute: () => null,
       removeAttribute() {},
       insertAdjacentHTML() {},
+      appendChild() {},
       querySelector: (sel) => (sel === '.flux-body-container' ? rootStub : null),
       querySelectorAll: () => [],
       getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }),
@@ -422,9 +423,12 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
         for (let i = 0; i < 4; i++) await Promise.resolve();
         assert.equal(globalThis.window.__fluxState.isStreaming, true);
         deleteSessionBtnStub.onclick({ stopPropagation() {} });
-        assert.equal(typeof confirmOkBtnStub.onclick, 'function');
+        assert.ok(globalThis.window.__fluxState.confirmModal, '点击删除应打开 React ConfirmModal 状态');
+        assert.equal(confirmOkBtnStub.onclick, null, 'ConfirmModal 已迁移至 React，不再由控制器绑定裸 DOM onclick');
+        const pendingConfirm = globalThis.window.__fluxState.confirmModal;
+        globalThis.window.__fluxState.confirmModal = undefined;
         globalThis.window.__fluxState.profileName = '';
-        confirmOkBtnStub.onclick({ stopPropagation() {} });
+        pendingConfirm.onConfirm?.();
         for (let i = 0; i < 32; i++) await Promise.resolve();
         assert.equal(globalThis.window.__fluxState.isStreaming, false);
         globalThis.document.getElementById = prevInnerGetById;

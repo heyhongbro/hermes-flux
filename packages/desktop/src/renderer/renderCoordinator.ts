@@ -1101,7 +1101,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
         ${deps.modalInteractionController.renderContextMenuHtml()}
 
-        ${deps.modalInteractionController.renderConfirmModalHtml()}
+        <div id="react-confirm-modal-host" data-flux-island="" style="display: contents;"></div>
       `;
 
       root.innerHTML = html;
@@ -1112,6 +1112,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         armedPostRenderPin = armPostRenderPinAnchor();
       }
       mountReactShellComponents();
+      deps.modalInteractionController.updateModals(root);
       deps.syncReactInputDock?.(preserveShell, { hasDraft: Boolean(draftText.trim()) });
       lastInspectorCollapsed = state.inspectorCollapsed;
       if (!state.inspectorCollapsed) {

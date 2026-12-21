@@ -9,6 +9,7 @@ import { RightPodRoot } from './status/RightPodRoot.js';
 import type { RightPodActions, RightPodSnapshot } from './status/types.js';
 import { InteractivePromptHost, type InteractivePromptHostProps } from './interactive/InteractivePromptHost.js';
 import { BackgroundPromptTopPill, type BackgroundPromptTopPillProps } from './interactive/BackgroundPromptTopPill.js';
+import { ConfirmModal, type ConfirmModalProps } from './ConfirmModal.js';
 
 export type { RightPodActions, RightPodSnapshot };
 export type InteractivePromptHostSnapshot = InteractivePromptHostProps;
@@ -111,6 +112,17 @@ export function mountInteractiveTopPill(
   createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
 ): () => void {
   const render = (): React.ReactElement => <BackgroundPromptTopPill {...getSnapshot()} />;
+  const update = createUpdater(host, render(), createRootForHost);
+  return () => update(render());
+}
+
+/** 全局二次确认 / 输入弹窗持久挂载桥（仅挂载 #react-confirm-modal-host）。 */
+export function mountConfirmModal(
+  host: HTMLElement,
+  getProps: () => ConfirmModalProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <ConfirmModal {...getProps()} />;
   const update = createUpdater(host, render(), createRootForHost);
   return () => update(render());
 }

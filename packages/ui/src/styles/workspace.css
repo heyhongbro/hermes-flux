@@ -221,3 +221,10 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 }
 .m-shell #conversation-stream .md-codeblock__copy { min-height: 44px; }
 .m-shell #conversation-stream .md-codeblock .md-pre { padding: 44px 12px 12px; }
+.flux-confirm-modal-overlay {
+  z-index: 2500;
+  animation: flux-fade-in var(--duration-enter) cubic-bezier(0.16, 1, 0.3, 1);
+}
+.flux-confirm-modal-card {
+  max-width: 420px;
+}

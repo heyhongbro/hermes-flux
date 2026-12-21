@@ -41,9 +41,6 @@
     "packages/ui/src/components/MiddlePod/WorkerDelegationCard.ts": [
       "renderWorkerDelegationCard"
     ],
-    "packages/ui/src/components/Modal/ConfirmModal.ts": [
-      "renderConfirmModal"
-    ],
     "packages/ui/src/components/Project/ProjectTreeViewer.ts": [
       "renderProjectTreeViewer"
     ],

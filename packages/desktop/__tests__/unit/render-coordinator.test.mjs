@@ -51,7 +51,6 @@ test('RenderCoordinator - 渲染装配与协调管线领域纯行为测试', asy
     const modalInteractionController = {
       renderTaskModalHtml: () => '<!-- task modal -->',
       renderContextMenuHtml: () => '<!-- context menu -->',
-      renderConfirmModalHtml: () => '<!-- confirm modal -->',
       updateModals: () => {},
     };
 
