@@ -700,6 +700,12 @@ export function GatewayManageSubpage({
       showErrorStrip;
     const actionButtons = (
       <div className="flex flex-wrap items-center gap-3">
+        {!hasRelay && cloudSignedIn ? (
+          <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-bind-btn" onClick={handleTriggerBindRelay}>
+            <Cloud size={12} aria-hidden="true" />
+            <span>{t('settings.gatewayMobileRelayGuideStep2BindCta')}</span>
+          </Button>
+        ) : null}
         <Button density={density} type="button" variant="outline" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-check-btn" onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}>
           <RefreshCw size={12} className={pu.phase === 'checking' ? 'animate-spin' : undefined} aria-hidden="true" />
           <span>{pu.phase === 'checking' ? t('settings.pluginUpdateStatusChecking') : t('settings.pluginUpdateBtnCheck')}</span>
@@ -855,7 +861,14 @@ export function GatewayManageSubpage({
           savedNotice={savedNotice}
           renameOpen={renameOpen}
           showInlineRenameFallback={!onRenameActionChange}
-          pluginSummaryLabel={pluginSummary?.currentLabel ?? (hasRelay ? '—' : t('settings.gatewayMobilePluginUnbound'))}
+          pluginSummaryLabel={
+            pluginSummary?.currentLabel ??
+            (hasRelay
+              ? '—'
+              : gateway.pluginUpdate?.installed === false
+                ? t('settings.gatewayMobilePluginNotInstalled')
+                : t('settings.gatewayMobilePluginUnbound'))
+          }
           pluginInlineSlot={pluginSummary?.mobileInlineSlot ?? null}
           pluginSheetStatusBadge={pluginSummary?.mobileBadge ?? null}
           pluginChecking={Boolean(pluginSummary?.pluginBusy)}
@@ -1147,7 +1160,60 @@ export function GatewayManageSubpage({
       {!mobileSheet && !addressesOpen && <>
       {pluginSummary ? (
         <GatewayPluginSection summary={pluginSummary} hideBackHeader={hideBackHeader} />
-      ) : null}
+      ) : (
+        <GatewayPluginSection
+          hideBackHeader={hideBackHeader}
+          titleKey="settings.gatewayMobilePluginRow"
+          hintKey="settings.gatewayBindRelayCtaDesc"
+          summary={{
+            currentLabel: t('settings.gatewayMobilePluginNotInstalled'),
+            versionHint: hasRelay
+              ? t('settings.gatewayMobilePluginUnbound')
+              : t('settings.gatewayMobilePluginNotInstalled'),
+            badgeVariant: 'outline',
+            statusText: t('settings.gatewayMobilePluginNotInstalled'),
+            pluginBusy: false,
+            actionButtons: (
+              <div className="flex flex-wrap items-center gap-2">
+                {!cloudSignedIn && onOpenCloudLogin ? (
+                  <Button
+                    density={density}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    className="hf-press"
+                    data-testid="gateway-plugin-login-btn"
+                    onClick={onOpenCloudLogin}
+                  >
+                    <Cloud size={12} aria-hidden="true" />
+                    <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
+                  </Button>
+                ) : (
+                  <Button
+                    density={density}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    className="hf-press"
+                    data-testid="gateway-plugin-install-btn"
+                    onClick={handleTriggerBindRelay}
+                  >
+                    <Cloud size={12} aria-hidden="true" />
+                    <span>
+                      {directInstallEligibility.eligible
+                        ? t('settings.gatewayMobileRelayGuideStep2Cta')
+                        : t('settings.directInstallManualBtn')}
+                    </span>
+                  </Button>
+                )}
+              </div>
+            ),
+            stripNode: null,
+            mobileBadge: null,
+            mobileInlineSlot: null,
+          }}
+        />
+      )}
 
       {/* Credentials */}
       <section className="flex flex-col gap-3 border-t border-border-subtle pt-4">

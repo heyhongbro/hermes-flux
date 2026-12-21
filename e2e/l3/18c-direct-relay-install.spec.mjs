@@ -131,6 +131,7 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
 
       await expect(page.getByTestId('gateway-desktop-route-section')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('gateway-desktop-addresses-section')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-settings-anchor="gateway-plugin-update"]')).toBeVisible({ timeout: 10_000 });
       await assertNoHorizontalOverflow(page, 'desktop direct gateway manage');
 
       await page.getByTestId('gateway-manage-bind-relay-btn').click();
@@ -191,6 +192,11 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
       await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
       await page.getByTestId('gateway-manage-route-policy-row').click();
       await expect(page.getByTestId('gateway-mobile-route-picker-sheet')).toBeVisible({ timeout: 10_000 });
+      const sheetBox = await page.getByTestId('gateway-mobile-route-picker-sheet').boundingBox();
+      expect(sheetBox).not.toBeNull();
+      expect(sheetBox.x).toBeLessThanOrEqual(1);
+      expect(sheetBox.width).toBeGreaterThanOrEqual(388);
+      expect(sheetBox.y + sheetBox.height).toBeGreaterThanOrEqual(842);
       await page.getByTestId('gateway-route-opt-relay-only').click();
       await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
       await assertNoHorizontalOverflow(page, 'mobile direct install sheet');

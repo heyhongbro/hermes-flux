@@ -772,7 +772,7 @@ export function GatewaySettingsPanel({
               <Button
                 density={density}
                 type="button"
-                variant={isMobileShell ? 'link' : 'outline'}
+                variant="outline"
                 size="xs"
                 className="hf-press"
                 onClick={handleOpenAdd}
@@ -806,7 +806,7 @@ export function GatewaySettingsPanel({
                         density="mobile"
                         type="button"
                         variant="outline"
-                        size="xs"
+                        size="default"
                         className="hf-press"
                         disabled={Boolean(relayAccount?.busy)}
                         onClick={() => void actions.onRelayReauthorizeDevice?.()}
@@ -826,7 +826,7 @@ export function GatewaySettingsPanel({
                       density="mobile"
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="default"
                       className="hf-press"
                       onClick={() => setReauthTarget(item)}
                       data-testid={`gateway-reauth-btn-${item.id}`}
@@ -842,7 +842,7 @@ export function GatewaySettingsPanel({
                       density="mobile"
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="default"
                       className="hf-press"
                       disabled={isReconnecting}
                       aria-busy={isReconnecting || undefined}

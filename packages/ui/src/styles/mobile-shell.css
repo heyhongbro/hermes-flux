@@ -3448,16 +3448,6 @@
   padding-right: 6px;
 }
 
-.m-settings-projects .m-bot-action-pill {
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
-  background: transparent;
-  border: 1px solid var(--border);
-  box-shadow: none;
-  color: var(--foreground);
-}
-
 .m-shell .m-settings-scope-bar {
   padding: 6px 0 8px;
 }

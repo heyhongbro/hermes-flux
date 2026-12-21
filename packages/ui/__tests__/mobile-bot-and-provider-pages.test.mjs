@@ -416,7 +416,7 @@ test('TC-L2-BOT-01 · McpAddDialog 全屏子页模式、事件序、Preset/Custo
   directMount.rerender();
   assert.ok(textContent(directMount.tree).includes('Catalog error'));
   const retryBtn = findAll(directMount.tree, (n) => n.type === 'button' && textContent(n).includes(t('bot.retry')))[0];
-  assert.ok(retryBtn && String(retryBtn.props.className ?? '').includes('min-h-11'));
+  assert.ok(retryBtn && /min-h-11|after:-inset-y-2/.test(String(retryBtn.props.className ?? '')));
   catalogDef = createDeferred();
   retryBtn.props.onClick();
   catalogDef.resolve({ ok: true, items: [] });
@@ -770,7 +770,7 @@ test('TC-L2-BOT-03 · SkillInstallDialog 全屏页、翻页、seqRef 竞态防�
 
   // 点击下一页翻页
   const nextBtn = findAll(directMount.tree, (n) => n.type === 'button' && textContent(n).includes(t('bot.skillHubNext')))[0];
-  assert.ok(nextBtn && String(nextBtn.props.className).includes('min-h-11'));
+  assert.ok(nextBtn && /min-h-11|after:-inset-y-2/.test(String(nextBtn.props.className)));
   nextBtn.props.onClick();
   searchDeferreds[2].d.resolve({
     ok: true,
@@ -925,7 +925,7 @@ test('TC-L2-BOT-04 · SkillDetailDialog 全屏页、徽章/关联跳转/报错�
   assert.ok(detailText.includes('tag-a') && detailText.includes('devtools') && detailText.includes('official'));
   assert.equal(detailText.includes('STALE'), false);
   const relBtn = findAll(directMount.tree, (n) => n.type === 'button' && textContent(n).includes('other-skill'))[0];
-  assert.ok(relBtn && String(relBtn.props.className).includes('min-h-11'));
+  assert.ok(relBtn && /min-h-11|after:-inset-y-2/.test(String(relBtn.props.className)));
   relBtn.props.onClick();
   assert.deepEqual(relatedClicks, ['skill:other']);
   directMount.unmount();

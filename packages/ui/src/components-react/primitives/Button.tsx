@@ -40,6 +40,28 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
       mobile: 'min-h-11 min-w-11',
     },
   },
+  compoundVariants: [
+    {
+      density: 'mobile',
+      size: 'sm',
+      className: 'relative h-8 min-h-8 min-w-8 px-3 text-aux after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
+    },
+    {
+      density: 'mobile',
+      size: 'xs',
+      className: 'relative h-7 min-h-7 min-w-7 px-2 text-aux after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
+    },
+    {
+      density: 'mobile',
+      size: 'icon-sm',
+      className: 'relative size-8 min-h-8 min-w-8 after:absolute after:-inset-2 after:content-[""]',
+    },
+    {
+      density: 'mobile',
+      size: 'icon-xs',
+      className: 'relative size-7 min-h-7 min-w-7 after:absolute after:-inset-2 after:content-[""]',
+    },
+  ],
   defaultVariants: { variant: 'default', size: 'default', density: 'desktop' },
 });
 

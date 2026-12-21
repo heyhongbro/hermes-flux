@@ -143,6 +143,78 @@ function isRestartFailurePayload(res: RestartStatusPayload | null): boolean {
   );
 }
 
+function isPluginAlreadyExistsError(text?: string | null): boolean {
+  if (!text) return false;
+  return /already\s+exists|already\s+installed/i.test(text);
+}
+
+function isInstallTimeoutError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /timeout|timed\s+out|etimedout|abort/i.test(msg);
+}
+
+interface ListedPluginEntry {
+  readonly name?: string;
+  readonly id?: string;
+  readonly slug?: string;
+  readonly enabled?: boolean;
+  readonly disabled?: boolean;
+  readonly status?: string;
+}
+
+interface PluginsManageListPayload {
+  readonly plugins?: readonly ListedPluginEntry[];
+  readonly items?: readonly ListedPluginEntry[];
+}
+
+async function probeInstalledPluginViaList(
+  client: PluginUpdateRpcClient,
+): Promise<{ installed: boolean; disabled: boolean } | null> {
+  try {
+    const res = await client.request<PluginsManageListPayload | readonly ListedPluginEntry[]>(
+      'plugins.manage',
+      { action: 'list' },
+      15_000,
+    );
+    let list: readonly ListedPluginEntry[] = [];
+    if (Array.isArray(res)) {
+      list = res;
+    } else if (res && typeof res === 'object') {
+      const payload = res as PluginsManageListPayload;
+      list = payload.plugins ?? payload.items ?? [];
+    }
+    const hit = list.find((item: ListedPluginEntry) => {
+      if (!item || typeof item !== 'object') return false;
+      const key = String(item.name ?? item.id ?? item.slug ?? '').trim().toLowerCase();
+      return key === RELAY_PLUGIN_NAME;
+    });
+    if (!hit) return { installed: false, disabled: false };
+    const statusLower = String(hit.status ?? '').toLowerCase();
+    const disabled = hit.enabled === false || hit.disabled === true || statusLower === 'disabled';
+    return { installed: true, disabled };
+  // gate-degrade: older gateways may not support plugins.manage list action during pre-check or timeout recovery
+  } catch {
+    return null;
+  }
+}
+
+async function ensurePluginEnabledForInstall(
+  client: PluginUpdateRpcClient,
+  alreadyEnabledKnown: boolean,
+): Promise<void> {
+  if (alreadyEnabledKnown) return;
+  try {
+    await client.request<PluginsManageInstallPayload>(
+      'plugins.manage',
+      { action: 'toggle', name: RELAY_PLUGIN_NAME, enable: true },
+      PLUGIN_MANAGE_TIMEOUT_MS,
+    );
+  // gate-degrade: toggle enable is best-effort after already-installed detection; /status probe below verifies activation
+  } catch {
+    // ignore benign already-enabled or unsupported toggle errors
+  }
+}
+
 function isDirectEndpoint(ep: GatewayEndpointConfig): boolean {
   return Boolean(ep.url?.trim() && !isRelaySyntheticUrl(ep.url));
 }
@@ -373,6 +445,20 @@ export function createGatewayRelayInstallService(
       if (!client) {
         return fail('install', 'NO_CLIENT', deps.t('settings.notConnected'));
       }
+
+      const recoverAsAlreadyInstalled = async (
+        reasonLog: string,
+        alreadyEnabledKnown: boolean,
+      ): Promise<void> => {
+        current = setState(key, {
+          ...current,
+          technicalLog: appendLog(current.technicalLog, reasonLog),
+          updatedAtMs: nowFn(),
+        });
+        await ensurePluginEnabledForInstall(client, alreadyEnabledKnown);
+        installRes = { ok: true, restart_required: false };
+      };
+
       try {
         if (pluginUpdate?.installed && pluginUpdate.pluginStatus === 'disabled') {
           current = setState(key, {
@@ -390,57 +476,106 @@ export function createGatewayRelayInstallService(
           }
           installRes = toggleRes ?? { ok: true, restart_required: true };
         } else {
-          let inspectedSha = current.inspectedSha ?? undefined;
-          let inspectedCapHash = current.inspectedCapabilityHash ?? undefined;
-          if (!inspectedSha) {
-            current = setState(key, {
-              ...current,
-              technicalLog: appendLog(current.technicalLog, `plugins.manage inspect ${RELAY_PLUGIN_REPO_URL}`),
-              updatedAtMs: nowFn(),
-            });
-            const inspectRes = await client.request<PluginsManageInspectPayload>(
-              'plugins.manage',
-              { action: 'inspect', repo: RELAY_PLUGIN_REPO_URL },
-              PLUGIN_MANAGE_TIMEOUT_MS,
+          // Pre-check: if the plugin is already installed (e.g. previous install timed out after succeeding),
+          // skip inspect/install and proceed directly to enable + /status probe + enroll.
+          const preListed = await probeInstalledPluginViaList(client);
+          if (preListed?.installed) {
+            await recoverAsAlreadyInstalled(
+              `plugin already installed on gateway (disabled=${preListed.disabled}); skipping install and continuing`,
+              !preListed.disabled,
             );
-            if (inspectRes?.ok === false) {
-              return fail('install', 'INSPECT_FAILED', inspectRes.error || deps.t('settings.directInstallErrorGeneric'));
+          } else {
+            let inspectedSha = current.inspectedSha ?? undefined;
+            let inspectedCapHash = current.inspectedCapabilityHash ?? undefined;
+            if (!inspectedSha) {
+              current = setState(key, {
+                ...current,
+                technicalLog: appendLog(current.technicalLog, `plugins.manage inspect ${RELAY_PLUGIN_REPO_URL}`),
+                updatedAtMs: nowFn(),
+              });
+              const inspectRes = await client.request<PluginsManageInspectPayload>(
+                'plugins.manage',
+                { action: 'inspect', repo: RELAY_PLUGIN_REPO_URL },
+                PLUGIN_MANAGE_TIMEOUT_MS,
+              );
+              if (inspectRes?.ok === false) {
+                return fail('install', 'INSPECT_FAILED', inspectRes.error || deps.t('settings.directInstallErrorGeneric'));
+              }
+              inspectedSha = (inspectRes?.sha || inspectRes?.commit || '').trim() || undefined;
+              inspectedCapHash = (inspectRes?.capability_hash || '').trim() || undefined;
+              current = setState(key, {
+                ...current,
+                inspectedSha: inspectedSha ?? null,
+                inspectedCapabilityHash: inspectedCapHash ?? null,
+                technicalLog: appendLog(current.technicalLog, `inspect ok sha=${inspectedSha ?? 'none'}`),
+                updatedAtMs: nowFn(),
+              });
             }
-            inspectedSha = (inspectRes?.sha || inspectRes?.commit || '').trim() || undefined;
-            inspectedCapHash = (inspectRes?.capability_hash || '').trim() || undefined;
+
+            const consentSha = prevEntry?.state.consent?.sha || inspectedSha;
+            const consentHash = prevEntry?.state.consent?.hash || inspectedCapHash;
+            const capabilityConsent =
+              opts?.acceptCapabilities && consentSha
+                ? { sha: consentSha, ...(consentHash ? { hash: consentHash } : {}) }
+                : undefined;
+
             current = setState(key, {
               ...current,
-              inspectedSha: inspectedSha ?? null,
-              inspectedCapabilityHash: inspectedCapHash ?? null,
-              technicalLog: appendLog(current.technicalLog, `inspect ok sha=${inspectedSha ?? 'none'}`),
+              technicalLog: appendLog(current.technicalLog, 'plugins.manage install enable=true'),
               updatedAtMs: nowFn(),
             });
+            try {
+              installRes = await client.request<PluginsManageInstallPayload>(
+                'plugins.manage',
+                {
+                  action: 'install',
+                  repo: RELAY_PLUGIN_REPO_URL,
+                  enable: true,
+                  ...(inspectedSha ? { inspected_sha: inspectedSha } : {}),
+                  ...(capabilityConsent ? { capability_consent: capabilityConsent } : {}),
+                  ...(opts?.force ? { force: true } : {}),
+                },
+                PLUGIN_MANAGE_TIMEOUT_MS,
+              );
+            } catch (installErr) {
+              const errMsg = installErr instanceof Error ? installErr.message : String(installErr ?? '');
+              if (isPluginAlreadyExistsError(errMsg)) {
+                await recoverAsAlreadyInstalled(
+                  'install reported plugin already exists; ensuring enabled and continuing',
+                  false,
+                );
+              } else if (isInstallTimeoutError(installErr)) {
+                const postListed = await probeInstalledPluginViaList(client);
+                let statusAlive = false;
+                if (!postListed?.installed) {
+                  try {
+                    await probeDashboardStatus(initialGw.id);
+                    statusAlive = true;
+                  // gate-degrade: fallback probe only checks whether plugin API already mounted despite timeout
+                  } catch {
+                    statusAlive = false;
+                  }
+                }
+                if (postListed?.installed || statusAlive) {
+                  await recoverAsAlreadyInstalled(
+                    'install timed out but plugin is present on gateway; continuing',
+                    postListed ? !postListed.disabled : statusAlive,
+                  );
+                } else {
+                  throw installErr;
+                }
+              } else {
+                throw installErr;
+              }
+            }
+
+            if (installRes?.ok === false && isPluginAlreadyExistsError(installRes.error)) {
+              await recoverAsAlreadyInstalled(
+                'install returned already exists; ensuring enabled and continuing',
+                false,
+              );
+            }
           }
-
-          const consentSha = prevEntry?.state.consent?.sha || inspectedSha;
-          const consentHash = prevEntry?.state.consent?.hash || inspectedCapHash;
-          const capabilityConsent =
-            opts?.acceptCapabilities && consentSha
-              ? { sha: consentSha, ...(consentHash ? { hash: consentHash } : {}) }
-              : undefined;
-
-          current = setState(key, {
-            ...current,
-            technicalLog: appendLog(current.technicalLog, 'plugins.manage install enable=true'),
-            updatedAtMs: nowFn(),
-          });
-          installRes = await client.request<PluginsManageInstallPayload>(
-            'plugins.manage',
-            {
-              action: 'install',
-              repo: RELAY_PLUGIN_REPO_URL,
-              enable: true,
-              ...(inspectedSha ? { inspected_sha: inspectedSha } : {}),
-              ...(capabilityConsent ? { capability_consent: capabilityConsent } : {}),
-              ...(opts?.force ? { force: true } : {}),
-            },
-            PLUGIN_MANAGE_TIMEOUT_MS,
-          );
         }
       } catch (err) {
         const classified = classifyRelayEnrollError(err);

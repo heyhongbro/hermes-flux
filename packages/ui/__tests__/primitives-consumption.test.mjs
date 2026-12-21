@@ -105,6 +105,7 @@ const CONSUMPTION = {
       'components-react/automation/MobileAutomationScreen.tsx',
       'components-react/mobile/MobileBotHubScreen.tsx',
       'components-react/mobile/MobileBotSubpage.tsx',
+      'components-react/mobile/MobileConversationScreen.tsx',
       'components-react/settings/BotWizardForm.tsx',
       'components-react/mobile/MobileHomeScreen.tsx',
       'components-react/mobile/MobileInspectorScreen.tsx',

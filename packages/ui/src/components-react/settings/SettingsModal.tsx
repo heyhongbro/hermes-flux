@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Bot, Check, Cloud, ExternalLink, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
-import { fluxSurface } from '../../tokens/flux.js';
+import { fluxAppearance, fluxSurface } from '../../tokens/flux.js';
 import {
   DEFAULT_CONVERSATION_ORG_PREFS,
   isProjectHidden,
@@ -806,6 +806,7 @@ export function SettingsModal({
           }
         }}
         className="flux-settings flex max-w-none gap-0 overflow-hidden rounded-window border-border-subtle p-0"
+        data-variant={fluxAppearance(snapshot.theme)}
         style={{
           ...fluxSurface(snapshot.theme, 'desktop'),
           width: 'clamp(820px, 74vw, 1180px)',

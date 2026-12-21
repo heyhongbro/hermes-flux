@@ -19,15 +19,19 @@ export interface GatewayPluginSummaryView {
 export function GatewayPluginSection({
   summary,
   hideBackHeader,
+  titleKey = 'settings.pluginUpdateTitle',
+  hintKey = 'settings.pluginUpdateHint',
 }: {
   summary: GatewayPluginSummaryView;
   hideBackHeader: boolean;
+  titleKey?: Parameters<typeof t>[0];
+  hintKey?: Parameters<typeof t>[0];
 }): React.ReactElement {
   return (
     <SettingSection anchorId="gateway-plugin-update" className="border-t border-border-subtle pt-4">
       <SettingsSectionHeading
-        title={t('settings.pluginUpdateTitle')}
-        hint={t('settings.pluginUpdateHint')}
+        title={t(titleKey)}
+        hint={t(hintKey)}
         meta={
           <Badge variant={summary.badgeVariant} data-testid="gateway-plugin-status-badge">
             {summary.statusText}

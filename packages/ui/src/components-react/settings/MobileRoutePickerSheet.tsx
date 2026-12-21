@@ -65,22 +65,69 @@ export function MobileRoutePickerSheet({
     pluginUpdate: gateway.pluginUpdate,
   });
   const canDirectInstall = Boolean(cloudSignedIn && eligibility.eligible && actions.onStartDirectRelayInstall);
-  const isBindOnly = eligibility.mode === 'bind_only';
+  const installState = gateway.relayInstall;
+  const installPhase = installState?.phase ?? (eligibility.mode === 'bind_only' ? 'bind_only' : 'ready');
+  const isBindOnly = (installState?.mode ?? eligibility.mode) === 'bind_only';
+  const isInstallRunning =
+    view === 'direct-install' &&
+    (installPhase === 'installing' || installPhase === 'restarting' || installPhase === 'enrolling');
+  const isInstallTerminal =
+    installPhase === 'done' ||
+    installPhase === 'failed' ||
+    installPhase === 'conflict_409' ||
+    installPhase === 'scan_blocked';
+
+  const closeAndResetIfTerminal = React.useCallback(() => {
+    if (view === 'direct-install' && isInstallTerminal) {
+      actions.onResetDirectRelayInstall?.(gateway.id);
+    }
+    onViewChange('closed');
+  }, [actions, gateway.id, isInstallTerminal, onViewChange, view]);
+
+  const directInstallTitleKey: I18nKey =
+    installPhase === 'done'
+      ? 'settings.directInstallDoneTitle'
+      : installPhase === 'conflict_409'
+        ? 'settings.directInstallConflictTitle'
+        : installPhase === 'consent_required'
+          ? 'settings.directInstallConsentTitle'
+          : installPhase === 'scan_caution'
+            ? 'settings.directInstallScanCautionTitle'
+            : installPhase === 'scan_blocked'
+              ? 'settings.directInstallScanBlockedTitle'
+              : installPhase === 'failed'
+                ? 'settings.pluginUpdateStatusFailed'
+                : isBindOnly
+                  ? 'settings.directInstallBindTitle'
+                  : 'settings.directInstallTitle';
+
+  const directInstallDescKey: I18nKey =
+    installPhase === 'done'
+      ? 'settings.directInstallDoneDesc'
+      : installPhase === 'conflict_409'
+        ? 'settings.directInstallConflictDesc'
+        : installPhase === 'consent_required'
+          ? 'settings.directInstallConsentDesc'
+          : installPhase === 'scan_caution'
+            ? 'settings.directInstallScanCautionDesc'
+            : installPhase === 'scan_blocked'
+              ? 'settings.directInstallScanBlockedDesc'
+              : installPhase === 'failed'
+                ? 'settings.directInstallErrorGeneric'
+                : isBindOnly
+                  ? 'settings.directInstallBindDesc'
+                  : 'settings.directInstallDesc';
 
   const titleKey: I18nKey =
     view === 'direct-install'
-      ? isBindOnly
-        ? 'settings.directInstallBindTitle'
-        : 'settings.directInstallTitle'
+      ? directInstallTitleKey
       : view === 'relay-guide'
         ? 'settings.gatewayMobileRelayGuideTitle'
         : 'settings.gatewayMobileRoutePickerTitle';
 
   const descKey: I18nKey =
     view === 'direct-install'
-      ? isBindOnly
-        ? 'settings.directInstallBindDesc'
-        : 'settings.directInstallDesc'
+      ? directInstallDescKey
       : view === 'relay-guide'
         ? 'settings.gatewayMobileRelayGuideDesc'
         : 'settings.gatewayMobileRoutePickerDesc';
@@ -89,7 +136,9 @@ export function MobileRoutePickerSheet({
     <ModalShell
       open={view !== 'closed'}
       onOpenChange={(next) => {
-        if (!next) onViewChange('closed');
+        if (!next && !isInstallRunning) {
+          closeAndResetIfTerminal();
+        }
       }}
       portal={false}
       mobileSheet
@@ -107,19 +156,7 @@ export function MobileRoutePickerSheet({
       title={t(titleKey)}
       description={t(descKey)}
       footer={
-        view === 'direct-install' ? (
-          <Button
-            density="mobile"
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="gateway-direct-install-back-btn"
-            onClick={() => onViewChange('picker')}
-          >
-            <ChevronLeft size={14} aria-hidden="true" />
-            <span>{t('settings.gatewayMobilePolicyLabel')}</span>
-          </Button>
-        ) : view === 'relay-guide' ? (
+        view === 'direct-install' ? undefined : view === 'relay-guide' ? (
           <>
             <Button
               density="mobile"
@@ -138,7 +175,7 @@ export function MobileRoutePickerSheet({
               variant="ghost"
               size="sm"
               data-testid="gateway-relay-guide-close-btn"
-              onClick={() => onViewChange('closed')}
+              onClick={closeAndResetIfTerminal}
             >
               {t('settings.cancel')}
             </Button>
@@ -150,7 +187,7 @@ export function MobileRoutePickerSheet({
             variant="ghost"
             size="sm"
             data-testid="gateway-route-picker-close-btn"
-            onClick={() => onViewChange('closed')}
+            onClick={closeAndResetIfTerminal}
           >
             {t('settings.cancel')}
           </Button>
@@ -164,14 +201,22 @@ export function MobileRoutePickerSheet({
           density="mobile"
           gateway={gateway}
           actions={actions}
-          onClose={() => onViewChange('closed')}
+          onClose={closeAndResetIfTerminal}
+          onBack={() => {
+            if (!isInstallRunning) {
+              if (isInstallTerminal) {
+                actions.onResetDirectRelayInstall?.(gateway.id);
+              }
+              onViewChange('picker');
+            }
+          }}
           onSwitchToManualInstall={() => {
-            onViewChange('closed');
+            closeAndResetIfTerminal();
             onBindRelay();
           }}
           onSwitchPolicy={(policy) => {
             onChangePolicy(policy);
-            onViewChange('closed');
+            closeAndResetIfTerminal();
           }}
         />
       ) : view === 'picker' ? (

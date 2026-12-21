@@ -10087,7 +10087,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 }
 
 /* ═══ Flux 2.0 Gateway Settings ═══ */
-.hf-gw-pane {
+.hf-gw-list {
   container-type: inline-size;
   container-name: hf-gw-pane;
 }
@@ -10215,11 +10215,11 @@ html[data-platform="macos"] .flux-lightbox__topbar {
 }
 
 .hf-nav-push {
-  animation: hfNavPush var(--duration-exit, 200ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: hfNavPush var(--duration-exit, 200ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
 }
 
 .hf-nav-pop {
-  animation: hfNavPop var(--duration-exit, 200ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: hfNavPop var(--duration-exit, 200ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) backwards;
 }
 
 .hf-modal-in {
@@ -10255,7 +10255,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   overflow-y: auto;
   border-radius: var(--radius-window) var(--radius-window) 0 0;
   border-bottom: none;
-  padding: 12px 18px calc(20px + var(--m-bottom-inset, env(safe-area-inset-bottom, 0px)));
+  padding: 10px 0 var(--m-bottom-inset, env(safe-area-inset-bottom, 0px));
 }
 
 .hf-sheet-in {
@@ -10276,7 +10276,7 @@ html[data-platform="macos"] .flux-lightbox__topbar {
     overflow-y: auto;
     border-radius: var(--radius-window) var(--radius-window) 0 0;
     border-bottom: none;
-    padding: 12px 18px calc(20px + var(--m-bottom-inset, env(safe-area-inset-bottom, 0px)));
+    padding: 10px 0 var(--m-bottom-inset, env(safe-area-inset-bottom, 0px));
   }
 }
 

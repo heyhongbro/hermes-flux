@@ -124,8 +124,9 @@ test('full 3-step install -> restart -> silent enroll succeeds, persists install
     assert.deepEqual(autoCodeArgs, { ttlSec: 60, expectedInstallId: 'inst_hw_001' });
     assert.deepEqual(persisted, [{ gwId: 'gw_local_1', installId: 'inst_hw_001' }]);
     assert.equal(syncedRoutes[0]?.endpoints?.length, 2);
-    assert.equal(rpcCalls[0]?.params?.action, 'inspect');
-    assert.equal(rpcCalls[1]?.params?.action, 'install');
+    assert.equal(rpcCalls[0]?.params?.action, 'list');
+    assert.equal(rpcCalls[1]?.params?.action, 'inspect');
+    assert.equal(rpcCalls[2]?.params?.action, 'install');
     // Lookup by migrated gateway still returns the same done state via installId targetKey
     assert.equal(service.getStateForGateway(gateways[0])?.phase, 'done');
     service.dispose();
@@ -141,6 +142,9 @@ test('consent_required -> confirmInstall forwards capability_consent { sha, hash
     getGateways: () => [makeGateway()],
     getClient: () => ({
       request: async (_method, params) => {
+        if (params.action === 'list') {
+          return { plugins: [] };
+        }
         if (params.action === 'inspect') {
           return { ok: true, sha: 'sha_123', capability_hash: 'cap_456' };
         }
@@ -331,4 +335,126 @@ test('silent createAutoEnrollBindingCode does not mutate snapshot.bindingCode or
   const pidChanged = persistGatewayInstallId([{ id: 'g1', name: 'G', url: 'http://127.0.0.1:9119', enabled: true }], 'g1', 'new_id');
   assert.equal(pidChanged.changed, true);
   assert.equal(pidChanged.configs[0].installId, 'new_id');
+});
+
+test('install recovers seamlessly when plugin already exists on gateway and completes enroll', async () => {
+  const rpcCalls = [];
+  let statusChecks = 0;
+  const gw = makeGateway();
+  const service = createGatewayRelayInstallService({
+    getGateways: () => [gw],
+    getClient: () => ({
+      request: async (method, params) => {
+        rpcCalls.push({ method, action: params?.action, enable: params?.enable });
+        if (params?.action === 'list') return { plugins: [] };
+        if (params?.action === 'inspect') return { ok: true, sha: 'sha-1' };
+        if (params?.action === 'install') {
+          return { ok: false, error: "Plugin 'hermes-flux-relay' already exists. Use force reinstall or run `hermes plugins update hermes-flux-relay`." };
+        }
+        if (params?.action === 'toggle') return { ok: true };
+        return { ok: true };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path === '/api/plugins/hermes-flux-relay/status') {
+        statusChecks += 1;
+        return { enrolled: false, installId: 'hw_already' };
+      }
+      if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
+        return { ok: true, instanceId: 'inst_already', installId: 'hw_already' };
+      }
+      throw new Error(`Unexpected path: ${req.path}`);
+    },
+    onStateChange: () => {},
+    t,
+  });
+  service.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_already', expiresAtMs: 0, ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_already']),
+  });
+
+  const finalState = await service.startInstall(gw.id);
+  assert.equal(finalState?.phase, 'done');
+  assert.equal(finalState?.steps.install, 'done');
+  assert.equal(finalState?.steps.enroll, 'done');
+  assert.ok(rpcCalls.some((c) => c.action === 'toggle' && c.enable === true), 'must ensure plugin enabled after already exists');
+  assert.equal(statusChecks, 1);
+  service.dispose();
+});
+
+test('install recovers after timeout when plugin actually landed in list, and pre-check skips install when already present', async () => {
+  // Case A: first install times out, post-timeout list shows plugin installed
+  let listCalls = 0;
+  const gw = makeGateway();
+  const serviceA = createGatewayRelayInstallService({
+    getGateways: () => [gw],
+    getClient: () => ({
+      request: async (_method, params) => {
+        if (params?.action === 'list') {
+          listCalls += 1;
+          return listCalls === 1
+            ? { plugins: [] }
+            : { plugins: [{ name: 'hermes-flux-relay', enabled: true }] };
+        }
+        if (params?.action === 'inspect') return { ok: true, sha: 'sha-t' };
+        if (params?.action === 'install') throw new Error('Request timed out after 120000ms');
+        return { ok: true };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path === '/api/plugins/hermes-flux-relay/status') {
+        return { enrolled: false, installId: 'hw_timeout' };
+      }
+      if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
+        return { ok: true, instanceId: 'inst_timeout', installId: 'hw_timeout' };
+      }
+      throw new Error(`Unexpected path: ${req.path}`);
+    },
+    onStateChange: () => {},
+    t,
+  });
+  serviceA.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_to', expiresAtMs: 0, ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_timeout']),
+  });
+  const resA = await serviceA.startInstall(gw.id);
+  assert.equal(resA?.phase, 'done');
+  assert.equal(resA?.steps.install, 'done');
+  assert.equal(resA?.steps.enroll, 'done');
+  serviceA.dispose();
+
+  // Case B: pre-check list already has plugin installed (disabled) -> skips inspect/install, enables & enrolls
+  const actionsB = [];
+  const serviceB = createGatewayRelayInstallService({
+    getGateways: () => [gw],
+    getClient: () => ({
+      request: async (_method, params) => {
+        actionsB.push(params?.action);
+        if (params?.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', enabled: false }] };
+        return { ok: true };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path === '/api/plugins/hermes-flux-relay/status') {
+        return { enrolled: false, installId: 'hw_pre' };
+      }
+      if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
+        return { ok: true, instanceId: 'inst_pre', installId: 'hw_pre' };
+      }
+      throw new Error(`Unexpected path: ${req.path}`);
+    },
+    onStateChange: () => {},
+    t,
+  });
+  serviceB.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_b', expiresAtMs: 0, ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_pre']),
+  });
+  const resB = await serviceB.startInstall(gw.id);
+  assert.equal(resB?.phase, 'done');
+  assert.deepEqual(actionsB, ['list', 'toggle']);
+  serviceB.dispose();
 });

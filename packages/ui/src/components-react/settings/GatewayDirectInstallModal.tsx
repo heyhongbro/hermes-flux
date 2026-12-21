@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  ChevronLeft,
   Copy,
+  Info,
   Loader2,
   ShieldAlert,
   Terminal,
@@ -27,6 +29,7 @@ export interface GatewayDirectInstallModalProps {
   gateway: SettingsGatewayItem;
   actions: SettingsActions;
   onClose: () => void;
+  onBack?: () => void;
   onSwitchToManualInstall: () => void;
   onSwitchPolicy: (policy: 'auto' | 'relay-only') => void;
 }
@@ -67,6 +70,7 @@ export function GatewayDirectInstallModal({
   gateway,
   actions,
   onClose,
+  onBack,
   onSwitchToManualInstall,
   onSwitchPolicy,
 }: GatewayDirectInstallModalProps): React.ReactElement | null {
@@ -96,7 +100,18 @@ export function GatewayDirectInstallModal({
   const mode = installState?.mode ?? eligibility.mode;
   const isBindOnly = mode === 'bind_only';
   const isRunning = phase === 'installing' || phase === 'restarting' || phase === 'enrolling';
-  const canSwitchRelay = Boolean(gateway.hasRelay && gateway.relayOnline !== false);
+  const isTerminal =
+    phase === 'done' || phase === 'failed' || phase === 'conflict_409' || phase === 'scan_blocked';
+  const canSwitchRelay = Boolean(gateway.hasRelay && gateway.relayOnline === true);
+  const showStepper = phase !== 'ready' && phase !== 'bind_only';
+
+  const handleClose = (): void => {
+    if (isRunning) return;
+    if (isTerminal) {
+      actions.onResetDirectRelayInstall?.(gateway.id);
+    }
+    onClose();
+  };
 
   const steps = installState?.steps ?? {
     install: isBindOnly ? 'skipped' : 'pending',
@@ -126,9 +141,11 @@ export function GatewayDirectInstallModal({
             ? t('settings.directInstallScanCautionTitle')
             : phase === 'scan_blocked'
               ? t('settings.directInstallScanBlockedTitle')
-              : isBindOnly
-                ? t('settings.directInstallBindTitle')
-                : t('settings.directInstallTitle');
+              : phase === 'failed'
+                ? t('settings.pluginUpdateStatusFailed')
+                : isBindOnly
+                  ? t('settings.directInstallBindTitle')
+                  : t('settings.directInstallTitle');
 
   const descText =
     phase === 'done'
@@ -141,9 +158,11 @@ export function GatewayDirectInstallModal({
             ? t('settings.directInstallScanCautionDesc')
             : phase === 'scan_blocked'
               ? t('settings.directInstallScanBlockedDesc')
-              : isBindOnly
-                ? t('settings.directInstallBindDesc')
-                : t('settings.directInstallDesc');
+              : phase === 'failed'
+                ? t('settings.directInstallErrorGeneric')
+                : isBindOnly
+                  ? t('settings.directInstallBindDesc')
+                  : t('settings.directInstallDesc');
 
   const stepItems: Array<{ key: string; label: string; status: GatewayRelayInstallStepStatus }> = isBindOnly
     ? [{ key: 'enroll', label: t('settings.directInstallStepEnroll'), status: steps.enroll }]
@@ -153,12 +172,16 @@ export function GatewayDirectInstallModal({
         { key: 'enroll', label: t('settings.directInstallStepEnroll'), status: steps.enroll },
       ];
 
+  const isInlineMobile = presentation === 'inline-sheet';
+  const btnWidthClass = isInlineMobile ? 'w-full justify-center' : undefined;
+
   const manualButton = (
     <Button
       density={density}
       type="button"
       variant="ghost"
       size="sm"
+      className={cn(btnWidthClass, !isInlineMobile && 'mr-auto')}
       disabled={isRunning}
       data-testid="gateway-direct-install-manual-btn"
       onClick={onSwitchToManualInstall}
@@ -168,118 +191,125 @@ export function GatewayDirectInstallModal({
     </Button>
   );
 
-  const footerContent =
+  const cancelButton = (
+    <Button
+      density={density}
+      type="button"
+      variant="ghost"
+      size="sm"
+      className={btnWidthClass}
+      disabled={isRunning}
+      onClick={handleClose}
+    >
+      {t('settings.cancel')}
+    </Button>
+  );
+
+  const backButton = isInlineMobile && onBack ? (
+    <Button
+      density={density}
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="w-full justify-center"
+      disabled={isRunning}
+      data-testid="gateway-direct-install-back-btn"
+      onClick={onBack}
+    >
+      <ChevronLeft size={14} aria-hidden="true" />
+      <span>{t('settings.gatewayMobilePolicyLabel')}</span>
+    </Button>
+  ) : null;
+
+  const primaryAction =
     phase === 'ready' || phase === 'bind_only' ? (
-      <>
-        {manualButton}
-        <Button
-          density={density}
-          type="button"
-          variant="default"
-          size="sm"
-          data-testid="gateway-direct-install-start-btn"
-          onClick={() => void actions.onStartDirectRelayInstall?.(gateway.id)}
-        >
-          {isBindOnly ? t('settings.directInstallBindStartBtn') : t('settings.directInstallStartBtn')}
-        </Button>
-      </>
+      <Button
+        density={density}
+        type="button"
+        variant="default"
+        size="sm"
+        className={btnWidthClass}
+        data-testid="gateway-direct-install-start-btn"
+        onClick={() => void actions.onStartDirectRelayInstall?.(gateway.id)}
+      >
+        {isBindOnly ? t('settings.directInstallBindStartBtn') : t('settings.directInstallStartBtn')}
+      </Button>
     ) : phase === 'consent_required' ? (
-      <>
-        {manualButton}
-        <Button
-          density={density}
-          type="button"
-          variant="default"
-          size="sm"
-          data-testid="gateway-direct-install-consent-confirm-btn"
-          onClick={() =>
-            void actions.onConfirmDirectRelayInstall?.(gateway.id, { acceptCapabilities: true })
-          }
-        >
-          {t('settings.directInstallConsentConfirmBtn')}
-        </Button>
-      </>
+      <Button
+        density={density}
+        type="button"
+        variant="default"
+        size="sm"
+        className={btnWidthClass}
+        data-testid="gateway-direct-install-consent-confirm-btn"
+        onClick={() =>
+          void actions.onConfirmDirectRelayInstall?.(gateway.id, { acceptCapabilities: true })
+        }
+      >
+        {t('settings.directInstallConsentConfirmBtn')}
+      </Button>
     ) : phase === 'scan_caution' ? (
-      <>
-        {manualButton}
-        <Button
-          density={density}
-          type="button"
-          variant="destructive"
-          size="sm"
-          data-testid="gateway-direct-install-scan-force-btn"
-          onClick={() =>
-            void actions.onConfirmDirectRelayInstall?.(gateway.id, {
-              acceptCapabilities: true,
-              force: true,
-            })
-          }
-        >
-          {t('settings.directInstallScanForceBtn')}
-        </Button>
-      </>
-    ) : phase === 'scan_blocked' || phase === 'failed' || phase === 'conflict_409' ? (
-      <>
-        {manualButton}
-        {phase !== 'scan_blocked' ? (
-          <Button
-            density={density}
-            type="button"
-            variant="default"
-            size="sm"
-            data-testid="gateway-direct-install-retry-btn"
-            onClick={() => void actions.onRetryDirectRelayInstall?.(gateway.id)}
-          >
-            {t('settings.directInstallRetryBtn')}
-          </Button>
-        ) : (
-          <Button
-            density={density}
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onClose}
-          >
-            {t('settings.directInstallCloseBtn')}
-          </Button>
-        )}
-      </>
+      <Button
+        density={density}
+        type="button"
+        variant="destructive"
+        size="sm"
+        className={btnWidthClass}
+        data-testid="gateway-direct-install-scan-force-btn"
+        onClick={() =>
+          void actions.onConfirmDirectRelayInstall?.(gateway.id, {
+            acceptCapabilities: true,
+            force: true,
+          })
+        }
+      >
+        {t('settings.directInstallScanForceBtn')}
+      </Button>
+    ) : phase === 'failed' || phase === 'conflict_409' ? (
+      <Button
+        density={density}
+        type="button"
+        variant="default"
+        size="sm"
+        className={btnWidthClass}
+        data-testid="gateway-direct-install-retry-btn"
+        onClick={() => void actions.onRetryDirectRelayInstall?.(gateway.id)}
+      >
+        {t('settings.directInstallRetryBtn')}
+      </Button>
+    ) : phase === 'scan_blocked' ? (
+      <Button
+        density={density}
+        type="button"
+        variant="outline"
+        size="sm"
+        className={btnWidthClass}
+        onClick={handleClose}
+      >
+        {t('settings.directInstallCloseBtn')}
+      </Button>
     ) : phase === 'done' ? (
-      <>
-        <Button
-          density={density}
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!canSwitchRelay}
-          data-testid="gateway-direct-install-switch-relay-btn"
-          onClick={() => {
-            onSwitchPolicy('relay-only');
-            onClose();
-          }}
-        >
-          {t('settings.directInstallSwitchRelayBtn')}
-        </Button>
-        <Button
-          density={density}
-          type="button"
-          variant="default"
-          size="sm"
-          data-testid="gateway-direct-install-keep-auto-btn"
-          onClick={() => {
-            onSwitchPolicy('auto');
-            onClose();
-          }}
-        >
-          {t('settings.directInstallKeepAutoBtn')}
-        </Button>
-      </>
+      <Button
+        density={density}
+        type="button"
+        variant="default"
+        size="sm"
+        className={btnWidthClass}
+        data-testid="gateway-direct-install-keep-auto-btn"
+        onClick={() => {
+          onSwitchPolicy('auto');
+          handleClose();
+        }}
+      >
+        {t('settings.directInstallKeepAutoBtn')}
+      </Button>
     ) : (
       <Button
         density={density}
         type="button"
         variant="ghost"
         size="sm"
+        className={btnWidthClass}
         disabled
         data-testid="gateway-direct-install-running-btn"
       >
@@ -287,6 +317,64 @@ export function GatewayDirectInstallModal({
         <span>{t('settings.directInstallStepActive')}</span>
       </Button>
     );
+
+  const footerContent = isInlineMobile ? (
+    phase === 'done' ? (
+      <>
+        {primaryAction}
+        <Button
+          density={density}
+          type="button"
+          variant="outline"
+          size="sm"
+          className={btnWidthClass}
+          disabled={!canSwitchRelay}
+          data-testid="gateway-direct-install-switch-relay-btn"
+          onClick={() => {
+            onSwitchPolicy('relay-only');
+            handleClose();
+          }}
+        >
+          {t('settings.directInstallSwitchRelayBtn')}
+        </Button>
+        {backButton}
+      </>
+    ) : isRunning ? (
+      primaryAction
+    ) : (
+      <>
+        {primaryAction}
+        {manualButton}
+        {backButton}
+      </>
+    )
+  ) : phase === 'done' ? (
+    <>
+      <Button
+        density={density}
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={!canSwitchRelay}
+        data-testid="gateway-direct-install-switch-relay-btn"
+        onClick={() => {
+          onSwitchPolicy('relay-only');
+          handleClose();
+        }}
+      >
+        {t('settings.directInstallSwitchRelayBtn')}
+      </Button>
+      {primaryAction}
+    </>
+  ) : isRunning ? (
+    primaryAction
+  ) : (
+    <>
+      {manualButton}
+      {phase === 'scan_blocked' ? null : cancelButton}
+      {primaryAction}
+    </>
+  );
 
   const bodyContent = (
     <div
@@ -365,10 +453,13 @@ export function GatewayDirectInstallModal({
 
       {phase === 'failed' && installState?.errorMessage ? (
         <p
-          className="rounded-card border border-destructive/30 bg-destructive/10 px-3 py-2 text-caption text-destructive"
+          className="flex items-start gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption font-normal leading-5 text-secondary-foreground"
           data-testid="gateway-direct-install-error"
         >
-          {installState.errorMessage}
+          <span className="inline-flex h-5 shrink-0 items-center text-destructive" aria-hidden="true">
+            <Info size={14} />
+          </span>
+          <span className="min-w-0 break-words">{installState.errorMessage}</span>
         </p>
       ) : null}
 
@@ -378,38 +469,40 @@ export function GatewayDirectInstallModal({
         </p>
       ) : null}
 
-      <div
-        className="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-card"
-        data-testid="gateway-direct-install-steps"
-      >
-        {stepItems.map((step) => (
-          <div
-            key={step.key}
-            className="flex items-center justify-between gap-3 px-3 py-2 text-caption"
-            data-testid={`gateway-direct-install-step-${step.key}`}
-            data-step-status={step.status}
-          >
-            <div className="flex min-w-0 items-center gap-2 text-foreground">
-              <StepIcon status={step.status} />
-              <span className="truncate">{step.label}</span>
-            </div>
-            <span
-              className={cn(
-                'shrink-0 text-micro',
-                step.status === 'error'
-                  ? 'text-destructive'
-                  : step.status === 'done'
-                    ? 'text-success'
-                    : step.status === 'active'
-                      ? 'text-info'
-                      : 'text-muted-foreground',
-              )}
+      {showStepper ? (
+        <div
+          className="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-secondary/40"
+          data-testid="gateway-direct-install-steps"
+        >
+          {stepItems.map((step) => (
+            <div
+              key={step.key}
+              className="flex items-center justify-between gap-3 px-3 py-2 text-caption"
+              data-testid={`gateway-direct-install-step-${step.key}`}
+              data-step-status={step.status}
             >
-              {t(stepStatusLabelKey(step.status))}
-            </span>
-          </div>
-        ))}
-      </div>
+              <div className="flex min-w-0 items-center gap-2 text-foreground">
+                <StepIcon status={step.status} />
+                <span className="truncate">{step.label}</span>
+              </div>
+              <span
+                className={cn(
+                  'shrink-0 text-micro',
+                  step.status === 'error'
+                    ? 'text-destructive'
+                    : step.status === 'done'
+                      ? 'text-success'
+                      : step.status === 'active'
+                        ? 'text-info'
+                        : 'text-muted-foreground',
+                )}
+              >
+                {t(stepStatusLabelKey(step.status))}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {techLogs.length > 0 ? (
         <div className="flex flex-col gap-1">
@@ -433,7 +526,7 @@ export function GatewayDirectInstallModal({
             </span>
           </Button>
           <div className="hf-collapse-grid" data-open={techOpen ? 'true' : 'false'}>
-            <div className="overflow-hidden">
+            <div className="hf-collapse-grid__inner">
               <pre
                 className="max-h-36 overflow-auto rounded-card border border-border-subtle bg-secondary/40 p-2 font-code text-micro text-muted-foreground"
                 data-testid="gateway-direct-install-tech-log"
@@ -451,7 +544,7 @@ export function GatewayDirectInstallModal({
     return (
       <div className="flex flex-col gap-4" data-testid="gateway-direct-install-inline-sheet">
         {bodyContent}
-        <div className="flex flex-wrap items-center justify-end gap-2">{footerContent}</div>
+        <div className="flex flex-col gap-2">{footerContent}</div>
       </div>
     );
   }
@@ -460,7 +553,7 @@ export function GatewayDirectInstallModal({
     <ModalShell
       open={open}
       onOpenChange={(next) => {
-        if (!next && !isRunning) onClose();
+        if (!next) handleClose();
       }}
       portal={false}
       size="md"

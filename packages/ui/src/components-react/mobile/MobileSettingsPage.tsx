@@ -46,7 +46,7 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { EmptyState } from '../patterns/EmptyState.js';
-import { fluxSurface } from '../../tokens/flux.js';
+import { fluxAppearance, fluxSurface } from '../../tokens/flux.js';
 import { AppearanceSettingsPanel } from '../settings/AppearanceSettingsPanel.js';
 import { GeneralSettingsPanel } from '../settings/GeneralSettingsPanel.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
@@ -802,7 +802,8 @@ export function MobileSettingsPage({
       className="m-settings-page m-no-swipe"
       data-flux-island=""
       data-open={open ? 'true' : 'false'}
-      style={fluxSurface(snapshot.theme, 'mobile')}
+      data-variant={fluxAppearance(snapshot.theme)}
+      style={fluxSurface(snapshot.theme, 'mobile', snapshot.fontPrefs?.sizeScale)}
       data-subpage={subpage || 'root'}
       aria-hidden={!open}
       role="dialog"

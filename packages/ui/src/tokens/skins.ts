@@ -131,7 +131,7 @@ export const SKINS = {
       "--panel": "#f6f7fa",
       "--input": "#fafafc",
       "--code": "#f6f7fa",
-      "--backdrop": "rgba(248, 249, 250, 0.85)",
+      "--backdrop": "rgba(15, 16, 20, 0.36)",
       "--secondary": "#F1F3F6",
       "--muted": "#FFFFFF",
       "--foreground": "#18191f",

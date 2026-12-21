@@ -593,7 +593,7 @@ export const zhSettings = {
   'settings.gatewayAddLocalTitle': '本地 / 多地址直连',
   'settings.gatewayAddLocalDesc': '填写一个或多个 HTTP/HTTPS 直连地址，已登录时会自动同步至你的云账号。',
   'settings.gatewayAddRelayTitle': 'Cloud 中继接入',
-  'settings.gatewayAddRelayDesc': '在目标主机安装并绑定 Relay 插件；若与现有直连网关同一台机器将自动合并。',
+  'settings.gatewayAddRelayDesc': '在目标主机安装并绑定 Relay 插件；若与直连网关为同一台机器将自动合并。',
   'settings.gatewayBackToList': '返回网关',
   'settings.gatewaySubpageCloudAuth': '登录或注册 Hermes Flux Cloud',
   'settings.gatewaySubpageAddDirect': '添加直连网关',

@@ -823,7 +823,7 @@ export function OnboardingGatewayLoginStep({
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-gateway-login">
       <div className="flex items-center justify-between gap-2">
-        <Button density={density} type="button" variant="ghost" size="sm" data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
+        <Button density={density} type="button" variant="ghost" size={isMobile ? 'default' : 'sm'} data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
           <Plus size={14} aria-hidden="true" />
           <span>{t('settings.onboardGwLoginBindNew')}</span>
         </Button>
@@ -947,7 +947,7 @@ export function OnboardingGatewayLoginStep({
             density={density}
             type="button"
             variant="ghost"
-            size="sm"
+            size={isMobile ? 'default' : 'sm'}
             disabled={busy}
             data-testid="onboard-gw-skip-auth-btn"
             onClick={() => void submitCredentials('', '')}

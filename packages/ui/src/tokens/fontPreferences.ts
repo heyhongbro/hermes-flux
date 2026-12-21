@@ -169,4 +169,8 @@ export function applyFontPreferences(prefs: FontPreferences, root: HTMLElement =
    */
   const captionPx = Math.max(10, Math.round(Number.parseFloat(scalePx(TYPOGRAPHY_TOKENS.caption, factor))));
   root.style.setProperty('--ui-text-caption', `${captionPx}px`);
+  root.style.setProperty('--flux-font-scale', String(factor));
+  if (root.dataset) {
+    root.dataset.fontScale = prefs.sizeScale;
+  }
 }

@@ -142,7 +142,7 @@ test('TC-L2-DS-01a · 两套主题均满足 --card !== --background，且次级�
     assertZeroSurfaceRaisedHtml(loginHtml, `LoginPanel(${loginCase.status})`);
     assert.match(loginHtml, /data-atom="surface"/);
     assert.match(loginHtml, /\bbg-card\b/);
-    assert.match(loginHtml, /min-h-11/);
+    assert.match(loginHtml, /min-h-11|after:-inset-y-2/);
   }
 
   for (const lbState of [

@@ -21,7 +21,7 @@ import {
   Smartphone,
   Zap,
 } from 'lucide-react';
-import { formatPluginVersionOrRef, isRelayDeviceIdentityError } from '@hermes-flux/core';
+import { formatPluginVersionOrRef, isDirectRelayInstallEligible, isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -428,12 +428,23 @@ export function MobileGatewayManageView({
   const [pluginSheetOpen, setPluginSheetOpen] = React.useState(false);
   const [routeSheetView, setRouteSheetView] = React.useState<MobileRouteSheetView>('closed');
 
+  const directInstallEligibility = isDirectRelayInstallEligible({
+    status: gateway.status,
+    activeRouteKind: gateway.activeRouteKind,
+    routeKind: gateway.routeKind,
+    hasRelay,
+    url: gateway.url,
+    activeEndpointUrl: gateway.activeEndpointUrl,
+    pluginUpdate: gateway.pluginUpdate,
+  });
+  const canDirectInstall = Boolean(cloudSignedIn && directInstallEligibility.eligible && actions.onStartDirectRelayInstall);
+
   React.useEffect(() => {
     if (autoOpenDirectInstall) {
-      setRouteSheetView('direct-install');
+      setRouteSheetView(canDirectInstall ? 'direct-install' : 'relay-guide');
       onDirectInstallAutoOpened?.();
     }
-  }, [autoOpenDirectInstall, onDirectInstallAutoOpened]);
+  }, [autoOpenDirectInstall, canDirectInstall, onDirectInstallAutoOpened]);
 
   const isConnected = isEnabled && gateway.status === 'connected';
   const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
@@ -557,7 +568,7 @@ export function MobileGatewayManageView({
           </div>
           <div className="flex items-center justify-between px-2 text-caption text-muted-foreground">
             <span>{t('settings.gatewayMobileThisDevice')}</span>
-            <span>{t('settings.gatewayMobileGatewayNode')}</span>
+            <span className="max-w-44 truncate text-right">{gateway.name || t('settings.gatewayMobileGatewayNode')}</span>
           </div>
         </div>
 
@@ -567,7 +578,7 @@ export function MobileGatewayManageView({
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
+                variant="outline"
                 size="sm"
                 disabled={Boolean(relayBusy)}
                 data-testid="relay-reauthorize-device-btn"
@@ -585,7 +596,7 @@ export function MobileGatewayManageView({
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
+                variant="outline"
                 size="sm"
                 onClick={onOpenCredentials}
               >
@@ -918,7 +929,7 @@ export function MobileGatewayManageView({
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
+                variant="outline"
                 size="sm"
                 className="flex-1"
                 disabled={gateway.status === 'connecting'}
@@ -966,6 +977,26 @@ export function MobileGatewayManageView({
                 </span>
                 {pluginSheetStatusBadge}
               </div>
+              {!hasRelay && cloudSignedIn ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  data-testid="gateway-plugin-bind-btn"
+                  onClick={() => {
+                    setPluginSheetOpen(false);
+                    if (canDirectInstall) {
+                      setRouteSheetView('direct-install');
+                    } else {
+                      onBindRelay();
+                    }
+                  }}
+                >
+                  <Cloud size={14} aria-hidden="true" />
+                  <span>{t('settings.gatewayMobileRelayGuideStep2BindCta')}</span>
+                </Button>
+              ) : null}
               <Button
                 density="mobile"
                 type="button"
@@ -988,11 +1019,15 @@ export function MobileGatewayManageView({
               data-testid="gateway-manage-bind-relay-btn"
               onClick={() => {
                 setPluginSheetOpen(false);
-                onBindRelay();
+                if (canDirectInstall) {
+                  setRouteSheetView('direct-install');
+                } else {
+                  onBindRelay();
+                }
               }}
             >
               <Cloud size={14} aria-hidden="true" />
-              <span>{t('settings.gatewayBindRelayCtaBtn')}</span>
+              <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
             </Button>
           ) : !hasRelay && onOpenCloudLogin ? (
             <Button

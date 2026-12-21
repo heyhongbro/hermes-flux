@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Cloud, Info, Lock, Pencil, Plus, X } from 'lucide-react';
+import { isDirectRelayInstallEligible } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
@@ -61,6 +62,15 @@ export function GatewayRouteSection({
   const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
   const canSelectDirect = directEndpoints.length > 0;
   const isPinnedRoute = (gateway.routePolicy ?? 'auto').startsWith('pinned:');
+  const directInstallEligibility = isDirectRelayInstallEligible({
+    status: gateway.status,
+    activeRouteKind: gateway.activeRouteKind,
+    routeKind: gateway.routeKind,
+    hasRelay,
+    url: gateway.url,
+    activeEndpointUrl: gateway.activeEndpointUrl,
+    pluginUpdate: gateway.pluginUpdate,
+  });
 
   const relayUnavailableReasonKey: I18nKey = !cloudSignedIn
     ? pluginInstalled
@@ -68,7 +78,9 @@ export function GatewayRouteSection({
       : 'settings.gatewayMobileRelayUnavailNotSignedIn'
     : pluginInstalled && !pluginExplicitlyMissing
       ? 'settings.gatewayMobileRelayUnavailNotBound'
-      : 'settings.gatewayMobileRelayUnavailNoPlugin';
+      : !directInstallEligibility.eligible
+        ? 'settings.directInstallFallbackBanner'
+        : 'settings.gatewayMobileRelayUnavailNoPlugin';
 
   const triggerRelayAction = (): void => {
     if (!cloudSignedIn && onOpenCloudLogin) {
@@ -109,7 +121,9 @@ export function GatewayRouteSection({
         ? t('settings.gatewayMobileRelayGuideStep1Cta')
         : pluginInstalled && !pluginExplicitlyMissing
           ? t('settings.gatewayMobileRelayGuideStep2BindCta')
-          : t('settings.gatewayMobileRelayGuideStep2Cta'),
+          : !directInstallEligibility.eligible
+            ? t('settings.directInstallManualBtn')
+            : t('settings.gatewayMobileRelayGuideStep2Cta'),
       ctaTestId: 'gateway-manage-bind-relay-btn',
       onCta: triggerRelayAction,
     });
@@ -205,7 +219,7 @@ export function GatewayRouteSection({
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-aux font-semibold text-foreground">
-                {t('settings.gatewayAddressesHeading')}
+                {t('settings.gatewayMobileDirectAddrRow')}
               </span>
               {hasRelay ? (
                 <span className="inline-flex items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-caption font-medium">
