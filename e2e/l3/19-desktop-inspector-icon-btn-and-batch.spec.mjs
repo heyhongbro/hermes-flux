@@ -215,9 +215,11 @@ test.describe('L3 19 · Desktop Inspector .icon-btn Fix, TurnDeliverables & Arti
       await treePane.getByText('notes.md').first().click();
       await expect(page.locator('#btn-file-toggle-mode')).toBeVisible({ timeout: 10_000 });
       const expectedActiveBg = await resolveCssVarColor(page, '--card-active');
-      const mdRenderedStyle = await inspectIconBtnStyle(page, '#btn-file-toggle-mode');
-      expect(mdRenderedStyle.activeTool).toBe(true);
-      expect(mdRenderedStyle.backgroundColor).toBe(expectedActiveBg);
+      await expect(async () => {
+        const mdRenderedStyle = await inspectIconBtnStyle(page, '#btn-file-toggle-mode');
+        expect(mdRenderedStyle?.activeTool).toBe(true);
+        expect(mdRenderedStyle?.backgroundColor).toBe(expectedActiveBg);
+      }).toPass({ timeout: 2_000 });
 
       // Toggle to raw source -> clear hover pointer and wait for 150ms transition back to transparent
       await page.locator('#btn-file-toggle-mode').click();
