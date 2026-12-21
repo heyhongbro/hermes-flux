@@ -14,6 +14,7 @@ import { MobileSettingsPage, setLocale } from '../dist/index.js';
 import { GatewaySettingsPanel } from '../dist/components-react/settings/GatewaySettingsPanel.js';
 import { GatewayManageSubpage } from '../dist/components-react/settings/GatewayManageSubpage.js';
 import { GatewayCloudAccountCard } from '../dist/components-react/settings/GatewayCloudAccountCard.js';
+import { OnboardingCloudAuthStep } from '../dist/components-react/onboarding/GatewayOnboardingCloudSteps.js';
 import { Switch } from '../dist/components-react/primitives/Switch.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 
@@ -619,14 +620,21 @@ test('Screens 05, 06, 07: mobile direct addresses list, add, and edit render as 
   try {
     findByTestId(mounted.tree, 'gateway-manage-btn-gw_studio').props.onClick();
     mounted.rerender();
+    // Screen 02: Access route lives directly on Gateway Detail page
+    const html02 = renderToStaticMarkup(mounted.tree);
+    assert.match(html02, /data-testid="gateway-manage-route-policy-row"/);
+    assert.match(html02, /接入路由/);
+    assert.match(html02, /云端中继/);
+
     findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
     mounted.rerender();
 
-    // Screen 05: Direct addresses list
+    // Screen 05: Direct addresses list no longer embeds route policy switcher
     assert.equal(navState?.title, '直连地址');
     assert.equal(navState?.rightAction?.props?.['data-testid'], 'gateway-manage-add-address-btn');
     const html05 = renderToStaticMarkup(mounted.tree);
-    assert.match(html05, /接入策略/);
+    assert.equal(html05.includes('data-testid="gateway-manage-route-policy-row"'), false, 'route policy belongs on gateway detail');
+    assert.equal(html05.includes('接入路由'), false, 'direct addresses page must not duplicate route policy');
     assert.match(html05, /已配置地址/);
     assert.match(html05, /data-testid="gateway-manage-edit-addr-ep_lan"/);
     assert.match(html05, /data-testid="gateway-manage-edit-addr-ep_ts"/);
@@ -684,6 +692,220 @@ test('Screens 05, 06, 07: mobile direct addresses list, add, and edit render as 
     assert.ok(findByTestId(mounted.tree, 'gateway-manage-undo-banner'));
   } finally {
     mounted.unmount();
+    setLocale('zh-CN');
+  }
+});
+
+test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plugin with 2-step login & install guidance', async () => {
+  setLocale('zh-CN');
+  let updatedDraft = null;
+  const directGw = {
+    id: 'gw_direct_only',
+    name: 'Local Box',
+    url: 'http://192.168.1.20:9119',
+    username: 'admin',
+    hasStoredPassword: true,
+    enabled: true,
+    status: 'connected',
+    routeKind: 'lan',
+    activeRouteKind: 'lan',
+    hasRelay: false,
+    endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.20:9119', enabled: true }],
+  };
+
+  // Case 1: Signed out, no relay plugin
+  let snap1 = makeSnapshot({ gateways: [directGw], relayAccount: { status: 'signed_out' } });
+  const driver1 = createHookDriver({}, { shallowComponents: [Switch, OnboardingCloudAuthStep] });
+  const mounted1 = driver1.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: snap1,
+      actions: {
+        onUpdateGateway: async (_id, draft) => {
+          updatedDraft = draft;
+          return { ok: true };
+        },
+      },
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(mounted1.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
+    mounted1.rerender();
+    const html = renderToStaticMarkup(mounted1.tree);
+    assert.match(html, /接入路由/);
+    assert.match(html, /云端中继/);
+    assert.match(html, /未登录云账号且网关未安装中继插件，暂不可选云端中继/);
+
+    const relayOpt = findByTestId(mounted1.tree, 'gateway-route-opt-relay-only');
+    assert.equal(relayOpt.props['aria-disabled'], true);
+    assert.equal(relayOpt.props['data-option-disabled'], 'true');
+    relayOpt.props.onClick();
+    mounted1.rerender();
+    assert.equal(updatedDraft, null, 'must not update routePolicy when relay is unavailable');
+
+    const guideHtml = renderToStaticMarkup(mounted1.tree);
+    assert.match(guideHtml, /data-testid="gateway-mobile-relay-guide-sheet"/);
+    assert.match(guideHtml, /hermes plugins install https:\/\/github\.com\/heyhongbro\/hermes-flux-relay-plugin --enable/);
+    assert.match(guideHtml, /完成第 1 步登录后，将自动进入插件安装与绑定向导/);
+
+    // Clicking login CTA opens cloud-auth and onAuthenticated auto-advances to add-relay once signed in
+    findByTestId(mounted1.tree, 'gateway-relay-guide-login-btn').props.onClick();
+    mounted1.rerender();
+    assert.ok(findByTestId(mounted1.tree, 'gateway-cloud-auth-subpage'));
+    const authStep = findAll(mounted1.tree, (n) => typeof n.props?.onAuthenticated === 'function')[0];
+    assert.ok(authStep);
+    snap1 = makeSnapshot({ gateways: [directGw], relayAccount: { status: 'signed_in', email: 'u@example.com' } });
+    authStep.props.onAuthenticated();
+    mounted1.rerender();
+    assert.ok(findByTestId(mounted1.tree, 'gateway-relay-subpage'));
+  } finally {
+    mounted1.unmount();
+  }
+
+  // Case 1b: Plugin sheet login CTA when signed out & unbound
+  const driver1b = createHookDriver({}, { shallowComponents: [Switch, OnboardingCloudAuthStep] });
+  const mounted1b = driver1b.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [directGw], relayAccount: { status: 'signed_out' } }),
+      actions: {},
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(mounted1b.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
+    mounted1b.rerender();
+    findByTestId(mounted1b.tree, 'gateway-mobile-plugin-row').props.onClick();
+    mounted1b.rerender();
+    findByTestId(mounted1b.tree, 'gateway-plugin-sheet-login-btn').props.onClick();
+    mounted1b.rerender();
+    assert.ok(findByTestId(mounted1b.tree, 'gateway-cloud-auth-subpage'));
+  } finally {
+    mounted1b.unmount();
+  }
+
+  // Case 2: Signed in, no plugin installed
+  const driver2 = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted2 = driver2.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [directGw] }),
+      actions: {},
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(mounted2.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
+    mounted2.rerender();
+    assert.match(renderToStaticMarkup(mounted2.tree), /该网关尚未安装中继插件，暂不可选云端中继/);
+    findByTestId(mounted2.tree, 'gateway-mobile-relay-guide-trigger').props.onClick();
+    mounted2.rerender();
+    const html2 = renderToStaticMarkup(mounted2.tree);
+    assert.match(html2, /已完成/);
+    assert.match(html2, /data-testid="gateway-relay-guide-install-cmd"/);
+    assert.match(html2, /获取安装与绑定指令/);
+    findByTestId(mounted2.tree, 'gateway-relay-guide-bind-btn').props.onClick();
+    mounted2.rerender();
+    assert.ok(findByTestId(mounted2.tree, 'gateway-relay-subpage'));
+  } finally {
+    mounted2.unmount();
+  }
+
+  // Case 3: Signed in, plugin installed but not bound to current account
+  const unboundInstalledGw = {
+    ...directGw,
+    pluginUpdate: { installed: true, phase: 'up_to_date', currentVersion: '0.3.2', autoUpdateSupported: true },
+  };
+  const driver3 = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted3 = driver3.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [unboundInstalledGw] }),
+      actions: {},
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(mounted3.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
+    mounted3.rerender();
+    assert.match(renderToStaticMarkup(mounted3.tree), /已检测到中继插件，但尚未绑定到当前云账号/);
+    findByTestId(mounted3.tree, 'gateway-route-opt-relay-only').props.onClick();
+    mounted3.rerender();
+    const html3 = renderToStaticMarkup(mounted3.tree);
+    assert.equal(html3.includes('data-testid="gateway-relay-guide-install-cmd"'), false);
+    assert.match(html3, /去绑定此网关/);
+  } finally {
+    mounted3.unmount();
+  }
+
+  // Case 4: Hybrid gateway switches to relay-only; relay-only gateway locks direct-only & opens addresses; en-US + pinned hint
+  const hybridGw = { ...makeGateways()[0], routePolicy: 'pinned:ep_lan' };
+  const relayOnlyGw = {
+    ...makeGateways()[0],
+    id: 'gw_relay_only',
+    relayInstanceId: 'inst-2',
+    url: 'https://inst-2.relay.hermes.internal',
+    endpoints: [],
+  };
+  const driver4 = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted4 = driver4.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [hybridGw, relayOnlyGw] }),
+      actions: {
+        onUpdateGateway: async (_id, draft) => {
+          updatedDraft = draft;
+          return { ok: true };
+        },
+      },
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(mounted4.tree, 'gateway-manage-btn-gw_studio').props.onClick();
+    mounted4.rerender();
+    assert.match(renderToStaticMarkup(mounted4.tree), /当前已首选指定直连地址，切换路由模式将取消首选/);
+    findByTestId(mounted4.tree, 'gateway-route-opt-relay-only').props.onClick();
+    await flush();
+    assert.equal(updatedDraft?.routePolicy, 'relay-only');
+
+    setLocale('en-US');
+    mounted4.rerender();
+    assert.match(renderToStaticMarkup(mounted4.tree), /Access route/);
+    assert.match(renderToStaticMarkup(mounted4.tree), /Cloud relay/);
+    setLocale('zh-CN');
+
+    // Navigate back and open relay-only gateway with 0 direct endpoints
+    findByTestId(mounted4.tree, 'gateway-subpage-back-btn')?.props?.onClick?.();
+  } finally {
+    mounted4.unmount();
+  }
+
+  let navState5 = null;
+  const driver5 = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted5 = driver5.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [relayOnlyGw] }),
+      actions: {},
+      gateway: dummyBinding,
+      mobileShell: {
+        onNestedNavChange: (nav) => { navState5 = nav; },
+        onHeaderActionChange: () => {},
+      },
+    }),
+  );
+  try {
+    findByTestId(mounted5.tree, 'gateway-manage-btn-gw_relay_only').props.onClick();
+    mounted5.rerender();
+    assert.match(renderToStaticMarkup(mounted5.tree), /data-testid="gateway-mobile-direct-unavail-hint"/);
+    const directOpt = findByTestId(mounted5.tree, 'gateway-route-opt-direct-only');
+    assert.equal(directOpt.props['aria-disabled'], true);
+    directOpt.props.onClick();
+    mounted5.rerender();
+    assert.equal(navState5?.title, '直连地址');
+  } finally {
+    mounted5.unmount();
     setLocale('zh-CN');
   }
 });

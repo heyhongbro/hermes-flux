@@ -220,6 +220,7 @@ export function GatewaySettingsPanel({
 
   const panelRef = useRef<HTMLDivElement>(null);
   const openedAddFromChoicesRef = useRef<boolean>(false);
+  const pendingRelayBindAfterAuthRef = useRef<boolean>(false);
 
   const setSubpage = React.useCallback((next: GatewaySubpage): void => {
     setNavDir(next ? 'push' : 'pop');
@@ -543,8 +544,18 @@ export function GatewaySettingsPanel({
           embeddedInSettings
           onStepBackChange={setOtpStepBack}
           backLabel={t('settings.gatewayBackToList')}
-          onBack={() => setSubpage(null)}
-          onAuthenticated={() => setSubpage(null)}
+          onBack={() => {
+            pendingRelayBindAfterAuthRef.current = false;
+            setSubpage(null);
+          }}
+          onAuthenticated={() => {
+            if (pendingRelayBindAfterAuthRef.current) {
+              pendingRelayBindAfterAuthRef.current = false;
+              setSubpage({ kind: 'add-relay' });
+              return;
+            }
+            setSubpage(null);
+          }}
         />
       </div>
     );
@@ -641,7 +652,13 @@ export function GatewaySettingsPanel({
             onBack={() => setSubpage(null)}
             onBindRelay={() => {
               openedAddFromChoicesRef.current = false;
+              pendingRelayBindAfterAuthRef.current = false;
               setSubpage({ kind: 'add-relay' });
+            }}
+            onOpenCloudLogin={() => {
+              openedAddFromChoicesRef.current = false;
+              pendingRelayBindAfterAuthRef.current = true;
+              setSubpage({ kind: 'cloud-auth' });
             }}
             onOpenCredentials={() => setReauthTarget(manageTarget)}
             onOpenRemoveConfirm={() => setRemoveTarget(manageTarget)}

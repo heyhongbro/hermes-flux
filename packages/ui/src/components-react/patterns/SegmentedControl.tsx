@@ -23,7 +23,14 @@ export function SegmentedControl<T extends string>({
   className = '',
 }: {
   value: T;
-  options: Array<{ value: T; label: string; icon?: React.ReactNode; testId?: string }>;
+  options: Array<{
+    value: T;
+    label: string;
+    icon?: React.ReactNode;
+    testId?: string;
+    disabled?: boolean;
+    onDisabledClick?: () => void;
+  }>;
   onChange: (value: T) => void;
   ariaLabel: string;
   variant?: 'compact' | 'tabs';
@@ -77,24 +84,35 @@ export function SegmentedControl<T extends string>({
       >
         {options.map((option) => {
           const active = option.value === value;
+          const optionDisabled = disabled || Boolean(option.disabled);
+          const interactiveLocked = !disabled && Boolean(option.disabled) && Boolean(option.onDisabledClick);
           return (
             <button
               key={option.value}
               type="button"
               role="tab"
               aria-selected={active}
-              disabled={disabled}
+              aria-disabled={optionDisabled || undefined}
+              disabled={optionDisabled && !interactiveLocked}
               data-segmented-value={option.value}
+              data-option-disabled={option.disabled ? 'true' : undefined}
               data-testid={option.testId}
               onClick={() => {
-                if (!disabled) onChange(option.value);
+                if (disabled) return;
+                if (option.disabled) {
+                  option.onDisabledClick?.();
+                  return;
+                }
+                onChange(option.value);
               }}
               className={cn(
                 'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
                 isMobile ? mobileSegment : 'h-9 text-caption',
                 active
                   ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
-                  : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
+                  : interactiveLocked
+                    ? 'cursor-pointer border border-transparent font-medium text-muted-foreground opacity-55 hover:bg-foreground/5'
+                    : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
               )}
             >
               {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}
@@ -134,6 +152,8 @@ export function SegmentedControl<T extends string>({
       ) : null}
       {options.map((option) => {
         const active = option.value === value;
+        const optionDisabled = disabled || Boolean(option.disabled);
+        const interactiveLocked = !disabled && Boolean(option.disabled) && Boolean(option.onDisabledClick);
         return (
           <button
             key={option.value}
@@ -145,11 +165,18 @@ export function SegmentedControl<T extends string>({
             role={roleMode === 'radiogroup' ? 'radio' : undefined}
             aria-checked={roleMode === 'radiogroup' ? active : undefined}
             aria-pressed={roleMode === 'group' ? active : undefined}
-            disabled={disabled}
+            aria-disabled={optionDisabled || undefined}
+            disabled={optionDisabled && !interactiveLocked}
             data-segmented-value={option.value}
+            data-option-disabled={option.disabled ? 'true' : undefined}
             data-testid={option.testId}
             onClick={() => {
-              if (!disabled) onChange(option.value);
+              if (disabled) return;
+              if (option.disabled) {
+                option.onDisabledClick?.();
+                return;
+              }
+              onChange(option.value);
             }}
             className={cn(
               'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border border-transparent bg-transparent transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
@@ -158,7 +185,9 @@ export function SegmentedControl<T extends string>({
               !isMobile && !option.icon && !fullWidth ? 'px-5' : 'px-3',
               active
                 ? [!glider && selectedSurface, 'font-semibold text-info']
-                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
+                : interactiveLocked
+                  ? 'text-muted-foreground opacity-55 hover:bg-foreground/5'
+                  : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
             )}
           >
             {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}

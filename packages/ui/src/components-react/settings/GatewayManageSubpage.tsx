@@ -60,6 +60,7 @@ export interface GatewayManageSubpageProps {
   onRenameActionChange?: (action: React.ReactNode) => void;
   onBack: () => void;
   onBindRelay: () => void;
+  onOpenCloudLogin?: () => void;
   onOpenCredentials: () => void;
   onOpenRemoveConfirm: () => void;
   actions: SettingsActions;
@@ -101,6 +102,7 @@ export function GatewayManageSubpage({
   onRenameActionChange,
   onBack,
   onBindRelay,
+  onOpenCloudLogin,
   onOpenCredentials,
   onOpenRemoveConfirm,
   actions,
@@ -781,10 +783,9 @@ export function GatewayManageSubpage({
           hasRelay={hasRelay} isConnected={gateway.status === 'connected'} isEnabled={isEnabled}
           activeEndpointUrl={gateway.activeEndpointUrl || gateway.url} activeRouteKind={gateway.activeRouteKind}
           directEndpoints={directEndpoints} routePolicy={gateway.routePolicy ?? 'auto'}
-          normalizedPolicy={normalizedPolicy} policyDescKey={policyDescKey} busy={busy}
+          busy={busy}
           hasHeaderHost={Boolean(onSubModalBackChange)} undoDelete={undoDelete}
           normalizeUrl={normalizeEndpointUrl}
-          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
           onUndoDelete={() => void handleUndoRemoveAddress()}
           onAddAddress={openAddAddressDialog}
           onEditAddress={openEditAddressDialog}
@@ -798,6 +799,9 @@ export function GatewayManageSubpage({
           relayBusy={relayBusy}
           hasRelay={hasRelay}
           directEndpointCount={directEndpoints.length}
+          routePolicy={gateway.routePolicy ?? 'auto'}
+          normalizedPolicy={normalizedPolicy}
+          policyDescKey={policyDescKey}
           formattedVersion={formattedVersion}
           isEnabled={isEnabled}
           probing={probing}
@@ -815,10 +819,12 @@ export function GatewayManageSubpage({
           onRenameOpenChange={setRenameOpen}
           onNameDraftChange={handleNameChange}
           onSaveName={() => handleSaveName()}
+          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
           onOpenAddresses={() => setAddressesOpen(true)}
           onOpenCredentials={onOpenCredentials}
           onOpenRemoveConfirm={onOpenRemoveConfirm}
           onBindRelay={onBindRelay}
+          onOpenCloudLogin={onOpenCloudLogin}
           onReprobe={handleReprobe}
           onSetDefault={handleSetDefault}
           onError={setErrorMsg}

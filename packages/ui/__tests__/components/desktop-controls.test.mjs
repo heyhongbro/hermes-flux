@@ -7,6 +7,7 @@ import { SegmentedControl } from '../../dist/components-react/patterns/Segmented
 import { ModelOptionRow, modelOptionState } from '../../dist/components-react/patterns/ModelSelector.js';
 import { BotDetailSubpage } from '../../dist/components-react/settings/BotDetailSubpage.js';
 import { BotGalleryView, useBotGalleryState } from '../../dist/components-react/settings/BotGalleryView.js';
+import { createHookDriver, findAll } from '../helpers/reactHookDriver.mjs';
 
 test('route segments distinguish the active policy before slider measurement', () => {
   const options = ['auto', 'direct-only', 'relay-only'].map(value => ({ value, label: value }));
@@ -52,4 +53,48 @@ test('model results scroll separately and command selection is outlined', () => 
   const css = fs.readFileSync(new URL('../../src/styles/conversation.css', import.meta.url), 'utf8');
   assert.ok(/\.model-dropdown__list\s*\{[^}]*overflow-y: auto/.test(css));
   assert.ok(/\.composer-popper__row\.is-active\s*\{[^}]*var\(--primary-border\)/.test(css));
+});
+
+test('SegmentedControl supports per-option disabled with interactive onDisabledClick', () => {
+  for (const variant of ['compact', 'tabs']) {
+    const changed = [];
+    const lockedClicks = [];
+    const options = [
+      { value: 'auto', label: 'Auto' },
+      {
+        value: 'relay-only',
+        label: 'Cloud relay',
+        disabled: true,
+        testId: `opt-locked-${variant}`,
+        onDisabledClick: () => lockedClicks.push(variant),
+      },
+    ];
+    const driver = createHookDriver({});
+    const mounted = driver.mount(() =>
+      h(SegmentedControl, {
+        value: 'auto',
+        options,
+        variant,
+        density: 'mobile',
+        ariaLabel: 'Route',
+        onChange: (next) => changed.push(next),
+      }),
+    );
+    try {
+      const lockedBtn = findAll(mounted.tree, (n) => n.props?.['data-testid'] === `opt-locked-${variant}`)[0];
+      assert.ok(lockedBtn);
+      assert.equal(lockedBtn.props['aria-disabled'], true);
+      assert.equal(lockedBtn.props['data-option-disabled'], 'true');
+      assert.equal(lockedBtn.props.disabled, false);
+      lockedBtn.props.onClick();
+      assert.deepEqual(changed, []);
+      assert.deepEqual(lockedClicks, [variant]);
+
+      const enabledBtn = findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'auto')[0];
+      enabledBtn.props.onClick();
+      assert.deepEqual(changed, ['auto']);
+    } finally {
+      mounted.unmount();
+    }
+  }
 });
