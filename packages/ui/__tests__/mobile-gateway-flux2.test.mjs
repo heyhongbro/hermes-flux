@@ -771,7 +771,7 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     mounted1.rerender();
     assert.match(renderToStaticMarkup(mounted1.tree), /data-testid="gateway-mobile-route-picker-sheet"/);
 
-    // Re-enter guide & click login -> cloud-auth -> onAuthenticated auto-advances to add-relay
+    // Re-enter guide & click login -> cloud-auth -> onAuthenticated returns to gateway manage subpage
     findByTestId(mounted1.tree, 'gateway-route-opt-relay-only').props.onClick();
     mounted1.rerender();
     findByTestId(mounted1.tree, 'gateway-relay-guide-login-btn').props.onClick();
@@ -782,7 +782,7 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     snap1 = makeSnapshot({ gateways: [directGw], relayAccount: { status: 'signed_in', email: 'u@example.com' } });
     authStep.props.onAuthenticated();
     mounted1.rerender();
-    assert.ok(findByTestId(mounted1.tree, 'gateway-relay-subpage'));
+    assert.ok(findByTestId(mounted1.tree, 'gateway-manage-subpage-gw_direct_only'));
   } finally {
     mounted1.unmount();
   }

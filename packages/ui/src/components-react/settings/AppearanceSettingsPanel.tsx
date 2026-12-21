@@ -115,7 +115,7 @@ function MotionPicker({snapshot,actions,mobile}: AppearanceProps) {
   const current = resolveActivityIndicatorVariant(snapshot.activityVariant);
   return (
     <div role="radiogroup" aria-label={t('settings.activityTitle')}
-      className={mobile ? 'flex flex-col gap-2' : 'grid grid-cols-1 gap-3 xl:grid-cols-3'}>
+      className={mobile ? 'flex flex-col divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-card' : 'grid grid-cols-1 gap-3 xl:grid-cols-3'}>
       {ACTIVITY_INDICATOR_VARIANTS.map(variant => {
         const active = variant === current;
         const [label, hint] = ACTIVITY_TEXT[variant];

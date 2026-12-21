@@ -738,6 +738,19 @@ export async function startMultiRelayE2EStack(opts = {}) {
       return send(401, { error: 'UNAUTHORIZED' });
     }
 
+    if (req.method === 'POST' && p === '/v1/auth/pre-auth-keys') {
+      const body = await readJsonReqBody(req);
+      const rawTtl = Number(body?.ttlSec);
+      const ttlSec = Number.isFinite(rawTtl) && rawTtl >= 60 ? Math.min(Math.floor(rawTtl), 86_400) : 300;
+      const preAuthKey = `hf_pre_l3_${crypto.randomBytes(8).toString('hex')}`;
+      return send(200, {
+        ok: true,
+        preAuthKey,
+        expiresAtMs: Date.now() + ttlSec * 1000,
+        ttlSec,
+      });
+    }
+
     if (req.method === 'GET' && p === '/v1/me') {
       // Match real Control Plane projection: top-level devices has active-only (revokedAtMs === null),
       // while each instances[i].devices retains both active and revoked records.

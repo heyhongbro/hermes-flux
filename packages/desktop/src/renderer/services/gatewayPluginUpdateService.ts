@@ -225,7 +225,9 @@ export function createGatewayPluginUpdateService(
         const { row, legacyDetected } = await fetchPluginRow(client);
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
         if (!row) {
-          const empty = createNotInstalledPluginUpdateState(gatewayId, nowFn());
+          const empty = createNotInstalledPluginUpdateState(gatewayId, nowFn(), {
+            nativeManageSupported: !legacyDetected,
+          });
           setStateAndNotify(gatewayId, empty);
           return empty;
         }

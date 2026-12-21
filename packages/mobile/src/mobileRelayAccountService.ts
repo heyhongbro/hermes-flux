@@ -96,7 +96,7 @@ export interface MobileRelayAccountService {
   login(input: { controlPlaneUrl?: string; email: string; password: string }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   requestOtp(input: { controlPlaneUrl?: string; email: string; locale?: string }): Promise<{ ok: boolean; expiresInSec?: number; retryAfterSec?: number; requestTag?: string; error?: string }>;
   verifyOtp(input: { controlPlaneUrl?: string; email: string; code: string }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-  createPreAuthKey(input?: { ttlSec?: number }): Promise<{ ok: boolean; preAuthKey?: string; expiresAtMs?: number; ttlSec?: number; error?: string }>;
+  createPreAuthKey(input?: { ttlSec?: number; expectedInstallId?: string }): Promise<{ ok: boolean; preAuthKey?: string; expiresAtMs?: number; ttlSec?: number; error?: string }>;
   renameInstance(input: {
     instanceId: string;
     displayName: string | null;
@@ -170,6 +170,7 @@ export interface MobileRelayRuntime {
     }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
     relayCreatePreAuthKey(input?: {
       ttlSec?: number;
+      expectedInstallId?: string;
     }): Promise<{
       ok: boolean;
       preAuthKey?: string;
@@ -864,6 +865,7 @@ export function createMobileRelayAccountService(deps: {
           controlPlaneUrl: session.controlPlaneUrl,
           sessionToken: session.sessionToken,
           ttlSec: input?.ttlSec,
+          ...(input?.expectedInstallId ? { expectedInstallId: input.expectedInstallId } : {}),
         });
         return {
           ok: true,

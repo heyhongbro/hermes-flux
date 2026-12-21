@@ -34,6 +34,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
     noRetry?: boolean;
   }) => Promise<unknown>;
@@ -162,6 +163,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   }) => Promise<{ ok: boolean; status?: import('../main/relayAccountService.js').RelayAccountStatusView; error?: string }>;
   relayCreatePreAuthKey?: (input?: {
     ttlSec?: number;
+    expectedInstallId?: string;
   }) => Promise<{ ok: boolean; preAuthKey?: string; expiresAtMs?: number; ttlSec?: number; error?: string }>;
   relayRenameInstance?: (input: {
     instanceId: string;

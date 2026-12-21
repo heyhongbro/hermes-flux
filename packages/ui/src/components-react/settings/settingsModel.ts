@@ -51,6 +51,7 @@ import type {
   LearningDetailState,
   GatewayPluginUpdateState,
   GatewayPluginUpdateSummary,
+  GatewayRelayInstallState,
 } from '@hermes-flux/core';
 import type { BotDetailTab } from './botPanelLogic.js';
 
@@ -333,6 +334,7 @@ export interface SettingsGatewayItem {
   activePopRegion?: string | null;
   relayOnline?: boolean;
   pluginUpdate?: GatewayPluginUpdateState;
+  relayInstall?: GatewayRelayInstallState;
 }
 
 export interface GatewayInstanceDraft {
@@ -1067,6 +1069,13 @@ export interface SettingsActions {
   ) => Promise<void>;
   onRestartGatewayAfterPluginUpdate?: (gatewayId: string) => Promise<void>;
   onCancelGatewayPluginConfirm?: (gatewayId: string) => void;
+  onStartDirectRelayInstall?: (gatewayId: string) => Promise<void>;
+  onConfirmDirectRelayInstall?: (
+    gatewayId: string,
+    opts: { acceptCapabilities?: boolean; force?: boolean },
+  ) => Promise<void>;
+  onRetryDirectRelayInstall?: (gatewayId: string) => Promise<void>;
+  onResetDirectRelayInstall?: (gatewayId: string) => void;
 }
 
 const ENDPOINT_KIND_LABEL_KEYS: Record<RelayEndpointView['kind'], I18nKey> = {

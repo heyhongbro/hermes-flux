@@ -119,6 +119,7 @@ export interface DesktopRelayAccountService {
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   createPreAuthKey(input?: {
     ttlSec?: number;
+    expectedInstallId?: string;
   }): Promise<{
     ok: boolean;
     preAuthKey?: string;
@@ -629,6 +630,7 @@ export function createDesktopRelayAccountService(deps: {
           controlPlaneUrl: session.controlPlaneUrl,
           sessionToken: session.sessionToken,
           ttlSec: input?.ttlSec,
+          ...(input?.expectedInstallId ? { expectedInstallId: input.expectedInstallId } : {}),
         });
         return {
           ok: true,

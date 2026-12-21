@@ -432,6 +432,7 @@ async function buildAll() {
       'settingsDataService',
       'settingsGatewayActions',
       'gatewayPluginUpdateService',
+      'gatewayRelayInstallService',
       'pluginUpdateSummaryHelper',
       'settingsExtensionsActions',
       'sessionCreatePayload',

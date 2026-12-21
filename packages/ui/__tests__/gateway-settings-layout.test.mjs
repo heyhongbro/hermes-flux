@@ -194,3 +194,192 @@ test('a direct save resolving after back cannot dismiss the next pairing sheet',
     assert.equal(byId('gateway-relay-subpage').length,1);
   }finally{view.unmount()}
 });
+
+test('desktop GatewayRouteSection splits route policy and direct addresses across all 6 states with 20px icon alignment', async () => {
+  const { GatewayRouteSection } = await import('../dist/components-react/settings/GatewayRouteSection.js');
+  setLocale('zh-CN');
+  const calls = [];
+  const baseProps = {
+    gateway: { ...item, hasRelay: false, endpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.10:9119', enabled: true }] },
+    density: 'desktop',
+    cloudSignedIn: false,
+    hasRelay: false,
+    isEnabled: true,
+    busy: false,
+    directEndpoints: [{ id: 'ep1', kind: 'lan', url: 'http://192.168.1.10:9119', enabled: true }],
+    normalizedPolicy: 'auto',
+    policyDescKey: 'settings.gatewayRoutePolicyDescAuto',
+    undoDelete: null,
+    normalizeUrl: (u) => u.trim().replace(/\/+$/, ''),
+    onChangePolicy: (p) => calls.push(['policy', p]),
+    onAddAddress: () => calls.push(['add']),
+    onEditAddress: (ep) => calls.push(['edit', ep.id]),
+    onRemoveAddress: (ep) => calls.push(['remove', ep.id]),
+    onUndoRemoveAddress: () => calls.push(['undo']),
+    onBindRelay: () => calls.push(['bind']),
+    onOpenCloudLogin: () => calls.push(['login']),
+  };
+
+  // 1) Not signed in + no plugin
+  const s1 = renderToStaticMarkup(React.createElement(GatewayRouteSection, baseProps));
+  assert.match(s1, /data-testid="gateway-desktop-route-section"/);
+  assert.match(s1, /data-testid="gateway-desktop-addresses-section"/);
+  assert.match(s1, /data-testid="gateway-desktop-relay-unavail-hint"/);
+  assert.match(s1, /h-5 shrink-0 items-center text-info/);
+  assert.match(s1, /leading-5/);
+  assert.match(s1, /未登录云账号且网关未安装中继插件/);
+
+  // 2) Not signed in + plugin installed (verify onOpenCloudLogin callback)
+  const loginDriver = createHookDriver();
+  const loginMounted = loginDriver.mount(() =>
+    React.createElement(GatewayRouteSection, {
+      ...baseProps,
+      gateway: { ...baseProps.gateway, pluginUpdate: { installed: true, phase: 'up_to_date' } },
+    }),
+  );
+  const s2 = renderToStaticMarkup(loginMounted.tree);
+  assert.match(s2, /未登录云账号，请先登录 Hermes Flux Cloud 后使用云端中继/);
+  findAll(loginMounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-bind-relay-btn')[0].props.onClick();
+  assert.deepEqual(calls.pop(), ['login']);
+  loginMounted.unmount();
+
+  // 3) Signed in + no plugin
+  const s3 = renderToStaticMarkup(React.createElement(GatewayRouteSection, { ...baseProps, cloudSignedIn: true }));
+  assert.match(s3, /该网关尚未安装中继插件/);
+
+  // 4) Signed in + plugin installed unbound
+  const s4 = renderToStaticMarkup(React.createElement(GatewayRouteSection, {
+    ...baseProps,
+    cloudSignedIn: true,
+    gateway: { ...baseProps.gateway, pluginUpdate: { installed: true, phase: 'up_to_date' } },
+  }));
+  assert.match(s4, /已检测到中继插件，但尚未绑定到当前云账号/);
+
+  // 5) Pure cloud (0 direct endpoints)
+  const s5 = renderToStaticMarkup(React.createElement(GatewayRouteSection, {
+    ...baseProps,
+    cloudSignedIn: true,
+    hasRelay: true,
+    directEndpoints: [],
+    gateway: { ...baseProps.gateway, hasRelay: true, pluginUpdate: { installed: true, phase: 'up_to_date' } },
+  }));
+  assert.match(s5, /data-testid="gateway-desktop-direct-unavail-hint"/);
+  assert.equal(s5.includes('gateway-desktop-relay-unavail-hint'), false);
+
+  // 6) Pinned route override + undo banner + callback wiring
+  const driver = createHookDriver();
+  const mounted = driver.mount(() =>
+    React.createElement(GatewayRouteSection, {
+      ...baseProps,
+      cloudSignedIn: true,
+      directEndpoints: [
+        baseProps.directEndpoints[0],
+        { id: 'ep2', kind: 'public', url: 'https://remote.example', enabled: true },
+      ],
+      gateway: { ...baseProps.gateway, routePolicy: 'pinned:ep1', pluginUpdate: { installed: true, phase: 'up_to_date' } },
+      undoDelete: { endpoint: baseProps.directEndpoints[0] },
+    }),
+  );
+  try {
+    const byId = (id) => findAll(mounted.tree, (n) => n.props?.['data-testid'] === id)[0];
+    assert.ok(byId('gateway-desktop-pinned-override-hint'));
+    assert.ok(byId('gateway-manage-undo-banner'));
+    byId('gateway-manage-bind-relay-btn').props.onClick();
+    byId('gateway-manage-add-address-btn').props.onClick();
+    byId('gateway-manage-edit-addr-ep1').props.onClick();
+    byId('gateway-manage-del-addr-ep1').props.onClick();
+    byId('gateway-manage-undo-btn').props.onClick();
+    byId('gateway-manage-pin-addr-ep1').props.onClick();
+    assert.deepEqual(calls, [
+      ['bind'],
+      ['add'],
+      ['edit', 'ep1'],
+      ['remove', 'ep1'],
+      ['undo'],
+      ['policy', 'auto'],
+    ]);
+  } finally {
+    mounted.unmount();
+  }
+});
+
+test('GatewayPluginSection, GatewaySettingsDialogs, and mobile card containers render cleanly', async () => {
+  const { GatewayPluginSection } = await import('../dist/components-react/settings/GatewayPluginSection.js');
+  const { GatewaySettingsDialogs } = await import('../dist/components-react/settings/GatewaySettingsDialogs.js');
+  const { SettingGroup } = await import('../dist/components-react/settings/SettingRow.js');
+  const { GatewayCloudAccountCard } = await import('../dist/components-react/settings/GatewayCloudAccountCard.js');
+  const { AppearanceSettingsPanel } = await import('../dist/components-react/settings/AppearanceSettingsPanel.js');
+  setLocale('zh-CN');
+
+  const pluginHtml = renderToStaticMarkup(React.createElement(GatewayPluginSection, {
+    hideBackHeader: false,
+    summary: {
+      currentLabel: 'v0.1.0',
+      versionHint: 'v0.1.0',
+      badgeVariant: 'neutral',
+      statusText: '最新',
+      pluginBusy: false,
+      actionButtons: React.createElement('button', { type: 'button' }, 'check'),
+      stripNode: null,
+      mobileBadge: null,
+      mobileInlineSlot: null,
+    },
+  }));
+  assert.match(pluginHtml, /data-settings-anchor="gateway-plugin-update"/);
+
+  const dialogsHtml = renderToStaticMarkup(React.createElement(GatewaySettingsDialogs, {
+    density: 'desktop',
+    isMobileShell: false,
+    hasSubpage: false,
+    addChoiceOpen: true,
+    onAddChoiceOpenChange: () => {},
+    onChooseRelay: () => {},
+    onChooseDirect: () => {},
+    reauthTarget: item,
+    reauthUser: 'admin',
+    reauthPass: '',
+    showReauthPass: false,
+    reauthSubmitting: false,
+    reauthError: null,
+    onReauthClose: () => {},
+    onReauthUserChange: () => {},
+    onReauthPassChange: () => {},
+    onToggleReauthPass: () => {},
+    onSubmitReauth: () => {},
+    removeTarget: item,
+    removing: false,
+    removeError: null,
+    onRemoveClose: () => {},
+    onConfirmRemove: () => {},
+  }));
+  assert.match(dialogsHtml, /data-testid="gateway-add-choice-dialog"/);
+  assert.match(dialogsHtml, /data-testid="gateway-reauth-dialog"/);
+  assert.match(dialogsHtml, /data-testid="gateway-remove-dialog"/);
+
+  const mobileGroupHtml = renderToStaticMarkup(React.createElement(SettingGroup, {
+    title: 'Test',
+    density: 'mobile',
+    children: React.createElement('div', null, 'Row'),
+  }));
+  assert.match(mobileGroupHtml, /rounded-panel border border-border-subtle bg-card/);
+
+  const idleCardHtml = renderToStaticMarkup(React.createElement(GatewayCloudAccountCard, {
+    relayAccount: { status: 'idle', controlPlaneUrl: 'https://cloud.hermesflux.com', instances: [], busy: false },
+    syncedGatewayCount: 0,
+    onlineRelayCount: 0,
+    mobileSheet: true,
+    onOpenCloudLogin: () => {},
+    onRefresh: async () => {},
+    onOpenDevices: () => {},
+    onLogout: async () => {},
+  }));
+  assert.match(idleCardHtml, /gateway-cloud-checking-card/);
+  assert.match(idleCardHtml, /rounded-panel border border-border-subtle bg-card p-4/);
+
+  const appearanceHtml = renderToStaticMarkup(React.createElement(AppearanceSettingsPanel, {
+    snapshot: { ...data, activityVariant: 'surf-ribbon', fontPrefs: { uiFont: 'system', codeFont: 'system', sizeScale: 'medium' }, conversationWidth: 'wide' },
+    actions: {},
+    mobile: true,
+  }));
+  assert.match(appearanceHtml, /divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-card/);
+});

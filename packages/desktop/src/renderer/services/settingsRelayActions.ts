@@ -54,6 +54,16 @@ export interface SettingsRelayController {
   ensureLoaded(force?: boolean): Promise<void>;
   getSnapshot(): RelayAccountSnapshot;
   upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']>;
+  createAutoEnrollBindingCode(
+    ttlSec: number,
+    expectedInstallId?: string,
+  ): Promise<{
+    ok: boolean;
+    preAuthKey?: string;
+    expiresAtMs?: number;
+    ttlSec?: number;
+    message?: string;
+  }>;
   actions: Pick<
     SettingsActions,
     | 'onRelayLogin'
@@ -195,21 +205,34 @@ export function createSettingsRelayController(
       }
 
       const cloudEndpoints = [...(inst.endpoints ?? [])];
-      if (
-        existing &&
-        existing.url.trim() &&
-        !isRelaySyntheticUrl(existing.url) &&
-        !cloudEndpoints.some((e) => e.url === existing.url.trim().replace(/\/+$/, ''))
-      ) {
+      const seenEndpointUrls = new Set(
+        cloudEndpoints.map((e) => normalizeGatewayOriginUrl(e.url)).filter(Boolean),
+      );
+      if (existing?.endpoints?.length) {
+        for (const ep of existing.endpoints) {
+          const cleanEpUrl = (ep.url ?? '').trim().replace(/\/+$/, '');
+          const normEpUrl = normalizeGatewayOriginUrl(cleanEpUrl);
+          if (!cleanEpUrl || isRelaySyntheticUrl(cleanEpUrl) || !normEpUrl || seenEndpointUrls.has(normEpUrl)) {
+            continue;
+          }
+          seenEndpointUrls.add(normEpUrl);
+          cloudEndpoints.push({ ...ep, url: cleanEpUrl });
+        }
+      }
+      if (existing && existing.url.trim() && !isRelaySyntheticUrl(existing.url)) {
         const cleanUrl = existing.url.trim().replace(/\/+$/, '');
-        cloudEndpoints.unshift({
-          id: 'ep_local',
-          kind: existing.routeKind === 'lan' ? 'lan' : 'custom-direct',
-          url: cleanUrl,
-          label: existing.name || 'Direct',
-          priority: 0,
-          enabled: true,
-        });
+        const normUrl = normalizeGatewayOriginUrl(cleanUrl);
+        if (normUrl && !seenEndpointUrls.has(normUrl)) {
+          seenEndpointUrls.add(normUrl);
+          cloudEndpoints.unshift({
+            id: 'ep_local',
+            kind: existing.routeKind === 'lan' ? 'lan' : 'custom-direct',
+            url: cleanUrl,
+            label: existing.name || 'Direct',
+            priority: 0,
+            enabled: true,
+          });
+        }
       }
 
       const hasRelay = inst.hasRelay ?? Boolean(inst.gwPubKeyHex);
@@ -641,6 +664,29 @@ export function createSettingsRelayController(
     },
 
     upsertDirectToCloud,
+
+    async createAutoEnrollBindingCode(ttlSec, expectedInstallId) {
+      const createPreAuthKey = deps.getDesktopApi()?.relayCreatePreAuthKey;
+      if (!createPreAuthKey) {
+        return { ok: false, message: 'Relay bridge unavailable' };
+      }
+      const trimmedInstallId = expectedInstallId?.trim();
+      const res = await createPreAuthKey({
+        ttlSec,
+        ...(trimmedInstallId ? { expectedInstallId: trimmedInstallId } : {}),
+      });
+      if (!res.ok || !res.preAuthKey) {
+        return { ok: false, message: res.error || deps.t('settings.cloudCreateCodeFailed') };
+      }
+      const effectiveTtl = res.ttlSec ?? ttlSec;
+      const expiresAtMs = res.expiresAtMs ?? Date.now() + effectiveTtl * 1000;
+      return {
+        ok: true,
+        preAuthKey: res.preAuthKey,
+        expiresAtMs,
+        ttlSec: effectiveTtl,
+      };
+    },
 
     actions: {
       onRelayLogin: async (draft: RelayLoginDraft) => {

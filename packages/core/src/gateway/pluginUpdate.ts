@@ -59,6 +59,8 @@ export interface GatewayPluginUpdateState {
   readonly updateTarget: string | null;
   readonly updateAvailable: boolean;
   readonly autoUpdateSupported: boolean;
+  readonly nativeManageSupported?: boolean;
+  readonly pluginStatus?: string | null;
   readonly provenanceClass: PluginUpdateProvenanceClass;
   readonly needsFixing?: string | null;
   readonly minHermes?: string | null;
@@ -192,6 +194,7 @@ export function normalizeScanFindings(
 export function createNotInstalledPluginUpdateState(
   gatewayId: string,
   checkedAtMs = Date.now(),
+  opts?: { nativeManageSupported?: boolean },
 ): GatewayPluginUpdateState {
   return {
     gatewayId,
@@ -205,6 +208,8 @@ export function createNotInstalledPluginUpdateState(
     updateTarget: null,
     updateAvailable: false,
     autoUpdateSupported: false,
+    ...(opts?.nativeManageSupported !== undefined ? { nativeManageSupported: opts.nativeManageSupported } : {}),
+    pluginStatus: null,
     provenanceClass: 'unknown',
     manualCommand: null,
   };
@@ -284,6 +289,8 @@ export function evaluatePluginUpdateFromGatewayData(input: {
     updateTarget,
     updateAvailable,
     autoUpdateSupported,
+    nativeManageSupported: !input.legacyDetected,
+    pluginStatus: typeof row?.status === 'string' && row.status.trim() ? row.status.trim().toLowerCase() : null,
     provenanceClass,
     ...(needsFixing ? { needsFixing } : {}),
     ...(minHermes ? { minHermes } : {}),

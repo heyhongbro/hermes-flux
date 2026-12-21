@@ -55,7 +55,8 @@ import { createSettingsRelayController } from './settingsRelayActions.js';
 import { createSettingsExtensionsActions } from './settingsExtensionsActions.js';
 import { createSettingsProviderActions, type BindingFlightResult } from './settingsProviderActions.js';
 import type { GatewayPluginUpdateService } from './gatewayPluginUpdateService.js';
-import { attachPluginUpdatesToSettingsGateways, createGatewayPluginUpdateSettingsActions } from './pluginUpdateSummaryHelper.js';
+import type { GatewayRelayInstallService } from './gatewayRelayInstallService.js';
+import { attachPluginUpdatesToSettingsGateways, bindRelayInstallCloudContext, createGatewayPluginUpdateSettingsActions } from './pluginUpdateSummaryHelper.js';
 import type { LearningService } from './learningService.js';
 import type { TelemetryService } from './telemetryService.js';
 import type { DesktopOnboardingChromeCallbacks } from '../renderCoordinatorTypes.js';
@@ -122,6 +123,7 @@ export interface SettingsDataDeps {
   readonly learningService?: LearningService;
   readonly telemetryService?: TelemetryService;
   readonly pluginUpdateService?: GatewayPluginUpdateService;
+  readonly relayInstallService?: GatewayRelayInstallService;
   readonly getPendingGatewayFocus?: () => SettingsSnapshot['pendingGatewayFocus'];
   readonly mountOnboarding?: typeof mountGatewayOnboarding;
   readonly mountSettings?: typeof mountSettingsModal;
@@ -236,6 +238,12 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     bootLog: deps.bootLog,
     showToast: deps.showToast,
     t: deps.t,
+  });
+  bindRelayInstallCloudContext({
+    relayInstallService: deps.relayInstallService,
+    relayController,
+    getGatewayConfigs: getGatewayConfigsFn,
+    saveGatewayConfigs: saveGatewayConfigsFn,
   });
 
   const resolveSelectedGatewayId = (): string => gatewayController.getSelectedGatewayId();
@@ -802,7 +810,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const state = deps.getState();
     if (!state.isSettingsOpen) pendingBotExit = null;
     const rawGateways = gatewayController.getItems();
-    const gateways = attachPluginUpdatesToSettingsGateways(rawGateways, deps.pluginUpdateService?.getStatesMap());
+    const gateways = attachPluginUpdatesToSettingsGateways(rawGateways, deps.pluginUpdateService?.getStatesMap(), deps.relayInstallService);
     const selectedGatewayId = resolveSelectedGatewayId();
     const selectedGw = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
     const pluginUpdateSummary = deps.pluginUpdateService?.getSummary();
@@ -1367,7 +1375,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       },
       ...gatewayController.actions,
       ...relayController.actions,
-      ...createGatewayPluginUpdateSettingsActions(deps.pluginUpdateService),
+      ...createGatewayPluginUpdateSettingsActions(deps.pluginUpdateService, deps.relayInstallService),
       onCheckForUpdates: () => {
         const api = deps.getDesktopApi?.();
         if (api?.checkForUpdates && state.appUpdate && state.appUpdate.status !== 'downloading') {

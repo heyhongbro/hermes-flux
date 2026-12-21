@@ -39,6 +39,7 @@ import { MobileGatewayAddChoiceView, MobileGatewayListCard } from './GatewayMobi
 import { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
 import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
+import { GatewaySettingsDialogs } from './GatewaySettingsDialogs.js';
 import {
   isGatewayTestStale,
   resolveActiveRouteInfo,
@@ -62,8 +63,13 @@ type GatewaySubpage =
   | { kind: 'cloud-auth' }
   | { kind: 'add-relay' }
   | { kind: 'add-direct' }
-  | { kind: 'manage'; gatewayId: string; installId?: string; url?: string }
+  | { kind: 'manage'; gatewayId: string; installId?: string; url?: string; autoOpenDirectInstall?: boolean }
   | { kind: 'devices' }
+  | null;
+
+type PendingRelayAfterAuth =
+  | { kind: 'direct-install'; gatewayId: string; installId?: string; url?: string }
+  | { kind: 'add-relay' }
   | null;
 
 function GatewayRouteSquircle({
@@ -228,7 +234,7 @@ export function GatewaySettingsPanel({
 
   const panelRef = useRef<HTMLDivElement>(null);
   const openedAddFromChoicesRef = useRef<boolean>(false);
-  const pendingRelayBindAfterAuthRef = useRef<boolean>(false);
+  const pendingRelayBindAfterAuthRef = useRef<PendingRelayAfterAuth>(null);
 
   const setSubpage = React.useCallback((next: GatewaySubpage): void => {
     setNavDir(next ? 'push' : 'pop');
@@ -378,7 +384,10 @@ export function GatewaySettingsPanel({
     let title = t('settings.gatewayManageBtn');
     let rightAction: React.ReactNode = undefined;
     if (subpage.kind === 'manage') {
-      const target = unifiedGateways.find((item) => item.id === subpage.gatewayId);
+      const target =
+        unifiedGateways.find((item) => item.id === subpage.gatewayId) ??
+        (subpage.installId ? unifiedGateways.find((item) => item.installId === subpage.installId) : undefined) ??
+        (subpage.url ? unifiedGateways.find((item) => item.url?.trim().replace(/\/+$/, '') === subpage.url || item.endpoints?.some((ep) => ep.url.trim().replace(/\/+$/, '') === subpage.url)) : undefined);
       title = isMobileShell ? t('settings.gatewayMobileDetailTitle') : target?.name || t('settings.gatewayManageBtn');
       if (isMobileShell && manageRenameAction) {
         rightAction = manageRenameAction;
@@ -558,12 +567,23 @@ export function GatewaySettingsPanel({
           onStepBackChange={setOtpStepBack}
           backLabel={t('settings.gatewayBackToList')}
           onBack={() => {
-            pendingRelayBindAfterAuthRef.current = false;
+            pendingRelayBindAfterAuthRef.current = null;
             setSubpage(null);
           }}
           onAuthenticated={() => {
-            if (pendingRelayBindAfterAuthRef.current) {
-              pendingRelayBindAfterAuthRef.current = false;
+            const pending = pendingRelayBindAfterAuthRef.current;
+            pendingRelayBindAfterAuthRef.current = null;
+            if (pending?.kind === 'direct-install') {
+              setSubpage({
+                kind: 'manage',
+                gatewayId: pending.gatewayId,
+                ...(pending.installId ? { installId: pending.installId } : {}),
+                ...(pending.url ? { url: pending.url } : {}),
+                autoOpenDirectInstall: true,
+              });
+              return;
+            }
+            if (pending?.kind === 'add-relay') {
               setSubpage({ kind: 'add-relay' });
               return;
             }
@@ -666,14 +686,27 @@ export function GatewaySettingsPanel({
             onSubModalBackChange={setSubModalBack}
             onRenameActionChange={isMobileShell ? setManageRenameAction : undefined}
             onBack={() => setSubpage(null)}
+            autoOpenDirectInstall={Boolean(subpage.autoOpenDirectInstall)}
+            onDirectInstallAutoOpened={() => {
+              setSubpageState((current) =>
+                current?.kind === 'manage' && current.autoOpenDirectInstall
+                  ? { ...current, autoOpenDirectInstall: false }
+                  : current,
+              );
+            }}
             onBindRelay={() => {
               openedAddFromChoicesRef.current = false;
-              pendingRelayBindAfterAuthRef.current = false;
+              pendingRelayBindAfterAuthRef.current = null;
               setSubpage({ kind: 'add-relay' });
             }}
             onOpenCloudLogin={() => {
               openedAddFromChoicesRef.current = false;
-              pendingRelayBindAfterAuthRef.current = true;
+              pendingRelayBindAfterAuthRef.current = {
+                kind: 'direct-install',
+                gatewayId: manageTarget.id,
+                ...(manageTarget.installId ? { installId: manageTarget.installId } : {}),
+                ...(manageTarget.url ? { url: manageTarget.url.trim().replace(/\/+$/, '') } : {}),
+              };
               setSubpage({ kind: 'cloud-auth' });
             }}
             onOpenCredentials={() => setReauthTarget(manageTarget)}
@@ -1058,7 +1091,10 @@ export function GatewaySettingsPanel({
             </div>
           ) : !safeUrl.trim() ? (
             <div
-              className="flex flex-col gap-4"
+              className={cn(
+                'flex flex-col gap-4',
+                isMobileShell && 'rounded-panel border border-border-subtle bg-card p-4',
+              )}
               data-testid="gateway-empty-list"
             >
               <div className="flex items-start gap-3" data-testid="gateway-empty-hero">
@@ -1240,128 +1276,9 @@ export function GatewaySettingsPanel({
     );
   }
 
-  const credentialActions = reauthTarget ? (
-    <>
-      <Button
-        density={density}
-        type="button"
-        variant="ghost"
-        size="sm"
-        disabled={reauthSubmitting}
-        onClick={() => setReauthTarget(null)}
-      >
-        {t('settings.cancel')}
-      </Button>
-      <Button
-        density={density}
-        type="submit"
-        variant="default"
-        size="sm"
-        disabled={reauthSubmitting}
-        data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
-      >
-        {t('settings.gatewayReauthSubmit')}
-      </Button>
-    </>
-  ) : null;
-  const credentialFields = reauthTarget ? (
-    <div className="flex flex-col gap-3">
-      <SettingField label={t('settings.gatewayUsername')}>
-        <Input
-          density={density}
-          value={reauthUser}
-          onChange={(e) => setReauthUser(e.target.value)}
-          placeholder={t('gateway.onboardingOptionalPlaceholder')}
-          data-testid={`gateway-reauth-username-${reauthTarget.id}`}
-        />
-      </SettingField>
-      <SettingField label={t('settings.gatewayPassword')}>
-        <div className="hf-onboard-pass-wrap">
-          <Input
-            density={density}
-            type={showReauthPass ? 'text' : 'password'}
-            value={reauthPass}
-            onChange={(e) => setReauthPass(e.target.value)}
-            placeholder={t('gateway.onboardingOptionalPlaceholder')}
-            data-testid={`gateway-reauth-password-${reauthTarget.id}`}
-            className={density === 'mobile' ? 'pr-12 font-code' : 'pr-9 font-code'}
-          />
-          <button
-            type="button"
-            data-density={density}
-            className="hf-onboard-pass-eye"
-            aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
-            onClick={() => setShowReauthPass((prev) => !prev)}
-          >
-            {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-          </button>
-        </div>
-      </SettingField>
-      {reauthError ? (
-        <p className="text-aux text-destructive">{gatewayFeedback(reauthError)}</p>
-      ) : null}
-    </div>
-  ) : null;
-  const choices = (
-    <div className="grid grid-cols-1 gap-3">
-          <button
-            type="button"
-            data-card-option="true"
-            onClick={() => {
-              setAddChoiceOpen(false);
-              setSubpage({ kind: 'add-relay' });
-            }}
-            className="hf-press flex items-start gap-3 rounded-card border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover"
-            data-testid="gateway-choice-relay-btn"
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-primary-subtle text-foreground">
-              <Cloud size={16} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-body font-semibold text-foreground">
-                {t(isMobileShell ? 'settings.gatewayMobileCloud' : 'settings.gatewayAddRelayTitle')}
-              </div>
-              <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                {t('settings.gatewayAddRelayDesc')}
-              </div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            data-card-option="true"
-            onClick={() => {
-              setAddChoiceOpen(false);
-              setSubpage({ kind: 'add-direct' });
-            }}
-            className="hf-press flex items-start gap-3 rounded-card border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-card-hover"
-            data-testid="gateway-choice-local-btn"
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-card bg-secondary text-foreground">
-              <Monitor size={16} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-body font-semibold text-foreground">
-                {t(isMobileShell ? 'settings.gatewayMobileDirect' : 'settings.gatewayAddLocalTitle')}
-              </div>
-              <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                {t('settings.gatewayAddLocalDesc')}
-              </div>
-            </div>
-          </button>
-        </div>
-  );
   return (
     <div ref={panelRef} data-gateway-settings={density} className="hf-gw-pane flex flex-col gap-4" data-testid="gateway-settings-panel">
-      {isMobileShell && reauthTarget ? (
-        <div className="flex flex-col gap-4" data-testid="gateway-reauth-dialog">
-          <p className="text-aux text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
-          <form className="flex flex-col gap-4" data-testid={`gateway-reauth-form-${reauthTarget.id}`} onSubmit={handleSubmitReauth}>
-            {credentialFields}
-            <div className="flex flex-wrap justify-end gap-2">{credentialActions}</div>
-          </form>
-        </div>
-      ) : isMobileShell && addChoiceOpen ? (
+      {isMobileShell && reauthTarget ? null : isMobileShell && addChoiceOpen ? (
         <MobileGatewayAddChoiceView
           onSelectRelay={() => {
             openedAddFromChoicesRef.current = true;
@@ -1376,110 +1293,37 @@ export function GatewaySettingsPanel({
         />
       ) : body}
 
-      {/* Signed-in Add Gateway 2-option picker dialog */}
-      <ModalShell
-        open={Boolean(!isMobileShell && addChoiceOpen && !subpage)}
-        onOpenChange={setAddChoiceOpen}
-        portal={false}
-        mobileSheet={isMobileShell}
-        size="md"
-        maxHeight="md"
-        scrollableBody={!isMobileShell}
-        showClose={false}
-        data-testid="gateway-add-choice-dialog"
-        title={t('settings.gatewayAddChoiceTitle')}
-        description={t('settings.gatewayAddChoiceDesc')}
-      >
-        {choices}
-      </ModalShell>
-
-      {/* Credentials / Re-auth dialog */}
-      {!isMobileShell && reauthTarget ? (
-        <ModalShell
-          open
-          onOpenChange={(open) => {
-            if (!open && !reauthSubmitting) setReauthTarget(null);
-          }}
-          portal={false}
-          mobileSheet={isMobileShell}
-          size="sm"
-          maxHeight="none"
-          scrollableBody={false}
-          showClose={false}
-          data-testid="gateway-reauth-dialog"
-          title={t('settings.gatewayCredentialsDialogTitle', {
-            name: reauthTarget.name,
-          })}
-          description={t('settings.gatewayCredentialsSection')}
-          onSubmit={handleSubmitReauth}
-          formTestId={`gateway-reauth-form-${reauthTarget.id}`}
-          footer={credentialActions}
-        >
-          {credentialFields}
-        </ModalShell>
-      ) : null}
-
-      {/* Remove / Unbind confirm dialog */}
-      {removeTarget ? (
-        <ModalShell
-          open
-          onOpenChange={(open) => {
-            if (!open && !removing) setRemoveTarget(null);
-          }}
-          portal={false}
-          mobileSheet={isMobileShell}
-          size="sm"
-          maxHeight="none"
-          scrollableBody={false}
-          showClose={false}
-          data-testid="gateway-remove-dialog"
-          title={
-            removeTarget.hasRelay || removeTarget.routeKind === 'relay'
-              ? t('settings.gatewayUnbindDialogTitle', {
-                  name: removeTarget.name,
-                })
-              : t('settings.gatewayDeleteDialogTitle', {
-                  name: removeTarget.name,
-                })
-          }
-          description={
-            removeTarget.hasRelay || removeTarget.routeKind === 'relay'
-              ? t('settings.gatewayUnbindDialogDesc', {
-                  name: removeTarget.name,
-                })
-              : t('settings.gatewayRemoveConfirm', {
-                  name: removeTarget.name,
-                })
-          }
-          footer={
-            <>
-              <Button
-                density={density}
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={removing}
-                onClick={() => setRemoveTarget(null)}
-              >
-                {t('settings.cancel')}
-              </Button>
-              <Button
-                density={density}
-                type="button"
-                variant="destructive"
-                size="xs"
-                disabled={removing}
-                onClick={handleConfirmRemove}
-                data-testid="gateway-remove-confirm-btn"
-              >
-                {t('settings.gatewayRemoveBtn')}
-              </Button>
-            </>
-          }
-        >
-          {removeError ? <p className="text-aux text-destructive">{removeError}</p> : null}
-        </ModalShell>
-      ) : null}
+      <GatewaySettingsDialogs
+        density={density}
+        isMobileShell={isMobileShell}
+        hasSubpage={Boolean(subpage)}
+        addChoiceOpen={addChoiceOpen}
+        onAddChoiceOpenChange={setAddChoiceOpen}
+        onChooseRelay={() => {
+          setAddChoiceOpen(false);
+          setSubpage({ kind: 'add-relay' });
+        }}
+        onChooseDirect={() => {
+          setAddChoiceOpen(false);
+          setSubpage({ kind: 'add-direct' });
+        }}
+        reauthTarget={reauthTarget}
+        reauthUser={reauthUser}
+        reauthPass={reauthPass}
+        showReauthPass={showReauthPass}
+        reauthSubmitting={reauthSubmitting}
+        reauthError={reauthError}
+        onReauthClose={() => setReauthTarget(null)}
+        onReauthUserChange={setReauthUser}
+        onReauthPassChange={setReauthPass}
+        onToggleReauthPass={() => setShowReauthPass((prev) => !prev)}
+        onSubmitReauth={handleSubmitReauth}
+        removeTarget={removeTarget}
+        removing={removing}
+        removeError={removeError}
+        onRemoveClose={() => setRemoveTarget(null)}
+        onConfirmRemove={handleConfirmRemove}
+      />
     </div>
   );
 }

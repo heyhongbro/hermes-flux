@@ -102,6 +102,7 @@ export interface GatewayRestProxyRequest {
   method?: string;
   ticket?: string;
   params?: Record<string, unknown>;
+  headers?: Readonly<Record<string, string>>;
   body?: unknown;
   noRetry?: boolean;
 }

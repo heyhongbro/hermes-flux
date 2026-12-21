@@ -503,26 +503,25 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await guide.getByTestId('gateway-relay-guide-login-btn').click();
       await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible();
 
-      // Sign in to Cloud -> auto-advances to add-relay wizard
+      // Sign in to Cloud -> returns straight to gateway manage subpage and auto-opens direct install sheet
       await page.getByTestId('onboard-toggle-auth-mode').click();
       await page.getByTestId('onboard-cloud-email-input').fill(email);
       await page.getByTestId('onboard-cloud-password-input').fill(cloud.password);
       await page.getByTestId('onboard-cloud-login-btn').click();
-      await expect(page.getByTestId('gateway-relay-subpage')).toBeVisible({ timeout: 15_000 });
-      await page.getByTestId('mobile-settings-back').click();
-      await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
+      await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('gateway-direct-install-start-btn')).toBeVisible();
+      await expect(page.getByTestId('gateway-direct-install-manual-btn')).toContainText(/手动安装插件|Install manually/);
+      await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).not.toContainText(/原有|现有/);
 
       // ── State 2: Signed in + no relay plugin (even after cloud sync) ──
-      const mobARow = page.locator('[data-testid^="gateway-item-"]', { hasText: '127.0.0.1' }).first();
-      await mobARow.locator('[data-testid^="gateway-manage-btn-"]').click();
-      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await page.getByTestId('gateway-direct-install-back-btn').click();
+      await expect(page.getByTestId('gateway-mobile-route-picker-sheet')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('gateway-route-opt-relay-only')).toHaveAttribute('data-option-disabled', 'true');
       await expect(page.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/该网关尚未安装中继插件，暂不可选云端中继|Install the relay plugin on this gateway/);
       await page.getByTestId('gateway-route-opt-relay-only').click();
-      await expect(page.getByTestId('gateway-relay-guide-step1')).toContainText(/已完成|Completed/);
-      await expect(page.getByTestId('gateway-relay-guide-install-cmd')).toHaveCount(0);
-      await expect(page.getByTestId('gateway-relay-guide-bind-btn')).toContainText(/安装插件|Install plugin/);
-      await page.getByTestId('gateway-relay-guide-close-btn').click();
+      await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('gateway-direct-install-back-btn').click();
+      await page.getByTestId('gateway-route-picker-close-btn').click();
 
       // ── State 5: Pinned direct address warning & clearing pin ──
       await page.getByTestId('gateway-open-addresses').click();
@@ -610,8 +609,9 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await expect(page.getByTestId('gateway-route-opt-relay-only')).toHaveAttribute('data-option-disabled', 'true');
       await expect(page.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/已检测到中继插件，但尚未绑定到当前云账号|Relay plugin detected, but this gateway is not paired/);
       await page.getByTestId('gateway-route-opt-relay-only').click();
-      await expect(page.getByTestId('gateway-relay-guide-bind-btn')).toContainText(/去绑定此网关|Pair this gateway/);
-      await expect(page.getByTestId('gateway-relay-guide-install-cmd')).toHaveCount(0);
+      await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-direct-install-start-btn')).toContainText(/立即绑定云端中继|Pair Cloud relay now/);
+      await expect(page.getByTestId('gateway-direct-install-manual-btn')).toContainText(/手动安装插件|Install manually/);
 
       guard.assertClean();
     } finally {
